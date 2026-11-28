@@ -134,6 +134,51 @@ public sealed class ParkedChannelChangeTests
     }
 
     /// <summary>
+    /// Independent review of PR #706: profile activation parks "disable all" and then "enable the
+    /// profile's channels". The follow-up of the first used to wait for every channel it switched
+    /// off to read off, which a channel in the profile never does, so the channels that did go off
+    /// were not announced for up to ten minutes. They must be announced once the commands go out.
+    /// </summary>
+    [Fact]
+    public async Task Channels_a_parked_profile_switch_turns_off_are_announced_when_it_goes_out()
+    {
+        using var device = new CoreBackedBenchDevice(analogInputs: 3);
+        var ai0 = device.AddAnalogInput(0, "AI0");
+        var ai1 = device.AddAnalogInput(1, "AI1");
+        var ai2 = device.AddAnalogInput(2, "AI2");
+        device.AddChannels([ai0, ai1, ai2]);
+        Assert.True(ai1.IsActive && ai2.IsActive);
+        var ai1Off = AnnouncedInactive(ai1);
+        var ai2Off = AnnouncedInactive(ai2);
+
+        var releaseTheDevice = await HoldTheDeviceAsync(device);
+        device.RemoveAllChannels();   // what ProfilesPaneViewModel.ClearDevice sends
+        device.AddChannels([ai0]);    // then the profile's channels
+        Assert.True(ai1.IsActive, "The disable went out at once, so nothing was parked.");
+
+        var waited = System.Diagnostics.Stopwatch.StartNew();
+        await releaseTheDevice();
+        await Task.WhenAll(ai1Off, ai2Off).WaitAsync(Patience);
+
+        Assert.True(waited.Elapsed < TimeSpan.FromSeconds(2), $"Announced only after {waited.Elapsed.TotalSeconds:F1} s.");
+        Assert.True(ai0.IsActive);
+        Assert.Equal("1", device.LastAdcMask());
+    }
+
+    private static Task AnnouncedInactive(AbstractChannel channel)
+    {
+        var announced = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        ((INotifyPropertyChanged)channel).PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(AbstractChannel.IsActive) && !channel.IsActive)
+            {
+                announced.TrySetResult();
+            }
+        };
+        return announced.Task;
+    }
+
+    /// <summary>
     /// Second review of PR #706: PWM enabled behind another operation, then disabled at once. The
     /// delayed enable showed the pin as an output (Core reads a PWM pin as one); the immediate
     /// disable did not re-derive it, so the drawer stayed on OUTPUT for a pin back on input.

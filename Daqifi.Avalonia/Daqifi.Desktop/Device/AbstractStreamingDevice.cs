@@ -2573,58 +2573,64 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         var parked = channels.Where(channel => channel.IsActive != enabled).ToList();
         if (sent && parked.Count > 0)
         {
-            FollowParkedCommand(
-                () => parked.All(channel => channel.IsActive == enabled),
-                () => RaiseIsActiveChangedNow(parked));
+            FollowParkedCommand(() => RaiseIsActiveChangedNow(parked));
         }
     }
 
-    /// <summary>How often a parked channel change is checked for having gone out.</summary>
-    private static readonly TimeSpan ParkedChannelChangePoll = TimeSpan.FromMilliseconds(100);
-
     /// <summary>
-    /// How long a parked channel change is followed. Generous on purpose: the operation it waits
-    /// behind can be an SD card download, which takes minutes.
+    /// How long a parked command is followed. Generous on purpose: the operation it waits behind
+    /// can be an SD card download, which takes minutes.
     /// </summary>
     private static readonly TimeSpan ParkedChannelChangeWindow = TimeSpan.FromMinutes(10);
 
     /// <summary>
-    /// Follows a command Core parked behind another operation: once <paramref name="landed"/> holds,
-    /// the device is gone, or <see cref="ParkedChannelChangeWindow"/> has passed, runs
-    /// <paramref name="announce"/> on the UI thread.
+    /// Follows a command Core parked behind another operation: once it has gone out, the device is
+    /// gone, or <see cref="ParkedChannelChangeWindow"/> has passed, runs <paramref name="announce"/>
+    /// on the UI thread.
     /// </summary>
     /// <remarks>
     /// Core records a channel, direction or PWM change only when its command goes out, and raises
-    /// nothing then, so the app watches for the state instead. Fire-and-forget: nothing awaits it.
+    /// nothing then. It sends the commands it parked when the operation holding the device ends,
+    /// in order, before the next operation may take the device. So an empty exclusive operation
+    /// completes only after every command parked before it went out. Waiting for that, rather than
+    /// for a target state, keeps a later command from hiding the earlier one's change: profile
+    /// activation parks "disable all" and then "enable the profile's channels", and a channel in
+    /// the profile never reads off (independent review of PR #706). The announcement reads
+    /// whatever Core then holds. Fire-and-forget: nothing awaits it.
     /// </remarks>
-    private void FollowParkedCommand(Func<bool> landed, Action announce)
+    private void FollowParkedCommand(Action announce)
     {
         if (CoreDevice is not { IsConnected: true } coreDevice)
         {
             return;
         }
 
-        _ = FollowParkedCommandAsync(coreDevice, landed, announce);
+        _ = Task.Run(() => FollowParkedCommandAsync(coreDevice, announce));
     }
 
-    private async Task FollowParkedCommandAsync(CoreStreamingDevice coreDevice, Func<bool> landed, Action announce)
+    private async Task FollowParkedCommandAsync(CoreStreamingDevice coreDevice, Action announce)
     {
+        using var window = new CancellationTokenSource(ParkedChannelChangeWindow);
         try
         {
-            var waited = System.Diagnostics.Stopwatch.StartNew();
-            while (waited.Elapsed < ParkedChannelChangeWindow
-                   && ReferenceEquals(CoreDevice, coreDevice)
-                   && coreDevice.IsConnected
-                   && !landed())
-            {
-                await Task.Delay(ParkedChannelChangePoll).ConfigureAwait(false);
-            }
-
-            MarshalChannelNotification(announce);
+            await coreDevice.RunExclusiveAsync(_ => Task.CompletedTask, window.Token).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or DeviceNotConnectedException or ObjectDisposedException)
+        {
+            // Given up, or the device is gone. The views still read whatever Core recorded.
         }
         catch (Exception ex)
         {
             // Fire-and-forget: nothing awaits this, so a fault must end here, in the log.
+            AppLogger.Warning(ex, $"Could not follow a channel change on device {DeviceDisplayName}.");
+        }
+
+        try
+        {
+            MarshalChannelNotification(announce);
+        }
+        catch (Exception ex)
+        {
             AppLogger.Warning(ex, $"Could not announce a channel change on device {DeviceDisplayName}.");
         }
     }
@@ -2733,9 +2739,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         var parked = channels.Where(channel => channel.IsActive).ToList();
         if (sent && parked.Count > 0)
         {
-            FollowParkedCommand(
-                () => parked.All(channel => !channel.IsActive),
-                () => RaiseIsActiveChangedNow(parked));
+            FollowParkedCommand(() => RaiseIsActiveChangedNow(parked));
         }
     }
 
@@ -2768,9 +2772,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         // See FollowParkedCommand.
         if (sent && channel is DigitalChannel digital && digital.CoreChannel.Direction != direction)
         {
-            FollowParkedCommand(
-                () => digital.CoreChannel.Direction == direction,
-                digital.RefreshCommandedState);
+            FollowParkedCommand(digital.RefreshCommandedState);
         }
     }
 
@@ -2822,9 +2824,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         // Parked behind another operation; see FollowParkedCommand.
         if (sent && channel is DigitalChannel digital && digital.CoreChannel.IsPwmEnabled != enabled)
         {
-            FollowParkedCommand(
-                () => digital.CoreChannel.IsPwmEnabled == enabled,
-                () => digital.OnPwmCommandLanded(enabled));
+            FollowParkedCommand(() => digital.OnPwmCommandLanded(enabled));
         }
     }
 
@@ -2843,9 +2843,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         // Parked behind another operation; see FollowParkedCommand.
         if (sent && channel is DigitalChannel digital && digital.CoreChannel.PwmDutyCyclePercent != dutyCyclePercent)
         {
-            FollowParkedCommand(
-                () => digital.CoreChannel.PwmDutyCyclePercent == dutyCyclePercent,
-                digital.RefreshCommandedState);
+            FollowParkedCommand(digital.RefreshCommandedState);
         }
     }
 
