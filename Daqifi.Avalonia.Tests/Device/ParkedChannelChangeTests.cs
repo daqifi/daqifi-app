@@ -134,6 +134,71 @@ public sealed class ParkedChannelChangeTests
     }
 
     /// <summary>
+    /// Second review of PR #706: PWM enabled behind another operation, then disabled at once. The
+    /// delayed enable showed the pin as an output (Core reads a PWM pin as one); the immediate
+    /// disable did not re-derive it, so the drawer stayed on OUTPUT for a pin back on input.
+    /// </summary>
+    [Fact]
+    public async Task A_PWM_disable_after_a_parked_enable_shows_the_pin_back_on_input()
+    {
+        using var device = new CoreBackedBenchDevice(analogInputs: 0, digitalChannels: 2);
+        var dio = device.AddDigitalChannel(0, "DIO0");
+        Assert.True(dio.IsPwmCapable);
+        var enableShown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        ((INotifyPropertyChanged)dio).PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(DigitalChannel.IsPwmEnabled) && dio.IsPwmEnabled)
+            {
+                enableShown.TrySetResult();
+            }
+        };
+
+        var releaseTheDevice = await HoldTheDeviceAsync(device);
+        dio.IsPwmEnabled = true;
+        Assert.False(dio.IsPwmEnabled, "The PWM enable went out at once, so nothing was parked.");
+        await releaseTheDevice();
+        await enableShown.Task.WaitAsync(Patience);
+        Assert.True(dio.IsOutput, "Arrangement: a running PWM pin reads as an output.");
+
+        dio.IsPwmEnabled = false;
+
+        Assert.False(dio.IsPwmEnabled);
+        Assert.Equal(ChannelDirection.Input, dio.Direction);
+        Assert.False(dio.IsOutput, "The drawer still shows OUTPUT for a pin that went back to input.");
+    }
+
+    /// <summary>
+    /// Second review of PR #706: an SD start against a device another operation holds is refused
+    /// within the one busy-device limit (#547), not after waiting it out twice. It runs on the UI
+    /// thread, so every extra second is a frozen window.
+    /// </summary>
+    [Fact]
+    public async Task An_SD_start_against_a_held_device_is_refused_within_the_busy_limit()
+    {
+        using var device = new CoreBackedBenchDevice(analogInputs: 1, usb: true);
+        device.AddChannel(device.AddAnalogInput(0, "AI0"));
+        device.SwitchMode(DeviceMode.LogToDevice);
+
+        var releaseTheDevice = await HoldTheDeviceAsync(device);
+        try
+        {
+            var waited = System.Diagnostics.Stopwatch.StartNew();
+            var refusal = await Assert.ThrowsAsync<DeviceBusyException>(() => Task.Run(device.StartSdCardLogging));
+            waited.Stop();
+
+            Assert.NotNull(refusal);
+            Assert.InRange(
+                waited.Elapsed,
+                AbstractStreamingDevice.CapabilityRefreshTimeout - TimeSpan.FromMilliseconds(100),
+                AbstractStreamingDevice.CapabilityRefreshTimeout + TimeSpan.FromSeconds(1.5));
+        }
+        finally
+        {
+            await releaseTheDevice();
+        }
+    }
+
+    /// <summary>
     /// Review of PR #706: a channel subscribed while its enable is still parked, and switched off
     /// before the enable lands, must still be unsubscribed. Unsubscribe used to find only an
     /// active channel, so this one stayed in the active-channel list for good.

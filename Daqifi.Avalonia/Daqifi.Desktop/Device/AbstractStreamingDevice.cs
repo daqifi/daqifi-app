@@ -226,7 +226,16 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// </para>
     /// </remarks>
     // Downstream-only: no upstream counterpart.
-    protected void HoldRateToCurrentConfigurationCap(CoreStreamingDevice coreDevice)
+    protected void HoldRateToCurrentConfigurationCap(CoreStreamingDevice coreDevice) =>
+        HoldRateToCurrentConfigurationCap(coreDevice, busyDeadline: null);
+
+    /// <param name="coreDevice">The device whose cap to read.</param>
+    /// <param name="busyDeadline">
+    /// A deadline the caller has already started for its own waits on the device, so the read
+    /// shares it rather than adding another <see cref="CapabilityRefreshTimeout"/>; null for a
+    /// read that starts its own.
+    /// </param>
+    private void HoldRateToCurrentConfigurationCap(CoreStreamingDevice coreDevice, CancellationTokenSource? busyDeadline)
     {
         ArgumentNullException.ThrowIfNull(coreDevice);
 
@@ -237,7 +246,8 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         // legacy firmware and swallow the one warning that explains the refusal it is heading for.
         var deviceDescribesItself = coreDevice.Supports(DeviceFeature.CapabilityDocument);
         var readAnswered = false;
-        using var refreshTimeout = new CancellationTokenSource(CapabilityRefreshTimeout);
+        using var ownTimeout = busyDeadline is null ? new CancellationTokenSource(CapabilityRefreshTimeout) : null;
+        var refreshTimeout = busyDeadline ?? ownTimeout!;
 
         try
         {
@@ -1888,18 +1898,23 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         {
             var coreDevice = GetConnectedCoreDevice(CoreDeviceForSd);
 
+            // One busy-device deadline for the whole wait, the #547 limit: this runs on the UI
+            // thread, and settling the channel commands and reading the cap are two waits for the
+            // same thing, the device coming free (second review of PR #706).
+            using var busyDeadline = new CancellationTokenSource(CapabilityRefreshTimeout);
+
             // Channel switches Core parked behind another operation go out first, so the log starts
             // with the channels the user selected (review of PR #706). Core 2.0's start logs the
             // channels the device has enabled and sends no selection of its own; the analog set is
             // Core's, kept in step by its enable commands, which go out in order.
-            SettleParkedCommands(coreDevice);
+            SettleParkedCommands(coreDevice, busyDeadline);
 
             // Against the ceiling in force now, not the one in force when the rate was chosen.
             ClampRateToAdvertisedCeiling();
             coreDevice.SampleRateHz = StreamingFrequency;
             // ...and then under what this channel set can actually sustain, which the ceiling
             // above says nothing about. A start over that cap is refused, not clamped (#272).
-            HoldRateToCurrentConfigurationCap(coreDevice);
+            HoldRateToCurrentConfigurationCap(coreDevice, busyDeadline);
 
             // The digital port enable is still sent here, from Core's settled channel set. Core
             // records digital channels it enabled, but nothing reads the port enable back from the
@@ -1932,9 +1947,6 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         }
     }
 
-    /// <summary>How long a start waits for an operation holding the device to end.</summary>
-    private static readonly TimeSpan SettleParkedCommandsTimeout = TimeSpan.FromSeconds(10);
-
     /// <summary>
     /// Waits until no other operation holds <paramref name="coreDevice"/>, so every command Core
     /// parked behind one has gone out.
@@ -1944,18 +1956,20 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// the device ends, before the next one may take it. Run on the thread pool, as the start
     /// itself is, because Core resumes on the caller's context.
     /// </remarks>
-    /// <exception cref="DeviceBusyException">The device stayed held for <see cref="SettleParkedCommandsTimeout"/>.</exception>
-    private static void SettleParkedCommands(CoreStreamingDevice coreDevice)
+    /// <param name="coreDevice">The device to wait for.</param>
+    /// <param name="busyDeadline">The start's busy-device deadline, shared with the cap read.</param>
+    /// <exception cref="DeviceBusyException">The device stayed held past <paramref name="busyDeadline"/>.</exception>
+    private static void SettleParkedCommands(CoreStreamingDevice coreDevice, CancellationTokenSource busyDeadline)
     {
-        using var timeout = new CancellationTokenSource(SettleParkedCommandsTimeout);
+        var token = busyDeadline.Token;
         try
         {
-            Task.Run(() => coreDevice.RunExclusiveAsync(_ => Task.CompletedTask, timeout.Token))
+            Task.Run(() => coreDevice.RunExclusiveAsync(_ => Task.CompletedTask, token))
                 .GetAwaiter().GetResult();
         }
-        catch (OperationCanceledException ex) when (timeout.IsCancellationRequested)
+        catch (OperationCanceledException ex) when (busyDeadline.IsCancellationRequested)
         {
-            throw new DeviceBusyException(SettleParkedCommandsTimeout, ex);
+            throw new DeviceBusyException(CapabilityRefreshTimeout, ex);
         }
     }
 

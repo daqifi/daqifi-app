@@ -132,6 +132,15 @@ public class DigitalChannel : AbstractChannel
             {
                 HydrateIsDigitalOn(false);
             }
+
+            // The direction follows PWM: Core reads a PWM pin as an output, and the pin goes back
+            // to its stored direction when PWM stops. Re-derived here when the change went out at
+            // once, as the owner's follow-up does for a parked one, or a delayed enable followed
+            // by an immediate disable left the drawer on OUTPUT (review of PR #706).
+            if (_coreChannel.IsPwmEnabled == value)
+            {
+                RefreshCommandedState();
+            }
             OnPropertyChanged();
         }
     }
