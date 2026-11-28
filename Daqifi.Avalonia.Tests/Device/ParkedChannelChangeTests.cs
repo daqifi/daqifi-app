@@ -165,6 +165,86 @@ public sealed class ParkedChannelChangeTests
         Assert.Equal("1", device.LastAdcMask());
     }
 
+    /// <summary>
+    /// Third review of PR #706: Core replays at most 64 parked commands when an operation ends and
+    /// hands the rest to a background drain, so one empty operation is not proof that a command
+    /// queued behind a long backlog has gone out. The enable must be announced once it has.
+    /// </summary>
+    [Fact]
+    public async Task An_enable_parked_behind_more_than_one_replay_batch_is_announced_when_it_goes_out()
+    {
+        using var device = new CoreBackedBenchDevice(analogInputs: 1, digitalChannels: 1);
+        var ai0 = device.AddAnalogInput(0, "AI0");
+        var dio = device.AddDigitalChannel(0, "DIO0");
+        var announcedOn = AnnouncedActive(ai0);
+
+        var releaseTheDevice = await HoldTheDeviceAsync(device);
+        for (var i = 0; i < 200; i++)
+        {
+            device.SetChannelOutputValue(dio, i % 2);   // three replay batches of backlog
+        }
+
+        device.AddChannel(ai0);
+        Assert.False(ai0.IsActive, "The enable went out at once, so nothing was parked.");
+
+        await releaseTheDevice();
+        await announcedOn.WaitAsync(Patience);
+        Assert.True(ai0.IsActive);
+    }
+
+    /// <summary>
+    /// Third review of PR #706: the command lands while a handler of the first announcement runs.
+    /// Which channels were still pending used to be read after that announcement, so a channel
+    /// that had landed by then got no follow-up, and a handler that had read it off kept it off.
+    /// </summary>
+    [Fact]
+    public async Task An_enable_that_lands_during_the_first_announcement_is_announced_again()
+    {
+        using var device = new CoreBackedBenchDevice(analogInputs: 1);
+        var ai0 = device.AddAnalogInput(0, "AI0");
+        var releaseTheDevice = await HoldTheDeviceAsync(device);
+
+        var announcements = 0;
+        var announcedOn = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        ((INotifyPropertyChanged)ai0).PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName != nameof(AbstractChannel.IsActive))
+            {
+                return;
+            }
+
+            if (++announcements == 1)
+            {
+                // The tile reads OFF here; the device comes free before the handler returns.
+                Assert.False(ai0.IsActive);
+                releaseTheDevice().GetAwaiter().GetResult();
+                Assert.True(SpinWait.SpinUntil(() => ai0.IsActive, Patience), "The enable never went out.");
+            }
+            else if (ai0.IsActive)
+            {
+                announcedOn.TrySetResult();
+            }
+        };
+
+        device.AddChannel(ai0);
+
+        await announcedOn.Task.WaitAsync(Patience);
+        Assert.True(announcements >= 2);
+    }
+
+    private static Task AnnouncedActive(AbstractChannel channel)
+    {
+        var announced = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        ((INotifyPropertyChanged)channel).PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(AbstractChannel.IsActive) && channel.IsActive)
+            {
+                announced.TrySetResult();
+            }
+        };
+        return announced.Task;
+    }
+
     private static Task AnnouncedInactive(AbstractChannel channel)
     {
         var announced = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
