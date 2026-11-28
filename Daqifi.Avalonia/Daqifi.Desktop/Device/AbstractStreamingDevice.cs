@@ -1886,23 +1886,14 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
         try
         {
-            // Build channel bitmask — Core's StartSdCardLoggingAsync sends EnableAdcChannels
-            var analogChannelMask = 0u;
-            var hasDigitalChannels = false;
-
-            foreach (var channel in DataChannels.Where(c => c.IsActive))
-            {
-                if (channel.Type == ChannelType.Analog)
-                {
-                    analogChannelMask |= 1u << channel.Index;
-                }
-                else if (channel.Type == ChannelType.Digital)
-                {
-                    hasDigitalChannels = true;
-                }
-            }
-
             var coreDevice = GetConnectedCoreDevice(CoreDeviceForSd);
+
+            // Channel switches Core parked behind another operation go out first, so the log starts
+            // with the channels the user selected (review of PR #706). Core 2.0's start logs the
+            // channels the device has enabled and sends no selection of its own; the analog set is
+            // Core's, kept in step by its enable commands, which go out in order.
+            SettleParkedCommands(coreDevice);
+
             // Against the ceiling in force now, not the one in force when the rate was chosen.
             ClampRateToAdvertisedCeiling();
             coreDevice.SampleRateHz = StreamingFrequency;
@@ -1910,18 +1901,17 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             // above says nothing about. A start over that cap is refused, not clamped (#272).
             HoldRateToCurrentConfigurationCap(coreDevice);
 
-            // Core doesn't handle DIO enable yet, so desktop still sends this directly. After the
-            // cap step, not before: that step can refuse the start (#547), and a refused start
-            // must not change the device. The firmware's current cap counts analog channels
-            // only, so the DIO state does not change the cap read above.
+            // The digital port enable is still sent here, from Core's settled channel set. Core
+            // records digital channels it enabled, but nothing reads the port enable back from the
+            // device, which keeps one from an earlier session. After the cap step, not before: that
+            // step can refuse the start (#547), and a refused start must not change the device.
+            // The firmware's current cap counts analog channels only, so the DIO state does not
+            // change the cap read above.
+            var hasDigitalChannels = coreDevice.GetChannelsSnapshot()
+                .Any(channel => channel.Type == ChannelType.Digital && channel.IsEnabled);
             SendMessage(hasDigitalChannels
                 ? ScpiMessageProducer.EnableDioPorts
                 : ScpiMessageProducer.DisableDioPorts);
-
-            // Core 2.0's start logs the channels that are enabled and no longer takes a mask: the
-            // mask is sent first, as its own command, which Core records as the analog set. It
-            // selects analog inputs only and leaves the digital state sent above as it is.
-            coreDevice.Send(ScpiMessageProducer.EnableAdcChannels(analogChannelMask));
 
             // The Core package resumes StartSdCardLoggingAsync continuations on the caller's
             // synchronization context. Running it on the thread pool prevents UI deadlocks.
@@ -1939,6 +1929,33 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             // it as a Warning, so it does not reach Sentry (#547).
             AppLogger.Error(ex, $"Failed to enable SD card logging for device {DeviceSerialNo}");
             throw;
+        }
+    }
+
+    /// <summary>How long a start waits for an operation holding the device to end.</summary>
+    private static readonly TimeSpan SettleParkedCommandsTimeout = TimeSpan.FromSeconds(10);
+
+    /// <summary>
+    /// Waits until no other operation holds <paramref name="coreDevice"/>, so every command Core
+    /// parked behind one has gone out.
+    /// </summary>
+    /// <remarks>
+    /// An empty exclusive operation: Core sends the commands it parked when the operation holding
+    /// the device ends, before the next one may take it. Run on the thread pool, as the start
+    /// itself is, because Core resumes on the caller's context.
+    /// </remarks>
+    /// <exception cref="DeviceBusyException">The device stayed held for <see cref="SettleParkedCommandsTimeout"/>.</exception>
+    private static void SettleParkedCommands(CoreStreamingDevice coreDevice)
+    {
+        using var timeout = new CancellationTokenSource(SettleParkedCommandsTimeout);
+        try
+        {
+            Task.Run(() => coreDevice.RunExclusiveAsync(_ => Task.CompletedTask, timeout.Token))
+                .GetAwaiter().GetResult();
+        }
+        catch (OperationCanceledException ex) when (timeout.IsCancellationRequested)
+        {
+            throw new DeviceBusyException(SettleParkedCommandsTimeout, ex);
         }
     }
 
@@ -2515,7 +2532,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             return;
         }
 
-        ExecuteDeviceCommand(enabled ? "enable channels" : "disable channels", coreDevice =>
+        var sent = ExecuteDeviceCommand(enabled ? "enable channels" : "disable channels", coreDevice =>
         {
             if (enabled)
             {
@@ -2538,10 +2555,13 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         // announces nothing then. Measured on the bench Nq1 (fw 3.9.1) right after a connect: the
         // enable went out about 1 s after the click. So follow a parked change until it lands, or
         // the tile and the pane's counts would keep the old state until something else refreshed.
+        // Only a command that was handed to Core: one that failed will not land.
         var parked = channels.Where(channel => channel.IsActive != enabled).ToList();
-        if (parked.Count > 0 && CoreDevice is { } coreDevice)
+        if (sent && parked.Count > 0)
         {
-            _ = AnnounceParkedChannelChangeAsync(coreDevice, parked, enabled);
+            FollowParkedCommand(
+                () => parked.All(channel => channel.IsActive == enabled),
+                () => RaiseIsActiveChangedNow(parked));
         }
     }
 
@@ -2555,11 +2575,25 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     private static readonly TimeSpan ParkedChannelChangeWindow = TimeSpan.FromMinutes(10);
 
     /// <summary>
-    /// Raises <see cref="IChannel.IsActive"/> for <paramref name="channels"/> once Core has recorded
-    /// the parked change, the device is gone, or <see cref="ParkedChannelChangeWindow"/> has passed.
+    /// Follows a command Core parked behind another operation: once <paramref name="landed"/> holds,
+    /// the device is gone, or <see cref="ParkedChannelChangeWindow"/> has passed, runs
+    /// <paramref name="announce"/> on the UI thread.
     /// </summary>
-    private async Task AnnounceParkedChannelChangeAsync(
-        CoreStreamingDevice coreDevice, IReadOnlyList<IChannel> channels, bool enabled)
+    /// <remarks>
+    /// Core records a channel, direction or PWM change only when its command goes out, and raises
+    /// nothing then, so the app watches for the state instead. Fire-and-forget: nothing awaits it.
+    /// </remarks>
+    private void FollowParkedCommand(Func<bool> landed, Action announce)
+    {
+        if (CoreDevice is not { IsConnected: true } coreDevice)
+        {
+            return;
+        }
+
+        _ = FollowParkedCommandAsync(coreDevice, landed, announce);
+    }
+
+    private async Task FollowParkedCommandAsync(CoreStreamingDevice coreDevice, Func<bool> landed, Action announce)
     {
         try
         {
@@ -2567,12 +2601,12 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             while (waited.Elapsed < ParkedChannelChangeWindow
                    && ReferenceEquals(CoreDevice, coreDevice)
                    && coreDevice.IsConnected
-                   && channels.Any(channel => channel.IsActive != enabled))
+                   && !landed())
             {
                 await Task.Delay(ParkedChannelChangePoll).ConfigureAwait(false);
             }
 
-            RaiseIsActiveChangedOnUiThread(channels);
+            MarshalChannelNotification(announce);
         }
         catch (Exception ex)
         {
@@ -2585,15 +2619,15 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// Raises <see cref="IChannel.IsActive"/> for <paramref name="channels"/> on the UI thread,
     /// the way <see cref="RaisePropertyChangedOnUiThread"/> raises this device's own properties.
     /// </summary>
-    private void RaiseIsActiveChangedOnUiThread(IReadOnlyList<IChannel> channels)
+    private void RaiseIsActiveChangedOnUiThread(IReadOnlyList<IChannel> channels) =>
+        MarshalChannelNotification(() => RaiseIsActiveChangedNow(channels));
+
+    private static void RaiseIsActiveChangedNow(IReadOnlyList<IChannel> channels)
     {
-        MarshalChannelNotification(() =>
+        foreach (var channel in channels)
         {
-            foreach (var channel in channels)
-            {
-                (channel as AbstractChannel)?.RaiseIsActiveChanged();
-            }
-        });
+            (channel as AbstractChannel)?.RaiseIsActiveChanged();
+        }
     }
 
     /// <summary>
@@ -2676,16 +2710,18 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.RemoveAllChannels
     public void RemoveAllChannels()
     {
-        ExecuteDeviceCommand("disable all channels", coreDevice => coreDevice.DisableAllChannels());
+        var sent = ExecuteDeviceCommand("disable all channels", coreDevice => coreDevice.DisableAllChannels());
 
         var channels = DataChannels.ToList();
         RaiseIsActiveChangedOnUiThread(channels);
 
         // A parked disable is followed until it lands; see SetChannelsEnabled.
         var parked = channels.Where(channel => channel.IsActive).ToList();
-        if (parked.Count > 0 && CoreDevice is { IsConnected: true } coreDevice)
+        if (sent && parked.Count > 0)
         {
-            _ = AnnounceParkedChannelChangeAsync(coreDevice, parked, enabled: false);
+            FollowParkedCommand(
+                () => parked.All(channel => !channel.IsActive),
+                () => RaiseIsActiveChangedNow(parked));
         }
     }
 
@@ -2711,8 +2747,17 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             return;
         }
 
-        ExecuteDioCommand(channel, "set direction",
+        var sent = ExecuteDioCommand(channel, "set direction",
             (coreDevice, coreChannel) => coreDevice.SetDioDirection(coreChannel, direction));
+
+        // Parked behind another operation: the drawer shows the pin's state again once it lands.
+        // See FollowParkedCommand.
+        if (sent && channel is DigitalChannel digital && digital.CoreChannel.Direction != direction)
+        {
+            FollowParkedCommand(
+                () => digital.CoreChannel.Direction == direction,
+                digital.RefreshCommandedState);
+        }
     }
 
     /// <inheritdoc />
@@ -2727,7 +2772,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         var dutyCyclePercent = channel.PwmDutyCyclePercent;
         var frequencyHz = PwmFrequencyHz;
 
-        ExecuteDioCommand(channel, enabled ? "enable PWM" : "disable PWM", (coreDevice, coreChannel) =>
+        var sent = ExecuteDioCommand(channel, enabled ? "enable PWM" : "disable PWM", (coreDevice, coreChannel) =>
         {
             if (enabled)
             {
@@ -2759,6 +2804,14 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
                 coreDevice.SetPwmEnabled(coreChannel, false);
             }
         });
+
+        // Parked behind another operation; see FollowParkedCommand.
+        if (sent && channel is DigitalChannel digital && digital.CoreChannel.IsPwmEnabled != enabled)
+        {
+            FollowParkedCommand(
+                () => digital.CoreChannel.IsPwmEnabled == enabled,
+                () => digital.OnPwmCommandLanded(enabled));
+        }
     }
 
     /// <inheritdoc />
@@ -2770,8 +2823,16 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             return;
         }
 
-        ExecuteDioCommand(channel, "set PWM duty cycle",
+        var sent = ExecuteDioCommand(channel, "set PWM duty cycle",
             (coreDevice, coreChannel) => coreDevice.SetPwmDutyCycle(coreChannel, dutyCyclePercent));
+
+        // Parked behind another operation; see FollowParkedCommand.
+        if (sent && channel is DigitalChannel digital && digital.CoreChannel.PwmDutyCyclePercent != dutyCyclePercent)
+        {
+            FollowParkedCommand(
+                () => digital.CoreChannel.PwmDutyCyclePercent == dutyCyclePercent,
+                digital.RefreshCommandedState);
+        }
     }
 
     /// <inheritdoc />
@@ -2806,7 +2867,8 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// log-and-no-op-when-unavailable semantics as <see cref="ExecuteDeviceCommand"/>.
     /// </summary>
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.ExecuteDioCommand
-    private void ExecuteDioCommand(
+    /// <returns>Whether the command was handed to Core without an error.</returns>
+    private bool ExecuteDioCommand(
         IChannel channel,
         string operation,
         Action<CoreStreamingDevice, Daqifi.Core.Channel.IDigitalChannel> command)
@@ -2814,10 +2876,10 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         if (channel is not DigitalChannel digitalChannel)
         {
             AppLogger.Warning($"Ignored {operation} for {channel.Name}: not a digital channel wrapper.");
-            return;
+            return false;
         }
 
-        ExecuteDeviceCommand(operation, $"digital channel {channel.Name}",
+        return ExecuteDeviceCommand(operation, $"digital channel {channel.Name}",
             coreDevice => command(coreDevice, digitalChannel.CoreChannel));
     }
 
@@ -2828,22 +2890,28 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// semantics instead of surfacing an exception through a WPF binding.
     /// </summary>
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.ExecuteDeviceCommand
-    private void ExecuteDeviceCommand(string operation, string target, Action<CoreStreamingDevice> command)
+    /// <returns>
+    /// Whether the command was handed to Core without an error. Core may still be holding it behind
+    /// another operation; see <see cref="FollowParkedCommand"/>.
+    /// </returns>
+    private bool ExecuteDeviceCommand(string operation, string target, Action<CoreStreamingDevice> command)
     {
         var coreDevice = CoreDevice;
         if (coreDevice == null || !coreDevice.IsConnected)
         {
             AppLogger.Warning($"Ignored {operation} for {target}: device is not connected.");
-            return;
+            return false;
         }
 
         try
         {
             command(coreDevice);
+            return true;
         }
         catch (Exception ex)
         {
             AppLogger.Error(ex, $"Failed to {operation} for {target}");
+            return false;
         }
     }
 
@@ -2852,10 +2920,8 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// device's display name.
     /// </summary>
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.ExecuteDeviceCommand
-    private void ExecuteDeviceCommand(string operation, Action<CoreStreamingDevice> command)
-    {
+    private bool ExecuteDeviceCommand(string operation, Action<CoreStreamingDevice> command) =>
         ExecuteDeviceCommand(operation, $"device {DeviceDisplayName}", command);
-    }
 
     /// <summary>
     /// Handles the <see cref="DaqifiDevice.ChannelsPopulated"/> event from Core.

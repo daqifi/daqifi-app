@@ -323,6 +323,42 @@ public sealed class MobileShellSilentStreamWatchdogTests : IDisposable
     }
 
     /// <summary>
+    /// Review of PR #706: the stream starts straight after the enable is handed to Core, and Core
+    /// records the channel as active only when the enable goes out. Held behind another operation,
+    /// the channel was not yet active when the counter was armed, so the first samples went
+    /// uncounted until a later poll attached it.
+    /// </summary>
+    [Fact]
+    public async Task A_selected_channel_whose_enable_is_parked_is_counted_from_its_first_sample()
+    {
+        _device.MarshalChannelNotification = notify => notify();
+        var holding = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var operation = _core.RunExclusiveAsync(async _ =>
+        {
+            holding.TrySetResult();
+            await release.Task.ConfigureAwait(false);
+        });
+        await holding.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        try
+        {
+            _shell.StreamToggleCommand.Execute(null);
+            var first = _device.DataChannels.First(c => c.Type == ChannelType.Analog && c.Index == 0);
+            Assert.False(first.IsActive, "The enable went out at once, so nothing was parked.");
+
+            first.ActiveSample = new DataSample { Value = 1, TimestampTicks = 1 };
+
+            Assert.Equal(1, _shell.TotalSamples);
+        }
+        finally
+        {
+            release.TrySetResult();
+            await operation.WaitAsync(TimeSpan.FromSeconds(10));
+        }
+    }
+
+    /// <summary>
     /// Review on #604: silence is measured from when the last sample arrived, not from the poll
     /// that first saw it. A sample arrives 1 s after the start, then no poll runs for 9 s. The poll
     /// that finally runs must find 9 s of silence and trip, not restart the window at its own time.

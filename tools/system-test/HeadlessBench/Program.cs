@@ -2039,6 +2039,11 @@ internal static partial class HeadlessBench
             channelsPane.ToggleChannelCommand.Execute(tile);
             PumpFor(TimeSpan.FromMilliseconds(300));
 
+            // The premise of the teardown check below: the click turned the channel on, so the drop
+            // has an active, subscribed channel to release. A device that never activated it would
+            // leave a channel subscribed for a reason that has nothing to do with the drop.
+            var activeBeforeDrop = ai.IsActive;
+
             // A channel is on but no sample has arrived, so there is still nothing to draw: the
             // empty state stays (#616 review). The plot follows its points, not the channel count.
             var pointsChannelOn = shell.Plotter.LoggedPoints.Values.Sum(l => l.Count);
@@ -2114,12 +2119,13 @@ internal static partial class HeadlessBench
             var shot = Capture(main, "t1-connlost-dropped");
 
             Step(1, "CONN-LOST", "works",
-                 midStream && removed && subscribedAfter == 0
+                 activeBeforeDrop && midStream && removed && subscribedAfter == 0
                      && raisedByDrop == ChangesPerNotification && consumed && sessionClosed
                      && plotShownBefore == false
                      && pointsChannelOn == 0 && plotShownChannelOn == false && emptyShownChannelOn == true
                      && waitingShown == true && plotShownMidStream == true && emptyShownMidStream == false
                      && pointsAfterDrop > 0 && plotShownAfterDrop == true,
+                 $"channel active after its tile was clicked={activeBeforeDrop}; " +
                  $"streaming when the link went: LoggingManager.Active={activeBefore}, " +
                  $"{subscribedBefore} subscribed channel(s), {plottedBefore} live plot point(s); " +
                  $"live plot view shown with no channel={Shown(plotShownBefore)}, " +

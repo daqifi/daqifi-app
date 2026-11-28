@@ -203,6 +203,42 @@ public class DigitalChannel : AbstractChannel
         _dutyCyclePercent = coreChannel.PwmDutyCyclePercent;
     }
 
+    /// <summary>
+    /// Shows the pin's direction and PWM state as Core now records them, after a command that Core
+    /// parked behind another operation has gone out. Core announces nothing when it does, so the
+    /// owning device calls this (on the UI thread) once it sees the state land.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    internal void RefreshCommandedState()
+    {
+        if (_coreChannel.IsPwmEnabled)
+        {
+            _dutyCyclePercent = _coreChannel.PwmDutyCyclePercent;
+        }
+
+        // Derived state first, so a handler of the notifications below reads it settled.
+        IsOutput = _coreChannel.Direction == ChannelDirection.Output;
+        OnPropertyChanged(nameof(Direction));
+        OnPropertyChanged(nameof(TypeString));
+        OnPropertyChanged(nameof(IsPwmEnabled));
+        OnPropertyChanged(nameof(PwmDutyCyclePercent));
+    }
+
+    /// <summary>
+    /// A parked PWM enable or disable has gone out. A disable zeroes the pin's stored output level
+    /// on the device, as in <see cref="IsPwmEnabled"/>'s setter.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    internal void OnPwmCommandLanded(bool enabled)
+    {
+        if (!enabled)
+        {
+            HydrateIsDigitalOn(false);
+        }
+
+        RefreshCommandedState();
+    }
+
     // @port: Daqifi.Desktop.Channel.DigitalChannel.ReplaceCoreChannel
     internal void ReplaceCoreChannel(Daqifi.Core.Channel.IDigitalChannel coreChannel)
     {

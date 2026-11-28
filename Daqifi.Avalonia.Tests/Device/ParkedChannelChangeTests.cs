@@ -1,5 +1,9 @@
 using System.ComponentModel;
 using Daqifi.Desktop.Channel;
+using Daqifi.Desktop.Device;
+using Daqifi.Desktop.Logger;
+using Microsoft.EntityFrameworkCore;
+using ChannelDirection = Daqifi.Core.Channel.ChannelDirection;
 using Xunit;
 
 namespace Daqifi.Avalonia.Tests.Device;
@@ -73,6 +77,91 @@ public sealed class ParkedChannelChangeTests
         await releaseTheDevice();
         await announcedInactive.Task.WaitAsync(Patience);
         Assert.False(channel.IsActive);
+    }
+
+    /// <summary>
+    /// Review of PR #706: an SD log started while an input's enable is still parked must log that
+    /// input. The start used to resend the analog mask from a snapshot taken before the parked
+    /// enable went out, so the board ended on AI0 alone.
+    /// </summary>
+    [Fact]
+    public async Task An_SD_log_started_behind_a_parked_enable_logs_the_parked_input_too()
+    {
+        using var device = new CoreBackedBenchDevice(analogInputs: 2, usb: true);
+        var ai0 = device.AddAnalogInput(0, "AI0");
+        var ai1 = device.AddAnalogInput(1, "AI1");
+        device.AddChannel(ai0);
+        device.SwitchMode(DeviceMode.LogToDevice);
+
+        var releaseTheDevice = await HoldTheDeviceAsync(device);
+        device.AddChannel(ai1);
+        Assert.False(ai1.IsActive, "The enable went out at once, so nothing was parked.");
+
+        var start = Task.Run(device.StartSdCardLogging);
+        await releaseTheDevice();
+        await start.WaitAsync(Patience);
+
+        Assert.True(ai1.IsActive);
+        Assert.Equal("3", device.LastAdcMask()); // AI0 | AI1
+    }
+
+    /// <summary>
+    /// Review of PR #706: a pin's direction set while the device is held reads the old direction
+    /// until the command goes out, and must show the new one when it does.
+    /// </summary>
+    [Fact]
+    public async Task A_direction_set_behind_another_operation_is_shown_when_it_goes_out()
+    {
+        using var device = new CoreBackedBenchDevice(analogInputs: 0, digitalChannels: 2);
+        var dio = device.AddDigitalChannel(0, "DIO0");
+        Assert.False(dio.IsOutput);
+        var shownAsOutput = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        ((INotifyPropertyChanged)dio).PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(DigitalChannel.Direction) && dio.IsOutput)
+            {
+                shownAsOutput.TrySetResult();
+            }
+        };
+
+        var releaseTheDevice = await HoldTheDeviceAsync(device);
+        dio.Direction = ChannelDirection.Output;
+        Assert.False(dio.IsOutput, "The direction went out at once, so nothing was parked.");
+
+        await releaseTheDevice();
+        await shownAsOutput.Task.WaitAsync(Patience);
+        Assert.Equal(ChannelDirection.Output, dio.Direction);
+    }
+
+    /// <summary>
+    /// Review of PR #706: a channel subscribed while its enable is still parked, and switched off
+    /// before the enable lands, must still be unsubscribed. Unsubscribe used to find only an
+    /// active channel, so this one stayed in the active-channel list for good.
+    /// </summary>
+    [Fact]
+    public async Task A_channel_turned_off_before_its_parked_enable_lands_is_unsubscribed()
+    {
+        using var device = new CoreBackedBenchDevice(analogInputs: 1);
+        var channel = device.AddAnalogInput(0, "AI0");
+        var manager = new LoggingManager(new NoDatabase());
+
+        var releaseTheDevice = await HoldTheDeviceAsync(device);
+        device.AddChannel(channel);
+        manager.Subscribe(channel);
+        Assert.False(channel.IsActive, "The enable went out at once, so nothing was parked.");
+
+        manager.Unsubscribe(channel);
+        device.RemoveChannel(channel);
+        await releaseTheDevice();
+
+        Assert.Empty(manager.SubscribedChannels);
+    }
+
+    /// <summary>Nothing on the subscribe path may touch the database.</summary>
+    private sealed class NoDatabase : IDbContextFactory<LoggingContext>
+    {
+        public LoggingContext CreateDbContext() =>
+            throw new InvalidOperationException("Channel subscription must not touch the database.");
     }
 
     /// <summary>

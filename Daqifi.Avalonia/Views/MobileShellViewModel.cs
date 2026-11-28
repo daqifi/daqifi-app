@@ -776,17 +776,18 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
                 _seriesByIndex[channel.Index] = s;
             }
 
-            // Count every channel the device will actually stream — driven off IsActive, not off
-            // the selection or off which channels got a series. Those three agree after the loops
-            // above, and this keeps the readout true to its label even if they ever stop
-            // agreeing: whatever the device streams is what "samples acquired" has to count.
-            // Subscribed BEFORE InitializeStreaming so no sample can arrive uncounted. A re-sync
-            // landing between the snapshot and here leaves a subscription on a replaced instance;
-            // the render tick's re-arm repairs that within 50 ms, before any sample can be lost,
-            // because the device is not streaming yet.
+            // Count every channel the device will actually stream: each one active, and each
+            // selected input, whose enable Core may still be holding behind another operation
+            // (Core 2.0 records it as active only when the command goes out, and the stream starts
+            // straight after; review of PR #706). Whatever the device streams is what "samples
+            // acquired" has to count. Subscribed BEFORE InitializeStreaming so no sample can arrive
+            // uncounted. A re-sync landing between the snapshot and here leaves a subscription on a
+            // replaced instance; the render tick's re-arm repairs that within 50 ms, before any
+            // sample can be lost, because the device is not streaming yet.
             foreach (var channel in device.DataChannels.ToList())
             {
-                if (channel.Type != ChannelType.Analog || channel.IsOutput || !channel.IsActive) { continue; }
+                if (channel.Type != ChannelType.Analog || channel.IsOutput) { continue; }
+                if (!channel.IsActive && !selected.Contains(channel.Index)) { continue; }
                 CountSamplesFrom(channel);
             }
 

@@ -4,6 +4,7 @@ using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Device;
 using Microsoft.Extensions.Logging.Abstractions;
 using AnalogChannel = Daqifi.Desktop.Channel.AnalogChannel;
+using DigitalChannel = Daqifi.Desktop.Channel.DigitalChannel;
 using ConnectionType = Daqifi.Desktop.Device.ConnectionType;
 
 namespace Daqifi.Avalonia.Tests.Device;
@@ -24,17 +25,22 @@ internal class CoreBackedBenchDevice : AbstractStreamingDevice, IDisposable
 {
     private const string AdcMaskCommand = "ENAble:VOLTage:DC ";
 
-    private readonly CapturingTransport _transport = new();
+    private readonly CapturingTransport _transport;
     private readonly RecordingCoreDevice _core;
 
-    public CoreBackedBenchDevice(int analogInputs = 4)
+    /// <param name="analogInputs">How many analog inputs the Core device describes.</param>
+    /// <param name="digitalChannels">How many digital channels the Core device describes.</param>
+    /// <param name="usb">Whether the link is USB, which Core 2.0 requires for SD logging.</param>
+    public CoreBackedBenchDevice(int analogInputs = 4, int digitalChannels = 0, bool usb = false)
     {
+        _transport = new CapturingTransport { IsUsbConnection = usb };
         _core = new RecordingCoreDevice(_transport);
         _core.Connect();
         _core.PopulateChannelsFromStatus(new DaqifiOutMessage
         {
             AnalogInPortNum = (uint)analogInputs,
             AnalogInRes = 65535,
+            DigitalPortNum = (uint)digitalChannels,
         });
         CoreDevice = _core;
 
@@ -58,6 +64,20 @@ internal class CoreBackedBenchDevice : AbstractStreamingDevice, IDisposable
         DataChannels.Add(channel);
         return channel;
     }
+
+    /// <summary>Wraps Core's digital channel <paramref name="channelNumber"/> and adds it, named <paramref name="name"/>.</summary>
+    public DigitalChannel AddDigitalChannel(int channelNumber, string name)
+    {
+        var coreChannel = _core.GetChannelsSnapshot()
+            .OfType<IDigitalChannel>()
+            .Single(c => c.ChannelNumber == channelNumber);
+        var channel = new DigitalChannel(this, coreChannel) { Name = name };
+        DataChannels.Add(channel);
+        return channel;
+    }
+
+    /// <summary>SD operations go to the same Core device, as they do for a USB device.</summary>
+    protected override Daqifi.Core.Device.DaqifiStreamingDevice? CoreDeviceForSd => CoreDevice;
 
     /// <summary>Every command sent to the board, in order.</summary>
     /// <remarks>
