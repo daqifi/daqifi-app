@@ -230,7 +230,7 @@ public class SerialIdentityCasingTests : IDisposable
     private static SerialStreamingDevice WincDevice(string portName, string deviceName, string serial)
     {
         var device = new SerialStreamingDevice(portName, deviceName, serial, firmwareVersion: "3.8.0");
-        device.Metadata.Capabilities.HasWincWifiModule = true;
+        device.Metadata = device.Metadata with { Capabilities = device.Metadata.Capabilities with { HasWincWifiModule = true } };
         return device;
     }
     #endregion
@@ -295,15 +295,15 @@ public class SerialIdentityCasingTests : IDisposable
     {
         private static readonly FirmwareReleaseInfo LatestRelease = new()
         {
-            Version = new FirmwareVersion(3, 9, 0, PreLabel: null, PreNumber: 0),
+            Version = new FirmwareVersion(3, 9, 0, Revision: 0, PreLabel: null, PreNumber: 0),
             TagName = "v3.9.0",
             IsPreRelease = false
         };
 
-        public Task<(string ExtractedPath, string Version)?> DownloadWifiFirmwareAsync(
+        public Task<WifiFirmwareDownloadResult?> DownloadWifiFirmwareAsync(
             string destinationDirectory,
             IProgress<int>? progress = null,
-            CancellationToken cancellationToken = default) => Task.FromResult<(string, string)?>(null);
+            CancellationToken cancellationToken = default) => Task.FromResult<WifiFirmwareDownloadResult?>(null);
 
         public Task<string?> DownloadLatestFirmwareAsync(
             string destinationDirectory,
@@ -350,23 +350,16 @@ public class SerialIdentityCasingTests : IDisposable
         public Task UpdateFirmwareAsync(
             Daqifi.Core.Device.IStreamingDevice device,
             string hexFilePath,
+            FirmwareUpdateTarget? target = null,
             IProgress<FirmwareUpdateProgress>? progress = null,
-            CancellationToken cancellationToken = default) => Task.CompletedTask;
-
-        public Task UpdateFirmwareAsync(
-            Daqifi.Core.Device.IStreamingDevice device,
-            string hexFilePath,
-            IProgress<FirmwareUpdateProgress>? progress,
-            string? targetDevicePath,
-            string? targetLocationKey,
             CancellationToken cancellationToken = default) => Task.CompletedTask;
 
         public Task UpdateWifiModuleAsync(
             Daqifi.Core.Device.IStreamingDevice device,
             string firmwarePath,
+            WifiUpdateOptions? options = null,
             IProgress<FirmwareUpdateProgress>? progress = null,
-            CancellationToken cancellationToken = default,
-            bool skipVersionCheck = false) => Task.CompletedTask;
+            CancellationToken cancellationToken = default) => Task.CompletedTask;
 
         public Task<WifiFirmwareStatus> CheckWifiFirmwareStatusAsync(
             Daqifi.Core.Device.IStreamingDevice device,

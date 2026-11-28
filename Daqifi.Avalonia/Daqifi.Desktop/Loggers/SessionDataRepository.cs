@@ -3,7 +3,7 @@
 // DO NOT manually delete the `// @port:` markers — they link symbols back to
 // the correspondence map.
 
-using Daqifi.Core.Logging.Export;
+using Daqifi.Core.Export;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Helpers;
@@ -298,7 +298,7 @@ public sealed class SessionDataRepository
     {
         return rows
             .DistinctBy(r => (r.DeviceSerialNo, r.ChannelName))
-            .OrderBy(r => r.ChannelName, ChannelNameComparer.Instance)
+            .OrderBy(r => r.ChannelName, ChannelNameComparer.Default)
             .ToList();
     }
     #endregion

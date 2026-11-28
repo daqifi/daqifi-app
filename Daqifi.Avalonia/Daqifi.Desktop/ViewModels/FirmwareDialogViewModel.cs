@@ -153,7 +153,7 @@ public partial class FirmwareDialogViewModel : ObservableObject
         _watcher = App.ServiceProvider?.GetService<IBootloaderWatcher>();
         _targetDevicePath = targetDevicePath;
 
-        _coreDevice = new BootloaderSessionStreamingDeviceAdapter(hidDeviceName ?? "DAQiFi Bootloader");
+        _coreDevice = new Daqifi.Core.Device.BootloaderSessionDevice(hidDeviceName ?? "DAQiFi Bootloader");
 
         _ = LoadFirmwareOptionsAsync();
     }
@@ -316,8 +316,8 @@ public partial class FirmwareDialogViewModel : ObservableObject
                 await _firmwareUpdateService.UpdateFirmwareAsync(
                     _coreDevice,
                     FirmwareFilePath,
+                    new FirmwareUpdateTarget { DevicePath = _targetDevicePath },
                     progress,
-                    _targetDevicePath,
                     _updateCts.Token);
             }
             else
@@ -326,8 +326,8 @@ public partial class FirmwareDialogViewModel : ObservableObject
                 await _firmwareUpdateService.UpdateFirmwareAsync(
                     _coreDevice,
                     FirmwareFilePath,
-                    progress,
-                    _updateCts.Token);
+                    progress: progress,
+                    cancellationToken: _updateCts.Token);
             }
 
             IsUploadComplete = true;

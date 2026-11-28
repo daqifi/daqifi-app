@@ -23,7 +23,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Daqifi.Core.Firmware;
 using Daqifi.Desktop.Device.Firmware;
 using Daqifi.Desktop.Device.SerialDevice;
-using ILanChipInfoProvider = Daqifi.Core.Firmware.ILanChipInfoProvider;
+using IWifiChipInfoProvider = Daqifi.Core.Firmware.IWifiChipInfoProvider;
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.ComponentModel;
@@ -37,7 +37,7 @@ using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Daqifi.Core.Device.SdCard;
-using Daqifi.Core.Logging.Export;
+using Daqifi.Core.Export;
 
 namespace Daqifi.Desktop.ViewModels;
 
@@ -2768,7 +2768,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
                 // Sort channels naturally by name before adding to collections
                 var sortedChannels = LoggingManager.Instance.SubscribedChannels
-                    .OrderBy(channel => channel.Name, ChannelNameComparer.Instance);
+                    .OrderBy(channel => channel.Name, ChannelNameComparer.Default);
 
                 foreach (var channel in sortedChannels)
                 {
@@ -3246,7 +3246,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             if (device.ConnectionType != Device.ConnectionType.Usb ||
                 !device.HasWincWifiModule ||
                 device is not SerialStreamingDevice serialStreamingDevice ||
-                serialStreamingDevice is not ILanChipInfoProvider lanChipProvider)
+                serialStreamingDevice is not IWifiChipInfoProvider lanChipProvider)
             {
                 continue;
             }
@@ -3284,7 +3284,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                 // Keep the whole probe result, not just .ChipInfo: when nothing was read, the
                 // result is the only record of WHY, and the outcome line below is the only one
                 // that survives the app's Information+ log floor (see DescribeUnreadableModule).
-                var probe = await lanChipProvider.GetLanChipInfoWithRetryAsync(
+                var probe = await lanChipProvider.GetWifiChipInfoWithRetryAsync(
                     FirmwareUpdateCoordinator.WifiChipInfoRetryOptions,
                     _firmwareLogger,
                     wifiCheckToken);

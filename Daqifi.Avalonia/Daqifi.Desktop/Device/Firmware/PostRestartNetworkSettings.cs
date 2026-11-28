@@ -92,7 +92,7 @@ public static class PostRestartNetworkSettings
         var wait = timeout ?? DefaultTimeout;
         var reply = new TaskCompletionSource<DaqifiOutMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        void OnStatus(DaqifiOutMessage message) => reply.TrySetResult(message);
+        void OnStatus(object? sender, MessageReceivedEventArgs e) => reply.TrySetResult(e.Message);
 
         // Subscribe before the request, so a device that answers immediately cannot be missed.
         coreDevice.StatusMessageReceived += OnStatus;

@@ -55,7 +55,7 @@ public class DaqifiStreamingDevice : AbstractStreamingDevice
     {
         ArgumentNullException.ThrowIfNull(deviceInfo);
 
-        if (deviceInfo.IPAddress == null)
+        if (deviceInfo.IpAddress == null)
         {
             throw new ArgumentException("WiFi device discovery info must include an IP address.", nameof(deviceInfo));
         }
@@ -66,10 +66,13 @@ public class DaqifiStreamingDevice : AbstractStreamingDevice
         }
 
         Name = deviceInfo.Name;
-        Metadata.SerialNumber = deviceInfo.SerialNumber;
-        Metadata.IpAddress = deviceInfo.IPAddress.ToString();
-        Metadata.MacAddress = deviceInfo.MacAddress ?? string.Empty;
-        Metadata.FirmwareVersion = deviceInfo.FirmwareVersion;
+        Metadata = Metadata with
+        {
+            SerialNumber = deviceInfo.SerialNumber,
+            IpAddress = deviceInfo.IpAddress.ToString(),
+            MacAddress = deviceInfo.MacAddress ?? string.Empty,
+            FirmwareVersion = deviceInfo.FirmwareVersion,
+        };
         Port = deviceInfo.Port.Value;
         IsPowerOn = deviceInfo.IsPowerOn;
         IsStreaming = false;
@@ -96,7 +99,7 @@ public class DaqifiStreamingDevice : AbstractStreamingDevice
         ArgumentOutOfRangeException.ThrowIfGreaterThan(port, 65535);
 
         Name = string.IsNullOrWhiteSpace(name) ? "DAQiFi Device" : name;
-        Metadata.IpAddress = ipAddress.ToString();
+        Metadata = Metadata with { IpAddress = ipAddress.ToString() };
         Port = port;
         IsPowerOn = true;
         IsStreaming = false;
@@ -169,12 +172,11 @@ public class DaqifiStreamingDevice : AbstractStreamingDevice
             InitializeDevice = false
         };
 
-        var connectedDevice = DaqifiDeviceFactory.ConnectTcp(IpAddress, Port, options);
-        if (connectedDevice is not CoreStreamingDevice coreDevice)
-        {
-            connectedDevice.Dispose();
-            throw new InvalidOperationException("Connected Core device does not support streaming operations.");
-        }
+        // Core 2.0 removed the blocking ConnectTcp. The connect template is synchronous, so the
+        // async factory runs off the caller's context: its continuations must not need a UI
+        // thread that this call is blocking.
+        var coreDevice = Task.Run(() => DaqifiDeviceFactory.ConnectTcpAsync(IpAddress, Port, options))
+            .GetAwaiter().GetResult();
 
         if (!coreDevice.IsConnected)
         {

@@ -1,3 +1,4 @@
+using Daqifi.Core.Communication.Messages;
 using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Core.Device;
 using Daqifi.Core.Device.SdCard;
@@ -172,17 +173,19 @@ public sealed class SdCardImportDeviceDisconnectTests : IDisposable
     /// </summary>
     private static RecordingStreamingDevice Nyquist() => new("SN-548")
     {
-        SdCardConfiguration = new SdCardDeviceConfiguration(
-            AnalogPortCount: AnalogCount,
-            DigitalPortCount: DigitalCount,
-            TimestampFrequency: DeviceClockHz,
-            DeviceSerialNumber: "SN-548",
-            DevicePartNumber: "Nq1",
-            FirmwareRevision: "3.8.0",
-            CalibrationValues: Enumerable.Repeat((1.0, 0.0), AnalogCount).ToArray(),
-            Resolution: Resolution,
-            PortRange: Enumerable.Repeat(PortRange, AnalogCount).ToArray(),
-            InternalScaleM: Enumerable.Repeat(1.0, AnalogCount).ToArray())
+        SdCardConfiguration = new SdCardDeviceConfiguration
+        {
+            AnalogPortCount = AnalogCount,
+            DigitalPortCount = DigitalCount,
+            TimestampFrequencyHz = DeviceClockHz,
+            DeviceSerialNumber = "SN-548",
+            DevicePartNumber = "Nq1",
+            FirmwareVersion = "3.8.0",
+            CalibrationValues = Enumerable.Repeat((1.0, 0.0), AnalogCount).ToArray(),
+            FullScaleCount = Resolution,
+            PortRange = Enumerable.Repeat(PortRange, AnalogCount).ToArray(),
+            InternalScaleM = Enumerable.Repeat(1.0, AnalogCount).ToArray(),
+        }
     };
 
     /// <summary>
@@ -213,7 +216,7 @@ public sealed class SdCardImportDeviceDisconnectTests : IDisposable
             }
         }
 
-        return new SdCardDownloadResult(name, new FileInfo(path).Length, TimeSpan.Zero, path);
+        return new SdCardDownloadResult { FileName = name, SizeInBytes = new FileInfo(path).Length, Duration = TimeSpan.Zero, FilePath = path };
     }
 
     private SdCardSessionImporter Importer() => new(Factory());

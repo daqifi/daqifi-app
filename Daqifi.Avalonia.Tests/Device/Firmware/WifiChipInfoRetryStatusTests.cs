@@ -25,7 +25,7 @@ namespace Daqifi.Avalonia.Tests.Device.Firmware;
 /// "Waiting for device to finish starting up before checking WiFi firmware version..." between
 /// attempts. #310 deleted that, together with the app's own copy of the retry loop, because Core's
 /// loop gave no per-attempt signal. Core 1.10.0 reports each attempt that reads nothing
-/// (<see cref="LanChipInfoRetryOptions.Progress"/>, daqifi-core#745), so the message is back and
+/// (<see cref="WifiChipInfoRetryOptions.Progress"/>, daqifi-core#745), so the message is back and
 /// the loop is still Core's.
 /// </para>
 ///
@@ -33,7 +33,7 @@ namespace Daqifi.Avalonia.Tests.Device.Firmware;
 /// The coordinator runs on a <see cref="SerialTestUi"/> thread. It has a synchronization context,
 /// as Avalonia's dispatcher does, so the <see cref="Progress{T}"/> sink posts to it in the order
 /// production does. Thus these tests can assert the order the user sees, not only that a write
-/// occurred at some time. No hardware: a scripted <see cref="ILanChipInfoProvider"/> answers for
+/// occurred at some time. No hardware: a scripted <see cref="IWifiChipInfoProvider"/> answers for
 /// the module. Three tests spend the app's real two-second pause, so the class takes about eight
 /// seconds.
 /// </para>
@@ -195,8 +195,8 @@ public class WifiChipInfoRetryStatusTests : IDisposable
     }
 
     #region Helpers
-    private static LanChipInfo Chip(string version) =>
-        new() { ChipId = 0x1503A0, FwVersion = version, BuildDate = "2020-01-01" };
+    private static WifiChipInfo Chip(string version) =>
+        new() { ChipId = 0x1503A0, FirmwareVersion = version, BuildDate = "2020-01-01" };
 
     /// <summary>
     /// The shell, with debug mode on and its UI-thread check answering "yes". Debug mode gates the
@@ -238,21 +238,21 @@ public class WifiChipInfoRetryStatusTests : IDisposable
     #region Fakes
     /// <summary>
     /// A USB device with a WINC module whose answer to each version query is scripted; null is an
-    /// attempt that reads nothing. Re-implementing <see cref="ILanChipInfoProvider"/> sends the
+    /// attempt that reads nothing. Re-implementing <see cref="IWifiChipInfoProvider"/> sends the
     /// coordinator's probe to the script instead of to a Core device. With no Core device,
     /// <c>PowerOnWifiModule</c> sends nothing.
     /// </summary>
-    private sealed class ScriptedWincDevice : SerialStreamingDevice, ILanChipInfoProvider
+    private sealed class ScriptedWincDevice : SerialStreamingDevice, IWifiChipInfoProvider
     {
-        private readonly LanChipInfo?[] _answers;
+        private readonly WifiChipInfo?[] _answers;
         private readonly bool _connected;
 
-        private ScriptedWincDevice(LanChipInfo?[] answers, bool connected)
+        private ScriptedWincDevice(WifiChipInfo?[] answers, bool connected)
             : base("COM-TEST-308", "Nq1", "SN-0308", firmwareVersion: "3.9.0")
         {
             _answers = answers;
             _connected = connected;
-            Metadata.Capabilities.HasWincWifiModule = true;
+            Metadata = Metadata with { Capabilities = Metadata.Capabilities with { HasWincWifiModule = true } };
         }
 
         /// <summary>
@@ -261,7 +261,7 @@ public class WifiChipInfoRetryStatusTests : IDisposable
         /// <paramref name="connected"/>. The coordinator tests keep the default: with no Core
         /// device, <see cref="IsConnected"/> is false, as before.
         /// </summary>
-        public static ScriptedWincDevice That(LanChipInfo?[] answers, bool connected = false) =>
+        public static ScriptedWincDevice That(WifiChipInfo?[] answers, bool connected = false) =>
             new(answers, connected);
 
         public override bool IsConnected => _connected;
@@ -272,7 +272,7 @@ public class WifiChipInfoRetryStatusTests : IDisposable
         /// <summary>Runs during each query, before it answers.</summary>
         public Action? OnQuery { get; set; }
 
-        public new Task<LanChipInfo?> GetLanChipInfoAsync(CancellationToken cancellationToken = default)
+        public new Task<WifiChipInfo?> GetWifiChipInfoAsync(CancellationToken cancellationToken = default)
         {
             var answer = Queries < _answers.Length ? _answers[Queries] : null;
             Queries++;
@@ -329,7 +329,7 @@ public class WifiChipInfoRetryStatusTests : IDisposable
     /// <summary>The version check never downloads; a call here fails the test.</summary>
     private sealed class UnreachableDownloadService : IFirmwareDownloadService
     {
-        public Task<(string ExtractedPath, string Version)?> DownloadWifiFirmwareAsync(
+        public Task<WifiFirmwareDownloadResult?> DownloadWifiFirmwareAsync(
             string destinationDirectory,
             IProgress<int>? progress = null,
             CancellationToken cancellationToken = default) => throw new NotSupportedException();
@@ -373,23 +373,16 @@ public class WifiChipInfoRetryStatusTests : IDisposable
         public Task UpdateFirmwareAsync(
             Daqifi.Core.Device.IStreamingDevice device,
             string hexFilePath,
+            FirmwareUpdateTarget? target = null,
             IProgress<FirmwareUpdateProgress>? progress = null,
-            CancellationToken cancellationToken = default) => throw new NotSupportedException();
-
-        public Task UpdateFirmwareAsync(
-            Daqifi.Core.Device.IStreamingDevice device,
-            string hexFilePath,
-            IProgress<FirmwareUpdateProgress>? progress,
-            string? targetDevicePath,
-            string? targetLocationKey,
             CancellationToken cancellationToken = default) => throw new NotSupportedException();
 
         public Task UpdateWifiModuleAsync(
             Daqifi.Core.Device.IStreamingDevice device,
             string firmwarePath,
+            WifiUpdateOptions? options = null,
             IProgress<FirmwareUpdateProgress>? progress = null,
-            CancellationToken cancellationToken = default,
-            bool skipVersionCheck = false) => throw new NotSupportedException();
+            CancellationToken cancellationToken = default) => throw new NotSupportedException();
 
         public Task<WifiFirmwareStatus> CheckWifiFirmwareStatusAsync(
             Daqifi.Core.Device.IStreamingDevice device,

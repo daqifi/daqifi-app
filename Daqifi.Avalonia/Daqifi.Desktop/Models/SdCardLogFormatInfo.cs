@@ -7,7 +7,7 @@ namespace Daqifi.Desktop.Models;
 /// User-facing presentation for the SD card log formats Core can parse.
 /// </summary>
 /// <remarks>
-/// Core's <see cref="SdCardFileParserFactory"/> is the single authority on which extensions are
+/// Core's <see cref="SdCardLogFile"/> is the single authority on which extensions are
 /// recognized and which format each maps to; this type only supplies the display text and the
 /// file-picker filters built from that list. Keeping the extension list out of the app means a
 /// format Core gains is offered for import automatically, and one it drops stops being offered —
@@ -43,7 +43,7 @@ public static class SdCardLogFormatInfo
     public static string DisplayNameFor(string fileName)
     {
         if (string.IsNullOrWhiteSpace(fileName) ||
-            !SdCardFileParserFactory.TryDetectFormat(fileName, out var format))
+            !SdCardLogFile.TryDetectFormat(fileName, out var format))
         {
             return UNKNOWN_FORMAT_DISPLAY;
         }
@@ -72,7 +72,7 @@ public static class SdCardLogFormatInfo
     {
         // "*.bin" rather than a bare ".bin" so the label lookup's Path.GetExtension sees a file
         // name that has an extension, not a name that merely starts with a dot.
-        var patterns = SdCardFileParserFactory.SupportedExtensions
+        var patterns = SdCardLogFile.SupportedExtensions
             .Select(extension => $"*{extension}")
             .ToList();
 

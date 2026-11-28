@@ -237,10 +237,10 @@ public class FirmwareUpdateCancellationTests : IDisposable
     private static WireHarness ConnectedWincDevice()
     {
         var transport = new Daqifi.Avalonia.Tests.Device.CapturingTransport();
-        var core = new DaqifiStreamingDevice("core", transport, NullLogger.Instance);
+        var core = new TestCoreDevice("core", transport, NullLogger.Instance);
         core.Connect();
         var device = new SerialStreamingDevice("COM-TEST-409", core);
-        device.Metadata.Capabilities.HasWincWifiModule = true;
+        device.Metadata = device.Metadata with { Capabilities = device.Metadata.Capabilities with { HasWincWifiModule = true } };
         return new WireHarness(transport, core, device);
     }
 
@@ -270,7 +270,7 @@ public class FirmwareUpdateCancellationTests : IDisposable
     private static SerialStreamingDevice WincDevice()
     {
         var device = new SerialStreamingDevice("COM-TEST-234");
-        device.Metadata.Capabilities.HasWincWifiModule = true;
+        device.Metadata = device.Metadata with { Capabilities = device.Metadata.Capabilities with { HasWincWifiModule = true } };
         return device;
     }
     #endregion
@@ -297,7 +297,7 @@ public class FirmwareUpdateCancellationTests : IDisposable
         /// <summary>Frees any parked call so a failing test cannot leak it past teardown.</summary>
         public void ReleaseAll() => _release.Cancel();
 
-        public async Task<(string ExtractedPath, string Version)?> DownloadWifiFirmwareAsync(
+        public async Task<WifiFirmwareDownloadResult?> DownloadWifiFirmwareAsync(
             string destinationDirectory,
             IProgress<int>? progress = null,
             CancellationToken cancellationToken = default)
@@ -368,27 +368,25 @@ public class FirmwareUpdateCancellationTests : IDisposable
         public Task UpdateFirmwareAsync(
             Daqifi.Core.Device.IStreamingDevice device,
             string hexFilePath,
+            FirmwareUpdateTarget? target = null,
             IProgress<FirmwareUpdateProgress>? progress = null,
-            CancellationToken cancellationToken = default) => Task.CompletedTask;
-
-        public Task UpdateFirmwareAsync(
-            Daqifi.Core.Device.IStreamingDevice device,
-            string hexFilePath,
-            IProgress<FirmwareUpdateProgress>? progress,
-            string? targetDevicePath,
-            string? targetLocationKey,
             CancellationToken cancellationToken = default)
         {
-            OnPic32Flash?.Invoke();
+            // Only a targeted flash (the coordinator's path) runs the hook; an untargeted one is a no-op.
+            if (target is not null)
+            {
+                OnPic32Flash?.Invoke();
+            }
+
             return Task.CompletedTask;
         }
 
         public Task UpdateWifiModuleAsync(
             Daqifi.Core.Device.IStreamingDevice device,
             string firmwarePath,
+            WifiUpdateOptions? options = null,
             IProgress<FirmwareUpdateProgress>? progress = null,
-            CancellationToken cancellationToken = default,
-            bool skipVersionCheck = false) => Task.CompletedTask;
+            CancellationToken cancellationToken = default) => Task.CompletedTask;
 
         public Task<WifiFirmwareStatus> CheckWifiFirmwareStatusAsync(
             Daqifi.Core.Device.IStreamingDevice device,

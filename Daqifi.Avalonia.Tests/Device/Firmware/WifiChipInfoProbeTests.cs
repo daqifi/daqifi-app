@@ -23,13 +23,13 @@ namespace Daqifi.Avalonia.Tests.Device.Firmware;
 /// The app used to hand-roll this loop in two places (the firmware coordinator and the
 /// connect-time probe in <c>DaqifiViewModel</c>), each a copy of the loop Daqifi.Core already
 /// owns. These tests exercise the app's retry <em>policy</em> composed with Core's
-/// <see cref="LanChipInfoProviderExtensions.GetLanChipInfoWithRetryAsync"/> mechanism, which is
+/// <see cref="WifiChipInfoProviderExtensions.GetWifiChipInfoWithRetryAsync"/> mechanism, which is
 /// the pairing the app actually ships — so they hold across that unification rather than
 /// describing whichever copy happened to run.
 /// </para>
 ///
 /// <para>
-/// No hardware: the probe's only seam is <see cref="ILanChipInfoProvider"/>, so a scripted fake
+/// No hardware: the probe's only seam is <see cref="IWifiChipInfoProvider"/>, so a scripted fake
 /// says what the module would have said.
 /// </para>
 /// </summary>
@@ -43,7 +43,7 @@ public class WifiChipInfoProbeTests
     /// restated here, so these tests fail when the budget changes instead of describing a copy
     /// of it that nothing uses.
     /// </summary>
-    private static LanChipInfoRetryOptions AppPolicy() =>
+    private static WifiChipInfoRetryOptions AppPolicy() =>
         FirmwareUpdateCoordinator.WifiChipInfoRetryOptions;
 
     /// <summary>
@@ -51,7 +51,7 @@ public class WifiChipInfoProbeTests
     /// <see cref="The_probe_budget_is_three_attempts_two_seconds_apart_with_no_ceiling_and_no_lan_kick"/>;
     /// spending it for real here would only make these tests slow.
     /// </summary>
-    private static LanChipInfoRetryOptions FastPolicy() => AppPolicy() with { RetryDelay = TimeSpan.Zero };
+    private static WifiChipInfoRetryOptions FastPolicy() => AppPolicy() with { RetryDelay = TimeSpan.Zero };
 
     /// <summary>
     /// The budget itself, spelled out. A probe that gives up after one attempt is what reflashes
@@ -63,10 +63,10 @@ public class WifiChipInfoProbeTests
     {
         var policy = AppPolicy();
 
-        Assert.Equal(3, policy.MaxAttempts);
+        Assert.Equal(3, policy.MaximumAttempts);
         Assert.Equal(TimeSpan.FromSeconds(2), policy.RetryDelay);
         Assert.Equal(Timeout.InfiniteTimeSpan, policy.TotalTimeout);
-        Assert.False(policy.KickLanApplyOnNotInitialized);
+        Assert.False(policy.KickWifiApplyOnNotInitialized);
     }
 
     /// <summary>
@@ -78,7 +78,7 @@ public class WifiChipInfoProbeTests
     {
         var device = ScriptedProvider.ThatAlwaysThrows();
 
-        var result = await device.GetLanChipInfoWithRetryAsync(FastPolicy());
+        var result = await device.GetWifiChipInfoWithRetryAsync(FastPolicy());
 
         Assert.Equal(3, device.Calls);
         Assert.False(result.Succeeded);
@@ -94,18 +94,18 @@ public class WifiChipInfoProbeTests
     {
         var device = ScriptedProvider.That(
             Outcome.Throws(new InvalidOperationException("WINC still starting")),
-            Outcome.Throws(new LanNotInitializedException("SCPI -200")),
+            Outcome.Throws(new WifiNotInitializedException("SCPI -200")),
             Outcome.Returns(ChipInfo("19.7.7")));
 
-        var result = await device.GetLanChipInfoWithRetryAsync(FastPolicy());
+        var result = await device.GetWifiChipInfoWithRetryAsync(FastPolicy());
 
         Assert.Equal(3, device.Calls);
         Assert.True(result.Succeeded);
-        Assert.Equal("19.7.7", result.ChipInfo!.FwVersion);
+        Assert.Equal("19.7.7", result.ChipInfo!.FirmwareVersion);
     }
 
     /// <summary>
-    /// An unrecognized response comes back as a null <see cref="LanChipInfo"/> rather than an
+    /// An unrecognized response comes back as a null <see cref="WifiChipInfo"/> rather than an
     /// exception, and has to be retried just the same — it is the same transient startup window.
     /// </summary>
     [Fact]
@@ -116,10 +116,10 @@ public class WifiChipInfoProbeTests
             Outcome.Returns(null),
             Outcome.Returns(ChipInfo("19.5.4")));
 
-        var result = await device.GetLanChipInfoWithRetryAsync(FastPolicy());
+        var result = await device.GetWifiChipInfoWithRetryAsync(FastPolicy());
 
         Assert.Equal(3, device.Calls);
-        Assert.Equal("19.5.4", result.ChipInfo!.FwVersion);
+        Assert.Equal("19.5.4", result.ChipInfo!.FirmwareVersion);
     }
 
     /// <summary>
@@ -135,7 +135,7 @@ public class WifiChipInfoProbeTests
         await cts.CancelAsync();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
-            () => device.GetLanChipInfoWithRetryAsync(FastPolicy(), cancellationToken: cts.Token));
+            () => device.GetWifiChipInfoWithRetryAsync(FastPolicy(), cancellationToken: cts.Token));
 
         Assert.Equal(0, device.Calls);
     }
@@ -152,7 +152,7 @@ public class WifiChipInfoProbeTests
         using var cts = new CancellationTokenSource();
 
         // A pause long enough that the probe is certainly still inside it when Cancel arrives.
-        var probe = device.GetLanChipInfoWithRetryAsync(
+        var probe = device.GetWifiChipInfoWithRetryAsync(
             AppPolicy() with { RetryDelay = TimeSpan.FromMinutes(1) },
             cancellationToken: cts.Token);
 
@@ -168,18 +168,18 @@ public class WifiChipInfoProbeTests
     /// into a multi-minute reflash — but they mean opposite things to whoever reads the log
     /// afterwards: a WINC still booting (SCPI <c>-200</c>) says the retry budget was too small,
     /// while a module that never answered may be genuinely dead. Core tells the two apart in
-    /// <c>WasLanNotInitialized</c>; before this the app discarded it and logged one sentence for
+    /// <c>WasWifiNotInitialized</c>; before this the app discarded it and logged one sentence for
     /// both, and Core's own per-attempt lines are <c>LogDebug</c>, which never reach the file.
     /// </summary>
     [Fact]
     public async Task A_module_stuck_uninitialized_reads_differently_from_one_that_never_answered()
     {
         var stuckUninitialized = await ScriptedProvider
-            .ThatAlwaysThrows(new LanNotInitializedException("SCPI -200"))
-            .GetLanChipInfoWithRetryAsync(FastPolicy());
+            .ThatAlwaysThrows(new WifiNotInitializedException("SCPI -200"))
+            .GetWifiChipInfoWithRetryAsync(FastPolicy());
         var neverAnswered = await ScriptedProvider
             .ThatAlwaysThrows(new TimeoutException("serial read timed out"))
-            .GetLanChipInfoWithRetryAsync(FastPolicy());
+            .GetWifiChipInfoWithRetryAsync(FastPolicy());
 
         // Same outcome — which is exactly why the outcome alone was not enough.
         Assert.Null(stuckUninitialized.ChipInfo);
@@ -195,7 +195,7 @@ public class WifiChipInfoProbeTests
     }
 
     /// <summary>
-    /// Neither clause may claim more than the flag establishes. <c>WasLanNotInitialized</c>
+    /// Neither clause may claim more than the flag establishes. <c>WasWifiNotInitialized</c>
     /// classifies the <em>terminal</em> attempt only, so a field log must not assert what earlier
     /// attempts did, nor name the specific error that ended the probe — Core resets the flag after
     /// any other failure, and that failure can be a timeout, an unparseable response, or any other
@@ -205,11 +205,11 @@ public class WifiChipInfoProbeTests
     public async Task Neither_clause_claims_a_probe_history_or_a_specific_terminal_error()
     {
         var stuck = FirmwareUpdateCoordinator.DescribeUnreadableModule(
-            await ScriptedProvider.ThatAlwaysThrows(new LanNotInitializedException("SCPI -200"))
-                .GetLanChipInfoWithRetryAsync(FastPolicy()));
+            await ScriptedProvider.ThatAlwaysThrows(new WifiNotInitializedException("SCPI -200"))
+                .GetWifiChipInfoWithRetryAsync(FastPolicy()));
         var other = FirmwareUpdateCoordinator.DescribeUnreadableModule(
             await ScriptedProvider.ThatAlwaysThrows(new InvalidOperationException("something else"))
-                .GetLanChipInfoWithRetryAsync(FastPolicy()));
+                .GetWifiChipInfoWithRetryAsync(FastPolicy()));
 
         // Scoped to the attempt the flag actually describes.
         Assert.Contains("final attempt", stuck, StringComparison.OrdinalIgnoreCase);
@@ -231,8 +231,8 @@ public class WifiChipInfoProbeTests
     public async Task The_reason_composes_onto_the_existing_outcome_line()
     {
         var probe = await ScriptedProvider
-            .ThatAlwaysThrows(new LanNotInitializedException("SCPI -200"))
-            .GetLanChipInfoWithRetryAsync(FastPolicy());
+            .ThatAlwaysThrows(new WifiNotInitializedException("SCPI -200"))
+            .GetWifiChipInfoWithRetryAsync(FastPolicy());
 
         var reason = FirmwareUpdateCoordinator.DescribeUnreadableModule(probe);
 
@@ -245,7 +245,7 @@ public class WifiChipInfoProbeTests
     /// The regression this change could itself introduce: a module that answered is not
     /// unreadable, so the lines that report a real version — "is up to date (19.7.7)" and a
     /// genuine "needs a flash (reported: 19.5.4…)" — must not gain a failure clause. Core
-    /// documents <c>WasLanNotInitialized</c> as meaningless when <c>ChipInfo</c> is non-null, so
+    /// documents <c>WasWifiNotInitialized</c> as meaningless when <c>ChipInfo</c> is non-null, so
     /// reading it there would print a reason for a probe that never failed.
     /// </summary>
     [Fact]
@@ -254,16 +254,16 @@ public class WifiChipInfoProbeTests
         // An answer that arrives only after a not-initialized attempt — so the flag's underlying
         // condition genuinely occurred during this probe, and must still not be reported.
         var probe = await ScriptedProvider.That(
-                Outcome.Throws(new LanNotInitializedException("SCPI -200")),
+                Outcome.Throws(new WifiNotInitializedException("SCPI -200")),
                 Outcome.Returns(ChipInfo("19.5.4")))
-            .GetLanChipInfoWithRetryAsync(FastPolicy());
+            .GetWifiChipInfoWithRetryAsync(FastPolicy());
 
         Assert.NotNull(probe.ChipInfo);
         Assert.Equal(string.Empty, FirmwareUpdateCoordinator.DescribeUnreadableModule(probe));
     }
 
     /// <summary>
-    /// <c>WasLanNotInitialized</c> describes the <em>terminal</em> failure — Core resets it on any
+    /// <c>WasWifiNotInitialized</c> describes the <em>terminal</em> failure — Core resets it on any
     /// other kind — so a module that reported <c>-200</c> twice and then timed out must not read as
     /// the self-clearing case. Getting that backwards would tell support to wait out a module that
     /// is actually dead. Equally, it must not read as "never reported an uninitialized state",
@@ -273,13 +273,13 @@ public class WifiChipInfoProbeTests
     public async Task An_early_uninitialized_report_neither_survives_nor_is_denied()
     {
         var probe = await ScriptedProvider.That(
-                Outcome.Throws(new LanNotInitializedException("SCPI -200")),
-                Outcome.Throws(new LanNotInitializedException("SCPI -200")),
+                Outcome.Throws(new WifiNotInitializedException("SCPI -200")),
+                Outcome.Throws(new WifiNotInitializedException("SCPI -200")),
                 Outcome.Throws(new TimeoutException("serial read timed out")))
-            .GetLanChipInfoWithRetryAsync(FastPolicy());
+            .GetWifiChipInfoWithRetryAsync(FastPolicy());
 
         Assert.Null(probe.ChipInfo);
-        Assert.False(probe.WasLanNotInitialized);
+        Assert.False(probe.WasWifiNotInitialized);
 
         var reason = FirmwareUpdateCoordinator.DescribeUnreadableModule(probe);
 
@@ -291,13 +291,13 @@ public class WifiChipInfoProbeTests
     }
 
     #region Helpers
-    private static LanChipInfo ChipInfo(string version) =>
-        new() { ChipId = 0x1503A0, FwVersion = version, BuildDate = "2020-01-01" };
+    private static WifiChipInfo ChipInfo(string version) =>
+        new() { ChipId = 0x1503A0, FirmwareVersion = version, BuildDate = "2020-01-01" };
 
     /// <summary>One scripted answer from the WiFi module.</summary>
-    private sealed record Outcome(LanChipInfo? Value, Exception? Error)
+    private sealed record Outcome(WifiChipInfo? Value, Exception? Error)
     {
-        public static Outcome Returns(LanChipInfo? value) => new(value, null);
+        public static Outcome Returns(WifiChipInfo? value) => new(value, null);
         public static Outcome Throws(Exception error) => new(null, error);
     }
 
@@ -306,7 +306,7 @@ public class WifiChipInfoProbeTests
     /// actually asked. Deliberately not an <c>IStreamingDevice</c>: the probe can only send a
     /// <c>LAN:APPLY</c> kick through one, so this fake also proves nothing was kicked.
     /// </summary>
-    private sealed class ScriptedProvider : ILanChipInfoProvider
+    private sealed class ScriptedProvider : IWifiChipInfoProvider
     {
         private readonly Outcome[] _script;
         private readonly Outcome _fallback;
@@ -333,14 +333,14 @@ public class WifiChipInfoProbeTests
 
         public Task WaitForFirstCallAsync() => _firstCall.Task.WaitAsync(UnwindTimeout);
 
-        public Task<LanChipInfo?> GetLanChipInfoAsync(CancellationToken cancellationToken = default)
+        public Task<WifiChipInfo?> GetWifiChipInfoAsync(CancellationToken cancellationToken = default)
         {
             var outcome = Calls < _script.Length ? _script[Calls] : _fallback;
             Calls++;
             _firstCall.TrySetResult();
 
             return outcome.Error is not null
-                ? Task.FromException<LanChipInfo?>(outcome.Error)
+                ? Task.FromException<WifiChipInfo?>(outcome.Error)
                 : Task.FromResult(outcome.Value);
         }
     }

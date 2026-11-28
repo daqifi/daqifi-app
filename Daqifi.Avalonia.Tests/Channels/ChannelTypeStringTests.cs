@@ -35,7 +35,10 @@ public class ChannelTypeStringTests
 
         public override ChannelType Type => isAnalog ? ChannelType.Analog : ChannelType.Digital;
 
-        public override bool IsActive { get; set; }
+        // Core 2.0 makes the production IsActive read-only; a test sets this double's.
+        public override bool IsActive => Active;
+
+        public bool Active { get; set; }
 
         public override bool IsDigital => isDigital;
 

@@ -25,14 +25,14 @@ public class FriendlyNameRuleTests
         { "backslash", "a\\b" },
         { "accented letter", "Café" },
         { "tab", "Lab\tA" },
-        { "too long", new string('x', ScpiMessageProducer.MaxFriendlyNameLength + 1) },
+        { "too long", new string('x', ScpiMessageProducer.MaximumFriendlyNameLength + 1) },
     };
 
     public static TheoryData<string> AcceptedNames => new()
     {
         "Lab Nyquist",
         "x",
-        new string('x', ScpiMessageProducer.MaxFriendlyNameLength),
+        new string('x', ScpiMessageProducer.MaximumFriendlyNameLength),
         "Rig #1 (bench) - it's ok!",
     };
 
@@ -66,7 +66,7 @@ public class FriendlyNameRuleTests
     [Fact]
     public void The_length_messages_state_cores_limit()
     {
-        var max = ScpiMessageProducer.MaxFriendlyNameLength;
+        var max = ScpiMessageProducer.MaximumFriendlyNameLength;
 
         Assert.Equal(max, FriendlyNameRule.MaxLength);
         Assert.Contains($"1 to {max}", FriendlyNameRule.Describe(""));
@@ -101,9 +101,9 @@ public class FriendlyNameRuleTests
     [Fact]
     public void A_bad_character_is_reported_before_the_length()
     {
-        var name = new string('x', ScpiMessageProducer.MaxFriendlyNameLength - 1) + "\U0001F52C";
+        var name = new string('x', ScpiMessageProducer.MaximumFriendlyNameLength - 1) + "\U0001F52C";
 
-        Assert.True(name.Length > ScpiMessageProducer.MaxFriendlyNameLength);
+        Assert.True(name.Length > ScpiMessageProducer.MaximumFriendlyNameLength);
         Assert.Contains("emoji", FriendlyNameRule.Describe(name));
     }
 }

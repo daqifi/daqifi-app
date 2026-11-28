@@ -53,22 +53,9 @@ public class AnalogChannel : AbstractChannel
     public override ChannelDirection Direction
     {
         get => _coreChannel.Direction;
-        set
-        {
-            if (_coreChannel.Direction != value)
-            {
-                _coreChannel.Direction = value;
-                OnPropertyChanged();
-                OnPropertyChanged(nameof(TypeString));
-
-                // Update derived state
-                IsOutput = value == ChannelDirection.Output;
-                HasAdc = !IsOutput;
-
-                // Notify owner of direction change
-                _owner?.SetChannelDirection(this, value);
-            }
-        }
+        // Core 2.0: an analog input is always an input, so there is no direction to change, and
+        // the owner's direction command acts on digital channels only.
+        set { }
     }
 
     /// <summary>
@@ -78,34 +65,25 @@ public class AnalogChannel : AbstractChannel
     public override int Index => _coreChannel.ChannelNumber;
 
     /// <summary>
-    /// Gets or sets whether the channel is active. Synchronized with core IsEnabled.
+    /// Gets whether the channel is enabled for acquisition. Core owns this state: the device's
+    /// <see cref="IStreamingDevice.AddChannel"/> and <see cref="IStreamingDevice.RemoveChannel"/>
+    /// change it through Core's channel commands.
     /// </summary>
     // @port: Daqifi.Desktop.Channel.AnalogChannel.IsActive
-    public override bool IsActive
-    {
-        get => _coreChannel.IsEnabled;
-        set
-        {
-            if (_coreChannel.IsEnabled != value)
-            {
-                _coreChannel.IsEnabled = value;
-                OnPropertyChanged();
-            }
-        }
-    }
+    public override bool IsActive => _coreChannel.IsEnabled;
 
     // @port: Daqifi.Desktop.Channel.AnalogChannel.CalibrationBValue
     public double CalibrationBValue
     {
-        get => _coreChannel.CalibrationB;
-        set => _coreChannel.CalibrationB = value;
+        get => _coreChannel.CalibrationOffset;
+        set => _coreChannel.CalibrationOffset = value;
     }
 
     // @port: Daqifi.Desktop.Channel.AnalogChannel.CalibrationMValue
     public double CalibrationMValue
     {
-        get => _coreChannel.CalibrationM;
-        set => _coreChannel.CalibrationM = value;
+        get => _coreChannel.CalibrationSlope;
+        set => _coreChannel.CalibrationSlope = value;
     }
 
     // @port: Daqifi.Desktop.Channel.AnalogChannel.InternalScaleMValue
@@ -123,7 +101,7 @@ public class AnalogChannel : AbstractChannel
     }
 
     // @port: Daqifi.Desktop.Channel.AnalogChannel.Resolution
-    public uint Resolution => _coreChannel.Resolution;
+    public uint Resolution => _coreChannel.FullScaleCount;
 
     /// <summary>
     /// Gets the core channel for device communication
@@ -175,12 +153,9 @@ public class AnalogChannel : AbstractChannel
     {
         ArgumentNullException.ThrowIfNull(coreChannel);
 
-        var wasEnabled = _coreChannel.IsEnabled;
-        var direction = _coreChannel.Direction;
-
+        // Core 2.0 makes a channel's enabled state read-only: the new object's state is the
+        // device's own, from the status message, so there is nothing to carry over.
         _coreChannel = coreChannel;
-        _coreChannel.IsEnabled = wasEnabled;
-        _coreChannel.Direction = direction;
 
         OnPropertyChanged(nameof(Name));
         OnPropertyChanged(nameof(Direction));

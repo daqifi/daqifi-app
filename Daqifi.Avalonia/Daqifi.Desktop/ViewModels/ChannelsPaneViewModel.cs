@@ -8,7 +8,7 @@ using System.ComponentModel;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using Daqifi.Core.Logging.Export;
+using Daqifi.Core.Export;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Logger;
@@ -228,6 +228,17 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
         Dispatcher.UIThread.Post(Rebuild, DispatcherPriority.Background);
     }
 
+    /// <summary>
+    /// Called by a tile when its channel's active state changes, which Core 2.0 can record after
+    /// the toggle that asked for it has returned. Recomputes the section counts.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    internal void RequestCountsRefresh()
+    {
+        if (_disposed) return;
+        RecomputeCounts();
+    }
+
     // @port: Daqifi.Desktop.ViewModels.ChannelsPaneViewModel.Rebuild
     private void Rebuild()
     {
@@ -248,7 +259,7 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
         {
             ConnectedDeviceNames.Add(device.Name);
 
-            foreach (var channel in device.DataChannels.OrderBy(c => c.Name, ChannelNameComparer.Instance))
+            foreach (var channel in device.DataChannels.OrderBy(c => c.Name, ChannelNameComparer.Default))
             {
                 _channelOwners[channel] = device;
                 var tile = new ChannelTileViewModel(channel, this, device.Name, HasMultipleDevices);

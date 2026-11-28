@@ -469,7 +469,7 @@ public sealed class SingleStreamDecodeTests : IDisposable
             TimestampFreq = CoreDecodingHarness.TicksPerSecond
         });
         harness.Device.Resync(harness.Core);
-        channel.IsActive = true;
+        harness.Device.AddChannel(channel);
         var published = Published(channel);
         harness.Device.InitializeStreaming();
 

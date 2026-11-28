@@ -121,8 +121,8 @@ public class PostRestartNetworkSettingsTests : IDisposable
     [Fact]
     public async Task Returns_the_settings_in_the_reply_not_the_stored_ones()
     {
-        _core.Metadata.WifiSecurityMode = (uint)WifiSecurityType.WpaPskPhrase;
-        _core.Metadata.Ssid = "DAQiFi";
+        _core.Metadata = _core.Metadata with { WifiSecurityMode = WifiSecurityType.WpaPskPhrase };
+        _core.Metadata = _core.Metadata with { Ssid = "DAQiFi" };
         var responder = _core.AnswerNextStatusRequestWith(OpenAccessPointStatus());
 
         var settings = await PostRestartNetworkSettings.ReadAsync(_core, TimeSpan.Zero, ReplyTimeout);
@@ -163,7 +163,7 @@ public class PostRestartNetworkSettingsTests : IDisposable
     public async Task A_device_that_is_not_connected_is_unknown_without_the_delay()
     {
         using var transport = new Daqifi.Avalonia.Tests.Device.CapturingTransport();
-        using var neverConnected = new DaqifiStreamingDevice("idle", transport, NullLogger.Instance);
+        using var neverConnected = new TestCoreDevice("idle", transport, NullLogger.Instance);
 
         var settings = await PostRestartNetworkSettings
             .ReadAsync(neverConnected, TimeSpan.FromSeconds(30), ReplyTimeout)

@@ -70,7 +70,7 @@ public class ChannelOrderingTests
 
         Assert.Equal(
             ["AI0", "AI1", "AI2", "AI9", "AI10", "AI11"],
-            source.GetChannels().Select(c => c.ChannelName));
+            source.Channels.Select(c => c.ChannelName));
     }
 
     [Fact]
@@ -78,7 +78,7 @@ public class ChannelOrderingTests
     {
         var source = InMemorySource([.. SixteenAnalogInputs.Reverse().Select(n => Sample(n))]);
 
-        Assert.Equal(SixteenAnalogInputs, source.GetChannels().Select(c => c.ChannelName));
+        Assert.Equal(SixteenAnalogInputs, source.Channels.Select(c => c.ChannelName));
     }
 
     /// <summary>
@@ -102,7 +102,7 @@ public class ChannelOrderingTests
                 "Nq1:SERIAL-B:AI2", "Nq1:SERIAL-B:AI10",
                 "Nq2:SERIAL-B:AI2", "Nq2:SERIAL-B:AI10",
             ],
-            source.GetChannels().Select(c => c.Key));
+            source.Channels.Select(c => c.Key));
     }
 
     /// <summary>
@@ -117,7 +117,7 @@ public class ChannelOrderingTests
 
         Assert.Equal(
             ["AI2", "AI10", "DI2", "DI10", "DIO2", "DIO10"],
-            source.GetChannels().Select(c => c.ChannelName));
+            source.Channels.Select(c => c.ChannelName));
     }
 
     /// <summary>
@@ -139,7 +139,7 @@ public class ChannelOrderingTests
             Sample("AI0", device: "aardvark", serial: Serial),
             Sample("AI0", device: "Bison", serial: Serial));
 
-        Assert.Equal(["Bison", "aardvark"], source.GetChannels().Select(c => c.DeviceName));
+        Assert.Equal(["Bison", "aardvark"], source.Channels.Select(c => c.DeviceName));
     }
 
     /// <summary>
@@ -163,7 +163,7 @@ public class ChannelOrderingTests
 
         // Ordinal: 'A' is 0x41, 'a' is 0x61, so the uppercase name sorts first — and, crucially,
         // the two are ordered at all rather than compared equal.
-        Assert.Equal(["AI0", "ai0"], source.GetChannels().Select(c => c.ChannelName));
+        Assert.Equal(["AI0", "ai0"], source.Channels.Select(c => c.ChannelName));
     }
 
     [Fact]
@@ -171,7 +171,7 @@ public class ChannelOrderingTests
     {
         var source = InMemorySource(Sample("AI0"), Sample("AI0"), Sample("AI1"));
 
-        Assert.Equal(["AI0", "AI1"], source.GetChannels().Select(c => c.ChannelName));
+        Assert.Equal(["AI0", "AI1"], source.Channels.Select(c => c.ChannelName));
     }
 
     #endregion
@@ -257,7 +257,7 @@ public class ChannelOrderingTests
         string[] names = ["DIO2", "AI10", "AI2", "DIO10", "AI0", "DI3"];
 
         var exported = InMemorySource([.. names.Select(n => Sample(n))])
-            .GetChannels()
+            .Channels
             .Select(c => c.ChannelName);
 
         var plotted = SessionDataRepository

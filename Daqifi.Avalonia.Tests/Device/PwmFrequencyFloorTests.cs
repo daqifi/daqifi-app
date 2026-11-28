@@ -50,7 +50,7 @@ public class PwmFrequencyFloorTests
         var device = new TestDevice(CoreDeviceOn("3.8.0", AdvertisedFloorHz));
         Assert.True(device.Connect());
 
-        Assert.Equal(DaqifiStreamingDevice.MinPwmFrequencyHz, device.PwmFrequencyFloorHz);
+        Assert.Equal(DaqifiStreamingDevice.MinimumPwmFrequencyHz, device.PwmFrequencyFloorHz);
 
         device.PwmFrequencyHz = 8;
 
@@ -62,28 +62,7 @@ public class PwmFrequencyFloorTests
     {
         var device = new TestDevice(CoreDeviceOn("3.9.0", AdvertisedFloorHz));
 
-        Assert.Equal(DaqifiStreamingDevice.MinPwmFrequencyHz, device.PwmFrequencyFloorHz);
-    }
-
-    [Fact]
-    public void A_repopulate_during_PWM_keeps_the_direction_the_pin_returns_to()
-    {
-        var core = new CoreDigitalChannel(channelNumber: 3, isPwmCapable: true);
-#pragma warning disable CS0618 // Core-side bookkeeping only: this sets up the state under test.
-        core.Direction = ChannelDirection.Input;
-        core.IsPwmEnabled = true;
-#pragma warning restore CS0618
-        var wrapper = new AppDigitalChannel(new RecordingStreamingDevice(), core);
-        Assert.Equal(ChannelDirection.Output, core.Direction); // Core masks it while PWM runs.
-
-        // Core repopulates channels in place, so a status message hands back the same object.
-        wrapper.ReplaceCoreChannel(core);
-
-#pragma warning disable CS0618
-        core.IsPwmEnabled = false;
-#pragma warning restore CS0618
-        Assert.Equal(ChannelDirection.Input, core.Direction);
-        Assert.Equal(ChannelDirection.Input, wrapper.Direction);
+        Assert.Equal(DaqifiStreamingDevice.MinimumPwmFrequencyHz, device.PwmFrequencyFloorHz);
     }
 
     /// <summary>
@@ -96,7 +75,7 @@ public class PwmFrequencyFloorTests
     public void Enabling_PWM_sends_the_floor_when_the_stored_frequency_is_below_it()
     {
         var transport = new CapturingTransport();
-        var core = new DaqifiStreamingDevice("TestDevice", transport, NullLogger.Instance);
+        var core = new TestCoreDevice("TestDevice", transport, NullLogger.Instance);
         try
         {
             core.Connect();
@@ -108,9 +87,9 @@ public class PwmFrequencyFloorTests
                 AnalogInRes = 4095,
                 DigitalPortNum = 16
             };
-            core.Metadata.UpdateFromProtobuf(status);
+            core.Metadata = core.Metadata.WithStatusForTest(status);
             core.PopulateChannelsFromStatus(status);
-            core.Metadata.ApplyCapabilityDocument(FloorDocument(AdvertisedFloorHz));
+            core.Metadata = core.Metadata.WithCapabilityDocumentForTest(FloorDocument(AdvertisedFloorHz));
             Assert.Equal(AdvertisedFloorHz, core.PwmFrequencyFloorHz);
 
             var device = new AttachableDevice();
@@ -175,7 +154,7 @@ public class PwmFrequencyFloorTests
     /// A Core device that learns, during <c>InitializeAsync()</c>, a firmware version and a capability
     /// document whose PWM-capable digital channel states <see cref="FloorHz"/>.
     /// </summary>
-    private sealed class FloorCoreDevice(string name) : DaqifiStreamingDevice(name)
+    private sealed class FloorCoreDevice(string name) : TestCoreDevice(name)
     {
         public required string Firmware { get; init; }
 
@@ -194,9 +173,9 @@ public class PwmFrequencyFloorTests
                 DigitalPortNum = 16
             };
 
-            Metadata.UpdateFromProtobuf(status);
+            Metadata = Metadata.WithStatusForTest(status);
             PopulateChannelsFromStatus(status);
-            Metadata.ApplyCapabilityDocument(FloorDocument(FloorHz));
+            Metadata = Metadata.WithCapabilityDocumentForTest(FloorDocument(FloorHz));
 
             return Task.CompletedTask;
         }

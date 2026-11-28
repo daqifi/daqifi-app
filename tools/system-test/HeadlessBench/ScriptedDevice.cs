@@ -240,7 +240,7 @@ internal sealed class ScriptedDevice : IStreamingDevice
 
     public int PwmFrequencyHz { get; set; }
 
-    public int PwmFrequencyFloorHz => Daqifi.Core.Device.DaqifiStreamingDevice.MinPwmFrequencyHz;
+    public int PwmFrequencyFloorHz => Daqifi.Core.Device.DaqifiStreamingDevice.MinimumPwmFrequencyHz;
 
     public void Reboot() { }
 

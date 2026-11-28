@@ -220,8 +220,8 @@ public class NonFiniteStreamedReadingTests
 
         var row = TheRow(summary);
 
-        Assert.Equal(2.0, row.MinValue, precision: 5);
-        Assert.Equal(4.0, row.MaxValue, precision: 5);
+        Assert.Equal(2.0, row.MinimumValue, precision: 5);
+        Assert.Equal(4.0, row.MaximumValue, precision: 5);
     }
 
     /// <summary>

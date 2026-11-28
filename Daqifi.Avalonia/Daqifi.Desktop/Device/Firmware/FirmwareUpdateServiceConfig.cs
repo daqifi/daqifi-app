@@ -43,11 +43,11 @@ public static class FirmwareUpdateServiceConfig
     /// <summary>
     /// Creates a HID transport configured with <see cref="BootloaderHidTimeout"/> for both reads and writes.
     /// </summary>
-    /// <returns>A <see cref="HidLibraryTransport"/> whose read and write timeouts are set to <see cref="BootloaderHidTimeout"/>.</returns>
+    /// <returns>A <see cref="HidTransport"/> whose read and write timeouts are set to <see cref="BootloaderHidTimeout"/>.</returns>
     // @port: Daqifi.Desktop.Device.Firmware.FirmwareUpdateServiceConfig.CreateBootloaderHidTransport
-    public static HidLibraryTransport CreateBootloaderHidTransport()
+    public static HidTransport CreateBootloaderHidTransport()
     {
-        return new HidLibraryTransport
+        return new HidTransport
         {
             ReadTimeout = BootloaderHidTimeout,
             WriteTimeout = BootloaderHidTimeout,

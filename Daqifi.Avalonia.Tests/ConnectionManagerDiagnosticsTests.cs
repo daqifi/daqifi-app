@@ -78,7 +78,7 @@ public class ConnectionManagerDiagnosticsTests
     }
 
     /// <summary>
-    /// <see cref="DeviceErrorSource.StatusNotification"/> means a <c>StatusChanged</c> subscriber
+    /// <see cref="DeviceErrorSource.StateNotification"/> means a <c>StatusChanged</c> subscriber
     /// threw while being notified of a connection transition. Every subscriber to that event is
     /// this app's own code, and the usual way one throws is a cross-thread mutation of bound state
     /// from Core's transport thread — a real defect, raised on the drop path, which is where it is
@@ -87,7 +87,7 @@ public class ConnectionManagerDiagnosticsTests
     /// </summary>
     [Theory]
     [InlineData(DeviceErrorSource.Unknown)]
-    [InlineData(DeviceErrorSource.StatusNotification)]
+    [InlineData(DeviceErrorSource.StateNotification)]
     public void A_failure_of_this_app_is_an_app_bug(DeviceErrorSource source)
     {
         Assert.True(ConnectionManager.IsAppBug(source));
@@ -107,7 +107,7 @@ public class ConnectionManagerDiagnosticsTests
             DeviceErrorSource.MessageConsumer,
             DeviceErrorSource.StreamDecode,
             DeviceErrorSource.Reconnect,
-            DeviceErrorSource.StatusNotification,
+            DeviceErrorSource.StateNotification,
         };
 
         Assert.Equal(classified.Order(), Enum.GetValues<DeviceErrorSource>().Order());

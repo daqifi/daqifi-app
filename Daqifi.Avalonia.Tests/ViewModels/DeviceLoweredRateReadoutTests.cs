@@ -107,7 +107,7 @@ public class DeviceLoweredRateReadoutTests
 
         // The device re-describes itself with a lower ceiling, and the wrapper brings the stored
         // rate under it (AbstractStreamingDevice.ClampRateToAdvertisedCeiling).
-        device.Metadata.Capabilities = new DeviceCapabilities { MaxSamplingRate = 1000 };
+        device.Metadata = device.Metadata with { Capabilities = new DeviceCapabilities { MaximumSampleRateHz = 1000 } };
         device.StreamingFrequency = device.MaxStreamingFrequency;
 
         Assert.Equal(1000, shell.SelectedStreamingFrequency);
@@ -293,7 +293,7 @@ public class DeviceLoweredRateReadoutTests
         int maxSamplingRate, string portName = "COM-TEST-282")
     {
         var device = new SerialStreamingDevice(portName);
-        device.Metadata.Capabilities = new DeviceCapabilities { MaxSamplingRate = maxSamplingRate };
+        device.Metadata = device.Metadata with { Capabilities = new DeviceCapabilities { MaximumSampleRateHz = maxSamplingRate } };
         return device;
     }
     #endregion

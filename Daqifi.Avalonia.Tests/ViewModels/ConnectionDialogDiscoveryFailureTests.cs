@@ -203,20 +203,34 @@ public class ConnectionDialogDiscoveryFailureTests
     /// a scan that is failing every pass never reaches the give-up, because a ghost keeps zeroing it.
     /// </summary>
     /// <remarks>
-    /// The reset is the one callback here that comes from the <em>wrapped</em> finder rather than
-    /// from <c>ContinuousDeviceFinder</c>, so it does not get the currency guard for free the way the
-    /// discovery, loss and error callbacks do — it has to carry its own. Raised directly at the
-    /// retired finder because the race it stands for (a bounded stop that gave up, leaving a pass in
-    /// flight) is not something a test can schedule reliably.
+    /// The reset comes from the pass report the dialog hands Core in the scan's options, so it does
+    /// not get the currency guard for free the way the discovery, loss and error callbacks do — it
+    /// has to carry its own. The retired scan's report sink is invoked directly because the race it
+    /// stands for (a bounded stop that gave up, leaving a pass in flight) is not something a test can
+    /// schedule reliably. The sink is read from the retired <c>ContinuousDeviceFinder</c>'s private
+    /// field, which is Core's; if Core renames it, this test fails at the lookup rather than passing
+    /// without the race.
     /// </remarks>
     [Fact]
     public async Task A_retired_scans_late_clean_pass_does_not_reset_the_current_scans_faults()
     {
-        var created = new List<ScriptedSerialFinder>();
-        using var viewModel = CreateViewModel(SilentScript(), onSerialFinderCreated: created.Add);
+        using var viewModel = CreateViewModel(SilentScript());
 
         StartSerialDiscovery(viewModel.Value);
-        var retired = Assert.Single(created);
+        var retiredScan = GetPrivateField(viewModel.Value, "_serialFinder");
+        Assert.NotNull(retiredScan);
+        var retiredSink = Assert.IsAssignableFrom<IProgress<DiscoveryPassReport>>(
+            retiredScan.GetType().GetField("_progress", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(retiredScan));
+        var cleanPass = new DiscoveryPassReport
+        {
+            Outcome = DiscoveryPassOutcome.Completed,
+            DevicesSeen = 0,
+            NewDevices = 0,
+            MetadataUpdates = 0,
+            LostDevices = 0,
+            LiveDeviceCount = 0,
+            NextPassDelay = TestInterval,
+        };
 
         await StopSerialDiscoveryAsync(viewModel.Value);
 
@@ -229,7 +243,7 @@ public class ConnectionDialogDiscoveryFailureTests
             "_createSerialFinder",
             (Func<SerialDeviceFinder>)(() => new ScriptedSerialFinder(new SweepScript(_ =>
             {
-                retired.RaiseCompleted();
+                retiredSink.Report(cleanPass);
                 return Fault();
             }))));
         StartSerialDiscovery(viewModel.Value);
@@ -419,7 +433,7 @@ public class ConnectionDialogDiscoveryFailureTests
         SetPrivateField(
             viewModel,
             "_createWifiFinder",
-            (Func<WiFiDeviceFinder>)(() => new ScriptedWiFiFinder(wifiScript ?? SilentScript())));
+            (Func<WifiDeviceFinder>)(() => new ScriptedWiFiFinder(wifiScript ?? SilentScript())));
         SetPrivateField(viewModel, "_serialScanInterval", TestInterval);
         SetPrivateField(viewModel, "_wifiScanInterval", TestInterval);
 
@@ -444,36 +458,27 @@ public class ConnectionDialogDiscoveryFailureTests
     /// which a unit test must never do.
     /// </summary>
     /// <remarks>
-    /// Raises <c>DiscoveryCompleted</c> on the passes that do not fault, because that is what the real
-    /// finder does — it raises it on its success path only — and the dialog's fault counter is reset
-    /// by it.
+    /// Overrides the pass, not <c>DiscoverAsync</c>, as a Core 2.0 finder does: the base class then
+    /// raises <c>DiscoveryCompleted</c> after every pass, a faulted one included and before the
+    /// fault reaches <c>ScanError</c>. That is the real behaviour, and the reason the dialog resets its
+    /// fault counter from the pass report instead.
     /// </remarks>
     private sealed class ScriptedSerialFinder(SweepScript script) : SerialDeviceFinder
     {
-        public override async Task<IEnumerable<IDeviceInfo>> DiscoverAsync(
-            CancellationToken cancellationToken = default)
+        protected override async Task<IReadOnlyList<IDeviceInfo>> RunPassAsync(CancellationToken cancellationToken)
         {
             var found = await script.NextSweep().ConfigureAwait(false);
-            OnDiscoveryCompleted();
-            return found;
+            return [.. found];
         }
-
-        /// <summary>
-        /// Raises the completion the way a pass ending late would, for the retired-scan race that
-        /// cannot be scheduled reliably from outside.
-        /// </summary>
-        public void RaiseCompleted() => OnDiscoveryCompleted();
     }
 
     /// <summary>The WiFi counterpart, which likewise binds no socket.</summary>
-    private sealed class ScriptedWiFiFinder(SweepScript script) : WiFiDeviceFinder
+    private sealed class ScriptedWiFiFinder(SweepScript script) : WifiDeviceFinder
     {
-        public override async Task<IEnumerable<IDeviceInfo>> DiscoverAsync(
-            CancellationToken cancellationToken = default)
+        protected override async Task<IReadOnlyList<IDeviceInfo>> RunPassAsync(CancellationToken cancellationToken)
         {
             var found = await script.NextSweep().ConfigureAwait(false);
-            OnDiscoveryCompleted();
-            return found;
+            return [.. found];
         }
     }
 

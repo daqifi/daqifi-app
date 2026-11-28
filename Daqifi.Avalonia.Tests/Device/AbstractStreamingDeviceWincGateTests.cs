@@ -54,7 +54,7 @@ public class AbstractStreamingDeviceWincGateTests
         {
             DeviceType = DeviceType.Unknown,
         };
-        device.Metadata.Capabilities = new DeviceCapabilities { HasWincWifiModule = true };
+        device.Metadata = device.Metadata with { Capabilities = new DeviceCapabilities { HasWincWifiModule = true } };
 
         // The deleted expression returned false here, because Unknown is not on its board list.
         Assert.True(device.HasWincWifiModule);
@@ -67,7 +67,7 @@ public class AbstractStreamingDeviceWincGateTests
         {
             DeviceType = DeviceType.Nyquist3,
         };
-        device.Metadata.Capabilities = new DeviceCapabilities { HasWincWifiModule = false };
+        device.Metadata = device.Metadata with { Capabilities = new DeviceCapabilities { HasWincWifiModule = false } };
 
         // The deleted expression returned true here purely because the board is a Nyquist —
         // the exact "compiled-in guess overrules the device" shape this change removes.
@@ -85,7 +85,7 @@ public class AbstractStreamingDeviceWincGateTests
         // Core's board table is the bootstrap the capability document overlays, so going through
         // it must not change the answer for the hardware that exists today. This is the case the
         // bench run also covers, on a real Nq1 over USB.
-        device.Metadata.Capabilities = DeviceCapabilities.FromDeviceType(board);
+        device.Metadata = device.Metadata with { Capabilities = DeviceCapabilities.FromDeviceType(board) };
 
         Assert.True(device.HasWincWifiModule);
     }

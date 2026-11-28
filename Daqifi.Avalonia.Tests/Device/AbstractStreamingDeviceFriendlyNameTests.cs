@@ -63,7 +63,7 @@ public class AbstractStreamingDeviceFriendlyNameTests
         public ConnectedHarness()
         {
             _transport = new CapturingTransport();
-            _coreDevice = new DaqifiStreamingDevice("TestDevice", _transport, NullLogger.Instance);
+            _coreDevice = new TestCoreDevice("TestDevice", _transport, NullLogger.Instance);
             _coreDevice.Connect();
 
             Device = new RecordingDevice();

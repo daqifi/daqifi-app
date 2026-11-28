@@ -20,7 +20,7 @@ namespace Daqifi.Avalonia.Tests.Device.Firmware;
 /// device, and adds a "set the WiFi settings again" notification after a successful write. The
 /// device here is the app's real <see cref="SerialStreamingDevice"/> over a connected Core device on
 /// a <see cref="CapturingTransport"/>, so a confirmed run really reaches
-/// <see cref="IFirmwareUpdateService.UpdateFirmwareAsync(Daqifi.Core.Device.IStreamingDevice,string,IProgress{FirmwareUpdateProgress}?,string?,string?,CancellationToken)"/>
+/// <see cref="IFirmwareUpdateService.UpdateFirmwareAsync(Daqifi.Core.Device.IStreamingDevice,string,FirmwareUpdateTarget?,IProgress{FirmwareUpdateProgress}?,CancellationToken)"/>
 /// — which is what makes "a cancel never reaches it" a fact rather than a run that stopped early
 /// for some other reason. Every run is a manual (PIC32-only) upload, so no WiFi step is involved.
 /// </para>
@@ -41,7 +41,7 @@ public sealed class FirmwareUpdateConfirmationTests : IDisposable
     public FirmwareUpdateConfirmationTests()
     {
         _downloads = new CountingDownloadService(Path.Combine(_dataDirectory, "downloads"));
-        _core = new DaqifiStreamingDevice("core", _transport, NullLogger.Instance);
+        _core = new TestCoreDevice("core", _transport, NullLogger.Instance);
         _core.Connect();
         _device = new SerialStreamingDevice("COM-TEST-564", _core)
         {
@@ -831,23 +831,16 @@ public sealed class FirmwareUpdateConfirmationTests : IDisposable
         public Task UpdateFirmwareAsync(
             Daqifi.Core.Device.IStreamingDevice device,
             string hexFilePath,
+            FirmwareUpdateTarget? target = null,
             IProgress<FirmwareUpdateProgress>? progress = null,
-            CancellationToken cancellationToken = default) => Flash(hexFilePath);
-
-        public Task UpdateFirmwareAsync(
-            Daqifi.Core.Device.IStreamingDevice device,
-            string hexFilePath,
-            IProgress<FirmwareUpdateProgress>? progress,
-            string? targetDevicePath,
-            string? targetLocationKey,
             CancellationToken cancellationToken = default) => Flash(hexFilePath);
 
         public Task UpdateWifiModuleAsync(
             Daqifi.Core.Device.IStreamingDevice device,
             string firmwarePath,
+            WifiUpdateOptions? options = null,
             IProgress<FirmwareUpdateProgress>? progress = null,
-            CancellationToken cancellationToken = default,
-            bool skipVersionCheck = false) => throw new NotSupportedException("These runs never flash the WiFi module.");
+            CancellationToken cancellationToken = default) => throw new NotSupportedException("These runs never flash the WiFi module.");
 
         public Task<WifiFirmwareStatus> CheckWifiFirmwareStatusAsync(
             Daqifi.Core.Device.IStreamingDevice device,
@@ -894,7 +887,7 @@ public sealed class FirmwareUpdateConfirmationTests : IDisposable
 
         public int DownloadCount => LatestFirmwareDownloadCount + DownloadedTags.Count;
 
-        public Task<(string ExtractedPath, string Version)?> DownloadWifiFirmwareAsync(
+        public Task<WifiFirmwareDownloadResult?> DownloadWifiFirmwareAsync(
             string destinationDirectory,
             IProgress<int>? progress = null,
             CancellationToken cancellationToken = default) => throw new NotSupportedException();

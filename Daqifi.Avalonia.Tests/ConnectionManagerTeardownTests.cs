@@ -109,7 +109,7 @@ public class ConnectionManagerTeardownTests
         await manager.Connect(device);
         Assert.Contains(device, manager.ConnectedDevices);
 
-        device.ReportCoreStatus(ConnectionStatus.Lost);
+        device.ReportCoreStatus(DeviceState.Lost);
 
         Assert.DoesNotContain(device, manager.ConnectedDevices);
         Assert.Single(subs.Released);
@@ -358,7 +358,7 @@ public class ConnectionManagerTeardownTests
         var manager = NewManager(subs);
         var device = ConnectedWifiDevice(manager, subs);
 
-        device.ReportCoreStatus(ConnectionStatus.Lost);
+        device.ReportCoreStatus(DeviceState.Lost);
 
         Assert.DoesNotContain(device, manager.ConnectedDevices);
     }
@@ -371,7 +371,7 @@ public class ConnectionManagerTeardownTests
         var device = ConnectedWifiDevice(manager, subs, channelCount: 3);
         var expected = device.DataChannels.ToList();
 
-        device.ReportCoreStatus(ConnectionStatus.Lost);
+        device.ReportCoreStatus(DeviceState.Lost);
 
         // By instance: the channels released must be this device's own objects, not merely equal
         // ones — AbstractChannel.Equals compares the input, and an earlier connection's instance of
@@ -398,7 +398,7 @@ public class ConnectionManagerTeardownTests
         // Exactly what a reader sees between Core's Clear() and its AddRange().
         device.DataChannels.Clear();
 
-        device.ReportCoreStatus(ConnectionStatus.Lost);
+        device.ReportCoreStatus(DeviceState.Lost);
 
         Assert.Equal(3, subs.Released.Count);
         Assert.Empty(subs.Subscribed);
@@ -425,7 +425,7 @@ public class ConnectionManagerTeardownTests
 
         var identified = ConnectedWifiDevice(manager, subs, serial: "SN-IDENTIFIED", channelCount: 2);
 
-        anonymous.ReportCoreStatus(ConnectionStatus.Lost);
+        anonymous.ReportCoreStatus(DeviceState.Lost);
 
         Assert.Equal([ownChannel], subs.Released);
         Assert.Equal(2, identified.DataChannels.Count);
@@ -446,7 +446,7 @@ public class ConnectionManagerTeardownTests
         var manager = NewManager(subs);
         var device = ConnectedWifiDevice(manager, subs, channelCount: 2);
 
-        device.ReportCoreStatus(ConnectionStatus.Lost);
+        device.ReportCoreStatus(DeviceState.Lost);
 
         Assert.Equal(2, subs.Released.Count);
         Assert.Empty(subs.Subscribed);
@@ -461,7 +461,7 @@ public class ConnectionManagerTeardownTests
         var manager = NewManager(subs);
         var device = ConnectedWifiDevice(manager, subs, serial: "Nq1-0042");
 
-        device.ReportCoreStatus(ConnectionStatus.Lost);
+        device.ReportCoreStatus(DeviceState.Lost);
 
         Assert.True(manager.NotifyConnection);
         Assert.Contains("Nq1-0042", manager.LastDisconnectReason);
@@ -482,7 +482,7 @@ public class ConnectionManagerTeardownTests
         var device = ConnectedWifiDevice(manager, subs);
         manager.DeviceBeingUpdated = device;
 
-        device.ReportCoreStatus(ConnectionStatus.Lost);
+        device.ReportCoreStatus(DeviceState.Lost);
 
         Assert.Contains(device, manager.ConnectedDevices);
         Assert.Empty(subs.Released);
@@ -503,11 +503,11 @@ public class ConnectionManagerTeardownTests
         var manager = NewManager(subs);
         var device = ConnectedWifiDevice(manager, subs, channelCount: 2);
 
-        device.ReportCoreStatus(ConnectionStatus.Lost);
+        device.ReportCoreStatus(DeviceState.Lost);
         manager.NotifyConnection = false;
         manager.LastDisconnectReason = string.Empty;
 
-        device.ReportCoreStatus(ConnectionStatus.Lost);
+        device.ReportCoreStatus(DeviceState.Lost);
 
         Assert.Equal(2, subs.Released.Count);
         Assert.False(manager.NotifyConnection);
@@ -532,7 +532,7 @@ public class ConnectionManagerTeardownTests
         manager.Disconnect(device);
         subs.Released.Clear();
 
-        device.ReportCoreStatus(ConnectionStatus.Lost);
+        device.ReportCoreStatus(DeviceState.Lost);
 
         Assert.False(manager.NotifyConnection);
         Assert.Empty(subs.Released);
@@ -552,7 +552,7 @@ public class ConnectionManagerTeardownTests
         var device = ConnectedWifiDevice(manager, subs, channelCount: 2);
         manager.SubscribeDeviceEvents(device);
 
-        device.ReportCoreStatus(ConnectionStatus.Lost);
+        device.ReportCoreStatus(DeviceState.Lost);
 
         Assert.Equal(2, subs.Released.Count);
         Assert.DoesNotContain(device, manager.ConnectedDevices);
@@ -569,7 +569,7 @@ public class ConnectionManagerTeardownTests
         var dropped = ConnectedWifiDevice(manager, subs, serial: "SN-A", channelCount: 2);
         var kept = ConnectedWifiDevice(manager, subs, serial: "SN-B", channelCount: 2);
 
-        dropped.ReportCoreStatus(ConnectionStatus.Lost);
+        dropped.ReportCoreStatus(DeviceState.Lost);
 
         Assert.DoesNotContain(dropped, manager.ConnectedDevices);
         Assert.Contains(kept, manager.ConnectedDevices);

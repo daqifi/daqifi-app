@@ -13,7 +13,7 @@ namespace Daqifi.Avalonia.Tests.ViewModels;
 /// Both device views carried a literal <c>Maximum="1000"</c>. That 1000 is Core's board-table
 /// bootstrap value, correct only until the device describes itself: the bench Nq1 (fw 3.7.2)
 /// publishes a schema-2 capability document stating <c>sample_rate_range_hz.max = 22000</c>, and
-/// Core's <c>InitializeAsync</c> raises <c>MaxSamplingRate</c> to that during connect. The wrapper's
+/// Core's <c>InitializeAsync</c> raises <c>MaximumSampleRateHz</c> to that during connect. The wrapper's
 /// rate guard and Core's own setter both validate against that same figure, so the slider was the
 /// one thing in the chain that could not ask for a rate the hardware supports.
 /// </para>
@@ -92,7 +92,7 @@ public class RateSliderCeilingTests
     }
 
     /// <summary>
-    /// <c>MaxSamplingRate</c> is a mutable, unvalidated property on Core's capabilities, so a
+    /// <c>MaximumSampleRateHz</c> is a mutable, unvalidated property on Core's capabilities, so a
     /// malformed or unread document can leave it at zero or below. The advertised ceiling is
     /// floored to 1 the way Core floors it — a slider bound of 0 would sit under its own
     /// <c>Minimum</c> of 1 and describe a range with nothing in it.
@@ -123,7 +123,7 @@ public class RateSliderCeilingTests
         var device = DeviceAdvertising(1000);
         Assert.Equal(1000, device.MaxStreamingFrequency);
 
-        device.Metadata.Capabilities = new DeviceCapabilities { MaxSamplingRate = 22000 };
+        device.Metadata = device.Metadata with { Capabilities = new DeviceCapabilities { MaximumSampleRateHz = 22000 } };
 
         Assert.Equal(22000, device.MaxStreamingFrequency);
 
@@ -141,7 +141,7 @@ public class RateSliderCeilingTests
     private static SerialStreamingDevice DeviceAdvertising(int maxSamplingRate)
     {
         var device = new SerialStreamingDevice("COM-TEST-270");
-        device.Metadata.Capabilities = new DeviceCapabilities { MaxSamplingRate = maxSamplingRate };
+        device.Metadata = device.Metadata with { Capabilities = new DeviceCapabilities { MaximumSampleRateHz = maxSamplingRate } };
         return device;
     }
     #endregion

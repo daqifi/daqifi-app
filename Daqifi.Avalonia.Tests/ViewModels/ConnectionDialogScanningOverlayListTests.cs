@@ -227,7 +227,7 @@ public class ConnectionDialogScanningOverlayListTests
         Name = "Nq1 " + mac,
         SerialNumber = "SN-" + mac,
         MacAddress = mac,
-        IPAddress = IPAddress.Parse("192.0.2.10"),
+        IpAddress = IPAddress.Parse("192.0.2.10"),
         Port = 9760,
     };
 
@@ -255,7 +255,7 @@ public class ConnectionDialogScanningOverlayListTests
         var viewModel = new ConnectionDialogViewModel(null!, watcher);
         SetPrivateField(viewModel, "_marshalToUiThread", (Action<Action>)(action => action()));
         SetPrivateField(viewModel, "_createSerialFinder", (Func<SerialDeviceFinder>)(() => new SilentSerialFinder()));
-        SetPrivateField(viewModel, "_createWifiFinder", (Func<WiFiDeviceFinder>)(() => new SilentWiFiFinder()));
+        SetPrivateField(viewModel, "_createWifiFinder", (Func<WifiDeviceFinder>)(() => new SilentWiFiFinder()));
         return new ClosingViewModel(viewModel);
     }
 
@@ -268,14 +268,14 @@ public class ConnectionDialogScanningOverlayListTests
 
     private sealed class SilentSerialFinder : SerialDeviceFinder
     {
-        public override Task<IEnumerable<IDeviceInfo>> DiscoverAsync(CancellationToken cancellationToken = default) =>
-            Task.FromResult(Enumerable.Empty<IDeviceInfo>());
+        protected override Task<IReadOnlyList<IDeviceInfo>> RunPassAsync(CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<IDeviceInfo>>([]);
     }
 
-    private sealed class SilentWiFiFinder : WiFiDeviceFinder
+    private sealed class SilentWiFiFinder : WifiDeviceFinder
     {
-        public override Task<IEnumerable<IDeviceInfo>> DiscoverAsync(CancellationToken cancellationToken = default) =>
-            Task.FromResult(Enumerable.Empty<IDeviceInfo>());
+        protected override Task<IReadOnlyList<IDeviceInfo>> RunPassAsync(CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<IDeviceInfo>>([]);
     }
 
     /// <summary>

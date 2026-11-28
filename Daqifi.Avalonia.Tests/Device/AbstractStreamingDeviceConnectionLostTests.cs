@@ -9,7 +9,7 @@ namespace Daqifi.Avalonia.Tests.Device;
 ///
 /// Core is the only party that observes a spontaneous transport drop — a router reboot, an AP
 /// roam, a pulled cable, a silently dead TCP socket. It reports one as
-/// <see cref="ConnectionStatus.Lost"/>. Before this event existed, the app's response to that
+/// <see cref="DeviceState.Lost"/>. Before this event existed, the app's response to that
 /// report was to clear <c>IsStreaming</c> and write a warning: the device stayed in
 /// <c>ConnectedDevices</c>, its channels stayed subscribed to the logger, its Core device and
 /// socket were never disposed, and the user got no notification. Nothing could subscribe to the
@@ -29,7 +29,7 @@ public class AbstractStreamingDeviceConnectionLostTests
         var reasons = new List<string>();
         device.ConnectionLost += (_, e) => reasons.Add(e.Reason);
 
-        device.ReportCoreStatus(ConnectionStatus.Lost);
+        device.ReportCoreStatus(DeviceState.Lost);
 
         Assert.Equal(["connection lost"], reasons);
     }
@@ -41,15 +41,15 @@ public class AbstractStreamingDeviceConnectionLostTests
         object? sender = null;
         device.ConnectionLost += (s, _) => sender = s;
 
-        device.ReportCoreStatus(ConnectionStatus.Lost);
+        device.ReportCoreStatus(DeviceState.Lost);
 
         Assert.Same(device, sender);
     }
 
     /// <summary>
     /// Unreachable while this app leaves <c>ReconnectOptions</c> at its disabled default — a drop
-    /// stops at <see cref="ConnectionStatus.Lost"/> and Core never reports
-    /// <see cref="ConnectionStatus.Failed"/>. Handled anyway so that enabling automatic reconnect
+    /// stops at <see cref="DeviceState.Lost"/> and Core never reports
+    /// <see cref="DeviceState.Failed"/>. Handled anyway so that enabling automatic reconnect
     /// later cannot silently reintroduce the untorn-down device this event exists to prevent:
     /// <c>Failed</c> is where an exhausted reconnect settles, and it is terminal.
     /// </summary>
@@ -60,25 +60,25 @@ public class AbstractStreamingDeviceConnectionLostTests
         var reasons = new List<string>();
         device.ConnectionLost += (_, e) => reasons.Add(e.Reason);
 
-        device.ReportCoreStatus(ConnectionStatus.Failed);
+        device.ReportCoreStatus(DeviceState.Failed);
 
         Assert.Equal(["connection failed"], reasons);
     }
 
     /// <summary>
-    /// <see cref="ConnectionStatus.Disconnected"/> is the case that must NOT raise, and is where
+    /// <see cref="DeviceState.Disconnected"/> is the case that must NOT raise, and is where
     /// this port diverges from upstream's status set. At the pinned Core (1.7.0) it is produced
     /// only by a caller-issued <c>Disconnect()</c>, and every app-initiated teardown path detaches
     /// this handler before touching the Core device — so treating it as a drop could only ever
-    /// re-enter teardown on a device already being torn down. <see cref="ConnectionStatus.Retrying"/>
+    /// re-enter teardown on a device already being torn down. <see cref="DeviceState.Retrying"/>
     /// is a reconnect in flight, which is the opposite of terminal.
     /// </summary>
     [Theory]
-    [InlineData(ConnectionStatus.Connected)]
-    [InlineData(ConnectionStatus.Connecting)]
-    [InlineData(ConnectionStatus.Disconnected)]
-    [InlineData(ConnectionStatus.Retrying)]
-    public void No_other_status_raises_it(ConnectionStatus status)
+    [InlineData(DeviceState.Connected)]
+    [InlineData(DeviceState.Connecting)]
+    [InlineData(DeviceState.Disconnected)]
+    [InlineData(DeviceState.Retrying)]
+    public void No_other_status_raises_it(DeviceState status)
     {
         var device = new DroppableTestDevice();
         var raised = 0;
@@ -120,8 +120,8 @@ public class AbstractStreamingDeviceConnectionLostTests
         var raised = 0;
         device.ConnectionLost += (_, _) => raised++;
 
-        device.ReportCoreStatus(ConnectionStatus.Lost);
-        device.ReportCoreStatus(ConnectionStatus.Lost);
+        device.ReportCoreStatus(DeviceState.Lost);
+        device.ReportCoreStatus(DeviceState.Lost);
 
         Assert.Equal(2, raised);
     }

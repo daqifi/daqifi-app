@@ -9,7 +9,7 @@ using Xunit;
 namespace Daqifi.Avalonia.Tests;
 
 /// <summary>
-/// Issue #690: Core reports <see cref="ConnectionStatus.Lost"/> while the user's own disconnect
+/// Issue #690: Core reports <see cref="DeviceState.Lost"/> while the user's own disconnect
 /// runs, and the app must not treat that as an unplug.
 /// </summary>
 /// <remarks>
@@ -30,7 +30,7 @@ namespace Daqifi.Avalonia.Tests;
 /// Core's own <c>Disconnect</c> reports nothing: it sets a flag that stops the report before it
 /// closes the transport. So a disconnect alone gives neither detach anything to stop, and the
 /// existing tests could not see them. Here the test double drops the transport one time, at the
-/// start of one of the two windows, and Core reports <see cref="ConnectionStatus.Lost"/> for
+/// start of one of the two windows, and Core reports <see cref="DeviceState.Lost"/> for
 /// real. Everything else is production code: a real Core <see cref="DaqifiStreamingDevice"/>, a
 /// real <see cref="SerialStreamingDevice"/>, and <see cref="ConnectionManager"/>.
 /// </para>
@@ -39,26 +39,26 @@ public sealed class LostDuringDisconnectTests : IDisposable
 {
     private readonly CapturingTransport _transport = new();
     private readonly DaqifiStreamingDevice _core;
-    private readonly List<ConnectionStatus> _reported = [];
+    private readonly List<DeviceState> _reported = [];
     private readonly List<IChannel> _subscribed = [];
     private readonly List<IChannel> _released = [];
 
     public LostDuringDisconnectTests()
     {
-        _core = new DaqifiStreamingDevice("core", _transport, NullLogger.Instance);
+        _core = new TestCoreDevice("core", _transport, NullLogger.Instance);
         _core.Connect();
-        _core.StatusChanged += RecordStatus;
+        _core.StateChanged += RecordStatus;
     }
 
     public void Dispose()
     {
-        _core.StatusChanged -= RecordStatus;
+        _core.StateChanged -= RecordStatus;
         _transport.CloseStream();
         _core.Dispose();
         _transport.Dispose();
     }
 
-    private void RecordStatus(object? sender, DeviceStatusEventArgs e) => _reported.Add(e.Status);
+    private void RecordStatus(object? sender, DeviceStateChangedEventArgs e) => _reported.Add(e.CurrentState);
 
     /// <summary>
     /// The positive twin of the test below, and the proof that the double is wired the way
@@ -81,7 +81,7 @@ public sealed class LostDuringDisconnectTests : IDisposable
     /// <summary>
     /// Gap 1 (M1). The transport drops after <c>Disconnect</c> detached Core's
     /// <c>StatusChanged</c> and before Core's own disconnect starts. Core reports
-    /// <see cref="ConnectionStatus.Lost"/>, and the device must not raise <c>ConnectionLost</c>.
+    /// <see cref="DeviceState.Lost"/>, and the device must not raise <c>ConnectionLost</c>.
     /// </summary>
     [Fact]
     public void A_drop_during_the_teardown_of_a_user_disconnect_does_not_raise_ConnectionLost()
@@ -93,7 +93,7 @@ public sealed class LostDuringDisconnectTests : IDisposable
         Assert.True(device.Disconnect());
 
         // The premise: Core did report the drop, so the empty list below means something.
-        Assert.Contains(ConnectionStatus.Lost, _reported);
+        Assert.Contains(DeviceState.Lost, _reported);
         Assert.Empty(reasons);
     }
 
@@ -118,7 +118,7 @@ public sealed class LostDuringDisconnectTests : IDisposable
         manager.Disconnect(device);
 
         // The premise: Core did report the drop inside the disconnect.
-        Assert.Contains(ConnectionStatus.Lost, _reported);
+        Assert.Contains(DeviceState.Lost, _reported);
         Assert.DoesNotContain(device, manager.ConnectedDevices);
         Assert.Equal(1, device.DisconnectCalls);
         Assert.Empty(_released);

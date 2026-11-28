@@ -63,6 +63,11 @@ public class LoggingManagerSubscribedChannelsTests
         {
             _name = name;
             DeviceSerialNo = deviceSerialNo;
+
+            // Enabled, as the device's AddChannel leaves a channel before the caller subscribes it.
+            // Core 2.0 owns this state, so the logging manager neither sets nor clears it; these
+            // tests pin which channel the subscription list keeps.
+            _isActive = true;
         }
 
         public override string Name
@@ -77,7 +82,10 @@ public class LoggingManagerSubscribedChannelsTests
 
         public override ChannelType Type => ChannelType.Analog;
 
-        public override bool IsActive
+        // Core 2.0 makes the production IsActive read-only; a test sets this double's.
+        public override bool IsActive => _isActive;
+
+        public bool Active
         {
             get => _isActive;
             set => _isActive = value;
@@ -125,8 +133,6 @@ public class LoggingManagerSubscribedChannelsTests
 
         Assert.Single(manager.SubscribedChannels);
         Assert.Same(channelA, manager.SubscribedChannels[0]);
-        Assert.True(channelA.IsActive, "The other device's channel must keep streaming.");
-        Assert.False(channelB.IsActive, "The unsubscribed channel must be deactivated.");
     }
 
     /// <summary>
@@ -147,8 +153,6 @@ public class LoggingManagerSubscribedChannelsTests
 
         Assert.Single(manager.SubscribedChannels);
         Assert.Same(channelB, manager.SubscribedChannels[0]);
-        Assert.True(channelB.IsActive);
-        Assert.False(channelA.IsActive);
     }
 
     /// <summary>
@@ -170,8 +174,6 @@ public class LoggingManagerSubscribedChannelsTests
         manager.Unsubscribe(channelA);
 
         Assert.Empty(manager.SubscribedChannels);
-        Assert.False(channelA.IsActive);
-        Assert.False(channelB.IsActive);
     }
 
     /// <summary>
@@ -188,7 +190,6 @@ public class LoggingManagerSubscribedChannelsTests
         manager.Unsubscribe(channel);
 
         Assert.Empty(manager.SubscribedChannels);
-        Assert.False(channel.IsActive);
     }
 
     /// <summary>
@@ -208,7 +209,6 @@ public class LoggingManagerSubscribedChannelsTests
 
         Assert.Single(manager.SubscribedChannels);
         Assert.Same(b1, manager.SubscribedChannels[0]);
-        Assert.True(b1.IsActive);
     }
 
     /// <summary>

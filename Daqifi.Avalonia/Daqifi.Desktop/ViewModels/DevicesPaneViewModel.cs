@@ -114,7 +114,7 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
     /// </summary>
     /// <remarks>
     /// Read from the device rather than written down here. Core seeds
-    /// <c>MaxSamplingRate</c> from its board table and the capability document read during connect
+    /// <c>MaximumSampleRateHz</c> from its board table and the capability document read during connect
     /// replaces it with the device's own figure — 22000 Hz on the bench Nq1 (fw 3.7.2), against a
     /// board-table 1000. Both the wrapper's rate guard and Core's own validator bound against the
     /// same property, so a rate this slider can reach is one the device will take.

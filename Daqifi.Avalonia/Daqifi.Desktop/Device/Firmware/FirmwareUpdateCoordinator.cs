@@ -65,32 +65,32 @@ public class FirmwareUpdateCoordinator
     /// <see cref="WifiFirmwareNeedsFlash"/>: a module that answers one of them and not the other
     /// would be reported as two different versions.
     /// <para>
-    /// The loop itself is Core's (<see cref="LanChipInfoProviderExtensions.GetLanChipInfoWithRetryAsync"/>),
+    /// The loop itself is Core's (<see cref="WifiChipInfoProviderExtensions.GetWifiChipInfoWithRetryAsync"/>),
     /// which exists because every consumer had hand-rolled it. Only the budget is ours, and it is
     /// the one this app has always spent: three attempts, two seconds apart.
     /// </para>
     /// <para>
     /// The two options that are <em>not</em> Core's defaults are deliberate, and both preserve
     /// today's behaviour rather than adopting a change this app cannot verify without a board.
-    /// <see cref="LanChipInfoRetryOptions.TotalTimeout"/> is unbounded because Core's 8s default
+    /// <see cref="WifiChipInfoRetryOptions.TotalTimeout"/> is unbounded because Core's 8s default
     /// would cut the third attempt short (3 × the device's own 2s query timeout + 2 × 2s of pause
     /// runs to ~10s), turning a module that would have answered into a needless reflash.
-    /// <see cref="LanChipInfoRetryOptions.KickLanApplyOnNotInitialized"/> is off because it puts a
+    /// <see cref="WifiChipInfoRetryOptions.KickWifiApplyOnNotInitialized"/> is off because it puts a
     /// state-changing <c>LAN:APPLY</c> on the wire — which this probe has never done, and which
     /// runs during a firmware flash. Enabling either is a separate, bench-verified change.
     /// </para>
     /// <para>
-    /// It carries no <see cref="LanChipInfoRetryOptions.Progress"/> sink. The flash path adds its
+    /// It carries no <see cref="WifiChipInfoRetryOptions.Progress"/> sink. The flash path adds its
     /// own in <see cref="UpdateWifiModuleAsync"/>, because its status line is on screen. The
     /// connect-time probe must not write that line (issue #241), so it gets this policy as is.
     /// </para>
     /// </summary>
-    internal static readonly LanChipInfoRetryOptions WifiChipInfoRetryOptions = new()
+    internal static readonly WifiChipInfoRetryOptions WifiChipInfoRetryOptions = new()
     {
-        MaxAttempts = 3,
+        MaximumAttempts = 3,
         RetryDelay = TimeSpan.FromSeconds(2),
         TotalTimeout = Timeout.InfiniteTimeSpan,
-        KickLanApplyOnNotInitialized = false,
+        KickWifiApplyOnNotInitialized = false,
     };
 
     /// <summary>Production default for <see cref="_wifiUpdateModeSettleDelay"/>.</summary>
@@ -99,7 +99,7 @@ public class FirmwareUpdateCoordinator
     // The time the device gets to bring the USB-to-WINC bridge up before the flash tool opens the
     // port. Launching the tool too early makes the FIRST attempt exit without programming; this
     // app has always given the device 5 s here. Core 1.10.0 owns the wait now: it sends
-    // LAN:FWUpdate and LAN:APPLY in its prep step and then waits PostLanBridgeEntryDelay, so this
+    // LAN:FWUpdate and LAN:APPLY in its prep step and then waits PostWifiBridgeEntryDelay, so this
     // value goes to that option (CreateWifiOptions). Core's default is 2 s; 5 s keeps the budget
     // the app already used, and Core's recovery after a failure waits the same window. Injectable
     // (production default DefaultWifiUpdateModeSettleDelay) so unit tests can collapse the wait.
@@ -128,7 +128,7 @@ public class FirmwareUpdateCoordinator
     /// reported as "Firmware update failed. Please try again."
     /// </para>
     /// <para>
-    /// Deliberately an OS test rather than Core's <c>WincFlashToolLocator.IsAvailable</c>, which was
+    /// Deliberately an OS test rather than Core's <c>WifiFlashToolLocator.IsAvailable</c>, which was
     /// the obvious candidate: that probe asks whether the tool <em>file</em> exists under a firmware
     /// path, and the WiFi package this app downloads is the source zipball of
     /// <c>daqifi/winc1500-Manual-UART-Firmware-Update</c>, which carries <c>winc_flash_tool.cmd</c>
@@ -185,7 +185,7 @@ public class FirmwareUpdateCoordinator
     /// <param name="firmwareDataDirectory">Base directory under which firmware packages are downloaded.</param>
     /// <param name="wifiUpdateModeSettleDelay">
     /// Overrides the time the device gets to enter the WiFi bridge before the flash tool starts
-    /// (Core's <see cref="FirmwareUpdateServiceOptions.PostLanBridgeEntryDelay"/>). Null uses
+    /// (Core's <see cref="FirmwareUpdateServiceOptions.PostWifiBridgeEntryDelay"/>). Null uses
     /// <see cref="DefaultWifiUpdateModeSettleDelay"/>; tests pass <see cref="TimeSpan.Zero"/> to skip the wait.
     /// </param>
     /// <param name="watcher">
@@ -399,9 +399,8 @@ public class FirmwareUpdateCoordinator
                 await _firmwareUpdateService.UpdateFirmwareAsync(
                     coreDevice,
                     effectiveFirmwarePath,
+                    new FirmwareUpdateTarget { LocationKey = serialStreamingDevice.LocationKey },
                     pic32Progress,
-                    targetDevicePath: null,
-                    targetLocationKey: serialStreamingDevice.LocationKey,
                     cancellationToken);
             }
 
@@ -865,12 +864,11 @@ public class FirmwareUpdateCoordinator
     /// </summary>
     internal static ReportedNetworkSettings? ReportedNetworkSettingsOf(DeviceMetadata metadata)
     {
-        WifiMode? mode = metadata.WifiInfrastructureMode switch
-        {
-            (uint)WifiMode.ExistingNetwork => WifiMode.ExistingNetwork,
-            (uint)WifiMode.SelfHosted => WifiMode.SelfHosted,
-            _ => null,
-        };
+        // Core 2.0 types the mode, null when the device did not report one. A value outside the two
+        // modes the app knows is treated the same way, as it was when the field was a number.
+        WifiMode? mode = metadata.WifiInfrastructureMode is WifiMode.ExistingNetwork or WifiMode.SelfHosted
+            ? metadata.WifiInfrastructureMode
+            : null;
         var ssid = string.IsNullOrWhiteSpace(metadata.Ssid) ? null : metadata.Ssid.Trim();
         return mode is null && ssid is null ? null : new ReportedNetworkSettings(mode, ssid, null);
     }
@@ -993,7 +991,7 @@ public class FirmwareUpdateCoordinator
         string? reportedModuleVersion = null;
 
         // Core's WiFi updater also performs its own version probe when the passed device
-        // implements ILanChipInfoProvider. Keep the explicit desktop-side check here so
+        // implements IWifiChipInfoProvider. Keep the explicit desktop-side check here so
         // desktop can skip unnecessary downloads and surface the current/update version in UI.
         // When force is true the caller is an explicit user-initiated WiFi flash, so skip the
         // up-to-date short-circuit and always flash; the auto path after a PIC32 update leaves
@@ -1006,7 +1004,7 @@ public class FirmwareUpdateCoordinator
         // it sends SYSTem:POWer:STATe 1 and GETChipInfo? only — the same two commands the
         // connect-time probe sends on every platform — and it never puts the device into WiFi update
         // mode, which is the step issue #330 keeps off a computer that cannot flash.
-        if (!force && serialStreamingDevice is ILanChipInfoProvider lanChipProvider)
+        if (!force && serialStreamingDevice is IWifiChipInfoProvider lanChipProvider)
         {
             moduleWasAsked = true;
             _host.FirmwareUpdateStatusText = "Checking WiFi firmware version...";
@@ -1030,19 +1028,19 @@ public class FirmwareUpdateCoordinator
             // Progress<T>, like the other progress sinks in this class, posts to the context it was
             // made on (the UI thread). Each report is posted before the probe completes, so it runs
             // before the continuation that writes the outcome, never after it.
-            var retryProgress = new Progress<LanChipInfoProbeProgress>(report =>
+            var retryProgress = new Progress<WifiChipInfoProbeProgress>(report =>
             {
-                if (report.Attempt < report.MaxAttempts && !cancellationToken.IsCancellationRequested)
+                if (report.Attempt < report.MaximumAttempts && !cancellationToken.IsCancellationRequested)
                 {
                     _host.FirmwareUpdateStatusText =
-                        $"Waiting for device to finish starting up before checking WiFi firmware version (attempt {report.Attempt + 1} of {report.MaxAttempts})...";
+                        $"Waiting for device to finish starting up before checking WiFi firmware version (attempt {report.Attempt + 1} of {report.MaximumAttempts})...";
                 }
             });
 
             // Keep the whole probe result, not just .ChipInfo: when nothing was read, the result
             // is the only record of WHY, and this outcome line is the only one that survives the
             // app's Information+ log floor (see DescribeUnreadableModule).
-            var probe = await lanChipProvider.GetLanChipInfoWithRetryAsync(
+            var probe = await lanChipProvider.GetWifiChipInfoWithRetryAsync(
                 WifiChipInfoRetryOptions with { Progress = retryProgress }, _firmwareLogger, cancellationToken);
             var chipInfo = probe.ChipInfo;
 
@@ -1065,7 +1063,7 @@ public class FirmwareUpdateCoordinator
             else
             {
                 _appLogger.Information(
-                    $"WiFi chip info query succeeded. Device WiFi firmware version: {chipInfo.FwVersion}.");
+                    $"WiFi chip info query succeeded. Device WiFi firmware version: {chipInfo.FirmwareVersion}.");
 
                 // Use the same target version + decision helper as the connect-time probe
                 // (WifiFirmwareNeedsFlash against MinimumWifiFirmwareVersion) so the two surfaces
@@ -1087,14 +1085,14 @@ public class FirmwareUpdateCoordinator
                 // to "flash" — which stays the decision on Windows — but a string that is not a
                 // version must not be presented to the user as the module's firmware. The notice
                 // words it as "could not read", the same as a module that did not answer.
-                if (FirmwareVersion.TryParse(chipInfo.FwVersion, out _))
+                if (FirmwareVersion.TryParse(chipInfo.FirmwareVersion, out _))
                 {
                     reportedModuleVersion = reportedWifiVersion;
                 }
                 else
                 {
                     _appLogger.Warning(
-                        $"WiFi module reported a version the app cannot parse ('{chipInfo.FwVersion}'); treating it as unreadable.");
+                        $"WiFi module reported a version the app cannot parse ('{chipInfo.FirmwareVersion}'); treating it as unreadable.");
                 }
 
                 if (_canFlashWifiModule)
@@ -1140,7 +1138,7 @@ public class FirmwareUpdateCoordinator
             throw new InvalidOperationException("No WiFi firmware package was found for update.");
         }
 
-        var wifiVersion = NormalizeWifiFirmwareVersion(wifiPackage.Value.Version);
+        var wifiVersion = NormalizeWifiFirmwareVersion(wifiPackage.Version);
         _host.FirmwareUpdateStatusText = $"Updating WiFi module ({wifiVersion})...";
         var wifiUpdateProgress = new Progress<FirmwareUpdateProgress>(report =>
         {
@@ -1152,7 +1150,7 @@ public class FirmwareUpdateCoordinator
         });
 
         await FlashWifiPackageAsync(
-            serialStreamingDevice, wifiVersion, wifiPackage.Value.ExtractedPath, wifiUpdateProgress, cancellationToken);
+            serialStreamingDevice, wifiVersion, wifiPackage.ExtractedPath, wifiUpdateProgress, cancellationToken);
     }
 
     /// <summary>
@@ -1187,13 +1185,13 @@ public class FirmwareUpdateCoordinator
 
         // Core 1.10.0 enters the USB-to-WINC bridge itself (daqifi-core#877). Its prep step sends
         // POWer:STATe 1, LAN:FWUpdate and LAN:APPLY through the device it is given, waits
-        // PostLanBridgeEntryDelay for the bridge, and disconnects that device so the tool can open
+        // PostWifiBridgeEntryDelay for the bridge, and disconnects that device so the tool can open
         // the port. After the tool it reconnects the device, leaves transparent mode and restores
         // the LAN settings; after a failure it runs its state-aware recovery (daqifi-core#853)
         // through the same device. Every one of those steps needs the real, connected Core device,
         // so it gets the same one the PIC32 flash gets.
         //
-        // An earlier revision gave Core a BootloaderSessionStreamingDeviceAdapter, whose Send does
+        // An earlier revision gave Core a bootloader-session stand-in, whose Send does
         // nothing, after the app had sent POWer:STATe 1 and LAN:FWUpdate itself. Core's LAN:APPLY
         // then never reached the board: it stayed in "update requested", and the tool found no
         // bridge (review of PR #582). WifiBridgeEntryTransportTests pins the order on the wire.
@@ -1206,17 +1204,17 @@ public class FirmwareUpdateCoordinator
             // Core verifies the flash from the WINC tool's own output (it throws if the success
             // marker never appears — e.g. the port wasn't released and the tool couldn't run).
             //
-            // skipVersionCheck: the app has already decided to flash — from its own check against
+            // SkipVersionCheck: the app has already decided to flash — from its own check against
             // MinimumWifiFirmwareVersion, or because the user asked for it (force). Core's check
             // compares the module with the latest WiFi release instead, and on a match it would
             // skip a flash that the user asked for. The adapter used before did not implement
-            // ILanChipInfoProvider, so Core never ran that check; the real device does.
+            // IWifiChipInfoProvider, so Core never ran that check; the real device does.
             await wifiUpdateService.UpdateWifiModuleAsync(
                 coreDevice,
                 extractedBasePath,
+                new WifiUpdateOptions { SkipVersionCheck = true },
                 progress,
-                cancellationToken,
-                skipVersionCheck: true);
+                cancellationToken);
         }
         catch
         {
@@ -1279,17 +1277,17 @@ public class FirmwareUpdateCoordinator
     /// both require a flash.
     /// </summary>
     // @port: Daqifi.Desktop.Device.Firmware.FirmwareUpdateCoordinator.WifiFirmwareNeedsFlash
-    public static bool WifiFirmwareNeedsFlash(LanChipInfo? chipInfo, out string reportedVersion)
+    public static bool WifiFirmwareNeedsFlash(WifiChipInfo? chipInfo, out string reportedVersion)
     {
-        if (chipInfo == null || string.IsNullOrWhiteSpace(chipInfo.FwVersion))
+        if (chipInfo == null || string.IsNullOrWhiteSpace(chipInfo.FirmwareVersion))
         {
             reportedVersion = "Unknown";
             return true;
         }
 
-        reportedVersion = chipInfo.FwVersion;
+        reportedVersion = chipInfo.FirmwareVersion;
 
-        if (!FirmwareVersion.TryParse(chipInfo.FwVersion, out var current) ||
+        if (!FirmwareVersion.TryParse(chipInfo.FirmwareVersion, out var current) ||
             !FirmwareVersion.TryParse(MinimumWifiFirmwareVersion, out var minimum))
         {
             // A version we can't trust — treat as needing a flash.
@@ -1312,7 +1310,7 @@ public class FirmwareUpdateCoordinator
     /// clears itself, so the retry budget was simply too small) or a module that never answered at
     /// all (serial timeout, unparseable response — possibly genuinely dead) is the distinction a
     /// support engineer needs from a field log, and Core hands it to us in
-    /// <see cref="LanChipInfoProbeResult.WasLanNotInitialized"/>.
+    /// <see cref="WifiChipInfoProbeResult.WasWifiNotInitialized"/>.
     /// <para>
     /// That flag classifies the <em>terminal</em> attempt only — Core resets it after any other
     /// kind of failure — so both clauses are worded to claim nothing about earlier attempts or
@@ -1328,9 +1326,9 @@ public class FirmwareUpdateCoordinator
     /// <see cref="WifiFirmwareNeedsFlash"/> is: they must never describe one module two ways.
     /// </para>
     /// </remarks>
-    internal static string DescribeUnreadableModule(LanChipInfoProbeResult probe)
+    internal static string DescribeUnreadableModule(WifiChipInfoProbeResult probe)
     {
-        // WasLanNotInitialized is documented as meaningless when ChipInfo is non-null, so a
+        // WasWifiNotInitialized is documented as meaningless when ChipInfo is non-null, so a
         // readable module contributes nothing rather than a misleading "not not-initialized".
         if (probe.ChipInfo != null)
         {
@@ -1342,7 +1340,7 @@ public class FirmwareUpdateCoordinator
         // NOT mean the module never reported -200 — an earlier attempt may well have — and it does
         // not name the terminal cause either, which can be a timeout, an unparseable response or
         // any other provider exception. Claiming either would put invented history in a field log.
-        return probe.WasLanNotInitialized
+        return probe.WasWifiNotInitialized
             ? " — the final attempt reported an uninitialized WINC state machine (SCPI -200), which normally clears on its own"
             : " — the final attempt failed some other way, not with an uninitialized-state report";
     }
@@ -1364,7 +1362,7 @@ public class FirmwareUpdateCoordinator
     /// <param name="wifiVersion">The WINC release folder the tool flashes.</param>
     /// <param name="portName">The serial port the tool opens.</param>
     /// <param name="bridgeEntryDelay">
-    /// Core's <see cref="FirmwareUpdateServiceOptions.PostLanBridgeEntryDelay"/>. Null uses
+    /// Core's <see cref="FirmwareUpdateServiceOptions.PostWifiBridgeEntryDelay"/>. Null uses
     /// <see cref="DefaultWifiUpdateModeSettleDelay"/>.
     /// </param>
     internal static FirmwareUpdateServiceOptions CreateWifiOptions(
@@ -1383,10 +1381,10 @@ public class FirmwareUpdateCoordinator
         // The pause between LAN:FWUpdate and LAN:APPLY in Core's prep step (Core 1.10.0 sends
         // both, daqifi-core#877; before that it sent FWUpdate alone and this was the pause before
         // disconnecting). 100 ms is the pacing Core's own WifiBridgeActivator uses between the two.
-        wifiOptions.PostLanFirmwareModeDelay = TimeSpan.FromMilliseconds(100);
+        wifiOptions.PostWifiFirmwareModeDelay = TimeSpan.FromMilliseconds(100);
         // The wait after LAN:APPLY before Core hands the port to the tool. See
         // _wifiUpdateModeSettleDelay for why this is 5 s and not Core's 2 s.
-        wifiOptions.PostLanBridgeEntryDelay = bridgeEntryDelay ?? DefaultWifiUpdateModeSettleDelay;
+        wifiOptions.PostWifiBridgeEntryDelay = bridgeEntryDelay ?? DefaultWifiUpdateModeSettleDelay;
         // Give Windows a little more time to re-enumerate the UART before reconnect attempts.
         wifiOptions.PostWifiReconnectDelay = TimeSpan.FromSeconds(3);
 
@@ -1399,16 +1397,16 @@ public class FirmwareUpdateCoordinator
         // WifiBridgeActivationCallback is deliberately NOT set. Until Core 1.10.0 the prep step
         // sent LAN:FWUpdate alone, and this app opened the port at the "Power cycle WINC" prompt
         // to send LAN:FWUpdate and LAN:APPLY itself. Core 1.10.0 sends both in prep and waits
-        // PostLanBridgeEntryDelay (daqifi-core#877), so the bridge is up before the flash tool
+        // PostWifiBridgeEntryDelay (daqifi-core#877), so the bridge is up before the flash tool
         // starts. Once the bridge is up the firmware is in USB transparent mode: UsbCdc_FinalizeRead
         // bypasses the SCPI parser and forwards every byte to the WINC, except the
         // "SYSTem:USB:TRANSparent:MODE 0" escape and its legacy alias (firmware v3.9.0, UsbCdc.c and
         // wifi_serial_bridge_interface.c). The old callback's two SCPI lines therefore went onto
         // the flash tool's programming link as ASCII, not to the SCPI parser (review of PR #582).
         // Core's own documentation for the callback also says to leave it unset (issue #442).
-        wifiOptions.WincBootPromptResponseDelay = TimeSpan.FromSeconds(2);
+        wifiOptions.WifiBootPromptResponseDelay = TimeSpan.FromSeconds(2);
         // Let the OS free the COM handle after disconnect before the WINC tool opens the port.
-        wifiOptions.PostLanDisconnectPortReleaseDelay = TimeSpan.FromSeconds(1.5);
+        wifiOptions.PostWifiDisconnectPortReleaseDelay = TimeSpan.FromSeconds(1.5);
 
         return wifiOptions;
     }
@@ -1442,7 +1440,7 @@ public class FirmwareUpdateCoordinator
     {
         // A post-flash reconnect timeout is categorically different from a mid-flash failure: the image
         // was fully written and verified and only the device's return to normal serial operation timed
-        // out. On the PIC32 that is the JumpingToApp step (reached only after erase + program +
+        // out. On the PIC32 that is the JumpingToApplication step (reached only after erase + program +
         // CRC-verify all succeeded, upstream issue #738); on the WiFi module it is Core's dedicated
         // ReconnectingAfterFlash step, entered only after the WINC flash tool reported its success
         // marker (upstream issue #776, daqifi-core#398 gap 4). Treat both as an expected

@@ -51,7 +51,7 @@ public static class PostRestartFirmwareVersion
         var wait = timeout ?? DefaultTimeout;
         var reply = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        void OnStatus(DaqifiOutMessage message) => reply.TrySetResult(message.DeviceFwRev);
+        void OnStatus(object? sender, MessageReceivedEventArgs e) => reply.TrySetResult(e.Message.DeviceFwRev);
 
         // Subscribe before the request, so a device that answers immediately cannot be missed.
         coreDevice.StatusMessageReceived += OnStatus;

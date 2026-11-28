@@ -15,11 +15,13 @@ namespace Daqifi.Avalonia.Tests.Loggers;
 /// <remarks>
 /// <para>
 /// A logged session's stored serial does not show its format. A live-recorded session stores the
-/// decimal text Core makes from the protobuf <c>DeviceSn</c>. A session imported from an SD-card CSV
-/// or JSON log stores the header text, which the firmware writes with <c>"%016llX"</c>
-/// (<c>csv_encoder.c</c>), and Core's parsers keep it. The text <c>0000000000000400</c> is valid hex
-/// and valid decimal, and the session row keeps no record of its source. So Logged Data does not
-/// convert: it shows the stored text, the last four characters in the legend and the tracker.
+/// decimal text Core makes from the protobuf <c>DeviceSn</c>. The firmware writes an SD-card CSV or
+/// JSON log's header serial with <c>"%016llX"</c> (<c>csv_encoder.c</c>). Up to Core 1.10.0 the
+/// parsers kept that hex text; Core 2.0 turns it into the same decimal a live session stores, so a
+/// session imported now matches a live one. Sessions imported before keep their hex text, and the
+/// session row keeps no record of its source (<c>0000000000000400</c> is valid hex and valid
+/// decimal). So Logged Data does not convert: it shows the stored text, the last four characters in
+/// the legend and the tracker.
 /// </para>
 /// <para>
 /// The user decided this on 2026-11-11 ("go with option 3 for #551"). Hex in Logged Data is open
@@ -54,25 +56,29 @@ public sealed class LoggedDataSerialTextTests : IDisposable
     }
 
     /// <summary>
-    /// The reviewer's case on PR #551: an SD-card header serial made only of digits. Before the
-    /// change, Logged Data read it as decimal 400 and showed <c>...0190</c>.
+    /// The reviewer's case on PR #551: an SD-card header serial made only of digits. It is hex, as
+    /// the firmware writes it, and Core 2.0 stores its decimal value (0x400 is 1024).
     /// </summary>
     [Fact]
     public async Task An_SD_card_session_with_an_all_digit_hex_serial_shows_the_stored_text()
     {
         var stored = await ImportCsvWithSerial("0000000000000400");
 
-        Assert.Equal("0000000000000400", stored);
-        AssertLoggedDataShows(stored, "...0400");
+        Assert.Equal("1024", stored);
+        AssertLoggedDataShows(stored, "1024");
     }
 
+    /// <summary>
+    /// The bench board's header serial. Core 2.0 stores the decimal serial, the same text a live
+    /// recording of that board stores, so the two sessions show the same tail.
+    /// </summary>
     [Fact]
     public async Task An_SD_card_session_with_a_hex_serial_that_has_a_letter_shows_the_stored_text()
     {
         var stored = await ImportCsvWithSerial(BenchIdnHex);
 
-        Assert.Equal(BenchIdnHex, stored);
-        AssertLoggedDataShows(stored, "...E898");
+        Assert.Equal(BenchDecimal, stored);
+        AssertLoggedDataShows(stored, "...4104");
     }
 
     /// <summary>

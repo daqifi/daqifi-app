@@ -1,3 +1,4 @@
+using Daqifi.Core.Communication.Messages;
 using System.Collections.ObjectModel;
 using Daqifi.Core.Device;
 using Daqifi.Core.Firmware;
@@ -499,7 +500,7 @@ public class FirmwareUpdateOutdatedNotificationTests : IDisposable
     public async Task A_cancel_during_the_version_read_still_stops_the_wifi_step()
     {
         var coordinator = CreateCoordinator(_reader.ReadAsync, canFlashWifiModule: true);
-        _device.Metadata.Capabilities.HasWincWifiModule = true;
+        _device.Metadata = _device.Metadata with { Capabilities = _device.Metadata.Capabilities with { HasWincWifiModule = true } };
         await ConnectOn(Previous, coordinator);
         _downloads.LatestFirmwarePath = FirmwareFile();
         _reader.HangUntilCancelled = true;
@@ -576,7 +577,7 @@ public class FirmwareUpdateOutdatedNotificationTests : IDisposable
         // as one would after a check whose result has since been cleared.
         _device.DeviceSerialNo = Serial;
         _device.DeviceVersion = Previous;
-        _core.Metadata.FirmwareVersion = Previous;
+        _core.Metadata = _core.Metadata with { FirmwareVersion = Previous };
         _device.IsFirmwareOutdated = true;
         _host.Notifications.Add(new Notifications
         {
@@ -625,7 +626,7 @@ public class FirmwareUpdateOutdatedNotificationTests : IDisposable
         coordinator ??= _coordinator;
         _device.DeviceSerialNo = Serial;
         _device.DeviceVersion = version;
-        _core.Metadata.FirmwareVersion = version;
+        _core.Metadata = _core.Metadata with { FirmwareVersion = version };
 
         await coordinator.RefreshFirmwareUpdatesAsync();
 
@@ -704,13 +705,13 @@ public class FirmwareUpdateOutdatedNotificationTests : IDisposable
         /// <summary>How many times the WiFi package was asked for.</summary>
         public int WifiDownloads { get; private set; }
 
-        public Task<(string ExtractedPath, string Version)?> DownloadWifiFirmwareAsync(
+        public Task<WifiFirmwareDownloadResult?> DownloadWifiFirmwareAsync(
             string destinationDirectory,
             IProgress<int>? progress = null,
             CancellationToken cancellationToken = default)
         {
             WifiDownloads++;
-            return Task.FromResult<(string ExtractedPath, string Version)?>(null);
+            return Task.FromResult<WifiFirmwareDownloadResult?>(null);
         }
 
         public Task<string?> DownloadLatestFirmwareAsync(
@@ -842,7 +843,7 @@ public class FirmwareUpdateOutdatedNotificationTests : IDisposable
     {
         public FirmwareUpdateState CurrentState => FirmwareUpdateState.Idle;
 
-        public DaqifiStreamingDevice? Core { get; set; }
+        public TestCoreDevice? Core { get; set; }
 
         /// <summary>What the flash leaves in Core's metadata; null leaves it unchanged.</summary>
         public string? MetadataAfterRestart { get; set; }
@@ -862,18 +863,15 @@ public class FirmwareUpdateOutdatedNotificationTests : IDisposable
         public Task UpdateFirmwareAsync(
             Daqifi.Core.Device.IStreamingDevice device,
             string hexFilePath,
+            FirmwareUpdateTarget? target = null,
             IProgress<FirmwareUpdateProgress>? progress = null,
             CancellationToken cancellationToken = default)
-            => throw new NotSupportedException("The coordinator uses the targeted overload.");
-
-        public Task UpdateFirmwareAsync(
-            Daqifi.Core.Device.IStreamingDevice device,
-            string hexFilePath,
-            IProgress<FirmwareUpdateProgress>? progress,
-            string? targetDevicePath,
-            string? targetLocationKey,
-            CancellationToken cancellationToken = default)
         {
+            if (target is null)
+            {
+                throw new NotSupportedException("The coordinator always passes a FirmwareUpdateTarget.");
+            }
+
             FlashesStarted++;
             OnFlash?.Invoke();
 
@@ -884,7 +882,7 @@ public class FirmwareUpdateOutdatedNotificationTests : IDisposable
 
             if (MetadataAfterRestart != null)
             {
-                Core!.Metadata.FirmwareVersion = MetadataAfterRestart;
+                Core!.Metadata = Core!.Metadata with { FirmwareVersion = MetadataAfterRestart };
             }
 
             return Task.CompletedTask;
@@ -896,9 +894,9 @@ public class FirmwareUpdateOutdatedNotificationTests : IDisposable
         public Task UpdateWifiModuleAsync(
             Daqifi.Core.Device.IStreamingDevice device,
             string firmwarePath,
+            WifiUpdateOptions? options = null,
             IProgress<FirmwareUpdateProgress>? progress = null,
-            CancellationToken cancellationToken = default,
-            bool skipVersionCheck = false)
+            CancellationToken cancellationToken = default)
         {
             WifiFlashes++;
             return Task.CompletedTask;

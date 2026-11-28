@@ -79,8 +79,8 @@ public class CurrentRateCapEnforcementTests
 
         device.HoldRateForHandoff(core);
 
-        Assert.Equal(MeasuredCurrentCapHz, core.StreamingFrequency);
-        Assert.Equal(core.StreamingFrequency, device.StreamingFrequency);
+        Assert.Equal(MeasuredCurrentCapHz, core.SampleRateHz);
+        Assert.Equal(core.SampleRateHz, device.StreamingFrequency);
     }
 
     /// <summary>
@@ -99,7 +99,7 @@ public class CurrentRateCapEnforcementTests
         device.HoldRateForHandoff(core);
 
         Assert.Equal(rateHz, device.StreamingFrequency);
-        Assert.Equal(rateHz, core.StreamingFrequency);
+        Assert.Equal(rateHz, core.SampleRateHz);
     }
     #endregion
 
@@ -114,7 +114,7 @@ public class CurrentRateCapEnforcementTests
     public void The_cap_enforced_is_the_one_read_at_the_handoff_not_the_one_taken_at_connect()
     {
         var core = CoreDeviceRefreshingTo(MeasuredCurrentCapHz);
-        core.Metadata.ApplyCapabilityDocument(DocumentCapping(0));
+        core.Metadata = core.Metadata.WithCapabilityDocumentForTest(DocumentCapping(0));
         var device = WrapperAt(OverCapRateHz, core);
 
         device.HoldRateForHandoff(core);
@@ -177,8 +177,8 @@ public class CurrentRateCapEnforcementTests
         {
             RefreshFailure = new DeviceNotConnectedException()
         };
-        core.Metadata.Capabilities = new DeviceCapabilities { MaxSamplingRate = BoardCeilingHz };
-        core.Metadata.ApplyCapabilityDocument(DocumentCapping(MeasuredCurrentCapHz));
+        core.Metadata = core.Metadata with { Capabilities = new DeviceCapabilities { MaximumSampleRateHz = BoardCeilingHz } };
+        core.Metadata = core.Metadata.WithCapabilityDocumentForTest(DocumentCapping(MeasuredCurrentCapHz));
         var device = WrapperAt(OverCapRateHz, core);
 
         device.HoldRateForHandoff(core);
@@ -195,8 +195,8 @@ public class CurrentRateCapEnforcementTests
     public void A_refresh_that_answers_with_nothing_leaves_the_last_stated_cap_in_force()
     {
         var core = new CapabilityRefreshingCoreDevice("core") { RefreshedDocument = null };
-        core.Metadata.Capabilities = new DeviceCapabilities { MaxSamplingRate = BoardCeilingHz };
-        core.Metadata.ApplyCapabilityDocument(DocumentCapping(MeasuredCurrentCapHz));
+        core.Metadata = core.Metadata with { Capabilities = new DeviceCapabilities { MaximumSampleRateHz = BoardCeilingHz } };
+        core.Metadata = core.Metadata.WithCapabilityDocumentForTest(DocumentCapping(MeasuredCurrentCapHz));
         var device = WrapperAt(OverCapRateHz, core);
 
         device.HoldRateForHandoff(core);
@@ -227,14 +227,14 @@ public class CurrentRateCapEnforcementTests
         {
             RefreshFailure = new DeviceNotConnectedException()
         };
-        core.Metadata.Capabilities = new DeviceCapabilities { MaxSamplingRate = BoardCeilingHz };
-        core.Metadata.ApplyCapabilityDocument(DocumentCapping(0));
+        core.Metadata = core.Metadata with { Capabilities = new DeviceCapabilities { MaximumSampleRateHz = BoardCeilingHz } };
+        core.Metadata = core.Metadata.WithCapabilityDocumentForTest(DocumentCapping(0));
         var device = WrapperAt(OverCapRateHz, core);
 
         device.HoldRateForHandoff(core);
 
         Assert.Equal(OverCapRateHz, device.StreamingFrequency);
-        Assert.Equal(OverCapRateHz, core.StreamingFrequency);
+        Assert.Equal(OverCapRateHz, core.SampleRateHz);
     }
 
     /// <summary>
@@ -247,11 +247,11 @@ public class CurrentRateCapEnforcementTests
     [Fact]
     public void Whether_a_device_owes_a_fresh_document_is_Cores_firmware_gate_not_a_cached_copy()
     {
-        var legacy = new DaqifiStreamingDevice("core");
+        var legacy = new TestCoreDevice("core");
         Assert.False(legacy.Supports(DeviceFeature.CapabilityDocument));
 
-        var modern = new DaqifiStreamingDevice("core");
-        modern.Metadata.UpdateFromProtobuf(BenchStatus());
+        var modern = new TestCoreDevice("core");
+        modern.Metadata = modern.Metadata.WithStatusForTest(BenchStatus());
 
         Assert.True(modern.Supports(DeviceFeature.CapabilityDocument));
 
@@ -268,8 +268,8 @@ public class CurrentRateCapEnforcementTests
     public void A_supported_device_that_has_never_supplied_a_document_still_starts_at_the_chosen_rate()
     {
         var core = new CapabilityRefreshingCoreDevice("core") { RefreshedDocument = null };
-        core.Metadata.UpdateFromProtobuf(BenchStatus());
-        core.Metadata.Capabilities = new DeviceCapabilities { MaxSamplingRate = BoardCeilingHz };
+        core.Metadata = core.Metadata.WithStatusForTest(BenchStatus());
+        core.Metadata = core.Metadata with { Capabilities = new DeviceCapabilities { MaximumSampleRateHz = BoardCeilingHz } };
         Assert.True(core.Supports(DeviceFeature.CapabilityDocument));
         Assert.Null(core.Metadata.CapabilityDocument);
         var device = WrapperAt(OverCapRateHz, core);
@@ -327,8 +327,8 @@ public class CurrentRateCapEnforcementTests
         public void Is_raised_for_a_supported_device_that_has_never_supplied_a_document()
         {
             var core = new CapabilityRefreshingCoreDevice("core") { RefreshedDocument = null };
-            core.Metadata.UpdateFromProtobuf(BenchStatus());
-            core.Metadata.Capabilities = new DeviceCapabilities { MaxSamplingRate = BoardCeilingHz };
+            core.Metadata = core.Metadata.WithStatusForTest(BenchStatus());
+            core.Metadata = core.Metadata with { Capabilities = new DeviceCapabilities { MaximumSampleRateHz = BoardCeilingHz } };
             Assert.Null(core.Metadata.CapabilityDocument);
             var device = WrapperAt(OverCapRateHz, core);
 
@@ -345,7 +345,7 @@ public class CurrentRateCapEnforcementTests
         public void Is_not_raised_for_firmware_that_publishes_no_document()
         {
             var core = new CapabilityRefreshingCoreDevice("core") { RefreshedDocument = null };
-            core.Metadata.Capabilities = new DeviceCapabilities { MaxSamplingRate = BoardCeilingHz };
+            core.Metadata = core.Metadata with { Capabilities = new DeviceCapabilities { MaximumSampleRateHz = BoardCeilingHz } };
             Assert.False(core.Supports(DeviceFeature.CapabilityDocument));
             var device = WrapperAt(OverCapRateHz, core);
 
@@ -423,7 +423,7 @@ public class CurrentRateCapEnforcementTests
     {
         const int rateHz = 1000;
         using var harness = ConnectedCoreDevice(useCoresOwnRead: true);
-        harness.CoreDevice.Metadata.UpdateFromProtobuf(BenchStatus());
+        harness.CoreDevice.Metadata = harness.CoreDevice.Metadata.WithStatusForTest(BenchStatus());
         Assert.True(harness.CoreDevice.Supports(DeviceFeature.CapabilityDocument));
         var device = WrapperAt(rateHz, harness.CoreDevice);
 
@@ -479,9 +479,9 @@ public class CurrentRateCapEnforcementTests
     public void A_read_that_does_not_answer_within_the_limit_refuses_the_start_through_the_fleet()
     {
         using var harness = ConnectedCoreDevice(neverAnswers: true);
-        harness.CoreDevice.Metadata.UpdateFromProtobuf(BenchStatus());
+        harness.CoreDevice.Metadata = harness.CoreDevice.Metadata.WithStatusForTest(BenchStatus());
         // The status resets the ceiling; restore it so the over-cap rate can be handed to Core.
-        harness.CoreDevice.Metadata.Capabilities = new DeviceCapabilities { MaxSamplingRate = BoardCeilingHz };
+        harness.CoreDevice.Metadata = harness.CoreDevice.Metadata with { Capabilities = new DeviceCapabilities { MaximumSampleRateHz = BoardCeilingHz } };
         var device = WrapperAt(OverCapRateHz, harness.CoreDevice);
         harness.Transport.ClearSent();
 
@@ -511,8 +511,8 @@ public class CurrentRateCapEnforcementTests
     public void A_refused_SD_logging_start_sends_no_DIO_command()
     {
         using var harness = ConnectedCoreDevice(neverAnswers: true);
-        harness.CoreDevice.Metadata.UpdateFromProtobuf(BenchStatus());
-        harness.CoreDevice.Metadata.Capabilities = new DeviceCapabilities { MaxSamplingRate = BoardCeilingHz };
+        harness.CoreDevice.Metadata = harness.CoreDevice.Metadata.WithStatusForTest(BenchStatus());
+        harness.CoreDevice.Metadata = harness.CoreDevice.Metadata with { Capabilities = new DeviceCapabilities { MaximumSampleRateHz = BoardCeilingHz } };
         var device = WrapperAt(OverCapRateHz, harness.CoreDevice);
         device.SwitchMode(DeviceMode.LogToDevice);
         Assert.Equal(DeviceMode.LogToDevice, device.Mode);
@@ -586,7 +586,7 @@ public class CurrentRateCapEnforcementTests
         Streaming = new CapabilityStreaming
         {
             MaximumSampleRateHz = BoardCeilingHz,
-            CurrentMaximumRateHz = currentMaximumRateHz,
+            CurrentMaximumSampleRateHz = currentMaximumRateHz,
             RateValidation = "error"
         }
     };
@@ -610,7 +610,7 @@ public class CurrentRateCapEnforcementTests
         {
             RefreshedDocument = DocumentCapping(capHz)
         };
-        core.Metadata.Capabilities = new DeviceCapabilities { MaxSamplingRate = BoardCeilingHz };
+        core.Metadata = core.Metadata with { Capabilities = new DeviceCapabilities { MaximumSampleRateHz = BoardCeilingHz } };
         return core;
     }
 
@@ -622,10 +622,10 @@ public class CurrentRateCapEnforcementTests
     private static TestDevice WrapperAt(int rateHz, DaqifiStreamingDevice core)
     {
         var device = new TestDevice();
-        device.Metadata.Capabilities = new DeviceCapabilities { MaxSamplingRate = BoardCeilingHz };
+        device.Metadata = device.Metadata with { Capabilities = new DeviceCapabilities { MaximumSampleRateHz = BoardCeilingHz } };
         device.StreamingFrequency = rateHz;
         device.AttachCore(core);
-        core.StreamingFrequency = rateHz;
+        core.SampleRateHz = rateHz;
 
         // Guard the arrangement: a wrapper that never took the rate would make every assertion
         // below pass for the wrong reason.
@@ -643,7 +643,7 @@ public class CurrentRateCapEnforcementTests
             NeverAnswers = neverAnswers
         };
         core.Connect();
-        core.Metadata.Capabilities = new DeviceCapabilities { MaxSamplingRate = BoardCeilingHz };
+        core.Metadata = core.Metadata with { Capabilities = new DeviceCapabilities { MaximumSampleRateHz = BoardCeilingHz } };
         return new Harness(transport, core);
     }
 
@@ -671,7 +671,7 @@ public class CurrentRateCapEnforcementTests
     /// document instead of talking to a board. Everything the cap is computed from — the merge
     /// onto <c>Metadata</c>, <c>SampleRateCap</c>, the enforcement — is Core's own.
     /// </summary>
-    private sealed class CapabilityRefreshingCoreDevice : DaqifiStreamingDevice
+    private sealed class CapabilityRefreshingCoreDevice : TestCoreDevice
     {
         public CapabilityRefreshingCoreDevice(string name)
             : base(name)
@@ -729,7 +729,7 @@ public class CurrentRateCapEnforcementTests
 
             if (RefreshedDocument != null)
             {
-                Metadata.ApplyCapabilityDocument(RefreshedDocument);
+                Metadata = Metadata.WithCapabilityDocumentForTest(RefreshedDocument);
             }
 
             return Task.FromResult(RefreshedDocument);

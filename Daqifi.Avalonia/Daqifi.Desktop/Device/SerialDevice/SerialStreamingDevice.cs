@@ -14,7 +14,7 @@ using CoreStreamingDevice = Daqifi.Core.Device.DaqifiStreamingDevice;
 namespace Daqifi.Desktop.Device.SerialDevice;
 
 // @port: Daqifi.Desktop.Device.SerialDevice.SerialStreamingDevice
-public class SerialStreamingDevice : AbstractStreamingDevice, ILanChipInfoProvider
+public class SerialStreamingDevice : AbstractStreamingDevice, IWifiChipInfoProvider
 {
     #region Properties
     private SerialPort? _port;
@@ -81,8 +81,11 @@ public class SerialStreamingDevice : AbstractStreamingDevice, ILanChipInfoProvid
     {
         Name = !string.IsNullOrWhiteSpace(deviceName) ? deviceName : portName;
         Port = new SerialPort(portName);
-        Metadata.SerialNumber = serialNumber ?? string.Empty;
-        Metadata.FirmwareVersion = firmwareVersion ?? string.Empty;
+        Metadata = Metadata with
+        {
+            SerialNumber = serialNumber ?? string.Empty,
+            FirmwareVersion = firmwareVersion ?? string.Empty,
+        };
     }
 
     #endregion
@@ -99,8 +102,10 @@ public class SerialStreamingDevice : AbstractStreamingDevice, ILanChipInfoProvid
         // Use Core's transport for unified message handling (both send and receive).
         // The transport manages the actual SerialPort connection internally; DTR must stay
         // enabled or the device will not stream over USB.
-        _transport = new SerialStreamTransport(Port.PortName, enableDtr: true);
-        _transport.Connect();
+        _transport = new SerialStreamTransport(Port.PortName, new SerialTransportOptions { EnableDtr = true });
+
+        // Core 2.0's device Connect opens the transport (on a worker thread, so a stuck open can
+        // be abandoned) before it initializes the device.
 
         CoreDevice = new CoreStreamingDevice(
             string.IsNullOrWhiteSpace(Name) ? "DAQiFi Serial Device" : Name,
@@ -190,7 +195,7 @@ public class SerialStreamingDevice : AbstractStreamingDevice, ILanChipInfoProvid
         {
             try
             {
-                _transport.Disconnect();
+                // Dispose closes the port; Core 2.0 has no synchronous Disconnect on the transport.
                 _transport.Dispose();
             }
             catch (Exception ex)
@@ -245,12 +250,12 @@ public class SerialStreamingDevice : AbstractStreamingDevice, ILanChipInfoProvid
     /// <summary>
     /// Queries the WiFi module chip information by delegating to the underlying Core device.
     /// </summary>
-    // @port: Daqifi.Desktop.Device.SerialDevice.SerialStreamingDevice.GetLanChipInfoAsync
-    public Task<LanChipInfo?> GetLanChipInfoAsync(CancellationToken cancellationToken = default)
+    // @port: Daqifi.Desktop.Device.SerialDevice.SerialStreamingDevice.GetWifiChipInfoAsync
+    public Task<WifiChipInfo?> GetWifiChipInfoAsync(CancellationToken cancellationToken = default)
     {
-        if (CoreDevice is not ILanChipInfoProvider provider)
-            return Task.FromResult<LanChipInfo?>(null);
-        return provider.GetLanChipInfoAsync(cancellationToken);
+        if (CoreDevice is not IWifiChipInfoProvider provider)
+            return Task.FromResult<WifiChipInfo?>(null);
+        return provider.GetWifiChipInfoAsync(cancellationToken);
     }
 
     /// <summary>

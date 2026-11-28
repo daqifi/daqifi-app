@@ -352,7 +352,10 @@ internal sealed class PaneTestChannel : AbstractChannel
         set => _direction = value;
     }
 
-    public override bool IsActive
+    // Core 2.0 makes the production IsActive read-only; a test sets this double's.
+    public override bool IsActive => _isActive;
+
+    public bool Active
     {
         get => _isActive;
         set => _isActive = value;

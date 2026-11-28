@@ -77,7 +77,7 @@ internal static class CoreFlashFailures
         Pic32FlashCondition.ProgrammedNotConfirmed => new Case(
             CoreException(
                 condition,
-                FirmwareUpdateState.JumpingToApp,
+                FirmwareUpdateState.JumpingToApplication,
                 "Jumping to application firmware.",
                 "The device did not return to application mode. Power-cycle the device and reconnect."),
             FirmwareInstalled: true,

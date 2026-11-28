@@ -53,7 +53,7 @@ public sealed class MobileShellDiscoveryAfterConnectTests : IDisposable
         NetworkDiscoveryScope.Current = _scope;
         _shell.CreateWifiFinder = static () => new ListeningFinder();
 
-        _core = new CoreStreamingDevice("core", _transport, NullLogger.Instance);
+        _core = new TestCoreDevice("core", _transport, NullLogger.Instance);
         _core.Connect();
         _core.PopulateChannelsFromStatus(new DaqifiOutMessage
         {
@@ -62,7 +62,7 @@ public sealed class MobileShellDiscoveryAfterConnectTests : IDisposable
         });
 
         _device = new ShellTestDevice("Discovery test device");
-        _device.Metadata.Capabilities = new DeviceCapabilities { MaxSamplingRate = 1000 };
+        _device.Metadata = _device.Metadata with { Capabilities = new DeviceCapabilities { MaximumSampleRateHz = 1000 } };
         _device.AttachCore(_core);
         _device.SyncFromCore(_core);
     }
@@ -169,10 +169,9 @@ public sealed class MobileShellDiscoveryAfterConnectTests : IDisposable
     /// A WiFi finder that binds no socket and hears nothing: each pass listens until its window
     /// closes, like Core's real pass on a network with no board.
     /// </summary>
-    private sealed class ListeningFinder : WiFiDeviceFinder
+    private sealed class ListeningFinder : WifiDeviceFinder
     {
-        public override async Task<IEnumerable<IDeviceInfo>> DiscoverAsync(
-            CancellationToken cancellationToken = default)
+        protected override async Task<IReadOnlyList<IDeviceInfo>> RunPassAsync(CancellationToken cancellationToken)
         {
             try { await Task.Delay(Timeout.Infinite, cancellationToken).ConfigureAwait(false); }
             catch (OperationCanceledException) { /* the window closed */ }

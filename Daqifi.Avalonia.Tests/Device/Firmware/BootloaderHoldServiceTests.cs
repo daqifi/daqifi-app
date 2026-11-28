@@ -528,7 +528,7 @@ public class BootloaderHoldServiceTests
             }
         }
 
-        public Task DisconnectAsync()
+        public Task DisconnectAsync(CancellationToken cancellationToken = default)
         {
             Interlocked.Increment(ref _disconnectCount);
             IsConnected = false;
@@ -537,23 +537,8 @@ public class BootloaderHoldServiceTests
 
         public void Dispose() => Interlocked.Increment(ref _disposeCount);
 
-        public void Connect(int vendorId, int productId, string? serialNumber = null) =>
-            throw new NotSupportedException("The hold only uses the async surface.");
-
-        public void ConnectByPath(string devicePath) =>
-            throw new NotSupportedException("The hold only uses the async surface.");
-
         public Task WriteAsync(byte[] data, CancellationToken cancellationToken = default) =>
             throw new NotSupportedException("The hold never writes to a sitting bootloader.");
-
-        public void Write(byte[] data) =>
-            throw new NotSupportedException("The hold never writes to a sitting bootloader.");
-
-        public byte[] Read(TimeSpan? timeout = null) =>
-            throw new NotSupportedException("The hold only uses the async surface.");
-
-        public void Disconnect() =>
-            throw new NotSupportedException("The hold only uses the async surface.");
 
         private void ReleaseReadWaiters(int readNumber)
         {

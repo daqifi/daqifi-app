@@ -153,7 +153,7 @@ public class ConnectionDialogFirmwarePauseTests : IDisposable
         SetPrivateField(
             viewModelUnderTest,
             "_createWifiFinder",
-            (Func<Daqifi.Core.Device.Discovery.WiFiDeviceFinder>)(() => new BlockingWiFiFinder(passCanFinish.Task)));
+            (Func<Daqifi.Core.Device.Discovery.WifiDeviceFinder>)(() => new BlockingWiFiFinder(passCanFinish.Task)));
         InvokePrivate(viewModelUnderTest, "StartWiFiDiscovery");
 
         // The call returns only once the window has suspended on that drain — an async method runs
@@ -280,7 +280,7 @@ public class ConnectionDialogFirmwarePauseTests : IDisposable
         SetPrivateField(
             viewModel,
             "_createWifiFinder",
-            (Func<Daqifi.Core.Device.Discovery.WiFiDeviceFinder>)(() => new SilentWiFiFinder()));
+            (Func<Daqifi.Core.Device.Discovery.WifiDeviceFinder>)(() => new SilentWiFiFinder()));
 
         return new ClosingViewModel(viewModel);
     }
@@ -288,17 +288,15 @@ public class ConnectionDialogFirmwarePauseTests : IDisposable
     /// <summary>A serial finder that reports nothing and opens no port.</summary>
     private sealed class SilentSerialFinder : Daqifi.Core.Device.Discovery.SerialDeviceFinder
     {
-        public override Task<IEnumerable<Daqifi.Core.Device.Discovery.IDeviceInfo>> DiscoverAsync(
-            CancellationToken cancellationToken = default) =>
-            Task.FromResult(Enumerable.Empty<Daqifi.Core.Device.Discovery.IDeviceInfo>());
+        protected override Task<IReadOnlyList<Daqifi.Core.Device.Discovery.IDeviceInfo>> RunPassAsync(CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<Daqifi.Core.Device.Discovery.IDeviceInfo>>([]);
     }
 
     /// <summary>A WiFi finder that reports nothing and binds no socket.</summary>
-    private sealed class SilentWiFiFinder : Daqifi.Core.Device.Discovery.WiFiDeviceFinder
+    private sealed class SilentWiFiFinder : Daqifi.Core.Device.Discovery.WifiDeviceFinder
     {
-        public override Task<IEnumerable<Daqifi.Core.Device.Discovery.IDeviceInfo>> DiscoverAsync(
-            CancellationToken cancellationToken = default) =>
-            Task.FromResult(Enumerable.Empty<Daqifi.Core.Device.Discovery.IDeviceInfo>());
+        protected override Task<IReadOnlyList<Daqifi.Core.Device.Discovery.IDeviceInfo>> RunPassAsync(CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<Daqifi.Core.Device.Discovery.IDeviceInfo>>([]);
     }
 
     /// <summary>
@@ -306,10 +304,9 @@ public class ConnectionDialogFirmwarePauseTests : IDisposable
     /// token while it waits — the wedged-transport case, where cancelling the scan is not enough to
     /// make the stop instant.
     /// </summary>
-    private sealed class BlockingWiFiFinder(Task passCanFinish) : Daqifi.Core.Device.Discovery.WiFiDeviceFinder
+    private sealed class BlockingWiFiFinder(Task passCanFinish) : Daqifi.Core.Device.Discovery.WifiDeviceFinder
     {
-        public override async Task<IEnumerable<Daqifi.Core.Device.Discovery.IDeviceInfo>> DiscoverAsync(
-            CancellationToken cancellationToken = default)
+        protected override async Task<IReadOnlyList<Daqifi.Core.Device.Discovery.IDeviceInfo>> RunPassAsync(CancellationToken cancellationToken)
         {
             await passCanFinish.ConfigureAwait(false);
             return [];

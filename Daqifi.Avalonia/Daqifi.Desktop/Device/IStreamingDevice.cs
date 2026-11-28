@@ -254,7 +254,7 @@ public interface IStreamingDevice : IDevice
     /// </summary>
     /// <remarks>
     /// Core's <c>DaqifiStreamingDevice.PwmFrequencyFloorHz</c>: the floor the device advertises on
-    /// firmware 3.9.0 and later, and <c>MinPwmFrequencyHz</c> (6 Hz) otherwise. Core 1.10.0 refuses
+    /// firmware 3.9.0 and later, and <c>MinimumPwmFrequencyHz</c> (6 Hz) otherwise. Core 1.10.0 refuses
     /// a frequency below it (daqifi-core#963, issue #584).
     /// </remarks>
     // Downstream-only: no upstream counterpart.

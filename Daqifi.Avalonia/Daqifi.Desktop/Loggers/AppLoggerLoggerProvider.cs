@@ -58,7 +58,7 @@ public sealed class AppLoggerLoggerProvider : ILoggerProvider
             // authority on firmware-outcome severity: it captures genuine flash failures to Sentry
             // itself (a direct AppLogger.Error, not through this bridge) AND downgrades expected
             // device/environmental outcomes — a post-flash reconnect timeout, which is the PIC32's
-            // JumpingToApp step (upstream issue #738) and the WiFi module's ReconnectingAfterFlash step
+            // JumpingToApplication step (upstream issue #738) and the WiFi module's ReconnectingAfterFlash step
             // (upstream issue #776), where the firmware is already installed and a power-cycle finishes
             // the job.
             // Forwarding Core's duplicate Error to Sentry would both double-report real failures and undo

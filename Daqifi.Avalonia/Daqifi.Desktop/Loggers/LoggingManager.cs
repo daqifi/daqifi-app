@@ -813,7 +813,8 @@ public partial class LoggingManager : ObservableObject
                 return;
             }
 
-            channel.IsActive = true;
+            // Core 2.0 owns the channel's enabled state; the caller enabled it on the device
+            // (AddChannel) before subscribing it here.
 
             // Only attach streaming handlers if in Stream mode
             if (CurrentMode == LoggingMode.Stream)
@@ -892,7 +893,8 @@ public partial class LoggingManager : ObservableObject
                 return;
             }
 
-            subscribedChannel.IsActive = false;
+            // Core 2.0 owns the channel's enabled state; the caller disables it on the device
+            // (RemoveChannel) after unsubscribing it here.
 
             // Remove event handler if it's attached
             subscribedChannel.OnChannelUpdated -= HandleChannelUpdate;
@@ -1434,7 +1436,6 @@ public partial class LoggingManager : ObservableObject
         {
             foreach (var channel in _subscribedChannels)
             {
-                channel.IsActive = false;
                 channel.OnChannelUpdated -= HandleChannelUpdate;
             }
 

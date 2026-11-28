@@ -141,7 +141,7 @@ public partial class ConnectionManager : ObservableObject
 
             // When the update ends, reconcile the device whose teardown we suppressed during the flash.
             // On a successful flash Core reconnected it (IsConnected == true) and there's nothing to do;
-            // but on a failed reconnect (e.g. a JumpingToApp timeout) it is still in ConnectedDevices with
+            // but on a failed reconnect (e.g. a JumpingToApplication timeout) it is still in ConnectedDevices with
             // a dead transport, so without this it would show as connected forever and block a clean
             // reconnect. Tear it down now, matching the normal disconnect path (issue #738 follow-up).
             if (previous != null && value == null)
@@ -169,7 +169,7 @@ public partial class ConnectionManager : ObservableObject
         // has no LastDisconnectReason — its NotifyConnection handler shows a FIXED generic "Device
         // disconnected unexpectedly." So raising NotifyConnection here would pop that alarming,
         // contradictory dialog right after the firmware coordinator already showed the correct outcome
-        // dialog (e.g. the JumpingToApp "firmware installed, power-cycle" message) — two conflicting
+        // dialog (e.g. the JumpingToApplication "firmware installed, power-cycle" message) — two conflicting
         // dialogs for one event. Instead do teardown ONLY: Unsubscribe + Disconnect clean up the stale
         // entry (the device-list UI updates from the resulting ConnectedDevices change), and all user
         // messaging is left to the firmware coordinator, which owns the success/failure dialog. Marshal
@@ -231,7 +231,7 @@ public partial class ConnectionManager : ObservableObject
 
         // Upstream constructed a WMI device watcher here to notice a USB unplug, and this port
         // later chose a watcher per platform (#90). Both are gone (#441): Core's serial transport
-        // polls for its own port and reports a removal as ConnectionStatus.Lost, which reaches
+        // polls for its own port and reports a removal as DeviceState.Lost, which reaches
         // OnDeviceConnectionLost for every transport.
     }
 
@@ -331,9 +331,9 @@ public partial class ConnectionManager : ObservableObject
         {
             // Never let a user-initiated USB connect (or a discovery-driven one) open the COM port
             // while a firmware update is running: the device being flashed re-enumerates its USB-CDC
-            // port mid-update, and Core's own JumpingToApp step reconnects it directly (not through
+            // port mid-update, and Core's own JumpingToApplication step reconnects it directly (not through
             // this method). A competing open here would steal the port out from under that reconnect
-            // and strand the update in a JumpingToApp timeout even though the flash succeeded — the
+            // and strand the update in a JumpingToApplication timeout even though the flash succeeded — the
             // exact failure in issue #738. WiFi connects are unaffected (different device path).
             // Core's reconnect calls the Core device's Connect() directly, so this gate can't block it.
             if (IsFirmwareUpdateInProgress && device.ConnectionType == ConnectionType.Usb)
@@ -783,7 +783,7 @@ public partial class ConnectionManager : ObservableObject
     /// <para>
     /// This is the one unplug detector for every transport (#441). For a USB device, Core's
     /// <c>SerialStreamTransport</c> polls for its port every second and reports two consecutive
-    /// misses, or five consecutive I/O faults under traffic, as <c>ConnectionStatus.Lost</c>;
+    /// misses, or five consecutive I/O faults under traffic, as <c>DeviceState.Lost</c>;
     /// <c>AbstractStreamingDevice</c> turns that into <see cref="IDevice.ConnectionLost"/>. The app
     /// used to run its own port watcher beside it (WMI on Windows, a port-list poll on macOS and
     /// Linux), and the two raced to this same teardown.
@@ -805,7 +805,7 @@ public partial class ConnectionManager : ObservableObject
         {
             // The device being flashed drops its transport when it reboots mid-update — an expected
             // part of the flash that Core reconnects itself. Tearing it down here would dispose the
-            // Core device out from under Core's JumpingToApp reconnect and time the update out
+            // Core device out from under Core's JumpingToApplication reconnect and time the update out
             // (issue #738). ReconcileDeviceAfterUpdate handles a genuinely-failed reconnect.
             if (IsDeviceBeingUpdated(device))
             {
@@ -946,7 +946,7 @@ public partial class ConnectionManager : ObservableObject
     /// <item><description>
     /// <c>MessageConsumer</c> — a failed transport read, parse, or subscriber dispatch. The
     /// dominant cause by far is a link that is dying or gone, which Core independently escalates to
-    /// <c>ConnectionStatus.Lost</c>; every unplug would otherwise file a Sentry event. Core does not
+    /// <c>DeviceState.Lost</c>; every unplug would otherwise file a Sentry event. Core does not
     /// separate the subscriber-dispatch subcase (which would be an app bug), so that one is
     /// knowingly under-reported here rather than paying for it with a flood — it is still written to
     /// the app log with its stack trace.
@@ -982,7 +982,7 @@ public partial class ConnectionManager : ObservableObject
     internal static bool IsAppBug(DeviceErrorSource source) => source switch
     {
         DeviceErrorSource.Unknown => true,
-        DeviceErrorSource.StatusNotification => true,
+        DeviceErrorSource.StateNotification => true,
         DeviceErrorSource.MessageConsumer => false,
         DeviceErrorSource.StreamDecode => false,
         DeviceErrorSource.Reconnect => false,

@@ -43,8 +43,8 @@ public partial class ConnectionDialogViewModel : ObservableObject
     /// through a faulted pass for ever, which is right for a library and wrong for a dialog that
     /// would otherwise animate "Scanning…" over a permanently broken finder — so the give-up after
     /// <see cref="MaxConsecutiveDiscoveryFaults"/> stays here, with the bound message it sets (issue
-    /// #290). Cleared by the wrapped finder's <c>DiscoveryCompleted</c>, which it raises only on a
-    /// pass that completed without faulting.
+    /// #290). Cleared by a pass report (<see cref="ContinuousDiscoveryOptions.Progress"/>) whose
+    /// outcome is <see cref="DiscoveryPassOutcome.Completed"/>.
     /// </summary>
     private int _serialConsecutiveFaults;
     private int _wifiConsecutiveFaults;
@@ -105,12 +105,12 @@ public partial class ConnectionDialogViewModel : ObservableObject
 
     /// <summary>
     /// The WiFi counterpart of <see cref="_createSerialFinder"/>, and the same test-only seam. A real
-    /// <c>WiFiDeviceFinder</c> binds a UDP socket on every NIC, so the discovery-failure tests used to
+    /// <c>WifiDeviceFinder</c> binds a UDP socket on every NIC, so the discovery-failure tests used to
     /// reach past this by installing a finder into the field and invoking the loop by hand; with the
     /// loop now owned by Core there is no loop to invoke, so the seam is the only way in.
     /// </summary>
-    private Func<WiFiDeviceFinder> _createWifiFinder =
-        static () => new WiFiDeviceFinder();
+    private Func<WifiDeviceFinder> _createWifiFinder =
+        static () => new WifiDeviceFinder();
 
     /// <summary>
     /// Pause between serial scan passes, and the ceiling on one pass. Core bounds the pass itself
@@ -127,7 +127,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
     private TimeSpan _serialPassTimeout = TimeSpan.FromSeconds(10);
 
     /// <summary>
-    /// The WiFi counterparts. <c>WiFiDeviceFinder.DiscoverAsync(CancellationToken)</c> listens until
+    /// The WiFi counterparts. <c>WifiDeviceFinder.DiscoverAsync(CancellationToken)</c> listens until
     /// its token is cancelled, so for WiFi the pass timeout IS the response-collection window rather
     /// than a failure ceiling — 3 s, matching the window the old loop's inter-sweep delay produced.
     /// </summary>
@@ -425,25 +425,32 @@ public partial class ConnectionDialogViewModel : ObservableObject
         // Core's default identity for WiFi prefers MAC address, which is the same key
         // HandleWifiDeviceFound dedups AvailableWiFiDevices by — so its live set and the bound list
         // agree without an IdentitySelector.
-        var finder = new ContinuousDeviceFinder(
+        //
+        // The pass report resets the fault counter on a pass that completed. Up to Core 1.10.0 the
+        // wrapped finder's DiscoveryCompleted did that, because it was raised on the success path
+        // only. Core 2.0 raises DiscoveryCompleted for every pass, a failed one included and before
+        // its ScanError, so it would reset the counter that ScanError then raises to 1, and the
+        // dialog could never give up (issue #290). The report carries the outcome, and arrives on
+        // the scan thread after the pass's ScanError.
+        //
+        // Guarded on the scan being current, like every other callback here. A stop that gave up on
+        // its bounded wait leaves the retired pass in flight, and its eventual report would
+        // otherwise clear the REPLACEMENT scan's fault count and keep it from ever giving up.
+        ContinuousDeviceFinder? finder = null;
+        finder = new ContinuousDeviceFinder(
             inner,
             new ContinuousDiscoveryOptions
             {
                 Interval = _wifiScanInterval,
                 PassTimeout = _wifiPassTimeout,
+                Progress = new PassReportSink(report =>
+                {
+                    if (report.Outcome == DiscoveryPassOutcome.Completed && ReferenceEquals(finder, _wifiFinder))
+                    {
+                        _wifiConsecutiveFaults = 0;
+                    }
+                }),
             });
-
-        // Reset the fault counter on a pass that actually completed. Core reports faults but has no
-        // "pass finished" signal of its own; the wrapped finder raises DiscoveryCompleted only on its
-        // success path, which is exactly the "this sweep was clean" edge the old loop counted on.
-        //
-        // Guarded on the scan being current, like every other callback here. A stop that gave up on
-        // its bounded wait leaves the retired pass in flight, and its eventual completion would
-        // otherwise clear the REPLACEMENT scan's fault count and keep it from ever giving up.
-        inner.DiscoveryCompleted += (_, _) =>
-        {
-            if (ReferenceEquals(finder, _wifiFinder)) { _wifiConsecutiveFaults = 0; }
-        };
 
         finder.DeviceDiscovered += HandleCoreWifiDeviceDiscovered;
         finder.DeviceLost += HandleCoreWifiDeviceLost;
@@ -489,7 +496,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
 
         // Don't probe COM ports during a firmware update: Core opens/reconnects the device's port
         // itself across the flash, and the SerialDeviceFinder opens every DAQiFi VID/PID port each
-        // cycle — a probe landing in Core's JumpingToApp reconnect window steals the port and strands
+        // cycle — a probe landing in Core's JumpingToApplication reconnect window steals the port and strands
         // the update in a timeout (issue #738), and the same probing can starve a HID bootloader's I/O
         // mid-write on another device (issue #777). Covers a dialog opened mid-flash; the release path
         // of whichever pause reason clears last restarts discovery.
@@ -515,12 +522,22 @@ public partial class ConnectionDialogViewModel : ObservableObject
 
         var inner = _createSerialFinder();
 
-        var finder = new ContinuousDeviceFinder(
+        // The pass report resets the fault counter, with the same currency guard and for the same
+        // reason as in StartWiFiDiscovery — see there.
+        ContinuousDeviceFinder? finder = null;
+        finder = new ContinuousDeviceFinder(
             inner,
             new ContinuousDiscoveryOptions
             {
                 Interval = _serialScanInterval,
                 PassTimeout = _serialPassTimeout,
+                Progress = new PassReportSink(report =>
+                {
+                    if (report.Outcome == DiscoveryPassOutcome.Completed && ReferenceEquals(finder, _serialFinder))
+                    {
+                        _serialConsecutiveFaults = 0;
+                    }
+                }),
 
                 // Key the live set by port name, which is what AvailableSerialDevices is keyed by
                 // (FindSerialDeviceByPortName). Core's default prefers serial number — deliberately,
@@ -535,13 +552,6 @@ public partial class ConnectionDialogViewModel : ObservableObject
                         ? "port:" + device.PortName.Trim().ToLowerInvariant()
                         : "sn:" + device.SerialNumber,
             });
-
-        // The serial counterpart of the reset in StartWiFiDiscovery, with the same currency guard and
-        // for the same reason — see there.
-        inner.DiscoveryCompleted += (_, _) =>
-        {
-            if (ReferenceEquals(finder, _serialFinder)) { _serialConsecutiveFaults = 0; }
-        };
 
         finder.DeviceDiscovered += HandleCoreSerialDeviceDiscovered;
         finder.DeviceLost += HandleCoreSerialDeviceLost;
@@ -575,7 +585,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
 
         var faults = ++_serialConsecutiveFaults;
         Common.Loggers.AppLogger.Instance.Error(
-            e.Exception,
+            e.Error,
             $"Serial discovery pass failed (fault {faults}/{MaxConsecutiveDiscoveryFaults}).");
 
         if (faults < MaxConsecutiveDiscoveryFaults) { return; }
@@ -599,7 +609,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
 
         var faults = ++_wifiConsecutiveFaults;
         Common.Loggers.AppLogger.Instance.Error(
-            e.Exception,
+            e.Error,
             $"WiFi discovery pass failed (fault {faults}/{MaxConsecutiveDiscoveryFaults}).");
 
         if (faults < MaxConsecutiveDiscoveryFaults) { return; }
@@ -1297,4 +1307,14 @@ public partial class ConnectionDialogViewModel : ObservableObject
         }
     }
     #endregion
+
+    /// <summary>
+    /// Hands each discovery pass report to <paramref name="onReport"/> on the thread that reports
+    /// it. Not <see cref="Progress{T}"/>, which posts to the captured context and could deliver a
+    /// report after the next pass's ScanError, out of order with the fault count.
+    /// </summary>
+    private sealed class PassReportSink(Action<DiscoveryPassReport> onReport) : IProgress<DiscoveryPassReport>
+    {
+        public void Report(DiscoveryPassReport value) => onReport(value);
+    }
 }

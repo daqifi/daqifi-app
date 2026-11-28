@@ -10,7 +10,7 @@ namespace Daqifi.Desktop.Device;
 /// <para>
 /// Core owns the rule itself (<see cref="ScpiMessageProducer.IsFriendlyNameValid"/>, a mirror of
 /// firmware's <c>daqifi_settings_FriendlyNameIsValid</c>): 1 to
-/// <see cref="ScpiMessageProducer.MaxFriendlyNameLength"/> printable ASCII characters, without
+/// <see cref="ScpiMessageProducer.MaximumFriendlyNameLength"/> printable ASCII characters, without
 /// <c>"</c> or <c>\</c>. What Core does not own is the sentence a user reads. Its only way to say
 /// "no" is the <see cref="ArgumentException"/> from <see cref="ScpiMessageProducer.SetDeviceName"/>,
 /// whose <see cref="Exception.Message"/> carries the .NET suffix <c>(Parameter 'name')</c>, and the
@@ -26,7 +26,7 @@ public static class FriendlyNameRule
 {
     /// <summary>Longest name the device accepts, in characters. Core's limit, re-exposed so the
     /// drawer's NAME box can cap its length with the same number.</summary>
-    public static int MaxLength => ScpiMessageProducer.MaxFriendlyNameLength;
+    public static int MaxLength => ScpiMessageProducer.MaximumFriendlyNameLength;
 
     /// <summary>The whole rule in one sentence, for the case no narrower message fits.</summary>
     public static string RuleText =>

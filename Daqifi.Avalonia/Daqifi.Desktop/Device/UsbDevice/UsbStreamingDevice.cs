@@ -66,8 +66,11 @@ public class UsbStreamingDevice : AbstractStreamingDevice
     public UsbStreamingDevice(IStreamTransport transport, string name, string? serialNumber, string? firmwareVersion)
         : this(transport, name)
     {
-        Metadata.SerialNumber = serialNumber ?? string.Empty;
-        Metadata.FirmwareVersion = firmwareVersion ?? string.Empty;
+        Metadata = Metadata with
+        {
+            SerialNumber = serialNumber ?? string.Empty,
+            FirmwareVersion = firmwareVersion ?? string.Empty,
+        };
     }
     #endregion
 
@@ -82,9 +85,8 @@ public class UsbStreamingDevice : AbstractStreamingDevice
     protected override CoreStreamingDevice CreateCoreDevice()
     {
         // The transport manages the actual USB connection internally; for CDC-ACM the DTR line
-        // must be asserted by the transport or the device will not stream over USB.
-        _transport.Connect();
-
+        // must be asserted by the transport or the device will not stream over USB. Core 2.0's
+        // device Connect opens the transport itself.
         CoreDevice = new CoreStreamingDevice(Name, _transport);
         CoreDevice.Connect();
         return CoreDevice;
@@ -113,7 +115,9 @@ public class UsbStreamingDevice : AbstractStreamingDevice
 
         try
         {
-            _transport.Disconnect();
+            // Off the caller's context: a transport's async disconnect must not resume on a UI
+            // thread that this call is blocking.
+            Task.Run(() => _transport.DisconnectAsync()).GetAwaiter().GetResult();
         }
         catch (Exception ex)
         {

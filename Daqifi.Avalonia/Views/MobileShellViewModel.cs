@@ -24,13 +24,13 @@ using CoreDeviceFactory = Daqifi.Core.Device.DaqifiDeviceFactory;
 // Aliased for the same reason: Daqifi.Core.Device.Discovery declares a ConnectionType that would
 // be ambiguous with Daqifi.Desktop.Device's.
 using IDeviceInfo = Daqifi.Core.Device.Discovery.IDeviceInfo;
-using WiFiDeviceFinder = Daqifi.Core.Device.Discovery.WiFiDeviceFinder;
+using WifiDeviceFinder = Daqifi.Core.Device.Discovery.WifiDeviceFinder;
 
 namespace Daqifi.Avalonia.Views;
 
 /// <summary>
 /// Mobile shell view-model: WiFi discovery + connect over the SAME ported
-/// stack the desktop uses (Core WiFiDeviceFinder → DaqifiStreamingDevice).
+/// stack the desktop uses (Core WifiDeviceFinder → DaqifiStreamingDevice).
 /// Mobile is WiFi/TCP only by recorded divergence (DIV-UI-003) — no serial
 /// finder here on purpose.
 /// </summary>
@@ -85,10 +85,10 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
     /// <remarks>
     /// Fields, not constants, only so the tests can script the finder and run the loop at a test
     /// cadence; nothing in the app assigns them. The same seam as the connect dialog's
-    /// <c>_createWifiFinder</c>: a real <see cref="WiFiDeviceFinder"/> binds UDP 30303 on every NIC,
+    /// <c>_createWifiFinder</c>: a real <see cref="WifiDeviceFinder"/> binds UDP 30303 on every NIC,
     /// and a test must not sweep a developer's attached board.
     /// </remarks>
-    internal Func<WiFiDeviceFinder> CreateWifiFinder = static () => new WiFiDeviceFinder();
+    internal Func<WifiDeviceFinder> CreateWifiFinder = static () => new WifiDeviceFinder();
     internal TimeSpan WifiPassWindow = TimeSpan.FromSeconds(3);
     internal TimeSpan WifiPassPause = TimeSpan.FromMilliseconds(1500);
     internal TimeSpan WifiSweepLimit = TimeSpan.FromSeconds(30);
@@ -460,25 +460,15 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
     /// </para>
     /// </remarks>
     internal static async Task RunDiscoveryPassesAsync(
-        WiFiDeviceFinder finder, TimeSpan window, TimeSpan pause, CancellationToken token)
+        WifiDeviceFinder finder, TimeSpan window, TimeSpan pause, CancellationToken token)
     {
         while (true)
         {
             token.ThrowIfCancellationRequested();
-            using (var pass = CancellationTokenSource.CreateLinkedTokenSource(token))
-            {
-                pass.CancelAfter(window);
-                try
-                {
-                    await finder.DiscoverAsync(pass.Token).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException)
-                {
-                    // The pass window closed before the finder returned: a pass that found
-                    // nothing, not a stop. A real stop is not lost here: the pause below and the
-                    // check at the top of the loop both throw on the cancelled token.
-                }
-            }
+
+            // Core 2.0 takes the pass window as a timeout: reaching it returns what the pass found
+            // (the replies already went to DeviceDiscovered), and only a real stop throws.
+            await finder.DiscoverAsync(window, token).ConfigureAwait(false);
 
             await Task.Delay(pause, token).ConfigureAwait(false);
         }
@@ -491,11 +481,11 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
     /// </param>
     private void OnDeviceFound(IDeviceInfo device, CancellationTokenSource sweep)
     {
-        if (device.IPAddress == null) { return; }
+        if (device.IpAddress == null) { return; }
         PostToUiThread(() =>
         {
             if (!ReferenceEquals(_cts, sweep)) { return; }
-            var key = device.IPAddress.ToString();
+            var key = device.IpAddress.ToString();
             if (Devices.Any(d => d.Key == key)) { return; }
             Devices.Add(new MobileDeviceItem(this, device, key));
             Status = $"{Devices.Count} device(s) found — tap one to connect.";
@@ -1148,7 +1138,7 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
     /// Defence in depth behind the device-level signal, for the case Core cannot see. A TCP socket
     /// whose peer vanished without a FIN or RST stays "connected" locally until a write fails or
     /// keepalive expires, so no transport error is ever raised and
-    /// <c>ConnectionStatus.Lost</c> never arrives — the app would sit reporting a live stream over a
+    /// <c>DeviceState.Lost</c> never arrives — the app would sit reporting a live stream over a
     /// frozen plot indefinitely (#99).
     /// <para>
     /// Silence is unambiguous here because the device streams continuously once started: the lowest
@@ -1508,7 +1498,7 @@ public partial class MobileDeviceItem : ObservableObject
     public IDeviceInfo Device { get; }
     public string Key { get; }
     public string Name => string.IsNullOrWhiteSpace(Device.Name) ? "DAQiFi Device" : Device.Name;
-    public string Ip => Device.IPAddress?.ToString() ?? "";
+    public string Ip => Device.IpAddress?.ToString() ?? "";
     public string Detail => $"{Ip}:{Device.Port}  •  tap to connect";
 
     [RelayCommand]

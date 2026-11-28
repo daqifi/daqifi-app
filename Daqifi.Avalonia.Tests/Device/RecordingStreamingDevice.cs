@@ -183,7 +183,7 @@ internal sealed class RecordingStreamingDevice : IStreamingDevice
 
     public int PwmFrequencyHz { get; set; }
 
-    public int PwmFrequencyFloorHz { get; set; } = Daqifi.Core.Device.DaqifiStreamingDevice.MinPwmFrequencyHz;
+    public int PwmFrequencyFloorHz { get; set; } = Daqifi.Core.Device.DaqifiStreamingDevice.MinimumPwmFrequencyHz;
 
     public bool Connect() => true;
 

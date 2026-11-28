@@ -1,3 +1,4 @@
+using Xunit;
 using Daqifi.Core.Communication.Messages;
 using Daqifi.Core.Device;
 using Daqifi.Core.Device.Capabilities;
@@ -74,8 +75,8 @@ internal sealed class CoreDecodingHarness : IDisposable
             DigitalPortNum = digitalPorts,
             TimestampFreq = TicksPerSecond
         });
-        core.Metadata.FirmwareVersion = firmware;
-        core.Metadata.Capabilities = new DeviceCapabilities { MaxSamplingRate = 1000 };
+        core.Metadata = core.Metadata with { FirmwareVersion = firmware };
+        core.Metadata = core.Metadata with { Capabilities = new DeviceCapabilities { MaximumSampleRateHz = 1000 } };
 
         var device = new ProbeDevice();
         device.Attach(core);
@@ -89,7 +90,11 @@ internal sealed class CoreDecodingHarness : IDisposable
     public AnalogChannel EnableAnalog(int channelNumber)
     {
         var channel = Device.DataChannels.OfType<AnalogChannel>().Single(c => c.Index == channelNumber);
-        channel.IsActive = true;
+
+        // Through the device, as the app does: Core 2.0 records a channel as enabled only when its
+        // own enable command goes out, and decodes frames onto the channels it recorded.
+        Device.AddChannel(channel);
+        Assert.True(channel.IsActive, $"Core did not record channel {channelNumber} as enabled.");
         return channel;
     }
 
@@ -97,7 +102,11 @@ internal sealed class CoreDecodingHarness : IDisposable
     public DigitalChannel EnableDigital(int channelNumber)
     {
         var channel = Device.DataChannels.OfType<DigitalChannel>().Single(c => c.Index == channelNumber);
-        channel.IsActive = true;
+
+        // Through the device, as the app does: Core 2.0 records a channel as enabled only when its
+        // own enable command goes out, and decodes frames onto the channels it recorded.
+        Device.AddChannel(channel);
+        Assert.True(channel.IsActive, $"Core did not record channel {channelNumber} as enabled.");
         return channel;
     }
 
@@ -131,7 +140,7 @@ internal sealed class CoreDecodingHarness : IDisposable
     /// answers at once with nothing instead of waiting three seconds for a board.
     /// </summary>
     internal sealed class FrameFeedingCoreDevice(CapturingTransport transport)
-        : DaqifiStreamingDevice("core", transport, NullLogger.Instance)
+        : TestCoreDevice("core", transport, NullLogger.Instance)
     {
         /// <summary>Hands Core a stream frame, as its consumer thread does.</summary>
         public void Feed(DaqifiOutMessage frame) => OnStreamMessageReceived(frame);

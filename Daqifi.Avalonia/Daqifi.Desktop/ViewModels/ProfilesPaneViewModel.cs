@@ -8,7 +8,7 @@ using System.ComponentModel;
 using System.Xml;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using Daqifi.Core.Logging.Export;
+using Daqifi.Core.Export;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Device;
@@ -288,7 +288,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
 
         if (deviceItem.IsSelected)
         {
-            foreach (var ch in deviceItem.Device.DataChannels.OrderBy(c => c.Name, ChannelNameComparer.Instance))
+            foreach (var ch in deviceItem.Device.DataChannels.OrderBy(c => c.Name, ChannelNameComparer.Default))
                 deviceItem.ChannelItems.Add(new NewProfileChannelItem { Channel = ch });
         }
         else

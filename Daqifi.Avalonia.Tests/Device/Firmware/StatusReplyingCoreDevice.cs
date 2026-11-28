@@ -23,7 +23,7 @@ namespace Daqifi.Avalonia.Tests.Device.Firmware;
 /// one — which is what lets a test tell "read a fresh reply" from "read the stored metadata".
 /// </para>
 /// </remarks>
-internal sealed class StatusReplyingCoreDevice : DaqifiStreamingDevice
+internal sealed class StatusReplyingCoreDevice : Daqifi.Avalonia.Tests.Device.TestCoreDevice
 {
     private static readonly string StatusRequest = ScpiMessageProducer.GetDeviceInfo.Data;
 

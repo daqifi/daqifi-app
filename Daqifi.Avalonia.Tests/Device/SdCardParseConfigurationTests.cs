@@ -56,7 +56,7 @@ public class SdCardParseConfigurationTests
             {
                 // What Core does when it reads the document (DaqifiDevice.TryApplyCapabilityDocument):
                 // the analog outputs exist only there, and Core announces them with ChannelsPopulated.
-                device.Core.Metadata.ApplyCapabilityDocument(document);
+                device.Core.UpdateMetadataForTest(metadata => metadata.WithCapabilityDocumentForTest(document));
                 device.Core.SyncAnalogOutputChannelsFromCapabilities();
 
                 // Guards the row: the Core device really holds channels that are neither analog
@@ -319,12 +319,12 @@ public class SdCardParseConfigurationTests
         Assert.NotNull(actual);
         Assert.Equal(expected.AnalogPortCount, actual.AnalogPortCount);
         Assert.Equal(expected.DigitalPortCount, actual.DigitalPortCount);
-        Assert.Equal(expected.TimestampFrequency, actual.TimestampFrequency);
+        Assert.Equal(expected.TimestampFrequency, actual.TimestampFrequencyHz);
         Assert.Equal(expected.DeviceSerialNumber, actual.DeviceSerialNumber);
         Assert.Equal(expected.DevicePartNumber, actual.DevicePartNumber);
-        Assert.Equal(expected.FirmwareRevision, actual.FirmwareRevision);
+        Assert.Equal(expected.FirmwareRevision, actual.FirmwareVersion);
         Assert.Equal(expected.CalibrationValues, Assert.IsAssignableFrom<IReadOnlyList<(double, double)>>(actual.CalibrationValues));
-        Assert.Equal(expected.Resolution, actual.Resolution);
+        Assert.Equal(expected.Resolution, actual.FullScaleCount);
         Assert.Equal(expected.PortRange, Assert.IsAssignableFrom<IReadOnlyList<double>>(actual.PortRange));
         Assert.Equal(expected.InternalScaleM, Assert.IsAssignableFrom<IReadOnlyList<double>>(actual.InternalScaleM));
     }

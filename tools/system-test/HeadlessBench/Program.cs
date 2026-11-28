@@ -342,14 +342,21 @@ internal static partial class HeadlessBench
             // arrived. This rig used to make both calls itself, hand-mirroring a private method —
             // now the pane exists, the command is reachable and the copy is gone.
             var aiTile = channelsPane.AnalogInputs.FirstOrDefault(t => ReferenceEquals(t.Channel, ai));
+            var toggled = Stopwatch.StartNew();
             channelsPane.ToggleChannelCommand.Execute(aiTile);
-            Pump();
+
+            // Core 2.0 records a channel switch when its command goes out, and a command sent while
+            // another operation holds the device (the connect's own status read, right after a
+            // connect) is parked until that operation ends. Measured here at about 1 s. The app
+            // announces the switch when it lands, so wait for that rather than read it at once.
+            PumpUntil(() => ai.IsActive && channelsPane.ActiveAnalogCount > 0, TimeSpan.FromSeconds(10));
+            var landedAfter = toggled.Elapsed;
             if (_allAi) { EnableEveryOtherAnalogInput(channelsPane, ai); }
             var subscribed = LoggingManager.Instance.SubscribedChannels.Any(c => ReferenceEquals(c, ai));
             Step(2, "CH-AI", "works", ai.IsActive && subscribed && aiTile is { IsActive: true },
                  $"'{ai.Name}' IsActive={ai.IsActive} subscribed={subscribed}; tile IsActive={aiTile?.IsActive.ToString() ?? "no tile"}; " +
                  $"pane ActiveAnalogCount={channelsPane.ActiveAnalogCount}/{channelsPane.TotalAnalogCount}; " +
-                 $"CanToggleLogging={shell.CanToggleLogging}",
+                 $"CanToggleLogging={shell.CanToggleLogging}; landed {landedAfter.TotalSeconds:F1} s after the click",
                  Capture(main, "t2-06-channel-on"));
 
             // STREAM-AI + LOG-SESSION + GRAPH-LIVE — the user path is the LOGGING toggle: it checks
