@@ -77,10 +77,12 @@ public class ChannelColorManager
     #region Singleton Constructor / Initalization
     private static readonly ChannelColorManager _instance = new();
 
-    private ChannelColorManager()
-    {
-        // Upstream froze each brush here; ImmutableSolidColorBrush is born frozen.
-    }
+    /// <summary>
+    /// Only <see cref="Instance"/> and tests make one. A test's own instance keeps its counter away
+    /// from the channels other tests build, and <paramref name="colorCount"/> lets it start next to
+    /// the overflow point.
+    /// </summary>
+    internal ChannelColorManager(int colorCount = 0) => _colorCount = colorCount;
 
     // @port: Daqifi.Desktop.Channel.ChannelColorManager.Instance
     public static ChannelColorManager Instance => _instance;
@@ -90,7 +92,10 @@ public class ChannelColorManager
     // @port: Daqifi.Desktop.Channel.ChannelColorManager.NewColor
     public IBrush NewColor()
     {
-        var newColor = Brushes[_colorCount++ % Brushes.Length];
-        return newColor;
+        // Channels are built on the UI thread and by the SD importer's background work at the same
+        // time, so the counter is claimed atomically. As uint it never goes negative: an int counter
+        // wraps to int.MinValue after int.MaxValue calls, and a negative modulo is not an index.
+        var count = unchecked((uint)Interlocked.Increment(ref _colorCount) - 1u);
+        return Brushes[count % (uint)Brushes.Length];
     }
 }
