@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using Daqifi.Core.Device.SdCard;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Loggers;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
 
@@ -196,6 +197,53 @@ public sealed class SdCardImportRefusedFileTests : IDisposable
 
         Assert.Single(_log.Errors);
         Assert.DoesNotContain(_log.Warnings, w => w.Contains("the disk went away", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_full_disk_mid_import_is_a_warning_not_an_error()
+    {
+        // #698: a full disk on this computer is the user's environment, not a fault in this app,
+        // so the importer's own line must not be a Sentry event either. A real SQLITE_FULL.
+        var full = ViewModels.SdCardFailureClassifierTests.RealSqliteFull();
+
+        await Assert.ThrowsAsync<SqliteException>(() => Importer().ImportSessionAsync(
+            Log(EntriesThenThrow(0, full)), progress: null, ct: CancellationToken.None));
+
+        Assert.Empty(_log.Errors);
+        Assert.Single(_log.Warnings, w => w.Contains("failed before any sample was written", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_sqlite_error_that_is_not_a_full_disk_still_logs_an_error()
+    {
+        // The boundary of the downgrade above: "disk I/O error" can be a race in this app (#682).
+        await Assert.ThrowsAsync<SqliteException>(() => Importer().ImportSessionAsync(
+            Log(EntriesThenThrow(0, new SqliteException("disk I/O error", 10))),
+            progress: null, ct: CancellationToken.None));
+
+        Assert.Single(_log.Errors);
+    }
+
+    [Fact]
+    public async Task A_full_disk_after_a_committed_batch_keeps_a_partial_session_and_the_guidance_says_so()
+    {
+        // Review on PR #713: a full disk after the first batch leaves an incomplete session with
+        // those samples. The dialog must not say that nothing was saved, or a retry leaves the
+        // partial session behind without the user knowing it is there.
+        var full = ViewModels.SdCardFailureClassifierTests.RealSqliteFull();
+
+        var thrown = await Assert.ThrowsAsync<SqliteException>(() => Importer().ImportSessionAsync(
+            Log(EntriesThenThrow(SdCardSessionImporter.BatchSize + 200, full)),
+            progress: null, ct: CancellationToken.None));
+
+        var session = Assert.Single(AllSessions());
+        Assert.Equal(SessionStatus.ImportFailed, session.Status);
+        Assert.Equal(SdCardSessionImporter.BatchSize, SampleCountFor(session.ID));
+        Assert.Empty(_log.Errors);
+
+        var guidance = Daqifi.Desktop.ViewModels.SdCardFailureClassifier.Classify(thrown).Guidance;
+        Assert.Contains("incomplete import", guidance, StringComparison.Ordinal);
+        Assert.DoesNotContain("could not save the session", guidance, StringComparison.Ordinal);
     }
 
     #endregion
