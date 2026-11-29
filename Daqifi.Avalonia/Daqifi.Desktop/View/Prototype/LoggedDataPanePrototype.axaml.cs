@@ -43,9 +43,10 @@ public partial class LoggedDataPanePrototype : UserControl
         // Avalonia's headless automation drives the ItemsControl directly, so no analog is needed;
         // production virtualization behavior is unchanged.
 
-        // Bubbling, so a key a row's own action button uses (Enter on the focused cog) stays that
-        // button's. The search box tunnels: the TextBox uses Escape and Down itself.
-        SessionList.AddHandler(KeyDownEvent, OnSessionListKeyDown);
+        // Tunnelling: Enter on a focused row never reached a bubbling handler on the list (measured,
+        // HeadlessBench LOGGED-KEYS/enter), so the list's own key handling marks it handled first.
+        // The search box tunnels too: the TextBox uses Escape and Down itself.
+        SessionList.AddHandler(KeyDownEvent, OnSessionListKeyDown, RoutingStrategies.Tunnel);
         SessionSearchBox.AddHandler(KeyDownEvent, OnSessionSearchKeyDown, RoutingStrategies.Tunnel);
 
         Loaded += (_, _) => FollowNameBoxHost(DataContext as DaqifiViewModel);
@@ -96,13 +97,14 @@ public partial class LoggedDataPanePrototype : UserControl
     /// </remarks>
     private void OnSessionListKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.Handled || e.KeyModifiers != KeyModifiers.None || DataContext is not DaqifiViewModel vm)
+        // A row's own action buttons keep their keys: Enter on the focused cog opens the settings.
+        if (e.Handled || e.KeyModifiers != KeyModifiers.None || DataContext is not DaqifiViewModel vm
+            || (e.Source as Visual)?.FindAncestorOfType<Button>(includeSelf: true) is not null)
         {
             return;
         }
 
-        // The row the key came from (focus can be on a row's action button, which is not the
-        // selected row), else the selected row.
+        // The row that has the focus, else the selected row.
         var session = (e.Source as Visual)?.FindAncestorOfType<ListBoxItem>(includeSelf: true)?.DataContext as LoggingSession
                       ?? SessionList.SelectedItem as LoggingSession;
         if (session is null)
