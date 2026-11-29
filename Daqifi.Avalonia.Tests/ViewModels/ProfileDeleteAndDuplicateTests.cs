@@ -76,10 +76,15 @@ public sealed class ProfileDeleteAndDuplicateTests : IDisposable
         return profile;
     }
 
+    /// <summary>
+    /// Whether the file holds the profile. Note: the load also REPLACES the list with new objects
+    /// read from the file, so <see cref="InList"/> goes by id, not by object.
+    /// </summary>
     private static bool OnDisk(Profile profile) =>
         LoggingManager.Instance.LoadProfilesFromXml().Any(p => p.ProfileId == profile.ProfileId);
 
-    private static bool InList(Profile profile) => LoggingManager.Instance.SubscribedProfiles.Contains(profile);
+    private static bool InList(Profile profile) =>
+        LoggingManager.Instance.SubscribedProfiles.Any(p => p.ProfileId == profile.ProfileId);
 
     [Fact]
     public async Task Delete_asks_first_and_cancel_keeps_the_profile()
@@ -129,9 +134,11 @@ public sealed class ProfileDeleteAndDuplicateTests : IDisposable
         var pane = Pane();
         pane.OpenEditDrawerCommand.Execute(profile);
 
-        await pane.DeleteProfileCommand.ExecuteAsync(profile);
+        var deleting = pane.DeleteProfileCommand.ExecuteAsync(profile);
 
+        // Asserted before the await: a delete that reached the confirm would wait for an answer.
         Assert.False(pane.ConfirmOverlay.IsOpen);
+        await deleting;
         Assert.Equal("Deactivate 'Bench rig' before you delete it.", pane.DrawerError);
         Assert.True(InList(profile));
         Assert.True(OnDisk(profile));
@@ -151,9 +158,11 @@ public sealed class ProfileDeleteAndDuplicateTests : IDisposable
         var pane = Pane();
         pane.OpenEditDrawerCommand.Execute(other);
 
-        await pane.DeleteProfileCommand.ExecuteAsync(other);
+        var deleting = pane.DeleteProfileCommand.ExecuteAsync(other);
 
+        // Asserted before the await: a delete that reached the confirm would wait for an answer.
         Assert.False(pane.ConfirmOverlay.IsOpen);
+        await deleting;
         Assert.Equal(
             "Deactivate the active profile 'Active one' before you delete 'Old one'. " +
             "A delete clears the channel list that 'Active one' uses.",
@@ -198,15 +207,16 @@ public sealed class ProfileDeleteAndDuplicateTests : IDisposable
         Assert.Equal(["Rig (copy)", "Rig (copy 2)", "Rig (copy 3)"], new[] { first.Name, second.Name, third.Name });
         Assert.True(pane.IsDrawerOpen);
         Assert.False(pane.IsNewProfile);
+        Assert.True(original.IsProfileActive);
+        Assert.Equal("Rig", pane.ActiveProfileName);
         Assert.All(new[] { first, second, third }, copy =>
         {
             Assert.False(copy.IsProfileActive);
             Assert.NotEqual(original.ProfileId, copy.ProfileId);
             Assert.True(InList(copy));
-            Assert.True(OnDisk(copy));
         });
-        Assert.True(original.IsProfileActive);
-        Assert.Equal("Rig", pane.ActiveProfileName);
+        // Last: reading the file back replaces the list (see OnDisk).
+        Assert.All(new[] { first, second, third }, copy => Assert.True(OnDisk(copy)));
     }
 
     [Fact]
