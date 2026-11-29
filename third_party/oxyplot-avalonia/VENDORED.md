@@ -39,6 +39,19 @@ source pinned at a commit is the safer supply chain.
   its own `Directory.Build.props`, so it does not inherit the repo-root one)
   and pins `AvaloniaUseCompiledBindingsByDefault=false` — see below.
 - `OxyPlot.Avalonia.csproj.DotSettings` dropped.
+- `CanvasRenderContext.cs`: the constructor sets
+  `BalancedLineDrawingThicknessLimit` to `0` (upstream: `3.5`). With `3.5`,
+  every line thinner than 3.5 px (a `LineSeries` is 2 px by default) went to
+  `DrawLineBalanced`, which split it into up to `MaxPolylinesPerLine` (64)
+  separate `Polyline` controls. At 16 channels that was about 1000 new controls
+  per redraw, each one styled, measured, clipped and attached. The split is a
+  WPF workaround: its comment says it is there "to improve WPF performance",
+  and upstream OxyPlot's own WPF screen renderer dropped it in 2.1 (#1673) and
+  draws each line as one `Path`; only its XAML-export context kept it. On
+  Avalonia's Skia renderer one long path is cheap, so each line is now one
+  `Polyline` again. The anti-aliasing decision is the same call in both paths.
+  `DrawLineBalanced` is left in place (unused) to keep the diff from upstream
+  small; set the property above 0 to bring it back.
 
 ### Avalonia 12 support (applied 2026-07-28, port issue #71)
 
