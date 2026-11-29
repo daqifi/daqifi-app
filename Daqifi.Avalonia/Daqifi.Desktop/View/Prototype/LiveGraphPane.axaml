@@ -42,7 +42,7 @@
           PlotBase.ShowTracker assigns as its DataContext. Unlike a DataTemplate, a
           ControlTemplate infers nothing and falls back to the ROOT scope: without the
           declaration its three bindings are AVLN2000 against DaqifiViewModel (measured);
-        - the legend ItemTemplate, left undeclared: it infers IChannel from ActiveInputChannels.
+        - the legend ItemTemplate, left undeclared: it infers LegendChannelViewModel from LegendChannels.
           Its command reaches back out with $parent[ItemsControl].DataContext, which the
           compiler resolves against DaqifiViewModel; the RelativeSource AncestorType spelling
           it replaced resolves DataContext as System.Object and cannot compile.
@@ -324,7 +324,7 @@
                         <Button Theme="{StaticResource PlotIconButton}"
                                 Command="{Binding Plotter.ResetZoomLiveGraphCommand}"
                                 AutomationProperties.Name="Reset zoom"
-                                ToolTip.Tip="Reset zoom">
+                                ToolTip.Tip="{OnPlatform 'Reset zoom (Ctrl+0)', macOS='Reset zoom (⌘0)'}">
                             <i:Icon Value="mdi-crosshairs"
                                     FontSize="14"
                                     Foreground="{DynamicResource TextSecondary}"/>
@@ -381,7 +381,7 @@
                                   IsEnabled="{Binding CanToggleLogging, Mode=OneWay}"
                                   Theme="{StaticResource LoggingToggle}"
                                   AutomationProperties.Name="Logging"
-                                  ToolTip.Tip="Toggle logging"/>
+                                  ToolTip.Tip="{OnPlatform 'Toggle logging (Ctrl+L)', macOS='Toggle logging (⌘L)'}"/>
                 </StackPanel>
             </Grid>
         </Border>
@@ -599,16 +599,24 @@
                          whose containers are already plain presenters with no selection). -->
                     <ScrollViewer Grid.Row="1"
                                   HorizontalScrollBarVisibility="Disabled">
-                        <ItemsControl ItemsSource="{Binding ActiveInputChannels}"
+                        <ItemsControl ItemsSource="{Binding LegendChannels}"
                                       Background="Transparent"
                                       BorderThickness="0">
+                            <ItemsControl.Styles>
+                                <!-- The value dims with the name when the channel is hidden,
+                                     but is not struck through. -->
+                                <Style Selector="TextBlock.legendValue.channelHidden">
+                                    <Setter Property="Opacity" Value="0.35"/>
+                                </Style>
+                            </ItemsControl.Styles>
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
                                     <Button Command="{Binding $parent[ItemsControl].DataContext.ToggleChannelVisibilityCommand}"
-                                            CommandParameter="{Binding}"
+                                            CommandParameter="{Binding Channel}"
                                             Padding="14,9"
-                                            Theme="{StaticResource LegendItemButton}">
-                                        <Grid ColumnDefinitions="Auto,*">
+                                            Theme="{StaticResource LegendItemButton}"
+                                            ToolTip.Tip="Click to show/hide channel">
+                                        <Grid ColumnDefinitions="Auto,*,Auto">
 
                                             <!-- Color stripe (dims via channelHidden class
                                                  when the channel is hidden on the plot) -->
@@ -616,24 +624,38 @@
                                                     Width="3"
                                                     Height="34"
                                                     CornerRadius="1.5"
-                                                    Background="{Binding ChannelColorBrush}"
+                                                    Background="{Binding Channel.ChannelColorBrush}"
                                                     Margin="0,0,10,0"
                                                     VerticalAlignment="Center"
                                                     Classes="legendStripe"
-                                                    Classes.channelHidden="{Binding !IsVisible}"/>
+                                                    Classes.channelHidden="{Binding !Channel.IsVisible}"/>
 
                                             <!-- Channel name + device serial -->
                                             <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                                <TextBlock Text="{Binding Name}"
+                                                <TextBlock Text="{Binding Channel.Name}"
                                                            FontSize="12"
                                                            Foreground="{DynamicResource TextPrimary}"
+                                                           TextTrimming="CharacterEllipsis"
                                                            Classes="legendName"
-                                                           Classes.channelHidden="{Binding !IsVisible}"/>
-                                                <TextBlock Text="{Binding DeviceSerialNo, Converter={StaticResource SerialDisplay}}"
+                                                           Classes.channelHidden="{Binding !Channel.IsVisible}"/>
+                                                <TextBlock Text="{Binding Channel.DeviceSerialNo, Converter={StaticResource SerialDisplay}}"
                                                            FontSize="9"
                                                            Foreground="{DynamicResource TextTertiary}"
                                                            Margin="0,2,0,0"/>
                                             </StackPanel>
+
+                                            <!-- Live value, read on a 250 ms tick while streaming
+                                                 (LegendChannelViewModel). Monospace, so the digits
+                                                 do not shift as the value changes. -->
+                                            <TextBlock Grid.Column="2"
+                                                       Text="{Binding Value}"
+                                                       FontFamily="{DynamicResource MonoFontFamily}"
+                                                       FontSize="12"
+                                                       Foreground="{DynamicResource TextPrimary}"
+                                                       Margin="8,0,0,0"
+                                                       VerticalAlignment="Center"
+                                                       Classes="legendValue"
+                                                       Classes.channelHidden="{Binding !Channel.IsVisible}"/>
                                         </Grid>
                                     </Button>
                                 </DataTemplate>

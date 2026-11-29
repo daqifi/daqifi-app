@@ -3,8 +3,13 @@
 // DO NOT manually delete the `// @port:` markers — they link symbols back to
 // the correspondence map.
 
+using System.Windows.Input;
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Daqifi.Desktop.ViewModels;
 
 namespace Daqifi.Desktop.View;
@@ -21,6 +26,11 @@ public partial class ConnectionDialog : Window
     {
         InitializeComponent();
         DataContextChanged += OnDataContextChanged;
+
+        // Tunnel, not the bubbling KeyDown attribute the other handlers use: the list handles Enter
+        // itself on the way back up, so a bubbling handler never sees it.
+        DeviceList.AddHandler(KeyDownEvent, DeviceList_KeyDown, RoutingStrategies.Tunnel);
+        SerialList.AddHandler(KeyDownEvent, DeviceList_KeyDown, RoutingStrategies.Tunnel);
     }
 
     // WPF's DependencyPropertyChangedEventArgs (with NewValue) → Avalonia's plain EventHandler;
@@ -66,5 +76,69 @@ public partial class ConnectionDialog : Window
         {
             vm.Close();
         }
+    }
+
+    // Escape closes the dialog, as its close button does — except while one of its commands is
+    // running (see ConnectionDialogViewModel.IsCommandRunning for why).
+    private void Window_KeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Escape || DataContext is ConnectionDialogViewModel { IsCommandRunning: true }) { return; }
+
+        e.Handled = true;
+        Close();
+    }
+
+    // A double-click on a discovered device connects to it, through the same command as the
+    // Connect button below the list.
+    private void DeviceList_DoubleTapped(object? sender, TappedEventArgs e)
+    {
+        if (sender is not ListBox list) { return; }
+
+        // The row that was double-clicked, not the selection: the list is multi-select, where each
+        // click toggles a row, so the second click of the double-click can just have deselected it.
+        var device = (e.Source as Visual)?.FindAncestorOfType<ListBoxItem>(includeSelf: true)?.DataContext;
+        if (device == null) { return; }
+
+        list.SelectedItem = device;
+        e.Handled = true;
+        TryExecute(ConnectCommandFor(list), new[] { device });
+    }
+
+    // Enter on the selected rows connects them, as the Connect button does.
+    private void DeviceList_KeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter || sender is not ListBox { SelectedItems.Count: > 0 } list) { return; }
+
+        e.Handled = true;
+        TryExecute(ConnectCommandFor(list), list.SelectedItems);
+    }
+
+    // Enter in a manual field presses that tab's Connect button.
+    private void ManualIpInput_KeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter) { return; }
+
+        e.Handled = true;
+        TryExecute((DataContext as ConnectionDialogViewModel)?.ConnectManualWifiCommand, null);
+    }
+
+    private void ManualPortInput_KeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter) { return; }
+
+        e.Handled = true;
+        TryExecute((DataContext as ConnectionDialogViewModel)?.ConnectManualSerialCommand, null);
+    }
+
+    private ICommand? ConnectCommandFor(ListBox list) =>
+        DataContext is not ConnectionDialogViewModel vm ? null
+        : ReferenceEquals(list, SerialList) ? vm.ConnectSerialCommand
+        : vm.ConnectCommand;
+
+    // CanExecute first, as a button does: an async command refuses while it is already running, so a
+    // second Enter during a connect does not start a second one.
+    private static void TryExecute(ICommand? command, object? parameter)
+    {
+        if (command?.CanExecute(parameter) == true) { command.Execute(parameter); }
     }
 }

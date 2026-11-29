@@ -48,6 +48,8 @@ public class DesktopAutomationNameTests
         "Button", "RepeatButton", "ToggleButton", "SplitButton", "ToggleSplitButton",
         "DropDownButton", "HyperlinkButton", "CheckBox", "RadioButton", "ToggleSwitch",
         "MenuItem", "TabItem", "InvokableTabItem", "ListBoxItem", "Slider", "NumericUpDown", "ComboBox",
+        // The app's own ToggleButton under each Channels tile (ChannelsPanePrototype.axaml.cs).
+        "ChannelTileToggle",
     ];
 
     /// <summary>Controls whose peer does not derive a name from content: only the attribute names them.</summary>

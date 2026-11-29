@@ -5,9 +5,12 @@
 
 using Daqifi.Desktop.Common;
 using Daqifi.Desktop.Common.Loggers;
+using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.ViewModels;
 using System;
+using System.Linq;
 using System.Reflection;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -22,6 +25,14 @@ namespace Daqifi.Desktop;
 public partial class MainWindow : Window
 {
     private readonly AppLogger _appLogger = AppLogger.Instance;
+
+    // Window placement (size, position, maximized, tab) kept between runs. Downstream-only.
+    private readonly string _placementPath = WindowPlacement.DefaultPath;
+    private readonly DispatcherTimer _placementSaveTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private bool _isTrackingPlacement;
+    private PixelPoint _normalPosition;
+    private Size _normalSize;
+    private bool _isMaximized;
 
     /// <summary>
     /// "DAQiFi v3.3.0-beta.39": the version a release was tagged with, prerelease label included,
@@ -58,6 +69,128 @@ public partial class MainWindow : Window
         }
 
         DataContext = new DaqifiViewModel();
+        RestorePlacement();
+    }
+
+    /// <summary>
+    /// Opens the window where it was when it last closed: the same size and position (moved onto a
+    /// screen that is still connected), maximized if it was, on the same tab. Then starts saving any
+    /// change, one second after the last one, so a crash loses at most that second.
+    /// </summary>
+    // Downstream-only: upstream always opened at 800x600 on the first tab.
+    private void RestorePlacement()
+    {
+        try
+        {
+            _normalPosition = Position;
+            _normalSize = new Size(Width, Height);
+
+            if (DataContext is not DaqifiViewModel viewModel) { return; }
+
+            if (WindowPlacement.Load(_placementPath) is { } saved)
+            {
+                var screens = Screens.All.Select(s => new ScreenArea(s.WorkingArea, s.Scaling, s.IsPrimary)).ToList();
+                if (saved.FitTo(screens) is { } fitted)
+                {
+                    WindowStartupLocation = WindowStartupLocation.Manual;
+                    Position = _normalPosition = fitted.Position;
+                    _normalSize = fitted.Size;
+                    // Width and Height are bound to these.
+                    viewModel.Width = (int)Math.Round(fitted.Size.Width);
+                    viewModel.Height = (int)Math.Round(fitted.Size.Height);
+                }
+
+                if (saved.SelectedTab < MainTabs.ItemCount)
+                {
+                    viewModel.SelectedIndex = saved.SelectedTab;
+                }
+
+                if (saved.IsMaximized)
+                {
+                    _isMaximized = true;
+                    // SetCurrentValue keeps the WindowState binding to the view model.
+                    SetCurrentValue(WindowStateProperty, WindowState.Maximized);
+                }
+            }
+
+            _placementSaveTimer.Tick += (_, _) => SavePlacement();
+            PositionChanged += (_, _) => OnPlacementChanged();
+            viewModel.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == nameof(DaqifiViewModel.SelectedIndex)) { SchedulePlacementSave(); }
+            };
+            _isTrackingPlacement = true;
+        }
+        catch (Exception ex)
+        {
+            _appLogger.Error(ex, "Could not restore the window placement");
+        }
+    }
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+        if (change.Property == ClientSizeProperty || change.Property == WindowStateProperty)
+        {
+            OnPlacementChanged();
+        }
+    }
+
+    /// <summary>
+    /// Records the normal bounds one dispatcher turn after a move, resize or state change, and saves
+    /// a second after the last one. The turn matters: a maximize can change the size before the state
+    /// in the same turn, and reading the size then would keep the maximized size as the normal one.
+    /// Recording on every change, not only when the save runs, keeps a move or resize that is followed
+    /// by a maximize within the second.
+    /// </summary>
+    private void OnPlacementChanged()
+    {
+        if (!_isTrackingPlacement) { return; }
+        Dispatcher.UIThread.Post(CaptureNormalBounds, DispatcherPriority.Background);
+        SchedulePlacementSave();
+    }
+
+    protected override void OnClosing(WindowClosingEventArgs e)
+    {
+        if (_isTrackingPlacement)
+        {
+            SavePlacement();
+            _isTrackingPlacement = false;
+        }
+
+        base.OnClosing(e);
+    }
+
+    private void SchedulePlacementSave()
+    {
+        if (!_isTrackingPlacement) { return; }
+        _placementSaveTimer.Stop();
+        _placementSaveTimer.Start();
+    }
+
+    /// <summary>Reads the normal bounds while the window is in its normal state; otherwise keeps the last ones.</summary>
+    private void CaptureNormalBounds()
+    {
+        if (!_isTrackingPlacement) { return; }
+        if (WindowState == WindowState.Normal)
+        {
+            _normalPosition = Position;
+            _normalSize = ClientSize;
+            _isMaximized = false;
+        }
+        else if (WindowState == WindowState.Maximized)
+        {
+            _isMaximized = true;
+        }
+    }
+
+    private void SavePlacement()
+    {
+        _placementSaveTimer.Stop();
+        CaptureNormalBounds();
+        var selectedTab = DataContext is DaqifiViewModel viewModel ? Math.Max(viewModel.SelectedIndex, 0) : 0;
+        new WindowPlacement(_normalPosition.X, _normalPosition.Y, _normalSize.Width, _normalSize.Height, _isMaximized, selectedTab)
+            .Save(_placementPath);
     }
 
     /// <summary>

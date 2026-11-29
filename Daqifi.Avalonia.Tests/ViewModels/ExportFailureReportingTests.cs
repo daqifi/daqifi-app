@@ -1,6 +1,7 @@
 using System.Text;
 using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Desktop.Channel;
+using Daqifi.Desktop.Exporter;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels;
 using Microsoft.EntityFrameworkCore;
@@ -91,13 +92,13 @@ public sealed class ExportFailureReportingTests : IDisposable
 
     /// <summary>
     /// The desktop half of the review case on PR #685: Export All of the same long-named sessions
-    /// into the same folder again. Unlike the mobile writer, the desktop dialog REPLACES a file
-    /// that is already there (once the new one is complete), so no " (n)" is added for a file on
-    /// disk; the only suffix is the namer's own, for two sessions in one export. Both runs succeed,
-    /// each session still has one file, and every name fits.
+    /// into the same folder again. Like the mobile writer, the desktop dialog now never replaces a
+    /// file that is already there (review of PR #722, where Export All replaced an unrelated file of
+    /// the session's name): the second run takes the next free " (n)" names. Both runs succeed, no
+    /// file of the first run is lost, and every suffixed name still fits.
     /// </summary>
     [Fact]
-    public async Task Export_all_of_long_names_into_the_same_folder_again_replaces_the_files()
+    public async Task Export_all_of_long_names_into_the_same_folder_again_keeps_the_first_files()
     {
         var sessions = new[]
         {
@@ -113,18 +114,27 @@ public sealed class ExportFailureReportingTests : IDisposable
         }
 
         Assert.Equal(
-            new[] { new string('x', 247) + " (2).csv", new string('x', 251) + ".csv" },
+            new[]
+            {
+                new string('x', 247) + " (2).csv",
+                new string('x', 247) + " (3).csv",
+                new string('x', 247) + " (4).csv",
+                new string('x', 251) + ".csv",
+            },
             Directory.GetFiles(_fixture.Destination).Select(Path.GetFileName).Order(StringComparer.Ordinal).ToArray());
+        Assert.All(Directory.GetFiles(_fixture.Destination),
+            path => Assert.True(ExportFileNamer.FileNameBytes(Path.GetFileName(path)) <= ExportFileNamer.MaxFileNameBytes, path));
     }
 
     /// <summary>
-    /// One session that cannot be written no longer keeps the sessions after it out of the folder.
-    /// The failure here is real and portable: a folder already sits at the second session's file
-    /// name, so its finished CSV cannot be moved into place. The pre-flight does not see it, because
-    /// it probes only a FILE that is already there.
+    /// A folder that sits at a session's file name used to make that session fail: its finished CSV
+    /// could not be moved over a folder. Export All now takes only names that are free in the folder,
+    /// so the session gets the next one and the folder is left alone. That a session which really
+    /// cannot be written does not keep the others out of the folder, and is named, is pinned by the
+    /// full-disk tests below.
     /// </summary>
     [Fact]
-    public async Task Export_all_goes_on_past_a_session_that_cannot_be_written_and_says_which_one()
+    public async Task Export_all_steps_around_a_folder_at_a_session_file_name()
     {
         var sessions = new[]
         {
@@ -137,14 +147,11 @@ public sealed class ExportFailureReportingTests : IDisposable
         var viewModel = new ExportDialogViewModel(_fixture.Contexts, sessions);
         await viewModel.ExportToDirectoryAsync(_fixture.Destination);
 
-        Assert.True(viewModel.IsExportComplete);
-        Assert.False(viewModel.ExportSucceeded);
+        Assert.True(viewModel.ExportSucceeded, viewModel.ExportResultMessage);
+        Assert.True(Directory.Exists(Path.Combine(_fixture.Destination, "Run B.csv")), _fixture.Present());
         Assert.True(File.Exists(Path.Combine(_fixture.Destination, "Run A.csv")), _fixture.Present());
+        Assert.True(File.Exists(Path.Combine(_fixture.Destination, "Run B (2).csv")), _fixture.Present());
         Assert.True(File.Exists(Path.Combine(_fixture.Destination, "Run C.csv")), _fixture.Present());
-        var message = viewModel.ExportResultMessage ?? string.Empty;
-        Assert.StartsWith("Exported 2 of 3 sessions. ", message, StringComparison.Ordinal);
-        Assert.Contains("'Run B.csv'", message, StringComparison.Ordinal);
-        Assert.DoesNotContain("Please try again", message, StringComparison.Ordinal);
         _fixture.AssertNoStagingLeftovers();
     }
 

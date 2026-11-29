@@ -2,7 +2,10 @@ using Daqifi.Core.Communication.Transport; // TransportNotConnectedException (ty
 using Daqifi.Core.Device; // FeatureNotSupportedException (firmware feature gating, Core ADR 0001)
 using Daqifi.Core.Device.SdCard;
 using Daqifi.Desktop.Device; // SdOperationBlockedException (the app's own quiescence guard)
+using Daqifi.Desktop.Exporter; // DestinationFailureClassifier.IsDiskFull (a full local disk)
 using Daqifi.Desktop.Loggers; // SdCardLogParseFailureClassifier (the file half of this classification)
+using Microsoft.Data.Sqlite; // SqliteException (a fault of the local database, not the device)
+using Microsoft.EntityFrameworkCore; // DbUpdateException (how SaveChanges wraps a SqliteException)
 
 namespace Daqifi.Desktop.ViewModels;
 
@@ -131,6 +134,36 @@ public static class SdCardFailureClassifier
     /// <summary>Guidance for a failure the desktop could not attribute to the card.</summary>
     internal const string UNEXPECTED_FAILURE_GUIDANCE =
         "Please check the device connection and try again.";
+
+    /// <summary>
+    /// Guidance for an import that failed because the disk of this computer is full. The device
+    /// and the file are not the problem, so this must not send the user to either of them.
+    /// </summary>
+    /// <remarks>
+    /// It must not say that nothing was saved. Once one batch is committed, the importer keeps
+    /// those samples in a session flagged as an incomplete import, and a retry adds a second
+    /// session beside it. So the sentence says that samples may remain, and where. No count: the
+    /// exception does not carry one, and Import All prints each distinct guidance sentence once.
+    /// </remarks>
+    internal const string LOCAL_DISK_FULL_GUIDANCE =
+        "The disk on this computer is full, so the import could not finish. Samples saved " +
+        "before that may remain in a session marked as an incomplete import. Make space on the " +
+        "disk, then import the file again.";
+
+    /// <summary>
+    /// Guidance for an import that failed because the app's database on this computer refused the
+    /// write (see <see cref="ClassifyLocalStorageFault"/>). It names the two causes a user can
+    /// correct: a full disk and a data folder that cannot be written to. Like
+    /// <see cref="LOCAL_DISK_FULL_GUIDANCE"/>, it says that a partial session may remain.
+    /// </summary>
+    internal const string LOCAL_DATABASE_GUIDANCE =
+        "The app could not write to its database on this computer, so the import could not " +
+        "finish. Samples saved before that may remain in a session marked as an incomplete " +
+        "import. Make sure that the disk has free space and that the app's data folder is not " +
+        "read-only, then import the file again.";
+
+    /// <summary>SQLite's primary result code for "database or disk is full".</summary>
+    private const int SQLITE_FULL = 13;
 
     /// <summary>
     /// Guidance for a device whose firmware predates SD file transfer over WiFi. The firmware
@@ -437,8 +470,8 @@ public static class SdCardFailureClassifier
             // the card-wide error panel, which would hide the file list over one bad file; State
             // is carried only for the shape of the record.
             //
-            // Placed last-but-one on purpose. The arms above are Core's SD types, none of which
-            // this matches, so the order is free today — but should the parse classifier ever
+            // Placed below Core's SD types on purpose. None of them is matched here, so the order
+            // is free today — but should the parse classifier ever
             // recognise a type under SdCardOperationException, that arm would win and this one
             // would go dead. It recognises System.IO parse exceptions only, which no SD type
             // derives from.
@@ -448,6 +481,11 @@ public static class SdCardFailureClassifier
                 Guidance: parseFailure.Guidance,
                 IsExpectedDeviceCondition: true,
                 IsCardUnavailable: false),
+
+            // The import could not save on THIS computer: the local database refused the write,
+            // or the disk is full. Before this arm it fell to the default one and told the user to
+            // "check the device connection" over a device that was fine (#698).
+            _ when ClassifyLocalStorageFault(ex) is { } storageFault => storageFault,
 
             // A bare TimeoutException is deliberately NOT matched: one reaching here from some
             // other layer is not evidence that the SD subsystem is wedged and must keep the Error
@@ -461,6 +499,60 @@ public static class SdCardFailureClassifier
                 IsExpectedDeviceCondition: false,
                 IsCardUnavailable: false)
         };
+    }
+
+    /// <summary>
+    /// Classifies a failure of the storage on this computer: the app's SQLite database, or a full
+    /// disk. Shared by the device import (through <see cref="Classify"/>) and the import of a log
+    /// file from disk, so the two surfaces cannot tell the user different things for one fault.
+    /// </summary>
+    /// <param name="ex">The exception to classify. Never null.</param>
+    /// <returns>The failure, or <c>null</c> when the exception is not a local storage fault.</returns>
+    /// <remarks>
+    /// <para>Two shapes are recognised, and nothing broader:</para>
+    /// <list type="bullet">
+    /// <item>A <see cref="SqliteException"/>, thrown directly (the bulk sample insert, the
+    /// conditional status update, opening the file) or as the inner exception of the
+    /// <see cref="DbUpdateException"/> that EF Core's <c>SaveChanges</c> wraps it in. Every SQLite
+    /// error is about the database file on this computer, never about the device.</item>
+    /// <item>An <see cref="IOException"/> for a full disk, by the operating system's own code
+    /// (<see cref="DestinationFailureClassifier.IsDiskFull"/>). The device import writes the
+    /// download to a temporary file first, so a full disk can also arrive this way. Any other
+    /// IOException is NOT matched: a serial port reports its faults as IOException too.</item>
+    /// </list>
+    /// <para>Only a full disk (<c>SQLITE_FULL</c>, or the disk-full IOException) is an expected
+    /// condition, logged at Warning: it is the user's environment, not a fault in this app. Every
+    /// other SQLite error keeps the Error path, because one can be an app defect — the "disk I/O
+    /// error" of #682 was a race in this app, and "readonly database" is also what SQLite reports
+    /// when the file is moved while it is open.</para>
+    /// <para>Never card-wide. The card is fine, and <see cref="SdCardFailure.IsCardUnavailable"/>
+    /// would paint the SD error panel over a file list that is still good.</para>
+    /// </remarks>
+    public static SdCardFailure? ClassifyLocalStorageFault(Exception ex)
+    {
+        ArgumentNullException.ThrowIfNull(ex);
+
+        var sqlite = ex switch
+        {
+            SqliteException direct => direct,
+            DbUpdateException { InnerException: SqliteException inner } => inner,
+            _ => null
+        };
+
+        var diskFull = sqlite?.SqliteErrorCode == SQLITE_FULL || DestinationFailureClassifier.IsDiskFull(ex);
+        if (sqlite is null && !diskFull)
+        {
+            return null;
+        }
+
+        return new SdCardFailure(
+            State: SdCardState.Error,
+            StatusMessage: diskFull
+                ? "The disk on this computer is full."
+                : "The app could not write to its database on this computer.",
+            Guidance: diskFull ? LOCAL_DISK_FULL_GUIDANCE : LOCAL_DATABASE_GUIDANCE,
+            IsExpectedDeviceCondition: diskFull,
+            IsCardUnavailable: false);
     }
     #endregion
 }

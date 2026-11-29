@@ -190,7 +190,8 @@ public sealed class ExportFileNameLengthTests
 
     /// <summary>
     /// Not well-formed UTF-16 — an unpaired surrogate, which a pasted name can carry — has no
-    /// decomposed form. The count falls back to plain UTF-8 rather than faulting the export.
+    /// decomposed form. It is counted as U+FFFD, the name Linux and macOS store, rather than
+    /// faulting the export, and the written name keeps it.
     /// </summary>
     [Fact]
     public void A_malformed_long_name_is_cut_without_throwing()

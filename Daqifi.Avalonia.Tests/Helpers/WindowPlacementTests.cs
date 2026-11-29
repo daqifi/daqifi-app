@@ -1,0 +1,283 @@
+using Avalonia;
+using Daqifi.Desktop.Common;
+using Daqifi.Desktop.Helpers;
+using Xunit;
+
+namespace Daqifi.Avalonia.Tests.Helpers;
+
+/// <summary>
+/// The desktop window opens where it last closed (<see cref="WindowPlacement"/>). Two halves: the
+/// store reads back what it wrote and ignores a damaged file, and <see cref="WindowPlacement.FitTo"/>
+/// keeps the window on a screen that is connected now.
+/// </summary>
+public sealed class WindowPlacementTests : IDisposable
+{
+    private readonly string _directory =
+        Path.Combine(Path.GetTempPath(), "daqifi-avalonia-tests", "windowplacement-" + Guid.NewGuid().ToString("N"));
+
+    private string FilePath => Path.Combine(_directory, "window-placement.json");
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_directory, recursive: true); } catch { /* best-effort cleanup */ }
+    }
+
+    // A 1920x1080 primary screen with a 40 px taskbar at the bottom.
+    private static readonly ScreenArea Primary = new(new PixelRect(0, 0, 1920, 1040), 1, IsPrimary: true);
+
+    // The title bar above the client area, in pixels at 100%: the position is the outer top-left.
+    private const int TitleBar = (int)WindowPlacement.TitleBarHeight;
+
+    private static WindowPlacement At(int x, int y, double width = 800, double height = 600) =>
+        new(x, y, width, height, IsMaximized: false, SelectedTab: 0);
+
+    #region Store
+
+    [Fact]
+    public void Save_ThenLoad_ReturnsTheSamePlacement()
+    {
+        var placement = new WindowPlacement(-1500, 120, 1024.5, 700, IsMaximized: true, SelectedTab: 3);
+
+        placement.Save(FilePath);
+
+        Assert.Equal(placement, WindowPlacement.Load(FilePath));
+    }
+
+    [Fact]
+    public void Load_NoFile_ReturnsNull()
+    {
+        Assert.Null(WindowPlacement.Load(FilePath));
+    }
+
+    [Theory]
+    [InlineData("{ not json")]
+    [InlineData("")]
+    [InlineData("null")]
+    [InlineData("""{"X":0,"Y":0,"Width":0,"Height":600,"IsMaximized":false,"SelectedTab":0}""")]
+    [InlineData("""{"X":0,"Y":0,"Width":800,"Height":-1,"IsMaximized":false,"SelectedTab":0}""")]
+    [InlineData("""{"X":0,"Y":0,"Width":800,"Height":600,"IsMaximized":false,"SelectedTab":-1}""")]
+    [InlineData("""{"X":"left","Y":0,"Width":800,"Height":600,"IsMaximized":false,"SelectedTab":0}""")]
+    public void Load_DamagedOrInvalidFile_ReturnsNull(string content)
+    {
+        Directory.CreateDirectory(_directory);
+        File.WriteAllText(FilePath, content);
+
+        Assert.Null(WindowPlacement.Load(FilePath));
+    }
+
+    [Fact]
+    public void Save_OverADamagedFile_ReplacesIt()
+    {
+        Directory.CreateDirectory(_directory);
+        File.WriteAllText(FilePath, "{ not json");
+        var placement = At(10, 20);
+
+        placement.Save(FilePath);
+
+        Assert.Equal(placement, WindowPlacement.Load(FilePath));
+        Assert.Empty(Directory.GetFiles(_directory, "*.tmp"));
+    }
+
+    [Fact]
+    public void DefaultPath_IsInTheRedirectedDataDirectory()
+    {
+        // The suite redirects the data directory (TestDataDirectory); the store must follow it.
+        Assert.Equal(AppDataPaths.DataDirectory, Path.GetDirectoryName(WindowPlacement.DefaultPath));
+        Assert.NotEqual(AppDataPaths.DefaultDataDirectory(), AppDataPaths.DataDirectory);
+    }
+
+    #endregion
+
+    #region FitTo
+
+    [Fact]
+    public void FitTo_NoScreens_ReturnsNull()
+    {
+        Assert.Null(At(100, 100).FitTo([]));
+    }
+
+    [Fact]
+    public void FitTo_WindowOnAScreen_IsUnchanged()
+    {
+        var fitted = At(300, 200).FitTo([Primary]);
+
+        Assert.Equal((new PixelPoint(300, 200), new Size(800, 600)), fitted);
+    }
+
+    [Fact]
+    public void FitTo_ScreenThatDisappeared_CentresOnThePrimaryScreen()
+    {
+        // Saved on a second monitor to the right, which is no longer connected.
+        var fitted = At(2500, 200).FitTo([Primary]);
+
+        Assert.Equal((new PixelPoint((1920 - 800) / 2, (1040 - 600 - TitleBar) / 2), new Size(800, 600)), fitted);
+    }
+
+    [Fact]
+    public void FitTo_ScreenThatDisappeared_UsesThePrimaryScreenEvenWhenItIsNotListedFirst()
+    {
+        var secondary = new ScreenArea(new PixelRect(-1280, 0, 1280, 1024), 1, IsPrimary: false);
+
+        var fitted = At(5000, 5000).FitTo([secondary, Primary]);
+
+        Assert.Equal(new PixelPoint(560, (1040 - 600 - TitleBar) / 2), fitted?.Position);
+    }
+
+    [Fact]
+    public void FitTo_NegativeCoordinatesOnAScreenLeftOfThePrimary_AreKept()
+    {
+        var left = new ScreenArea(new PixelRect(-1920, 0, 1920, 1080), 1, IsPrimary: false);
+
+        var fitted = At(-1500, 100).FitTo([Primary, left]);
+
+        Assert.Equal((new PixelPoint(-1500, 100), new Size(800, 600)), fitted);
+    }
+
+    [Fact]
+    public void FitTo_NegativeCoordinatesWhenTheLeftScreenIsGone_CentresOnThePrimary()
+    {
+        var fitted = At(-1500, 100).FitTo([Primary]);
+
+        Assert.Equal(new PixelPoint(560, (1040 - 600 - TitleBar) / 2), fitted?.Position);
+    }
+
+    [Fact]
+    public void FitTo_TitleBarAboveTheScreen_MovesDownOntoIt()
+    {
+        var fitted = At(300, -200).FitTo([Primary]);
+
+        Assert.Equal(new PixelPoint(300, 0), fitted?.Position);
+    }
+
+    [Fact]
+    public void FitTo_TitleBarBelowTheWorkingArea_MovesUpUntilAllOfItIsInside()
+    {
+        // Only the top 20 px are above the taskbar: less than the title bar. All of the window,
+        // title bar included, ends up above the taskbar.
+        var fitted = At(300, 1020).FitTo([Primary]);
+
+        Assert.Equal(new PixelPoint(300, 1040 - 600 - TitleBar), fitted?.Position);
+    }
+
+    [Fact]
+    public void FitTo_AlmostOffTheRightEdge_MovesBackUntilAllOfItIsInside()
+    {
+        // 20 px of an 800 px window are on the screen: too little to grab.
+        var fitted = At(1900, 200).FitTo([Primary]);
+
+        Assert.Equal(new PixelPoint(1920 - 800, 200), fitted?.Position);
+    }
+
+    [Fact]
+    public void FitTo_PartlyOffTheRightEdgeWithEnoughTitleBarShowing_IsKept()
+    {
+        // 300 px of the title bar are on the screen; the window may hang off the edge.
+        var fitted = At(1620, 200).FitTo([Primary]);
+
+        Assert.Equal(new PixelPoint(1620, 200), fitted?.Position);
+    }
+
+    [Fact]
+    public void FitTo_LargerThanTheScreen_ShrinksToTheWorkingAreaAndMovesInside()
+    {
+        // Saved on a big monitor, opened on a smaller one at the same place. The title bar would
+        // still be grabbable where it is, but a window that had to shrink moves fully inside.
+        var fitted = At(100, 100, width: 2500, height: 1400).FitTo([Primary]);
+
+        Assert.Equal((new PixelPoint(0, 0), new Size(1920, 1040 - WindowPlacement.TitleBarHeight)), fitted);
+        // The outer bottom (position + title bar + client) is not under the taskbar (#718 review).
+        Assert.True(fitted!.Value.Position.Y + TitleBar + fitted.Value.Size.Height <= 1040);
+    }
+
+    [Fact]
+    public void FitTo_StraddlingTwoScreens_BelongsToTheOneItOverlapsMost()
+    {
+        var right = new ScreenArea(new PixelRect(1920, 0, 1920, 1040), 1, IsPrimary: false);
+
+        // 100 px across on the primary, 700 px on the right screen, and too low to grab on either:
+        // it moves inside the right screen, not the primary.
+        var fitted = At(1820, 1020).FitTo([Primary, right]);
+
+        Assert.Equal(new PixelPoint(1920, 1040 - 600 - TitleBar), fitted?.Position);
+    }
+
+    [Fact]
+    public void FitTo_HighDpiScreen_MeasuresTheWindowInThatScreensPixels()
+    {
+        // A 4K monitor at 200% to the right of a 100% primary. 1800 DIP is 3600 px there: it fits.
+        var fourK = new ScreenArea(new PixelRect(1920, 0, 3840, 2120), 2, IsPrimary: false);
+
+        var fitted = At(1920, 0, width: 1800, height: 1000).FitTo([Primary, fourK]);
+
+        Assert.Equal((new PixelPoint(1920, 0), new Size(1800, 1000)), fitted);
+    }
+
+    [Fact]
+    public void FitTo_HighDpiScreen_CapsTheSizeInThatScreensUnits()
+    {
+        // 2120 px at 200% is 1060 DIP, less the title bar: a 1100 DIP window is too tall there,
+        // though 1100 is far less than 2120.
+        var fourK = new ScreenArea(new PixelRect(1920, 0, 3840, 2120), 2, IsPrimary: false);
+
+        var fitted = At(1920, 0, width: 1800, height: 1100).FitTo([Primary, fourK]);
+
+        Assert.Equal((new PixelPoint(1920, 0), new Size(1800, 1060 - WindowPlacement.TitleBarHeight)), fitted);
+    }
+
+    [Fact]
+    public void FitTo_HighDpiScreenGone_ShrinksToTheScalingOfTheScreenLeft()
+    {
+        // The same window, after the 4K monitor is unplugged from a 150% laptop (2880x1800 px,
+        // so 1920x1200 DIP less a 40 DIP dock).
+        var laptop = new ScreenArea(new PixelRect(0, 0, 2880, 1740), 1.5, IsPrimary: true);
+
+        var fitted = At(3000, 0, width: 2000, height: 1300).FitTo([laptop]);
+
+        Assert.Equal(new Size(1920, 1160 - WindowPlacement.TitleBarHeight), fitted?.Size);
+        // 2880 x 1692 px of client and a 48 px title bar fill the 1740 px working area exactly.
+        Assert.Equal(new PixelPoint(0, 0), fitted?.Position);
+    }
+
+    [Fact]
+    public void FitTo_ResultIsAlwaysGrabbable()
+    {
+        // A sweep over awkward places on a two-screen desk with mixed scaling, the left screen
+        // above the primary's top edge. Wherever the window was saved, the title bar ends up inside
+        // a working area.
+        ScreenArea[] screens =
+        [
+            Primary,
+            new(new PixelRect(-2560, -400, 2560, 1400), 1.25, IsPrimary: false),
+        ];
+
+        for (var x = -6000; x <= 6000; x += 250)
+        {
+            for (var y = -3000; y <= 3000; y += 250)
+            {
+                var (position, size) = At(x, y, width: 1400, height: 900).FitTo(screens)!.Value;
+
+                Assert.Contains(screens, screen =>
+                {
+                    var work = screen.WorkingArea;
+                    var titleBar = new PixelRect(position, PixelSize.FromSize(new Size(size.Width, WindowPlacement.TitleBarHeight), screen.Scaling));
+                    var visible = work.Intersect(titleBar);
+                    return titleBar.Y >= work.Y && titleBar.Bottom <= work.Bottom
+                        && visible.Width >= Math.Min(titleBar.Width, (int)Math.Ceiling(100 * screen.Scaling));
+                });
+
+                // A window that was moved is moved fully inside, title bar included.
+                if (position != new PixelPoint(x, y))
+                {
+                    Assert.Contains(screens, screen =>
+                    {
+                        var client = PixelSize.FromSize(size, screen.Scaling);
+                        var outer = new PixelRect(position, new PixelSize(client.Width, client.Height + (int)Math.Ceiling(WindowPlacement.TitleBarHeight * screen.Scaling)));
+                        return screen.WorkingArea.Intersect(outer) == outer;
+                    });
+                }
+            }
+        }
+    }
+
+    #endregion
+}

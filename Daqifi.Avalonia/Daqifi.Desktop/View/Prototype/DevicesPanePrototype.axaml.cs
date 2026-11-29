@@ -6,8 +6,10 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Input.Platform; // Avalonia 12: IClipboard.SetTextAsync is an extension method
 using Avalonia.Interactivity;
 using Avalonia.Threading;
+using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.ViewModels;
 
 namespace Daqifi.Desktop.View.Prototype;
@@ -67,6 +69,34 @@ public partial class DevicesPanePrototype : UserControl
                     new Rect(FirmwareRunPanel.Bounds.Size).Inflate(new Thickness(0, 0, 0, FirmwareRunBottomClearance)));
             },
             DispatcherPriority.Loaded);
+    }
+
+    /// <summary>
+    /// Puts the drawer device's info on the clipboard for a bug report or a support ticket, then
+    /// shows "Copied". The clipboard belongs to the window, so the copy is done here and not in the
+    /// view model.
+    /// </summary>
+    private async void OnCopyDeviceInfoClick(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is not DevicesPaneViewModel { SelectedDeviceInfoText: { } text } pane
+            || TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard)
+        {
+            return;
+        }
+
+        // Taken before the write: the drawer can move to another device while it runs.
+        var copied = pane.SelectedDevice;
+        try
+        {
+            await clipboard.SetTextAsync(text);
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Instance.Warning(ex, "Failed to copy device info to the clipboard.");
+            return;
+        }
+
+        await pane.ShowDeviceInfoCopiedAsync(copied);
     }
 
     /// <summary>Space kept below CANCEL UPDATE when it is scrolled into view, in pixels.</summary>

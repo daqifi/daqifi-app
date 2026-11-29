@@ -77,6 +77,20 @@ public class DataSample : Daqifi.Core.Channel.IDataSample
     /// </remarks>
     [NotMapped]
     internal bool FollowsGap { get; init; }
+
+    /// <summary>
+    /// <see langword="true"/> when the channel's scale expression rewrote <see cref="Value"/>, so the
+    /// value is in the user's units, not volts. Set before the sample is published as the channel's
+    /// <c>ActiveSample</c>.
+    /// </summary>
+    /// <remarks>
+    /// On the sample, not on the channel: a reader on the UI thread takes one reference and gets the
+    /// value and its unit together. A flag on the channel can already belong to a newer sample when
+    /// the reader formats the older one, and the user can switch scaling between two samples.
+    /// <c>internal</c> and <c>[NotMapped]</c> for the same reason as <see cref="CoreChannel"/>.
+    /// </remarks>
+    [NotMapped]
+    internal bool IsScaled { get; set; }
     #endregion
 
     #region Daqifi.Core.Channel.IDataSample
@@ -123,11 +137,9 @@ public class DataSample : Daqifi.Core.Channel.IDataSample
         // session's data into another column (#668). RecordedName is fixed for the session.
         ChannelName = channel.RecordedName;
         Type = channel.Type;
-        // WPF Brush.ToString(culture) yields "#AARRGGBB"; Avalonia IBrush has no culture
-        // overload — read the color off the solid brush to keep the same persisted format.
-        Color = channel.ChannelColorBrush is ISolidColorBrush solid
-            ? solid.Color.ToString()
-            : channel.ChannelColorBrush.ToString();
+        // Rendered by the channel when its colour changes, not here: this runs for every sample.
+        // Null only for a channel never given a brush; the live plot and the viewer draw it grey.
+        Color = channel.ChannelColorText!;
         Value = value;
         TimestampTicks = timestamp.Ticks;
         CoreChannel = channel switch
@@ -138,6 +150,16 @@ public class DataSample : Daqifi.Core.Channel.IDataSample
         };
     }
     #endregion
+
+    /// <summary>
+    /// Renders a channel brush in the form a sample records its colour: <c>#aarrggbb</c> for a
+    /// solid brush (Avalonia gives a named colour's name instead, e.g. <c>Red</c>), or
+    /// <see langword="null"/> when there is no brush.
+    /// </summary>
+    // WPF Brush.ToString(culture) yields "#AARRGGBB"; Avalonia IBrush has no culture overload —
+    // read the colour off the solid brush to keep the same persisted format.
+    internal static string? FormatColor(IBrush? brush) =>
+        brush is ISolidColorBrush solid ? solid.Color.ToString() : brush?.ToString();
 
     #region Object overrides
     // @port: Daqifi.Desktop.Channel.DataSample.ToString

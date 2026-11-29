@@ -245,10 +245,11 @@ public class DeleteAllSessionsRecoveryTests : IDisposable
     }
 
     /// <summary>
-    /// The sidecar the old purge did not know about. Nothing in this app sets <c>journal_mode</c>,
-    /// so SQLite runs in its default DELETE mode and the file it writes is <c>-journal</c> — which
-    /// the delete list (<c>-wal</c>, <c>-shm</c>) missed, leaving a rollback journal beside the
-    /// freshly created database for SQLite to replay the deleted sessions back out of.
+    /// The sidecar the old purge did not know about. A database in SQLite's default DELETE mode
+    /// (one written before the app switched to WAL, or one that could not switch) writes
+    /// <c>-journal</c> — which the delete list (<c>-wal</c>, <c>-shm</c>) missed, leaving a rollback
+    /// journal beside the freshly created database for SQLite to replay the deleted sessions back
+    /// out of.
     /// </summary>
     [Fact]
     public async Task DeleteAll_RemovesTheRollbackJournalTheOldPurgeLeftBehind()
@@ -465,6 +466,8 @@ public class DeleteAllSessionsRecoveryTests : IDisposable
         public string LoggedDataBusyReason { set { } }
 
         public bool IsLoggingActive => false;
+
+        public bool IsSavingSession => false;
 
         public SessionStoreGate SessionStore { get; } = new();
 

@@ -8,6 +8,7 @@ using Daqifi.Desktop.Device.Firmware;
 using Daqifi.Desktop.Device.SerialDevice;
 using Daqifi.Desktop.Device.WiFiDevice;
 using Daqifi.Desktop.DialogService;
+using Daqifi.Desktop.Models;
 using Daqifi.Desktop.View;
 using Avalonia;
 using Avalonia.Controls;
@@ -134,6 +135,20 @@ public partial class ConnectionDialogViewModel : ObservableObject
     private TimeSpan _wifiScanInterval = TimeSpan.FromSeconds(1);
     private TimeSpan _wifiPassTimeout = TimeSpan.FromSeconds(3);
 
+    /// <summary>
+    /// How this view model connects a device, and how the Manual USB tab checks that a port exists.
+    /// Nothing in the app ever reassigns them — they are fields only so a test can replace them by
+    /// reflection, the same seam as <see cref="_createSerialFinder"/>: a test cannot otherwise reach
+    /// the manual tabs' success path without a real device on a real port.
+    /// </summary>
+    private Func<IStreamingDevice, Task<ConnectionAttemptResult>> _connectDevice =
+        static device => ConnectionManager.Instance.Connect(device);
+
+    private Func<string, bool> _isPortAvailable = IsPortAvailable;
+
+    /// <summary>Where the last manual IP address and COM port that connected are kept.</summary>
+    private readonly ManualConnectionMemory _manualConnectionMemory;
+
     private bool _closed;
     #endregion
 
@@ -257,12 +272,23 @@ public partial class ConnectionDialogViewModel : ObservableObject
     /// <summary>Creates the connection dialog view model.</summary>
     /// <param name="dialogService">Dialog service used to display modal dialogs.</param>
     /// <param name="watcher">Optional app-global bootloader watcher (null in unit tests without the DI container).</param>
+    /// <param name="manualConnectionMemory">
+    /// Where the manual tabs' last successful entries are kept; <see cref="ManualConnectionMemory.Default"/> when null.
+    /// </param>
     public ConnectionDialogViewModel(
         IDialogService dialogService,
-        IBootloaderWatcher? watcher = null)
+        IBootloaderWatcher? watcher = null,
+        ManualConnectionMemory? manualConnectionMemory = null)
     {
         _dialogService = dialogService;
         _watcher = watcher;
+
+        // Pre-fill the manual tabs with what last connected, so a user who always types the same
+        // address or port does not have to type it again.
+        _manualConnectionMemory = manualConnectionMemory ?? ManualConnectionMemory.Default;
+        ManualIpAddress = _manualConnectionMemory.IpAddress;
+        ManualPortName = _manualConnectionMemory.PortName;
+
         ConnectCommand = new AsyncRelayCommand<object>(ConnectAsync);
         ConnectSerialCommand = new AsyncRelayCommand<object>(ConnectSerialAsync);
         ConnectManualSerialCommand = new AsyncRelayCommand(ConnectManualSerialAsync);
@@ -634,6 +660,20 @@ public partial class ConnectionDialogViewModel : ObservableObject
     // @port: Daqifi.Desktop.ViewModels.ConnectionDialogViewModel.ConnectManualWifiCommand
     public IAsyncRelayCommand ConnectManualWifiCommand { get; }
 
+    /// <summary>
+    /// True while any of the dialog's commands is running: one of the four connects, or Open Firmware
+    /// from the moment it starts draining discovery until the firmware dialog it opens has closed.
+    /// The dialog does not close on Escape then. A connect's result has to land somewhere the user
+    /// can see it, and Open Firmware still has to show its dialog over this window once the drain is
+    /// done — with this window gone, there is no owner to show it on (PR #721 review).
+    /// </summary>
+    public bool IsCommandRunning =>
+        ConnectCommand.IsRunning
+        || ConnectSerialCommand.IsRunning
+        || ConnectManualSerialCommand.IsRunning
+        || ConnectManualWifiCommand.IsRunning
+        || ConnectHidCommand.IsRunning;
+
     // @port: Daqifi.Desktop.ViewModels.ConnectionDialogViewModel.ConnectAsync
     private async Task ConnectAsync(object? selectedItems)
     {
@@ -651,7 +691,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
             // issue #207, and closing it needs a WiFi-tab error surface (a bound message, a colour,
             // a rendered baseline), not a result type. Out of scope here, which is about attributing
             // a result to the right device rather than about growing a new one.
-            await ConnectionManager.Instance.Connect(device);
+            await _connectDevice(device);
         }
 
         RaiseCloseRequested();
@@ -673,7 +713,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
         // appears in the device list.
         foreach (var device in selectedDevices)
         {
-            var result = await ConnectionManager.Instance.Connect(device);
+            var result = await _connectDevice(device);
             if (result.IsConnected) { continue; }
 
             if (result.WasCancelledByUser)
@@ -712,7 +752,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
 
         // Port enumeration reads the registry; keep it off the UI thread per the
         // app's async/UI-responsiveness standards (this runs before the first await).
-        if (!await Task.Run(() => IsPortAvailable(portName)))
+        if (!await Task.Run(() => _isPortAvailable(portName)))
         {
             // Avoid the FileNotFoundException round-trip from SerialPort.Open by
             // pre-checking against the system's enumerated ports. Surface a friendly
@@ -735,7 +775,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
         await StopSerialDiscoveryAsync();
 
         ManualSerialDevice = new SerialStreamingDevice(portName);
-        var result = await ConnectionManager.Instance.Connect(ManualSerialDevice);
+        var result = await _connectDevice(ManualSerialDevice);
 
         // Post-connect check covers failures the pre-flight enumeration cannot catch — most notably
         // "port exists but is held by another process", which SerialStreamingDevice.Connect
@@ -756,6 +796,8 @@ public partial class ConnectionDialogViewModel : ObservableObject
             return;
         }
 
+        // Only a port that connected is worth offering next time.
+        _manualConnectionMemory.RememberPortName(portName);
         RaiseCloseRequested();
     }
 
@@ -820,7 +862,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
             return;
         }
 
-        var result = await ConnectionManager.Instance.Connect(device);
+        var result = await _connectDevice(device);
 
         // Post-connect check mirrors the manual-serial path: an unreachable device (connect
         // timeout — issue #517) must keep the dialog open with an inline message instead of
@@ -837,6 +879,8 @@ public partial class ConnectionDialogViewModel : ObservableObject
             return;
         }
 
+        // Only an address that connected is worth offering next time.
+        _manualConnectionMemory.RememberIpAddress(endpointInput);
         RaiseCloseRequested();
     }
 

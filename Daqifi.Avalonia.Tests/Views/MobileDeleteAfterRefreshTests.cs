@@ -87,6 +87,66 @@ public sealed class MobileDeleteAfterRefreshTests : IDisposable
         Assert.Equal("Deleted 2 sessions.", await _ui.Get(() => appLogs.StatusMessage));
     }
 
+    /// <summary>
+    /// #698 (b): logging has stopped, but the stopped session is still being saved in the background.
+    /// DELETE ALL waits for the save, asks nothing and deletes nothing. Driven through the saver's
+    /// counter, as <c>UpdateBlockerConditionTests</c> does.
+    /// </summary>
+    [Fact]
+    public async Task DeleteAll_WhileTheStoppedSessionIsBeingSaved_IsRefusedAndDeletesNothing()
+    {
+        Store(1, "Session_1", Start, samples: 10);
+        var appLogs = await OpenAsync();
+        var counter = typeof(LoggingManager).GetField("_sessionsBeingSaved", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var before = (int)counter.GetValue(LoggingManager.Instance)!;
+        try
+        {
+            counter.SetValue(LoggingManager.Instance, before + 1);
+
+            await _ui.Get(() => appLogs.DeleteAllCommand.ExecuteAsync(null)).Unwrap().WaitAsync(Timeout);
+        }
+        finally
+        {
+            counter.SetValue(LoggingManager.Instance, before);
+        }
+
+        Assert.False(await _ui.Get(() => appLogs.ConfirmOverlay.IsOpen));
+        Assert.Equal([1], StoredIds());
+        Assert.Equal([1], await ListedIdsAsync(appLogs));
+        Assert.Equal("Wait for the stopped session to finish saving before deleting all sessions.",
+                     await _ui.Get(() => appLogs.StatusMessage));
+    }
+
+    /// <summary>
+    /// #698 (b), after the answer: logging stops while the confirm is open, so its save starts then.
+    /// DELETE ALL looks again when the user accepts, and deletes nothing.
+    /// </summary>
+    [Fact]
+    public async Task DeleteAll_WhenASaveStartsWhileTheConfirmIsOpen_IsRefusedAndDeletesNothing()
+    {
+        Store(1, "Session_1", Start, samples: 10);
+        var appLogs = await OpenAsync();
+        var counter = typeof(LoggingManager).GetField("_sessionsBeingSaved", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var before = (int)counter.GetValue(LoggingManager.Instance)!;
+        try
+        {
+            var deleteAll = await _ui.Get(() => appLogs.DeleteAllCommand.ExecuteAsync(null));
+            await WaitUntilAsync(() => appLogs.ConfirmOverlay.IsOpen, "the confirm never opened");
+            counter.SetValue(LoggingManager.Instance, before + 1);
+            await _ui.Run(() => appLogs.ConfirmOverlay.AffirmativeCommand.Execute(null));
+            await deleteAll.WaitAsync(Timeout);
+        }
+        finally
+        {
+            counter.SetValue(LoggingManager.Instance, before);
+        }
+
+        Assert.Equal([1], StoredIds());
+        Assert.Equal([1], await ListedIdsAsync(appLogs));
+        Assert.Equal("Wait for the stopped session to finish saving before deleting all sessions.",
+                     await _ui.Get(() => appLogs.StatusMessage));
+    }
+
     [Fact]
     public async Task Delete_WhenAnotherWriterReplacesTheRecordingWhileTheConfirmIsOpen_KeepsAndListsTheReplacement()
     {

@@ -234,6 +234,9 @@ public static class App
             desktop.ShutdownMode = ShutdownMode.OnLastWindowClose;
         }
 
+        // So an export or the Logged Data pane can read while the logger writes. Never throws.
+        DatabaseMigrator.EnableWriteAheadLog(DatabasePath);
+
         // The MainWindow ctor constructs DaqifiViewModel, whose one-time init is gated on the
         // host having started (upstream: Application.Current as App != null).
         IsStarted = true;
@@ -337,6 +340,9 @@ public static class App
             {
                 AppLogger.Instance.Error(ex, "Mobile database migration failed");
             }
+
+            // Same as the desktop path. Never throws.
+            DatabaseMigrator.EnableWriteAheadLog(DatabasePath);
         }
         catch (Exception ex)
         {

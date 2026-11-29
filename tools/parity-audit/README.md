@@ -574,6 +574,11 @@ screens, which use `MonoFontFamily`: it already drew Menlo on macOS. `main` at `
 reproduced the manifest on all forty on the same host, five `--determinism` runs agreed on all
 forty after the change, and the hashes are from determinism run 1.
 
+`dialog-export-configure` was re-recorded 2026-11-29 (macOS 26.5, Apple silicon, .NET SDK
+10.0.303): the Export Location box is now enabled, so the user can type a path, and it no longer
+draws in the greyed disabled style. The other thirty-nine hashes did not move. Three
+`--determinism` runs agreed on all forty after the change, and the hash is from run 1.
+
 `desktop-6-settings-drawer`, `desktop-min-6-settings-drawer`, `mobile-landscape-1-stream` and
 `mobile-portrait-1-stream` were re-recorded 2026-11-29 (macOS 26.5, Apple silicon, .NET SDK
 10.0.303) for the version change from 3.3.0 to 4.0.0 (#709). These are the four screens that show

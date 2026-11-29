@@ -128,6 +128,53 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
     // Downstream-only: no upstream counterpart.
     public int MaxFrequencyHz => SelectedDevice?.MaxStreamingFrequency ?? 1;
 
+    #region Copy device info
+    /// <summary>
+    /// The text the drawer's "Copy device info" button puts on the clipboard, read when the button
+    /// is clicked; null with no drawer open.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    public string? SelectedDeviceInfoText => SelectedDevice is { } device
+        ? DeviceInfoText.Build(
+            device.DevicePartNumber,
+            device.FriendlyName,
+            device.DeviceSerialNo,
+            device.DeviceVersion,
+            (device as AbstractStreamingDevice)?.Metadata.HardwareRevision,
+            device.ConnectionType,
+            device.DisplayIdentifier,
+            Common.AppVersion.Semantic,
+            Common.AppVersion.ShortBuildMetadata)
+        : null;
+
+    /// <summary>True for a few seconds after the device info was copied, to show "Copied".</summary>
+    [ObservableProperty] private bool _deviceInfoCopied;
+
+    // Counts confirmations, so the timer of an earlier copy does not hide the confirmation of a
+    // later one, and a drawer switched to another device drops the old one.
+    private int _deviceInfoCopiedCount;
+
+    /// <summary>
+    /// Shows "Copied" beside the button for three seconds, like "Name saved" — but only while the
+    /// drawer still shows <paramref name="copied"/>, the device whose info was copied. The
+    /// clipboard write is asynchronous, and the drawer can move to another device before it ends.
+    /// </summary>
+    public async Task ShowDeviceInfoCopiedAsync(IStreamingDevice? copied)
+    {
+        if (copied is null || !ReferenceEquals(copied, SelectedDevice)) return;
+        var count = ++_deviceInfoCopiedCount;
+        DeviceInfoCopied = true;
+        await Task.Delay(TimeSpan.FromSeconds(3));
+        if (count == _deviceInfoCopiedCount) DeviceInfoCopied = false;
+    }
+
+    private void ClearDeviceInfoCopied()
+    {
+        _deviceInfoCopiedCount++;
+        DeviceInfoCopied = false;
+    }
+    #endregion
+
     #region Firmware update availability (issue #569)
     /// <summary>
     /// The newest published firmware version, or an empty string until the version check has
@@ -414,6 +461,10 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
         // balanced: one unsubscribe for each subscribe, against the same device instance.
         Unfollow(oldValue?.Device);
         Follow(newValue?.Device);
+
+        // "Copied" was about the old device. A rebuild re-selects a fresh tile over the same device,
+        // which keeps it.
+        if (!ReferenceEquals(oldValue?.Device, newValue?.Device)) ClearDeviceInfoCopied();
 
         RaiseDeviceActionsChanged();
     }

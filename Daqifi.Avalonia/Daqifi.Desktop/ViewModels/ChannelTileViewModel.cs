@@ -88,11 +88,7 @@ public sealed class ChannelTileViewModel : ObservableObject, IDisposable
         {
             if (IsPwmActive) return $"PWM {Channel.PwmDutyCyclePercent}%";
             if (IsDigitalOutput) return Channel.IsDigitalOn ? "HIGH" : "LOW";
-            if (!IsActive) return null;
-            var sample = Channel.ActiveSample;
-            if (sample == null) return "—";
-            if (Channel.IsAnalog) return $"{sample.Value:F3} V";
-            return sample.Value > 0.5 ? "HIGH" : "LOW";
+            return IsActive ? ChannelValueFormatter.Format(Channel) : null;
         }
     }
 
