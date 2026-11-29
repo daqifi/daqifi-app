@@ -56,6 +56,11 @@ public sealed class ManualConnectionMemory(string path)
     {
         try
         {
+            // Held across the read of the other entry and the write, so two copies of the app that
+            // remember an address and a port at the same moment cannot each drop the other's value.
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            using var held = AppDataFile.HoldWriteLock(path);
+
             var root = new XElement("ManualConnection");
             foreach (var name in new[] { IpAddressElement, PortNameElement })
             {
@@ -63,7 +68,6 @@ public sealed class ManualConnectionMemory(string path)
                 if (entry != null) { root.Add(new XElement(name, entry)); }
             }
 
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             AppDataFile.WriteAtomically(path, temporaryPath => new XDocument(root).Save(temporaryPath));
         }
         catch (Exception ex)

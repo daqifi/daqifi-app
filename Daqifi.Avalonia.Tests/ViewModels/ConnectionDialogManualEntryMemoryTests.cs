@@ -168,6 +168,31 @@ public sealed class ConnectionDialogManualEntryMemoryTests : IDisposable
         Assert.Equal("COM3", new ManualConnectionMemory(MemoryPath).PortName);
     }
 
+    /// <summary>
+    /// A write takes the writers' lock that the settings and profiles stores use (PR #721 review), so
+    /// two copies of the app cannot each read the old file and drop the other's new entry. While
+    /// another writer holds the lock, the write gives up after the short wait and changes nothing;
+    /// once the lock is free, it goes through.
+    /// </summary>
+    [Fact]
+    public void A_write_waits_for_the_writers_lock()
+    {
+        var memory = new ManualConnectionMemory(MemoryPath);
+        memory.RememberIpAddress("10.0.0.9");
+
+        using (new FileStream(MemoryPath + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+        {
+            memory.RememberPortName("COM-WHILE-LOCKED");
+        }
+
+        Assert.Null(new ManualConnectionMemory(MemoryPath).PortName);
+
+        memory.RememberPortName("COM-AFTER");
+        var reread = new ManualConnectionMemory(MemoryPath);
+        Assert.Equal("COM-AFTER", reread.PortName);
+        Assert.Equal("10.0.0.9", reread.IpAddress);
+    }
+
     #region Harness
     private static ClosingViewModel CreateViewModel(ManualConnectionMemory memory)
     {
