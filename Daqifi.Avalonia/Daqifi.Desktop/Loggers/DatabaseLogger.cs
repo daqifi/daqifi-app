@@ -59,6 +59,14 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
     private DispatcherTimer _settleTimer;
     private int? _currentSessionId;
     private CancellationTokenSource? _fetchCts;
+    private DispatcherTimer _statsTimer;
+
+    /// <summary>
+    /// True when <see cref="_allSessionPoints"/> holds every recorded sample of the open session (a
+    /// session no longer than <see cref="SessionDataRepository.INITIAL_LOAD_POINTS"/>), so the
+    /// visible-range statistics can be exact rather than estimated from the plotted points.
+    /// </summary>
+    private bool _sessionPointsComplete;
 
     /// <summary>
     /// How this logger marshals onto the UI thread. Nothing in the app ever reassigns it — it is an
@@ -107,6 +115,12 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
     /// </summary>
     [ObservableProperty]
     private bool _isLegendPanelVisible = true;
+
+    /// <summary>
+    /// Controls visibility of the visible-range statistics strip under the plot.
+    /// </summary>
+    [ObservableProperty]
+    private bool _isStatsPanelVisible = true;
 
     /// <summary>
     /// The session currently displayed in the plot. Bound by the session info
@@ -184,6 +198,73 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
     {
         IsLegendPanelVisible = !IsLegendPanelVisible;
     }
+
+    [RelayCommand]
+    private void ToggleStatsPanel()
+    {
+        IsStatsPanelVisible = !IsStatsPanelVisible;
+    }
+    #endregion
+
+    #region Visible-range statistics
+    /// <summary>
+    /// Every plot update (pan, zoom, refined data arriving, a series shown or hidden) restarts the
+    /// statistics timer, so the statistics are recomputed once the plot has been still for a moment
+    /// rather than on every frame of a drag.
+    /// </summary>
+    private void OnPlotModelUpdated(object? sender, EventArgs e)
+    {
+        _statsTimer.Stop();
+        _statsTimer.Start();
+    }
+
+    private void OnStatsTick(object? sender, EventArgs e)
+    {
+        _statsTimer.Stop();
+        RefreshVisibleRangeStats();
+    }
+
+    /// <summary>
+    /// Recomputes <see cref="LoggedSeriesLegendItem.VisibleStats"/> for every shown series over the
+    /// time range the plot shows. A hidden series gets <see cref="VisibleRangeStats.Empty"/>.
+    /// <para>Runs on the UI thread. That is cheap by construction: the exact path reads at most
+    /// <see cref="SessionDataRepository.INITIAL_LOAD_POINTS"/> points across all channels, and the
+    /// estimated path reads only the plotted points, which the downsampler caps per series.</para>
+    /// </summary>
+    internal void RefreshVisibleRangeStats()
+    {
+        var timeAxis = PlotModel.Axes.FirstOrDefault(a => a.Key == PlotModelFactory.TIME_AXIS_KEY);
+        if (timeAxis == null)
+        {
+            return;
+        }
+
+        var xMin = timeAxis.ActualMinimum;
+        var xMax = timeAxis.ActualMaximum;
+        foreach (var item in LegendItems)
+        {
+            item.VisibleStats = item.IsVisible
+                ? ComputeVisibleStats(item.ActualSeries, xMin, xMax)
+                : VisibleRangeStats.Empty;
+        }
+    }
+
+    private VisibleRangeStats ComputeVisibleStats(LineSeries series, double xMin, double xMax)
+    {
+        // A short session is held in full, so its statistics are exact. A long one is held only as a
+        // sample, and the plotted points (refined from the database when zoomed in) are the best data
+        // there is for the view; statistics over them are estimates and say so.
+        if (_sessionPointsComplete
+            && series.Tag is (string deviceSerial, string channelName)
+            && _allSessionPoints.TryGetValue((deviceSerial, channelName), out var allPoints))
+        {
+            return VisibleRangeStats.Compute(allPoints, xMin, xMax, isExact: true);
+        }
+
+        return series.ItemsSource is IReadOnlyList<DataPoint> plotted
+            ? VisibleRangeStats.Compute(plotted, xMin, xMax, isExact: false)
+            : VisibleRangeStats.Empty;
+    }
     #endregion
 
     #region Constructor
@@ -218,6 +299,14 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             Interval = TimeSpan.FromMilliseconds(200)
         };
         _settleTimer.Tick += OnSettleTick;
+
+        // Statistics timer: recomputes the visible-range statistics 250ms after the last plot update
+        _statsTimer = new DispatcherTimer(DispatcherPriority.Background)
+        {
+            Interval = TimeSpan.FromMilliseconds(250)
+        };
+        _statsTimer.Tick += OnStatsTick;
+        PlotModel.Updated += OnPlotModelUpdated;
 
         // Initialize minimap PlotModel
         InitializeMinimapPlotModel();
@@ -292,6 +381,8 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             _fetchCts = null;
             IsRefiningData = false;
             _settleTimer.Stop();
+            _statsTimer.Stop();
+            _sessionPointsComplete = false;
             _allSessionPoints.Clear();
             _downsampledCache.Clear();
             _minimapSeries.Clear();
@@ -393,6 +484,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             _marshalToUiThread(() =>
             {
                 _allSessionPoints = localPoints;
+                _sessionPointsComplete = totalSamplesCount <= SessionDataRepository.INITIAL_LOAD_POINTS;
                 _firstTime = localFirstTime;
                 _sessionDeviceFrequencyHz = localDeviceFrequency;
 
@@ -1193,6 +1285,9 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
         _viewportThrottleTimer.Tick -= OnViewportThrottleTick;
         _settleTimer.Stop();
         _settleTimer.Tick -= OnSettleTick;
+        _statsTimer.Stop();
+        _statsTimer.Tick -= OnStatsTick;
+        PlotModel.Updated -= OnPlotModelUpdated;
         _fetchCts?.Cancel();
         _fetchCts?.Dispose();
 
