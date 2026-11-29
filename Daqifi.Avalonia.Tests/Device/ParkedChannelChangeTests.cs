@@ -469,6 +469,41 @@ public sealed class ParkedChannelChangeTests
     }
 
     /// <summary>
+    /// Sixth review of PR #706: PWM disabled behind another operation, then HIGH picked in the
+    /// drawer. Core sends the disable and then the HIGH. The disable's follow-up cleared the
+    /// commanded level for the firmware's PWM-off reset, which belongs to the disable, not to the
+    /// later HIGH, so the tile showed LOW while the pin was driven HIGH.
+    /// </summary>
+    [Fact]
+    public async Task A_HIGH_picked_after_a_parked_PWM_disable_stays_HIGH()
+    {
+        using var device = new CoreBackedBenchDevice(analogInputs: 0, digitalChannels: 2);
+        var dio = device.AddDigitalChannel(0, "DIO0");
+        dio.Direction = ChannelDirection.Output;
+        dio.IsPwmEnabled = true;
+        Assert.True(dio.IsPwmEnabled, "Arrangement: PWM is running.");
+        var disableShown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        ((INotifyPropertyChanged)dio).PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(DigitalChannel.IsPwmEnabled) && !dio.IsPwmEnabled)
+            {
+                disableShown.TrySetResult();
+            }
+        };
+
+        var releaseTheDevice = await HoldTheDeviceAsync(device);
+        dio.IsPwmEnabled = false;
+        Assert.True(dio.IsPwmEnabled, "The PWM disable went out at once, so nothing was parked.");
+        dio.IsDigitalOn = true;       // HIGH, picked while the disable is still parked
+
+        await releaseTheDevice();
+        await disableShown.Task.WaitAsync(Patience);
+
+        Assert.Equal("DIO:PORt:STATe 0,1", device.Sent.Last(c => c.StartsWith("DIO:PORt:STATe", StringComparison.Ordinal)));
+        Assert.True(dio.IsDigitalOn, "The tile shows LOW for a pin the device drives HIGH.");
+    }
+
+    /// <summary>
     /// Second review of PR #706: an SD start against a device another operation holds is refused
     /// within the one busy-device limit (#547), not after waiting it out twice. It runs on the UI
     /// thread, so every extra second is a frozen window.

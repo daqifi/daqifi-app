@@ -2867,8 +2867,15 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             return;
         }
 
-        ExecuteDioCommand(channel, "drive output",
+        var sent = ExecuteDioCommand(channel, "drive output",
             (coreDevice, coreChannel) => coreDevice.SetDioValue(coreChannel, value >= 0.5));
+
+        // Core sends in order, so a parked PWM disable handed over before this goes out first, and
+        // its output reset must not undo this level; see DigitalChannel.OnPwmCommandLanded.
+        if (sent && channel is DigitalChannel digital)
+        {
+            digital.NoteOutputCommand();
+        }
     }
 
     /// <inheritdoc />
@@ -2903,6 +2910,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
         var dutyCyclePercent = channel.PwmDutyCyclePercent;
         var frequencyHz = PwmFrequencyHz;
+        var outputCommandsBefore = (channel as DigitalChannel)?.OutputCommands ?? 0;
 
         var sent = ExecuteDioCommand(channel, enabled ? "enable PWM" : "disable PWM", (coreDevice, coreChannel) =>
         {
@@ -2941,7 +2949,8 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         if (sent && channel is DigitalChannel digital)
         {
             FollowParkedCommand([digital], nameof(DigitalChannel.IsPwmEnabled),
-                pin => pin.CoreChannel.IsPwmEnabled == enabled, _ => digital.OnPwmCommandLanded(enabled));
+                pin => pin.CoreChannel.IsPwmEnabled == enabled,
+                _ => digital.OnPwmCommandLanded(enabled, outputCommandsBefore));
         }
     }
 
