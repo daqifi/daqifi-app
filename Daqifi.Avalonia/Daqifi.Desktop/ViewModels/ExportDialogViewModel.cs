@@ -47,6 +47,20 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     private bool _forceDirectoryLayout;
 
     /// <summary>
+    /// Where this dialog remembers its choices, or null when it neither reads nor writes any. Set by
+    /// <see cref="ApplyRememberedChoices"/>: the dialogs the app opens always have one, and a unit
+    /// test has one only when it asks, so tests never share a file or export into a real folder.
+    /// </summary>
+    private ExportChoicesStore? _choicesStore;
+
+    /// <summary>
+    /// How many <c>"name (n).csv"</c> names the pre-filled path tries before it gives up and leaves
+    /// the box empty. A folder that already holds this many exports of one session is not one to
+    /// guess in.
+    /// </summary>
+    private const int MAX_FREE_NAME_ATTEMPTS = 1000;
+
+    /// <summary>
     /// How a selected session's id becomes the display name its CSV is named after. Defaults to
     /// <see cref="LoggingManager"/>'s UI-bound session list — the same list the row the user
     /// selected came from, so the file matches what that row says even if it was renamed after the
@@ -167,6 +181,7 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
         _loggingContext = App.ServiceProvider.GetRequiredService<IDbContextFactory<LoggingContext>>();
         _sessionsIds = [sessionId];
         BrowseCommand = BrowseExportPathCommand;
+        ApplyRememberedChoices(ExportChoicesStore.Default, DocumentsFolder());
     }
 
     public ExportDialogViewModel(IEnumerable<LoggingSession> sessions)
@@ -174,6 +189,7 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
         _loggingContext = App.ServiceProvider.GetRequiredService<IDbContextFactory<LoggingContext>>();
         _sessionsIds = sessions.Select(s => s.ID).ToList();
         BrowseCommand = BrowseExportDirectoryCommand;
+        ApplyRememberedChoices(ExportChoicesStore.Default, DocumentsFolder());
     }
 
     /// <summary>
@@ -214,6 +230,125 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     }
     #endregion
 
+    #region Remembered Choices
+    /// <summary>
+    /// Opens the dialog ready to export: the choices of the last export that worked, and a
+    /// destination in the folder it wrote to. Without this the path box was empty and Export stayed
+    /// disabled until the user pressed Browse, on every open, and the timestamp format and the
+    /// averaging went back to their defaults each time.
+    /// </summary>
+    /// <remarks>
+    /// The folder is the remembered one if it still exists, else <paramref name="fallbackFolder"/>,
+    /// else none, and the box stays empty as before. A one-session export gets the session's own
+    /// file name in that folder, or the first free <c>"name (n).csv"</c>: the save panel asks before
+    /// it replaces a file, and a path nobody picked must not replace one without asking. An export
+    /// of several sessions gets the folder itself, as the folder picker would give it.
+    /// </remarks>
+    /// <param name="store">Where the choices are read from now, and saved to after an export that worked.</param>
+    /// <param name="fallbackFolder">The folder to use when none is remembered or it is gone.</param>
+    internal void ApplyRememberedChoices(ExportChoicesStore store, string? fallbackFolder)
+    {
+        _choicesStore = store;
+
+        var choices = store.Load();
+        if (choices != null)
+        {
+            ExportRelativeTime = choices.RelativeTime;
+            ExportAverageSelected = choices.Average;
+            ExportAllSelected = !choices.Average;
+            if (choices.AverageWindow >= MINIMUM_AVERAGE_WINDOW)
+            {
+                AverageQuantityText = choices.AverageWindow.ToString(CultureInfo.CurrentCulture);
+            }
+        }
+
+        var folder = UsableFolder(choices?.Folder) ?? UsableFolder(fallbackFolder);
+        if (folder == null) { return; }
+
+        if (_sessionsIds.Count != 1)
+        {
+            ExportFilePath = folder;
+            return;
+        }
+
+        var sessionId = _sessionsIds[0];
+        ExportFilePath = FreeCsvPath(folder, SuggestedFileNames.SessionCsv(_sessionNameLookup(sessionId), sessionId)) ?? string.Empty;
+    }
+
+    /// <summary><paramref name="folder"/> if it is a full path to a folder that exists, else null.</summary>
+    private static string? UsableFolder(string? folder) =>
+        !string.IsNullOrWhiteSpace(folder) && Path.IsPathFullyQualified(folder) && Directory.Exists(folder)
+            ? folder
+            : null;
+
+    /// <summary>
+    /// <paramref name="fileName"/> in <paramref name="folder"/> if nothing there has that name, else
+    /// the first free <c>"name (n).csv"</c> from n = 2, or null when none of those is free either.
+    /// The suffix is <see cref="ExportFileNamer.WithSuffix"/>'s, so the name still fits the file system.
+    /// </summary>
+    internal static string? FreeCsvPath(string folder, string fileName)
+    {
+        var candidate = Path.Combine(folder, fileName);
+        if (!Path.Exists(candidate)) { return candidate; }
+
+        var stem = Path.GetFileNameWithoutExtension(fileName);
+        var extension = Path.GetExtension(fileName);
+        for (var n = 2; n < 2 + MAX_FREE_NAME_ATTEMPTS; n++)
+        {
+            candidate = Path.Combine(folder, ExportFileNamer.WithSuffix(stem, n, extension, "Session") + extension);
+            if (!Path.Exists(candidate)) { return candidate; }
+        }
+
+        return null;
+    }
+
+    /// <summary>The user's Documents folder, or their home folder where there is none.</summary>
+    private static string? DocumentsFolder()
+    {
+        var documents = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+        return string.IsNullOrEmpty(documents) ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) : documents;
+    }
+
+    /// <summary>
+    /// The folder the destination is in, for the next open — or null for a destination that is not
+    /// a full path.
+    /// </summary>
+    private string? DestinationFolder()
+    {
+        var path = ExportFilePath.Trim();
+        if (!Path.IsPathFullyQualified(path)) { return null; }
+
+        return Directory.Exists(path) ? path : Path.GetDirectoryName(path);
+    }
+
+    /// <summary>
+    /// Where a picker opens: the folder of the path in the box, so Browse starts where the export
+    /// would go. Null, and the picker opens where the platform chooses, when that folder is gone.
+    /// </summary>
+    private async Task<IStorageFolder?> PickerStartFolderAsync(IStorageProvider storageProvider)
+    {
+        var folder = UsableFolder(DestinationFolder());
+        if (folder == null) { return null; }
+
+        try
+        {
+            return await storageProvider.TryGetFolderFromPathAsync(folder);
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Instance.Warning(ex, $"Could not open the export picker at '{folder}'.");
+            return null;
+        }
+    }
+
+    /// <summary>Saves this export's choices for the next open, after an export that worked.</summary>
+    private void RememberChoices()
+    {
+        _choicesStore?.Save(new ExportChoices(
+            DestinationFolder(), ExportRelativeTime, ExportAverageSelected, AverageWindow));
+    }
+    #endregion
+
     #region Private Methods
 
     [RelayCommand]
@@ -225,7 +360,9 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
         var owner = FindOwnerWindowForPicker();
         if (owner == null) { return; }
 
-        var file = await owner.StorageProvider.SaveFilePickerAsync(ExportFilePickerOptions());
+        var options = ExportFilePickerOptions();
+        options.SuggestedStartLocation = await PickerStartFolderAsync(owner.StorageProvider);
+        var file = await owner.StorageProvider.SaveFilePickerAsync(options);
 
         var path = file?.TryGetLocalPath();
         if (path == null) { return; }
@@ -234,9 +371,10 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
-    /// What the single-session save picker is opened with. The suggested name is the session name
-    /// with one <c>.csv</c>, as on the mobile Storage tab, so the user can push Return to save (#632).
-    /// The panel used to open with an empty name field and a disabled <b>Save</b> button.
+    /// What the single-session save picker is opened with. The suggested name is the CSV name in the
+    /// path box (the pre-filled one is already free in its folder), else the session name with one
+    /// <c>.csv</c>, as on the mobile Storage tab, so the user can push Return to save (#632). The
+    /// panel used to open with an empty name field and a disabled <b>Save</b> button.
     /// </summary>
     internal FilePickerSaveOptions ExportFilePickerOptions()
     {
@@ -244,7 +382,9 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
         return new FilePickerSaveOptions
         {
             Title = "Export logged data",
-            SuggestedFileName = SuggestedFileNames.SessionCsv(_sessionNameLookup(sessionId), sessionId),
+            SuggestedFileName = Path.GetExtension(ExportFilePath).Equals(".csv", StringComparison.OrdinalIgnoreCase)
+                ? Path.GetFileName(ExportFilePath)
+                : SuggestedFileNames.SessionCsv(_sessionNameLookup(sessionId), sessionId),
             DefaultExtension = "csv",
             FileTypeChoices = new[] { new FilePickerFileType("Log File") { Patterns = new[] { "*.csv" } } }
         };
@@ -260,7 +400,8 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
 
         var folders = await owner.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
         {
-            AllowMultiple = false
+            AllowMultiple = false,
+            SuggestedStartLocation = await PickerStartFolderAsync(owner.StorageProvider)
         });
 
         var path = folders.Count > 0 ? folders[0].TryGetLocalPath() : null;
@@ -470,6 +611,7 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
             // flips true in between).
             if (!cancelled)
             {
+                if (!failed) { RememberChoices(); }
                 ExportSucceeded = !failed;
                 ExportResultMessage = failed
                     ? failureReason ?? "Export failed. Please try again."
@@ -834,6 +976,13 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
         Directory.CreateDirectory(directory);
         _forceDirectoryLayout = true;
         ExportFilePath = directory;
+
+        // The default options the summary promises, not whatever an earlier export left
+        // remembered — and nothing remembered from this one either.
+        _choicesStore = null;
+        ExportAllSelected = true;
+        ExportAverageSelected = false;
+        ExportRelativeTime = false;
         return ExportLoggingSessionsCommand.ExecuteAsync(null);
     }
     #endregion

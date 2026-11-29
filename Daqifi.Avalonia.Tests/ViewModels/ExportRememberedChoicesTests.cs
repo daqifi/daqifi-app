@@ -1,0 +1,311 @@
+using Daqifi.Desktop.Channel;
+using Daqifi.Desktop.Exporter;
+using Daqifi.Desktop.Logger;
+using Daqifi.Desktop.ViewModels;
+using Microsoft.EntityFrameworkCore;
+using Xunit;
+using ChannelType = Daqifi.Core.Channel.ChannelType;
+
+namespace Daqifi.Avalonia.Tests.ViewModels;
+
+/// <summary>
+/// Pins the Export dialog opening ready to export: a destination already in the box, and the
+/// timestamp format and averaging of the last export that worked, kept across opens and restarts.
+///
+/// <para>
+/// Before, the path box started empty and could not be typed in, so Export stayed disabled until the
+/// user pressed Browse on every open, and the other choices went back to their defaults each time.
+/// </para>
+///
+/// <para>
+/// Every store and folder here is under this test's own temp root. The real dialogs read
+/// <see cref="ExportChoicesStore.Default"/>, which lives in the data directory the test assembly
+/// already points at a throwaway path; these tests never touch even that one.
+/// </para>
+/// </summary>
+public sealed class ExportRememberedChoicesTests : IDisposable
+{
+    private readonly string _root;
+    private readonly string _documents;
+    private readonly IDbContextFactory<LoggingContext> _contexts;
+    private int _nextSessionId;
+
+    public ExportRememberedChoicesTests()
+    {
+        _root = Path.Combine(Path.GetTempPath(), "daqifi-export-choices-" + Guid.NewGuid().ToString("N"));
+        _documents = Path.Combine(_root, "Documents");
+        Directory.CreateDirectory(_documents);
+        _contexts = TestDatabase.Contexts(Path.Combine(_root, "DAQiFiDatabase.db"));
+        using var context = _contexts.CreateDbContext();
+        context.Database.EnsureCreated();
+    }
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_root, recursive: true); }
+        catch (IOException) { /* best effort */ }
+        catch (UnauthorizedAccessException) { /* ditto */ }
+    }
+
+    private string StorePath => Path.Combine(_root, "appdata", "ExportChoices.xml");
+
+    private ExportChoicesStore NewStore() => new(StorePath);
+
+    private ExportDialogViewModel OpenSingle(LoggingSession session, string? fallbackFolder = null)
+    {
+        var viewModel = new ExportDialogViewModel(_contexts, session.ID, id => id == session.ID ? session.Name : null);
+        viewModel.ApplyRememberedChoices(NewStore(), fallbackFolder ?? _documents);
+        return viewModel;
+    }
+
+    [Fact]
+    public void With_nothing_remembered_a_single_session_opens_on_its_csv_in_the_fallback_folder()
+    {
+        var session = SeedSession("Pump test");
+
+        var viewModel = OpenSingle(session);
+
+        Assert.Equal(Path.Combine(_documents, "Pump test.csv"), viewModel.ExportFilePath);
+        Assert.True(viewModel.ExportLoggingSessionsCommand.CanExecute(null));
+        // The defaults stand when nothing was remembered.
+        Assert.True(viewModel.ExportAllSelected);
+        Assert.False(viewModel.ExportAverageSelected);
+        Assert.False(viewModel.ExportRelativeTime);
+        Assert.Equal("2", viewModel.AverageQuantityText);
+    }
+
+    [Fact]
+    public void An_existing_file_is_never_the_pre_filled_destination()
+    {
+        var session = SeedSession("Pump test");
+        File.WriteAllText(Path.Combine(_documents, "Pump test.csv"), "keep me");
+        File.WriteAllText(Path.Combine(_documents, "Pump test (2).csv"), "keep me too");
+
+        var viewModel = OpenSingle(session);
+
+        Assert.Equal(Path.Combine(_documents, "Pump test (3).csv"), viewModel.ExportFilePath);
+        Assert.Equal("keep me", File.ReadAllText(Path.Combine(_documents, "Pump test.csv")));
+    }
+
+    /// <summary>A folder of that name is as taken as a file is.</summary>
+    [Fact]
+    public void A_folder_with_the_csv_name_also_counts_as_taken()
+    {
+        var session = SeedSession("Pump test");
+        Directory.CreateDirectory(Path.Combine(_documents, "Pump test.csv"));
+
+        var viewModel = OpenSingle(session);
+
+        Assert.Equal(Path.Combine(_documents, "Pump test (2).csv"), viewModel.ExportFilePath);
+    }
+
+    [Fact]
+    public void Several_sessions_open_on_the_folder_itself()
+    {
+        var first = SeedSession("One");
+        var second = SeedSession("Two");
+
+        var viewModel = new ExportDialogViewModel(_contexts, new[] { first, second });
+        viewModel.ApplyRememberedChoices(NewStore(), _documents);
+
+        Assert.Equal(_documents, viewModel.ExportFilePath);
+    }
+
+    /// <summary>
+    /// The round trip, and across a "restart": the second dialog reads the file through a store
+    /// object that never saw the save.
+    /// </summary>
+    [Fact]
+    public async Task A_successful_export_is_remembered_for_the_next_open()
+    {
+        var session = SeedSession("Pump test", samples: 10);
+        var exportFolder = Directory.CreateDirectory(Path.Combine(_root, "exports")).FullName;
+
+        var first = OpenSingle(session);
+        first.ExportFilePath = Path.Combine(exportFolder, "run.csv");
+        first.ExportRelativeTime = true;
+        first.ExportAllSelected = false;
+        first.ExportAverageSelected = true;
+        first.AverageQuantityText = "5";
+        await first.ExportLoggingSessionsCommand.ExecuteAsync(null);
+        Assert.True(first.ExportSucceeded, first.ExportResultMessage);
+
+        var second = OpenSingle(session);
+
+        Assert.Equal(Path.Combine(exportFolder, "Pump test.csv"), second.ExportFilePath);
+        Assert.True(second.ExportRelativeTime);
+        Assert.True(second.ExportAverageSelected);
+        Assert.False(second.ExportAllSelected);
+        Assert.Equal("5", second.AverageQuantityText);
+    }
+
+    /// <summary>
+    /// And the other direction, so restoring cannot be "always relative, always averaged": a
+    /// remembered absolute, all-samples export reopens that way over a dialog set the other way.
+    /// </summary>
+    [Fact]
+    public void Remembered_defaults_restore_as_defaults()
+    {
+        var session = SeedSession("Pump test");
+        NewStore().Save(new ExportChoices(_documents, RelativeTime: false, Average: false, AverageWindow: 9));
+
+        var viewModel = new ExportDialogViewModel(_contexts, session.ID, _ => session.Name)
+        {
+            ExportRelativeTime = true,
+            ExportAllSelected = false,
+            ExportAverageSelected = true,
+        };
+        viewModel.ApplyRememberedChoices(NewStore(), _documents);
+
+        Assert.False(viewModel.ExportRelativeTime);
+        Assert.True(viewModel.ExportAllSelected);
+        Assert.False(viewModel.ExportAverageSelected);
+        Assert.Equal("9", viewModel.AverageQuantityText);
+    }
+
+    /// <summary>Only an export that worked is remembered: a failed one leaves the file as it was.</summary>
+    [Fact]
+    public async Task A_failed_export_is_not_remembered()
+    {
+        var session = SeedSession("Pump test", samples: 0);
+        var viewModel = OpenSingle(session);
+        viewModel.ExportRelativeTime = true;
+
+        await viewModel.ExportLoggingSessionsCommand.ExecuteAsync(null);
+
+        Assert.False(viewModel.ExportSucceeded);
+        Assert.Null(NewStore().Load());
+    }
+
+    [Theory]
+    [InlineData("gone")]
+    [InlineData("relative")]
+    public void A_remembered_folder_that_cannot_be_used_falls_back(string kind)
+    {
+        var session = SeedSession("Pump test");
+        var remembered = kind == "gone" ? Path.Combine(_root, "deleted-since") : "exports";
+        NewStore().Save(new ExportChoices(remembered, RelativeTime: true, Average: false, AverageWindow: 2));
+
+        var viewModel = OpenSingle(session);
+
+        Assert.Equal(Path.Combine(_documents, "Pump test.csv"), viewModel.ExportFilePath);
+        // The folder falling back does not throw away the other choices.
+        Assert.True(viewModel.ExportRelativeTime);
+    }
+
+    [Fact]
+    public void With_no_usable_folder_at_all_the_box_stays_empty()
+    {
+        var session = SeedSession("Pump test");
+
+        var viewModel = OpenSingle(session, fallbackFolder: Path.Combine(_root, "no-documents"));
+
+        Assert.Equal(string.Empty, viewModel.ExportFilePath);
+        Assert.False(viewModel.ExportLoggingSessionsCommand.CanExecute(null));
+    }
+
+    [Theory]
+    [InlineData("<ExportChoices><Folder>")]
+    [InlineData("<ExportChoices><AverageWindow>lots</AverageWindow></ExportChoices>")]
+    public void A_damaged_file_reads_as_nothing_remembered(string content)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(StorePath)!);
+        File.WriteAllText(StorePath, content);
+        var session = SeedSession("Pump test");
+
+        var viewModel = OpenSingle(session);
+
+        Assert.Null(NewStore().Load());
+        Assert.Equal(Path.Combine(_documents, "Pump test.csv"), viewModel.ExportFilePath);
+        Assert.Equal("2", viewModel.AverageQuantityText);
+    }
+
+    /// <summary>A remembered N that cannot produce a row is not put back in the box.</summary>
+    [Fact]
+    public void A_remembered_window_below_one_keeps_the_default()
+    {
+        var session = SeedSession("Pump test");
+        NewStore().Save(new ExportChoices(_documents, RelativeTime: false, Average: true, AverageWindow: 0));
+
+        var viewModel = OpenSingle(session);
+
+        Assert.Equal("2", viewModel.AverageQuantityText);
+        Assert.True(viewModel.IsAverageQuantityValid);
+    }
+
+    /// <summary>
+    /// The UI-test hook exports with the default options whatever is remembered, and remembers
+    /// nothing itself.
+    /// </summary>
+    [Fact]
+    public async Task The_test_hook_ignores_and_keeps_out_of_the_remembered_choices()
+    {
+        var session = SeedSession("Pump test", samples: 10);
+        var remembered = new ExportChoices(_documents, RelativeTime: true, Average: true, AverageWindow: 5);
+        NewStore().Save(remembered);
+        var viewModel = OpenSingle(session);
+        Assert.True(viewModel.ExportRelativeTime);
+
+        await viewModel.ExportToDirectoryAsync(Path.Combine(_root, "hook"));
+
+        Assert.True(viewModel.ExportSucceeded, viewModel.ExportResultMessage);
+        Assert.False(viewModel.ExportRelativeTime);
+        Assert.True(viewModel.ExportAllSelected);
+        Assert.False(viewModel.ExportAverageSelected);
+        Assert.Equal(remembered, NewStore().Load());
+    }
+
+    /// <summary>
+    /// The save picker suggests the name in the box, so the free name the dialog chose is the one
+    /// the panel offers, rather than the taken one it would ask to replace.
+    /// </summary>
+    [Fact]
+    public void The_save_picker_suggests_the_pre_filled_name()
+    {
+        var session = SeedSession("Pump test");
+        File.WriteAllText(Path.Combine(_documents, "Pump test.csv"), "taken");
+
+        var viewModel = OpenSingle(session);
+
+        Assert.Equal("Pump test (2).csv", viewModel.ExportFilePickerOptions().SuggestedFileName);
+    }
+
+    [Fact]
+    public async Task PROBE_export_all_with_one_session_into_a_folder()
+    {
+        var session = SeedSession("Only", samples: 3);
+        var vm = new ExportDialogViewModel(_contexts, new[] { session }) { ExportFilePath = _documents };
+        await vm.ExportLoggingSessionsCommand.ExecuteAsync(null);
+        Assert.True(vm.ExportSucceeded, vm.ExportResultMessage);
+        Assert.True(File.Exists(Path.Combine(_documents, "Only.csv")));
+    }
+
+    private LoggingSession SeedSession(string name, int samples = 1)
+    {
+        var id = ++_nextSessionId;
+        var start = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        using var context = _contexts.CreateDbContext();
+        var session = new LoggingSession { ID = id, Name = name, SessionStart = start };
+        context.Sessions.Add(session);
+        context.SaveChanges();
+
+        for (var i = 0; i < samples; i++)
+        {
+            context.Samples.Add(new DataSample
+            {
+                LoggingSession = session,
+                LoggingSessionID = session.ID,
+                DeviceName = "Nyquist",
+                DeviceSerialNo = "SERIAL-1",
+                ChannelName = "AI0",
+                Color = "#FFD32F2F",
+                Type = ChannelType.Analog,
+                TimestampTicks = start.AddMilliseconds(i * 10).Ticks,
+                Value = i,
+            });
+        }
+
+        context.SaveChanges();
+        return new LoggingSession { ID = session.ID, Name = name };
+    }
+}
