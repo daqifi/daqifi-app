@@ -65,6 +65,39 @@ public class ChannelSyncInvariantTests
         Assert.Same(tile, Assert.Single(device.DataChannels));
     }
 
+    [Fact]
+    public void Core_rebuilding_its_channel_list_during_a_sync_does_not_make_the_sync_throw()
+    {
+        // Core rebuilds its list on its consumer thread and on the capability-read thread. Here
+        // the rebuild runs inside the sync instead, at a fixed point: ReplaceCoreChannel raises
+        // PropertyChanged on a tile while the sync walks Core's channels.
+        var core = new TestCoreDevice("Core");
+        core.PopulateChannelsFromStatus(new DaqifiOutMessage { AnalogInPortNum = 4, AnalogInRes = 65535 });
+        var device = new SyncTestDevice();
+        device.SyncFromCore(core);
+        Assert.Equal(4, device.DataChannels.Count);
+
+        var rebuilt = false;
+        ((AnalogChannel)device.DataChannels[0]).PropertyChanged += (_, _) =>
+        {
+            if (rebuilt)
+            {
+                return;
+            }
+
+            rebuilt = true;
+            core.PopulateChannelsFromStatus(new DaqifiOutMessage { AnalogInPortNum = 8, AnalogInRes = 65535 });
+        };
+
+        var thrown = Record.Exception(() => device.SyncFromCore(core));
+
+        Assert.True(rebuilt, "the rebuild did not run during the sync");
+        Assert.Null(thrown);
+        // The sync used the list as it was when the sync started.
+        Assert.Equal(4, device.DataChannels.Count);
+        Assert.Equal(8, core.Channels.Count);
+    }
+
     /// <summary>
     /// Random lists of Core channels, synced one after another: duplicates (the same Core object
     /// and a new one), channels that go and come back, an index that changes type, the order
@@ -180,5 +213,7 @@ public class ChannelSyncInvariantTests
 
         protected override void SendMessage(IOutboundMessage<string> message) =>
             throw new NotSupportedException();
+
+        public void SyncFromCore(Daqifi.Core.Device.DaqifiDevice coreDevice) => SyncFromCoreDevice(coreDevice);
     }
 }

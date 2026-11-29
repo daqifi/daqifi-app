@@ -3098,14 +3098,20 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
         try
         {
+            // A copy taken under Core's channel lock. Channels is a live view of Core's list,
+            // and Core rebuilds that list on its consumer thread (status) and on the thread that
+            // reads the capability document (analog outputs). Reading the live view while either
+            // runs throws "Collection was modified" or gives a torn list.
+            var channels = coreDevice.GetChannelsSnapshot();
+
             HydrateDeviceMetadata(coreDevice.Metadata);
-            SyncChannelsFromCore(coreDevice.Channels);
+            SyncChannelsFromCore(channels);
             DeviceState = coreDevice.State;
 
             AppLogger.Information(
-                $"Synchronized {coreDevice.Channels.Count} channels from Core " +
-                $"({coreDevice.Channels.Count(c => c.Type == ChannelType.Analog)} analog, " +
-                $"{coreDevice.Channels.Count(c => c.Type == ChannelType.Digital)} digital)");
+                $"Synchronized {channels.Count} channels from Core " +
+                $"({channels.Count(c => c.Type == ChannelType.Analog)} analog, " +
+                $"{channels.Count(c => c.Type == ChannelType.Digital)} digital)");
         }
         catch (Exception ex)
         {
