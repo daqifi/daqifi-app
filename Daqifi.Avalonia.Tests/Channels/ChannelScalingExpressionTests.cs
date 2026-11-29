@@ -454,16 +454,24 @@ public class ChannelScalingExpressionTests
         // And no sample may be dropped: every expression here either scales every input to a
         // finite number or is refused at entry, so nothing can legitimately be rejected.
         //
+        // That set alone would also accept a channel that skips scaling now and then, since raw
+        // is in it. So after each edit has returned, the writer asks the reader for one SETTLED
+        // sample, whose value is known exactly: raw * 2 after "x * 2", raw * 3 after "x * 3" and
+        // raw after the refused "x *". The reader reads the request before it pushes that sample,
+        // so the sample cannot overlap the edit.
+        //
         // The bound is an iteration count, not a time: the writer makes a fixed number of edits
-        // and waits for the reader to push at least one sample after each, so the two threads
-        // overlap for the whole run however loaded the machine is.
+        // and waits for its settled sample after each, so the two threads overlap for the whole
+        // run however loaded the machine is.
         var channel = Scaled("x * 2");
         var expressions = new[] { "x * 2", "x *", "x * 3", "x *" };
+        var settledFactors = new[] { 2.0, 1.0, 3.0, 1.0 };
         const int edits = 2000;
 
-        long pushed = 0;
+        double settledFactorRequested = 0; // 0 = no settled sample requested
         long dropped = 0;
         long misscaled = 0;
+        long settledWrong = 0;
         long scaledByTwo = 0;
         long scaledByThree = 0;
         var writerDone = false;
@@ -477,16 +485,22 @@ public class ChannelScalingExpressionTests
                 {
                     for (var i = 0; !Volatile.Read(ref writerDone); i++)
                     {
+                        var settledFactor = Volatile.Read(ref settledFactorRequested);
                         var raw = 1.0 + (i % 1000);
                         var sample = new DataSample { Value = raw };
                         channel.ActiveSample = sample;
 
-                        if (!ReferenceEquals(channel.ActiveSample, sample)) { dropped++; }
+                        var published = ReferenceEquals(channel.ActiveSample, sample);
+                        if (!published) { dropped++; }
                         else if (sample.Value == raw * 2) { scaledByTwo++; }
                         else if (sample.Value == raw * 3) { scaledByThree++; }
                         else if (sample.Value != raw) { misscaled++; }
 
-                        Volatile.Write(ref pushed, pushed + 1);
+                        if (settledFactor != 0)
+                        {
+                            if (published && sample.Value != raw * settledFactor) { settledWrong++; }
+                            Volatile.Write(ref settledFactorRequested, 0);
+                        }
                     }
                 }
                 finally
@@ -499,8 +513,9 @@ public class ChannelScalingExpressionTests
             {
                 channel.ScaleExpression = expressions[edit % expressions.Length];
 
-                var seen = Volatile.Read(ref pushed);
-                SpinWait.SpinUntil(() => Volatile.Read(ref pushed) > seen || Volatile.Read(ref readerDone));
+                Volatile.Write(ref settledFactorRequested, settledFactors[edit % settledFactors.Length]);
+                SpinWait.SpinUntil(() =>
+                    Volatile.Read(ref settledFactorRequested) == 0 || Volatile.Read(ref readerDone));
             }
 
             Volatile.Write(ref writerDone, true);
@@ -514,6 +529,7 @@ public class ChannelScalingExpressionTests
 
         Assert.Equal(0, dropped);
         Assert.Equal(0, misscaled);
+        Assert.Equal(0, settledWrong);
         Assert.Equal(0, channel.RejectedScaleResultCount);
         Assert.Equal(0, raised);
     }
