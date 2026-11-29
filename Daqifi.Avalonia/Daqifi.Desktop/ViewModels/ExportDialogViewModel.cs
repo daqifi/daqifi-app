@@ -54,6 +54,9 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     /// </summary>
     private ExportChoicesStore? _choicesStore;
 
+    /// <summary>The last file the save panel returned; see <see cref="AcceptPickedFile"/>.</summary>
+    private string? _replaceConfirmedPath;
+
     /// <summary>
     /// How many <c>"name (n).csv"</c> names the pre-filled path tries before it gives up and leaves
     /// the box empty. A folder that already holds this many exports of one session is not one to
@@ -365,8 +368,30 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
         var path = file?.TryGetLocalPath();
         if (path == null) { return; }
 
+        AcceptPickedFile(path);
+    }
+
+    /// <summary>
+    /// Takes the file the save panel returned. The panel itself asks before it gives back a file
+    /// that exists, so that path, and only that path, may replace an existing file.
+    /// </summary>
+    internal void AcceptPickedFile(string path)
+    {
+        _replaceConfirmedPath = path;
         ExportFilePath = path;
     }
+
+    /// <summary>
+    /// True when a one-file export would replace a file that the user did not choose in the save
+    /// panel. A typed path or the pre-filled one gets no "Replace?" prompt, and the exporter moves
+    /// its file into place with overwrite, so without this check an earlier export typed back into
+    /// the box, or a file that appeared at the suggested name after the dialog opened, was replaced
+    /// without a word (review of PR #722). An Export All into a folder is not checked here.
+    /// </summary>
+    private bool IsUnconfirmedReplace(string filepath) =>
+        !_writesIntoFolder
+        && Path.Exists(filepath)
+        && !string.Equals(filepath, _replaceConfirmedPath, StringComparison.Ordinal);
 
     /// <summary>
     /// What the single-session save picker is opened with. The suggested name is the CSV name in the
@@ -500,6 +525,14 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     var reason = DescribeUnwritableDestination(filepath, out var probeError);
+                    if (reason == null && IsUnconfirmedReplace(filepath))
+                    {
+                        failureReason = $"'{Path.GetFileName(filepath)}' already exists. To replace it, press "
+                                        + "Browse and choose it there. Or type another name.";
+                        AppLogger.Instance.Information($"Export stopped: {failureReason}");
+                        return;
+                    }
+
                     if (reason == null) { continue; }
 
                     failureReason = reason;

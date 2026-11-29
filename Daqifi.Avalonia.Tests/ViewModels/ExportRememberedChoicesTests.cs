@@ -297,6 +297,79 @@ public sealed class ExportRememberedChoicesTests : IDisposable
         Assert.Equal(_documents, NewStore().Load()?.Folder);
     }
 
+    /// <summary>
+    /// A path typed into the box that names an existing file — an earlier export, say — is not
+    /// replaced: nothing asked. The export stops before it writes, says why, and the file is as it
+    /// was (review of PR #722).
+    /// </summary>
+    [Fact]
+    public async Task A_typed_path_never_replaces_an_existing_file()
+    {
+        var session = SeedSession("Pump test", samples: 3);
+        var earlier = Path.Combine(_documents, "earlier.csv");
+        File.WriteAllText(earlier, "keep me");
+        var viewModel = OpenSingle(session);
+
+        viewModel.ExportFilePath = earlier;
+        await viewModel.ExportLoggingSessionsCommand.ExecuteAsync(null);
+
+        Assert.False(viewModel.ExportSucceeded);
+        Assert.Contains("'earlier.csv' already exists", viewModel.ExportResultMessage, StringComparison.Ordinal);
+        Assert.Equal("keep me", File.ReadAllText(earlier));
+        Assert.Null(NewStore().Load());
+    }
+
+    /// <summary>The pre-filled name was free when the dialog opened; a file made there since is safe too.</summary>
+    [Fact]
+    public async Task A_file_that_appears_at_the_pre_filled_path_is_not_replaced()
+    {
+        var session = SeedSession("Pump test", samples: 3);
+        var viewModel = OpenSingle(session);
+        File.WriteAllText(viewModel.ExportFilePath, "made after the dialog opened");
+
+        await viewModel.ExportLoggingSessionsCommand.ExecuteAsync(null);
+
+        Assert.False(viewModel.ExportSucceeded);
+        Assert.Equal("made after the dialog opened", File.ReadAllText(Path.Combine(_documents, "Pump test.csv")));
+    }
+
+    /// <summary>
+    /// The save panel asks "Replace?" itself, so the file it returns may be replaced. Choosing it
+    /// there is the way the refusal above tells the user to do it.
+    /// </summary>
+    [Fact]
+    public async Task A_file_chosen_in_the_save_panel_is_replaced()
+    {
+        var session = SeedSession("Pump test", samples: 3);
+        var earlier = Path.Combine(_documents, "earlier.csv");
+        File.WriteAllText(earlier, "old");
+        var viewModel = OpenSingle(session);
+
+        viewModel.AcceptPickedFile(earlier);
+        await viewModel.ExportLoggingSessionsCommand.ExecuteAsync(null);
+
+        Assert.True(viewModel.ExportSucceeded, viewModel.ExportResultMessage);
+        Assert.Contains("AI0", File.ReadAllText(earlier), StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The check is for the one-file export only. Export All into a folder writes each session's
+    /// CSV as it always has, including over a file of the same name.
+    /// </summary>
+    [Fact]
+    public async Task Export_all_still_writes_over_a_file_of_the_same_name()
+    {
+        var first = SeedSession("One", samples: 3);
+        var second = SeedSession("Two", samples: 3);
+        File.WriteAllText(Path.Combine(_documents, "One.csv"), "old");
+        var viewModel = new ExportDialogViewModel(_contexts, new[] { first, second }) { ExportFilePath = _documents };
+
+        await viewModel.ExportLoggingSessionsCommand.ExecuteAsync(null);
+
+        Assert.True(viewModel.ExportSucceeded, viewModel.ExportResultMessage);
+        Assert.Contains("AI0", File.ReadAllText(Path.Combine(_documents, "One.csv")), StringComparison.Ordinal);
+    }
+
     private LoggingSession SeedSession(string name, int samples = 1)
     {
         var id = ++_nextSessionId;
