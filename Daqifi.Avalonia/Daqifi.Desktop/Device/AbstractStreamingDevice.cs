@@ -3074,7 +3074,15 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             return;
         }
 
-        SyncFromCoreDevice(coreDevice);
+        try
+        {
+            SyncFromCoreDevice(coreDevice);
+        }
+        catch (Exception)
+        {
+            // SyncFromCoreDevice has already logged it. This runs on Core's status thread, and an
+            // exception that escapes here stops Core's own status handling after this event.
+        }
     }
 
     /// <summary>
@@ -3106,15 +3114,55 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         }
     }
 
+    /// <summary>Set after the first warning about a channel that Core gave more than once.</summary>
+    private bool _duplicateChannelLogged;
+
+    /// <summary>
+    /// Makes <see cref="DataChannels"/> the app channels for <paramref name="coreChannels"/>, in
+    /// the same order. An app channel whose (type, index) is still present is kept, so tiles and
+    /// plots that hold it stay connected to it.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// (Type, index) must be unique in <see cref="DataChannels"/>. Core 2.0.0 gives each one only
+    /// once, but nothing makes that true here, and a list with a duplicate made the next sync
+    /// throw from <c>ToDictionary</c> on Core's status thread. So the first channel for each
+    /// (type, index) is used, the others are dropped, and a warning is logged the first time.
+    /// </para>
+    /// <para>
+    /// Visible to <c>Daqifi.Avalonia.Tests</c> only, via InternalsVisibleTo in
+    /// Daqifi.Avalonia.csproj. A real Core device cannot give a list with a duplicate, so the tests
+    /// give one here.
+    /// </para>
+    /// </remarks>
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.SyncChannelsFromCore
-    private void SyncChannelsFromCore(IReadOnlyList<Daqifi.Core.Channel.IChannel> coreChannels)
+    internal void SyncChannelsFromCore(IReadOnlyList<Daqifi.Core.Channel.IChannel> coreChannels)
     {
-        var existingChannels = DataChannels.ToDictionary(GetChannelKey);
+        var existingChannels = new Dictionary<string, IChannel>(DataChannels.Count);
+        foreach (var channel in DataChannels)
+        {
+            existingChannels.TryAdd(GetChannelKey(channel), channel);
+        }
+
         var updatedChannels = new List<IChannel>(coreChannels.Count);
+        var seenKeys = new HashSet<string>(coreChannels.Count);
 
         foreach (var coreChannel in coreChannels)
         {
             var channelKey = GetChannelKey(coreChannel);
+
+            if (!seenKeys.Add(channelKey))
+            {
+                if (!_duplicateChannelLogged)
+                {
+                    _duplicateChannelLogged = true;
+                    AppLogger.Warning(
+                        $"Core gave channel {channelKey} more than once for {DisplayIdentifier}; " +
+                        "using the first one. Later duplicates are dropped without a warning.");
+                }
+
+                continue;
+            }
 
             if (existingChannels.TryGetValue(channelKey, out var existingChannel))
             {
