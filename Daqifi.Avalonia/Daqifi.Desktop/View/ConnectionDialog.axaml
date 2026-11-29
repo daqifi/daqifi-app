@@ -11,6 +11,7 @@
         dialogService:DialogService.IsRegisteredView="True"
         Title="CONNECT DEVICE" CanResize="False" Height="500" Width="560"
         Closing="MetroWindow_Closing"
+        KeyDown="Window_KeyDown"
         Background="{StaticResource Surface}">
 
     <!--
@@ -231,6 +232,8 @@
                                  AutomationProperties.AutomationId="DiscoveredDeviceList"
                                  ItemsSource="{Binding AvailableWiFiDevices}"
                                  SelectionMode="Multiple"
+                                 DoubleTapped="DeviceList_DoubleTapped"
+                                 KeyDown="DeviceList_KeyDown"
                                  Classes="tileList"
                                  ItemContainerTheme="{StaticResource TileListBoxItem}">
                             <ListBox.ItemTemplate>
@@ -315,6 +318,8 @@
                         <Border Classes="darkTextField">
                             <TextBox Text="{Binding ManualIpAddress}"
                                      AutomationProperties.AutomationId="ManualIpInput"
+                                     AutomationProperties.Name="IP address"
+                                     KeyDown="ManualIpInput_KeyDown"
                                      Classes="darkTextBox"/>
                         </Border>
                         <TextBlock Text="Enter the IP address or hostname of the DAQiFi device."
@@ -349,6 +354,8 @@
                                  AutomationProperties.AutomationId="SerialPortList"
                                  ItemsSource="{Binding AvailableSerialDevices}"
                                  SelectionMode="Multiple"
+                                 DoubleTapped="DeviceList_DoubleTapped"
+                                 KeyDown="DeviceList_KeyDown"
                                  Classes="tileList"
                                  ItemContainerTheme="{StaticResource TileListBoxItem}">
                             <ListBox.ItemTemplate>
@@ -438,6 +445,8 @@
                         <Border Classes="darkTextField">
                             <TextBox Text="{Binding ManualPortName}"
                                      AutomationProperties.AutomationId="ManualPortInput"
+                                     AutomationProperties.Name="COM port"
+                                     KeyDown="ManualPortInput_KeyDown"
                                      Classes="darkTextBox"/>
                         </Border>
                         <TextBlock Text="Enter the COM port name of the DAQiFi device (e.g. COM3)."

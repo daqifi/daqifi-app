@@ -1,0 +1,214 @@
+using System.Reflection;
+using Daqifi.Core.Device.Discovery;
+using Daqifi.Desktop;
+using Daqifi.Desktop.Device;
+using Daqifi.Desktop.Models;
+using Daqifi.Desktop.ViewModels;
+using Xunit;
+
+namespace Daqifi.Avalonia.Tests.ViewModels;
+
+/// <summary>
+/// Pins that the connection dialog's Manual WiFi and Manual USB tabs remember what the user typed,
+/// but only once it has connected, and offer it again the next time the dialog opens.
+///
+/// <para>
+/// These tests never open a port or a socket. The connect itself is replaced through the view
+/// model's <c>_connectDevice</c> seam, the Manual USB port check through <c>_isPortAvailable</c>, and
+/// the serial finder that a failed attempt restarts through <c>_createSerialFinder</c>. Each test has
+/// its own memory file in its own temp directory.
+/// </para>
+/// </summary>
+[Collection(ConnectionManagerSingletonCollection.Name)]
+public sealed class ConnectionDialogManualEntryMemoryTests : IDisposable
+{
+    private readonly string _directory =
+        Path.Combine(Path.GetTempPath(), "daqifi-manual-entry-tests", Guid.NewGuid().ToString("N"));
+
+    private string MemoryPath => Path.Combine(_directory, "ManualConnection.xml");
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_directory, recursive: true); } catch { /* best effort */ }
+    }
+
+    [Fact]
+    public void The_dialog_opens_with_the_last_address_and_port_that_connected()
+    {
+        var memory = new ManualConnectionMemory(MemoryPath);
+        memory.RememberIpAddress("192.168.1.50");
+        memory.RememberPortName("COM7");
+
+        using var viewModel = CreateViewModel(new ManualConnectionMemory(MemoryPath));
+
+        Assert.Equal("192.168.1.50", viewModel.Value.ManualIpAddress);
+        Assert.Equal("COM7", viewModel.Value.ManualPortName);
+    }
+
+    [Fact]
+    public void With_nothing_remembered_the_fields_open_empty()
+    {
+        using var viewModel = CreateViewModel(new ManualConnectionMemory(MemoryPath));
+
+        Assert.Null(viewModel.Value.ManualIpAddress);
+        Assert.Null(viewModel.Value.ManualPortName);
+    }
+
+    [Fact]
+    public async Task A_manual_wifi_connect_that_succeeds_remembers_the_address()
+    {
+        using var viewModel = CreateViewModel(new ManualConnectionMemory(MemoryPath));
+        var closeRequested = false;
+        viewModel.Value.CloseRequested += (_, _) => closeRequested = true;
+        ReplaceConnect(viewModel.Value, DAQiFiConnectionStatus.Connected);
+        viewModel.Value.ManualIpAddress = "  127.0.0.1  ";
+
+        await viewModel.Value.ConnectManualWifiCommand.ExecuteAsync(null);
+
+        Assert.True(closeRequested);
+        Assert.Equal("127.0.0.1", new ManualConnectionMemory(MemoryPath).IpAddress);
+    }
+
+    [Theory]
+    [InlineData(DAQiFiConnectionStatus.Error)]
+    [InlineData(DAQiFiConnectionStatus.Disconnected)] // the user declined the duplicate-device prompt
+    public async Task A_manual_wifi_connect_that_does_not_succeed_keeps_the_previous_address(
+        DAQiFiConnectionStatus outcome)
+    {
+        new ManualConnectionMemory(MemoryPath).RememberIpAddress("10.0.0.9");
+        using var viewModel = CreateViewModel(new ManualConnectionMemory(MemoryPath));
+        ReplaceConnect(viewModel.Value, outcome);
+        viewModel.Value.ManualIpAddress = "127.0.0.1";
+
+        await viewModel.Value.ConnectManualWifiCommand.ExecuteAsync(null);
+
+        Assert.Equal("10.0.0.9", new ManualConnectionMemory(MemoryPath).IpAddress);
+    }
+
+    [Fact]
+    public async Task A_manual_usb_connect_that_succeeds_remembers_the_port_and_keeps_the_address()
+    {
+        new ManualConnectionMemory(MemoryPath).RememberIpAddress("10.0.0.9");
+        using var viewModel = CreateViewModel(new ManualConnectionMemory(MemoryPath));
+        var closeRequested = false;
+        viewModel.Value.CloseRequested += (_, _) => closeRequested = true;
+        ReplaceConnect(viewModel.Value, DAQiFiConnectionStatus.Connected);
+        viewModel.Value.ManualPortName = " COM-TEST-OK ";
+
+        await viewModel.Value.ConnectManualSerialCommand.ExecuteAsync(null);
+
+        Assert.True(closeRequested);
+        var memory = new ManualConnectionMemory(MemoryPath);
+        Assert.Equal("COM-TEST-OK", memory.PortName);
+        Assert.Equal("10.0.0.9", memory.IpAddress);
+    }
+
+    [Fact]
+    public async Task A_manual_usb_connect_that_fails_does_not_remember_the_port()
+    {
+        using var viewModel = CreateViewModel(new ManualConnectionMemory(MemoryPath));
+        ReplaceConnect(viewModel.Value, DAQiFiConnectionStatus.Error);
+        viewModel.Value.ManualPortName = "COM-TEST-FAILS";
+
+        await viewModel.Value.ConnectManualSerialCommand.ExecuteAsync(null);
+
+        Assert.NotNull(viewModel.Value.ManualPortError);
+        Assert.Null(new ManualConnectionMemory(MemoryPath).PortName);
+    }
+
+    [Fact]
+    public async Task A_port_refused_by_the_port_check_is_not_remembered()
+    {
+        using var viewModel = CreateViewModel(new ManualConnectionMemory(MemoryPath));
+        ReplaceConnect(viewModel.Value, DAQiFiConnectionStatus.Connected);
+        SetPrivateField(viewModel.Value, "_isPortAvailable", (Func<string, bool>)(_ => false));
+        viewModel.Value.ManualPortName = "COM-TEST-ABSENT";
+
+        await viewModel.Value.ConnectManualSerialCommand.ExecuteAsync(null);
+
+        Assert.Null(new ManualConnectionMemory(MemoryPath).PortName);
+    }
+
+    /// <summary>The Escape key asks this: the dialog must not close under a running attempt.</summary>
+    [Fact]
+    public async Task A_running_manual_connect_is_reported_as_in_progress_until_it_ends()
+    {
+        using var viewModel = CreateViewModel(new ManualConnectionMemory(MemoryPath));
+        var release = new TaskCompletionSource<DAQiFiConnectionStatus>(TaskCreationOptions.RunContinuationsAsynchronously);
+        SetPrivateField(
+            viewModel.Value,
+            "_connectDevice",
+            (Func<IStreamingDevice, Task<ConnectionAttemptResult>>)(async device =>
+                new ConnectionAttemptResult(device, await release.Task)));
+        viewModel.Value.ManualIpAddress = "127.0.0.1";
+
+        Assert.False(viewModel.Value.IsConnectInProgress);
+
+        var running = viewModel.Value.ConnectManualWifiCommand.ExecuteAsync(null);
+        Assert.True(viewModel.Value.IsConnectInProgress);
+
+        release.SetResult(DAQiFiConnectionStatus.Error);
+        await running;
+        Assert.False(viewModel.Value.IsConnectInProgress);
+    }
+
+    [Fact]
+    public void A_damaged_memory_file_reads_as_nothing_remembered()
+    {
+        Directory.CreateDirectory(_directory);
+        File.WriteAllText(MemoryPath, "<ManualConnection><IpAddress>");
+
+        var memory = new ManualConnectionMemory(MemoryPath);
+
+        Assert.Null(memory.IpAddress);
+        Assert.Null(memory.PortName);
+
+        // And it can still be written over.
+        memory.RememberPortName("COM3");
+        Assert.Equal("COM3", new ManualConnectionMemory(MemoryPath).PortName);
+    }
+
+    #region Harness
+    private static ClosingViewModel CreateViewModel(ManualConnectionMemory memory)
+    {
+        var viewModel = new ConnectionDialogViewModel(null!, null, memory);
+        SetPrivateField(viewModel, "_marshalToUiThread", (Action<Action>)(action => action()));
+        SetPrivateField(viewModel, "_isPortAvailable", (Func<string, bool>)(_ => true));
+        SetPrivateField(
+            viewModel,
+            "_createSerialFinder",
+            (Func<SerialDeviceFinder>)(() => new SilentSerialDeviceFinder()));
+        return new ClosingViewModel(viewModel);
+    }
+
+    private static void ReplaceConnect(ConnectionDialogViewModel viewModel, DAQiFiConnectionStatus outcome) =>
+        SetPrivateField(
+            viewModel,
+            "_connectDevice",
+            (Func<IStreamingDevice, Task<ConnectionAttemptResult>>)(device =>
+                Task.FromResult(new ConnectionAttemptResult(device, outcome))));
+
+    private static void SetPrivateField(ConnectionDialogViewModel viewModel, string fieldName, object? value)
+    {
+        var field = typeof(ConnectionDialogViewModel).GetField(
+            fieldName, BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(field);
+        field.SetValue(viewModel, value);
+    }
+
+    /// <summary>Closes the view model at the end of a test, which stops any discovery it restarted.</summary>
+    private sealed class ClosingViewModel(ConnectionDialogViewModel value) : IDisposable
+    {
+        public ConnectionDialogViewModel Value { get; } = value;
+
+        public void Dispose() => Value.Close();
+    }
+
+    /// <summary>A finder that reports nothing and opens no port.</summary>
+    private sealed class SilentSerialDeviceFinder : SerialDeviceFinder
+    {
+        protected override Task<IReadOnlyList<IDeviceInfo>> RunPassAsync(CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<IDeviceInfo>>([]);
+    }
+    #endregion
+}
