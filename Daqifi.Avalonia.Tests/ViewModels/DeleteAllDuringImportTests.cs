@@ -26,6 +26,7 @@ namespace Daqifi.Avalonia.Tests.ViewModels;
 public class DeleteAllDuringImportTests
 {
     private const string WaitForImport = "Wait for the import to finish before you delete all sessions.";
+    private const string WaitForSave = "Wait for the stopped session to finish saving before you delete all sessions.";
 
     /// <summary>The issue's steps: an import runs, the user clicks DELETE ALL.</summary>
     [Fact]
@@ -117,6 +118,47 @@ public class DeleteAllDuringImportTests
     }
 
     /// <summary>
+    /// #698 (b): logging has stopped, but the stopped session is still being saved in the
+    /// background. DELETE ALL waits for the save, as an app update does, and asks nothing.
+    /// </summary>
+    [Fact]
+    public async Task DeleteAll_WhileTheStoppedSessionIsBeingSaved_IsRefusedAndTheSessionsStay()
+    {
+        var session = new LoggingSession(0, "Session_0");
+        var host = new Host(session) { IsSavingSession = true };
+        var purges = 0;
+        var listViewModel = NewListViewModel(host, () => purges++);
+
+        await listViewModel.DeleteAllSessionsAsync();
+
+        Assert.Equal(0, purges);
+        Assert.Equal(0, host.Confirmations);
+        Assert.Equal(("Cannot Delete", WaitForSave), Assert.Single(host.MessagesShown));
+        Assert.Same(session, Assert.Single(host.LoggingSessions));
+    }
+
+    /// <summary>
+    /// #698 (b), after the answer: logging stops while the confirmation is open, so its save starts
+    /// then. DELETE ALL looks again and waits for it.
+    /// </summary>
+    [Fact]
+    public async Task DeleteAll_WhenASaveStartsWhileTheConfirmationIsOpen_IsRefused()
+    {
+        var session = new LoggingSession(0, "Session_0");
+        var host = new Host(session);
+        host.WhileConfirming = () => host.IsSavingSession = true;
+        var purges = 0;
+        var listViewModel = NewListViewModel(host, () => purges++);
+
+        await listViewModel.DeleteAllSessionsAsync();
+
+        Assert.Equal(1, host.Confirmations);
+        Assert.Equal(0, purges);
+        Assert.Equal(("Cannot Delete", WaitForSave), Assert.Single(host.MessagesShown));
+        Assert.Same(session, Assert.Single(host.LoggingSessions));
+    }
+
+    /// <summary>
     /// A list view model whose purge runs <paramref name="onPurge"/>, then stops: the factory
     /// resolver is the purge's first step, so it throws once called and the purge goes no further.
     /// Its "Delete Failed" message is what the control test ignores.
@@ -155,6 +197,8 @@ public class DeleteAllDuringImportTests
         public string LoggedDataBusyReason { set { } }
 
         public bool IsLoggingActive { get; set; }
+
+        public bool IsSavingSession { get; set; }
 
         public SessionStoreGate SessionStore { get; } = new();
 

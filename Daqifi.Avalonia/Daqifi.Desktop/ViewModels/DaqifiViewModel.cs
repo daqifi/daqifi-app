@@ -3662,6 +3662,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ILoggingSessionListHost.IsLoggingActive
     bool ILoggingSessionListHost.IsLoggingActive => LoggingManager.Instance.Active;
 
+    /// <summary>True while a stopped session is still being saved. Sourced from <see cref="LoggingManager"/>.</summary>
+    bool ILoggingSessionListHost.IsSavingSession => LoggingManager.Instance.IsSavingSession;
+
     /// <summary>
     /// The shell's one <see cref="SessionStoreGate"/> (#682). DEVICE LOGS (which gets it at
     /// construction), IMPORT SD LOG and the import of earlier sessions claim an import from it, and

@@ -625,6 +625,22 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         }
     }
 
+    /// <summary>
+    /// Why a bulk delete must wait for logging, or null. The stopped session's buffered samples and
+    /// sample count are still written in the background for a moment after logging stops (#698).
+    /// </summary>
+    private static string? WhyLoggingBlocksDeleteAll()
+    {
+        if (LoggingManager.Instance.Active)
+        {
+            return "Stop logging before deleting all sessions.";
+        }
+
+        return LoggingManager.Instance.IsSavingSession
+            ? "Wait for the stopped session to finish saving before deleting all sessions."
+            : null;
+    }
+
     /// <summary>Deletes every listed session after a destructive confirm, refusing while logging is
     /// active (mirrors the desktop guard). Each delete is independent, so a single failure doesn't
     /// abort the rest; only the sessions that actually deleted are removed from the list, and the
@@ -636,9 +652,9 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         if (IsBusy || Sessions.Count == 0 || ConfirmOverlay.IsOpen) { return; }
 
         // Refuse while a logging session is writing — a bulk delete must not race active writes.
-        if (LoggingManager.Instance.Active)
+        if (WhyLoggingBlocksDeleteAll() is { } logging)
         {
-            StatusMessage = "Stop logging before deleting all sessions.";
+            StatusMessage = logging;
             return;
         }
 
@@ -652,10 +668,10 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             affirmativeLabel: "DELETE ALL", isDestructive: true);
         if (!confirmed) { return; }
 
-        // Re-verify logging didn't start while the confirm was open.
-        if (LoggingManager.Instance.Active)
+        // Re-verify logging didn't start (or stop and begin its save) while the confirm was open.
+        if (WhyLoggingBlocksDeleteAll() is { } stillLogging)
         {
-            StatusMessage = "Stop logging before deleting all sessions.";
+            StatusMessage = stillLogging;
             return;
         }
 
