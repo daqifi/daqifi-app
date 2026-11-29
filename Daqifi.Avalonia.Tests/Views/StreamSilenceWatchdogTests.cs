@@ -1,0 +1,307 @@
+using Daqifi.Avalonia.Views;
+using Xunit;
+
+namespace Daqifi.Avalonia.Tests.Views;
+
+/// <summary>
+/// The timing of <see cref="StreamSilenceWatchdog"/>, on its own. The shell-level behaviour (what a
+/// trip does, through a real Core device) is in <see cref="MobileShellSilentStreamWatchdogTests"/>.
+/// </summary>
+/// <remarks>
+/// The two randomized tests drive many fixed-seed schedules of sample arrivals, render polls that
+/// run late or stop, the backstop timer, and channels that come and go, and check the watchdog's
+/// promises against a model kept by the test: it never trips while the last sample is younger than
+/// the window, and it always trips by the first poll after the window (or after the ceiling, when
+/// channels come and go). Times are whole milliseconds since the stream started.
+/// </remarks>
+public sealed class StreamSilenceWatchdogTests
+{
+    private const int WindowMs = 8_000;
+    private const int BackstopMs = 1_000;
+
+    [Fact]
+    public void The_window_and_backstop_are_the_documented_values()
+    {
+        Assert.Equal(TimeSpan.FromMilliseconds(WindowMs), StreamSilenceWatchdog.Window);
+        Assert.Equal(TimeSpan.FromMilliseconds(BackstopMs), StreamSilenceWatchdog.BackstopInterval);
+    }
+
+    /// <summary>
+    /// Channels active throughout. For every schedule: no trip while the last sample (or the start)
+    /// is younger than the window, a trip on the first poll at or after it, and — with the backstop
+    /// standing in for a render timer that runs late or stops — that poll comes no later than the
+    /// window plus two backstop intervals after the last sample.
+    /// </summary>
+    [Fact]
+    public void With_channels_active_it_trips_exactly_when_the_last_sample_is_a_window_old()
+    {
+        var random = new Random(20261129);
+        for (var run = 0; run < 2_000; run++)
+        {
+            var samples = SampleSchedule(random, maxGapMs: WindowMs - 1);
+            var lastSampleMs = samples.Count > 0 ? samples[^1] : 0;
+            var renderPolls = RenderPollSchedule(random, endMs: lastSampleMs + 3 * WindowMs);
+
+            var tripMs = Simulate(samples, renderPolls, endMs: lastSampleMs + 3 * WindowMs,
+                channelsActiveAt: _ => true,
+                judge: (nowMs, lastArrivalMs, _, dead, silentFor) =>
+                {
+                    var silentMs = nowMs - lastArrivalMs;
+                    Assert.Equal(TimeSpan.FromMilliseconds(silentMs), silentFor);
+                    Assert.True(dead == silentMs >= WindowMs,
+                        $"run {run}: at {nowMs} ms, {silentMs} ms after the last sample, dead={dead}.");
+                });
+
+            Assert.True(tripMs is not null, $"run {run}: a stream silent from {lastSampleMs} ms never tripped.");
+            Assert.InRange(tripMs.Value, lastSampleMs + WindowMs, lastSampleMs + WindowMs + 2 * BackstopMs);
+        }
+    }
+
+    /// <summary>
+    /// Channels that come and go, with sample gaps that may exceed the window. For every schedule:
+    /// no trip while the last sample is younger than the window; no trip for a window after a
+    /// channel came back (measured from the poll before it came back) unless the ceiling has been
+    /// reached; and always a trip by the first poll at or after the ceiling.
+    /// </summary>
+    [Fact]
+    public void With_channels_coming_and_going_it_honours_the_fresh_window_and_the_ceiling()
+    {
+        var random = new Random(20261130);
+        for (var run = 0; run < 2_000; run++)
+        {
+            var samples = SampleSchedule(random, maxGapMs: 2 * WindowMs);
+            var lastSampleMs = samples.Count > 0 ? samples[^1] : 0;
+            var endMs = lastSampleMs + 4 * WindowMs;
+            var renderPolls = RenderPollSchedule(random, endMs);
+            // Channels flip at random times; between flips they hold.
+            var flips = new List<int>();
+            for (var t = random.Next(0, 6_000); t < endMs; t += random.Next(200, 12_000)) { flips.Add(t); }
+            bool ActiveAt(int ms) => flips.Count(f => f <= ms) % 2 == 0;
+
+            var tripMs = Simulate(samples, renderPolls, endMs, ActiveAt,
+                judge: (nowMs, lastArrivalMs, freshWindowFromMs, dead, _) =>
+                {
+                    var silentMs = nowMs - lastArrivalMs;
+                    if (silentMs < WindowMs)
+                    {
+                        Assert.False(dead, $"run {run}: tripped at {nowMs} ms, {silentMs} ms after a sample.");
+                    }
+                    if (silentMs >= 2 * WindowMs)
+                    {
+                        Assert.True(dead, $"run {run}: at {nowMs} ms, {silentMs} ms after the last sample, past the ceiling.");
+                    }
+                    if (freshWindowFromMs is { } from && nowMs - from < WindowMs && silentMs < 2 * WindowMs)
+                    {
+                        Assert.False(dead, $"run {run}: tripped at {nowMs} ms, {nowMs - from} ms into a fresh window.");
+                    }
+                });
+
+            Assert.True(tripMs is not null, $"run {run}: never tripped.");
+        }
+    }
+
+    /// <summary>
+    /// A restart — the same device again, or a different one — opens a fresh window, however close
+    /// the previous stream came to tripping.
+    /// </summary>
+    [Fact]
+    public void A_restart_opens_a_fresh_window()
+    {
+        var clock = new ManualClock();
+        using var watchdog = new StreamSilenceWatchdog(clock);
+        watchdog.Start(() => { });
+        clock.Advance(TimeSpan.FromMilliseconds(WindowMs - 1));
+        Assert.False(watchdog.Poll(true, out _));
+
+        watchdog.Stop();
+        watchdog.Start(() => { });
+
+        clock.Advance(TimeSpan.FromMilliseconds(WindowMs - 1));
+        Assert.False(watchdog.Poll(true, out _), "The previous stream's silence carried over into the restart.");
+        clock.Advance(TimeSpan.FromMilliseconds(1));
+        Assert.True(watchdog.Poll(true, out var silentFor));
+        Assert.Equal(StreamSilenceWatchdog.Window, silentFor);
+    }
+
+    /// <summary>
+    /// A restart also forgets that the previous stream ended with its channels off: the restarted
+    /// stream's window starts at the restart, not at the old stream's last poll.
+    /// </summary>
+    [Fact]
+    public void A_restart_after_a_stream_with_no_channels_starts_its_window_at_the_restart()
+    {
+        var clock = new ManualClock();
+        using var watchdog = new StreamSilenceWatchdog(clock);
+        watchdog.Start(() => { });
+        clock.Advance(TimeSpan.FromSeconds(3));
+        Assert.False(watchdog.Poll(false, out _));
+        watchdog.Stop();
+
+        clock.Advance(TimeSpan.FromSeconds(30));
+        watchdog.Start(() => { });
+        clock.Advance(TimeSpan.FromMilliseconds(WindowMs - 1));
+
+        Assert.False(watchdog.Poll(true, out _));
+        clock.Advance(TimeSpan.FromMilliseconds(1));
+        Assert.True(watchdog.Poll(true, out _));
+    }
+
+    /// <summary>
+    /// The backstop timer lives from Start to Stop. Starting twice leaves one timer, and Stop and
+    /// Dispose are safe whether or not anything was started.
+    /// </summary>
+    [Fact]
+    public void The_backstop_timer_lives_from_start_to_stop()
+    {
+        var clock = new ManualClock();
+        var watchdog = new StreamSilenceWatchdog(clock);
+        watchdog.Stop();
+        Assert.Equal(0, clock.LiveTimers);
+
+        var ticks = 0;
+        watchdog.Start(() => ticks++);
+        watchdog.Start(() => ticks++);
+        Assert.Equal(1, clock.LiveTimers);
+        clock.FireTimers();
+        Assert.Equal(1, ticks);
+
+        watchdog.Stop();
+        Assert.Equal(0, clock.LiveTimers);
+        clock.FireTimers();
+        Assert.Equal(1, ticks);
+
+        watchdog.Start(() => ticks++);
+        watchdog.Dispose();
+        Assert.Equal(0, clock.LiveTimers);
+    }
+
+    /// <summary>
+    /// A poll is overdue only once the backstop interval has passed since the last poll, or since
+    /// the start when nothing has polled yet.
+    /// </summary>
+    [Fact]
+    public void A_poll_is_overdue_one_backstop_interval_after_the_last_poll()
+    {
+        var clock = new ManualClock();
+        using var watchdog = new StreamSilenceWatchdog(clock);
+        watchdog.Start(() => { });
+
+        clock.Advance(TimeSpan.FromMilliseconds(BackstopMs - 1));
+        Assert.False(watchdog.IsPollOverdue);
+        clock.Advance(TimeSpan.FromMilliseconds(1));
+        Assert.True(watchdog.IsPollOverdue);
+
+        watchdog.Poll(true, out _);
+        Assert.False(watchdog.IsPollOverdue);
+        clock.Advance(TimeSpan.FromMilliseconds(BackstopMs));
+        Assert.True(watchdog.IsPollOverdue);
+    }
+
+    /// <summary>
+    /// Sample arrival times, in increasing order, each gap (and the first, from the start) at most
+    /// <paramref name="maxGapMs"/>. Sometimes none at all.
+    /// </summary>
+    private static List<int> SampleSchedule(Random random, int maxGapMs)
+    {
+        var samples = new List<int>();
+        var count = random.Next(0, 40);
+        var t = 0;
+        for (var i = 0; i < count; i++)
+        {
+            // Mostly a healthy stream's short gaps, sometimes a gap close to the limit.
+            t += random.Next(3) == 0 ? random.Next(0, maxGapMs + 1) : random.Next(0, 200);
+            samples.Add(t);
+        }
+        return samples;
+    }
+
+    /// <summary>
+    /// Render poll times: the normal 50 ms tick, polls that run seconds late, and a render timer
+    /// that stops for good at a random point — sometimes before the stream even starts.
+    /// </summary>
+    private static List<int> RenderPollSchedule(Random random, int endMs)
+    {
+        var polls = new List<int>();
+        var stopsAt = random.Next(0, endMs + 1);
+        for (var t = 0; ;)
+        {
+            t += random.Next(10) switch
+            {
+                0 => random.Next(1_000, 10_000),
+                1 or 2 => random.Next(100, 1_000),
+                _ => random.Next(1, 100),
+            };
+            if (t > stopsAt) { break; }
+            polls.Add(t);
+        }
+        return polls;
+    }
+
+    private delegate void Judge(int nowMs, int lastArrivalMs, int? freshWindowFromMs, bool dead, TimeSpan silentFor);
+
+    /// <summary>
+    /// Runs one stream from 0 to <paramref name="endMs"/>: samples, render polls, and the backstop
+    /// firing every interval (polling only when one is overdue, as the shell does). Passes every
+    /// verdict to <paramref name="judge"/> with the test's own model of the stream, and returns
+    /// when the first trip happened — the shell tears the stream down there, so the run ends.
+    /// </summary>
+    private static int? Simulate(
+        List<int> samples, List<int> renderPolls, int endMs, Func<int, bool> channelsActiveAt, Judge judge)
+    {
+        var clock = new ManualClock();
+        using var watchdog = new StreamSilenceWatchdog(clock);
+        var nowMs = 0;
+        var lastArrivalMs = 0;
+        int? tripMs = null;
+        var lastPollMs = 0;
+        var activeAtLastPoll = false;
+        int? freshWindowFromMs = null;
+
+        void PollNow()
+        {
+            if (tripMs is not null) { return; }
+            var active = channelsActiveAt(nowMs);
+            if (!active) { freshWindowFromMs = null; }
+            else if (!activeAtLastPoll) { freshWindowFromMs = lastPollMs; }
+            activeAtLastPoll = active;
+            lastPollMs = nowMs;
+
+            var dead = watchdog.Poll(active, out var silentFor);
+            judge(nowMs, lastArrivalMs, freshWindowFromMs, dead, silentFor);
+            if (dead) { tripMs = nowMs; }
+        }
+
+        watchdog.Start(() =>
+        {
+            if (watchdog.IsPollOverdue) { PollNow(); }
+        });
+
+        // Events in time order. At the same instant a sample lands before a poll sees it.
+        var events = samples.Select(t => (At: t, Kind: 0))
+            .Concat(renderPolls.Select(t => (At: t, Kind: 1)))
+            .Concat(Enumerable.Range(1, endMs / BackstopMs).Select(k => (At: k * BackstopMs, Kind: 2)))
+            .OrderBy(e => e.At).ThenBy(e => e.Kind);
+
+        foreach (var (at, kind) in events)
+        {
+            if (at > endMs || tripMs is not null) { break; }
+            clock.Advance(TimeSpan.FromMilliseconds(at - nowMs));
+            nowMs = at;
+            switch (kind)
+            {
+                case 0:
+                    watchdog.SampleArrived();
+                    lastArrivalMs = nowMs;
+                    break;
+                case 1:
+                    PollNow();
+                    break;
+                default:
+                    clock.FireTimers();
+                    break;
+            }
+        }
+
+        return tripMs;
+    }
+}
