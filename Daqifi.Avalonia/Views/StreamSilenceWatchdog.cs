@@ -77,6 +77,8 @@ internal sealed class StreamSilenceWatchdog(TimeProvider clock) : IDisposable
     public void Start(Action onBackstopTick)
     {
         var now = Clock.GetTimestamp();
+        // Resetting the arrival time alone would do for the window (Poll moves the window up to
+        // it); the window is reset too so every field reads as this stream's.
         _windowStart = _lastPollAt = now;
         Interlocked.Exchange(ref _lastSampleArrivedAt, now);
         _channelsActiveAtLastPoll = false;
