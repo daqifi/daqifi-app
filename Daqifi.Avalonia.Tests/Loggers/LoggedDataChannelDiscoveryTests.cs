@@ -356,6 +356,7 @@ public sealed class LoggedDataChannelDiscoveryTests : IDisposable
         public TestChannel(string name, string serial)
         {
             _name = name;
+            Index = int.Parse(name[2..], System.Globalization.CultureInfo.InvariantCulture);
             DeviceSerialNo = serial;
         }
 
@@ -366,9 +367,11 @@ public sealed class LoggedDataChannelDiscoveryTests : IDisposable
         }
 
         public override ChannelDirection Direction { get; set; } = ChannelDirection.Input;
-        public override int Index => 0;
+        /// <summary>The input number in the name ("AI1" is 1). Channels compare equal by type, index and
+        /// device, so two channels of one device with the same index would subscribe as one.</summary>
+        public override int Index { get; }
         public override ChannelType Type => ChannelType.Analog;
-        public override bool IsActive { get; set; }
+        public override bool IsActive => true;
         public override bool IsDigital => false;
         public override bool IsAnalog => true;
     }

@@ -226,7 +226,18 @@ public sealed class SessionDataRepository
         var firstTime = new DateTime(firstTicks);
         foreach (var sample in readableQuery
             .OrderBy(s => s.TimestampTicks)
-            .Select(s => new { s.ChannelName, s.DeviceSerialNo, s.Type, s.Color, s.TimestampTicks, s.Value })
+            // A legacy store can hold NULL in Color (#231), and the model maps it as required, so a
+            // plain read of it throws. The CASE makes the read nullable: its condition is true for every
+            // row here (readableQuery already holds it), but EF cannot prove that and so checks for NULL.
+            .Select(s => new
+            {
+                s.ChannelName,
+                s.DeviceSerialNo,
+                s.Type,
+                Color = s.TimestampTicks >= MIN_READABLE_TICKS ? s.Color : null,
+                s.TimestampTicks,
+                s.Value
+            })
             .Take(INITIAL_LOAD_POINTS)
             .AsEnumerable())
         {
@@ -235,7 +246,7 @@ public sealed class SessionDataRepository
             {
                 channelPoints = [];
                 points[key] = channelPoints;
-                discovered.Add(new SessionChannelInfo(sample.ChannelName, sample.DeviceSerialNo, sample.Type, sample.Color));
+                discovered.Add(new SessionChannelInfo(sample.ChannelName, sample.DeviceSerialNo, sample.Type, sample.Color!));
             }
 
             channelPoints.Add(new DataPoint((sample.TimestampTicks - firstTicks) / 10000.0, sample.Value));
