@@ -285,6 +285,12 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     private DateTime? _sdLoggingStartedAt;
 
     /// <summary>
+    /// Reads the Live Graph legend's values 4 times a second, and runs only while a session streams.
+    /// </summary>
+    private DispatcherTimer? _legendValueTimer;
+    internal const int LEGEND_VALUE_INTERVAL_MS = 250;
+
+    /// <summary>
     /// Elapsed time since SD-card logging started in this session, formatted as HH:mm:ss.
     /// Driven by a 1Hz DispatcherTimer that runs only while <see cref="IsSdCardLoggingActive"/>.
     /// </summary>
@@ -320,6 +326,11 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     public ObservableCollection<IChannel> ActiveChannels { get; } = [];
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ActiveInputChannels
     public ObservableCollection<IChannel> ActiveInputChannels { get; } = [];
+
+    /// <summary>
+    /// The Live Graph legend's rows: <see cref="ActiveInputChannels"/>, each with its live value.
+    /// </summary>
+    public ObservableCollection<LegendChannelViewModel> LegendChannels { get; } = [];
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.LoggingSessions
     public ObservableCollection<LoggingSession> LoggingSessions => TryGetLoggingManager()?.LoggingSessions ?? _fallbackLoggingSessions;
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.HasLoggingSessions
@@ -2718,6 +2729,48 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         }
     }
 
+    /// <summary>
+    /// Starts the legend's value timer while a session streams, and stops it after. A stop reads the
+    /// values once more, so the legend keeps the last value the session saw.
+    /// </summary>
+    // Downstream-only: upstream's legend shows no value.
+    internal void UpdateLegendValueTimer(bool streaming)
+    {
+        if (streaming && _legendValueTimer == null)
+        {
+            _legendValueTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(LEGEND_VALUE_INTERVAL_MS) };
+            _legendValueTimer.Tick += OnLegendValueTimerTick;
+            _legendValueTimer.Start();
+        }
+        else if (!streaming && _legendValueTimer != null)
+        {
+            StopLegendValueTimer();
+            RefreshLegendValues();
+        }
+    }
+
+    /// <summary>Whether the legend's value timer is running. For tests.</summary>
+    internal bool IsLegendValueTimerRunning => _legendValueTimer != null;
+
+    private void OnLegendValueTimerTick(object? sender, EventArgs e) => RefreshLegendValues();
+
+    /// <summary>Reads each legend row's value. The legend timer's tick.</summary>
+    internal void RefreshLegendValues()
+    {
+        foreach (var row in LegendChannels)
+        {
+            row.RefreshValue();
+        }
+    }
+
+    private void StopLegendValueTimer()
+    {
+        if (_legendValueTimer == null) return;
+        _legendValueTimer.Stop();
+        _legendValueTimer.Tick -= OnLegendValueTimerTick;
+        _legendValueTimer = null;
+    }
+
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.OnSdLoggingTimerTick
     private void OnSdLoggingTimerTick(object? sender, EventArgs e)
     {
@@ -2783,6 +2836,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             case "SubscribedChannels":
                 ActiveChannels.Clear();
                 ActiveInputChannels.Clear();
+                LegendChannels.Clear();
 
                 // Sort channels naturally by name before adding to collections
                 var sortedChannels = LoggingManager.Instance.SubscribedChannels
@@ -2793,9 +2847,13 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                     if (!channel.IsOutput) // Condition changed to remove IsVisible filter
                     {
                         ActiveInputChannels.Add(channel);
+                        LegendChannels.Add(new LegendChannelViewModel(channel));
                     }
                     ActiveChannels.Add(channel);
                 }
+                break;
+            case nameof(LoggingManager.Active):
+                UpdateLegendValueTimer(LoggingManager.Instance.Active);
                 break;
             case nameof(LoggingManager.LoggingSessions):
                 _loggingSessionList.AttachCollection(LoggingManager.Instance.LoggingSessions);
@@ -3977,6 +4035,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             _sdLoggingElapsedTimer = null;
             _sdLoggingStartedAt = null;
         }
+
+        StopLegendValueTimer();
 
         // Unsubscribe from the long-lived singletons + the VM's own collection so they don't keep this
         // view model alive after the window closes. (-= is a no-op for handlers that were never wired,

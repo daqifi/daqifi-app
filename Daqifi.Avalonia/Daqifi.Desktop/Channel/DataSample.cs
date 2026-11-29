@@ -77,6 +77,20 @@ public class DataSample : Daqifi.Core.Channel.IDataSample
     /// </remarks>
     [NotMapped]
     internal bool FollowsGap { get; init; }
+
+    /// <summary>
+    /// <see langword="true"/> when the channel's scale expression rewrote <see cref="Value"/>, so the
+    /// value is in the user's units, not volts. Set before the sample is published as the channel's
+    /// <c>ActiveSample</c>.
+    /// </summary>
+    /// <remarks>
+    /// On the sample, not on the channel: a reader on the UI thread takes one reference and gets the
+    /// value and its unit together. A flag on the channel can already belong to a newer sample when
+    /// the reader formats the older one, and the user can switch scaling between two samples.
+    /// <c>internal</c> and <c>[NotMapped]</c> for the same reason as <see cref="CoreChannel"/>.
+    /// </remarks>
+    [NotMapped]
+    internal bool IsScaled { get; set; }
     #endregion
 
     #region Daqifi.Core.Channel.IDataSample
