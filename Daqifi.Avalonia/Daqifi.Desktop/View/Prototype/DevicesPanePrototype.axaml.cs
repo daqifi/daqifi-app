@@ -84,6 +84,8 @@ public partial class DevicesPanePrototype : UserControl
             return;
         }
 
+        // Taken before the write: the drawer can move to another device while it runs.
+        var copied = pane.SelectedDevice;
         try
         {
             await clipboard.SetTextAsync(text);
@@ -94,7 +96,7 @@ public partial class DevicesPanePrototype : UserControl
             return;
         }
 
-        await pane.ShowDeviceInfoCopiedAsync();
+        await pane.ShowDeviceInfoCopiedAsync(copied);
     }
 
     /// <summary>Space kept below CANCEL UPDATE when it is scrolled into view, in pixels.</summary>

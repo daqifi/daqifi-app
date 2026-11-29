@@ -55,12 +55,12 @@ public class CopyDeviceInfoTests
         pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(Device("COM-TEST-COPY-B", "1")));
         Assert.False(pane.DeviceInfoCopied);
 
-        var first = pane.ShowDeviceInfoCopiedAsync();
+        var first = pane.ShowDeviceInfoCopiedAsync(pane.SelectedDevice);
         Assert.True(pane.DeviceInfoCopied);
         // The second copy comes well after the first, so its three seconds end well after the
         // first's and the check between the two awaits does not race them.
         await Task.Delay(TimeSpan.FromSeconds(1.5));
-        var second = pane.ShowDeviceInfoCopiedAsync();
+        var second = pane.ShowDeviceInfoCopiedAsync(pane.SelectedDevice);
 
         await first;
         Assert.True(pane.DeviceInfoCopied);
@@ -74,12 +74,12 @@ public class CopyDeviceInfoTests
     {
         using var pane = new DevicesPaneViewModel(shell: null);
         pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(Device("COM-TEST-COPY-C", "1")));
-        _ = pane.ShowDeviceInfoCopiedAsync();
+        _ = pane.ShowDeviceInfoCopiedAsync(pane.SelectedDevice);
 
         pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(Device("COM-TEST-COPY-D", "2")));
         Assert.False(pane.DeviceInfoCopied);
 
-        _ = pane.ShowDeviceInfoCopiedAsync();
+        _ = pane.ShowDeviceInfoCopiedAsync(pane.SelectedDevice);
         pane.CloseSettingsCommand.Execute(null);
         Assert.False(pane.DeviceInfoCopied);
     }
@@ -94,10 +94,32 @@ public class CopyDeviceInfoTests
         var device = Device("COM-TEST-COPY-E", "1");
         using var pane = new DevicesPaneViewModel(shell: null);
         pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(device));
-        _ = pane.ShowDeviceInfoCopiedAsync();
+        _ = pane.ShowDeviceInfoCopiedAsync(pane.SelectedDevice);
 
         pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(device));
 
         Assert.True(pane.DeviceInfoCopied);
+    }
+
+    /// <summary>
+    /// Review on #717: the clipboard write is asynchronous. If the drawer moves to another device,
+    /// or closes, before it ends, its "Copied" must not appear in the drawer that is now showing.
+    /// </summary>
+    [Fact]
+    public void A_copy_that_ends_after_the_drawer_moved_on_shows_no_confirmation()
+    {
+        var copied = Device("COM-TEST-COPY-F", "1");
+        using var pane = new DevicesPaneViewModel(shell: null);
+        pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(copied));
+
+        // The write was started on the first device; the drawer now shows another.
+        pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(Device("COM-TEST-COPY-G", "2")));
+        _ = pane.ShowDeviceInfoCopiedAsync(copied);
+        Assert.False(pane.DeviceInfoCopied);
+
+        // The drawer closed instead.
+        pane.CloseSettingsCommand.Execute(null);
+        _ = pane.ShowDeviceInfoCopiedAsync(copied);
+        Assert.False(pane.DeviceInfoCopied);
     }
 }

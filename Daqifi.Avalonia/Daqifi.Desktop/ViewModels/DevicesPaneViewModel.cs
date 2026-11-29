@@ -154,9 +154,14 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
     // later one, and a drawer switched to another device drops the old one.
     private int _deviceInfoCopiedCount;
 
-    /// <summary>Shows "Copied" beside the button for three seconds, like "Name saved".</summary>
-    public async Task ShowDeviceInfoCopiedAsync()
+    /// <summary>
+    /// Shows "Copied" beside the button for three seconds, like "Name saved" — but only while the
+    /// drawer still shows <paramref name="copied"/>, the device whose info was copied. The
+    /// clipboard write is asynchronous, and the drawer can move to another device before it ends.
+    /// </summary>
+    public async Task ShowDeviceInfoCopiedAsync(IStreamingDevice? copied)
     {
+        if (copied is null || !ReferenceEquals(copied, SelectedDevice)) return;
         var count = ++_deviceInfoCopiedCount;
         DeviceInfoCopied = true;
         await Task.Delay(TimeSpan.FromSeconds(3));
