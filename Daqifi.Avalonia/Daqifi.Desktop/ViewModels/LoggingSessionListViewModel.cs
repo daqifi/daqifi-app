@@ -309,10 +309,10 @@ public class LoggingSessionListViewModel
 
             // Again after the answer (#682). The confirmation covers only the Logged Data pane, so
             // logging (from Live Graph) or the import of earlier sessions (from the notifications)
-            // can start while it is open.
-            if (_host.IsLoggingActive)
+            // can start, or stop and begin its save, while it is open.
+            if (WhyLoggingBlocksDeleteAll() is { } logging)
             {
-                await _host.ShowMessageAsync("Cannot Delete", WaitForLogging);
+                await _host.ShowMessageAsync("Cannot Delete", logging);
                 return;
             }
 
@@ -391,22 +391,26 @@ public class LoggingSessionListViewModel
     /// #682 only logging was refused, so a DELETE ALL during an SD card import made the file being
     /// written fail with "disk I/O error", and the import then refilled the emptied list.
     /// </summary>
-    private string? WhyDeleteAllMustWait()
+    private string? WhyDeleteAllMustWait() =>
+        WhyLoggingBlocksDeleteAll() ?? (_host.SessionStore.IsImportRunning ? WaitForImport : null);
+
+    /// <summary>
+    /// Logging writes to the database file for a moment after it stops, too: the stopped session's
+    /// buffered samples and its sample count are saved in the background (#698). A purge in that
+    /// moment can make the save fail, so DELETE ALL waits for it, as an app update does.
+    /// </summary>
+    private string? WhyLoggingBlocksDeleteAll()
     {
         if (_host.IsLoggingActive)
         {
             return WaitForLogging;
         }
 
-        if (_host.SessionStore.IsImportRunning)
-        {
-            return WaitForImport;
-        }
-
-        return null;
+        return _host.IsSavingSession ? WaitForSave : null;
     }
 
     private const string WaitForLogging = "Please stop logging before deleting all sessions.";
+    private const string WaitForSave = "Wait for the stopped session to finish saving before you delete all sessions.";
     private const string WaitForImport = "Wait for the import to finish before you delete all sessions.";
 
     /// <summary>
