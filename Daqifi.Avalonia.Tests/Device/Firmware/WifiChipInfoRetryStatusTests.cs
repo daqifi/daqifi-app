@@ -211,27 +211,21 @@ public class WifiChipInfoRetryStatusTests : IDisposable
         var shell = new DaqifiViewModel(
             new NullDialogService(), new UnreachableUpdateService(), new UnreachableDownloadService());
         SetPrivateField(shell, "_isDebugModeEnabled", true);
-        SetPrivateField(shell, "_checkUiThreadAccess", (Func<bool>)(() => true));
+        SetPrivateField(shell.WifiFirmwareProbe, "_checkUiThreadAccess", (Func<bool>)(() => true));
         return shell;
     }
 
     /// <summary>
-    /// Starts the probe through the method that every trigger calls (a connect and debug mode on),
-    /// and returns its task, so the test can wait until the probe has finished.
+    /// Starts the probe the shell wires up, through the method that every trigger reaches (a connect
+    /// and debug mode on), and returns its task, so the test can wait until the probe has finished.
     /// </summary>
-    private static Task RunConnectTimeProbe(DaqifiViewModel shell)
-    {
-        var probe = typeof(DaqifiViewModel).GetMethod(
-            "CheckWifiFirmwareAsync", BindingFlags.Instance | BindingFlags.NonPublic);
-        Assert.NotNull(probe);
-        return (Task)probe.Invoke(shell, null)!;
-    }
+    private static Task RunConnectTimeProbe(DaqifiViewModel shell) => shell.WifiFirmwareProbe.CheckAsync();
 
-    private static void SetPrivateField(DaqifiViewModel shell, string fieldName, object value)
+    private static void SetPrivateField(object target, string fieldName, object value)
     {
-        var field = typeof(DaqifiViewModel).GetField(fieldName, BindingFlags.Instance | BindingFlags.NonPublic);
+        var field = target.GetType().GetField(fieldName, BindingFlags.Instance | BindingFlags.NonPublic);
         Assert.NotNull(field);
-        field.SetValue(shell, value);
+        field.SetValue(target, value);
     }
     #endregion
 

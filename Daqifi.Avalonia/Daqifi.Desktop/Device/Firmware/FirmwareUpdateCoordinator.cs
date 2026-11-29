@@ -1013,7 +1013,7 @@ public class FirmwareUpdateCoordinator
             // Power the WINC on before querying it. After a PIC32 reflash the device reboots and the
             // WiFi module comes back powered OFF, so GETChipInfo? hits a dead module and every retry
             // fails — which made the code fall through to "flash anyway" and needlessly re-flash an
-            // already-current module (then NACK). The connection-time probe (CheckWifiFirmwareAsync)
+            // already-current module (then NACK). The connection-time probe (WifiFirmwareProbe.CheckAsync)
             // already powers on before its query; mirror that here so the version check can succeed.
             serialStreamingDevice.PowerOnWifiModule();
 
@@ -1693,7 +1693,7 @@ public class FirmwareUpdateCoordinator
     /// <c>IsFirmwareUploading</c> is true (issue #241) — so by the time the user reads
     /// "Firmware update completed successfully" the explanation is already off the screen, and the
     /// flyout that carried it has been closed by the success dialog. The connect-time WiFi probe is
-    /// not a fallback either: it is debug-gated (<c>CheckWifiFirmwareCoreAsync</c>), so an ordinary
+    /// not a fallback either: it is debug-gated (<c>WifiFirmwareProbe.CheckAsync</c>), so an ordinary
     /// macOS or Linux user has no outdated-WiFi notification standing and would be left with a bare
     /// success and no indication the module was skipped.
     /// </para>
