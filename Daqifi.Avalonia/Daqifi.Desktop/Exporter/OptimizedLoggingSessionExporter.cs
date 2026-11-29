@@ -329,19 +329,54 @@ public class OptimizedLoggingSessionExporter
     /// <summary>
     /// Moves the finished <paramref name="stagingPath"/> to <paramref name="filepath"/> only if no
     /// file is there, and throws <see cref="IOException"/> otherwise, leaving that file as it was.
+    /// The name appears in one step, already holding the whole CSV.
     /// </summary>
     /// <remarks>
-    /// <para><c>File.Move(..., overwrite: false)</c> is not enough. On macOS and Linux, .NET 10
-    /// checks that the destination is absent and only then renames (measured in 10.0.11's
-    /// <c>FileSystem.MoveFile</c>), and a rename replaces. So two exports that finish together on one
-    /// free name can both pass the check, and the second replaces the first (review of PR #722).</para>
-    /// <para>So the name is claimed first, with <see cref="FileMode.CreateNew"/>: one exclusive create
-    /// on every OS (<c>O_CREAT | O_EXCL</c>, <c>CREATE_NEW</c>), which only one caller can win. The
-    /// staging file is then renamed over that empty claim, which is the caller's own file, so the
-    /// finished CSV still appears in one step. If the rename fails, the claim is removed, but only
-    /// while it is still empty.</para>
+    /// <para><c>File.Move(..., overwrite: false)</c> is not enough on macOS and Linux: .NET 10 checks
+    /// that the destination is absent and then renames (measured in 10.0.11's
+    /// <c>FileSystem.MoveFile</c>), and a rename replaces. Two exports finishing together on one free
+    /// name could both pass the check, and the second replaced the first. Claiming the name first
+    /// with an empty <see cref="FileMode.CreateNew"/> file fixed that, but showed an empty file at
+    /// the final name until the rename, which a folder importer could read (both from the review of
+    /// PR #722).</para>
+    /// <para>So on macOS and Linux this makes a hard link (<c>link(2)</c>): the new name points at the
+    /// finished staging file, and the call fails with <c>EEXIST</c> if the name is taken. It is one
+    /// operation, so it cannot replace a file, and nothing sees the name before its content. The
+    /// staging name is then removed. On Windows, <c>File.Move</c> without overwrite is already one
+    /// such operation (<c>MoveFileEx</c> without <c>MOVEFILE_REPLACE_EXISTING</c>).</para>
+    /// <para>A file system with no hard links (FAT and exFAT, as on many USB sticks) falls back to the
+    /// exclusive claim: still never a replace, but an empty file is visible for a moment.</para>
     /// </remarks>
     internal static void PublishWithoutReplacing(string stagingPath, string filepath)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            File.Move(stagingPath, filepath, overwrite: false);
+            return;
+        }
+
+        if (HardLink.Create(stagingPath, filepath, out var errno))
+        {
+            // Published. The staging name is only a second name for the same file now, so failing to
+            // remove it must not turn a written export into a reported failure.
+            DiscardStagedExport(stagingPath);
+            return;
+        }
+
+        if (errno == HardLink.EEXIST)
+        {
+            throw new IOException($"Could not publish the export: '{filepath}' already exists.");
+        }
+
+        PublishThroughClaim(stagingPath, filepath);
+    }
+
+    /// <summary>
+    /// The fallback of <see cref="PublishWithoutReplacing"/> where hard links are not supported:
+    /// claim the name with one exclusive create, then rename the staging file over the empty claim.
+    /// If the rename fails, the claim is removed, but only while it is still empty.
+    /// </summary>
+    private static void PublishThroughClaim(string stagingPath, string filepath)
     {
         new FileStream(filepath, FileMode.CreateNew, FileAccess.Write, FileShare.None).Dispose();
         try

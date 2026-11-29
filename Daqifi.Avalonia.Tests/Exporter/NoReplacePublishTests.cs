@@ -14,6 +14,12 @@ namespace Daqifi.Avalonia.Tests.Exporter;
 /// first (review of PR #722). The race test below makes that happen many times over; it asserts the
 /// outcome of every round, not a timing, so with the fix it cannot fail on a slow machine.
 /// </para>
+/// <para>
+/// The first fix claimed the name with an empty file and renamed over it, which a reader could open
+/// while empty. The first-reader test pins that too. Both tests run on whatever file system the temp
+/// folder is on, which on CI and on a Mac supports hard links, so they cover the link path and not
+/// the FAT/exFAT fallback.
+/// </para>
 /// </summary>
 public sealed class NoReplacePublishTests : IDisposable
 {
@@ -103,5 +109,49 @@ public sealed class NoReplacePublishTests : IDisposable
         Assert.True(bothWon == 0 && neitherWon == 0 && wrongContent == 0,
             $"of {Rounds} rounds, {bothWon} had both exports report success (one replaced the other), " +
             $"{neitherWon} had neither succeed, and {wrongContent} left the loser's content in place");
+    }
+
+    /// <summary>
+    /// A reader that opens the file the moment its name exists — a folder importer, say — must read
+    /// the whole CSV, never an empty or partial one, in all 300 rounds. The earlier fix claimed the
+    /// name with an empty file first, and such a reader got an empty file on 297 of 300 first opens
+    /// (review of PR #722).
+    /// </summary>
+    [Fact]
+    public async Task A_reader_that_opens_the_name_at_once_reads_the_whole_file()
+    {
+        const int Rounds = 300;
+        var content = new string('x', 64 * 1024);
+        var incomplete = 0;
+        var unreadable = 0;
+
+        for (var round = 0; round < Rounds; round++)
+        {
+            var destination = Path.Combine(_root, $"read-{round}.csv");
+            var staging = Staged($"s-{round}", content);
+            var published = false;
+            string? firstRead = null;
+            using var start = new Barrier(2);
+
+            var reader = Task.Factory.StartNew(() =>
+            {
+                start.SignalAndWait();
+                while (!File.Exists(destination) && !Volatile.Read(ref published)) { Thread.SpinWait(20); }
+                try { firstRead = File.ReadAllText(destination); }
+                catch (IOException) { Interlocked.Increment(ref unreadable); }
+            }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            var publisher = Task.Factory.StartNew(() =>
+            {
+                start.SignalAndWait();
+                try { OptimizedLoggingSessionExporter.PublishWithoutReplacing(staging, destination); }
+                finally { Volatile.Write(ref published, true); }
+            }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            await Task.WhenAll(reader, publisher);
+
+            if (firstRead is not null && firstRead != content) { incomplete++; }
+        }
+
+        Assert.True(incomplete == 0 && unreadable == 0,
+            $"of {Rounds} first reads, {incomplete} saw an empty or partial file and {unreadable} could not open it");
     }
 }
