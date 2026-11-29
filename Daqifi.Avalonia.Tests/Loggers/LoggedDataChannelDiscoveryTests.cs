@@ -1,0 +1,375 @@
+using System.Reflection;
+using Daqifi.Desktop.Channel;
+using Daqifi.Desktop.Logger;
+using Daqifi.Desktop.Models;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using OxyPlot;
+using OxyPlot.Series;
+using Xunit;
+using ChannelDirection = Daqifi.Core.Channel.ChannelDirection;
+using ChannelType = Daqifi.Core.Channel.ChannelType;
+
+namespace Daqifi.Avalonia.Tests.Loggers;
+
+/// <summary>
+/// The property under test: every channel that has samples stored in a session gets a trace in
+/// Logged Data. Each row records a session through the live path (channel scaling, then
+/// <see cref="LoggingManager"/>, then the real <see cref="DatabaseLogger"/> writing a migrated
+/// SQLite file), then opens it through the two readers the panes use:
+/// <see cref="DatabaseLogger.DisplayLoggingSession"/> (desktop) and
+/// <see cref="SessionDataRepository.LoadInitialSession"/> (the mobile viewer).
+/// </summary>
+public sealed class LoggedDataChannelDiscoveryTests : IDisposable
+{
+    private static readonly long Start = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc).Ticks;
+
+    /// <summary>10 ms between frames: a 100 Hz stream.</summary>
+    private const long FramePeriodTicks = 100_000;
+
+    private const int Frames = 50;
+
+    private readonly string _directory =
+        Path.Combine(Path.GetTempPath(), "daqifi-avalonia-tests", "discovery-" + Guid.NewGuid().ToString("N"));
+
+    public LoggedDataChannelDiscoveryTests() => Directory.CreateDirectory(_directory);
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_directory, recursive: true); } catch { /* best-effort cleanup */ }
+    }
+
+    /// <summary>One channel of one row: who owns it, when its first frame arrives, and what it reads.</summary>
+    public sealed record ChannelSpec(
+        string Serial, string Name, long FirstFrameOffsetTicks, string? Scale, double FirstRaw, double LaterRaw);
+
+    public static TheoryData<string, ChannelSpec[]> Rows => new()
+    {
+        {
+            "R1 one device, two channels, both in every frame",
+            [new("S1", "AI0", 0, null, 1, 1), new("S1", "AI1", 0, null, 2, 2)]
+        },
+        {
+            "R2 two devices, first frames at the same tick",
+            [new("S1", "AI0", 0, null, 1, 1), new("S2", "AI0", 0, null, 2, 2)]
+        },
+        {
+            "R3 two devices, the second device's first frame 3 ms later",
+            [new("S1", "AI0", 0, null, 1, 1), new("S2", "AI0", 30_000, null, 2, 2)]
+        },
+        {
+            "R4 two devices, the second device's first frame 3 ms earlier",
+            [new("S1", "AI0", 30_000, null, 1, 1), new("S2", "AI0", 0, null, 2, 2)]
+        },
+        {
+            "R5 one device, AI1 scaled Sqrt(x), first reading positive",
+            [new("S1", "AI0", 0, null, 1, 1), new("S1", "AI1", 0, "Sqrt(x)", 4, 4)]
+        },
+        {
+            "R6 one device, AI1 scaled Sqrt(x), first reading -0.01 (refused), then 4",
+            [new("S1", "AI0", 0, null, 1, 1), new("S1", "AI1", 0, "Sqrt(x)", -0.01, 4)]
+        },
+        {
+            "R7 one device, AI1 scaled 1 / x, first reading 0 (refused), then 2",
+            [new("S1", "AI0", 0, null, 1, 1), new("S1", "AI1", 0, "1 / x", 0, 2)]
+        },
+    };
+
+    [Theory]
+    [MemberData(nameof(Rows))]
+    public void Every_channel_with_stored_samples_gets_a_trace(string row, ChannelSpec[] specs)
+    {
+        var path = Path.Combine(_directory, "DAQiFiDatabase.db");
+        var contexts = TestDatabase.Contexts(path);
+        DatabaseMigrator.ApplyMigrations(contexts, path);
+
+        var manager = new LoggingManager(contexts, Path.Combine(_directory, "profiles.xml"))
+        {
+            CurrentMode = LoggingMode.Stream
+        };
+        using var logger = new DatabaseLogger(contexts);
+        typeof(DatabaseLogger)
+            .GetField("_marshalToUiThread", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(logger, (Action<Action>)(action => action()));
+        manager.AddLogger(logger);
+
+        var channels = specs.Select(s =>
+        {
+            var channel = new TestChannel(s.Name, s.Serial);
+            if (s.Scale != null)
+            {
+                channel.ScaleExpression = s.Scale;
+                channel.IsScalingActive = true;
+            }
+            manager.Subscribe(channel);
+            return (Spec: s, Channel: channel);
+        }).ToList();
+
+        manager.Active = true;
+        Assert.Null(manager.SessionStartFailure);
+        var session = manager.Session;
+
+        // Publish in arrival order, as the device threads would.
+        var frames = channels
+            .SelectMany(c => Enumerable.Range(0, Frames).Select(k => (c.Spec, c.Channel, Frame: k,
+                Ticks: Start + c.Spec.FirstFrameOffsetTicks + k * FramePeriodTicks)))
+            .OrderBy(f => f.Ticks)
+            .ToList();
+        foreach (var f in frames)
+        {
+            f.Channel.ActiveSample = new DataSample
+            {
+                DeviceName = "Nq1",
+                DeviceSerialNo = f.Spec.Serial,
+                ChannelName = f.Spec.Name,
+                Type = ChannelType.Analog,
+                Color = "#FFFF0000",
+                Value = f.Frame == 0 ? f.Spec.FirstRaw : f.Spec.LaterRaw,
+                TimestampTicks = f.Ticks,
+            };
+        }
+
+        logger.WaitForIdle(TimeSpan.FromSeconds(20));
+        Assert.False(logger.HasUnsavedSamples, $"{row}: the writer did not commit in time");
+
+        var expected = specs.Select(s => (s.Serial, s.Name)).OrderBy(k => k).ToList();
+
+        // Premise: every channel's data is in the database.
+        using (var context = contexts.CreateDbContext())
+        {
+            foreach (var (serial, name) in expected)
+            {
+                var stored = context.Samples.Count(x =>
+                    x.LoggingSessionID == session.ID && x.DeviceSerialNo == serial && x.ChannelName == name);
+                Assert.True(stored >= Frames - 1, $"{row}: {serial}/{name} has only {stored} stored samples");
+            }
+        }
+
+        // Consequence, mobile reader.
+        var discovered = new SessionDataRepository(contexts, new RecordingAppLogger())
+            .LoadInitialSession(session.ID).Channels
+            .Select(c => (c.DeviceSerialNo, c.ChannelName)).OrderBy(k => k).ToList();
+
+        // Consequence, desktop Logged Data pane.
+        logger.DisplayLoggingSession(session);
+        var traces = logger.PlotModel.Series.OfType<LineSeries>()
+            .Select(s => s.Tag is (string serial, string name) ? (serial, name) : ("?", "?"))
+            .OrderBy(k => k).ToList();
+
+        var legendDevices = logger.DeviceLegendGroups.Select(g => g.DeviceSerialNo).OrderBy(s => s).ToList();
+        var expectedDevices = specs.Select(s => s.Serial).Distinct().OrderBy(s => s).ToList();
+
+        Assert.True(
+            expected.SequenceEqual(discovered) && expected.SequenceEqual(traces)
+                && expectedDevices.SequenceEqual(legendDevices),
+            $"{row}: stored {Describe(expected)}; mobile viewer found {Describe(discovered)}; " +
+            $"Logged Data drew {Describe(traces)}; legend device groups [{string.Join(", ", legendDevices)}]; " +
+            $"header sample count {logger.CurrentSessionSampleCount}");
+    }
+
+    /// <summary>
+    /// The same property over many sessions that no hand-written row would think of. A fixed seed
+    /// makes 40 sessions: one to three devices, each on its own clock offset and frame period; one to
+    /// four channels per device; a third of the channels start mid-session (a refused first reading, a
+    /// late device); and an occasional duplicate row at one timestamp (the #572 shape). Every session
+    /// fits in the Phase-1 batch, so two things must hold exactly: the series are the distinct
+    /// (serial, channel) keys of the stored rows, and every stored row is a point of its own series,
+    /// in order, at the right delta time.
+    /// </summary>
+    [Fact]
+    public void Random_sessions_get_one_series_per_stored_channel_and_every_sample_lands_in_it()
+    {
+        var path = Path.Combine(_directory, "DAQiFiDatabase.db");
+        var contexts = TestDatabase.Contexts(path);
+        DatabaseMigrator.ApplyMigrations(contexts, path);
+
+        var random = new Random(677);
+        var sessions = Enumerable.Range(1, 40).Select(id => (Id: id, Rows: RandomSession(random))).ToList();
+        foreach (var (id, rows) in sessions)
+        {
+            Insert(path, id, rows);
+        }
+
+        var repository = new SessionDataRepository(contexts, new RecordingAppLogger());
+        using var logger = new DatabaseLogger(contexts);
+        typeof(DatabaseLogger)
+            .GetField("_marshalToUiThread", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(logger, (Action<Action>)(action => action()));
+
+        foreach (var (id, rows) in sessions)
+        {
+            var firstTicks = rows.Min(r => r.Ticks);
+            var expected = rows
+                .GroupBy(r => (r.Serial, r.Name))
+                .ToDictionary(
+                    g => g.Key,
+                    g => g.OrderBy(r => r.Ticks)
+                        .Select(r => new DataPoint((r.Ticks - firstTicks) / 10000.0, r.Value))
+                        .ToList());
+
+            var load = repository.LoadInitialSession(id);
+
+            Assert.Equal(rows.Count, load.TotalSampleCount);
+            Assert.Equal(
+                expected.Keys.OrderBy(k => k).ToList(),
+                load.Channels.Select(c => (c.DeviceSerialNo, c.ChannelName)).OrderBy(k => k).ToList());
+            Assert.Equal(expected.Keys.OrderBy(k => k).ToList(), load.Points.Keys.OrderBy(k => k).ToList());
+            foreach (var (key, points) in expected)
+            {
+                Assert.True(
+                    points.SequenceEqual(load.Points[key]),
+                    $"session {id}: {key.Serial}/{key.Name} stored {points.Count} samples, " +
+                    $"its series holds {load.Points[key].Count}, or they differ in time or value");
+            }
+
+            logger.DisplayLoggingSession(new LoggingSession(id, $"Session {id}"));
+            Assert.Equal(
+                expected.Keys.OrderBy(k => k).ToList(),
+                logger.PlotModel.Series.OfType<LineSeries>()
+                    .Select(s => s.Tag is (string serial, string name) ? (serial, name) : ("?", "?"))
+                    .OrderBy(k => k).ToList());
+            Assert.Equal(
+                expected.Keys.Select(k => k.Serial).Distinct().OrderBy(s => s).ToList(),
+                logger.DeviceLegendGroups.Select(g => g.DeviceSerialNo).OrderBy(s => s).ToList());
+        }
+    }
+
+    /// <summary>
+    /// A session larger than the Phase-1 batch takes the full-range load (Phase 2), which fills only
+    /// the point lists of the channels Phase 1 found. Two devices, the second 3 ms behind the first:
+    /// both must be found, and Phase 2 must give both a sampled trace that covers the whole session.
+    /// </summary>
+    [Fact]
+    public void A_two_device_session_larger_than_the_initial_batch_fills_both_traces_in_the_full_range_load()
+    {
+        var path = Path.Combine(_directory, "DAQiFiDatabase.db");
+        var contexts = TestDatabase.Contexts(path);
+        DatabaseMigrator.ApplyMigrations(contexts, path);
+
+        const int framesPerDevice = 60_000;
+        var rows = new List<Row>(2 * framesPerDevice);
+        for (var frame = 0; frame < framesPerDevice; frame++)
+        {
+            rows.Add(new Row("S1", "AI0", Start + frame * FramePeriodTicks, 1));
+            rows.Add(new Row("S2", "AI0", Start + 30_000 + frame * FramePeriodTicks, 2));
+        }
+
+        Insert(path, 1, rows);
+
+        var repository = new SessionDataRepository(contexts, new RecordingAppLogger());
+        var load = repository.LoadInitialSession(1);
+        Assert.True(load.TotalSampleCount > SessionDataRepository.INITIAL_LOAD_POINTS);
+        Assert.Equal(
+            [("S1", "AI0"), ("S2", "AI0")],
+            load.Channels.Select(c => (c.DeviceSerialNo, c.ChannelName)).OrderBy(k => k).ToList());
+
+        var seeded = load.Channels.ToDictionary(c => (c.DeviceSerialNo, c.ChannelName), _ => new List<DataPoint>());
+        Assert.NotNull(repository.LoadSampledData(1, load.Channels.Count, seeded));
+
+        var lastDelta = (Start + 30_000 + (framesPerDevice - 1) * FramePeriodTicks - Start) / 10000.0;
+        foreach (var (key, points) in seeded)
+        {
+            Assert.True(points.Count > 1000, $"{key}: Phase 2 gave {points.Count} points");
+            Assert.True(points[^1].X > 0.99 * lastDelta, $"{key}: Phase 2 stops at {points[^1].X} ms of {lastDelta}");
+        }
+    }
+
+    /// <summary>One stored sample row.</summary>
+    private sealed record Row(string Serial, string Name, long Ticks, double Value);
+
+    /// <summary>A random session in the shape described on the randomized test.</summary>
+    private static List<Row> RandomSession(Random random)
+    {
+        var rows = new List<Row>();
+        var devices = random.Next(1, 4);
+        for (var device = 1; device <= devices; device++)
+        {
+            var serial = $"SN-{device}";
+            var offset = random.Next(0, 50_000);
+            var period = new long[] { 10_000, 20_000, 100_000 }[random.Next(3)];
+            var frames = random.Next(20, 200);
+            var channels = Enumerable.Range(0, 8).OrderBy(_ => random.Next()).Take(random.Next(1, 5))
+                .Select(index => (Name: $"AI{index}", FirstFrame: random.Next(3) == 0 ? random.Next(1, frames) : 0))
+                .ToList();
+
+            for (var frame = 0; frame < frames; frame++)
+            {
+                var ticks = Start + offset + frame * period;
+                foreach (var (name, firstFrame) in channels.Where(c => c.FirstFrame <= frame))
+                {
+                    rows.Add(new Row(serial, name, ticks, Math.Round(random.NextDouble() * 10, 3)));
+                    if (random.Next(200) == 0)
+                    {
+                        rows.Add(new Row(serial, name, ticks, Math.Round(random.NextDouble() * 10, 3)));
+                    }
+                }
+            }
+        }
+
+        return rows;
+    }
+
+    /// <summary>Writes a session and its rows in one transaction, in list order.</summary>
+    private static void Insert(string path, int sessionId, IReadOnlyList<Row> rows)
+    {
+        using var connection = new SqliteConnection(TestDatabase.ConnectionString(path));
+        connection.Open();
+        using var transaction = connection.BeginTransaction();
+
+        using (var session = connection.CreateCommand())
+        {
+            session.CommandText = "INSERT INTO Sessions (ID, SessionStart, Name) VALUES ($id, '2026-01-01 00:00:00', $name)";
+            session.Parameters.AddWithValue("$id", sessionId);
+            session.Parameters.AddWithValue("$name", $"Session {sessionId}");
+            session.ExecuteNonQuery();
+        }
+
+        using var insert = connection.CreateCommand();
+        insert.CommandText =
+            "INSERT INTO Samples (LoggingSessionID, ChannelName, DeviceName, DeviceSerialNo, Color, Type, Value, TimestampTicks) " +
+            "VALUES ($session, $channel, 'Nq1', $serial, '#FFD32F2F', 0, $value, $ticks)";
+        var sessionParameter = insert.Parameters.Add("$session", SqliteType.Integer);
+        var channel = insert.Parameters.Add("$channel", SqliteType.Text);
+        var serial = insert.Parameters.Add("$serial", SqliteType.Text);
+        var value = insert.Parameters.Add("$value", SqliteType.Real);
+        var ticks = insert.Parameters.Add("$ticks", SqliteType.Integer);
+        sessionParameter.Value = sessionId;
+        foreach (var row in rows)
+        {
+            channel.Value = row.Name;
+            serial.Value = row.Serial;
+            value.Value = row.Value;
+            ticks.Value = row.Ticks;
+            insert.ExecuteNonQuery();
+        }
+
+        transaction.Commit();
+    }
+
+    private static string Describe(IEnumerable<(string, string)> keys) =>
+        "[" + string.Join(", ", keys.Select(k => $"{k.Item1}/{k.Item2}")) + "]";
+
+    private sealed class TestChannel : AbstractChannel
+    {
+        private string _name;
+
+        public TestChannel(string name, string serial)
+        {
+            _name = name;
+            DeviceSerialNo = serial;
+        }
+
+        public override string Name
+        {
+            get => _name;
+            set => _name = value;
+        }
+
+        public override ChannelDirection Direction { get; set; } = ChannelDirection.Input;
+        public override int Index => 0;
+        public override ChannelType Type => ChannelType.Analog;
+        public override bool IsActive { get; set; }
+        public override bool IsDigital => false;
+        public override bool IsAnalog => true;
+    }
+}

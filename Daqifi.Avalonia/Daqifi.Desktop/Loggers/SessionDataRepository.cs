@@ -26,11 +26,11 @@ namespace Daqifi.Desktop.Logger;
 internal sealed record SessionChannelInfo(string ChannelName, string DeviceSerialNo, ChannelType Type, string Color);
 
 /// <summary>
-/// Result of the fast Phase-1 session load: the channels discovered at the session's first
-/// timestamp, an initial point batch for each of them, the session's first timestamp, and the
-/// total sample count. <see cref="IsEmpty"/> is true for a session with no samples.
+/// Result of the fast Phase-1 session load: the channels discovered in the initial batch, an
+/// initial point batch for each of them, the session's first timestamp, and the total sample
+/// count. <see cref="IsEmpty"/> is true for a session with no samples.
 /// </summary>
-/// <param name="Channels">Channels discovered at the first timestamp, naturally ordered and de-duplicated.</param>
+/// <param name="Channels">Channels that have a row in the initial batch, naturally ordered and de-duplicated.</param>
 /// <param name="Points">One point list per discovered channel, filled with up to the initial-load cap of samples.</param>
 /// <param name="FirstTime">The session's earliest readable timestamp (the delta-time origin), or null for an empty session.</param>
 /// <param name="TotalSampleCount">
@@ -124,7 +124,7 @@ public sealed class SessionDataRepository
     /// Creates the repository.
     /// </summary>
     /// <param name="loggingContext">Factory for the logging database context used by every query.</param>
-    /// <param name="appLogger">Application logger used to report read failures and duplicate-channel warnings.</param>
+    /// <param name="appLogger">Application logger used to report skipped and unreadable samples.</param>
     public SessionDataRepository(IDbContextFactory<LoggingContext> loggingContext, IAppLogger appLogger)
     {
         _loggingContext = loggingContext ?? throw new ArgumentNullException(nameof(loggingContext));
@@ -134,24 +134,28 @@ public sealed class SessionDataRepository
 
     #region Channel discovery + initial load
     /// <summary>
-    /// Phase 1 of a session display (&lt;1s): discovers the channels present at the session's first
-    /// timestamp, loads a small initial batch of points for each of them for immediate display, and
-    /// counts the session's total samples. Designed to be called from a background thread; performs no
-    /// UI or plot work. Returns <see cref="InitialSessionLoad.Empty"/> for a session with no samples.
+    /// Phase 1 of a session display (&lt;1s): loads a small initial batch of points for immediate
+    /// display, discovers the session's channels from the rows of that batch, and counts the session's
+    /// total samples. Designed to be called from a background thread; performs no UI or plot work.
+    /// Returns <see cref="InitialSessionLoad.Empty"/> for a session with no samples.
     /// <para>
-    /// A channel can appear at the first timestamp more than once (firmware that emits multiple
-    /// messages per sample period, or SD imports whose timestamps could not be reconstructed). Series
-    /// and legend items are keyed by (serial, channel), so duplicates are collapsed in SQL and again
-    /// via <see cref="DeduplicateChannelInfo"/> — a degenerate session must not materialize thousands
-    /// of rows just to discover its channels, nor abort the whole load on a duplicate key (#572).
+    /// Every (serial, channel) key with a row in the batch is a channel, whatever timestamp its first
+    /// row has. Discovery used to read the first timestamp only, which lost a second device (each
+    /// device's clock starts at its own first frame) and a channel whose first scaled reading was
+    /// refused (#677). For a session larger than <see cref="INITIAL_LOAD_POINTS"/>, a channel whose first
+    /// row comes after the batch is still not discovered: a complete scan costs about 0.15 s per million
+    /// rows (no index covers the channel columns), which this fast path does not pay.
+    /// </para>
+    /// <para>
+    /// A channel can have several rows at one timestamp (firmware that emits multiple messages per
+    /// sample period, or SD imports whose timestamps could not be reconstructed). Series and legend
+    /// items are keyed by (serial, channel), so such a channel still gets exactly one entry (#572).
     /// </para>
     /// <para>
     /// Samples whose stored tick value is outside <see cref="MIN_READABLE_TICKS"/>..<see cref="MAX_READABLE_TICKS"/>
-    /// are skipped and reported once, rather than converted (#237). They are excluded before channel
-    /// discovery on purpose: discovery keys off the session's first timestamp, so a damaged row sorting
-    /// below the real data would otherwise BE that timestamp, and only the channel on that row would be
-    /// discovered — every other channel's samples are then dropped, because a point list is seeded only
-    /// for the channels found here.
+    /// are skipped and reported once, rather than converted (#237). They are excluded before the batch
+    /// is read, so a damaged row can neither become the delta-time origin nor be discovered as a
+    /// channel.
     /// </para>
     /// </summary>
     /// <param name="sessionId">The session to load.</param>
@@ -207,59 +211,37 @@ public sealed class SessionDataRepository
 
         var firstTicks = firstReadableTicks.Value;
 
-        // Collapse duplicate (serial, channel) rows at the first timestamp in SQL.
-        var channelGroups = readableQuery
-            .Where(s => s.TimestampTicks == firstTicks)
-            .GroupBy(s => new { s.DeviceSerialNo, s.ChannelName })
-            .Select(g => new
-            {
-                g.Key.DeviceSerialNo,
-                g.Key.ChannelName,
-                Type = g.Min(s => (int)s.Type),
-                Color = g.Min(s => s.Color),
-                RowCount = g.Count()
-            })
-            .ToList();
-
-        var duplicateRows = channelGroups.Sum(g => g.RowCount) - channelGroups.Count;
-        if (duplicateRows > 0)
-        {
-            _appLogger.Warning(
-                $"Session {sessionId}: first timestamp has {duplicateRows} duplicate " +
-                "channel sample(s); ignoring duplicates for channel discovery.");
-        }
-
-        var channels = DeduplicateChannelInfo(channelGroups.Select(g =>
-            new SessionChannelInfo(g.ChannelName, g.DeviceSerialNo, (ChannelType)g.Type, g.Color)));
-
-        // Seed one point list per discovered channel, then fill from the initial batch. Channels not
-        // present at the first timestamp are intentionally never seeded, so their later samples are
-        // dropped — series exist only for channels discovered here.
+        // Load the initial batch for fast display (100K rows, ~16ms via index) and discover the channels
+        // in the same pass: a (serial, channel) key gets its point list, and its Type and Color, from the
+        // first row the batch reads for it. A channel need not have a row at the first timestamp — a
+        // second device starts on its own clock, and a scale expression can refuse a channel's first
+        // reading (#540) — so discovery must not look at that one timestamp only (#677). Keying the
+        // dictionary also collapses duplicate rows of a channel to one series (#572).
+        //
+        // The origin is known before the loop starts — it is the readable minimum, and the batch is
+        // ordered by the same column — so the delta is a subtraction of two values already inside the
+        // DateTime range and cannot overflow.
+        var discovered = new List<SessionChannelInfo>();
         var points = new Dictionary<(string deviceSerial, string channelName), List<DataPoint>>();
-        foreach (var channel in channels)
-        {
-            points[(channel.DeviceSerialNo, channel.ChannelName)] = [];
-        }
-
-        // Load initial batch for fast display (100K rows, ~16ms via index). The origin is known before
-        // the loop starts — it is the readable minimum, and the batch is ordered by the same column —
-        // so the delta is a subtraction of two values already inside the DateTime range and cannot
-        // overflow.
         var firstTime = new DateTime(firstTicks);
         foreach (var sample in readableQuery
             .OrderBy(s => s.TimestampTicks)
-            .Select(s => new { s.ChannelName, s.DeviceSerialNo, s.TimestampTicks, s.Value })
+            .Select(s => new { s.ChannelName, s.DeviceSerialNo, s.Type, s.Color, s.TimestampTicks, s.Value })
             .Take(INITIAL_LOAD_POINTS)
             .AsEnumerable())
         {
             var key = (sample.DeviceSerialNo, sample.ChannelName);
-            var deltaTime = (sample.TimestampTicks - firstTicks) / 10000.0;
-
-            if (points.TryGetValue(key, out var channelPoints))
+            if (!points.TryGetValue(key, out var channelPoints))
             {
-                channelPoints.Add(new DataPoint(deltaTime, sample.Value));
+                channelPoints = [];
+                points[key] = channelPoints;
+                discovered.Add(new SessionChannelInfo(sample.ChannelName, sample.DeviceSerialNo, sample.Type, sample.Color));
             }
+
+            channelPoints.Add(new DataPoint((sample.TimestampTicks - firstTicks) / 10000.0, sample.Value));
         }
+
+        var channels = DeduplicateChannelInfo(discovered);
 
         var totalSampleCount = readableQuery.Count();
 

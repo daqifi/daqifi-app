@@ -349,8 +349,8 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             var localDeviceFrequency = _sessionDataRepository.LoadSessionDeviceFrequency(session.ID);
 
             // ── Phase 1: Fast initial load (<1s) ──────────────────────────
-            // Discover the channels at the first timestamp, load a small initial batch for immediate
-            // display, and count the session's samples. The EF/ADO read work (including the #572
+            // Load a small initial batch for immediate display, discover the channels in it (#677),
+            // and count the session's samples. The EF/ADO read work (including the #572
             // duplicate-channel collapse) lives in SessionDataRepository; here we build the plot
             // series/legend around the points it returns, then swap them to shared state on the UI
             // thread atomically so there is no shared mutable state between threads.
