@@ -301,7 +301,8 @@ internal static partial class HeadlessBench
         main.KeyTextInput("Bench burner");
         Pump();
         var stored = WaitForStoredSessionName(pump.ID, "Bench burner");
-        var replaced = box?.Text == "Bench burner" && pump.Name == "Bench burner" && stored == "Bench burner";
+        var typedBox = box?.Text;
+        var replaced = typedBox == "Bench burner" && pump.Name == "Bench burner" && stored == "Bench burner";
 
         // While the drawer is open the session being renamed stays listed and selected, though it
         // no longer matches; when the drawer closes, the search runs again and it goes (#732 review).
@@ -309,8 +310,8 @@ internal static partial class HeadlessBench
         shell.CloseLoggedSessionSettingsCommand.Execute(null);
         PumpFor(TimeSpan.FromMilliseconds(200));
         var afterClose = Describe(list);
-        var refiltered = Listed(list).Count == 0 && shell.HasNoSessionSearchMatches
-                         && shell.SessionSearchNoMatchText == "No sessions match 'Pump'";
+        var noMatch = shell.HasNoSessionSearchMatches ? shell.SessionSearchNoMatchText : "(none shown)";
+        var refiltered = Listed(list).Count == 0 && noMatch == "No sessions match 'Pump'";
         shell.ClearSessionSearchCommand.Execute(null);
         Pump();
 
@@ -318,9 +319,9 @@ internal static partial class HeadlessBench
                                       && keptWhileEditing && refiltered,
              $"searched 'Pump' (only '{KeysSeedNames[0]}' listed={searched}); F2 on it (drawer closed before={closedBefore}): " +
              $"drawer open on it={open}, NAME box '{text}' focused={focused}, selection {selection} of {text?.Length}; " +
-             $"typed 'Bench burner': box '{box?.Text}', session '{pump.Name}', database '{stored}'; still listed and " +
+             $"typed 'Bench burner': box '{typedBox}', session '{pump.Name}', database '{stored}'; still listed and " +
              $"selected while the drawer is open={keptWhileEditing}; drawer closed: {afterClose}, " +
-             $"no-match message='{(shell.HasNoSessionSearchMatches ? shell.SessionSearchNoMatchText : "")}' (refiltered={refiltered})",
+             $"message '{noMatch}' (refiltered={refiltered})",
              shot);
     }
 
