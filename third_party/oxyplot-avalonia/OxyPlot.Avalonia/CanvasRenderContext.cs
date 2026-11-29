@@ -63,8 +63,8 @@ namespace OxyPlot.Avalonia
         /// <summary>
         /// The <see cref="MeasureText" /> results. Safe to cache: MeasureText measures a TextBlock that is never
         /// attached to the visual tree, so no inherited font, style or render scaling can change its result, which
-        /// depends only on the key. Not thread-safe; it needs no lock because creating that TextBlock already
-        /// restricts MeasureText to the UI thread.
+        /// depends only on the key. Not thread-safe, like the rest of this class: one instance draws into one
+        /// canvas from one thread at a time.
         /// </summary>
         private readonly Dictionary<(string, string, double, double), OxySize> measureTextCache = new Dictionary<(string, string, double, double), OxySize>();
 
