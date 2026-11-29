@@ -118,9 +118,7 @@ public static class DatabaseMigrator
     // @port: Daqifi.Desktop.Logger.DatabaseMigrator.ApplyMigrations
     public static void ApplyMigrations(IDbContextFactory<LoggingContext> contextFactory, string databasePath)
     {
-        // Checkpoint BEFORE the backup. In WAL mode the newest commits can still be in "-wal" (after
-        // a crash, for example), and the backup copies only the main file. A backup taken first
-        // misses them, and a rollback onto it then deletes them.
+        // The backup reads through the WAL, so it is complete whether or not this checkpoint finishes.
         CheckpointWal(databasePath);
         var backupPath = BackupDatabase(databasePath);
         var quarantinedBefore = QuarantinedDatabasePath;
@@ -696,8 +694,14 @@ public static class DatabaseMigrator
     }
 
     /// <summary>
-    /// Creates a backup copy of the SQLite database file before applying migrations.
+    /// Creates a backup copy of the SQLite database before applying migrations.
     /// </summary>
+    /// <remarks>
+    /// Made with SQLite's online backup API, not a file copy. In WAL mode the newest commits can be
+    /// in "-wal" rather than the main file, and a checkpoint cannot always move them (another
+    /// connection's read snapshot stops it). The backup API reads through the WAL, so the backup
+    /// always holds every committed row.
+    /// </remarks>
     /// <returns>The backup file path, or null if no backup was created.</returns>
     // @port: Daqifi.Desktop.Logger.DatabaseMigrator.BackupDatabase
     private static string BackupDatabase(string databasePath)
@@ -710,7 +714,13 @@ public static class DatabaseMigrator
             }
 
             var backupPath = databasePath + ".migration-backup";
-            File.Copy(databasePath, backupPath, overwrite: true);
+            File.Delete(backupPath);
+
+            using var source = new SqliteConnection(UnpooledConnectionString(databasePath));
+            using var destination = new SqliteConnection(UnpooledConnectionString(backupPath));
+            source.Open();
+            destination.Open();
+            source.BackupDatabase(destination);
             return backupPath;
         }
         catch (Exception ex)
@@ -792,8 +802,9 @@ public static class DatabaseMigrator
             {
                 SqliteConnection.ClearAllPools();
 
-                // The WAL was checkpointed before the backup, so a "-wal" now holds only pages the
-                // failed migration wrote. Left beside the restored file, SQLite would replay them into it.
+                // The backup holds every row committed before the migration (BackupDatabase reads
+                // through the WAL), so a "-wal" adds nothing the backup lacks. Left beside the restored
+                // file, SQLite would replay its pages — the failed migration's — into it.
                 File.Delete(databasePath + "-wal");
                 File.Delete(databasePath + "-shm");
                 File.Copy(backupPath, databasePath, overwrite: true);

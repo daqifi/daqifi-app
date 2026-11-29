@@ -3,10 +3,8 @@
 // DO NOT manually delete the `// @port:` markers — they link symbols back to
 // the correspondence map.
 
-using System.Data.Common;
 using Daqifi.Desktop.Channel;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Diagnostics;
 
 namespace Daqifi.Desktop.Logger;
 
@@ -16,13 +14,6 @@ public class LoggingContext : DbContext
     public LoggingContext(DbContextOptions<LoggingContext> options) : base(options)
     {
     }
-
-    /// <summary>
-    /// Adds <see cref="WalSynchronousNormal"/> to every context, whoever built its options: the
-    /// desktop and mobile hosts, the bench seed and the tests all get it from this one place.
-    /// </summary>
-    protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder) =>
-        optionsBuilder.AddInterceptors(WalSynchronousNormal.Instance);
 
     // @port: Daqifi.Desktop.Logger.LoggingContext.OnModelCreating
     protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -114,45 +105,4 @@ public class LoggingContext : DbContext
 
     // @port: Daqifi.Desktop.Logger.LoggingContext.SessionDeviceMetadata
     public DbSet<SessionDeviceMetadata> SessionDeviceMetadata => Set<SessionDeviceMetadata>();
-
-    /// <summary>
-    /// Sets <c>PRAGMA synchronous = NORMAL</c> on each connection EF opens to a database in WAL mode
-    /// (see <see cref="DatabaseMigrator.EnableWriteAheadLog"/>).
-    /// </summary>
-    /// <remarks>
-    /// The setting belongs to the connection, not to the file, so it is applied on every open. In WAL
-    /// mode NORMAL is SQLite's recommended setting: a commit no longer waits for an fsync, and a power
-    /// cut can lose only the last commits, never corrupt the file. In the old rollback (DELETE) mode
-    /// NORMAL CAN corrupt the file on a power cut, so a database that stayed in that mode (WAL could
-    /// not be enabled) keeps SQLite's FULL default.
-    /// </remarks>
-    private sealed class WalSynchronousNormal : DbConnectionInterceptor
-    {
-        internal static readonly WalSynchronousNormal Instance = new();
-
-        public override void ConnectionOpened(DbConnection connection, ConnectionEndEventData eventData) =>
-            Apply(connection);
-
-        public override Task ConnectionOpenedAsync(
-            DbConnection connection,
-            ConnectionEndEventData eventData,
-            CancellationToken cancellationToken = default)
-        {
-            Apply(connection);
-            return Task.CompletedTask;
-        }
-
-        private static void Apply(DbConnection connection)
-        {
-            using var command = connection.CreateCommand();
-            command.CommandText = "PRAGMA journal_mode;";
-            if (!string.Equals(command.ExecuteScalar() as string, "wal", StringComparison.OrdinalIgnoreCase))
-            {
-                return;
-            }
-
-            command.CommandText = "PRAGMA synchronous = NORMAL;";
-            command.ExecuteNonQuery();
-        }
-    }
 }

@@ -93,31 +93,17 @@ public sealed class WriteAheadLogTests : IDisposable
     }
 
     /// <summary>
-    /// The mode is stored in the file, and each EF connection to it then uses
-    /// <c>synchronous = NORMAL</c>. Paired with the next test, so the interceptor's condition is
-    /// pinned in both directions.
+    /// The mode is stored in the file, so every later connection and launch uses it. Each sample
+    /// commit keeps SQLite's FULL setting: a commit the writer reports as done survives a power cut.
+    /// WAL alone removes the reader/writer block; NORMAL would trade that durability for speed.
     /// </summary>
     [Fact]
-    public void Wal_mode_persists_in_the_file_and_contexts_use_synchronous_normal()
+    public void Wal_mode_persists_in_the_file_and_commits_stay_fully_synchronous()
     {
         var contexts = TestDatabase.Contexts(DatabasePath);
         StartUpDatabase(contexts);
 
         Assert.Equal("wal", RawPragma("journal_mode"));
-        Assert.Equal(1L, ContextPragma(contexts, "synchronous"));
-    }
-
-    /// <summary>
-    /// A database that is not in WAL mode keeps SQLite's FULL default: in rollback mode NORMAL can
-    /// corrupt the file on a power cut.
-    /// </summary>
-    [Fact]
-    public void A_database_left_in_rollback_mode_keeps_synchronous_full()
-    {
-        var contexts = TestDatabase.Contexts(DatabasePath);
-        DatabaseMigrator.ApplyMigrations(contexts, DatabasePath);
-
-        Assert.Equal("delete", RawPragma("journal_mode"));
         Assert.Equal(2L, ContextPragma(contexts, "synchronous"));
     }
 
@@ -175,6 +161,48 @@ public sealed class WriteAheadLogTests : IDisposable
 
         using var context = TestDatabase.Contexts(crashed).CreateDbContext();
         Assert.Equal(50, context.Samples.Count());
+    }
+
+    /// <summary>
+    /// A checkpoint does not always finish: another connection's older read snapshot stops it, and
+    /// the newer commits stay in <c>-wal</c>. A backup that copied the main file missed them, and the
+    /// rollback of a failed migration then deleted the <c>-wal</c> that held them. The backup now reads
+    /// through the WAL (SQLite's backup API), so it holds them.
+    /// </summary>
+    [Fact]
+    public void A_failed_migration_keeps_commits_a_blocked_checkpoint_left_in_the_wal()
+    {
+        var contexts = TestDatabase.Contexts(DatabasePath);
+        StartUpDatabase(contexts);
+        SeedSession(contexts, rows: 50);
+
+        // Another connection's read snapshot, taken before the next 25 rows are committed.
+        using var reader = new SqliteConnection(TestDatabase.ConnectionString(DatabasePath));
+        reader.Open();
+        using (var begin = reader.CreateCommand())
+        {
+            begin.CommandText = "BEGIN; SELECT COUNT(*) FROM Samples;";
+            begin.ExecuteScalar();
+        }
+
+        using (var context = contexts.CreateDbContext())
+        {
+            context.Samples.AddRange(Enumerable.Range(0, 25).Select(i => Sample(i)));
+            context.SaveChanges();
+        }
+
+        Assert.Throws<IOException>(() => DatabaseMigrator.ApplyMigrations(new FailingContexts(), DatabasePath));
+
+        using (var rollback = reader.CreateCommand())
+        {
+            rollback.CommandText = "ROLLBACK;";
+            rollback.ExecuteNonQuery();
+        }
+
+        reader.Close();
+
+        using var check = contexts.CreateDbContext();
+        Assert.Equal(75, check.Samples.Count());
     }
 
     /// <summary>The startup sequence of <c>App</c>: migrate, then switch to WAL.</summary>
