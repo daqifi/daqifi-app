@@ -563,6 +563,17 @@ captures once and verifies against the one for the current host, failing on a ch
 screen, a missing one, and one the baseline does not list (`shasum -c` only checks the
 names it was given, so the extra-file direction is checked separately).
 
+Nine screens were re-recorded 2026-11-29 (macOS 26.5, Apple silicon, .NET SDK 10.0.303) because
+`FontFamily="Consolas"` now draws in Menlo on macOS (`Daqifi.Avalonia/Services/AppFonts.cs`,
+which the harness calls like the app heads do). Before, macOS had no Consolas and drew Helvetica.
+The nine screens: `desktop-8-livegraph-settings-flyout` and `desktop-min-8-livegraph-settings-flyout`
+(the precision value), `devicelogs-2` to `-5` (the device serial number), and
+`dialog-connect-usb-idle`, `dialog-connect-usb-error` and `dialog-connect-manual-usb-error` (the
+device name on the USB tile, and the port text box on the Manual tab). The other thirty-one hashes did not move. That includes the mobile
+screens, which use `MonoFontFamily`: it already drew Menlo on macOS. `main` at `0147f21`
+reproduced the manifest on all forty on the same host, five `--determinism` runs agreed on all
+forty after the change, and the hashes are from determinism run 1.
+
 `desktop-6-settings-drawer`, `desktop-min-6-settings-drawer`, `mobile-landscape-1-stream` and
 `mobile-portrait-1-stream` were re-recorded 2026-11-29 (macOS 26.5, Apple silicon, .NET SDK
 10.0.303) for the version change from 3.3.0 to 4.0.0 (#709). These are the four screens that show
