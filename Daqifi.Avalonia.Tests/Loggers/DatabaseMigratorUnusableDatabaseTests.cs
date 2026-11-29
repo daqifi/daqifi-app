@@ -99,8 +99,9 @@ public class DatabaseMigratorUnusableDatabaseTests : IDisposable
     /// The invariant that protects the replacement database: nothing belonging to the damaged file
     /// is left beside the live path. A stale journal is not inert — SQLite rolls back a hot
     /// <c>-journal</c> and replays a <c>-wal</c> whose header still checksums, either way writing
-    /// the old file's pages into the new one. <c>-journal</c> is the one this app can actually
-    /// produce: nothing here sets <c>journal_mode</c>, so SQLite's default DELETE mode applies.
+    /// the old file's pages into the new one. The app runs in WAL mode, so <c>-wal</c> and <c>-shm</c>
+    /// are the usual sidecars; <c>-journal</c> comes from a database still in SQLite's default DELETE
+    /// mode (written by an older version, or one that could not switch to WAL).
     /// </summary>
     [Fact]
     public void PrepareMigration_LeavesNoJournalBesideTheReplacementDatabase()

@@ -39,6 +39,19 @@ source pinned at a commit is the safer supply chain.
   its own `Directory.Build.props`, so it does not inherit the repo-root one)
   and pins `AvaloniaUseCompiledBindingsByDefault=false` — see below.
 - `OxyPlot.Avalonia.csproj.DotSettings` dropped.
+- `CanvasRenderContext.cs`: the constructor sets
+  `BalancedLineDrawingThicknessLimit` to `0` (upstream: `3.5`). With `3.5`,
+  every line thinner than 3.5 px (a `LineSeries` is 2 px by default) went to
+  `DrawLineBalanced`, which split it into up to `MaxPolylinesPerLine` (64)
+  separate `Polyline` controls. At 16 channels that was about 1000 new controls
+  per redraw, each one styled, measured, clipped and attached. The split is a
+  WPF workaround: its comment says it is there "to improve WPF performance",
+  and upstream OxyPlot's own WPF screen renderer dropped it in 2.1 (#1673) and
+  draws each line as one `Path`; only its XAML-export context kept it. On
+  Avalonia's Skia renderer one long path is cheap, so each line is now one
+  `Polyline` again. The anti-aliasing decision is the same call in both paths.
+  `DrawLineBalanced` is left in place (unused) to keep the diff from upstream
+  small; set the property above 0 to bring it back.
 
 ### Avalonia 12 support (applied 2026-07-28, port issue #71)
 
@@ -66,6 +79,27 @@ Verified after the upgrade: `PngExporter` (the app's session-PNG export, which
 PR #74 does **not** cover — it renders off the visual tree via
 `RenderTargetBitmap.Render` + `Save`) produces a valid 25 KB PNG under 12.0.5,
 and `PlotView` draws live series on a real device at 16 ch @ 100 Hz (port #72).
+
+### Render performance (applied 2026-11-29)
+
+Two changes in `CanvasRenderContext.cs`. Neither changes what is drawn.
+
+- `DrawLineBalanced` called `ShouldUseAntiAliasingForLine(edgeRenderingMode, points)`
+  once per point. That call scans the whole point list (`IsStraightLine`) and only
+  stops early at the first diagonal segment, so a line made only of horizontal and
+  vertical segments (a decimated digital channel) cost O(n²). It is now computed
+  once before the loop, as `DrawLine` already does. The result cannot change
+  inside the loop: it depends only on the mode and the points, and the loop does
+  not modify either.
+- `MeasureText` caches its result per instance, keyed by
+  (text, font family, font size, font weight), and clears the cache when it
+  reaches 1024 entries. This is safe because the `TextBlock` it measures is never
+  attached to the visual tree: no inherited font, style or render scaling can
+  change the result. `DrawText` is deliberately not cached. Its `TextBlock` is
+  attached to the canvas, so its measured size does depend on inherited
+  properties and on the render scaling (layout rounding).
+
+If upstream is re-synced, re-apply both, or check that upstream fixed them.
 
 ## Retire when
 

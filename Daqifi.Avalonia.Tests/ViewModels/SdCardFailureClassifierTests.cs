@@ -4,6 +4,8 @@ using Daqifi.Core.Device.SdCard;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Loggers;
 using Daqifi.Desktop.ViewModels;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
 using Xunit;
 
 namespace Daqifi.Avalonia.Tests.ViewModels;
@@ -325,13 +327,145 @@ public class SdCardFailureClassifierTests
     [Fact]
     public void A_device_condition_still_wins_over_the_parse_arm()
     {
-        // The parse arm sits last-but-one, above the default. It must not shadow any of Core's SD
-        // types — this one would be the casualty, since a refused transfer is not a refused file.
+        // The parse arm sits below Core's SD types, above the default. It must not shadow any of
+        // them — this one would be the casualty, since a refused transfer is not a refused file.
         var failure = SdCardFailureClassifier.Classify(new SdCardNotPresentException([]));
 
         Assert.Equal(SdCardState.NotPresent, failure.State);
         Assert.Equal(SdCardFailureClassifier.NO_CARD_GUIDANCE, failure.Guidance);
     }
+
+    #endregion
+
+    #region A local storage fault is about this computer, not the device
+
+    // #698: an import whose database write failed on this computer took the default arm and told
+    // the user to "check the device connection" over a device that was fine.
+
+    [Fact]
+    public void A_real_sqlite_full_disk_is_an_expected_condition_about_this_computer()
+    {
+        // A real SQLITE_FULL, not a constructed one: max_page_count makes SQLite report "database
+        // or disk is full" exactly as it does for a full disk, so this pins the shape SQLite
+        // actually throws, not the shape this test assumes.
+        var full = RealSqliteFull();
+        Assert.Equal(13, full.SqliteErrorCode);
+
+        var failure = SdCardFailureClassifier.Classify(full);
+
+        Assert.Equal(SdCardFailureClassifier.LOCAL_DISK_FULL_GUIDANCE, failure.Guidance);
+        Assert.DoesNotContain("device", failure.Guidance, StringComparison.OrdinalIgnoreCase);
+        // A full disk is the user's environment, not a defect: Warning, no Sentry issue.
+        Assert.True(failure.IsExpectedDeviceCondition);
+        Assert.False(failure.IsCardUnavailable);
+    }
+
+    [Fact]
+    public void A_sqlite_disk_io_error_points_at_this_computer_but_keeps_the_error_path()
+    {
+        // Reproduced in #682: the dialog said "check the device connection". The cause there was a
+        // race in this app, so the guidance changes but the Error/Sentry report must stay.
+        var failure = SdCardFailureClassifier.Classify(new SqliteException("SQLite Error 10: 'disk I/O error'.", 10));
+
+        Assert.Equal(SdCardFailureClassifier.LOCAL_DATABASE_GUIDANCE, failure.Guidance);
+        Assert.DoesNotContain("device", failure.Guidance, StringComparison.OrdinalIgnoreCase);
+        Assert.False(failure.IsExpectedDeviceCondition);
+        Assert.False(failure.IsCardUnavailable);
+    }
+
+    [Fact]
+    public void A_read_only_database_points_at_this_computer_but_keeps_the_error_path()
+    {
+        // SQLITE_READONLY is also what SQLite reports when the file is moved while it is open,
+        // which an app race can cause, so it is not downgraded.
+        var failure = SdCardFailureClassifier.Classify(
+            new SqliteException("SQLite Error 8: 'attempt to write a readonly database'.", 8));
+
+        Assert.Equal(SdCardFailureClassifier.LOCAL_DATABASE_GUIDANCE, failure.Guidance);
+        Assert.False(failure.IsExpectedDeviceCondition);
+    }
+
+    [Fact]
+    public void A_full_disk_wrapped_by_save_changes_is_still_a_full_disk()
+    {
+        // EF Core's SaveChanges (the session row the import creates first) wraps the SQLite error.
+        var failure = SdCardFailureClassifier.Classify(new DbUpdateException("save failed", RealSqliteFull()));
+
+        Assert.Equal(SdCardFailureClassifier.LOCAL_DISK_FULL_GUIDANCE, failure.Guidance);
+        Assert.True(failure.IsExpectedDeviceCondition);
+    }
+
+    [Fact]
+    public void A_disk_full_io_exception_is_a_full_disk()
+    {
+        // The device import writes the download to a temporary file before it parses it.
+        var failure = SdCardFailureClassifier.Classify(DiskFullIOException());
+
+        Assert.Equal(SdCardFailureClassifier.LOCAL_DISK_FULL_GUIDANCE, failure.Guidance);
+        Assert.True(failure.IsExpectedDeviceCondition);
+        Assert.False(failure.IsCardUnavailable);
+    }
+
+    [Fact]
+    public void Any_other_io_exception_keeps_the_default_arm()
+    {
+        // A serial port reports its faults as IOException too, so only the disk-full code is
+        // about this computer. The message alone proves nothing.
+        var failure = SdCardFailureClassifier.Classify(new IOException("No space left on device"));
+
+        Assert.Equal(SdCardFailureClassifier.UNEXPECTED_FAILURE_GUIDANCE, failure.Guidance);
+        Assert.False(failure.IsExpectedDeviceCondition);
+    }
+
+    [Fact]
+    public void The_import_from_disk_and_the_device_import_give_one_sentence_for_one_fault()
+    {
+        // IMPORT SD LOG calls ClassifyLocalStorageFault directly; DEVICE LOGS goes through Classify.
+        foreach (var fault in new Exception[] { RealSqliteFull(), new SqliteException("disk I/O error", 10), DiskFullIOException() })
+        {
+            var direct = SdCardFailureClassifier.ClassifyLocalStorageFault(fault);
+            Assert.NotNull(direct);
+            Assert.Equal(direct, SdCardFailureClassifier.Classify(fault));
+        }
+    }
+
+    [Theory]
+    [InlineData(SdCardFailureClassifier.LOCAL_DISK_FULL_GUIDANCE)]
+    [InlineData(SdCardFailureClassifier.LOCAL_DATABASE_GUIDANCE)]
+    public void Storage_guidance_says_a_partial_session_may_remain(string guidance)
+    {
+        // A fault after the first committed batch keeps those samples in an incomplete session,
+        // and a retry adds a second session. So the sentence must not claim nothing was saved.
+        Assert.Contains("incomplete import", guidance, StringComparison.Ordinal);
+        Assert.Contains("import could not finish", guidance, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_device_fault_is_not_a_local_storage_fault()
+    {
+        Assert.Null(SdCardFailureClassifier.ClassifyLocalStorageFault(new TransportNotConnectedException()));
+        Assert.Null(SdCardFailureClassifier.ClassifyLocalStorageFault(new TimeoutException()));
+        // Only the SaveChanges shape is unwrapped: a SqliteException carried by something else did
+        // not come from the import's own write.
+        Assert.Null(SdCardFailureClassifier.ClassifyLocalStorageFault(
+            new InvalidOperationException("wrapped", new SqliteException("disk I/O error", 10))));
+    }
+
+    /// <summary>A genuine SQLITE_FULL, from an in-memory database capped at two pages.</summary>
+    internal static SqliteException RealSqliteFull()
+    {
+        using var connection = new SqliteConnection(TestDatabase.ConnectionString(":memory:"));
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "PRAGMA max_page_count = 2; CREATE TABLE t (v BLOB);";
+        command.ExecuteNonQuery();
+        command.CommandText = "INSERT INTO t VALUES (randomblob(65536));";
+        return Assert.Throws<SqliteException>(() => command.ExecuteNonQuery());
+    }
+
+    /// <summary>The OS code .NET puts on a full-disk IOException: ENOSPC, or Win32 ERROR_DISK_FULL.</summary>
+    internal static IOException DiskFullIOException() =>
+        new("No space left on device", OperatingSystem.IsWindows() ? unchecked((int)0x80070070) : 28);
 
     #endregion
 

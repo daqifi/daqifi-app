@@ -12,8 +12,6 @@ using Daqifi.Core.Export;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Logger;
-using Avalonia.Media;
-using Avalonia.Media.Immutable;
 using Brush = Avalonia.Media.IBrush;
 using ChannelDirection = Daqifi.Core.Channel.ChannelDirection;
 
@@ -95,30 +93,14 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
     /// </summary>
     [ObservableProperty] private bool _isLoggingActive;
 
-    // @port: Daqifi.Desktop.ViewModels.ChannelsPaneViewModel.BuildPalette
-    private static readonly Brush[] ColorPaletteBrushes = BuildPalette(
-    [
-        "#4A9EFF", "#4ADE80", "#F59E0B", "#F43F5E",
-        "#A855F7", "#06B6D4", "#EC4899", "#FACC15",
-    ]);
-
     /// <summary>
-    /// The palette shown in the settings drawer. Exposed as an instance
-    /// property so WPF's Binding engine can resolve it via the DataContext.
+    /// The palette shown in the settings drawer. It is the same palette new channels are
+    /// coloured from, so the drawer's "current colour" ring always finds the channel's colour
+    /// (issue #430). Exposed as an instance property so the binding resolves it via the
+    /// DataContext.
     /// </summary>
     // @port: Daqifi.Desktop.ViewModels.ChannelsPaneViewModel.Palette
-    public Brush[] Palette => ColorPaletteBrushes;
-
-    private static Brush[] BuildPalette(string[] hexes)
-    {
-        var result = new Brush[hexes.Length];
-        for (var i = 0; i < hexes.Length; i++)
-        {
-            // WPF BrushConverter + Freeze() → ImmutableSolidColorBrush (born frozen).
-            result[i] = new ImmutableSolidColorBrush(Color.Parse(hexes[i]));
-        }
-        return result;
-    }
+    public Brush[] Palette => ChannelColorManager.Instance.Brushes;
 
     /// <summary>Toggles the clicked channel between active and inactive.</summary>
     // @port: Daqifi.Desktop.ViewModels.ChannelsPaneViewModel.ToggleChannelCommand

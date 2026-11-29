@@ -5,6 +5,7 @@
 
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Daqifi.Desktop.ViewModels;
 
 namespace Daqifi.Desktop.View.Prototype;
@@ -40,5 +41,22 @@ public partial class ChannelsPanePrototype : UserControl
             disposable.Dispose();
             DataContext = null;
         }
+    }
+}
+
+/// <summary>
+/// The control under a channel tile. It gives the tile keyboard focus, Space and Enter, and a
+/// toggle-button automation peer, so a keyboard or screen-reader user can switch a channel.
+/// </summary>
+/// <remarks>
+/// The checked state is bound to the channel's <c>IsActive</c> and nothing else sets it. A click
+/// runs <c>ToggleChannelCommand</c> but does not flip the state itself. Core 2.0 can apply the
+/// switch after the click returns, and it can refuse it, so a state that flipped on the click
+/// would tell a screen reader "active" for a channel that is not.
+/// </remarks>
+public sealed class ChannelTileToggle : ToggleButton
+{
+    protected override void Toggle()
+    {
     }
 }

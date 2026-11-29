@@ -39,12 +39,30 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     /// </summary>
     private CancellationTokenSource? _cts;
 
-    // When true, every session is written as a separate "{session}.csv" file inside the
-    // directory named by <see cref="ExportFilePath"/>, regardless of how many sessions are
-    // being exported. Set only by the UI-test export hook (<see cref="ExportToDirectoryAsync"/>)
-    // so a single-session export through the hook still lands in a directory the harness owns;
-    // the interactive dialog leaves this false and keeps the file/directory-per-count behaviour.
-    private bool _forceDirectoryLayout;
+    // When true, <see cref="ExportFilePath"/> is a folder and every session is written into it as
+    // its own "{session}.csv"; when false it is the one CSV file. True for the "Export All" dialog,
+    // whose Browse is a folder picker, and for the UI-test export hook
+    // (<see cref="ExportToDirectoryAsync"/>). It used to follow the session COUNT instead, so
+    // "Export All" with exactly one logged session tried to write the CSV over the folder the user
+    // had just picked, and failed.
+    private bool _writesIntoFolder;
+
+    /// <summary>
+    /// Where this dialog remembers its choices, or null when it neither reads nor writes any. Set by
+    /// <see cref="ApplyRememberedChoices"/>: the dialogs the app opens always have one, and a unit
+    /// test has one only when it asks, so tests never share a file or export into a real folder.
+    /// </summary>
+    private ExportChoicesStore? _choicesStore;
+
+    /// <summary>The last file the save panel returned; see <see cref="AcceptPickedFile"/>.</summary>
+    private string? _replaceConfirmedPath;
+
+    /// <summary>
+    /// How many <c>"name (n).csv"</c> names the pre-filled path tries before it gives up and leaves
+    /// the box empty. A folder that already holds this many exports of one session is not one to
+    /// guess in.
+    /// </summary>
+    private const int MAX_FREE_NAME_ATTEMPTS = 1000;
 
     /// <summary>
     /// How a selected session's id becomes the display name its CSV is named after. Defaults to
@@ -167,13 +185,16 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
         _loggingContext = App.ServiceProvider.GetRequiredService<IDbContextFactory<LoggingContext>>();
         _sessionsIds = [sessionId];
         BrowseCommand = BrowseExportPathCommand;
+        ApplyRememberedChoices(ExportChoicesStore.Default, DocumentsFolder());
     }
 
     public ExportDialogViewModel(IEnumerable<LoggingSession> sessions)
     {
         _loggingContext = App.ServiceProvider.GetRequiredService<IDbContextFactory<LoggingContext>>();
         _sessionsIds = sessions.Select(s => s.ID).ToList();
+        _writesIntoFolder = true;
         BrowseCommand = BrowseExportDirectoryCommand;
+        ApplyRememberedChoices(ExportChoicesStore.Default, DocumentsFolder());
     }
 
     /// <summary>
@@ -210,7 +231,122 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
         _loggingContext = loggingContext;
         _sessionsIds = sessions.Select(s => s.ID).ToList();
         _sessionNameLookup = id => sessions.FirstOrDefault(s => s.ID == id)?.Name;
+        _writesIntoFolder = true;
         BrowseCommand = BrowseExportDirectoryCommand;
+    }
+    #endregion
+
+    #region Remembered Choices
+    /// <summary>
+    /// Opens the dialog ready to export: the choices of the last export that worked, and a
+    /// destination in the folder it wrote to. Without this the path box was empty and Export stayed
+    /// disabled until the user pressed Browse, on every open, and the timestamp format and the
+    /// averaging went back to their defaults each time.
+    /// </summary>
+    /// <remarks>
+    /// The folder is the remembered one if it still exists, else <paramref name="fallbackFolder"/>,
+    /// else none, and the box stays empty as before. A one-session export gets the session's own
+    /// file name in that folder, or the first free <c>"name (n).csv"</c>: the save panel asks before
+    /// it replaces a file, and a path nobody picked must not replace one without asking. An export
+    /// of several sessions gets the folder itself, as the folder picker would give it.
+    /// </remarks>
+    /// <param name="store">Where the choices are read from now, and saved to after an export that worked.</param>
+    /// <param name="fallbackFolder">The folder to use when none is remembered or it is gone.</param>
+    internal void ApplyRememberedChoices(ExportChoicesStore store, string? fallbackFolder)
+    {
+        _choicesStore = store;
+
+        var choices = store.Load();
+        if (choices != null)
+        {
+            ExportRelativeTime = choices.RelativeTime;
+            ExportAverageSelected = choices.Average;
+            ExportAllSelected = !choices.Average;
+            if (choices.AverageWindow >= MINIMUM_AVERAGE_WINDOW)
+            {
+                AverageQuantityText = choices.AverageWindow.ToString(CultureInfo.CurrentCulture);
+            }
+        }
+
+        var folder = UsableFolder(choices?.Folder) ?? UsableFolder(fallbackFolder);
+        if (folder == null) { return; }
+
+        if (_writesIntoFolder)
+        {
+            ExportFilePath = folder;
+            return;
+        }
+
+        var sessionId = _sessionsIds[0];
+        ExportFilePath = FreeCsvPath(folder, SuggestedFileNames.SessionCsv(_sessionNameLookup(sessionId), sessionId)) ?? string.Empty;
+    }
+
+    /// <summary><paramref name="folder"/> if it is a full path to a folder that exists, else null.</summary>
+    private static string? UsableFolder(string? folder) =>
+        !string.IsNullOrWhiteSpace(folder) && Path.IsPathFullyQualified(folder) && Directory.Exists(folder)
+            ? folder
+            : null;
+
+    /// <summary>
+    /// <paramref name="fileName"/> in <paramref name="folder"/> if nothing there has that name, else
+    /// the first free <c>"name (n).csv"</c> from n = 2, or null when none of those is free either.
+    /// The suffix is <see cref="ExportFileNamer.WithSuffix"/>'s, so the name still fits the file system.
+    /// </summary>
+    internal static string? FreeCsvPath(string folder, string fileName)
+    {
+        var candidate = Path.Combine(folder, fileName);
+        if (!Path.Exists(candidate)) { return candidate; }
+
+        var stem = Path.GetFileNameWithoutExtension(fileName);
+        var extension = Path.GetExtension(fileName);
+        for (var n = 2; n < 2 + MAX_FREE_NAME_ATTEMPTS; n++)
+        {
+            candidate = Path.Combine(folder, ExportFileNamer.WithSuffix(stem, n, extension, "Session") + extension);
+            if (!Path.Exists(candidate)) { return candidate; }
+        }
+
+        return null;
+    }
+
+    /// <summary>The user's Documents folder, or their home folder where there is none.</summary>
+    private static string? DocumentsFolder()
+    {
+        var documents = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+        return string.IsNullOrEmpty(documents) ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) : documents;
+    }
+
+    /// <summary>
+    /// The folder the destination is: the box itself when it names a folder, else the folder the
+    /// file is in. Not checked here; <see cref="UsableFolder"/> checks it where it is used.
+    /// </summary>
+    private string? DestinationFolder() =>
+        Directory.Exists(ExportFilePath) ? ExportFilePath : Path.GetDirectoryName(ExportFilePath);
+
+    /// <summary>
+    /// Where a picker opens: the folder of the path in the box, so Browse starts where the export
+    /// would go. Null, and the picker opens where the platform chooses, when that folder is gone.
+    /// </summary>
+    private async Task<IStorageFolder?> PickerStartFolderAsync(IStorageProvider storageProvider)
+    {
+        var folder = UsableFolder(DestinationFolder());
+        if (folder == null) { return null; }
+
+        try
+        {
+            return await storageProvider.TryGetFolderFromPathAsync(folder);
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Instance.Warning(ex, $"Could not open the export picker at '{folder}'.");
+            return null;
+        }
+    }
+
+    /// <summary>Saves this export's choices for the next open, after an export that worked.</summary>
+    private void RememberChoices()
+    {
+        _choicesStore?.Save(new ExportChoices(
+            DestinationFolder(), ExportRelativeTime, ExportAverageSelected, AverageWindow));
     }
     #endregion
 
@@ -225,18 +361,58 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
         var owner = FindOwnerWindowForPicker();
         if (owner == null) { return; }
 
-        var file = await owner.StorageProvider.SaveFilePickerAsync(ExportFilePickerOptions());
+        var options = ExportFilePickerOptions();
+        options.SuggestedStartLocation = await PickerStartFolderAsync(owner.StorageProvider);
+        var file = await owner.StorageProvider.SaveFilePickerAsync(options);
 
         var path = file?.TryGetLocalPath();
         if (path == null) { return; }
 
+        AcceptPickedFile(path);
+    }
+
+    /// <summary>
+    /// Takes the file the save panel returned. The panel asks "Replace?" before it gives back a file
+    /// that exists, so a path that named a file at that moment, and only that path, may replace one.
+    /// A path that was free when the panel returned it got no such question: a file made there
+    /// afterwards is not the user's to lose (review of PR #722).
+    /// </summary>
+    internal void AcceptPickedFile(string path)
+    {
+        _replaceConfirmedPath = Path.Exists(path) ? path : null;
         ExportFilePath = path;
     }
 
     /// <summary>
-    /// What the single-session save picker is opened with. The suggested name is the session name
-    /// with one <c>.csv</c>, as on the mobile Storage tab, so the user can push Return to save (#632).
-    /// The panel used to open with an empty name field and a disabled <b>Save</b> button.
+    /// Whether the export may replace a file at <paramref name="filepath"/>: only when the user chose
+    /// that existing file in the save panel. Every other write fails rather than replace a file, up
+    /// to the final move (<see cref="OptimizedLoggingSessionExporter"/>'s <c>replaceExisting</c>).
+    /// </summary>
+    private bool ReplaceConfirmed(string filepath) =>
+        string.Equals(filepath, _replaceConfirmedPath, StringComparison.Ordinal);
+
+    /// <summary>What the user is told when the destination is a file the export may not replace.</summary>
+    private string AlreadyExistsMessage(string filepath) =>
+        $"'{Path.GetFileName(filepath)}' already exists, and it was not replaced. " + (_writesIntoFolder
+            ? "Export again to write the session under a free name."
+            : "To replace it, press Browse and choose it there. Or type another name.");
+
+    /// <summary>
+    /// True when a one-file export would replace a file that the user did not choose in the save
+    /// panel. A typed path or the pre-filled one gets no "Replace?" prompt, and the exporter moves
+    /// its file into place with overwrite, so without this check an earlier export typed back into
+    /// the box, or a file that appeared at the suggested name after the dialog opened, was replaced
+    /// without a word (review of PR #722). An Export All into a folder needs no check: every file it
+    /// writes gets a name that is free in the folder (<see cref="ExportFileNamer.NextCsvPath"/>).
+    /// </summary>
+    private bool IsUnconfirmedReplace(string filepath) =>
+        !_writesIntoFolder && Path.Exists(filepath) && !ReplaceConfirmed(filepath);
+
+    /// <summary>
+    /// What the single-session save picker is opened with. The suggested name is the CSV name in the
+    /// path box (the pre-filled one is already free in its folder), else the session name with one
+    /// <c>.csv</c>, as on the mobile Storage tab, so the user can push Return to save (#632). The
+    /// panel used to open with an empty name field and a disabled <b>Save</b> button.
     /// </summary>
     internal FilePickerSaveOptions ExportFilePickerOptions()
     {
@@ -244,7 +420,9 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
         return new FilePickerSaveOptions
         {
             Title = "Export logged data",
-            SuggestedFileName = SuggestedFileNames.SessionCsv(_sessionNameLookup(sessionId), sessionId),
+            SuggestedFileName = Path.GetExtension(ExportFilePath).Equals(".csv", StringComparison.OrdinalIgnoreCase)
+                ? Path.GetFileName(ExportFilePath)
+                : SuggestedFileNames.SessionCsv(_sessionNameLookup(sessionId), sessionId),
             DefaultExtension = "csv",
             FileTypeChoices = new[] { new FilePickerFileType("Log File") { Patterns = new[] { "*.csv" } } }
         };
@@ -260,7 +438,8 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
 
         var folders = await owner.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
         {
-            AllowMultiple = false
+            AllowMultiple = false,
+            SuggestedStartLocation = await PickerStartFolderAsync(owner.StorageProvider)
         });
 
         var path = folders.Count > 0 ? folders[0].TryGetLocalPath() : null;
@@ -300,7 +479,8 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
         AppLogger.Instance.AddBreadcrumb("export", $"Data export started ({_sessionsIds.Count} session(s))");
 
         // Resolved here rather than on the worker below because it reads LoggingManager's
-        // UI-bound session collection. It touches no file system, so it cannot block.
+        // UI-bound session collection. For Export All it also asks whether each name is already
+        // in the folder (one Path.Exists per session), so that no existing file is replaced.
         var targets = ResolveExportTargets();
 
         var cancelled = false;
@@ -361,6 +541,13 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     var reason = DescribeUnwritableDestination(filepath, out var probeError);
+                    if (reason == null && IsUnconfirmedReplace(filepath))
+                    {
+                        failureReason = AlreadyExistsMessage(filepath);
+                        AppLogger.Instance.Information($"Export stopped: {failureReason}");
+                        return;
+                    }
+
                     if (reason == null) { continue; }
 
                     failureReason = reason;
@@ -393,8 +580,18 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
                         // session's file is staged and moved into place only on success, so the
                         // failed one left nothing, and the next one is as safe to try as the first.
                         // A cancel is not a failure: it still ends the run, from the catch below.
-                        failures.Add(new ExportFailure(filepath, ex));
-                        LogSessionFailure(session.ID, filepath, ex);
+                        // A file that appeared at the destination after the checks above, which the
+                        // final move refused to replace. Said plainly, and not an error to report.
+                        var appeared = ex is IOException && !ReplaceConfirmed(filepath) && Path.Exists(filepath);
+                        failures.Add(new ExportFailure(filepath, ex, appeared ? AlreadyExistsMessage(filepath) : null));
+                        if (appeared)
+                        {
+                            AppLogger.Instance.Warning(ex, $"Export of session {session.ID} did not replace '{filepath}', which appeared during the export.");
+                        }
+                        else
+                        {
+                            LogSessionFailure(session.ID, filepath, ex);
+                        }
                     }
                 }
             }, cancellationToken);
@@ -470,6 +667,7 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
             // flips true in between).
             if (!cancelled)
             {
+                if (!failed) { RememberChoices(); }
                 ExportSucceeded = !failed;
                 ExportResultMessage = failed
                     ? failureReason ?? "Export failed. Please try again."
@@ -579,7 +777,8 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     private bool ExportAllSamples(LoggingSession session, string filepath, IProgress<int> progress, CancellationToken cancellationToken, int sessionIndex, int totalSessions)
     {
         var loggingSessionExporter = new OptimizedLoggingSessionExporter(_loggingContext);
-        return loggingSessionExporter.ExportLoggingSession(session, filepath, ExportRelativeTime, progress, cancellationToken, sessionIndex, totalSessions);
+        return loggingSessionExporter.ExportLoggingSession(session, filepath, ExportRelativeTime, progress, cancellationToken, sessionIndex, totalSessions,
+            replaceExisting: ReplaceConfirmed(filepath));
     }
 
     /// <returns>Whether the CSV was written; see <see cref="OptimizedLoggingSessionExporter.ExportAverageSamples"/>.</returns>
@@ -587,7 +786,8 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     private bool ExportAverageSamples(LoggingSession session, string filepath, IProgress<int> progress, CancellationToken cancellationToken, int sessionIndex, int totalSessions)
     {
         var loggingSessionExporter = new OptimizedLoggingSessionExporter(_loggingContext);
-        return loggingSessionExporter.ExportAverageSamples(session, filepath, AverageWindow, ExportRelativeTime, progress, cancellationToken, sessionIndex, totalSessions);
+        return loggingSessionExporter.ExportAverageSamples(session, filepath, AverageWindow, ExportRelativeTime, progress, cancellationToken, sessionIndex, totalSessions,
+            replaceExisting: ReplaceConfirmed(filepath));
     }
 
     /// <summary>
@@ -685,9 +885,9 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     /// (<c>daqifi-exporting-…</c>), which the user has never seen and cannot find.
     /// </remarks>
     private static string DescribeFailure(ExportFailure failure) =>
-        DestinationFailureClassifier.IsBlocked(failure.Error) || DestinationFailureClassifier.IsDiskFull(failure.Error)
+        failure.Message ?? (DestinationFailureClassifier.IsBlocked(failure.Error) || DestinationFailureClassifier.IsDiskFull(failure.Error)
             ? DestinationFailureClassifier.Describe(failure.Error, failure.Filepath, EXPORT_FILE)
-            : $"Could not export '{Path.GetFileName(failure.Filepath)}' because of an unexpected error. The log has the details.";
+            : $"Could not export '{Path.GetFileName(failure.Filepath)}' because of an unexpected error. The log has the details.");
 
     /// <summary>
     /// Logs one session that could not be written, once. A destination fault — including a path
@@ -709,8 +909,10 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
 
     /// <summary>
     /// One session whose file could not be written: the file it was going to, and why not.
+    /// <paramref name="Message"/> is what to tell the user, when it is known better than the
+    /// exception can say.
     /// </summary>
-    private sealed record ExportFailure(string Filepath, Exception Error);
+    private sealed record ExportFailure(string Filepath, Exception Error, string? Message = null);
 
     /// <summary>
     /// One session mapped to the file it will be written to.
@@ -721,7 +923,7 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     /// <summary>
     /// Resolves the destination file for every selected session up front, so the export can be
     /// pre-flighted before any data is written. Per-session file naming only applies when writing
-    /// into a directory (multi-session export, or the directory-layout test hook); a plain
+    /// into a folder (the Export All dialog, or the UI-test hook); a plain
     /// single-file export writes straight to <see cref="ExportFilePath"/> and so doesn't depend on
     /// LoggingManager. Sessions no longer in the in-memory list fall back to "Session_{id}".
     /// </summary>
@@ -736,13 +938,12 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     private List<ExportTarget> ResolveExportTargets()
     {
         var targets = new List<ExportTarget>(_sessionsIds.Count);
-        var perSessionFiles = _forceDirectoryLayout || _sessionsIds.Count > 1;
         var namer = new ExportFileNamer();
 
         foreach (var sessionId in _sessionsIds)
         {
             string filepath;
-            if (perSessionFiles)
+            if (_writesIntoFolder)
             {
                 filepath = namer.NextCsvPath(ExportFilePath, _sessionNameLookup(sessionId), sessionId);
             }
@@ -832,8 +1033,15 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     internal Task ExportToDirectoryAsync(string directory)
     {
         Directory.CreateDirectory(directory);
-        _forceDirectoryLayout = true;
+        _writesIntoFolder = true;
         ExportFilePath = directory;
+
+        // The default options the summary promises, not whatever an earlier export left
+        // remembered — and nothing remembered from this one either.
+        _choicesStore = null;
+        ExportAllSelected = true;
+        ExportAverageSelected = false;
+        ExportRelativeTime = false;
         return ExportLoggingSessionsCommand.ExecuteAsync(null);
     }
     #endregion

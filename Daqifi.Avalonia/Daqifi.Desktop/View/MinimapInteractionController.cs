@@ -32,7 +32,7 @@ public class MinimapInteractionController : IDisposable
     private readonly DatabaseLogger _databaseLogger;
 
     // @port: Daqifi.Desktop.View.MinimapInteractionController.DragMode
-    private enum DragMode { None, Pan, ResizeLeft, ResizeRight }
+    public enum DragMode { None, Pan, ResizeLeft, ResizeRight }
     private DragMode _dragMode = DragMode.None;
     private double _dragStartDataX;
     private double _dragStartRectMin;
@@ -40,6 +40,7 @@ public class MinimapInteractionController : IDisposable
     private Cursor? _lastCursor;
 
     private const double EDGE_TOLERANCE_FRACTION = 0.02;
+    private const double MIN_WIDTH_FRACTION = 0.005;
 
     // WPF Cursors.* singletons → cached Avalonia cursors so the reference-equality
     // skip in SetCursor keeps working.
@@ -170,20 +171,11 @@ public class MinimapInteractionController : IDisposable
         else
         {
             // Click outside: jump rectangle center to click position, then start panning
-            var halfRange = rectRange / 2;
-            var fullRange = GetMinimapDataRange();
             var fullMin = GetMinimapDataMin();
-            var fullMax = fullMin + fullRange;
-
-            var newMin = Math.Max(fullMin, dataX - halfRange);
-            var newMax = Math.Min(fullMax, newMin + rectRange);
-            newMin = newMax - rectRange;
-
-            _selectionRect.MinimumX = newMin;
-            _selectionRect.MaximumX = newMax;
-            _dimLeft.MaximumX = newMin;
-            _dimRight.MinimumX = newMax;
-            ApplyToMainPlot(newMin, newMax);
+            var jumpMin = dataX - rectRange / 2;
+            ApplyWindow(MinimapWindow.Clamp(
+                DragMode.Pan, jumpMin, jumpMin + rectRange, 0,
+                fullMin, fullMin + GetMinimapDataRange(), MIN_WIDTH_FRACTION));
             _dragMode = DragMode.Pan;
             SetCursor(ScrollAllCursor);
         }
@@ -213,74 +205,10 @@ public class MinimapInteractionController : IDisposable
             return;
         }
 
-        var delta = dataX - _dragStartDataX;
-        var fullRange = GetMinimapDataRange();
         var fullMin = GetMinimapDataMin();
-        var fullMax = fullMin + fullRange;
-
-        double newMin, newMax;
-
-        switch (_dragMode)
-        {
-            case DragMode.Pan:
-                newMin = _dragStartRectMin + delta;
-                newMax = _dragStartRectMax + delta;
-
-                // Clamp to minimap bounds
-                if (newMin < fullMin)
-                {
-                    newMax += fullMin - newMin;
-                    newMin = fullMin;
-                }
-                if (newMax > fullMax)
-                {
-                    newMin -= newMax - fullMax;
-                    newMax = fullMax;
-                }
-
-                _selectionRect.MinimumX = newMin;
-                _selectionRect.MaximumX = newMax;
-                ApplyToMainPlot(newMin, newMax);
-                break;
-
-            case DragMode.ResizeLeft:
-                newMin = _dragStartRectMin + delta;
-                newMax = _dragStartRectMax;
-                var minWidth = fullRange * 0.005;
-
-                if (newMin > newMax - minWidth)
-                {
-                    newMin = newMax - minWidth;
-                }
-                if (newMin < fullMin)
-                {
-                    newMin = fullMin;
-                }
-
-                _selectionRect.MinimumX = newMin;
-                _selectionRect.MaximumX = newMax;
-                ApplyToMainPlot(newMin, newMax);
-                break;
-
-            case DragMode.ResizeRight:
-                newMin = _dragStartRectMin;
-                newMax = _dragStartRectMax + delta;
-                minWidth = fullRange * 0.005;
-
-                if (newMax < newMin + minWidth)
-                {
-                    newMax = newMin + minWidth;
-                }
-                if (newMax > fullMax)
-                {
-                    newMax = fullMax;
-                }
-
-                _selectionRect.MinimumX = newMin;
-                _selectionRect.MaximumX = newMax;
-                ApplyToMainPlot(newMin, newMax);
-                break;
-        }
+        ApplyWindow(MinimapWindow.Clamp(
+            _dragMode, _dragStartRectMin, _dragStartRectMax, dataX - _dragStartDataX,
+            fullMin, fullMin + GetMinimapDataRange(), MIN_WIDTH_FRACTION));
 
         e.Handled = true;
     }
@@ -329,6 +257,22 @@ public class MinimapInteractionController : IDisposable
     #endregion
 
     #region Private Methods
+    /// <summary>
+    /// Moves the selection rectangle to <paramref name="window"/> and syncs the main plot.
+    /// A null window (no data range yet, or a NaN pointer position) leaves everything as is.
+    /// </summary>
+    private void ApplyWindow((double Min, double Max)? window)
+    {
+        if (window is not var (min, max))
+        {
+            return;
+        }
+
+        _selectionRect.MinimumX = min;
+        _selectionRect.MaximumX = max;
+        ApplyToMainPlot(min, max);
+    }
+
     // @port: Daqifi.Desktop.View.MinimapInteractionController.ApplyToMainPlot
     private void ApplyToMainPlot(double min, double max)
     {

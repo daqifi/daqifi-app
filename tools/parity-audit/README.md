@@ -568,9 +568,14 @@ for the Live Graph pause and time window (#499): `desktop-1-livegraph`, `desktop
 `desktop-9`, and the same five at the minimum size. The Live Graph toolbar has a new Pause button
 at its left end, and the drawer screens show that toolbar behind the drawer. `desktop-8` and
 `desktop-min-8` also show the plot settings' new TIME WINDOW section and the rename of PRECISION
-to Y-AXIS DECIMALS. The other thirty hashes did not move: the `--check-baseline` capture of this
-change at `0147f21` matched them byte for byte. Five `--determinism` runs agreed on all forty,
+to Y-AXIS DECIMALS. The recording was taken on the branch merged with `main` at `7d5de13`. The
+other thirty hashes are `main`'s, byte for byte. Five `--determinism` runs agreed on all forty,
 and the hashes are from determinism run 1.
+
+`dialog-export-configure` was re-recorded 2026-11-29 (macOS 26.5, Apple silicon, .NET SDK
+10.0.303): the Export Location box is now enabled, so the user can type a path, and it no longer
+draws in the greyed disabled style. The other thirty-nine hashes did not move. Three
+`--determinism` runs agreed on all forty after the change, and the hash is from run 1.
 
 `desktop-6-settings-drawer`, `desktop-min-6-settings-drawer`, `mobile-landscape-1-stream` and
 `mobile-portrait-1-stream` were re-recorded 2026-11-29 (macOS 26.5, Apple silicon, .NET SDK

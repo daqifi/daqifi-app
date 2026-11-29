@@ -107,6 +107,42 @@ public sealed class ExportFileNameCollisionTests : IDisposable
     }
 
     /// <summary>
+    /// A session name holding a Unicode noncharacter made <c>string.Normalize</c> throw (U+FFFE),
+    /// and Export All resolves every target before its try block, so the whole export faulted. And
+    /// macOS refuses a file name holding any noncharacter. The noncharacter becomes <c>_</c>, and
+    /// the session exports next to an ordinary one.
+    /// </summary>
+    [Theory]
+    [InlineData("before\uFFFEafter", "before_after.csv")]
+    [InlineData("x\uFDD0", "x_.csv")]
+    [InlineData("y\U0010FFFF", "y_.csv")]
+    public async Task A_session_name_with_a_noncharacter_exports_next_to_an_ordinary_one(string name, string file)
+    {
+        var odd = SeedSession(name, "AI0", 1.25);
+        var ordinary = SeedSession("Morning run", "AI1", 2.5);
+        var destination = Path.Combine(_root, "export");
+
+        var viewModel = new ExportDialogViewModel(_contexts, new[] { odd, ordinary });
+        await viewModel.ExportToDirectoryAsync(destination);
+
+        Assert.True(viewModel.ExportSucceeded, viewModel.ExportResultMessage);
+        Assert.Equal(
+            new[] { file, "Morning run.csv" }.Order(StringComparer.Ordinal).ToArray(),
+            Directory.GetFiles(destination).Select(Path.GetFileName).Order(StringComparer.Ordinal).ToArray());
+    }
+
+    /// <summary>
+    /// The mobile writer hands <see cref="ExportFileNamer.WithSuffix"/> a stem that did not come
+    /// through the namer's sanitizer, so counting and folding must not throw on a noncharacter.
+    /// </summary>
+    [Fact]
+    public void A_noncharacter_in_a_raw_stem_does_not_throw()
+    {
+        Assert.Equal(5, ExportFileNamer.FileNameBytes("a\uFFFEb"));
+        Assert.Equal("a\uFFFEb (2)", ExportFileNamer.WithSuffix("a\uFFFEb", 2, ".csv", "x"));
+    }
+
+    /// <summary>
     /// Two sessions with blank stored names must still get a file each, and neither may be called
     /// <c>.csv</c>. This one passed before the fix as well — <see cref="LoggingSession.Name"/>
     /// substitutes <c>"Session {ID}"</c> for a blank name, so the two were already distinct by the
@@ -180,17 +216,65 @@ public sealed class ExportFileNameCollisionTests : IDisposable
     }
 
     /// <summary>
-    /// The compatibility-equivalent pair the normalization deliberately does NOT fold: no file
-    /// system treats <c>ﬁ</c> (U+FB01) and <c>fi</c> as one name, so disambiguating them would
-    /// suffix a file that was never in conflict.
+    /// A default (case-insensitive) APFS volume folds case as Unicode does in full, so <c>\uFB01le</c>
+    /// and <c>file</c>, and <c>Stra\u00DFe</c> and <c>STRASSE</c>, are each ONE file there (checked
+    /// on a real APFS volume). This test used to assert the opposite for the ligature, on the belief
+    /// that no file system merges it; macOS does, and the second export truncated the first.
+    /// Asserted on the names, like the test above, so it bites on CI's Linux runner.
     /// </summary>
     [Fact]
-    public void Compatibility_equivalent_names_are_left_alone()
+    public void Names_that_differ_only_by_full_case_folding_are_treated_as_a_collision()
     {
         var namer = new ExportFileNamer();
 
         Assert.Equal("\uFB01le", namer.NextName("\uFB01le", 1));
-        Assert.Equal("file", namer.NextName("file", 2));
+        Assert.Equal("file (2)", namer.NextName("file", 2));
+        Assert.Equal("Stra\u00DFe", namer.NextName("Stra\u00DFe", 3));
+        Assert.Equal("STRASSE (2)", namer.NextName("STRASSE", 4));
+    }
+
+    /// <summary>
+    /// Linux and macOS store a name as UTF-8, where an unpaired surrogate becomes U+FFFD. So two
+    /// session names that differ only in which lone surrogate they carry open one file there.
+    /// The rest of such a name is still normalized: <c>Caf\u00E9</c> composed and decomposed are one
+    /// file on macOS whether or not a lone surrogate follows.
+    /// </summary>
+    [Fact]
+    public void Names_that_differ_only_by_an_unpaired_surrogate_are_treated_as_a_collision()
+    {
+        var namer = new ExportFileNamer();
+
+        Assert.Equal("Caf\u00E9\uD800", namer.NextName("Caf\u00E9\uD800", 1));
+        Assert.Equal("Cafe\u0301\uDC00 (2)", namer.NextName("Cafe\u0301\uDC00", 2));
+        Assert.Equal("Caf\u00E9\uFFFD (3)", namer.NextName("Caf\u00E9\uFFFD", 3));
+    }
+
+    /// <summary>
+    /// On Windows 10 <c>NUL.csv</c> is the NUL device and <c>CON.csv</c> the console: the export
+    /// says it succeeded and no file exists. The part before the first dot decides.
+    /// </summary>
+    [Theory]
+    [InlineData("NUL", "_NUL")]
+    [InlineData("con", "_con")]
+    [InlineData("aux.txt", "_aux.txt")]
+    [InlineData("COM1", "_COM1")]
+    [InlineData("LPT\u00B9", "_LPT\u00B9")]
+    [InlineData("CON .x", "_CON .x")]
+    [InlineData("CONSOLE", "CONSOLE")]
+    [InlineData("COM10", "COM10")]
+    public void A_Windows_device_name_gets_a_leading_underscore(string sessionName, string expected)
+    {
+        Assert.Equal(expected, ExportFileNamer.SafeName(sessionName, 1));
+    }
+
+    /// <summary>
+    /// The characters Windows refuses are replaced on every OS, not only on Windows: the file is
+    /// often copied to a Windows PC or a FAT/exFAT stick, and one session gets one name everywhere.
+    /// </summary>
+    [Fact]
+    public void Characters_Windows_refuses_are_replaced_on_every_OS()
+    {
+        Assert.Equal("a_b_c_d_e_f_g_h_i_j", ExportFileNamer.SafeName("a\\b:c*d?e\"f<g>h|i\u0001j", 1));
     }
 
     /// <summary>Writes one session with a single sample into the temp database and returns the
