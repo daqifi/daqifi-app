@@ -306,7 +306,12 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             Interval = TimeSpan.FromMilliseconds(250)
         };
         _statsTimer.Tick += OnStatsTick;
+        // PlotModel.Updated is the one event raised after every kind of plot change this pane makes
+        // (viewport, refined data, session load, series visibility). OxyPlot marks its model events
+        // obsolete for v4 (#111), as it does the Axis.AxisChanged this class already subscribes to.
+#pragma warning disable CS0618
         PlotModel.Updated += OnPlotModelUpdated;
+#pragma warning restore CS0618
 
         // Initialize minimap PlotModel
         InitializeMinimapPlotModel();
@@ -1287,7 +1292,9 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
         _settleTimer.Tick -= OnSettleTick;
         _statsTimer.Stop();
         _statsTimer.Tick -= OnStatsTick;
+#pragma warning disable CS0618 // see the subscription in the constructor
         PlotModel.Updated -= OnPlotModelUpdated;
+#pragma warning restore CS0618
         _fetchCts?.Cancel();
         _fetchCts?.Dispose();
 

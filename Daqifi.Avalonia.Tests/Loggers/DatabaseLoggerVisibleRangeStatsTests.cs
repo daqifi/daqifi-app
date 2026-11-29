@@ -89,10 +89,17 @@ public sealed class DatabaseLoggerVisibleRangeStatsTests : IDisposable
         logger.RefreshVisibleRangeStats();
         Assert.True(Item(logger, "AI1").VisibleStats.HasValues);
 
-        Item(logger, "AI1").IsVisible = false;
+        // Hide AI1 by swapping in a legend item built hidden. Setting IsVisible on the live item would
+        // reach Dispatcher.UIThread.Invoke, which never returns in this host when another test class
+        // touched the dispatcher first (it hung the whole suite on the first attempt).
+        var shown = Item(logger, "AI1");
+        var hidden = new LoggedSeriesLegendItem(
+            shown.DisplayName, shown.ChannelName, shown.DeviceSerialNo, shown.SeriesColor,
+            isVisible: false, shown.ActualSeries, logger.PlotModel);
+        logger.LegendItems[logger.LegendItems.IndexOf(shown)] = hidden;
         logger.RefreshVisibleRangeStats();
 
-        Assert.Equal(VisibleRangeStats.Empty, Item(logger, "AI1").VisibleStats);
+        Assert.Equal(VisibleRangeStats.Empty, hidden.VisibleStats);
         Assert.Equal(99, Item(logger, "AI0").VisibleStats.Max);
     }
 
