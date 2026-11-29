@@ -436,6 +436,89 @@ public class ChannelScalingExpressionTests
     }
 
     [Fact]
+    public void Editing_the_expression_while_samples_stream_never_drops_or_misscales_a_sample()
+    {
+        // The user types in the scaling box while the device streams: the ScaleExpression setter
+        // runs on the UI thread while ActiveSample runs on the device reader thread. The setter
+        // used to publish the new expression BEFORE it validated it, so a sample landing in that
+        // window was scaled by text nobody had checked. Typing "x*2" passes through "x*": such a
+        // sample threw, was dropped, and was counted as rejected after the setter had reset the
+        // count, so the amber "no valid result" notice appeared for an expression that never
+        // scaled anything.
+        //
+        // The reader thread pushes samples in a tight loop while the UI thread alternates two
+        // valid expressions with an invalid one. Each sample's value then must be exactly one of:
+        //   raw * 2 or raw * 3 — scaled by a validated expression that was installed at the time;
+        //   raw                — no valid expression was installed ("x *" was refused), so the
+        //                        sample is published unscaled, as with scaling switched off.
+        // And no sample may be dropped: every expression here either scales every input to a
+        // finite number or is refused at entry, so nothing can legitimately be rejected.
+        //
+        // The bound is an iteration count, not a time: the writer makes a fixed number of edits
+        // and waits for the reader to push at least one sample after each, so the two threads
+        // overlap for the whole run however loaded the machine is.
+        var channel = Scaled("x * 2");
+        var expressions = new[] { "x * 2", "x *", "x * 3", "x *" };
+        const int edits = 2000;
+
+        long pushed = 0;
+        long dropped = 0;
+        long misscaled = 0;
+        long scaledByTwo = 0;
+        long scaledByThree = 0;
+        var writerDone = false;
+        var readerDone = false;
+
+        var raised = NotificationsRaisedFor(channel, () =>
+        {
+            var reader = Task.Factory.StartNew(() =>
+            {
+                try
+                {
+                    for (var i = 0; !Volatile.Read(ref writerDone); i++)
+                    {
+                        var raw = 1.0 + (i % 1000);
+                        var sample = new DataSample { Value = raw };
+                        channel.ActiveSample = sample;
+
+                        if (!ReferenceEquals(channel.ActiveSample, sample)) { dropped++; }
+                        else if (sample.Value == raw * 2) { scaledByTwo++; }
+                        else if (sample.Value == raw * 3) { scaledByThree++; }
+                        else if (sample.Value != raw) { misscaled++; }
+
+                        Volatile.Write(ref pushed, pushed + 1);
+                    }
+                }
+                finally
+                {
+                    Volatile.Write(ref readerDone, true);
+                }
+            }, TaskCreationOptions.LongRunning);
+
+            for (var edit = 0; edit < edits; edit++)
+            {
+                channel.ScaleExpression = expressions[edit % expressions.Length];
+
+                var seen = Volatile.Read(ref pushed);
+                SpinWait.SpinUntil(() => Volatile.Read(ref pushed) > seen || Volatile.Read(ref readerDone));
+            }
+
+            Volatile.Write(ref writerDone, true);
+            reader.Wait();
+        });
+
+        // Positive control: the reader really ran under both valid expressions, so the zeros
+        // below are about samples that were scaled, not about samples that never arrived.
+        Assert.True(scaledByTwo > 0, "no sample was scaled by x * 2");
+        Assert.True(scaledByThree > 0, "no sample was scaled by x * 3");
+
+        Assert.Equal(0, dropped);
+        Assert.Equal(0, misscaled);
+        Assert.Equal(0, channel.RejectedScaleResultCount);
+        Assert.Equal(0, raised);
+    }
+
+    [Fact]
     public void Scaling_switched_off_drops_nothing_and_counts_nothing()
     {
         // With scaling off the raw value IS the right value, in raw units, so it is recorded.
