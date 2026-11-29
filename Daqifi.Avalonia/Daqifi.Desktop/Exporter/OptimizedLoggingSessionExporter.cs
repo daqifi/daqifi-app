@@ -306,7 +306,14 @@ public class OptimizedLoggingSessionExporter
                     .GetResult();
             }
 
-            File.Move(stagingPath, filepath, overwrite: replaceExisting);
+            if (replaceExisting)
+            {
+                File.Move(stagingPath, filepath, overwrite: true);
+            }
+            else
+            {
+                PublishWithoutReplacing(stagingPath, filepath);
+            }
         }
         catch
         {
@@ -315,6 +322,43 @@ public class OptimizedLoggingSessionExporter
             // Stream.Dispose is idempotent, so the ordinary path double-disposing is a no-op.
             staging.Dispose();
             DiscardStagedExport(stagingPath);
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Moves the finished <paramref name="stagingPath"/> to <paramref name="filepath"/> only if no
+    /// file is there, and throws <see cref="IOException"/> otherwise, leaving that file as it was.
+    /// </summary>
+    /// <remarks>
+    /// <para><c>File.Move(..., overwrite: false)</c> is not enough. On macOS and Linux, .NET 10
+    /// checks that the destination is absent and only then renames (measured in 10.0.11's
+    /// <c>FileSystem.MoveFile</c>), and a rename replaces. So two exports that finish together on one
+    /// free name can both pass the check, and the second replaces the first (review of PR #722).</para>
+    /// <para>So the name is claimed first, with <see cref="FileMode.CreateNew"/>: one exclusive create
+    /// on every OS (<c>O_CREAT | O_EXCL</c>, <c>CREATE_NEW</c>), which only one caller can win. The
+    /// staging file is then renamed over that empty claim, which is the caller's own file, so the
+    /// finished CSV still appears in one step. If the rename fails, the claim is removed, but only
+    /// while it is still empty.</para>
+    /// </remarks>
+    internal static void PublishWithoutReplacing(string stagingPath, string filepath)
+    {
+        new FileStream(filepath, FileMode.CreateNew, FileAccess.Write, FileShare.None).Dispose();
+        try
+        {
+            File.Move(stagingPath, filepath, overwrite: true);
+        }
+        catch
+        {
+            try
+            {
+                if (new FileInfo(filepath).Length == 0) { File.Delete(filepath); }
+            }
+            catch
+            {
+                // Best effort, as for the staging file: the move's failure is what gets reported.
+            }
+
             throw;
         }
     }
