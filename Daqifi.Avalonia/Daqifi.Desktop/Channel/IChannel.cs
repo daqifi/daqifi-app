@@ -139,14 +139,6 @@ public interface IChannel
     // @port: Daqifi.Desktop.Channel.IChannel.ActiveSample
     DataSample? ActiveSample { get; set; }
 
-    /// <summary>
-    /// Whether <see cref="ActiveSample"/> went through the scale expression. The user can switch
-    /// scaling between two samples, so the current settings do not say what the stored value is.
-    /// Read <see cref="ActiveSample"/> first, then this.
-    /// </summary>
-    // Downstream-only: upstream shows no value whose unit depends on scaling.
-    bool IsActiveSampleScaled { get; }
-
     // @port: Daqifi.Desktop.Channel.IChannel.IsVisible
     bool IsVisible { get; set; }
     #endregion

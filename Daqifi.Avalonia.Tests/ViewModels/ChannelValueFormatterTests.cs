@@ -110,6 +110,66 @@ public sealed class ChannelValueFormatterTests : IDisposable
         Assert.Equal("23.500", ChannelValueFormatter.Format(channel));
     }
 
+    /// <summary>
+    /// A sample keeps its own scaled status after a newer, raw one is published, so a reader holding
+    /// the older sample formats it with the right unit.
+    /// </summary>
+    [Fact]
+    public void A_sample_keeps_its_scaled_status_after_a_newer_raw_sample()
+    {
+        var channel = new FakeChannel("AI0", "SN-1") { ScaleExpression = "x * 10" };
+        channel.IsScalingActive = true;
+        channel.ActiveSample = new DataSample { Value = 2.35 };
+        var held = channel.ActiveSample!;
+
+        channel.IsScalingActive = false;
+        channel.ActiveSample = new DataSample { Value = 0.5 };
+
+        Assert.True(held.IsScaled);
+        Assert.False(channel.ActiveSample!.IsScaled);
+        Assert.Equal("23.500", ChannelValueFormatter.Format(held.Value, isAnalog: true, held.IsScaled));
+    }
+
+    /// <summary>
+    /// The value and its unit come from one sample while the reader thread publishes. Every raw
+    /// sample is 0.5 V and every scaled one is 50, so a value with the other sample's unit
+    /// ("50.000 V" or "0.500") can only come from a torn read. Bounded by a count, not by time.
+    /// </summary>
+    [Fact]
+    public async Task The_value_and_its_unit_come_from_the_same_sample_while_samples_arrive()
+    {
+        var channel = new FakeChannel("AI0", "SN-1") { ScaleExpression = "x * 100" };
+        channel.ActiveSample = new DataSample { Value = 0.5 };
+        using var done = new CancellationTokenSource();
+
+        var writer = Task.Run(() =>
+        {
+            var scaled = false;
+            while (!done.IsCancellationRequested)
+            {
+                scaled = !scaled;
+                channel.IsScalingActive = scaled;
+                channel.ActiveSample = new DataSample { Value = 0.5 };
+            }
+        });
+
+        var seen = new HashSet<string>();
+        try
+        {
+            for (var i = 0; i < 200_000; i++)
+            {
+                seen.Add(ChannelValueFormatter.Format(channel));
+            }
+        }
+        finally
+        {
+            done.Cancel();
+            await writer;
+        }
+
+        Assert.Subset(new HashSet<string> { "0.500 V", "50.000" }, seen);
+    }
+
     /// <summary>The Channels pane tile takes the same text, so a scaled tile loses its "V" too.</summary>
     [Fact]
     public void The_channel_tile_shows_a_scaled_value_without_a_unit()

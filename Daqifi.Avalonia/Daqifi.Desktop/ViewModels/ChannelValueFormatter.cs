@@ -14,10 +14,11 @@ public static class ChannelValueFormatter
     /// <summary>Formats <paramref name="channel"/>'s current <see cref="IChannel.ActiveSample"/>.</summary>
     public static string Format(IChannel channel)
     {
-        // The sample first, then whether it was scaled: see IChannel.IsActiveSampleScaled. The current
-        // scaling settings are not the answer, because the user can switch scaling between samples.
-        var value = channel.ActiveSample?.Value;
-        return Format(value, channel.IsAnalog, channel.IsActiveSampleScaled);
+        // One read: the value and whether it was scaled come from the same sample (DataSample.IsScaled).
+        // The current scaling settings are not the answer, because the user can switch scaling
+        // between samples, and the reader thread can publish a newer sample at any moment.
+        var sample = channel.ActiveSample;
+        return Format(sample?.Value, channel.IsAnalog, sample?.IsScaled == true);
     }
 
     /// <summary>
