@@ -24,6 +24,9 @@ public sealed class ParkedChannelChangeTests
 {
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
 
+    /// <summary>Run numbers for a test that repeats to catch a race.</summary>
+    public static TheoryData<int> Runs(int count) => new(Enumerable.Range(1, count));
+
     [Fact]
     public async Task A_channel_switched_on_behind_another_operation_is_announced_when_it_goes_out()
     {
@@ -285,6 +288,124 @@ public sealed class ParkedChannelChangeTests
         Assert.True(SpinWait.SpinUntil(LastSeenOn, TimeSpan.FromSeconds(3)),
             $"The tile last read AI0 as [{string.Join(", ", seen)}].");
         Assert.Equal("1", device.LastAdcMask());
+    }
+
+    /// <summary>
+    /// Fifth review of PR #706: as above, but AI0 is the only active input. The disable's only
+    /// pending input was superseded, so its follow-up finished before the disable went out, and the
+    /// re-enable read AI0 as already on. Both posted their UI callbacks early; run after the disable
+    /// and before the re-enable, both read OFF, and no callback was left to show ON. Here the UI
+    /// callbacks are queued, the replay is paused right after the disable to run them, and the rest
+    /// run once the re-enable has gone out. The early finish was a race (a follow-up's first check
+    /// against the next command), so the test runs repeatedly: it failed 41 of 60 runs before the fix.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Runs), 20)]
+    public async Task The_only_input_a_profile_keeps_is_announced_on_when_the_ui_runs_between_batches(int run)
+    {
+        _ = run;
+        using var device = new CoreBackedBenchDevice(analogInputs: 2, digitalChannels: 1);
+        var ai0 = device.AddAnalogInput(0, "AI0");
+        device.AddAnalogInput(1, "AI1");
+        var dio = device.AddDigitalChannel(0, "DIO0");
+        device.AddChannel(ai0);
+        Assert.True(ai0.IsActive);
+
+        var uiQueue = new List<Action>();
+        device.MarshalChannelNotification = notify =>
+        {
+            lock (uiQueue)
+            {
+                uiQueue.Add(notify);
+            }
+        };
+
+        void RunTheUi()
+        {
+            while (true)
+            {
+                Action[] batch;
+                lock (uiQueue)
+                {
+                    batch = [.. uiQueue];
+                    uiQueue.Clear();
+                }
+
+                if (batch.Length == 0)
+                {
+                    return;
+                }
+
+                foreach (var notify in batch)
+                {
+                    notify();
+                }
+            }
+        }
+
+        var seen = new List<bool>();
+        ((INotifyPropertyChanged)ai0).PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(AbstractChannel.IsActive))
+            {
+                seen.Add(ai0.IsActive);
+            }
+        };
+
+        // The first hold parks everything below. Each further hold waits on the device ahead of the
+        // follow-ups, and each one's end replays one more batch of 64: the fourth batch ends with
+        // the disable, and the fifth hold keeps the re-enable parked behind it.
+        var releaseFirst = await HoldTheDeviceAsync(device);
+        var holds = Enumerable.Range(0, 4).Select(_ => QueueAHold(device)).ToList();
+
+        for (var i = 0; i < 255; i++)
+        {
+            device.SetChannelOutputValue(dio, i % 2);
+        }
+
+        device.RemoveAllChannels();   // what ProfilesPaneViewModel.ClearDevice sends
+        device.AddChannels([ai0]);    // then the profile's channels
+
+        await releaseFirst();
+        for (var i = 0; i < 3; i++)
+        {
+            await holds[i].Holding.WaitAsync(Patience);
+            await holds[i].Release();
+        }
+
+        await holds[3].Holding.WaitAsync(Patience);
+        Assert.False(ai0.IsActive, "The replay did not stop between the disable and the re-enable.");
+        RunTheUi();
+
+        await holds[3].Release();
+        Assert.True(SpinWait.SpinUntil(() => ai0.IsActive, Patience), "The re-enable never went out.");
+        Assert.True(SpinWait.SpinUntil(() =>
+        {
+            RunTheUi();
+            return seen.Count > 0 && seen[^1];
+        }, TimeSpan.FromSeconds(3)), $"The tile last read AI0 as [{string.Join(", ", seen)}].");
+        Assert.Equal("1", device.LastAdcMask());
+    }
+
+    /// <summary>
+    /// Starts an exclusive operation that waits for the device behind whatever holds it now, and
+    /// returns at once. <c>Holding</c> completes once it has the device; <c>Release</c> ends it.
+    /// </summary>
+    private static (Task Holding, Func<Task> Release) QueueAHold(CoreBackedBenchDevice device)
+    {
+        var holding = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var operation = device.Core.RunExclusiveAsync(async _ =>
+        {
+            holding.TrySetResult();
+            await release.Task.ConfigureAwait(false);
+        });
+
+        return (holding.Task, async () =>
+        {
+            release.TrySetResult();
+            await operation.WaitAsync(Patience);
+        });
     }
 
     private static Task AnnouncedActive(AbstractChannel channel)
