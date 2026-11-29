@@ -63,6 +63,24 @@ public class ChannelColorTextTests
         Assert.Same(Sample().Color, Sample().Color);
     }
 
+    /// <summary>
+    /// A mutable brush can change colour without being reassigned, so nothing fires the colour-change
+    /// hook. The sample after an in-place change still records the new colour.
+    /// </summary>
+    [Fact]
+    public void A_mutable_brush_changed_in_place_updates_the_colour_of_the_samples_after_it()
+    {
+        var brush = new SolidColorBrush(Teal);
+        _channel.ChannelColorBrush = brush;
+        var before = Sample();
+
+        brush.Color = Amber;
+        var after = Sample();
+
+        Assert.Equal("#ff12abef", before.Color);
+        Assert.Equal("#ffe09a21", after.Color);
+    }
+
     /// <summary>A channel that was never given a brush records no colour; the plot draws it grey.</summary>
     [Fact]
     public void A_channel_without_a_brush_records_no_colour()

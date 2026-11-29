@@ -8,6 +8,7 @@ using Daqifi.Desktop.Device;
 using NCalc;
 using System.ComponentModel.DataAnnotations.Schema;
 using Brush = Avalonia.Media.IBrush;
+using IImmutableBrush = Avalonia.Media.IImmutableBrush;
 using CommunityToolkit.Mvvm.ComponentModel;
 using ChannelDirection = Daqifi.Core.Channel.ChannelDirection;
 using ChannelType = Daqifi.Core.Channel.ChannelType;
@@ -57,11 +58,12 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
     private Brush _channelColorBrush;
 
     // Written on the UI thread by each colour change, read on the device reader thread by every
-    // sample, hence the volatile accesses.
+    // sample, hence the volatile accesses. Null unless the brush is immutable.
     private string? _channelColorText;
 
     /// <inheritdoc />
-    public string? ChannelColorText => Volatile.Read(ref _channelColorText);
+    public string? ChannelColorText =>
+        Volatile.Read(ref _channelColorText) ?? DataSample.FormatColor(ChannelColorBrush);
 
     [ObservableProperty]
     private bool _isOutput;
@@ -616,8 +618,11 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
         // ChannelColorManager hands out ImmutableSolidColorBrush instances instead.
         // Render the colour once per change rather than once per sample (16 channels at 1 kHz is
         // 16,000 strings a second otherwise). Every sample then carries this one instance, so the
-        // live plot's "has the colour changed?" test is a reference check.
-        Volatile.Write(ref _channelColorText, DataSample.FormatColor(value));
+        // live plot's "has the colour changed?" test is a reference check. Only an immutable brush
+        // is cached: a mutable one can change colour without being reassigned, so it is rendered
+        // on each read. Both colour sources (ChannelColorManager and the picker's palette) hand
+        // out immutable brushes.
+        Volatile.Write(ref _channelColorText, value is IImmutableBrush ? DataSample.FormatColor(value) : null);
     }
 
     // @port: Daqifi.Desktop.Channel.AbstractChannel.OnIsDigitalOnChanged
