@@ -70,6 +70,46 @@ public sealed class ChannelValueFormatterTests : IDisposable
         Assert.Equal("2.500 V", ChannelValueFormatter.Format(channel));
     }
 
+    /// <summary>
+    /// The unit follows the stored sample, not the current settings: the user can switch scaling
+    /// between two samples, and on a slow stream the old value stays on screen until the next one.
+    /// </summary>
+    [Fact]
+    public void A_raw_sample_keeps_its_unit_when_scaling_is_switched_on_before_the_next_one()
+    {
+        var channel = new FakeChannel("AI0", "SN-1") { ScaleExpression = "x * 10" };
+        channel.ActiveSample = new DataSample { Value = 2.5 };
+
+        channel.IsScalingActive = true;
+
+        Assert.Equal("2.500 V", ChannelValueFormatter.Format(channel));
+    }
+
+    [Fact]
+    public void A_scaled_sample_gets_no_unit_when_scaling_is_switched_off_before_the_next_one()
+    {
+        var channel = new FakeChannel("AI0", "SN-1") { ScaleExpression = "x * 10" };
+        channel.IsScalingActive = true;
+        channel.ActiveSample = new DataSample { Value = 2.35 };
+
+        channel.IsScalingActive = false;
+
+        Assert.Equal("23.500", ChannelValueFormatter.Format(channel));
+    }
+
+    /// <summary>The next sample takes the new settings.</summary>
+    [Fact]
+    public void The_next_sample_follows_the_new_settings()
+    {
+        var channel = new FakeChannel("AI0", "SN-1") { ScaleExpression = "x * 10" };
+        channel.ActiveSample = new DataSample { Value = 2.5 };
+        channel.IsScalingActive = true;
+
+        channel.ActiveSample = new DataSample { Value = 2.35 };
+
+        Assert.Equal("23.500", ChannelValueFormatter.Format(channel));
+    }
+
     /// <summary>The Channels pane tile takes the same text, so a scaled tile loses its "V" too.</summary>
     [Fact]
     public void The_channel_tile_shows_a_scaled_value_without_a_unit()

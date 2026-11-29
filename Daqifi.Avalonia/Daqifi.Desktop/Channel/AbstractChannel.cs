@@ -20,6 +20,7 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
     #region Private Data
     private string _scaledExpression;
     private DataSample? _activeSample;
+    private volatile bool _isActiveSampleScaled;
     private bool _suppressDigitalOutputCommand;
     protected IStreamingDevice _owner;
     #endregion
@@ -421,8 +422,8 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
                 SampleReceived?.Invoke(this, EventArgs.Empty);
             }
 
-            if (expression != null && HasValidExpression && IsScalingActive && value != null
-                && !TryScale(expression, value))
+            var scaled = expression != null && HasValidExpression && IsScalingActive && value != null;
+            if (scaled && !TryScale(expression!, value!))
             {
                 // Dropped, not published: the previous sample stays the active one, and no logger
                 // sees this one. A gap in the data is true; the raw value in scaled units is not,
@@ -430,6 +431,9 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
                 return;
             }
 
+            // The flag first: a reader takes the sample, then the flag, so the flag it sees is never
+            // older than the sample it holds.
+            _isActiveSampleScaled = scaled;
             _activeSample = value;
             if (_activeSample != null)
             {
@@ -449,6 +453,9 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
             // @port-divergence: upstream raises PropertyChanged for ActiveSample on every sample.
         }
     }
+
+    /// <inheritdoc/>
+    public bool IsActiveSampleScaled => _isActiveSampleScaled;
 
     /// <summary>
     /// Rewrites <paramref name="sample"/> with <paramref name="expression"/>'s result. Returns false, and

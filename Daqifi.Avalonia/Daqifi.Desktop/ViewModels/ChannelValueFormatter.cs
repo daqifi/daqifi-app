@@ -12,8 +12,13 @@ public static class ChannelValueFormatter
     public const string NoValue = "—";
 
     /// <summary>Formats <paramref name="channel"/>'s current <see cref="IChannel.ActiveSample"/>.</summary>
-    public static string Format(IChannel channel) =>
-        Format(channel.ActiveSample?.Value, channel.IsAnalog, IsScaled(channel));
+    public static string Format(IChannel channel)
+    {
+        // The sample first, then whether it was scaled: see IChannel.IsActiveSampleScaled. The current
+        // scaling settings are not the answer, because the user can switch scaling between samples.
+        var value = channel.ActiveSample?.Value;
+        return Format(value, channel.IsAnalog, channel.IsActiveSampleScaled);
+    }
 
     /// <summary>
     /// Formats one value. An analog value has three decimals and the unit "V". A scaled value has no
@@ -26,9 +31,4 @@ public static class ChannelValueFormatter
         if (!isAnalog) return v > 0.5 ? "HIGH" : "LOW";
         return isScaled ? $"{v:F3}" : $"{v:F3} V";
     }
-
-    // The same test AbstractChannel.ActiveSample applies before it scales a sample: an active
-    // switch over an invalid expression leaves the samples raw, so they are still volts.
-    private static bool IsScaled(IChannel channel) =>
-        channel.IsScalingActive && channel.HasValidExpression;
 }
