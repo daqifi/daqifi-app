@@ -442,7 +442,8 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
             // channel object, so each sample put one empty job on the UI thread: about 16,900 a
             // second at 16 channels x 1 kHz, even with the graph off screen. No binding or handler
             // reads ActiveSample by name. The readers that show it poll at display cadence instead:
-            // the Channels pane tiles on their 100 ms ValueRefresh timer, and the phone in
+            // the Channels pane tiles on their 100 ms ValueRefresh timer, the Live Graph legend on a
+            // 250 ms timer while a session streams (DaqifiViewModel.RefreshLegendValues), and the phone in
             // MobileShellViewModel.PollActiveSamples. Loggers take each sample through
             // NotifyChannelUpdated, and the phone watchdog through SampleReceived.
             // @port-divergence: upstream raises PropertyChanged for ActiveSample on every sample.
