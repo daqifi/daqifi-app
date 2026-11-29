@@ -793,6 +793,15 @@ public static class DatabaseMigrator
     /// <summary>
     /// Restores the database from backup after a failed migration.
     /// </summary>
+    /// <remarks>
+    /// Written back through SQLite's online backup API, not copied over the file. Another connection
+    /// can still have the database open (a second app instance, or one the pool cannot take back), and
+    /// in WAL mode that connection shares "-wal" and "-shm" with every other one. Replacing the file or
+    /// unlinking those sidecars under it splits the two views of the database, and a new connection
+    /// then fails with a disk I/O error. The backup API writes as an ordinary SQLite transaction, under
+    /// SQLite's locks, so every connection sees the restored data. If the restore fails, the backup
+    /// file is kept for manual recovery.
+    /// </remarks>
     // @port: Daqifi.Desktop.Logger.DatabaseMigrator.RestoreBackup
     private static void RestoreBackup(string backupPath, string databasePath)
     {
@@ -802,12 +811,11 @@ public static class DatabaseMigrator
             {
                 SqliteConnection.ClearAllPools();
 
-                // The backup holds every row committed before the migration (BackupDatabase reads
-                // through the WAL), so a "-wal" adds nothing the backup lacks. Left beside the restored
-                // file, SQLite would replay its pages — the failed migration's — into it.
-                File.Delete(databasePath + "-wal");
-                File.Delete(databasePath + "-shm");
-                File.Copy(backupPath, databasePath, overwrite: true);
+                using var backup = new SqliteConnection(UnpooledConnectionString(backupPath));
+                using var live = new SqliteConnection(UnpooledConnectionString(databasePath));
+                backup.Open();
+                live.Open();
+                backup.BackupDatabase(live);
                 AppLogger.Instance.Error(null, "Database restored from backup after migration failure");
             }
         }

@@ -205,6 +205,45 @@ public sealed class WriteAheadLogTests : IDisposable
         Assert.Equal(75, check.Samples.Count());
     }
 
+    /// <summary>
+    /// The rollback must keep the database usable for a connection that was open during it (a second
+    /// app instance, or a connection the pool could not take back). A restore that unlinked
+    /// <c>-wal</c>/<c>-shm</c> and copied a file over the open database left that connection writing a
+    /// WAL nobody else could see, and the next new connection's read failed with SQLite error 10 (disk
+    /// I/O error). The restore now writes through SQLite, under its locks.
+    /// </summary>
+    [Fact]
+    public void A_connection_open_during_a_rollback_and_a_new_one_agree_on_the_data_after_it()
+    {
+        var contexts = TestDatabase.Contexts(DatabasePath);
+        StartUpDatabase(contexts);
+        SeedSession(contexts, rows: 75);
+
+        using var other = new SqliteConnection(TestDatabase.ConnectionString(DatabasePath));
+        other.Open();
+        using (var begin = other.CreateCommand())
+        {
+            begin.CommandText = "BEGIN; SELECT COUNT(*) FROM Samples;";
+            begin.ExecuteScalar();
+        }
+
+        Assert.Throws<IOException>(() => DatabaseMigrator.ApplyMigrations(new FailingContexts(), DatabasePath));
+
+        using (var write = other.CreateCommand())
+        {
+            write.CommandText = "ROLLBACK; UPDATE Samples SET Value = -1;";
+            write.ExecuteNonQuery();
+        }
+
+        using (var fresh = new SqliteConnection(TestDatabase.ConnectionString(DatabasePath)))
+        {
+            fresh.Open();
+            using var count = fresh.CreateCommand();
+            count.CommandText = "SELECT COUNT(*) FROM Samples WHERE Value = -1;";
+            Assert.Equal(75L, count.ExecuteScalar());
+        }
+    }
+
     /// <summary>The startup sequence of <c>App</c>: migrate, then switch to WAL.</summary>
     private void StartUpDatabase(IDbContextFactory<LoggingContext> contexts)
     {
