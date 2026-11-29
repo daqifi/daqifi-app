@@ -60,8 +60,6 @@ partial class LoggingContextModelSnapshot : ModelSnapshot
 
                 b.HasKey("ID");
 
-                b.HasIndex("LoggingSessionID");
-
                 b.HasIndex("LoggingSessionID", "TimestampTicks")
                     .HasDatabaseName("IX_Samples_LoggingSessionID_TimestampTicks");
 
