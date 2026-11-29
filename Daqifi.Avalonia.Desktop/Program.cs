@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Avalonia;
+using Daqifi.Avalonia.Services;
 using Daqifi.Desktop.UpdateVersion;
 using Velopack;
 
@@ -118,6 +119,7 @@ internal static class Program
         return AppBuilder.Configure<App>()
             .UsePlatformDetect()
             .WithInterFont()
+            .WithMonospaceFallback()
             .LogToTrace();
     }
 }

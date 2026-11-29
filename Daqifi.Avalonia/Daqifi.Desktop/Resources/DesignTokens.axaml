@@ -81,9 +81,10 @@
     <x:Double x:Key="FontSizeCaption">13</x:Double>
     <x:Double x:Key="FontSizeSmall">12</x:Double>
 
-    <!-- Monospace family for numeric readouts / serial numbers / values. Consolas
-         first (desktop), then cross-platform fallbacks so it resolves on Android
-         (Roboto Mono) and other heads. -->
-    <FontFamily x:Key="MonoFontFamily">Consolas,Roboto Mono,Menlo,monospace</FontFamily>
+    <!-- Monospace family for numeric readouts / serial numbers / values. One name, not a
+         list: Services/AppFonts.cs maps Consolas to Menlo on macOS/iOS and to the system
+         "monospace" font on Linux/Android. A list would break that on Linux/Android, where
+         Avalonia rejects "monospace" inside a list (see AppFonts). -->
+    <FontFamily x:Key="MonoFontFamily">Consolas</FontFamily>
 
 </ResourceDictionary>

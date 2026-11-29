@@ -72,6 +72,7 @@ public class MainApplication : AvaloniaAndroidApplication<App>
         // reused by the mobile landscape shell) renders on Android too.
         Daqifi.Avalonia.Services.AppIcons.EnsureRegistered();
         return base.CustomizeAppBuilder(builder)
-            .WithInterFont();
+            .WithInterFont()
+            .WithMonospaceFallback();
     }
 }
