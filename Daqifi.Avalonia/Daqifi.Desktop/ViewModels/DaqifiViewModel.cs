@@ -281,15 +281,15 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     private DiskSpaceMonitorCoordinator? _diskSpaceCoordinator;
     private CancellationTokenSource? _networkSettingsAppliedCts;
     private CancellationTokenSource? _friendlyNameAppliedCts;
-    private DispatcherTimer? _sdLoggingElapsedTimer;
-    private DateTime? _sdLoggingStartedAt;
+    private DispatcherTimer? _loggingElapsedTimer;
+    private long? _loggingStartedAt;
 
     /// <summary>
-    /// Elapsed time since SD-card logging started in this session, formatted as HH:mm:ss.
-    /// Driven by a 1Hz DispatcherTimer that runs only while <see cref="IsSdCardLoggingActive"/>.
+    /// The clock <see cref="LoggingElapsed"/> is measured with. Monotonic, so a wall-clock change
+    /// during a run cannot move it. A seam only so the tests can drive time; nothing in the app
+    /// assigns it.
     /// </summary>
-    [ObservableProperty]
-    private string _sdLoggingElapsed = "00:00:00";
+    internal TimeProvider LoggingClock = TimeProvider.System;
     #endregion
 
     #region Properties
@@ -2661,7 +2661,6 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         OnPropertyChanged(nameof(IsLogging));
         OnPropertyChanged(nameof(IsSdCardLoggingActive));
         RefreshCanToggleLogging();
-        UpdateSdLoggingTimer();
     }
 
     /// <summary>
@@ -2679,40 +2678,78 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     private void RefreshCanToggleLogging()
         => CanToggleLogging = IsLogging || ActiveChannels.Count > 0;
 
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.UpdateSdLoggingTimer
-    private void UpdateSdLoggingTimer()
+    /// <summary>
+    /// How long the current logging session has run, as HH:mm:ss, in either logging mode. The
+    /// hours keep counting past 24, because a session can run for days. Reads 00:00:00 while no
+    /// session runs; the header hides the chip then.
+    /// </summary>
+    public string LoggingElapsed
     {
-        var active = IsSdCardLoggingActive;
-        if (active && _sdLoggingElapsedTimer == null)
+        get
         {
-            _sdLoggingStartedAt = DateTime.UtcNow;
-            SdLoggingElapsed = "00:00:00";
-            _sdLoggingElapsedTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-            _sdLoggingElapsedTimer.Tick += OnSdLoggingTimerTick;
-            _sdLoggingElapsedTimer.Start();
-        }
-        else if (!active && _sdLoggingElapsedTimer != null)
-        {
-            _sdLoggingElapsedTimer.Stop();
-            _sdLoggingElapsedTimer.Tick -= OnSdLoggingTimerTick;
-            _sdLoggingElapsedTimer = null;
-            _sdLoggingStartedAt = null;
+            if (_loggingStartedAt is not { } start)
+            {
+                return "00:00:00";
+            }
+
+            var elapsed = LoggingClock.GetElapsedTime(start);
+            return $"{(int)elapsed.TotalHours:D2}:{elapsed.Minutes:D2}:{elapsed.Seconds:D2}";
         }
     }
 
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.OnSdLoggingTimerTick
-    private void OnSdLoggingTimerTick(object? sender, EventArgs e)
+    /// <summary>
+    /// Keeps the elapsed clock in step with <see cref="IsLogging"/>.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="IsLogging"/> has no single place where it changes: the setter announces it on
+    /// several paths, and the device SD-card state and the connected-device list change it from
+    /// outside the setter. Watching the announcement catches every one of them, so the clock
+    /// cannot keep running behind a header that already says the session ended.
+    /// </remarks>
+    protected override void OnPropertyChanged(PropertyChangedEventArgs e)
     {
-        if (_sdLoggingStartedAt is { } start)
+        base.OnPropertyChanged(e);
+        if (e.PropertyName == nameof(IsLogging))
         {
-            var elapsed = DateTime.UtcNow - start;
-            // TimeSpan's "hh" specifier is the Hours component (0-23), so it wraps
-            // at 24h. SD-card logging sessions can run arbitrarily long; format off
-            // TotalHours instead so multi-day sessions display correctly.
-            var totalHours = (int)elapsed.TotalHours;
-            SdLoggingElapsed = $"{totalHours:D2}:{elapsed.Minutes:D2}:{elapsed.Seconds:D2}";
+            UpdateLoggingElapsedTimer();
         }
     }
+
+    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.UpdateSdLoggingTimer
+    private void UpdateLoggingElapsedTimer()
+    {
+        var active = IsLogging;
+        if (active && _loggingElapsedTimer == null)
+        {
+            _loggingStartedAt = LoggingClock.GetTimestamp();
+            _loggingElapsedTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+            _loggingElapsedTimer.Tick += OnLoggingElapsedTimerTick;
+            _loggingElapsedTimer.Start();
+            OnPropertyChanged(nameof(LoggingElapsed));
+        }
+        else if (!active && _loggingElapsedTimer != null)
+        {
+            StopLoggingElapsedTimer();
+            OnPropertyChanged(nameof(LoggingElapsed));
+        }
+    }
+
+    private void StopLoggingElapsedTimer()
+    {
+        if (_loggingElapsedTimer == null)
+        {
+            return;
+        }
+
+        _loggingElapsedTimer.Stop();
+        _loggingElapsedTimer.Tick -= OnLoggingElapsedTimerTick;
+        _loggingElapsedTimer = null;
+        _loggingStartedAt = null;
+    }
+
+    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.OnSdLoggingTimerTick
+    private void OnLoggingElapsedTimerTick(object? sender, EventArgs e)
+        => OnPropertyChanged(nameof(LoggingElapsed));
 
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.UpdateUi
     public async void UpdateUi(object? sender, PropertyChangedEventArgs args)
@@ -3915,7 +3952,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// Tears down the resources and event subscriptions this view model owns. Invoked once when the
     /// main window closes (see <c>MainWindow</c>). Consolidates the previously ad-hoc cleanup into a
     /// single deterministic path (issue #592): the disk-space coordinator, the transient
-    /// network-settings status timer, the SD-card elapsed-time timer, and the long-lived singleton /
+    /// network-settings status timer, the logging elapsed-time timer, and the long-lived singleton /
     /// per-device event subscriptions wired up in the constructor (which would otherwise pin this view
     /// model for the life of the process).
     /// </summary>
@@ -3948,14 +3985,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             friendlyNameNotifier.PropertyChanged -= OnSelectedDeviceFriendlyNameChanged;
         }
 
-        // SD-card elapsed-time DispatcherTimer.
-        if (_sdLoggingElapsedTimer != null)
-        {
-            _sdLoggingElapsedTimer.Stop();
-            _sdLoggingElapsedTimer.Tick -= OnSdLoggingTimerTick;
-            _sdLoggingElapsedTimer = null;
-            _sdLoggingStartedAt = null;
-        }
+        // Logging elapsed-time DispatcherTimer.
+        StopLoggingElapsedTimer();
 
         // Unsubscribe from the long-lived singletons + the VM's own collection so they don't keep this
         // view model alive after the window closes. (-= is a no-op for handlers that were never wired,
