@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using Daqifi.Core.Device.SdCard;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Loggers;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
 
@@ -196,6 +197,31 @@ public sealed class SdCardImportRefusedFileTests : IDisposable
 
         Assert.Single(_log.Errors);
         Assert.DoesNotContain(_log.Warnings, w => w.Contains("the disk went away", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_full_disk_mid_import_is_a_warning_not_an_error()
+    {
+        // #698: a full disk on this computer is the user's environment, not a fault in this app,
+        // so the importer's own line must not be a Sentry event either. A real SQLITE_FULL.
+        var full = ViewModels.SdCardFailureClassifierTests.RealSqliteFull();
+
+        await Assert.ThrowsAsync<SqliteException>(() => Importer().ImportSessionAsync(
+            Log(EntriesThenThrow(0, full)), progress: null, ct: CancellationToken.None));
+
+        Assert.Empty(_log.Errors);
+        Assert.Single(_log.Warnings, w => w.Contains("failed before any sample was written", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_sqlite_error_that_is_not_a_full_disk_still_logs_an_error()
+    {
+        // The boundary of the downgrade above: "disk I/O error" can be a race in this app (#682).
+        await Assert.ThrowsAsync<SqliteException>(() => Importer().ImportSessionAsync(
+            Log(EntriesThenThrow(0, new SqliteException("disk I/O error", 10))),
+            progress: null, ct: CancellationToken.None));
+
+        Assert.Single(_log.Errors);
     }
 
     #endregion

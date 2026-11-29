@@ -1993,6 +1993,24 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             _appLogger.Warning(ex, $"SD card log file import refused: {parseFailure.Explanation}");
             await ShowMessage("Import Failed", parseFailure.BuildUserMessage(), MessageBoxButton.OK);
         }
+        catch (Exception ex) when (SdCardFailureClassifier.ClassifyLocalStorageFault(ex) is { } storageFault)
+        {
+            // The session could not be saved on this computer: a full disk, or the database
+            // refused the write. The generic handler below told the user to verify the file, which
+            // is not the problem (#698). The sentence comes from the classifier the DEVICE LOGS
+            // import uses, so the two import paths say the same thing for one fault. Only a full
+            // disk is an expected condition (Warning, no Sentry issue).
+            if (storageFault.IsExpectedDeviceCondition)
+            {
+                _appLogger.Warning(ex, $"SD card log file import could not be saved: {storageFault.Guidance}");
+            }
+            else
+            {
+                _appLogger.Error(ex, "Error importing SD card log file");
+            }
+
+            await ShowMessage("Import Failed", storageFault.Guidance, MessageBoxButton.OK);
+        }
         catch (Exception ex)
         {
             _appLogger.Error(ex, "Error importing SD card log file");
