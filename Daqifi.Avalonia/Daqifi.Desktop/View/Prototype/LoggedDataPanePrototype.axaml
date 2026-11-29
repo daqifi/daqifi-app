@@ -369,7 +369,7 @@
                                                Foreground="{DynamicResource TextTertiary}"
                                                VerticalAlignment="Center"
                                                Margin="0,1,5,0"/>
-                                    <TextBlock Text="{Binding DbLogger.CurrentSession.SessionStart, StringFormat='{}{0:M/d/yyyy h:mm tt}'}"
+                                    <TextBlock Text="{Binding DbLogger.CurrentSession.SessionStartDisplay}"
                                                FontFamily="Consolas"
                                                FontSize="11"
                                                Foreground="{DynamicResource TextSecondary}"
@@ -677,12 +677,49 @@
                            IsVisible="{Binding HasLoggingSessions}"/>
 
                 <!-- ── Session list ── -->
-                <Grid Grid.Row="2">
+                <Grid Grid.Row="2" RowDefinitions="Auto,*">
+                    <!-- Search: filters the list by name and by the date the row shows, on each
+                         keystroke. Escape or the × empties it; Down moves to the list. -->
+                    <Border Grid.Row="0"
+                            Classes="drawerTextField"
+                            Margin="12,8,12,4"
+                            IsVisible="{Binding HasLoggingSessions}">
+                        <Grid ColumnDefinitions="Auto,*,Auto">
+                            <i:Icon Value="mdi-magnify" FontSize="14"
+                                    Foreground="{DynamicResource TextTertiary}"
+                                    VerticalAlignment="Center"
+                                    Margin="0,0,6,0"/>
+                            <TextBox x:Name="SessionSearchBox"
+                                     Grid.Column="1"
+                                     Theme="{StaticResource DrawerTextBox}"
+                                     Height="28"
+                                     MinHeight="28"
+                                     FontSize="12"
+                                     PlaceholderText="Search by name or date"
+                                     AutomationProperties.Name="Search sessions"
+                                     Text="{Binding SessionSearchText}"/>
+                            <Button Grid.Column="2"
+                                    Theme="{StaticResource RoundCloseButton}"
+                                    Width="20" Height="20"
+                                    FontSize="13"
+                                    Foreground="{DynamicResource TextSecondary}"
+                                    Cursor="Hand"
+                                    Content="&#xD7;"
+                                    ToolTip.Tip="Clear search"
+                                    AutomationProperties.Name="Clear search"
+                                    Command="{Binding ClearSessionSearchCommand}"
+                                    IsVisible="{Binding SessionSearchText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+                        </Grid>
+                    </Border>
+
                     <!-- Has sessions. The upstream UI-test-harness virtualization toggle is dropped
-                         (see code-behind note); production virtualization behavior is unchanged. -->
+                         (see code-behind note); production virtualization behavior is unchanged.
+                         Keys (code-behind): Enter opens the highlighted session, Delete asks to
+                         delete it, F2 opens its settings with the name ready to type over. -->
                     <ListBox x:Name="SessionList"
+                             Grid.Row="1"
                              AutomationProperties.AutomationId="LoggedSessionList"
-                             ItemsSource="{Binding LoggingSessions}"
+                             ItemsSource="{Binding VisibleLoggingSessions}"
                              SelectedItem="{Binding SelectedLoggingSession, Mode=TwoWay}"
                              Background="Transparent"
                              BorderThickness="0"
@@ -744,7 +781,7 @@
                                                                    FontWeight="Medium"
                                                                    Foreground="{DynamicResource TextSecondary}"/>
                                                         <StackPanel Orientation="Horizontal" Margin="0,3,0,0">
-                                                            <TextBlock Text="{Binding SessionStart, StringFormat='{}{0:M/d/yyyy h:mm tt}'}"
+                                                            <TextBlock Text="{Binding SessionStartDisplay}"
                                                                        FontSize="10"
                                                                        Foreground="{DynamicResource TextTertiary}"
                                                                        VerticalAlignment="Center"/>
@@ -857,6 +894,15 @@
                             </ControlTheme>
                         </ListBox.ItemContainerTheme>
                     </ListBox>
+
+                    <!-- The search matches nothing: say so, instead of an empty list. -->
+                    <TextBlock Grid.Row="1"
+                               Classes="emptyBody"
+                               HorizontalAlignment="Center"
+                               VerticalAlignment="Center"
+                               Margin="16"
+                               Text="{Binding SessionSearchNoMatchText}"
+                               IsVisible="{Binding HasNoSessionSearchMatches}"/>
                 </Grid>
 
                 <!-- Empty state (no sessions): ONE state for the whole pane above the status bar
@@ -1006,12 +1052,14 @@
                                 <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto">
                                     <StackPanel Grid.Column="0" Grid.Row="0" Margin="0,0,0,10">
                                         <TextBlock Text="STARTED" Classes="infoLabel"/>
-                                        <TextBlock Text="{Binding SelectedLoggingSession.SessionStart, StringFormat='{}{0:M/d/yyyy}'}"
+                                        <!-- "d" and "t": the date and time halves of the list's
+                                             SessionStartDisplay ("g"), in the user's locale. -->
+                                        <TextBlock Text="{Binding SelectedLoggingSession.SessionStart, StringFormat='{}{0:d}'}"
                                                    Classes="infoValue"/>
                                     </StackPanel>
                                     <StackPanel Grid.Column="1" Grid.Row="0" Margin="0,0,0,10">
                                         <TextBlock Text="TIME" Classes="infoLabel"/>
-                                        <TextBlock Text="{Binding SelectedLoggingSession.SessionStart, StringFormat='{}{0:h:mm tt}'}"
+                                        <TextBlock Text="{Binding SelectedLoggingSession.SessionStart, StringFormat='{}{0:t}'}"
                                                    Classes="infoValue"/>
                                     </StackPanel>
                                     <StackPanel Grid.Column="0" Grid.Row="1">

@@ -9,6 +9,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels;
@@ -42,6 +43,11 @@ public partial class LoggedDataPanePrototype : UserControl
         // Avalonia's headless automation drives the ItemsControl directly, so no analog is needed;
         // production virtualization behavior is unchanged.
 
+        // Bubbling, so a key a row's own action button uses (Enter on the focused cog) stays that
+        // button's. The search box tunnels: the TextBox uses Escape and Down itself.
+        SessionList.AddHandler(KeyDownEvent, OnSessionListKeyDown);
+        SessionSearchBox.AddHandler(KeyDownEvent, OnSessionSearchKeyDown, RoutingStrategies.Tunnel);
+
         Loaded += (_, _) => FollowNameBoxHost(DataContext as DaqifiViewModel);
         DataContextChanged += (_, _) =>
         {
@@ -74,6 +80,79 @@ public partial class LoggedDataPanePrototype : UserControl
             Dispatcher.UIThread.Post(
                 () => this.FindControl<Button>("ConfirmCancelButton")?.Focus(),
                 DispatcherPriority.Input);
+        }
+    }
+
+    /// <summary>
+    /// The session list's keys. Enter opens the highlighted session on the plot, as a click on its
+    /// row does. Delete (and Backspace, the key a Mac keyboard labels "delete") asks to delete it,
+    /// through the same command and confirmation as the row's trash button. F2 opens its settings
+    /// with the name selected, so the user can type a new name at once.
+    /// </summary>
+    /// <remarks>
+    /// The arrow keys only move the highlight; they do not open a session. Opening one reads all
+    /// its samples behind a busy overlay that covers the pane, so opening on every arrow press
+    /// would make the user wait for each session they pass on the way to the one they want.
+    /// </remarks>
+    private void OnSessionListKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Handled || e.KeyModifiers != KeyModifiers.None || DataContext is not DaqifiViewModel vm)
+        {
+            return;
+        }
+
+        // The row the key came from (focus can be on a row's action button, which is not the
+        // selected row), else the selected row.
+        var session = (e.Source as Visual)?.FindAncestorOfType<ListBoxItem>(includeSelf: true)?.DataContext as LoggingSession
+                      ?? SessionList.SelectedItem as LoggingSession;
+        if (session is null)
+        {
+            return;
+        }
+
+        switch (e.Key)
+        {
+            case Key.Enter:
+                vm.DisplayLoggingSessionCommand.Execute(session);
+                break;
+            case Key.Delete:
+            case Key.Back:
+                vm.DeleteLoggingSessionCommand.Execute(session);
+                break;
+            case Key.F2:
+                vm.OpenLoggingSessionSettingsCommand.Execute(session);
+                // After the drawer is shown: a hidden TextBox cannot take focus.
+                Dispatcher.UIThread.Post(() =>
+                {
+                    SessionNameTextBox.Focus();
+                    SessionNameTextBox.SelectAll();
+                }, DispatcherPriority.Loaded);
+                break;
+            default:
+                return;
+        }
+
+        e.Handled = true;
+    }
+
+    /// <summary>Escape empties the search box. Down moves to the list, onto the highlighted
+    /// session or else the first one, so the user can type, press Down, then Enter.</summary>
+    private void OnSessionSearchKeyDown(object? sender, KeyEventArgs e)
+    {
+        switch (e.Key)
+        {
+            case Key.Escape when DataContext is DaqifiViewModel { SessionSearchText.Length: > 0 } vm:
+                vm.ClearSessionSearchCommand.Execute(null);
+                e.Handled = true;
+                break;
+            case Key.Down when SessionList.ItemCount > 0:
+                if (SessionList.SelectedIndex < 0)
+                {
+                    SessionList.SelectedIndex = 0;
+                }
+                SessionList.ContainerFromIndex(SessionList.SelectedIndex)?.Focus(NavigationMethod.Directional);
+                e.Handled = true;
+                break;
         }
     }
 
