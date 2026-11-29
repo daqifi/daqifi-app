@@ -39,10 +39,12 @@ public static class DatabaseMigrator
     private const int SQLITE_NOTADB = 26;
 
     // The database and its journal sidecars are ONE artefact and move together. All three of
-    // SQLite's auxiliary files are covered, not just the WAL pair: nothing in this app sets
-    // journal_mode, so it runs in SQLite's default DELETE mode, whose journal is "-journal". A hot
-    // "-journal" beside a replacement database is the same hazard as a stale "-wal" — SQLite rolls
-    // it back into the new file — and it is the one this app can actually produce.
+    // SQLite's auxiliary files are covered. The app runs the database in WAL mode (see
+    // EnableWriteAheadLog), whose sidecars are "-wal" and "-shm"; a "-wal" can hold the newest
+    // committed samples, so it must stay with its database, and a stale one beside a replacement is
+    // replayed into the new file. "-journal" is still covered: a database that was last written by
+    // an older version, or that could not be switched to WAL, runs in SQLite's default DELETE mode,
+    // and a hot "-journal" beside a replacement is rolled back into it the same way.
     //
     // Ordered so the database itself goes last: it is the file whose absence lets a replacement be
     // created, so it is the last thing to leave and (when a quarantine is undone) the first thing
@@ -116,8 +118,11 @@ public static class DatabaseMigrator
     // @port: Daqifi.Desktop.Logger.DatabaseMigrator.ApplyMigrations
     public static void ApplyMigrations(IDbContextFactory<LoggingContext> contextFactory, string databasePath)
     {
-        var backupPath = BackupDatabase(databasePath);
+        // Checkpoint BEFORE the backup. In WAL mode the newest commits can still be in "-wal" (after
+        // a crash, for example), and the backup copies only the main file. A backup taken first
+        // misses them, and a rollback onto it then deletes them.
         CheckpointWal(databasePath);
+        var backupPath = BackupDatabase(databasePath);
         var quarantinedBefore = QuarantinedDatabasePath;
 
         try
@@ -181,6 +186,52 @@ public static class DatabaseMigrator
 
         // Reached only when a migration completed, so whatever is at databasePath now works.
         _replacementDatabaseIsLive = true;
+    }
+
+    /// <summary>
+    /// Switches the database to write-ahead logging (WAL). Call it once after migration; the mode is
+    /// stored in the file, so it stays on for every later connection and launch.
+    /// </summary>
+    /// <remarks>
+    /// In SQLite's default rollback (DELETE) mode a writer cannot commit while any reader is open. A
+    /// CSV export holds one read cursor for the whole export, and the Logged Data pane reads while the
+    /// logger writes, so each of them blocked the logger's commits: the sample writer waited up to the
+    /// busy timeout, failed, and kept the live samples in memory. In WAL mode readers and the writer
+    /// do not block each other.
+    /// <para>
+    /// This never throws. WAL needs shared memory, which some network file systems do not give (a
+    /// <c>DAQIFI_DATA_DIR</c> on a network drive, for example). There SQLite stays in its old mode, and
+    /// the app continues in that mode as before, with a warning in the log.
+    /// </para>
+    /// </remarks>
+    /// <param name="databasePath">Full path to the SQLite database file.</param>
+    public static void EnableWriteAheadLog(string databasePath)
+    {
+        if (!File.Exists(databasePath))
+        {
+            return;
+        }
+
+        try
+        {
+            using var connection = new SqliteConnection(UnpooledConnectionString(databasePath));
+            connection.Open();
+
+            using var command = connection.CreateCommand();
+            command.CommandText = "PRAGMA journal_mode = WAL;";
+            var mode = command.ExecuteScalar() as string;
+            if (!string.Equals(mode, "wal", StringComparison.OrdinalIgnoreCase))
+            {
+                AppLogger.Instance.Warning(
+                    $"The database at '{databasePath}' stays in '{mode}' journal mode because SQLite could not "
+                    + "switch it to WAL. Logging still works, but an export or the Logged Data pane can delay it.");
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Instance.Warning(ex,
+                $"Could not switch the database at '{databasePath}' to WAL journal mode; it stays in its current mode.");
+        }
     }
 
     /// <summary>
@@ -302,6 +353,9 @@ public static class DatabaseMigrator
 
             throw RestoreAfterFailedReplacement(databasePath, relocatedPath, moved, ex);
         }
+
+        // The replacement is a new file, so it starts in SQLite's default DELETE mode.
+        EnableWriteAheadLog(databasePath);
 
         // Only now is the old set redundant: a working, migrated database is in its place.
         var undeleted = DeleteRelocatedSet(moved);
@@ -737,6 +791,11 @@ public static class DatabaseMigrator
             if (!string.IsNullOrEmpty(backupPath) && File.Exists(backupPath))
             {
                 SqliteConnection.ClearAllPools();
+
+                // The WAL was checkpointed before the backup, so a "-wal" now holds only pages the
+                // failed migration wrote. Left beside the restored file, SQLite would replay them into it.
+                File.Delete(databasePath + "-wal");
+                File.Delete(databasePath + "-shm");
                 File.Copy(backupPath, databasePath, overwrite: true);
                 AppLogger.Instance.Error(null, "Database restored from backup after migration failure");
             }
