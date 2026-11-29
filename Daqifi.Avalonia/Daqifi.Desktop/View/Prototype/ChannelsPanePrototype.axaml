@@ -199,6 +199,7 @@
                          locked cursor and tooltip. -->
                     <prototype:ChannelTileToggle Grid.ColumnSpan="2"
                                                  Classes="channelTileToggle"
+                                                 Classes.withDevice="{Binding ShowDeviceLabel}"
                                                  Theme="{StaticResource ChannelTileToggleTheme}"
                                                  IsChecked="{Binding IsActive, Mode=OneWay}"
                                                  AutomationProperties.AutomationId="{Binding Name}"
@@ -410,12 +411,31 @@
         <!-- The tile toggle's accessible name: the channel name and its state, as a screen reader
              says it ("AI0, active"). A style, not a local value, so the :checked style can
              replace it; :checked follows IsActive and nothing else (ChannelTileToggle), and the
-             Name binding follows a rename. -->
+             Name binding follows a rename. With more than one device connected, the tile shows its
+             device name, and so does the accessible name ("AI0, Nyquist 1, active"): two boards
+             both have an AI0. Order matters: a later style wins, so each withDevice style comes
+             after the style it replaces. -->
         <Style Selector="prototype|ChannelTileToggle.channelTileToggle" x:DataType="vm:ChannelTileViewModel">
             <Setter Property="AutomationProperties.Name" Value="{Binding Name, StringFormat='{}{0}, inactive'}"/>
         </Style>
         <Style Selector="prototype|ChannelTileToggle.channelTileToggle:checked" x:DataType="vm:ChannelTileViewModel">
             <Setter Property="AutomationProperties.Name" Value="{Binding Name, StringFormat='{}{0}, active'}"/>
+        </Style>
+        <Style Selector="prototype|ChannelTileToggle.channelTileToggle.withDevice" x:DataType="vm:ChannelTileViewModel">
+            <Setter Property="AutomationProperties.Name">
+                <MultiBinding StringFormat="{}{0}, {1}, inactive">
+                    <Binding Path="Name"/>
+                    <Binding Path="DeviceName"/>
+                </MultiBinding>
+            </Setter>
+        </Style>
+        <Style Selector="prototype|ChannelTileToggle.channelTileToggle.withDevice:checked" x:DataType="vm:ChannelTileViewModel">
+            <Setter Property="AutomationProperties.Name">
+                <MultiBinding StringFormat="{}{0}, {1}, active">
+                    <Binding Path="Name"/>
+                    <Binding Path="DeviceName"/>
+                </MultiBinding>
+            </Setter>
         </Style>
 
     </UserControl.Styles>

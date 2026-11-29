@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Daqifi.Desktop.View.Prototype;
 using Xunit;
@@ -71,21 +72,52 @@ public class ChannelTileKeyboardAccessTests
     public void The_tile_toggle_state_follows_IsActive_one_way() =>
         Assert.Equal("{Binding IsActive, Mode=OneWay}", (string?)TileToggle().Attribute("IsChecked"));
 
-    [Theory]
-    [InlineData("prototype|ChannelTileToggle.channelTileToggle", "{Binding Name, StringFormat='{}{0}, inactive'}")]
-    [InlineData("prototype|ChannelTileToggle.channelTileToggle:checked", "{Binding Name, StringFormat='{}{0}, active'}")]
-    public void The_tile_toggle_is_named_for_its_channel_and_state(string selector, string expected)
+    /// <summary>
+    /// The name a screen reader says, as "format | bound paths" for each naming style, in the order
+    /// the styles are declared. Order is part of the rule: a later style wins, so each withDevice
+    /// style must come after the style it replaces, and each :checked style after its unchecked
+    /// one. With two boards connected each tile shows its device name, so the name carries it too:
+    /// two AI0 tiles that both said "AI0, inactive" could not be told apart.
+    /// </summary>
+    [Fact]
+    public void The_tile_toggle_is_named_for_its_channel_device_and_state()
     {
-        Assert.Contains("channelTileToggle", ((string?)TileToggle().Attribute("Classes"))?.Split(' ') ?? []);
-        Assert.Null(TileToggle().Attribute("AutomationProperties.Name"));
+        var toggle = TileToggle();
+        Assert.Contains("channelTileToggle", ((string?)toggle.Attribute("Classes"))?.Split(' ') ?? []);
+        Assert.Equal("{Binding ShowDeviceLabel}", (string?)toggle.Attribute("Classes.withDevice"));
+        Assert.Null(toggle.Attribute("AutomationProperties.Name"));
 
-        var style = Assert.Single(
-            Root().Descendants(Avalonia + "Style"),
-            s => (string?)s.Attribute("Selector") == selector);
+        var naming = Root().Descendants(Avalonia + "Style")
+            .Where(s => ((string?)s.Attribute("Selector"))?.Contains("channelTileToggle") == true)
+            .Select(s => ((string?)s.Attribute("Selector"), NameSetter(s)))
+            .ToList();
+
+        Assert.Equal(
+            [
+                ("prototype|ChannelTileToggle.channelTileToggle", "{}{0}, inactive | Name"),
+                ("prototype|ChannelTileToggle.channelTileToggle:checked", "{}{0}, active | Name"),
+                ("prototype|ChannelTileToggle.channelTileToggle.withDevice", "{}{0}, {1}, inactive | Name, DeviceName"),
+                ("prototype|ChannelTileToggle.channelTileToggle.withDevice:checked", "{}{0}, {1}, active | Name, DeviceName"),
+            ],
+            naming);
+    }
+
+    /// <summary>The style's AutomationProperties.Name setter as "format | paths", from either binding form.</summary>
+    private static string NameSetter(XElement style)
+    {
         var setter = Assert.Single(
             style.Elements(Avalonia + "Setter"),
             s => (string?)s.Attribute("Property") == "AutomationProperties.Name");
-        Assert.Equal(expected, (string?)setter.Attribute("Value"));
+        if ((string?)setter.Attribute("Value") is { } value)
+        {
+            var match = Regex.Match(value, @"^\{Binding (\w+), StringFormat='(.*)'\}$");
+            Assert.True(match.Success, $"unexpected name binding {value}");
+            return $"{match.Groups[2].Value} | {match.Groups[1].Value}";
+        }
+
+        var multi = Assert.Single(setter.Elements(Avalonia + "MultiBinding"));
+        var paths = multi.Elements(Avalonia + "Binding").Select(b => (string?)b.Attribute("Path"));
+        return $"{(string?)multi.Attribute("StringFormat")} | {string.Join(", ", paths)}";
     }
 
     /// <summary>
