@@ -70,6 +70,14 @@ public interface IChannel
     // @port: Daqifi.Desktop.Channel.IChannel.ChannelColorBrush
     IBrush ChannelColorBrush { get; set; }
 
+    /// <summary>
+    /// <see cref="ChannelColorBrush"/> in the form a <see cref="DataSample"/> records it
+    /// (<see cref="DataSample.FormatColor"/>), rendered once each time the brush changes, or
+    /// <see langword="null"/> while the channel has no brush.
+    /// </summary>
+    // Downstream-only: upstream samples render the brush as each one arrives.
+    string? ChannelColorText { get; }
+
     // @port: Daqifi.Desktop.Channel.IChannel.IsBidirectional
     bool IsBidirectional { get; set; }
 

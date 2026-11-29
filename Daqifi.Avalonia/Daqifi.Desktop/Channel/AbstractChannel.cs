@@ -56,6 +56,13 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
     [ObservableProperty]
     private Brush _channelColorBrush;
 
+    // Written on the UI thread by each colour change, read on the device reader thread by every
+    // sample, hence the volatile accesses.
+    private string? _channelColorText;
+
+    /// <inheritdoc />
+    public string? ChannelColorText => Volatile.Read(ref _channelColorText);
+
     [ObservableProperty]
     private bool _isOutput;
 
@@ -607,6 +614,10 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
     {
         // Upstream froze the incoming WPF brush here; Avalonia has no Freezable —
         // ChannelColorManager hands out ImmutableSolidColorBrush instances instead.
+        // Render the colour once per change rather than once per sample (16 channels at 1 kHz is
+        // 16,000 strings a second otherwise). Every sample then carries this one instance, so the
+        // live plot's "has the colour changed?" test is a reference check.
+        Volatile.Write(ref _channelColorText, DataSample.FormatColor(value));
     }
 
     // @port: Daqifi.Desktop.Channel.AbstractChannel.OnIsDigitalOnChanged
