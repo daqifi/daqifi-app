@@ -140,7 +140,7 @@ public sealed class SessionDataRepository
     /// Returns <see cref="InitialSessionLoad.Empty"/> for a session with no samples.
     /// <para>
     /// Every (serial, channel) key with a row in the batch is a channel, whatever timestamp its first
-    /// row has. Discovery used to read the first timestamp only, which lost a second device (each
+    /// row has. When the batch ends inside one timestamp, every key on that timestamp is a channel too. Discovery used to read the first timestamp only, which lost a second device (each
     /// device's clock starts at its own first frame) and a channel whose first scaled reading was
     /// refused (#677). For a session larger than <see cref="INITIAL_LOAD_POINTS"/>, a channel whose first
     /// row comes after the batch is still not discovered: a complete scan costs about 0.15 s per million
@@ -224,6 +224,8 @@ public sealed class SessionDataRepository
         var discovered = new List<SessionChannelInfo>();
         var points = new Dictionary<(string deviceSerial, string channelName), List<DataPoint>>();
         var firstTime = new DateTime(firstTicks);
+        var rowsRead = 0;
+        var lastTicks = firstTicks;
         foreach (var sample in readableQuery
             .OrderBy(s => s.TimestampTicks)
             // A legacy store can hold NULL in Color (#231), and the model maps it as required, so a
@@ -250,6 +252,35 @@ public sealed class SessionDataRepository
             }
 
             channelPoints.Add(new DataPoint((sample.TimestampTicks - firstTicks) / 10000.0, sample.Value));
+            rowsRead++;
+            lastTicks = sample.TimestampTicks;
+        }
+
+        // A full batch can end inside one timestamp, and then a channel whose rows on that timestamp all
+        // come after the cut is not in the batch. An SD import whose timestamps could not be rebuilt puts
+        // every row on one tick, so this is how such a session would lose a channel (review of #737).
+        // Group the rows of that one timestamp, off the composite index, and add what the batch missed.
+        // Its points come later: Phase 2 seeks, or the single-tick value spread.
+        if (rowsRead == INITIAL_LOAD_POINTS)
+        {
+            foreach (var group in readableQuery
+                .Where(s => s.TimestampTicks == lastTicks)
+                .GroupBy(s => new { s.DeviceSerialNo, s.ChannelName })
+                .Select(g => new
+                {
+                    g.Key.DeviceSerialNo,
+                    g.Key.ChannelName,
+                    Type = g.Min(s => (int)s.Type),
+                    Color = g.Min(s => s.Color)
+                })
+                .ToList())
+            {
+                if (points.TryAdd((group.DeviceSerialNo, group.ChannelName), []))
+                {
+                    discovered.Add(new SessionChannelInfo(
+                        group.ChannelName, group.DeviceSerialNo, (ChannelType)group.Type, group.Color));
+                }
+            }
         }
 
         var channels = DeduplicateChannelInfo(discovered);

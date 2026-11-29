@@ -274,6 +274,42 @@ public sealed class LoggedDataChannelDiscoveryTests : IDisposable
         }
     }
 
+    /// <summary>
+    /// The batch can end in the middle of one timestamp. An SD import whose timestamps could not be
+    /// rebuilt puts every row on one tick, so 100,000 rows of one channel can come before the first
+    /// row of another. The old first-timestamp query found both, so the batch scan must too (review
+    /// of #737). The late channel has no point in the batch; the single-tick value spread draws it.
+    /// </summary>
+    [Fact]
+    public void A_channel_after_the_batch_cut_on_the_same_timestamp_is_still_found_and_drawn()
+    {
+        var path = Path.Combine(_directory, "DAQiFiDatabase.db");
+        var contexts = TestDatabase.Contexts(path);
+        DatabaseMigrator.ApplyMigrations(contexts, path);
+
+        var rows = Enumerable.Range(0, SessionDataRepository.INITIAL_LOAD_POINTS)
+            .Select(i => new Row("S1", "AI0", Start, i % 7))
+            .Append(new Row("S2", "AI0", Start, 42))
+            .ToList();
+        Insert(path, 1, rows);
+
+        var load = new SessionDataRepository(contexts, new RecordingAppLogger()).LoadInitialSession(1);
+        Assert.Equal(rows.Count, load.TotalSampleCount);
+        Assert.Equal(
+            [("S1", "AI0"), ("S2", "AI0")],
+            load.Channels.Select(c => (c.DeviceSerialNo, c.ChannelName)).OrderBy(k => k).ToList());
+
+        using var logger = new DatabaseLogger(contexts);
+        typeof(DatabaseLogger)
+            .GetField("_marshalToUiThread", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(logger, (Action<Action>)(action => action()));
+        logger.DisplayLoggingSession(new LoggingSession(1, "Session 1"));
+
+        var s2 = Assert.Single(logger.PlotModel.Series.OfType<LineSeries>(),
+            s => s.Tag is (string serial, string _) && serial == "S2");
+        Assert.Contains(((IEnumerable<DataPoint>)s2.ItemsSource!), p => p.Y == 42);
+    }
+
     /// <summary>One stored sample row.</summary>
     private sealed record Row(string Serial, string Name, long Ticks, double Value);
 
