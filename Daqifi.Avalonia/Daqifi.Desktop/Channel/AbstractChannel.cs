@@ -277,7 +277,14 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
                 return;
             }
 
-            Expression = new Expression(_scaledExpression)
+            // Built and checked in a local, and published only once it has passed. The device
+            // reader thread scales every sample with whatever Expression holds, so publishing first
+            // let it evaluate text nobody had checked: typing "x*2" passes through "x*", and a
+            // sample landing in that window threw, was dropped and counted as rejected after the
+            // count above was reset. Validating the published instance also had both threads
+            // writing its Parameters at once. Now the UI thread is done with the instance before
+            // the reader can see it.
+            var expression = new Expression(_scaledExpression)
             {
                 Parameters = { ["x"] = 1 }
             };
@@ -294,7 +301,8 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
             // why the caps bound a contiguous run of '(' lexically, whatever the grammar does.
             try
             {
-                Expression.Evaluate();
+                expression.Evaluate();
+                Expression = expression;
                 HasValidExpression = true;
                 ScaleExpressionError = InvalidExpressionMessage;
             }
@@ -397,8 +405,22 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
         return deepest;
     }
 
+    private Expression? _expression;
+
+    /// <summary>
+    /// The expression samples are scaled with: set only by <see cref="ScaleExpression"/>, and only
+    /// to an instance that has already passed validation, so non-null means valid. That is what lets
+    /// the reader thread decide with this one read instead of pairing it with
+    /// <see cref="HasValidExpression"/>, which is set separately for the drawer. After publication
+    /// only the reader thread evaluates the instance, so its Parameters have one writer.
+    /// </summary>
     // @port: Daqifi.Desktop.Channel.AbstractChannel.Expression
-    public Expression? Expression { get; set; }
+    // @port-divergence: upstream has a public setter and publishes the expression before validating it.
+    public Expression? Expression
+    {
+        get => Volatile.Read(ref _expression);
+        private set => Volatile.Write(ref _expression, value);
+    }
 
     [ObservableProperty]
     private bool _isVisible = true;
@@ -411,7 +433,8 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
         {
             // Read once: the user can replace or clear the expression on the UI thread while a
             // sample is being scaled here, and a null read halfway through would be counted as a
-            // sample the expression could not scale.
+            // sample the expression could not scale. A non-null expression has already been
+            // validated, so HasValidExpression is not consulted here.
             var expression = Expression;
 
             // Ahead of the scale check: a dropped sample is still data from the device, and the
@@ -421,7 +444,7 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
                 SampleReceived?.Invoke(this, EventArgs.Empty);
             }
 
-            if (expression != null && HasValidExpression && IsScalingActive && value != null
+            if (expression != null && IsScalingActive && value != null
                 && !TryScale(expression, value))
             {
                 // Dropped, not published: the previous sample stays the active one, and no logger
