@@ -39,8 +39,8 @@ public sealed class ExportFileNamerPropertyTests : IDisposable
     private static readonly string[] WindowsDeviceNames =
     [
         "CON", "PRN", "AUX", "NUL",
-        "COM0", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "COM¹", "COM²", "COM³",
-        "LPT0", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9", "LPT¹", "LPT²", "LPT³",
+        "COM0", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "COM\u00B9", "COM\u00B2", "COM\u00B3",
+        "LPT0", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9", "LPT\u00B9", "LPT\u00B2", "LPT\u00B3",
     ];
 
     /// <summary>
@@ -53,18 +53,18 @@ public sealed class ExportFileNamerPropertyTests : IDisposable
     private static readonly string[][] SameFileGroups =
     [
         ["Run", "run", "RUN"],
-        ["Café", "Café", "CAFÉ", "CAFÉ"],
-        ["Å", "Å", "Å", "å"],                // Å, A + ring, Angstrom sign, å
-        ["Straße", "STRASSE", "strasse", "STRAẞE"],     // ß, SS, ss, capital sharp s
-        ["ﬁle", "file", "FILE"],                             // ﬁ ligature
-        ["ϴ", "θ", "Θ"],                           // ϴ, θ, Θ
-        ["ᾀ", "ἀι", "ᾈ"],                     // ᾀ, ἀι, ᾈ
+        ["Caf\u00E9", "Cafe\u0301", "CAF\u00C9", "CAFE\u0301"],
+        ["\u00C5", "A\u030A", "\u212B", "\u00E5"],                // Å, A + ring, Angstrom sign, å
+        ["Stra\u00DFe", "STRASSE", "strasse", "STRA\u1E9EE"],     // ß, SS, ss, capital sharp s
+        ["\uFB01le", "file", "FILE"],                             // ﬁ ligature
+        ["\u03F4", "\u03B8", "\u0398"],                           // ϴ, θ, Θ
+        ["\u1F80", "\u1F00\u03B9", "\u1F88"],                     // ᾀ, ἀι, ᾈ
         ["\U00010400", "\U00010428"],                             // Deseret capital and small long I
-        ["ǅ", "ǆ", "Ǆ"],                           // ǅ, ǆ, Ǆ
-        ["K", "k", "K"],                                     // Kelvin sign
-        ["ſ", "s", "S"],                                     // long s
+        ["\u01C5", "\u01C6", "\u01C4"],                           // ǅ, ǆ, Ǆ
+        ["\u212A", "k", "K"],                                     // Kelvin sign
+        ["\u017F", "s", "S"],                                     // long s
         // An unpaired surrogate is stored as U+FFFD by Linux and macOS, which keep names as UTF-8.
-        ["\uD800", "\uDC00", "�"],
+        ["\uD800", "\uDC00", "\uFFFD"],
     ];
 
     /// <summary>Fragments that are hostile on their own, glued together at random below.</summary>
@@ -72,12 +72,12 @@ public sealed class ExportFileNamerPropertyTests : IDisposable
     [
         "", " ", "  ", "\t", ".", "..", " .", ". ", "x", "Run", "run 1", "a/b", "a\\b", "a_b",
         "a:b", "*", "?", "\"", "<", ">", "|", "\0", "\u0001", "\u001F", "\u007F", "\r\n",
-        "CON", "con", "NUL", "nul.tar.gz", "aux.txt", "COM1", "lpt9", "COM¹", "CON ", "PRN .x",
-        "\uD800", "\uDBFF", "\uDC00", "�", "😀", "​", "﻿",
-        "e" + new string('́', 300),                          // one text element of 601 bytes
-        new string('数', 120),                                // 360 bytes of UTF-8
-        string.Concat(Enumerable.Repeat("ΐ", 120)),          // ΐ: 240 bytes, 360 decomposed
-        string.Concat(Enumerable.Repeat("😀", 70)),     // 280 bytes of emoji
+        "CON", "con", "NUL", "nul.tar.gz", "aux.txt", "COM1", "lpt9", "COM\u00B9", "CON ", "PRN .x",
+        "\uD800", "\uDBFF", "\uDC00", "\uFFFD", "\U0001F600", "\u200B", "\uFEFF",
+        "e" + new string('\u0301', 300),                          // one text element of 601 bytes
+        new string('\u6570', 120),                                // 360 bytes of UTF-8
+        string.Concat(Enumerable.Repeat("\u0390", 120)),          // ΐ: 240 bytes, 360 decomposed
+        string.Concat(Enumerable.Repeat("\U0001F600", 70)),     // 280 bytes of emoji
         new string('x', 260),
         "Session_4", "Run (2)", "run (2)",
     ];

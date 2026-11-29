@@ -131,7 +131,7 @@ internal sealed class ExportFileNamer
     /// </para>
     /// <list type="bullet">
     /// <item>An unpaired surrogate becomes U+FFFD, as it does in the UTF-8 name that Linux and
-    /// macOS store. So <c>"\uD800"</c>, <c>"\uDC00"</c> and <c>"�"</c> are one file there.</item>
+    /// macOS store. So <c>"\uD800"</c>, <c>"\uDC00"</c> and <c>"\uFFFD"</c> are one file there.</item>
     /// <item>Decomposed to NFKD, because macOS volumes are normalization-insensitive: <c>Café</c>
     /// typed (composed) and pasted (decomposed) are one file.</item>
     /// <item>Case folded in full, because a default (case-insensitive) APFS volume folds as
@@ -216,7 +216,7 @@ internal sealed class ExportFileNamer
 
     /// <summary>The names Windows keeps for devices, with or without an extension.</summary>
     private static readonly HashSet<string> WindowsDeviceNames = new(
-        ["CON", "PRN", "AUX", "NUL", .. "0123456789¹²³".SelectMany(d => new[] { $"COM{d}", $"LPT{d}" })],
+        ["CON", "PRN", "AUX", "NUL", .. "0123456789\u00B9\u00B2\u00B3".SelectMany(d => new[] { $"COM{d}", $"LPT{d}" })],
         StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
