@@ -67,6 +67,27 @@ PR #74 does **not** cover — it renders off the visual tree via
 `RenderTargetBitmap.Render` + `Save`) produces a valid 25 KB PNG under 12.0.5,
 and `PlotView` draws live series on a real device at 16 ch @ 100 Hz (port #72).
 
+### Render performance (applied 2026-11-29)
+
+Two changes in `CanvasRenderContext.cs`. Neither changes what is drawn.
+
+- `DrawLineBalanced` called `ShouldUseAntiAliasingForLine(edgeRenderingMode, points)`
+  once per point. That call scans the whole point list (`IsStraightLine`) and only
+  stops early at the first diagonal segment, so a line made only of horizontal and
+  vertical segments (a decimated digital channel) cost O(n²). It is now computed
+  once before the loop, as `DrawLine` already does. The result cannot change
+  inside the loop: it depends only on the mode and the points, and the loop does
+  not modify either.
+- `MeasureText` caches its result per instance, keyed by
+  (text, font family, font size, font weight), and clears the cache when it
+  reaches 1024 entries. This is safe because the `TextBlock` it measures is never
+  attached to the visual tree: no inherited font, style or render scaling can
+  change the result. `DrawText` is deliberately not cached. Its `TextBlock` is
+  attached to the canvas, so its measured size does depend on inherited
+  properties and on the render scaling (layout rounding).
+
+If upstream is re-synced, re-apply both, or check that upstream fixed them.
+
 ## Retire when
 
 An official `OxyPlot.Avalonia` NuGet release targets the Avalonia version this
