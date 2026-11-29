@@ -550,7 +550,8 @@
             </SplitView.Pane>
 
             <Grid>
-                <TabControl Theme="{StaticResource NavTabControl}"
+                <TabControl x:Name="MainTabs"
+                            Theme="{StaticResource NavTabControl}"
                             ItemContainerTheme="{StaticResource NavTabItem}"
                             SelectedIndex="{Binding SelectedIndex}">
 
