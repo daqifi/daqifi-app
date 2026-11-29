@@ -285,8 +285,18 @@ public sealed class ParkedChannelChangeTests
             }
         }
 
+        // The message is an interpolated string, so it is built on every call, pass or fail, while
+        // the device thread may still be adding to `seen`. Read it under the same lock.
+        string SeenSoFar()
+        {
+            lock (seen)
+            {
+                return string.Join(", ", seen);
+            }
+        }
+
         Assert.True(SpinWait.SpinUntil(LastSeenOn, TimeSpan.FromSeconds(3)),
-            $"The tile last read AI0 as [{string.Join(", ", seen)}].");
+            $"The tile last read AI0 as [{SeenSoFar()}].");
         Assert.Equal("1", device.LastAdcMask());
     }
 

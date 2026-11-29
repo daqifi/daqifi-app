@@ -563,6 +563,15 @@ captures once and verifies against the one for the current host, failing on a ch
 screen, a missing one, and one the baseline does not list (`shasum -c` only checks the
 names it was given, so the extra-file direction is checked separately).
 
+`dialog-connect-usb-idle` and `dialog-connect-usb-error` were re-recorded 2026-11-29 (macOS
+26.5, Apple silicon, .NET SDK 10.0.303) for the Avalonia 12.1.6 -> 12.2.0 bump. The device name
+on the USB tile is `FontFamily="Consolas" FontWeight="Medium"`. macOS has no Consolas, so the
+text falls back to another font. Avalonia 12.1.6 drew that fallback at the regular weight, and
+12.2.0 applies the requested weight, so the name is now visibly heavier. No XAML changed. The
+other thirty-eight hashes did not move: `main` at `b0ad3be` reproduced the manifest on all forty
+on the same host, five `--determinism` runs agreed on all forty after the bump, and the hashes
+are from determinism run 1.
+
 `desktop-6-settings-drawer` and `desktop-min-6-settings-drawer` were re-recorded again
 2026-11-20 for the #346 review: the version row now shows the short commit in a Release build
 too, and `run.sh` builds the capture with `SourceRevisionId=capture` (see "Go through `run.sh`"
