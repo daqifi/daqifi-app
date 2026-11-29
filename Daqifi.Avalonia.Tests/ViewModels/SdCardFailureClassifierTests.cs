@@ -429,6 +429,17 @@ public class SdCardFailureClassifierTests
         }
     }
 
+    [Theory]
+    [InlineData(SdCardFailureClassifier.LOCAL_DISK_FULL_GUIDANCE)]
+    [InlineData(SdCardFailureClassifier.LOCAL_DATABASE_GUIDANCE)]
+    public void Storage_guidance_says_a_partial_session_may_remain(string guidance)
+    {
+        // A fault after the first committed batch keeps those samples in an incomplete session,
+        // and a retry adds a second session. So the sentence must not claim nothing was saved.
+        Assert.Contains("incomplete import", guidance, StringComparison.Ordinal);
+        Assert.Contains("import could not finish", guidance, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void A_device_fault_is_not_a_local_storage_fault()
     {

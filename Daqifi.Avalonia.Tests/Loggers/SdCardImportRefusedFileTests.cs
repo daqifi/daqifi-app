@@ -224,6 +224,28 @@ public sealed class SdCardImportRefusedFileTests : IDisposable
         Assert.Single(_log.Errors);
     }
 
+    [Fact]
+    public async Task A_full_disk_after_a_committed_batch_keeps_a_partial_session_and_the_guidance_says_so()
+    {
+        // Review on PR #713: a full disk after the first batch leaves an incomplete session with
+        // those samples. The dialog must not say that nothing was saved, or a retry leaves the
+        // partial session behind without the user knowing it is there.
+        var full = ViewModels.SdCardFailureClassifierTests.RealSqliteFull();
+
+        var thrown = await Assert.ThrowsAsync<SqliteException>(() => Importer().ImportSessionAsync(
+            Log(EntriesThenThrow(SdCardSessionImporter.BatchSize + 200, full)),
+            progress: null, ct: CancellationToken.None));
+
+        var session = Assert.Single(AllSessions());
+        Assert.Equal(SessionStatus.ImportFailed, session.Status);
+        Assert.Equal(SdCardSessionImporter.BatchSize, SampleCountFor(session.ID));
+        Assert.Empty(_log.Errors);
+
+        var guidance = Daqifi.Desktop.ViewModels.SdCardFailureClassifier.Classify(thrown).Guidance;
+        Assert.Contains("incomplete import", guidance, StringComparison.Ordinal);
+        Assert.DoesNotContain("could not save the session", guidance, StringComparison.Ordinal);
+    }
+
     #endregion
 
     #region Fixtures

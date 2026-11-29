@@ -139,18 +139,28 @@ public static class SdCardFailureClassifier
     /// Guidance for an import that failed because the disk of this computer is full. The device
     /// and the file are not the problem, so this must not send the user to either of them.
     /// </summary>
+    /// <remarks>
+    /// It must not say that nothing was saved. Once one batch is committed, the importer keeps
+    /// those samples in a session flagged as an incomplete import, and a retry adds a second
+    /// session beside it. So the sentence says that samples may remain, and where. No count: the
+    /// exception does not carry one, and Import All prints each distinct guidance sentence once.
+    /// </remarks>
     internal const string LOCAL_DISK_FULL_GUIDANCE =
-        "The disk on this computer is full, so the app could not save the session. " +
-        "Make space on the disk and try again.";
+        "The disk on this computer is full, so the import could not finish. Samples saved " +
+        "before that may remain in a session marked as an incomplete import. Make space on the " +
+        "disk, then import the file again.";
 
     /// <summary>
     /// Guidance for an import that failed because the app's database on this computer refused the
     /// write (see <see cref="ClassifyLocalStorageFault"/>). It names the two causes a user can
-    /// correct: a full disk and a data folder that cannot be written to.
+    /// correct: a full disk and a data folder that cannot be written to. Like
+    /// <see cref="LOCAL_DISK_FULL_GUIDANCE"/>, it says that a partial session may remain.
     /// </summary>
     internal const string LOCAL_DATABASE_GUIDANCE =
-        "The app could not save the session in its database on this computer. Make sure that " +
-        "the disk has free space and that the app's data folder is not read-only, then try again.";
+        "The app could not write to its database on this computer, so the import could not " +
+        "finish. Samples saved before that may remain in a session marked as an incomplete " +
+        "import. Make sure that the disk has free space and that the app's data folder is not " +
+        "read-only, then import the file again.";
 
     /// <summary>SQLite's primary result code for "database or disk is full".</summary>
     private const int SQLITE_FULL = 13;
