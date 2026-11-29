@@ -7,9 +7,11 @@ using Avalonia.Input.Platform;
 using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Avalonia.Tests.ViewModels;
 using Daqifi.Desktop;
+using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels;
 using Xunit;
+using CoreAnalogChannel = Daqifi.Core.Channel.AnalogChannel;
 
 namespace Daqifi.Avalonia.Tests.Views;
 
@@ -283,6 +285,73 @@ public sealed class MainWindowKeyBindingTests : IDisposable
 
         Assert.False(vm.IsLogging);
         Assert.False(LoggingManager.Instance.Active);
+    }
+
+    /// <summary>
+    /// The window's key-up hook: the one <c>RoutedEventTriggerBehavior</c> on <c>MainWindow</c>, which
+    /// must hear EVERY key-up (tunnelling, so no focused control can mark it handled first), and the
+    /// view-model command it runs.
+    /// </summary>
+    private static string KeyUpCommand()
+    {
+        var root = XDocument.Parse(BindingFacts.Source(View)).Root!;
+        var trigger = Assert.Single(root.Descendants(), e => e.Name.LocalName == "RoutedEventTriggerBehavior");
+        Assert.Equal("Interaction.Behaviors", trigger.Parent?.Name.LocalName);
+        Assert.Same(root, trigger.Parent?.Parent);
+        Assert.Equal("{x:Static InputElement.KeyUpEvent}", trigger.Attribute("RoutedEvent")?.Value);
+        Assert.Equal("Tunnel", trigger.Attribute("RoutingStrategies")?.Value);
+
+        var action = Assert.Single(trigger.Elements(), e => e.Name.LocalName == "InvokeCommandAction");
+        var command = Regex.Match(action.Attribute("Command")?.Value ?? "", @"^\{Binding (\w+)\}$");
+        Assert.True(command.Success, $"{View}: the key-up trigger does not run a view-model command.");
+        return command.Groups[1].Value;
+    }
+
+    /// <summary>Releases a key: what the window's tunnelling key-up hook does.</summary>
+    private static void Release(DaqifiViewModel vm)
+    {
+        var command = (ICommand?)typeof(DaqifiViewModel).GetProperty(KeyUpCommand())?.GetValue(vm);
+        Assert.NotNull(command);
+        command.Execute(null);
+    }
+
+    /// <summary>
+    /// Review of #728: a held key repeats its key-down. Two Cmd+L key-downs before the key-up started
+    /// a run and stopped it again, so a held shortcut could end with logging off or split one run
+    /// into several sessions. The toggle fires once per press, and the next press works again.
+    /// </summary>
+    /// <remarks>
+    /// An active channel keeps the toggle enabled after a stop, as it is in real use. Without one,
+    /// a stop disables the toggle, and that alone would block the repeat: measured, the test then
+    /// passes with the once-per-press guard removed.
+    /// </remarks>
+    [Fact]
+    public void A_held_logging_shortcut_toggles_once_per_press()
+    {
+        var vm = NewViewModel();
+        var device = new RecordingStreamingDevice("Nq1-HELD");
+        ConnectionManager.Instance.RegisterConnectedDevice(device);
+        _registered.Add(device);
+        vm.ConnectedDevices.Add(device);
+        vm.ActiveChannels.Add(new AnalogChannel(device, new CoreAnalogChannel(0)) { Name = "AI0" });
+
+        // The reviewer's case: a key-down starts the run, and the key repeat must not stop it.
+        vm.IsLogging = true;
+        vm.IsLogging = false;
+        Assert.True(vm.CanToggleLogging);
+
+        Assert.True(Press(vm, "Ctrl+L"));
+        Assert.True(vm.IsLogging);
+        Assert.False(Press(vm, "Ctrl+L"), "a key repeat stopped the run it had just started");
+        Assert.True(vm.IsLogging);
+
+        // Let go and press again: that is a new press, and it stops the run.
+        Release(vm);
+        Assert.True(Press(vm, "Ctrl+L"), "the next press after a key-up did nothing");
+        Assert.False(vm.IsLogging);
+        Assert.True(vm.CanToggleLogging);
+        Assert.False(Press(vm, "Ctrl+L"), "a key repeat started the run it had just stopped");
+        Assert.False(vm.IsLogging);
     }
 
     /// <summary>

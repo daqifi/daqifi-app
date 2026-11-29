@@ -9,6 +9,9 @@
         xmlns:service="using:Daqifi.Desktop.DialogService"
         xmlns:vm="using:Daqifi.Desktop.ViewModels"
         xmlns:updates="using:Daqifi.Desktop.UpdateVersion"
+        xmlns:ia="using:Avalonia.Xaml.Interactivity"
+        xmlns:iac="using:Avalonia.Xaml.Interactions.Core"
+        xmlns:iacustom="using:Avalonia.Xaml.Interactions.Custom"
         x:DataType="vm:DaqifiViewModel"
         x:CompileBindings="True"
         service:DialogService.IsRegisteredView="True"
@@ -302,6 +305,16 @@
         <KeyBinding Gesture="{OnPlatform Ctrl+D0, macOS=Cmd+D0}" Command="{Binding ResetZoomCommand}"/>
         <KeyBinding Gesture="F1" Command="{Binding OpenHelpCommand}"/>
     </Window.KeyBindings>
+
+    <!-- Every key-up re-arms Ctrl/Cmd+L, which fires once per press, not once per key repeat
+         (see DaqifiViewModel.ToggleLogging). Tunnel, so the window hears it before any control
+         can mark it handled. -->
+    <ia:Interaction.Behaviors>
+        <iacustom:RoutedEventTriggerBehavior RoutedEvent="{x:Static InputElement.KeyUpEvent}"
+                                             RoutingStrategies="Tunnel">
+            <iac:InvokeCommandAction Command="{Binding ShortcutKeyReleasedCommand}"/>
+        </iacustom:RoutedEventTriggerBehavior>
+    </ia:Interaction.Behaviors>
 
     <Grid RowDefinitions="Auto,*">
 
