@@ -659,6 +659,15 @@
                                     </Panel>
                                 </Button>
 
+                                <!-- Downstream-only: no upstream counterpart. -->
+                                <Button Content="DUPLICATE PROFILE"
+                                        Margin="0,0,0,8"
+                                        Theme="{StaticResource PillButton}"
+                                        ToolTip.Tip="Save a copy of this profile under a new name. The copy is not activated."
+                                        AutomationProperties.AutomationId="DuplicateProfileButton"
+                                        Command="{Binding DuplicateProfileCommand}"
+                                        CommandParameter="{Binding SelectedProfile}"/>
+
                                 <Button Content="DELETE PROFILE"
                                         Theme="{StaticResource DangerPillButton}"
                                         AutomationProperties.AutomationId="DeleteProfileButton"
