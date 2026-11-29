@@ -47,14 +47,10 @@ internal sealed class ExportFileNamer
 
     /// <summary>
     /// Base names already handed out by this instance — i.e. by this one export — each held in the
-    /// form <see cref="CollisionKey"/> reduces it to.
+    /// form <see cref="CollisionKey"/> reduces it to. The key is already case folded, so the
+    /// comparison is ordinal.
     /// </summary>
-    /// <remarks>
-    /// Case-INSENSITIVE, so <c>Run</c> and <c>run</c> are disambiguated even though a
-    /// case-sensitive file system (Linux, and an APFS volume formatted that way) would have
-    /// tolerated both. Over-disambiguating costs a suffix; under-disambiguating costs a session.
-    /// </remarks>
-    private readonly HashSet<string> _used = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _used = new(StringComparer.Ordinal);
 
     /// <summary>
     /// The file this session should be written to, inside <paramref name="directory"/>, given
@@ -129,36 +125,38 @@ internal sealed class ExportFileNamer
     /// </summary>
     /// <remarks>
     /// <para>
-    /// Composed to NFC, because macOS resolves canonically equivalent names to the same file — HFS+
-    /// and, since 10.13, APFS are normalization-insensitive — while ordinal comparison of the UTF-16
-    /// does not. Without this, a session renamed by typing <c>Café</c> (composed) and one renamed by
-    /// pasting the decomposed spelling of the same word are two distinct strings that open ONE file,
-    /// and the truncating write loses the first: the very failure this type exists to prevent.
+    /// Two names get one key whenever some file system this app writes to opens them as one file.
+    /// Without that, the truncating write loses the first session: the very failure this type
+    /// exists to prevent. Three rules, each one a file system that merges names:
     /// </para>
+    /// <list type="bullet">
+    /// <item>An unpaired surrogate becomes U+FFFD, as it does in the UTF-8 name that Linux and
+    /// macOS store. So <c>"\uD800"</c>, <c>"\uDC00"</c> and <c>"�"</c> are one file there.</item>
+    /// <item>Decomposed to NFKD, because macOS volumes are normalization-insensitive: <c>Café</c>
+    /// typed (composed) and pasted (decomposed) are one file.</item>
+    /// <item>Case folded in full, because a default (case-insensitive) APFS volume folds as
+    /// Unicode does: <c>Straße</c> and <c>STRASSE</c> are one file there, and so are <c>ﬁle</c> and
+    /// <c>file</c>, <c>ϴ</c> and <c>θ</c>, <c>ᾀ</c> and <c>ἀι</c>. Each of these was checked on a real
+    /// APFS volume. .NET has no full case folding, so it is made from parts: NFKD splits the
+    /// ligatures and the Greek iota subscript, each code point is upper- then lower-cased, and the
+    /// one remaining expansion, <c>ß</c> to <c>ss</c>, is done by hand.</item>
+    /// </list>
     /// <para>
-    /// Canonical (FormC), not compatibility (FormKC): no file system folds <c>ﬁ</c> into <c>fi</c>,
-    /// so treating them as one name would disambiguate two files that were never in conflict.
-    /// </para>
-    /// <para>
-    /// Only the key is normalized. The name actually written stays exactly as the user spelled it,
-    /// so a file system that preserves the distinction keeps their spelling; the cost is that on
-    /// such a file system the second of an equivalent pair takes a " (2)" it did not strictly need,
-    /// which is the same conservative trade the case-insensitive comparer above makes.
+    /// The key folds more than any one file system does — <c>①</c> and <c>1</c>, say, which NFKD
+    /// also merges, or <c>Run</c> and <c>run</c> on Linux. That over-disambiguation costs a
+    /// <c>" (2)"</c>; under-disambiguating costs a session. Only the key is folded. The name actually
+    /// written stays exactly as the user spelled it.
     /// </para>
     /// </remarks>
     private static string CollisionKey(string name)
     {
-        try
+        var folded = new StringBuilder();
+        foreach (var rune in WellFormed(name).Normalize(NormalizationForm.FormKD).EnumerateRunes())
         {
-            return name.Normalize(NormalizationForm.FormC);
+            folded.Append(Rune.ToLowerInvariant(Rune.ToUpperInvariant(rune)).ToString());
         }
-        catch (ArgumentException)
-        {
-            // Not well-formed UTF-16 — a session name carrying an unpaired surrogate. There is
-            // nothing to canonicalize, and faulting the whole export over a malformed name would be
-            // a worse outcome than comparing it verbatim.
-            return name;
-        }
+
+        return folded.Replace("\u00DF", "ss").ToString();
     }
 
     /// <summary>
@@ -173,6 +171,11 @@ internal sealed class ExportFileNamer
     /// a list it may no longer be in. The underscore spelling is that path's long-standing one. The
     /// same fallback applies when the cut leaves nothing, which needs one text element (a letter
     /// with a very long run of combining marks) that is larger than the whole limit.
+    /// <para>
+    /// A name that is a Windows device name before its first dot gets a leading <c>_</c>. On
+    /// Windows 10, <c>NUL.csv</c> is the NUL device and <c>CON.csv</c> the console, so the export
+    /// would report success and write no file.
+    /// </para>
     /// </remarks>
     // @port: Daqifi.Desktop.ViewModels.ExportDialogViewModel.MakeSafeFileName
     internal static string SafeName(string? sessionName, int sessionId)
@@ -180,21 +183,50 @@ internal sealed class ExportFileNamer
         if (string.IsNullOrWhiteSpace(sessionName)) { return FallbackName(sessionId); }
 
         var name = FitFileName(ReplaceInvalidChars(sessionName), MaxBaseNameBytes);
+        if (IsWindowsDeviceName(name)) { name = FitFileName("_" + name, MaxBaseNameBytes); }
         return name.Length == 0 ? FallbackName(sessionId) : name;
     }
 
     /// <summary>
-    /// <paramref name="name"/> with every character that a file name cannot contain replaced by
-    /// <c>_</c>. No other change: no trim and no length limit.
+    /// The characters Windows refuses in a file name: the controls, <c>"*/:&lt;&gt;?\|</c>. Linux
+    /// and macOS refuse only <c>/</c> and NUL, which are in this set too.
+    /// </summary>
+    /// <remarks>
+    /// The same set on every OS, not <see cref="Path.GetInvalidFileNameChars"/>, which on Linux and
+    /// macOS returns only those two. An export is often copied to a Windows PC or written to a
+    /// USB stick (FAT and exFAT refuse this set too), and one session gets the same file name on
+    /// every OS.
+    /// </remarks>
+    private static readonly char[] InvalidFileNameChars =
+        [.. Enumerable.Range(0, 32).Select(c => (char)c), '"', '*', '/', ':', '<', '>', '?', '\\', '|'];
+
+    /// <summary>
+    /// <paramref name="name"/> with every character that a file name cannot contain on Windows,
+    /// macOS or Linux replaced by <c>_</c>. No other change: no trim and no length limit.
     /// </summary>
     internal static string ReplaceInvalidChars(string name)
     {
-        foreach (var invalid in Path.GetInvalidFileNameChars())
+        foreach (var invalid in InvalidFileNameChars)
         {
             name = name.Replace(invalid, '_');
         }
 
         return name;
+    }
+
+    /// <summary>The names Windows keeps for devices, with or without an extension.</summary>
+    private static readonly HashSet<string> WindowsDeviceNames = new(
+        ["CON", "PRN", "AUX", "NUL", .. "0123456789¹²³".SelectMany(d => new[] { $"COM{d}", $"LPT{d}" })],
+        StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Whether Windows would open <paramref name="name"/> as a device: the part before its first
+    /// dot, less trailing spaces, is a device name (<c>aux.txt</c>, <c>CON </c>).
+    /// </summary>
+    private static bool IsWindowsDeviceName(string name)
+    {
+        var dot = name.IndexOf('.');
+        return WindowsDeviceNames.Contains((dot < 0 ? name : name[..dot]).TrimEnd(' '));
     }
 
     /// <summary>
@@ -234,21 +266,24 @@ internal sealed class ExportFileNamer
     /// 360 code units, too long for HFS+. The UTF-8 length of the decomposed form is never less than
     /// its UTF-16 length, so the larger of the two numbers is safe on every one of these file
     /// systems.
+    /// <para>
+    /// The text is decomposed as macOS stores it, with each unpaired surrogate as U+FFFD (see
+    /// <see cref="WellFormed"/>). Skipping the decomposed count for such a name, as this once did,
+    /// let one unpaired surrogate in front of 120 <c>ΐ</c> through at 246 bytes, though it is 360
+    /// code units on HFS+.
+    /// </para>
     /// </remarks>
-    internal static int FileNameBytes(string text)
-    {
-        var bytes = Encoding.UTF8.GetByteCount(text);
-        try
-        {
-            return Math.Max(bytes, Encoding.UTF8.GetByteCount(text.Normalize(NormalizationForm.FormD)));
-        }
-        catch (ArgumentException)
-        {
-            // Not well-formed UTF-16 (an unpaired surrogate). There is no decomposed form, and the
-            // UTF-8 count already gives the replacement character its three bytes.
-            return bytes;
-        }
-    }
+    internal static int FileNameBytes(string text) =>
+        Math.Max(
+            Encoding.UTF8.GetByteCount(text),
+            Encoding.UTF8.GetByteCount(WellFormed(text).Normalize(NormalizationForm.FormD)));
+
+    /// <summary>
+    /// <paramref name="text"/> with each unpaired surrogate replaced by U+FFFD: the name Linux and
+    /// macOS store, since they keep names as UTF-8. It can also be normalized, which the raw text
+    /// cannot (<see cref="string.Normalize()"/> throws on an unpaired surrogate).
+    /// </summary>
+    private static string WellFormed(string text) => Encoding.UTF8.GetString(Encoding.UTF8.GetBytes(text));
 
     /// <summary>The name of a session whose own name cannot be used.</summary>
     private static string FallbackName(int sessionId) => $"Session_{sessionId}";
