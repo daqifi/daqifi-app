@@ -200,15 +200,17 @@ public sealed class ExportFileNameCollisionTests : IDisposable
     /// <summary>
     /// Linux and macOS store a name as UTF-8, where an unpaired surrogate becomes U+FFFD. So two
     /// session names that differ only in which lone surrogate they carry open one file there.
+    /// The rest of such a name is still normalized: <c>Caf\u00E9</c> composed and decomposed are one
+    /// file on macOS whether or not a lone surrogate follows.
     /// </summary>
     [Fact]
     public void Names_that_differ_only_by_an_unpaired_surrogate_are_treated_as_a_collision()
     {
         var namer = new ExportFileNamer();
 
-        Assert.Equal("a\uD800", namer.NextName("a\uD800", 1));
-        Assert.Equal("a\uDC00 (2)", namer.NextName("a\uDC00", 2));
-        Assert.Equal("a\uFFFD (3)", namer.NextName("a\uFFFD", 3));
+        Assert.Equal("Caf\u00E9\uD800", namer.NextName("Caf\u00E9\uD800", 1));
+        Assert.Equal("Cafe\u0301\uDC00 (2)", namer.NextName("Cafe\u0301\uDC00", 2));
+        Assert.Equal("Caf\u00E9\uFFFD (3)", namer.NextName("Caf\u00E9\uFFFD", 3));
     }
 
     /// <summary>
