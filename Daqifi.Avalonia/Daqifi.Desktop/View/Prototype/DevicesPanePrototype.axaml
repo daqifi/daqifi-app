@@ -387,7 +387,7 @@
             <Setter Property="Margin" Value="0,0,0,3"/>
         </Style>
 
-        <Style Selector="TextBlock.infoValue">
+        <Style Selector=":is(TextBlock).infoValue">
             <Setter Property="FontFamily" Value="Consolas"/>
             <Setter Property="FontSize" Value="13"/>
             <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
@@ -521,11 +521,11 @@
                                        FontSize="9"
                                        FontWeight="Bold"
                                        Foreground="{DynamicResource TextTertiary}"/>
-                            <TextBlock Text="{Binding SelectedTile.Name}"
-                                       FontFamily="Consolas"
-                                       FontSize="20"
-                                       FontWeight="Medium"
-                                       Foreground="{DynamicResource TextPrimary}"/>
+                            <SelectableTextBlock Text="{Binding SelectedTile.Name}"
+                                                 FontFamily="Consolas"
+                                                 FontSize="20"
+                                                 FontWeight="Medium"
+                                                 Foreground="{DynamicResource TextPrimary}"/>
                         </StackPanel>
                         <Button AutomationProperties.Name="Close" Grid.Column="2"
                                 Width="28" Height="28"
@@ -539,8 +539,38 @@
                     <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="22,0,22,22">
                         <StackPanel>
 
-                            <!-- INFORMATION -->
-                            <TextBlock Text="INFORMATION" Classes="sectionLabel" Margin="0,8,0,10"/>
+                            <!-- INFORMATION. The values are selectable, and the copy button puts them all on
+                                 the clipboard as plain text for a bug report or a support ticket. The
+                                 button's negative margin keeps the row as tall as the label. -->
+                            <Grid ColumnDefinitions="*,Auto,Auto" Margin="0,8,0,10">
+                                <TextBlock Text="INFORMATION" Classes="sectionLabel"/>
+                                <StackPanel Grid.Column="1"
+                                            Orientation="Horizontal"
+                                            VerticalAlignment="Center"
+                                            Margin="0,0,6,0"
+                                            IsVisible="{Binding DeviceInfoCopied}">
+                                    <i:Icon Value="mdi-check-circle-outline"
+                                            FontSize="12"
+                                            Foreground="{DynamicResource StatusGreen}"
+                                            VerticalAlignment="Center"
+                                            Margin="0,0,6,0"/>
+                                    <TextBlock Text="Copied"
+                                               Foreground="{DynamicResource StatusGreen}"
+                                               FontSize="11"
+                                               VerticalAlignment="Center"/>
+                                </StackPanel>
+                                <Button Grid.Column="2"
+                                        Width="22" Height="22"
+                                        Margin="0,-4"
+                                        Theme="{StaticResource DrawerCloseButton}"
+                                        Foreground="{DynamicResource TextSecondary}"
+                                        ToolTip.Tip="Copy device info"
+                                        AutomationProperties.Name="Copy device info"
+                                        AutomationProperties.AutomationId="CopyDeviceInfoButton"
+                                        Click="OnCopyDeviceInfoClick">
+                                    <i:Icon Value="mdi-content-copy" FontSize="12"/>
+                                </Button>
+                            </Grid>
                             <Border Background="{DynamicResource Surface}"
                                     BorderBrush="{DynamicResource BorderDim}"
                                     BorderThickness="1"
@@ -549,25 +579,25 @@
                                 <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto,Auto">
                                     <StackPanel Grid.Column="0" Grid.Row="0" Margin="0,0,0,10">
                                         <TextBlock Text="CONNECTION" Classes="infoLabel"/>
-                                        <TextBlock Text="{Binding SelectedTile.ConnectionLabel}"
-                                                   Classes="infoValue"/>
+                                        <SelectableTextBlock Text="{Binding SelectedTile.ConnectionLabel}"
+                                                             Classes="infoValue"/>
                                     </StackPanel>
                                     <StackPanel Grid.Column="1" Grid.Row="0" Margin="0,0,0,10">
                                         <TextBlock Text="IDENTIFIER" Classes="infoLabel"/>
-                                        <TextBlock Text="{Binding SelectedTile.Identifier}"
-                                                   Classes="infoValue"/>
+                                        <SelectableTextBlock Text="{Binding SelectedTile.Identifier}"
+                                                             Classes="infoValue"/>
                                     </StackPanel>
                                     <StackPanel Grid.Column="0" Grid.Row="1">
                                         <TextBlock Text="SERIAL" Classes="infoLabel"/>
-                                        <TextBlock Text="{Binding SelectedTile.SerialNumber, Converter={StaticResource SerialDisplay}}"
-                                                   Classes="infoValue"/>
+                                        <SelectableTextBlock Text="{Binding SelectedTile.SerialNumber, Converter={StaticResource SerialDisplay}}"
+                                                             Classes="infoValue"/>
                                     </StackPanel>
                                     <StackPanel Grid.Column="1" Grid.Row="1">
                                         <TextBlock Text="FIRMWARE" Classes="infoLabel"/>
                                         <!-- Issue #569: an indication beside the version when a newer one is available. -->
                                         <StackPanel Orientation="Horizontal" Spacing="8">
-                                            <TextBlock Text="{Binding SelectedTile.Version}"
-                                                       Classes="infoValue"/>
+                                            <SelectableTextBlock Text="{Binding SelectedTile.Version}"
+                                                                 Classes="infoValue"/>
                                             <Border Background="#2A1A0A"
                                                     BorderBrush="{DynamicResource StatusAmber}"
                                                     BorderThickness="1"
@@ -592,14 +622,14 @@
                                             </MultiBinding>
                                         </StackPanel.IsVisible>
                                         <TextBlock Text="WIFI FW" Classes="infoLabel"/>
-                                        <TextBlock Text="{Binding SelectedTile.WifiVersion}"
-                                                   Classes="infoValue"/>
+                                        <SelectableTextBlock Text="{Binding SelectedTile.WifiVersion}"
+                                                             Classes="infoValue"/>
                                     </StackPanel>
                                     <StackPanel Grid.Column="1" Grid.Row="2" Margin="0,10,0,0">
                                         <TextBlock Text="TYPE" Classes="infoLabel"/>
-                                        <TextBlock Text="{Binding SelectedTile.DeviceTypeDisplay}"
-                                                   AutomationProperties.AutomationId="DeviceType"
-                                                   Classes="infoValue"/>
+                                        <SelectableTextBlock Text="{Binding SelectedTile.DeviceTypeDisplay}"
+                                                             AutomationProperties.AutomationId="DeviceType"
+                                                             Classes="infoValue"/>
                                     </StackPanel>
                                 </Grid>
                             </Border>
@@ -924,8 +954,8 @@
                                         </MultiBinding>
                                     </StackPanel.IsVisible>
                                     <TextBlock Text="WIFI MODULE VERSION" Classes="infoLabel" Margin="0,16,0,3"/>
-                                    <TextBlock Text="{Binding Shell.SelectedDevice.WifiFirmwareVersion}"
-                                               Classes="infoValue"/>
+                                    <SelectableTextBlock Text="{Binding Shell.SelectedDevice.WifiFirmwareVersion}"
+                                                         Classes="infoValue"/>
 
                                     <!-- Amber prompt only when the module is out of date or unreadable -->
                                     <Border Background="#2A1A0A"
