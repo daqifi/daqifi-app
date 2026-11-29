@@ -353,21 +353,54 @@ public sealed class ExportRememberedChoicesTests : IDisposable
     }
 
     /// <summary>
-    /// The check is for the one-file export only. Export All into a folder writes each session's
-    /// CSV as it always has, including over a file of the same name.
+    /// The reviewer's case on PR #722: a session called "Calibration", an unrelated
+    /// <c>Calibration.csv</c> already in Documents, Export All opened with the pre-filled folder and
+    /// the default choices, then Export. The export reported success and replaced the file, because
+    /// the folder path took the session's name with no look at the folder. Now the session gets the
+    /// next free name, and the file that was there is untouched. Checked with one session and with
+    /// two.
+    /// </summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task Export_all_into_the_pre_filled_folder_never_replaces_a_file(int sessionCount)
+    {
+        var sessions = new List<LoggingSession> { SeedSession("Calibration", samples: 3) };
+        if (sessionCount == 2) { sessions.Add(SeedSession("Other", samples: 3)); }
+        var unrelated = Path.Combine(_documents, "Calibration.csv");
+        File.WriteAllText(unrelated, "an unrelated measurement");
+        var viewModel = new ExportDialogViewModel(_contexts, sessions);
+        viewModel.ApplyRememberedChoices(NewStore(), _documents);
+        Assert.Equal(_documents, viewModel.ExportFilePath);
+
+        await viewModel.ExportLoggingSessionsCommand.ExecuteAsync(null);
+
+        Assert.True(viewModel.ExportSucceeded, viewModel.ExportResultMessage);
+        Assert.Equal("an unrelated measurement", File.ReadAllText(unrelated));
+        Assert.Contains("AI0", File.ReadAllText(Path.Combine(_documents, "Calibration (2).csv")), StringComparison.Ordinal);
+        Assert.Equal(sessionCount + 1, Directory.GetFiles(_documents).Length);
+    }
+
+    /// <summary>
+    /// A name taken on disk and a name taken within the batch, together: two sessions called "Run"
+    /// and a "Run.csv" and "Run (2).csv" already there give "Run (3).csv" and "Run (4).csv".
     /// </summary>
     [Fact]
-    public async Task Export_all_still_writes_over_a_file_of_the_same_name()
+    public async Task Export_all_skips_names_taken_on_disk_and_in_the_batch()
     {
-        var first = SeedSession("One", samples: 3);
-        var second = SeedSession("Two", samples: 3);
-        File.WriteAllText(Path.Combine(_documents, "One.csv"), "old");
+        var first = SeedSession("Run", samples: 3);
+        var second = SeedSession("Run", samples: 3);
+        File.WriteAllText(Path.Combine(_documents, "Run.csv"), "old 1");
+        File.WriteAllText(Path.Combine(_documents, "Run (2).csv"), "old 2");
         var viewModel = new ExportDialogViewModel(_contexts, new[] { first, second }) { ExportFilePath = _documents };
 
         await viewModel.ExportLoggingSessionsCommand.ExecuteAsync(null);
 
         Assert.True(viewModel.ExportSucceeded, viewModel.ExportResultMessage);
-        Assert.Contains("AI0", File.ReadAllText(Path.Combine(_documents, "One.csv")), StringComparison.Ordinal);
+        Assert.Equal("old 1", File.ReadAllText(Path.Combine(_documents, "Run.csv")));
+        Assert.Equal("old 2", File.ReadAllText(Path.Combine(_documents, "Run (2).csv")));
+        Assert.True(File.Exists(Path.Combine(_documents, "Run (3).csv")));
+        Assert.True(File.Exists(Path.Combine(_documents, "Run (4).csv")));
     }
 
     private LoggingSession SeedSession(string name, int samples = 1)

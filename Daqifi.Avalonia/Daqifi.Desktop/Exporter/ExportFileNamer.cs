@@ -58,13 +58,21 @@ internal sealed class ExportFileNamer
 
     /// <summary>
     /// The file this session should be written to, inside <paramref name="directory"/>, given
-    /// everything already named by this export.
+    /// everything already named by this export AND everything already in the folder: a name that is
+    /// taken on disk gets the next free <c>" (n)"</c>, so the export never replaces a file it did not
+    /// write. The desktop Export All used to replace an unrelated <c>Calibration.csv</c> with the
+    /// session of that name, and report success (review of PR #722). The mobile writer makes the same
+    /// check through its own folder abstraction.
     /// </summary>
     /// <param name="directory">Directory the export is writing into.</param>
     /// <param name="sessionName">The session's display name, or null when it could not be resolved.</param>
     /// <param name="sessionId">The session's id, used for the fallback name and to keep it unique.</param>
-    internal string NextCsvPath(string directory, string? sessionName, int sessionId) =>
-        Path.Combine(directory, NextCsvName(sessionName, sessionId));
+    internal string NextCsvPath(string directory, string? sessionName, int sessionId)
+    {
+        var name = NextName(sessionName, sessionId,
+            candidate => Path.Exists(Path.Combine(directory, $"{candidate}.{CsvExtension}")));
+        return Path.Combine(directory, $"{name}.{CsvExtension}");
+    }
 
     /// <summary>
     /// The extension every export file has, without the dot. One constant, because the mobile save
@@ -84,14 +92,18 @@ internal sealed class ExportFileNamer
     /// <summary>
     /// As <see cref="NextCsvPath"/>, but returns the bare base name (no directory, no extension).
     /// </summary>
-    internal string NextName(string? sessionName, int sessionId)
+    /// <param name="sessionName">The session's display name, or null when it could not be resolved.</param>
+    /// <param name="sessionId">The session's id, used for the fallback name and to keep it unique.</param>
+    /// <param name="isTaken">Optional: true for a base name that cannot be used for another reason —
+    /// a file of that name is already in the folder.</param>
+    internal string NextName(string? sessionName, int sessionId, Func<string, bool>? isTaken = null)
     {
         var baseName = SafeName(sessionName, sessionId);
         var name = baseName;
         var n = 2;
         // The disambiguated name is itself recorded, so a session genuinely called "Run (2)"
         // alongside two called "Run" still gets a file of its own.
-        while (!_used.Add(CollisionKey(name)))
+        while (!_used.Add(CollisionKey(name)) || isTaken?.Invoke(name) == true)
         {
             // The loop checks the result like any other name.
             name = WithSuffix(baseName, n++, "." + CsvExtension, FallbackName(sessionId));

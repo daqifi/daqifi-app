@@ -386,7 +386,8 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     /// panel. A typed path or the pre-filled one gets no "Replace?" prompt, and the exporter moves
     /// its file into place with overwrite, so without this check an earlier export typed back into
     /// the box, or a file that appeared at the suggested name after the dialog opened, was replaced
-    /// without a word (review of PR #722). An Export All into a folder is not checked here.
+    /// without a word (review of PR #722). An Export All into a folder needs no check: every file it
+    /// writes gets a name that is free in the folder (<see cref="ExportFileNamer.NextCsvPath"/>).
     /// </summary>
     private bool IsUnconfirmedReplace(string filepath) =>
         !_writesIntoFolder
@@ -464,7 +465,8 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
         AppLogger.Instance.AddBreadcrumb("export", $"Data export started ({_sessionsIds.Count} session(s))");
 
         // Resolved here rather than on the worker below because it reads LoggingManager's
-        // UI-bound session collection. It touches no file system, so it cannot block.
+        // UI-bound session collection. For Export All it also asks whether each name is already
+        // in the folder (one Path.Exists per session), so that no existing file is replaced.
         var targets = ResolveExportTargets();
 
         var cancelled = false;
