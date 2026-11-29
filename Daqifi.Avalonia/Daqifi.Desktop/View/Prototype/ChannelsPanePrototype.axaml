@@ -156,6 +156,11 @@
              :focus-visible, so a mouse click does not draw it. -->
         <ControlTheme x:Key="ChannelTileToggleTheme" TargetType="ToggleButton">
             <Setter Property="Background" Value="Transparent"/>
+            <!-- The app's ring replaces Fluent's default focus adorner, which drew a white rim
+                 inside the tile, over the type stripe. ClipToBounds is off so the ring can draw
+                 outside the toggle (a Button clips by default). -->
+            <Setter Property="FocusAdorner" Value="{x:Null}"/>
+            <Setter Property="ClipToBounds" Value="False"/>
             <Setter Property="Template">
                 <ControlTemplate>
                     <Panel Background="{TemplateBinding Background}">
@@ -406,10 +411,10 @@
              says it ("AI0, active"). A style, not a local value, so the :checked style can
              replace it; :checked follows IsActive and nothing else (ChannelTileToggle), and the
              Name binding follows a rename. -->
-        <Style Selector=".channelTileToggle" x:DataType="vm:ChannelTileViewModel">
+        <Style Selector="prototype|ChannelTileToggle.channelTileToggle" x:DataType="vm:ChannelTileViewModel">
             <Setter Property="AutomationProperties.Name" Value="{Binding Name, StringFormat='{}{0}, inactive'}"/>
         </Style>
-        <Style Selector=".channelTileToggle:checked" x:DataType="vm:ChannelTileViewModel">
+        <Style Selector="prototype|ChannelTileToggle.channelTileToggle:checked" x:DataType="vm:ChannelTileViewModel">
             <Setter Property="AutomationProperties.Name" Value="{Binding Name, StringFormat='{}{0}, active'}"/>
         </Style>
 
@@ -510,9 +515,12 @@
                                Fill="{DynamicResource BorderDim}"
                                Margin="0,0,0,14"
                                IsVisible="{Binding TotalAnalogCount, Converter={StaticResource IntToVisibility}}"/>
+                    <!-- ClipToBounds="False" on the three tile lists: an ItemsControl clips by
+                         default, which cut off the focus ring of the first row and column. -->
                     <ItemsControl ItemsSource="{Binding AnalogInputs}"
                                   AutomationProperties.AutomationId="ChannelList"
                                   ItemTemplate="{StaticResource ChannelTileTemplate}"
+                                  ClipToBounds="False"
                                   ItemsPanel="{StaticResource TileWrap}"
                                   Margin="0,0,0,24"/>
 
@@ -535,6 +543,7 @@
                                IsVisible="{Binding TotalDigitalInCount, Converter={StaticResource IntToVisibility}}"/>
                     <ItemsControl ItemsSource="{Binding DigitalInputs}"
                                   ItemTemplate="{StaticResource ChannelTileTemplate}"
+                                  ClipToBounds="False"
                                   ItemsPanel="{StaticResource TileWrap}"
                                   Margin="0,0,0,24"/>
 
@@ -557,6 +566,7 @@
                                IsVisible="{Binding TotalDigitalOutCount, Converter={StaticResource IntToVisibility}}"/>
                     <ItemsControl ItemsSource="{Binding DigitalOutputs}"
                                   ItemTemplate="{StaticResource ChannelTileTemplate}"
+                                  ClipToBounds="False"
                                   ItemsPanel="{StaticResource TileWrap}"
                                   Margin="0,0,0,32"/>
 

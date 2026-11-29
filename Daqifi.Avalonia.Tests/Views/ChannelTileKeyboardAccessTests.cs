@@ -72,8 +72,8 @@ public class ChannelTileKeyboardAccessTests
         Assert.Equal("{Binding IsActive, Mode=OneWay}", (string?)TileToggle().Attribute("IsChecked"));
 
     [Theory]
-    [InlineData(".channelTileToggle", "{Binding Name, StringFormat='{}{0}, inactive'}")]
-    [InlineData(".channelTileToggle:checked", "{Binding Name, StringFormat='{}{0}, active'}")]
+    [InlineData("prototype|ChannelTileToggle.channelTileToggle", "{Binding Name, StringFormat='{}{0}, inactive'}")]
+    [InlineData("prototype|ChannelTileToggle.channelTileToggle:checked", "{Binding Name, StringFormat='{}{0}, active'}")]
     public void The_tile_toggle_is_named_for_its_channel_and_state(string selector, string expected)
     {
         Assert.Contains("channelTileToggle", ((string?)TileToggle().Attribute("Classes"))?.Split(' ') ?? []);
@@ -96,7 +96,7 @@ public class ChannelTileKeyboardAccessTests
     public void Nothing_painted_above_the_toggle_takes_the_pointer()
     {
         var toggle = TileToggle();
-        var above = Template().Descendants()
+        var above = toggle.Ancestors(Avalonia + "DataTemplate").First().Descendants()
             .Where(e => e.Name.LocalName is "TextBlock" or "Rectangle")
             .Where(toggle.IsBefore)
             .ToList();
@@ -126,6 +126,32 @@ public class ChannelTileKeyboardAccessTests
                 (string?)setter.Attribute("Property") == "IsVisible" && (string?)setter.Attribute("Value") == "True"));
         Assert.Equal("^:focus-visible /template/ Border#FocusRing", (string?)shown.Attribute("Selector"));
         Assert.Equal($"{{StaticResource {(string?)theme.Attribute(X + "Key")}}}", (string?)TileToggle().Attribute("Theme"));
+    }
+
+    /// <summary>
+    /// Measured in a headless render: with Fluent's default focus adorner the tile showed a white rim
+    /// INSIDE its border, over the type stripe, and the app's own ring was not drawn at all, because a
+    /// Button and an ItemsControl both clip to their bounds and the ring lies outside the tile.
+    /// </summary>
+    [Fact]
+    public void The_focus_ring_is_not_clipped_and_replaces_the_default_adorner()
+    {
+        var theme = Assert.Single(
+            Root().Descendants(Avalonia + "ControlTheme"),
+            e => (string?)e.Attribute(X + "Key") == "ChannelTileToggleTheme");
+        string? Setter(string property) => theme.Elements(Avalonia + "Setter")
+            .Where(s => (string?)s.Attribute("Property") == property)
+            .Select(s => (string?)s.Attribute("Value"))
+            .SingleOrDefault();
+
+        Assert.Equal("{x:Null}", Setter("FocusAdorner"));
+        Assert.Equal("False", Setter("ClipToBounds"));
+
+        var lists = Root().Descendants(Avalonia + "ItemsControl")
+            .Where(e => (string?)e.Attribute("ItemTemplate") == "{StaticResource ChannelTileTemplate}")
+            .ToList();
+        Assert.Equal(3, lists.Count);
+        Assert.All(lists, list => Assert.Equal("False", (string?)list.Attribute("ClipToBounds")));
     }
 
     /// <summary>
