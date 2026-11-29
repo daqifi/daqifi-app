@@ -79,7 +79,10 @@ namespace OxyPlot.Avalonia
             this.canvas = canvas;
             UseStreamGeometry = true;
             RendersToScreen = true;
-            BalancedLineDrawingThicknessLimit = 3.5;
+            // Local change (see VENDORED.md): upstream uses 3.5, which splits every thin line into up to
+            // MaxPolylinesPerLine Polyline controls. That worked around a WPF cost and only adds controls on
+            // Avalonia's Skia renderer, so draw each line as one Polyline. Set a value above 0 to restore it.
+            BalancedLineDrawingThicknessLimit = 0;
         }
 
         /// <summary>
