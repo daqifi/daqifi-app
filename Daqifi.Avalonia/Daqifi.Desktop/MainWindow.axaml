@@ -9,6 +9,9 @@
         xmlns:service="using:Daqifi.Desktop.DialogService"
         xmlns:vm="using:Daqifi.Desktop.ViewModels"
         xmlns:updates="using:Daqifi.Desktop.UpdateVersion"
+        xmlns:ia="using:Avalonia.Xaml.Interactivity"
+        xmlns:iac="using:Avalonia.Xaml.Interactions.Core"
+        xmlns:iacustom="using:Avalonia.Xaml.Interactions.Custom"
         x:DataType="vm:DaqifiViewModel"
         x:CompileBindings="True"
         service:DialogService.IsRegisteredView="True"
@@ -273,6 +276,46 @@
         </Style>
     </Window.Styles>
 
+    <!--
+        Keyboard shortcuts. Ctrl on Windows and Linux, Cmd on macOS (the platform's command
+        modifier). Avalonia matches these before the focused control sees the key, so none of them
+        may be a gesture a TextBox uses (copy, paste, select all and the rest): pinned in
+        MainWindowKeyBindingTests. Each command's CanExecute is asked on every press; see the
+        "Keyboard shortcuts" region of DaqifiViewModel. The tooltips below name each shortcut.
+    -->
+    <Window.KeyBindings>
+        <KeyBinding Gesture="{OnPlatform Ctrl+D1, macOS=Cmd+D1}" Command="{Binding SelectTabCommand}">
+            <KeyBinding.CommandParameter><x:Int32>0</x:Int32></KeyBinding.CommandParameter>
+        </KeyBinding>
+        <KeyBinding Gesture="{OnPlatform Ctrl+D2, macOS=Cmd+D2}" Command="{Binding SelectTabCommand}">
+            <KeyBinding.CommandParameter><x:Int32>1</x:Int32></KeyBinding.CommandParameter>
+        </KeyBinding>
+        <KeyBinding Gesture="{OnPlatform Ctrl+D3, macOS=Cmd+D3}" Command="{Binding SelectTabCommand}">
+            <KeyBinding.CommandParameter><x:Int32>2</x:Int32></KeyBinding.CommandParameter>
+        </KeyBinding>
+        <KeyBinding Gesture="{OnPlatform Ctrl+D4, macOS=Cmd+D4}" Command="{Binding SelectTabCommand}">
+            <KeyBinding.CommandParameter><x:Int32>3</x:Int32></KeyBinding.CommandParameter>
+        </KeyBinding>
+        <KeyBinding Gesture="{OnPlatform Ctrl+D5, macOS=Cmd+D5}" Command="{Binding SelectTabCommand}">
+            <KeyBinding.CommandParameter><x:Int32>4</x:Int32></KeyBinding.CommandParameter>
+        </KeyBinding>
+        <KeyBinding Gesture="{OnPlatform Ctrl+OemComma, macOS=Cmd+OemComma}" Command="{Binding OpenAppSettingsCommand}"/>
+        <KeyBinding Gesture="{OnPlatform Ctrl+L, macOS=Cmd+L}" Command="{Binding ToggleLoggingCommand}"/>
+        <KeyBinding Gesture="{OnPlatform Ctrl+Shift+N, macOS=Cmd+Shift+N}" Command="{Binding AddDeviceCommand}"/>
+        <KeyBinding Gesture="{OnPlatform Ctrl+D0, macOS=Cmd+D0}" Command="{Binding ResetZoomCommand}"/>
+        <KeyBinding Gesture="F1" Command="{Binding OpenHelpCommand}"/>
+    </Window.KeyBindings>
+
+    <!-- Every key-up re-arms Ctrl/Cmd+L, which fires once per press, not once per key repeat
+         (see DaqifiViewModel.ToggleLogging). Tunnel, so the window hears it before any control
+         can mark it handled. -->
+    <ia:Interaction.Behaviors>
+        <iacustom:RoutedEventTriggerBehavior RoutedEvent="{x:Static InputElement.KeyUpEvent}"
+                                             RoutingStrategies="Tunnel">
+            <iac:InvokeCommandAction Command="{Binding ShortcutKeyReleasedCommand}"/>
+        </iacustom:RoutedEventTriggerBehavior>
+    </ia:Interaction.Behaviors>
+
     <Grid RowDefinitions="Auto,*">
 
         <!-- MetroWindow.RightWindowCommands → client-area toolbar row -->
@@ -284,7 +327,7 @@
                 <ToggleButton Classes="windowCommand"
                               IsChecked="{Binding IsAppSettingsOpen}"
                               AutomationProperties.Name="Settings"
-                              ToolTip.Tip="Settings">
+                              ToolTip.Tip="{OnPlatform 'Settings (Ctrl+,)', macOS='Settings (⌘,)'}">
                     <StackPanel Orientation="Horizontal">
                         <i:Icon Value="mdi-cog-outline" FontSize="20" VerticalAlignment="Center" HorizontalAlignment="Center"/>
                         <TextBlock Classes="windowCommandLabel" Text="SETTINGS"/>
@@ -311,7 +354,7 @@
                 </Button>
                 <Button Classes="windowCommand" Command="{Binding OpenHelpCommand}"
                         AutomationProperties.Name="Help"
-                        ToolTip.Tip="Help">
+                        ToolTip.Tip="Help (F1)">
                     <StackPanel Orientation="Horizontal">
                         <i:Icon Value="mdi-help-circle-outline" FontSize="20" HorizontalAlignment="Center"/>
                         <TextBlock Classes="windowCommandLabel" Text="HELP"/>
@@ -556,7 +599,8 @@
                             SelectedIndex="{Binding SelectedIndex}">
 
                     <!-- Live Graph -->
-                    <local:InvokableTabItem AutomationProperties.Name="Live Graph">
+                    <local:InvokableTabItem AutomationProperties.Name="Live Graph"
+                                            ToolTip.Tip="{OnPlatform 'Live Graph (Ctrl+1)', macOS='Live Graph (⌘1)'}">
                         <local:InvokableTabItem.Header>
                             <StackPanel Width="76" Margin="0,14,0,14">
                                 <i:Icon Value="mdi-chart-timeline-variant" FontSize="24" HorizontalAlignment="Center"/>
@@ -573,7 +617,8 @@
                     </local:InvokableTabItem>
 
                     <!-- Logged Data -->
-                    <local:InvokableTabItem AutomationProperties.Name="Logged Data">
+                    <local:InvokableTabItem AutomationProperties.Name="Logged Data"
+                                            ToolTip.Tip="{OnPlatform 'Logged Data (Ctrl+2)', macOS='Logged Data (⌘2)'}">
                         <local:InvokableTabItem.Header>
                             <StackPanel Width="76" Margin="0,14,0,14">
                                 <i:Icon Value="mdi-database-outline" FontSize="24" HorizontalAlignment="Center"/>
@@ -590,7 +635,8 @@
                     </local:InvokableTabItem>
 
                     <!-- Channels -->
-                    <local:InvokableTabItem AutomationProperties.Name="Channels">
+                    <local:InvokableTabItem AutomationProperties.Name="Channels"
+                                            ToolTip.Tip="{OnPlatform 'Channels (Ctrl+3)', macOS='Channels (⌘3)'}">
                         <local:InvokableTabItem.Header>
                             <StackPanel Width="76" Margin="0,14,0,14">
                                 <i:Icon Value="mdi-hub-outline" FontSize="24" HorizontalAlignment="Center"/>
@@ -607,7 +653,8 @@
                     </local:InvokableTabItem>
 
                     <!-- Devices -->
-                    <local:InvokableTabItem AutomationProperties.Name="Devices">
+                    <local:InvokableTabItem AutomationProperties.Name="Devices"
+                                            ToolTip.Tip="{OnPlatform 'Devices (Ctrl+4)', macOS='Devices (⌘4)'}">
                         <local:InvokableTabItem.Header>
                             <StackPanel Width="76" Margin="0,14,0,14">
                                 <i:Icon Value="mdi-chip" FontSize="24" HorizontalAlignment="Center"/>
@@ -624,7 +671,8 @@
                     </local:InvokableTabItem>
 
                     <!--profile-->
-                    <local:InvokableTabItem AutomationProperties.Name="Profiles">
+                    <local:InvokableTabItem AutomationProperties.Name="Profiles"
+                                            ToolTip.Tip="{OnPlatform 'Profiles (Ctrl+5)', macOS='Profiles (⌘5)'}">
                         <local:InvokableTabItem.Header>
                             <StackPanel Width="76" Margin="0,14,0,14">
                                 <i:Icon Value="mdi-tune-variant" FontSize="24" HorizontalAlignment="Center"/>

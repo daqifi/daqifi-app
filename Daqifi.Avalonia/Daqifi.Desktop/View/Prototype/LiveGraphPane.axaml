@@ -324,7 +324,7 @@
                         <Button Theme="{StaticResource PlotIconButton}"
                                 Command="{Binding Plotter.ResetZoomLiveGraphCommand}"
                                 AutomationProperties.Name="Reset zoom"
-                                ToolTip.Tip="Reset zoom">
+                                ToolTip.Tip="{OnPlatform 'Reset zoom (Ctrl+0)', macOS='Reset zoom (⌘0)'}">
                             <i:Icon Value="mdi-crosshairs"
                                     FontSize="14"
                                     Foreground="{DynamicResource TextSecondary}"/>
@@ -381,7 +381,7 @@
                                   IsEnabled="{Binding CanToggleLogging, Mode=OneWay}"
                                   Theme="{StaticResource LoggingToggle}"
                                   AutomationProperties.Name="Logging"
-                                  ToolTip.Tip="Toggle logging"/>
+                                  ToolTip.Tip="{OnPlatform 'Toggle logging (Ctrl+L)', macOS='Toggle logging (⌘L)'}"/>
                 </StackPanel>
             </Grid>
         </Border>

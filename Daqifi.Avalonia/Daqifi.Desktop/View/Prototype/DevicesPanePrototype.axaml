@@ -483,6 +483,7 @@
                         <Button Theme="{StaticResource AccentPillButton}"
                                 AutomationProperties.AutomationId="AddDeviceButton"
                                 Content="+ ADD DEVICE"
+                                ToolTip.Tip="{OnPlatform 'Add device (Ctrl+Shift+N)', macOS='Add device (⇧⌘N)'}"
                                 Command="{Binding AddDeviceCommand}"/>
                     </StackPanel>
                 </Grid>
@@ -1106,6 +1107,7 @@
                 <Button Theme="{StaticResource AccentPillButton}"
                         AutomationProperties.AutomationId="AddDeviceButtonEmpty"
                         Content="+ ADD DEVICE"
+                        ToolTip.Tip="{OnPlatform 'Add device (Ctrl+Shift+N)', macOS='Add device (⇧⌘N)'}"
                         HorizontalAlignment="Center"
                         Command="{Binding AddDeviceCommand}"/>
             </StackPanel>
