@@ -81,7 +81,7 @@
                            instead of overrunning the action buttons. -->
                       <WrapPanel>
                         <Border Classes="chip">
-                          <TextBlock Text="{Binding SessionStart}" />
+                          <TextBlock Text="{Binding SessionStartDisplay}" />
                         </Border>
                         <Border Classes="chip" IsVisible="{Binding HasSampleCountDisplay}">
                           <StackPanel Orientation="Horizontal" Spacing="4">

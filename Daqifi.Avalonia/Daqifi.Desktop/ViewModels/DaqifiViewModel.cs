@@ -297,6 +297,65 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.HasLoggingSessions
     public bool HasLoggingSessions => LoggingSessions.Count > 0;
 
+    /// <summary>The text in the search box above the Logged Data session list.</summary>
+    public string SessionSearchText
+    {
+        get => _sessionSearchText;
+        set
+        {
+            if (SetProperty(ref _sessionSearchText, value ?? string.Empty))
+            {
+                RefreshSessionSearch();
+            }
+        }
+    }
+    private string _sessionSearchText = string.Empty;
+
+    /// <summary>The sessions that match <see cref="SessionSearchText"/>, or null while the box is
+    /// blank. Kept, not computed on each read, so one keystroke filters the list once.</summary>
+    private IReadOnlyList<LoggingSession>? _sessionSearchMatches;
+
+    /// <summary>
+    /// What the session list shows: <see cref="LoggingSessions"/> itself while the search box is
+    /// blank, so the list is the same live collection as before there was a search; otherwise the
+    /// sessions that match (<see cref="LoggingSessionListViewModel.FilterSessions"/>).
+    /// </summary>
+    public IEnumerable<LoggingSession> VisibleLoggingSessions =>
+        (IEnumerable<LoggingSession>?)_sessionSearchMatches ?? LoggingSessions;
+
+    /// <summary>True when there are sessions but none matches the search, so the list shows
+    /// <see cref="SessionSearchNoMatchText"/> instead of an empty space.</summary>
+    public bool HasNoSessionSearchMatches => _sessionSearchMatches is { Count: 0 } && HasLoggingSessions;
+
+    public string SessionSearchNoMatchText => $"No sessions match '{SessionSearchText.Trim()}'";
+
+    [RelayCommand]
+    private void ClearSessionSearch() => SessionSearchText = string.Empty;
+
+    /// <summary>
+    /// A rename in the session drawer changes <see cref="LoggingSession.Name"/> in place, which no
+    /// collection change reports, so the search is run again when the drawer closes (#732 review).
+    /// Not on each keystroke: the session the user is renaming must stay in the list, and selected,
+    /// until the edit is finished.
+    /// </summary>
+    partial void OnIsLoggingSessionSettingsOpenChanged(bool value)
+    {
+        if (!value && _sessionSearchMatches is not null)
+        {
+            RefreshSessionSearch();
+        }
+    }
+
+    private void RefreshSessionSearch()
+    {
+        _sessionSearchMatches = string.IsNullOrWhiteSpace(SessionSearchText)
+            ? null
+            : LoggingSessionListViewModel.FilterSessions(LoggingSessions, SessionSearchText);
+        OnPropertyChanged(nameof(VisibleLoggingSessions));
+        OnPropertyChanged(nameof(HasNoSessionSearchMatches));
+        OnPropertyChanged(nameof(SessionSearchNoMatchText));
+    }
+
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.Plotter
     public PlotLogger Plotter { get; private set; }
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.DbLogger
@@ -2090,6 +2149,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     {
         OnPropertyChanged(nameof(LoggingSessions));
         OnPropertyChanged(nameof(HasLoggingSessions));
+        // A session added or deleted while the user searches joins or leaves the matches.
+        RefreshSessionSearch();
         DeleteAllLoggingSessionCommand?.NotifyCanExecuteChanged();
         ExportAllLoggingSessionCommand.NotifyCanExecuteChanged();
     }

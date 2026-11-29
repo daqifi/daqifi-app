@@ -103,6 +103,28 @@ public class LoggingSessionListViewModel
     }
     #endregion
 
+    #region Search
+    /// <summary>
+    /// The sessions the list shows for the text in its search box: each session whose name or start
+    /// date (<see cref="LoggingSession.SessionStartDisplay"/>, the text the row shows) contains the
+    /// text, ignoring case, in list order. Blank text matches every session. Pure, so the view model
+    /// can call it on each keystroke and the tests can call it with no view.
+    /// </summary>
+    public static IReadOnlyList<LoggingSession> FilterSessions(IEnumerable<LoggingSession> sessions, string? searchText)
+    {
+        var text = searchText?.Trim();
+        if (string.IsNullOrEmpty(text))
+        {
+            return sessions.ToList();
+        }
+
+        return sessions
+            .Where(s => s.Name.Contains(text, StringComparison.CurrentCultureIgnoreCase)
+                        || s.SessionStartDisplay.Contains(text, StringComparison.CurrentCultureIgnoreCase))
+            .ToList();
+    }
+    #endregion
+
     #region Export
     /// <summary>Exports a single session via the export dialog.</summary>
     // @port: Daqifi.Desktop.ViewModels.LoggingSessionListViewModel.ExportSessionAsync
