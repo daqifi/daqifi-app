@@ -56,6 +56,19 @@ namespace OxyPlot.Avalonia
         private readonly Dictionary<OxyColor, IBrush> brushCache = new Dictionary<OxyColor, IBrush>();
 
         /// <summary>
+        /// The maximum number of entries in <see cref="measureTextCache" /> before it is cleared.
+        /// </summary>
+        private const int MaxMeasureTextCacheSize = 1024;
+
+        /// <summary>
+        /// The <see cref="MeasureText" /> results. Safe to cache: MeasureText measures a TextBlock that is never
+        /// attached to the visual tree, so no inherited font, style or render scaling can change its result, which
+        /// depends only on the key. Not thread-safe; it needs no lock because creating that TextBlock already
+        /// restricts MeasureText to the UI thread.
+        /// </summary>
+        private readonly Dictionary<(string, string, double, double), OxySize> measureTextCache = new Dictionary<(string, string, double, double), OxySize>();
+
+        /// <summary>
         /// The canvas.
         /// </summary>
         private readonly Canvas canvas;
@@ -713,6 +726,12 @@ namespace OxyPlot.Avalonia
                 return OxySize.Empty;
             }
 
+            var key = (text, fontFamily, fontSize, fontWeight);
+            if (measureTextCache.TryGetValue(key, out var cached))
+            {
+                return cached;
+            }
+
             var tb = new TextBlock { Text = text };
 
             if (fontFamily != null)
@@ -732,7 +751,14 @@ namespace OxyPlot.Avalonia
 
             tb.Measure(new Size(1000, 1000));
 
-            return new OxySize(tb.DesiredSize.Width, tb.DesiredSize.Height);
+            var size = new OxySize(tb.DesiredSize.Width, tb.DesiredSize.Height);
+            if (measureTextCache.Count >= MaxMeasureTextCacheSize)
+            {
+                measureTextCache.Clear();
+            }
+
+            measureTextCache[key] = size;
+            return size;
         }
 
         /// <summary>
@@ -1024,9 +1050,11 @@ namespace OxyPlot.Avalonia
             double lineLength = 0;
             var dashPatternLength = (dashArray != null) ? dashArray.Sum() : 0;
             var last = new Point();
+
+            // Computed once, as DrawLine does: it scans the whole point list, so calling it per point was O(n²).
+            bool aliased = !this.ShouldUseAntiAliasingForLine(edgeRenderingMode, points);
             for (int i = 0; i < n; i++)
             {
-                bool aliased = !this.ShouldUseAntiAliasingForLine(edgeRenderingMode, points);
                 var p = aliased ? ToPixelAlignedPoint(points[i]) : ToPoint(points[i]);
                 pc.Add(p);
 
