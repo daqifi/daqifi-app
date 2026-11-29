@@ -436,6 +436,105 @@ public class ChannelScalingExpressionTests
     }
 
     [Fact]
+    public void Editing_the_expression_while_samples_stream_never_drops_or_misscales_a_sample()
+    {
+        // The user types in the scaling box while the device streams: the ScaleExpression setter
+        // runs on the UI thread while ActiveSample runs on the device reader thread. The setter
+        // used to publish the new expression BEFORE it validated it, so a sample landing in that
+        // window was scaled by text nobody had checked. Typing "x*2" passes through "x*": such a
+        // sample threw, was dropped, and was counted as rejected after the setter had reset the
+        // count, so the amber "no valid result" notice appeared for an expression that never
+        // scaled anything.
+        //
+        // The reader thread pushes samples in a tight loop while the UI thread alternates two
+        // valid expressions with an invalid one. Each sample's value then must be exactly one of:
+        //   raw * 2 or raw * 3 — scaled by a validated expression that was installed at the time;
+        //   raw                — no valid expression was installed ("x *" was refused), so the
+        //                        sample is published unscaled, as with scaling switched off.
+        // And no sample may be dropped: every expression here either scales every input to a
+        // finite number or is refused at entry, so nothing can legitimately be rejected.
+        //
+        // That set alone would also accept a channel that skips scaling now and then, since raw
+        // is in it. So after each edit has returned, the writer asks the reader for one SETTLED
+        // sample, whose value is known exactly: raw * 2 after "x * 2", raw * 3 after "x * 3" and
+        // raw after the refused "x *". The reader reads the request before it pushes that sample,
+        // so the sample cannot overlap the edit.
+        //
+        // The bound is an iteration count, not a time: the writer makes a fixed number of edits
+        // and waits for its settled sample after each, so the two threads overlap for the whole
+        // run however loaded the machine is.
+        var channel = Scaled("x * 2");
+        var expressions = new[] { "x * 2", "x *", "x * 3", "x *" };
+        var settledFactors = new[] { 2.0, 1.0, 3.0, 1.0 };
+        const int edits = 2000;
+
+        double settledFactorRequested = 0; // 0 = no settled sample requested
+        long dropped = 0;
+        long misscaled = 0;
+        long settledWrong = 0;
+        long scaledByTwo = 0;
+        long scaledByThree = 0;
+        var writerDone = false;
+        var readerDone = false;
+
+        var raised = NotificationsRaisedFor(channel, () =>
+        {
+            var reader = Task.Factory.StartNew(() =>
+            {
+                try
+                {
+                    for (var i = 0; !Volatile.Read(ref writerDone); i++)
+                    {
+                        var settledFactor = Volatile.Read(ref settledFactorRequested);
+                        var raw = 1.0 + (i % 1000);
+                        var sample = new DataSample { Value = raw };
+                        channel.ActiveSample = sample;
+
+                        var published = ReferenceEquals(channel.ActiveSample, sample);
+                        if (!published) { dropped++; }
+                        else if (sample.Value == raw * 2) { scaledByTwo++; }
+                        else if (sample.Value == raw * 3) { scaledByThree++; }
+                        else if (sample.Value != raw) { misscaled++; }
+
+                        if (settledFactor != 0)
+                        {
+                            if (published && sample.Value != raw * settledFactor) { settledWrong++; }
+                            Volatile.Write(ref settledFactorRequested, 0);
+                        }
+                    }
+                }
+                finally
+                {
+                    Volatile.Write(ref readerDone, true);
+                }
+            }, TaskCreationOptions.LongRunning);
+
+            for (var edit = 0; edit < edits; edit++)
+            {
+                channel.ScaleExpression = expressions[edit % expressions.Length];
+
+                Volatile.Write(ref settledFactorRequested, settledFactors[edit % settledFactors.Length]);
+                SpinWait.SpinUntil(() =>
+                    Volatile.Read(ref settledFactorRequested) == 0 || Volatile.Read(ref readerDone));
+            }
+
+            Volatile.Write(ref writerDone, true);
+            reader.Wait();
+        });
+
+        // Positive control: the reader really ran under both valid expressions, so the zeros
+        // below are about samples that were scaled, not about samples that never arrived.
+        Assert.True(scaledByTwo > 0, "no sample was scaled by x * 2");
+        Assert.True(scaledByThree > 0, "no sample was scaled by x * 3");
+
+        Assert.Equal(0, dropped);
+        Assert.Equal(0, misscaled);
+        Assert.Equal(0, settledWrong);
+        Assert.Equal(0, channel.RejectedScaleResultCount);
+        Assert.Equal(0, raised);
+    }
+
+    [Fact]
     public void Scaling_switched_off_drops_nothing_and_counts_nothing()
     {
         // With scaling off the raw value IS the right value, in raw units, so it is recorded.
