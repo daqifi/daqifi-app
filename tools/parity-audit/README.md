@@ -563,6 +563,15 @@ captures once and verifies against the one for the current host, failing on a ch
 screen, a missing one, and one the baseline does not list (`shasum -c` only checks the
 names it was given, so the extra-file direction is checked separately).
 
+`desktop-6-settings-drawer`, `desktop-min-6-settings-drawer`, `mobile-landscape-1-stream` and
+`mobile-portrait-1-stream` were re-recorded 2026-11-29 (macOS 26.5, Apple silicon, .NET SDK
+10.0.303) for the version change from 3.3.0 to 4.0.0 (#709). These are the four screens that show
+the app's version: the settings drawer reads `4.0.0 (capture)` and the phone stream screen reads
+`v4.0.0`. A pixel diff against the 3.3.0 capture changes only the box around that text. The other
+thirty-six hashes did not move. On the same host and tree, with the version set back to 3.3.0, the
+capture reproduced the manifest on all forty. The new hashes are the same bytes that five CI
+`--determinism` runs agreed on, on macOS 26.7.2, at `78293a9`.
+
 `dialog-connect-usb-idle` and `dialog-connect-usb-error` were re-recorded 2026-11-29 (macOS
 26.5, Apple silicon, .NET SDK 10.0.303) for the Avalonia 12.1.6 -> 12.2.0 bump. The device name
 on the USB tile is `FontFamily="Consolas" FontWeight="Medium"`. macOS has no Consolas, so the
