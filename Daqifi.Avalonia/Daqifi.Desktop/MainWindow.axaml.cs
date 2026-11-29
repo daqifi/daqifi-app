@@ -114,7 +114,7 @@ public partial class MainWindow : Window
             }
 
             _placementSaveTimer.Tick += (_, _) => SavePlacement();
-            PositionChanged += (_, _) => SchedulePlacementSave();
+            PositionChanged += (_, _) => OnPlacementChanged();
             viewModel.PropertyChanged += (_, e) =>
             {
                 if (e.PropertyName == nameof(DaqifiViewModel.SelectedIndex)) { SchedulePlacementSave(); }
@@ -132,8 +132,22 @@ public partial class MainWindow : Window
         base.OnPropertyChanged(change);
         if (change.Property == ClientSizeProperty || change.Property == WindowStateProperty)
         {
-            SchedulePlacementSave();
+            OnPlacementChanged();
         }
+    }
+
+    /// <summary>
+    /// Records the normal bounds one dispatcher turn after a move, resize or state change, and saves
+    /// a second after the last one. The turn matters: a maximize can change the size before the state
+    /// in the same turn, and reading the size then would keep the maximized size as the normal one.
+    /// Recording on every change, not only when the save runs, keeps a move or resize that is followed
+    /// by a maximize within the second.
+    /// </summary>
+    private void OnPlacementChanged()
+    {
+        if (!_isTrackingPlacement) { return; }
+        Dispatcher.UIThread.Post(CaptureNormalBounds, DispatcherPriority.Background);
+        SchedulePlacementSave();
     }
 
     protected override void OnClosing(WindowClosingEventArgs e)
@@ -154,14 +168,10 @@ public partial class MainWindow : Window
         _placementSaveTimer.Start();
     }
 
-    /// <summary>
-    /// Saves the placement. The normal bounds are read only while the window is in its normal state,
-    /// and only here, a second after the last change: while it maximizes, the size can change before
-    /// the state does, and reading it then would save the maximized size as the normal one.
-    /// </summary>
-    private void SavePlacement()
+    /// <summary>Reads the normal bounds while the window is in its normal state; otherwise keeps the last ones.</summary>
+    private void CaptureNormalBounds()
     {
-        _placementSaveTimer.Stop();
+        if (!_isTrackingPlacement) { return; }
         if (WindowState == WindowState.Normal)
         {
             _normalPosition = Position;
@@ -172,7 +182,12 @@ public partial class MainWindow : Window
         {
             _isMaximized = true;
         }
+    }
 
+    private void SavePlacement()
+    {
+        _placementSaveTimer.Stop();
+        CaptureNormalBounds();
         var selectedTab = DataContext is DaqifiViewModel viewModel ? Math.Max(viewModel.SelectedIndex, 0) : 0;
         new WindowPlacement(_normalPosition.X, _normalPosition.Y, _normalSize.Width, _normalSize.Height, _isMaximized, selectedTab)
             .Save(_placementPath);

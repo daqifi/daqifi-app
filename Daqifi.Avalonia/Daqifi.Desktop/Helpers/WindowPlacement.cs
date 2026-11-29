@@ -74,7 +74,9 @@ internal sealed record WindowPlacement(int X, int Y, double Width, double Height
     /// <list type="bullet">
     /// <item>The window belongs to the screen it overlaps most. When it overlaps none (that screen
     /// was disconnected), it goes to the centre of the primary screen.</item>
-    /// <item>It is never larger than that screen's working area, with room left for a title bar.</item>
+    /// <item>It is never larger than that screen's working area, with room left for a title bar of
+    /// <see cref="TitleBarHeight"/>. The position is the top-left of the whole window, title bar
+    /// included, so centring and moving inside also count the title bar.</item>
     /// <item>It stays where it was while a person can still grab it: the whole height of its title
     /// bar, and <see cref="MinimumVisibleTitleBarWidth"/> of its width, are inside the working area.
     /// Otherwise, and also when it had to shrink, it moves the shortest distance that puts all of it
@@ -108,13 +110,16 @@ internal sealed record WindowPlacement(int X, int Y, double Width, double Height
             Math.Min(Width, work.Width / target.Scaling),
             Math.Min(Height, Math.Max(work.Height / target.Scaling - TitleBarHeight, 0)));
         var pixels = PixelSize.FromSize(size, target.Scaling);
+        // The position is the top-left of the whole window, so the title bar is above the client
+        // area: the window's outer height is what has to fit (#718 review).
+        var titleBarHeight = (int)Math.Ceiling(TitleBarHeight * target.Scaling);
+        var outerHeight = pixels.Height + titleBarHeight;
 
         if (best is null)
         {
-            return (new PixelPoint(work.X + (work.Width - pixels.Width) / 2, work.Y + (work.Height - pixels.Height) / 2), size);
+            return (new PixelPoint(work.X + (work.Width - pixels.Width) / 2, work.Y + Math.Max(work.Height - outerHeight, 0) / 2), size);
         }
 
-        var titleBarHeight = (int)Math.Ceiling(TitleBarHeight * target.Scaling);
         var visibleTitleBarWidth = Math.Min(X + pixels.Width, work.Right) - Math.Max(X, work.X);
         var shrunk = size.Width < Width || size.Height < Height;
         var canGrab = !shrunk
@@ -127,7 +132,7 @@ internal sealed record WindowPlacement(int X, int Y, double Width, double Height
         // and Math.Clamp throws when its minimum is above its maximum.
         return (new PixelPoint(
             Math.Max(work.X, Math.Min(X, work.Right - pixels.Width)),
-            Math.Max(work.Y, Math.Min(Y, work.Bottom - pixels.Height))), size);
+            Math.Max(work.Y, Math.Min(Y, work.Bottom - outerHeight))), size);
     }
 
     private static ScreenArea Primary(IReadOnlyList<ScreenArea> screens)

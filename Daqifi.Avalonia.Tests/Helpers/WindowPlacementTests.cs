@@ -25,6 +25,9 @@ public sealed class WindowPlacementTests : IDisposable
     // A 1920x1080 primary screen with a 40 px taskbar at the bottom.
     private static readonly ScreenArea Primary = new(new PixelRect(0, 0, 1920, 1040), 1, IsPrimary: true);
 
+    // The title bar above the client area, in pixels at 100%: the position is the outer top-left.
+    private const int TitleBar = (int)WindowPlacement.TitleBarHeight;
+
     private static WindowPlacement At(int x, int y, double width = 800, double height = 600) =>
         new(x, y, width, height, IsMaximized: false, SelectedTab: 0);
 
@@ -107,7 +110,7 @@ public sealed class WindowPlacementTests : IDisposable
         // Saved on a second monitor to the right, which is no longer connected.
         var fitted = At(2500, 200).FitTo([Primary]);
 
-        Assert.Equal((new PixelPoint((1920 - 800) / 2, (1040 - 600) / 2), new Size(800, 600)), fitted);
+        Assert.Equal((new PixelPoint((1920 - 800) / 2, (1040 - 600 - TitleBar) / 2), new Size(800, 600)), fitted);
     }
 
     [Fact]
@@ -117,7 +120,7 @@ public sealed class WindowPlacementTests : IDisposable
 
         var fitted = At(5000, 5000).FitTo([secondary, Primary]);
 
-        Assert.Equal(new PixelPoint(560, 220), fitted?.Position);
+        Assert.Equal(new PixelPoint(560, (1040 - 600 - TitleBar) / 2), fitted?.Position);
     }
 
     [Fact]
@@ -135,7 +138,7 @@ public sealed class WindowPlacementTests : IDisposable
     {
         var fitted = At(-1500, 100).FitTo([Primary]);
 
-        Assert.Equal(new PixelPoint(560, 220), fitted?.Position);
+        Assert.Equal(new PixelPoint(560, (1040 - 600 - TitleBar) / 2), fitted?.Position);
     }
 
     [Fact]
@@ -149,10 +152,11 @@ public sealed class WindowPlacementTests : IDisposable
     [Fact]
     public void FitTo_TitleBarBelowTheWorkingArea_MovesUpUntilAllOfItIsInside()
     {
-        // Only the top 20 px are above the taskbar: less than the title bar.
+        // Only the top 20 px are above the taskbar: less than the title bar. All of the window,
+        // title bar included, ends up above the taskbar.
         var fitted = At(300, 1020).FitTo([Primary]);
 
-        Assert.Equal(new PixelPoint(300, 1040 - 600), fitted?.Position);
+        Assert.Equal(new PixelPoint(300, 1040 - 600 - TitleBar), fitted?.Position);
     }
 
     [Fact]
@@ -180,7 +184,9 @@ public sealed class WindowPlacementTests : IDisposable
         // still be grabbable where it is, but a window that had to shrink moves fully inside.
         var fitted = At(100, 100, width: 2500, height: 1400).FitTo([Primary]);
 
-        Assert.Equal((new PixelPoint(0, 32), new Size(1920, 1040 - WindowPlacement.TitleBarHeight)), fitted);
+        Assert.Equal((new PixelPoint(0, 0), new Size(1920, 1040 - WindowPlacement.TitleBarHeight)), fitted);
+        // The outer bottom (position + title bar + client) is not under the taskbar (#718 review).
+        Assert.True(fitted!.Value.Position.Y + TitleBar + fitted.Value.Size.Height <= 1040);
     }
 
     [Fact]
@@ -192,7 +198,7 @@ public sealed class WindowPlacementTests : IDisposable
         // it moves inside the right screen, not the primary.
         var fitted = At(1820, 1020).FitTo([Primary, right]);
 
-        Assert.Equal(new PixelPoint(1920, 1040 - 600), fitted?.Position);
+        Assert.Equal(new PixelPoint(1920, 1040 - 600 - TitleBar), fitted?.Position);
     }
 
     [Fact]
@@ -228,8 +234,8 @@ public sealed class WindowPlacementTests : IDisposable
         var fitted = At(3000, 0, width: 2000, height: 1300).FitTo([laptop]);
 
         Assert.Equal(new Size(1920, 1160 - WindowPlacement.TitleBarHeight), fitted?.Size);
-        // Centred in pixels: the size is 2880 x 1692 px.
-        Assert.Equal(new PixelPoint(0, (1740 - 1692) / 2), fitted?.Position);
+        // 2880 x 1692 px of client and a 48 px title bar fill the 1740 px working area exactly.
+        Assert.Equal(new PixelPoint(0, 0), fitted?.Position);
     }
 
     [Fact]
@@ -258,6 +264,17 @@ public sealed class WindowPlacementTests : IDisposable
                     return titleBar.Y >= work.Y && titleBar.Bottom <= work.Bottom
                         && visible.Width >= Math.Min(titleBar.Width, (int)Math.Ceiling(100 * screen.Scaling));
                 });
+
+                // A window that was moved is moved fully inside, title bar included.
+                if (position != new PixelPoint(x, y))
+                {
+                    Assert.Contains(screens, screen =>
+                    {
+                        var client = PixelSize.FromSize(size, screen.Scaling);
+                        var outer = new PixelRect(position, new PixelSize(client.Width, client.Height + (int)Math.Ceiling(WindowPlacement.TitleBarHeight * screen.Scaling)));
+                        return screen.WorkingArea.Intersect(outer) == outer;
+                    });
+                }
             }
         }
     }
