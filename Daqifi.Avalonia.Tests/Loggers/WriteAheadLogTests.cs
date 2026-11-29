@@ -156,6 +156,14 @@ public sealed class WriteAheadLogTests : IDisposable
         using (var holder = new SqliteConnection(TestDatabase.ConnectionString(DatabasePath)))
         {
             holder.Open();
+
+            // SQLite opens the WAL on a connection's first read, not on Open.
+            using (var read = holder.CreateCommand())
+            {
+                read.CommandText = "SELECT COUNT(*) FROM Sessions;";
+                read.ExecuteScalar();
+            }
+
             SeedSession(contexts, rows: 50);
             Assert.True(new FileInfo(DatabasePath + "-wal").Length > 0, "The seeded rows should still be in the WAL.");
             File.Copy(DatabasePath, crashed);
