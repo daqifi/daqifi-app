@@ -463,7 +463,7 @@
                                     <Button AutomationProperties.Name="Reset zoom" Theme="{StaticResource PlotIconButton}"
                                             Command="{Binding DbLogger.ResetZoomCommand}"
                                             CommandParameter="{Binding}"
-                                            ToolTip.Tip="Reset zoom">
+                                            ToolTip.Tip="{OnPlatform 'Reset zoom (Ctrl+0)', macOS='Reset zoom (⌘0)'}">
                                         <i:Icon Value="mdi-crosshairs" FontSize="14"
                                                 Foreground="{DynamicResource TextSecondary}"/>
                                     </Button>

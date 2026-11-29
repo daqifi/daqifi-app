@@ -1415,6 +1415,58 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         if (keep != nameof(IsLogSummaryOpen)) IsLogSummaryOpen = false;
     }
 
+    #region Keyboard shortcuts
+    // MainWindow.axaml binds these to its Window.KeyBindings. Avalonia asks CanExecute on every key
+    // press, so each guard is read fresh and needs no change notification. A modal dialog is its own
+    // window, so its keys never reach MainWindow; the in-pane confirm prompts are not, so every
+    // shortcut here is off while one of them waits for an answer.
+    // Downstream-only: upstream had no keyboard shortcuts.
+
+    /// <summary>The <see cref="SelectedIndex"/> of the Live Graph tab in <c>MainWindow.axaml</c>.</summary>
+    internal const int LiveGraphTabIndex = 0;
+
+    /// <summary>The <see cref="SelectedIndex"/> of the Logged Data tab in <c>MainWindow.axaml</c>.</summary>
+    internal const int LoggedDataTabIndex = 1;
+
+    private bool CanUseShortcut() => !ConfirmOverlay.IsOpen && !FirmwareUpdateConfirm.IsOpen;
+
+    /// <summary>Ctrl/Cmd+1 to 5: shows the main tab at <paramref name="index"/>.</summary>
+    [RelayCommand(CanExecute = nameof(CanUseShortcut))]
+    private void SelectTab(int index) => SelectedIndex = index;
+
+    /// <summary>Ctrl/Cmd+comma: opens the Settings drawer.</summary>
+    [RelayCommand(CanExecute = nameof(CanUseShortcut))]
+    private void OpenAppSettings() => IsAppSettingsOpen = true;
+
+    /// <summary>Ctrl/Cmd+L: what a click on the logging toggle does, and only when it is enabled.</summary>
+    [RelayCommand(CanExecute = nameof(CanToggleLoggingFromShortcut))]
+    private void ToggleLogging() => IsLogging = !IsLogging;
+
+    private bool CanToggleLoggingFromShortcut() => CanUseShortcut() && CanToggleLogging;
+
+    /// <summary>Ctrl/Cmd+Shift+N: what the Devices pane's ADD DEVICE button does.</summary>
+    [RelayCommand(CanExecute = nameof(CanUseShortcut))]
+    private Task AddDevice() =>
+        ShowConnectionDialogCommand.CanExecute(null) ? ShowConnectionDialogCommand.ExecuteAsync(null) : Task.CompletedTask;
+
+    /// <summary>Ctrl/Cmd+0: resets the zoom of the plot on the tab that is showing.</summary>
+    [RelayCommand(CanExecute = nameof(CanResetZoom))]
+    private void ResetZoom()
+    {
+        if (SelectedIndex == LiveGraphTabIndex)
+        {
+            Plotter?.ResetZoomLiveGraphCommand.Execute(null);
+        }
+        else
+        {
+            DbLogger?.ResetZoomCommand.Execute(null);
+        }
+    }
+
+    private bool CanResetZoom() =>
+        CanUseShortcut() && SelectedIndex is LiveGraphTabIndex or LoggedDataTabIndex;
+    #endregion
+
     [RelayCommand]
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.DisconnectDevice
     private void DisconnectDevice(IStreamingDevice? deviceToDisconnect)
