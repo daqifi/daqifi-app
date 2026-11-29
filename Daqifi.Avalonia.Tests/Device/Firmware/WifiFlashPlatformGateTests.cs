@@ -1,6 +1,6 @@
 using System.Collections.ObjectModel;
 using Daqifi.Core.Firmware;
-using Daqifi.Core.Firmware.Winc;
+using Daqifi.Core.Firmware.Wifi;
 using Daqifi.Desktop.Device.Firmware;
 using Daqifi.Desktop.Device.SerialDevice;
 using Daqifi.Desktop.Models;
@@ -26,7 +26,7 @@ namespace Daqifi.Avalonia.Tests.Device.Firmware;
 /// </para>
 ///
 /// <para>
-/// The gate is an operating-system test rather than Core's <see cref="WincFlashToolLocator"/>, which
+/// The gate is an operating-system test rather than Core's <see cref="WifiFlashToolLocator"/>, which
 /// was the obvious candidate and is what the issue proposed.
 /// <see cref="The_flash_tool_file_is_present_off_windows_too_so_locating_it_gates_nothing"/> is why:
 /// the locator asks whether the tool <em>file</em> is present under a firmware path, and the WiFi
@@ -44,7 +44,7 @@ namespace Daqifi.Avalonia.Tests.Device.Firmware;
 /// Issue #567 moved the automatic path's module-version read ahead of that decision, because a
 /// gate that ran first could not tell a current module from an outdated one and so told every
 /// macOS and Linux user their module was not updated. The read is a query, not a flash; a scripted
-/// <see cref="ILanChipInfoProvider"/> stands in for the module.
+/// <see cref="IWifiChipInfoProvider"/> stands in for the module.
 /// </para>
 /// </summary>
 [Collection(AppHostCollection.Name)]
@@ -89,7 +89,7 @@ public class WifiFlashPlatformGateTests : IDisposable
     }
 
     /// <summary>
-    /// The reason the gate is not <see cref="WincFlashToolLocator.IsAvailable"/>, which the issue
+    /// The reason the gate is not <see cref="WifiFlashToolLocator.IsAvailable"/>, which the issue
     /// proposed and Core documents as the "can this machine flash the WiFi module?" probe.
     ///
     /// <para>
@@ -108,7 +108,7 @@ public class WifiFlashPlatformGateTests : IDisposable
         Directory.CreateDirectory(Path.Combine(extracted, "winc"));
         File.WriteAllText(Path.Combine(extracted, "winc", "winc_flash_tool.cmd"), "@echo off\n");
 
-        var locator = new WincFlashToolLocator("winc_flash_tool.cmd");
+        var locator = new WifiFlashToolLocator("winc_flash_tool.cmd");
 
         // The probe says yes wherever this test runs, including the platforms that cannot run it.
         Assert.True(locator.IsAvailable(extracted));
@@ -544,7 +544,7 @@ public class WifiFlashPlatformGateTests : IDisposable
     private static SerialStreamingDevice WincDevice()
     {
         var device = new SerialStreamingDevice("COM-TEST-330");
-        device.Metadata.Capabilities.HasWincWifiModule = true;
+        device.Metadata = device.Metadata with { Capabilities = device.Metadata.Capabilities with { HasWincWifiModule = true } };
         return device;
     }
 
@@ -555,32 +555,32 @@ public class WifiFlashPlatformGateTests : IDisposable
     private static SerialStreamingDevice WincDevice(string portName, string deviceName, string serial)
     {
         var device = new SerialStreamingDevice(portName, deviceName, serial, firmwareVersion: "3.8.0");
-        device.Metadata.Capabilities.HasWincWifiModule = true;
+        device.Metadata = device.Metadata with { Capabilities = device.Metadata.Capabilities with { HasWincWifiModule = true } };
         return device;
     }
 
-    private static LanChipInfo Chip(string version) =>
-        new() { ChipId = 0x1503A0, FwVersion = version, BuildDate = "2020-01-01" };
+    private static WifiChipInfo Chip(string version) =>
+        new() { ChipId = 0x1503A0, FirmwareVersion = version, BuildDate = "2020-01-01" };
     #endregion
 
     #region Fakes
     /// <summary>
     /// A USB device with a WINC module whose answer to the version query is scripted. The real
-    /// <see cref="SerialStreamingDevice.GetLanChipInfoAsync"/> asks the Core device, which a unit
-    /// test does not have; re-implementing <see cref="ILanChipInfoProvider"/> here routes the
-    /// coordinator's <c>is ILanChipInfoProvider</c> probe to the script instead. With no Core device,
+    /// <see cref="SerialStreamingDevice.GetWifiChipInfoAsync"/> asks the Core device, which a unit
+    /// test does not have; re-implementing <see cref="IWifiChipInfoProvider"/> here routes the
+    /// coordinator's <c>is IWifiChipInfoProvider</c> probe to the script instead. With no Core device,
     /// the coordinator's <c>PowerOnWifiModule</c> call sends nothing and logs a warning.
     /// </summary>
-    private sealed class ScriptedWincDevice : SerialStreamingDevice, ILanChipInfoProvider
+    private sealed class ScriptedWincDevice : SerialStreamingDevice, IWifiChipInfoProvider
     {
         private ScriptedWincDevice(string serial)
             : base("COM-TEST-567", "Nq1", serial, firmwareVersion: "3.9.0")
         {
-            Metadata.Capabilities.HasWincWifiModule = true;
+            Metadata = Metadata with { Capabilities = Metadata.Capabilities with { HasWincWifiModule = true } };
         }
 
         /// <summary>What the module answers; null is a module that does not answer.</summary>
-        public LanChipInfo? Answer { get; set; }
+        public WifiChipInfo? Answer { get; set; }
 
         /// <summary>How many times the module was asked for its version.</summary>
         public int Queries { get; private set; }
@@ -588,7 +588,7 @@ public class WifiFlashPlatformGateTests : IDisposable
         public static ScriptedWincDevice Answering(string? version, string serial = "SN-0567") =>
             new(serial) { Answer = version is null ? null : Chip(version) };
 
-        public new Task<LanChipInfo?> GetLanChipInfoAsync(CancellationToken cancellationToken = default)
+        public new Task<WifiChipInfo?> GetWifiChipInfoAsync(CancellationToken cancellationToken = default)
         {
             Queries++;
             return Task.FromResult(Answer);
@@ -604,13 +604,13 @@ public class WifiFlashPlatformGateTests : IDisposable
     {
         public bool WifiDownloadWasRequested { get; private set; }
 
-        public Task<(string ExtractedPath, string Version)?> DownloadWifiFirmwareAsync(
+        public Task<WifiFirmwareDownloadResult?> DownloadWifiFirmwareAsync(
             string destinationDirectory,
             IProgress<int>? progress = null,
             CancellationToken cancellationToken = default)
         {
             WifiDownloadWasRequested = true;
-            return Task.FromResult<(string, string)?>(null);
+            return Task.FromResult<WifiFirmwareDownloadResult?>(null);
         }
 
         public Task<string?> DownloadLatestFirmwareAsync(
@@ -652,23 +652,16 @@ public class WifiFlashPlatformGateTests : IDisposable
         public Task UpdateFirmwareAsync(
             Daqifi.Core.Device.IStreamingDevice device,
             string hexFilePath,
+            FirmwareUpdateTarget? target = null,
             IProgress<FirmwareUpdateProgress>? progress = null,
-            CancellationToken cancellationToken = default) => Task.CompletedTask;
-
-        public Task UpdateFirmwareAsync(
-            Daqifi.Core.Device.IStreamingDevice device,
-            string hexFilePath,
-            IProgress<FirmwareUpdateProgress>? progress,
-            string? targetDevicePath,
-            string? targetLocationKey,
             CancellationToken cancellationToken = default) => Task.CompletedTask;
 
         public Task UpdateWifiModuleAsync(
             Daqifi.Core.Device.IStreamingDevice device,
             string firmwarePath,
+            WifiUpdateOptions? options = null,
             IProgress<FirmwareUpdateProgress>? progress = null,
-            CancellationToken cancellationToken = default,
-            bool skipVersionCheck = false) => Task.CompletedTask;
+            CancellationToken cancellationToken = default) => Task.CompletedTask;
 
         public Task<WifiFirmwareStatus> CheckWifiFirmwareStatusAsync(
             Daqifi.Core.Device.IStreamingDevice device,

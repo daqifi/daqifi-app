@@ -94,10 +94,16 @@ public sealed class AndroidUsbStreamTransport : IStreamTransport
         $"USB CDC: {_device.DeviceName} (VID 0x{_device.VendorId:X4} / PID 0x{_device.ProductId:X4})";
 
     /// <inheritdoc />
-    public event EventHandler<TransportStatusEventArgs>? StatusChanged;
+    /// <remarks>
+    /// Always true: this is a USB link. Core 2.0 reads it to decide how SD card operations prepare
+    /// the shared SPI bus, and refuses SD logging on a link that is not USB.
+    /// </remarks>
+    public bool IsUsbConnection => true;
 
     /// <inheritdoc />
-    public void Connect()
+    public event EventHandler<TransportStatusEventArgs>? StatusChanged;
+
+    private void ConnectCore()
     {
         ThrowIfDisposed();
         if (_connected)
@@ -154,19 +160,18 @@ public sealed class AndroidUsbStreamTransport : IStreamTransport
     }
 
     /// <inheritdoc />
-    public Task ConnectAsync() => ConnectAsync(null);
-
-    /// <inheritdoc />
-    public Task ConnectAsync(ConnectionRetryOptions? retryOptions)
+    public Task ConnectAsync(
+        ConnectionRetryOptions? retryOptions = null,
+        CancellationToken cancellationToken = default)
     {
         // Retry options are accepted for interface parity; the underlying open is synchronous
         // and cheap, so a single attempt is made (matching NoRetry semantics).
-        Connect();
+        cancellationToken.ThrowIfCancellationRequested();
+        ConnectCore();
         return Task.CompletedTask;
     }
 
-    /// <inheritdoc />
-    public void Disconnect()
+    private void DisconnectCore()
     {
         if (!_connected)
         {
@@ -178,9 +183,10 @@ public sealed class AndroidUsbStreamTransport : IStreamTransport
     }
 
     /// <inheritdoc />
-    public Task DisconnectAsync()
+    public Task DisconnectAsync(CancellationToken cancellationToken = default)
     {
-        Disconnect();
+        cancellationToken.ThrowIfCancellationRequested();
+        DisconnectCore();
         return Task.CompletedTask;
     }
 

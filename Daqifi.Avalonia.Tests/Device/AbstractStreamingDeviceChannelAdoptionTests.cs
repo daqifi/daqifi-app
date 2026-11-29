@@ -160,7 +160,7 @@ public class AbstractStreamingDeviceChannelAdoptionTests
     private static Harness ConnectedDeviceReporting(uint analogPorts, byte enabledMask)
     {
         var transport = new CapturingTransport();
-        var coreDevice = new DaqifiStreamingDevice("TestDevice", transport, NullLogger.Instance);
+        var coreDevice = new TestCoreDevice("TestDevice", transport, NullLogger.Instance);
         coreDevice.Connect();
 
         coreDevice.PopulateChannelsFromStatus(new DaqifiOutMessage

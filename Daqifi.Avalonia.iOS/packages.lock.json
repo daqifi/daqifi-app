@@ -96,14 +96,14 @@
       },
       "Daqifi.Core": {
         "type": "Transitive",
-        "resolved": "1.10.0",
-        "contentHash": "Ev2u4pUuuJ/r7hqkisGBjSdE4SJuco2fsVZr+186ViTgfJUbV7rZqmCQAVMSYoecte46BfXiLzLwPPFdco/cpA==",
+        "resolved": "2.0.0",
+        "contentHash": "pGpkjGoE6kH8vEA7otpK+u8DQ/Bj0kbWL14ohFvHBVAhzuW34M/clmZM8qwU9qt31jhnGkzAi32bTMynxzXPqg==",
         "dependencies": {
           "Google.Protobuf": "3.36.2",
           "HidSharp": "2.6.4",
-          "Microsoft.Extensions.Logging.Abstractions": "10.0.14",
-          "System.IO.Ports": "10.0.14",
-          "System.Management": "10.0.14"
+          "Microsoft.Extensions.Logging.Abstractions": "10.0.15",
+          "System.IO.Ports": "10.0.15",
+          "System.Management": "10.0.15"
         }
       },
       "EFCore.BulkExtensions.Core": {
@@ -643,8 +643,8 @@
       },
       "System.CodeDom": {
         "type": "Transitive",
-        "resolved": "10.0.14",
-        "contentHash": "oJYTzyBcc2g06mU699LaJfm964mdlFg6l7BPeqdu8bmK6Fdy9fL9BWugGsZAqWtjnNWp4tanZZ9DlZwHJmmhgg=="
+        "resolved": "10.0.15",
+        "contentHash": "6oO8bbuYBjHWA9lZgDYRzVwtDwN5M1uW8MUcjiEHcHIEKM9B+xolkxVY9NCqzEn8yqGonMaat44cYKvv9TgYXw=="
       },
       "System.Configuration.ConfigurationManager": {
         "type": "Transitive",
@@ -670,10 +670,10 @@
       },
       "System.Management": {
         "type": "Transitive",
-        "resolved": "10.0.14",
-        "contentHash": "ywAltakc72Oe7liNatclpyq8oiLYx0VMSjQvphlsbPbiQ9glrV3JKvn5M2xFbsOzzh8sV3QAiUdmu2AV/ffN7Q==",
+        "resolved": "10.0.15",
+        "contentHash": "U21LynVbH2ayLFLTqlLnd3hx52Fe/acpCXO4BAUIqfWs8CwFWT0zxlg8WR2+LZ7zcLgi/d08eq7rp4iLMMt+4w==",
         "dependencies": {
-          "System.CodeDom": "10.0.14"
+          "System.CodeDom": "10.0.15"
         }
       },
       "System.Security.Cryptography.ProtectedData": {
@@ -776,7 +776,7 @@
           "Avalonia.Fonts.Inter": "[12.1.6, )",
           "Avalonia.Themes.Fluent": "[12.1.6, )",
           "CommunityToolkit.Mvvm": "[8.4.2, )",
-          "Daqifi.Core": "[1.10.0, )",
+          "Daqifi.Core": "[2.0.0, )",
           "EFCore.BulkExtensions.Sqlite": "[10.0.1, )",
           "Microsoft.Data.Sqlite": "[10.0.15, )",
           "Microsoft.EntityFrameworkCore": "[10.0.15, )",
@@ -924,10 +924,10 @@
       },
       "System.Management": {
         "type": "Transitive",
-        "resolved": "10.0.14",
-        "contentHash": "ywAltakc72Oe7liNatclpyq8oiLYx0VMSjQvphlsbPbiQ9glrV3JKvn5M2xFbsOzzh8sV3QAiUdmu2AV/ffN7Q==",
+        "resolved": "10.0.15",
+        "contentHash": "U21LynVbH2ayLFLTqlLnd3hx52Fe/acpCXO4BAUIqfWs8CwFWT0zxlg8WR2+LZ7zcLgi/d08eq7rp4iLMMt+4w==",
         "dependencies": {
-          "System.CodeDom": "10.0.14"
+          "System.CodeDom": "10.0.15"
         }
       }
     },
@@ -1052,10 +1052,10 @@
       },
       "System.Management": {
         "type": "Transitive",
-        "resolved": "10.0.14",
-        "contentHash": "ywAltakc72Oe7liNatclpyq8oiLYx0VMSjQvphlsbPbiQ9glrV3JKvn5M2xFbsOzzh8sV3QAiUdmu2AV/ffN7Q==",
+        "resolved": "10.0.15",
+        "contentHash": "U21LynVbH2ayLFLTqlLnd3hx52Fe/acpCXO4BAUIqfWs8CwFWT0zxlg8WR2+LZ7zcLgi/d08eq7rp4iLMMt+4w==",
         "dependencies": {
-          "System.CodeDom": "10.0.14"
+          "System.CodeDom": "10.0.15"
         }
       }
     }

@@ -131,7 +131,7 @@ public sealed class HidBootloaderDiscovery : IBootloaderDiscovery, IDisposable
     // @port: Daqifi.Desktop.Device.Firmware.HidBootloaderDiscovery.OnScanError
     private void OnScanError(object? sender, ContinuousDiscoveryErrorEventArgs e)
     {
-        _logger.Error(e.Exception, "Error in bootloader discovery loop");
+        _logger.Error(e.Error, "Error in bootloader discovery loop");
     }
 
     /// <summary>Stops discovery and releases the finder.</summary>

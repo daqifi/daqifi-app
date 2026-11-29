@@ -23,11 +23,11 @@ public class ImportTimestampQualityTests
 
     /// <summary>An entry Core reconstructed from a real device tick.</summary>
     private static SdCardLogEntry Genuine(int secondsIn) =>
-        new(BaseTime.AddSeconds(secondsIn), [1.0], 0u, null);
+        new SdCardLogEntry { Timestamp = BaseTime.AddSeconds(secondsIn), AnalogValues = [1.0], DigitalData = 0u, AnalogTimestamps = null };
 
     /// <summary>An entry Core could not timestamp, so it substituted the session base time.</summary>
     private static SdCardLogEntry Substituted() =>
-        new(BaseTime, [1.0], 0u, null) { HasDeviceTimestamp = false };
+        new SdCardLogEntry { Timestamp = BaseTime, AnalogValues = [1.0], DigitalData = 0u, AnalogTimestamps = null, HasDeviceTimestamp = false };
 
     /// <summary>
     /// Observes a file of <paramref name="genuineCount"/> real entries and

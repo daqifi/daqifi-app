@@ -37,7 +37,7 @@ public static class FirmwareUpdateMessages
         FirmwareUpdateState.ErasingFlash => "Erasing the old firmware...",
         FirmwareUpdateState.Programming => "Writing firmware...",
         FirmwareUpdateState.Verifying => "Making sure that the firmware is correct...",
-        FirmwareUpdateState.JumpingToApp => "Restarting the device...",
+        FirmwareUpdateState.JumpingToApplication => "Restarting the device...",
         FirmwareUpdateState.ReconnectingAfterFlash => "Connecting to the device again...",
         FirmwareUpdateState.Complete => "Firmware update complete.",
         FirmwareUpdateState.CleaningUp => "The update did not complete. Making the device safe...",

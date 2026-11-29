@@ -33,7 +33,7 @@ public class WifiFlashOptionsTests
     {
         var options = FirmwareUpdateCoordinator.CreateWifiOptions("19.7.7", "COM7");
 
-        Assert.True(options.PostLanBridgeEntryDelay > TimeSpan.Zero);
+        Assert.True(options.PostWifiBridgeEntryDelay > TimeSpan.Zero);
         Assert.Equal("COM7", options.WifiPortOverride);
         Assert.Contains("/v 19.7.7", options.WifiFlashToolArgumentsTemplate);
     }

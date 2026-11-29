@@ -80,7 +80,7 @@ public interface IChannel
     bool HasAdc { get; set; }
 
     // @port: Daqifi.Desktop.Channel.IChannel.IsActive
-    bool IsActive { get; set; }
+    bool IsActive { get; }
 
     // @port: Daqifi.Desktop.Channel.IChannel.IsDigital
     bool IsDigital { get; }

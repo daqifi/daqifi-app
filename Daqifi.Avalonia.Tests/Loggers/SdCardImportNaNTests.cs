@@ -232,7 +232,7 @@ public sealed class SdCardImportNaNTests : IDisposable
         {
             ct.ThrowIfCancellationRequested();
             var value = nanAt?.Contains(i) == true ? double.NaN : ValueOf(i);
-            yield return new SdCardLogEntry(SampleBase.AddMilliseconds(i), [value], 0u, null);
+            yield return new SdCardLogEntry { Timestamp = SampleBase.AddMilliseconds(i), AnalogValues = [value], DigitalData = 0u, AnalogTimestamps = null };
             await Task.Yield();
         }
     }

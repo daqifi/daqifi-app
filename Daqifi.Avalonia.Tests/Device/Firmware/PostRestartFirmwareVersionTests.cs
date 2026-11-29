@@ -37,7 +37,7 @@ public class PostRestartFirmwareVersionTests : IDisposable
     [Fact]
     public async Task Returns_the_version_in_the_reply_not_the_stored_one()
     {
-        _core.Metadata.FirmwareVersion = "3.8.0";
+        _core.Metadata = _core.Metadata with { FirmwareVersion = "3.8.0" };
         var responder = _core.AnswerNextStatusRequestWith(new DaqifiOutMessage { DeviceFwRev = "3.9.0" });
 
         var version = await PostRestartFirmwareVersion.ReadAsync(_core, ReplyTimeout);
@@ -65,7 +65,7 @@ public class PostRestartFirmwareVersionTests : IDisposable
     [Fact]
     public async Task A_reply_without_a_version_is_unknown_even_when_metadata_has_one()
     {
-        _core.Metadata.FirmwareVersion = "3.8.0";
+        _core.Metadata = _core.Metadata with { FirmwareVersion = "3.8.0" };
         var responder = _core.AnswerNextStatusRequestWith(new DaqifiOutMessage { DevicePn = "Nq1" });
 
         var version = await PostRestartFirmwareVersion.ReadAsync(_core, ReplyTimeout);
@@ -78,7 +78,7 @@ public class PostRestartFirmwareVersionTests : IDisposable
     [Fact]
     public async Task No_reply_in_time_is_unknown()
     {
-        _core.Metadata.FirmwareVersion = "3.9.0";
+        _core.Metadata = _core.Metadata with { FirmwareVersion = "3.9.0" };
 
         var version = await PostRestartFirmwareVersion.ReadAsync(_core, TimeSpan.FromMilliseconds(200));
 
@@ -89,8 +89,8 @@ public class PostRestartFirmwareVersionTests : IDisposable
     public async Task A_device_that_is_not_connected_is_unknown()
     {
         using var transport = new Daqifi.Avalonia.Tests.Device.CapturingTransport();
-        using var neverConnected = new DaqifiStreamingDevice("idle", transport, NullLogger.Instance);
-        neverConnected.Metadata.FirmwareVersion = "3.9.0";
+        using var neverConnected = new TestCoreDevice("idle", transport, NullLogger.Instance);
+        neverConnected.Metadata = neverConnected.Metadata with { FirmwareVersion = "3.9.0" };
 
         var version = await PostRestartFirmwareVersion.ReadAsync(neverConnected, ReplyTimeout);
 

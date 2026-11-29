@@ -1,4 +1,5 @@
 using System.Reflection;
+using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Avalonia.Tests.ViewModels;
 using Daqifi.Core.Communication.Messages;
 using Daqifi.Desktop.Channel;
@@ -32,7 +33,13 @@ public sealed class LivePlotRenamedChannelVisibilityTests : IDisposable
     public LivePlotRenamedChannelVisibilityTests()
     {
         Daqifi.Desktop.App.InitializeMobile();
-        _channel = new AnalogChannel(_device, new CoreAnalogChannel(1)) { Name = "AI1" };
+        var coreChannel = new CoreAnalogChannel(1);
+
+        // Enabled, as the device's AddChannel leaves a channel before it is subscribed. Core 2.0
+        // owns this state and the logging manager no longer writes it; no device owns this
+        // channel, so it is set directly.
+        coreChannel.SetEnabledForTest(true);
+        _channel = new AnalogChannel(_device, coreChannel) { Name = "AI1" };
         _device.DataChannels.Add(_channel);
         _plot = new PlotLogger();
 

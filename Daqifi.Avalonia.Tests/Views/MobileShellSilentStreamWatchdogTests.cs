@@ -53,12 +53,12 @@ public sealed class MobileShellSilentStreamWatchdogTests : IDisposable
         _shell.WatchdogClock = _clock;
         // No dispatcher runs in the test project. Run the backstop timer's posted job inline.
         _shell.PostToUiThread = action => action();
-        _core = new CoreStreamingDevice("core", _transport, NullLogger.Instance);
+        _core = new TestCoreDevice("core", _transport, NullLogger.Instance);
         _core.Connect();
         _core.PopulateChannelsFromStatus(Status(enabledMask: null));
 
         _device = new ShellTestDevice("Watchdog test device");
-        _device.Metadata.Capabilities = new DeviceCapabilities { MaxSamplingRate = 1000 };
+        _device.Metadata = _device.Metadata with { Capabilities = new DeviceCapabilities { MaximumSampleRateHz = 1000 } };
         _device.AttachCore(_core);
         _device.SyncFromCore(_core);
 
@@ -166,14 +166,15 @@ public sealed class MobileShellSilentStreamWatchdogTests : IDisposable
     }
 
     /// <summary>
-    /// The same state reached from the app's side: every streamed channel deactivated under a
-    /// running stream, the way the Channels and Profiles panes do it. Nothing is enabled, so the
-    /// silence is explained — the stream is stopped and the user told why, but a transport that
-    /// may be perfectly healthy is NOT torn down. That is the false positive the old
-    /// reset-when-unmonitored gate existed to prevent, and it must stay prevented.
+    /// The app's side cannot reach that state any more. Up to Core 1.10.0 a channel could be
+    /// deactivated under a running stream: the firmware refused the command, but the app recorded
+    /// it, so samples could land on the wrong channel. Core 2.0 refuses the change while streaming,
+    /// as the firmware does, so the channels stay on and the stream keeps running. Every channel
+    /// going inactive mid-stream is now only a status frame's doing (the test above, and the
+    /// tests below, which reach it that way).
     /// </summary>
     [Fact]
-    public void Deactivating_every_channel_mid_stream_stops_the_stream_but_keeps_the_connection()
+    public void Deactivating_channels_mid_stream_is_refused_and_the_stream_keeps_running()
     {
         StartStreaming();
 
@@ -182,9 +183,9 @@ public sealed class MobileShellSilentStreamWatchdogTests : IDisposable
             _device.RemoveChannel(channel);
         }
 
-        Assert.Empty(ActiveAnalogChannels());
-
-        AssertStreamStoppedForNoEnabledChannels();
+        Assert.Equal(AnalogPorts, ActiveAnalogChannels().Count);
+        Assert.True(_shell.IsStreaming);
+        Assert.True(_shell.IsConnected);
     }
 
     /// <summary>
@@ -197,14 +198,11 @@ public sealed class MobileShellSilentStreamWatchdogTests : IDisposable
     public void Silence_banked_with_no_channels_enabled_does_not_drop_the_connection_when_one_comes_back()
     {
         StartStreaming();
-        var channels = ActiveAnalogChannels();
-        foreach (var channel in channels)
-        {
-            _device.RemoveChannel(channel);
-        }
+        _core.PopulateChannelsFromStatus(Status(enabledMask: NoneEnabled));
+        Assert.Empty(ActiveAnalogChannels());
 
         Poll(WatchdogPolls - 1);
-        _device.AddChannel(channels[0]);
+        _core.PopulateChannelsFromStatus(Status(enabledMask: FirstEnabled));
         Poll(1);
 
         Assert.True(_shell.IsConnected, "Silence banked while nothing was enabled dropped the connection.");
@@ -227,10 +225,7 @@ public sealed class MobileShellSilentStreamWatchdogTests : IDisposable
     public void Streaming_restarts_cleanly_after_the_no_channels_trip()
     {
         StartStreaming();
-        foreach (var channel in ActiveAnalogChannels())
-        {
-            _device.RemoveChannel(channel);
-        }
+        _core.PopulateChannelsFromStatus(Status(enabledMask: NoneEnabled));
 
         AssertStreamStoppedForNoEnabledChannels();
 
@@ -328,6 +323,42 @@ public sealed class MobileShellSilentStreamWatchdogTests : IDisposable
     }
 
     /// <summary>
+    /// Review of PR #706: the stream starts straight after the enable is handed to Core, and Core
+    /// records the channel as active only when the enable goes out. Held behind another operation,
+    /// the channel was not yet active when the counter was armed, so the first samples went
+    /// uncounted until a later poll attached it.
+    /// </summary>
+    [Fact]
+    public async Task A_selected_channel_whose_enable_is_parked_is_counted_from_its_first_sample()
+    {
+        _device.MarshalChannelNotification = notify => notify();
+        var holding = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var operation = _core.RunExclusiveAsync(async _ =>
+        {
+            holding.TrySetResult();
+            await release.Task.ConfigureAwait(false);
+        });
+        await holding.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        try
+        {
+            _shell.StreamToggleCommand.Execute(null);
+            var first = _device.DataChannels.First(c => c.Type == ChannelType.Analog && c.Index == 0);
+            Assert.False(first.IsActive, "The enable went out at once, so nothing was parked.");
+
+            first.ActiveSample = new DataSample { Value = 1, TimestampTicks = 1 };
+
+            Assert.Equal(1, _shell.TotalSamples);
+        }
+        finally
+        {
+            release.TrySetResult();
+            await operation.WaitAsync(TimeSpan.FromSeconds(10));
+        }
+    }
+
+    /// <summary>
     /// Review on #604: silence is measured from when the last sample arrived, not from the poll
     /// that first saw it. A sample arrives 1 s after the start, then no poll runs for 9 s. The poll
     /// that finally runs must find 9 s of silence and trip, not restart the window at its own time.
@@ -409,17 +440,20 @@ public sealed class MobileShellSilentStreamWatchdogTests : IDisposable
         Assert.False(_shell.IsStreaming, "Channels that kept coming back held a silent stream open past the ceiling.");
     }
 
+    /// <summary>
+    /// Turns every channel off, or back on, the way it can happen under a running stream: by a
+    /// status frame's enabled mask. Core 2.0 refuses the app's own channel commands while streaming.
+    /// </summary>
     private void ToggleEveryChannel(List<IChannel> channels)
     {
-        if (ActiveAnalogChannels().Count > 0)
-        {
-            foreach (var channel in channels) { _device.RemoveChannel(channel); }
-        }
-        else
-        {
-            foreach (var channel in channels) { _device.AddChannel(channel); }
-        }
+        _core.PopulateChannelsFromStatus(Status(
+            enabledMask: ActiveAnalogChannels().Count > 0 ? NoneEnabled : AllEnabled));
     }
+
+    // AnalogInPortEnabled masks for the 16 inputs: bit n of byte n / 8 is input n.
+    private static readonly byte[] NoneEnabled = [0x00, 0x00];
+    private static readonly byte[] FirstEnabled = [0x01, 0x00];
+    private static readonly byte[] AllEnabled = [0xFF, 0xFF];
 
     private void AssertStreamStoppedForNoEnabledChannels()
     {

@@ -111,14 +111,14 @@ public class AbstractStreamingDeviceNetworkSettingsRefreshTests
     {
         var device = DeviceOnSiteNetwork();
         device.NetworkConfiguration.Password = "typed-not-applied";
-        device.NetworkConfiguration.StaticIP = IPAddress.Parse("192.168.1.50");
+        device.NetworkConfiguration.StaticIpAddress = IPAddress.Parse("192.168.1.50");
         device.NetworkConfiguration.SubnetMask = IPAddress.Parse("255.255.255.0");
         device.NetworkConfiguration.Gateway = IPAddress.Parse("192.168.1.1");
 
         device.Sync(CoreDeviceReporting(WifiMode.SelfHosted, WifiSecurityType.None, AccessPointSsid));
 
         Assert.Equal("typed-not-applied", device.NetworkConfiguration.Password);
-        Assert.Equal(IPAddress.Parse("192.168.1.50"), device.NetworkConfiguration.StaticIP);
+        Assert.Equal(IPAddress.Parse("192.168.1.50"), device.NetworkConfiguration.StaticIpAddress);
         Assert.Equal(IPAddress.Parse("255.255.255.0"), device.NetworkConfiguration.SubnetMask);
         Assert.Equal(IPAddress.Parse("192.168.1.1"), device.NetworkConfiguration.Gateway);
     }
@@ -149,7 +149,7 @@ public class AbstractStreamingDeviceNetworkSettingsRefreshTests
         device.Sync(core);
         Assert.Equal(WifiSecurityType.WpaPskPhrase, device.NetworkConfiguration.SecurityType);
 
-        core.Metadata.UpdateFromProtobuf(OpenAccessPointStatus());
+        core.Metadata = core.Metadata.WithStatusForTest(OpenAccessPointStatus());
         device.ApplyReportedNetworkSettings(
             Desktop.Device.Firmware.PostRestartNetworkSettings.FromStatus(OpenAccessPointStatus())!);
 
@@ -158,11 +158,11 @@ public class AbstractStreamingDeviceNetworkSettingsRefreshTests
         Assert.Equal(AccessPointSsid, device.NetworkConfiguration.Ssid);
 
         // The next status reply: Core applies it, and the wrapper hydrates from Core again.
-        core.Metadata.UpdateFromProtobuf(OpenAccessPointStatus());
+        core.Metadata = core.Metadata.WithStatusForTest(OpenAccessPointStatus());
         device.Sync(core);
 
         Assert.Equal(WifiSecurityType.None, device.NetworkConfiguration.SecurityType);
-        Assert.Equal((uint)WifiSecurityType.None, core.Metadata.WifiSecurityMode);
+        Assert.Equal(WifiSecurityType.None, core.Metadata.WifiSecurityMode);
     }
 
     /// <summary>
@@ -182,7 +182,8 @@ public class AbstractStreamingDeviceNetworkSettingsRefreshTests
             Desktop.Device.Firmware.PostRestartNetworkSettings.FromStatus(OpenAccessPointStatus())!);
 
         Assert.Equal(AccessPointSsid, device.NetworkConfiguration.Ssid);
-        Assert.Equal(AccessPointSsid, core.Metadata.Ssid);
+
+        // Only the wrapper's copy: Core 2.0's metadata changes with the device's next status reply.
         Assert.Equal(AccessPointSsid, device.Metadata.Ssid);
         Assert.NotSame(before, device.NetworkConfiguration);
     }
@@ -217,15 +218,15 @@ public class AbstractStreamingDeviceNetworkSettingsRefreshTests
         return device;
     }
 
-    private static DaqifiStreamingDevice CoreDeviceReporting(
+    private static TestCoreDevice CoreDeviceReporting(
         WifiMode mode,
         WifiSecurityType securityType,
         string ssid)
     {
-        var coreDevice = new DaqifiStreamingDevice("core");
-        coreDevice.Metadata.WifiInfrastructureMode = (uint)mode;
-        coreDevice.Metadata.WifiSecurityMode = (uint)securityType;
-        coreDevice.Metadata.Ssid = ssid;
+        var coreDevice = new TestCoreDevice("core");
+        coreDevice.Metadata = coreDevice.Metadata with { WifiInfrastructureMode = mode };
+        coreDevice.Metadata = coreDevice.Metadata with { WifiSecurityMode = securityType };
+        coreDevice.Metadata = coreDevice.Metadata with { Ssid = ssid };
         return coreDevice;
     }
 

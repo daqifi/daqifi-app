@@ -1,3 +1,4 @@
+using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Core.Communication.Messages;
 using Daqifi.Core.Device;
 using Daqifi.Desktop;
@@ -70,31 +71,31 @@ public sealed class ProfileActivationTests : IDisposable
             try { ConnectionManager.Instance.UnregisterConnectedDevice(device); } catch { /* best-effort cleanup */ }
         }
         _pane.Cleanup();
+        foreach (var device in _created)
+        {
+            device.Dispose();
+        }
     }
 
-    /// <summary>A wrapper with no transport: what it would send to the board is recorded.</summary>
-    private sealed class BenchDevice : AbstractStreamingDevice
-    {
-        public override ConnectionType ConnectionType => ConnectionType.Usb;
+    /// <summary>
+    /// A wrapper over a connected Core device whose analog inputs are Core's own channels: Core 2.0
+    /// carries out and records a channel switch, so what reaches the board is read off the wire.
+    /// </summary>
+    private sealed class BenchDevice(int analogInputs) : CoreBackedBenchDevice(analogInputs);
 
-        internal List<string> Sent { get; } = [];
-
-        protected override void SendMessage(IOutboundMessage<string> message) => Sent.Add(message.Data);
-
-        /// <summary>The last analog-input enable mask the board was sent.</summary>
-        internal string LastAdcMask() =>
-            Sent.Last(s => s.StartsWith("ENAble:VOLTage:DC ", StringComparison.Ordinal))["ENAble:VOLTage:DC ".Length..];
-    }
+    /// <summary>Every bench device a test made, disconnected or not, so each Core device is disposed.</summary>
+    private readonly List<BenchDevice> _created = [];
 
     private BenchDevice Connect(
         string serial, int channelCount = 4, string macAddress = "", string? name = null, string partNumber = "Nq1")
     {
-        var device = new BenchDevice { Name = name ?? serial, DeviceSerialNo = serial, MacAddress = macAddress };
-        device.Metadata.Capabilities = new DeviceCapabilities { MaxSamplingRate = 1000 };
-        device.Metadata.PartNumber = partNumber;
+        var device = new BenchDevice(channelCount) { Name = name ?? serial, DeviceSerialNo = serial, MacAddress = macAddress };
+        _created.Add(device);
+        device.Metadata = device.Metadata with { Capabilities = new DeviceCapabilities { MaximumSampleRateHz = 1000 } };
+        device.Metadata = device.Metadata with { PartNumber = partNumber };
         for (var i = 0; i < channelCount; i++)
         {
-            device.DataChannels.Add(new AnalogChannel(device, new CoreAnalogChannel(i)) { Name = $"AI{i}" });
+            device.AddAnalogInput(i, $"AI{i}");
         }
         ConnectionManager.Instance.RegisterConnectedDevice(device);
         _registered.Add(device);

@@ -21,8 +21,8 @@ public sealed class BootloaderHoldService : IBootloaderHoldService, IDisposable
     #region Constants
     // VID/PID of the PIC32 HID bootloader. Single source of truth: Core's HID finder defaults
     // (0x04D8 / 0x003C).
-    private const int BOOTLOADER_VENDOR_ID = HidDeviceFinder.DefaultVendorId;
-    private const int BOOTLOADER_PRODUCT_ID = HidDeviceFinder.DefaultProductId;
+    private const int BOOTLOADER_VENDOR_ID = DaqifiUsbIds.VendorId;
+    private const int BOOTLOADER_PRODUCT_ID = DaqifiUsbIds.BootloaderProductId;
 
     /// <summary>
     /// Default per-read timeout for the keep-alive poll. Short enough that a read is pending

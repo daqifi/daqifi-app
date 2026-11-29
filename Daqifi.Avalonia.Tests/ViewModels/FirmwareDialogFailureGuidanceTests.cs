@@ -276,23 +276,16 @@ public sealed class FirmwareDialogFailureGuidanceTests : IDisposable
         public Task UpdateFirmwareAsync(
             Daqifi.Core.Device.IStreamingDevice device,
             string hexFilePath,
+            FirmwareUpdateTarget? target = null,
             IProgress<FirmwareUpdateProgress>? progress = null,
-            CancellationToken cancellationToken = default) => Flash(cancellationToken);
-
-        public Task UpdateFirmwareAsync(
-            Daqifi.Core.Device.IStreamingDevice device,
-            string hexFilePath,
-            IProgress<FirmwareUpdateProgress>? progress,
-            string? targetDevicePath,
-            string? targetLocationKey,
             CancellationToken cancellationToken = default) => Flash(cancellationToken);
 
         public Task UpdateWifiModuleAsync(
             Daqifi.Core.Device.IStreamingDevice device,
             string firmwarePath,
+            WifiUpdateOptions? options = null,
             IProgress<FirmwareUpdateProgress>? progress = null,
-            CancellationToken cancellationToken = default,
-            bool skipVersionCheck = false) => throw new NotSupportedException("The bootloader dialog never flashes the WiFi module.");
+            CancellationToken cancellationToken = default) => throw new NotSupportedException("The bootloader dialog never flashes the WiFi module.");
 
         public Task<WifiFirmwareStatus> CheckWifiFirmwareStatusAsync(
             Daqifi.Core.Device.IStreamingDevice device,
@@ -321,7 +314,7 @@ public sealed class FirmwareDialogFailureGuidanceTests : IDisposable
             IProgress<int>? progress = null,
             CancellationToken cancellationToken = default) => throw new NotSupportedException("These uploads flash a browsed file.");
 
-        public Task<(string ExtractedPath, string Version)?> DownloadWifiFirmwareAsync(
+        public Task<WifiFirmwareDownloadResult?> DownloadWifiFirmwareAsync(
             string destinationDirectory,
             IProgress<int>? progress = null,
             CancellationToken cancellationToken = default) => throw new NotSupportedException();

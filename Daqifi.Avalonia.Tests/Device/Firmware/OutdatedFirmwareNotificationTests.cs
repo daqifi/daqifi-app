@@ -419,7 +419,7 @@ public class OutdatedFirmwareNotificationTests : IDisposable
 
     internal static FirmwareReleaseInfo Release(int major, int minor, int patch) => new()
     {
-        Version = new FirmwareVersion(major, minor, patch, PreLabel: null, PreNumber: 0),
+        Version = new FirmwareVersion(major, minor, patch, Revision: 0, PreLabel: null, PreNumber: 0),
         TagName = $"v{major}.{minor}.{patch}",
         IsPreRelease = false
     };
@@ -427,7 +427,7 @@ public class OutdatedFirmwareNotificationTests : IDisposable
     private static SerialStreamingDevice Nq1(string serial, string firmwareVersion)
     {
         var device = new SerialStreamingDevice("COM-TEST-569", "DAQiFi Nq1", serial, firmwareVersion);
-        device.Metadata.PartNumber = "Nq1";
+        device.Metadata = device.Metadata with { PartNumber = "Nq1" };
         return device;
     }
 
@@ -517,9 +517,9 @@ public class OutdatedFirmwareNotificationTests : IDisposable
             });
         }
 
-        public Task<(string ExtractedPath, string Version)?> DownloadWifiFirmwareAsync(
+        public Task<WifiFirmwareDownloadResult?> DownloadWifiFirmwareAsync(
             string destinationDirectory, IProgress<int>? progress = null, CancellationToken cancellationToken = default) =>
-            Task.FromResult<(string, string)?>(null);
+            Task.FromResult<WifiFirmwareDownloadResult?>(null);
 
         public Task<string?> DownloadLatestFirmwareAsync(
             string destinationDirectory, bool includePreRelease = false, IProgress<int>? progress = null,
@@ -545,19 +545,19 @@ public class OutdatedFirmwareNotificationTests : IDisposable
 #pragma warning restore CS0067
 
         public Task UpdateFirmwareAsync(
-            Daqifi.Core.Device.IStreamingDevice device, string hexFilePath,
-            IProgress<FirmwareUpdateProgress>? progress = null, CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
-
-        public Task UpdateFirmwareAsync(
-            Daqifi.Core.Device.IStreamingDevice device, string hexFilePath, IProgress<FirmwareUpdateProgress>? progress,
-            string? targetDevicePath, string? targetLocationKey, CancellationToken cancellationToken = default) =>
+            Daqifi.Core.Device.IStreamingDevice device,
+            string hexFilePath,
+            FirmwareUpdateTarget? target = null,
+            IProgress<FirmwareUpdateProgress>? progress = null,
+            CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
 
         public Task UpdateWifiModuleAsync(
-            Daqifi.Core.Device.IStreamingDevice device, string firmwarePath,
-            IProgress<FirmwareUpdateProgress>? progress = null, CancellationToken cancellationToken = default,
-            bool skipVersionCheck = false) => throw new NotSupportedException();
+            Daqifi.Core.Device.IStreamingDevice device,
+            string firmwarePath,
+            WifiUpdateOptions? options = null,
+            IProgress<FirmwareUpdateProgress>? progress = null,
+            CancellationToken cancellationToken = default) => throw new NotSupportedException();
 
         public Task<WifiFirmwareStatus> CheckWifiFirmwareStatusAsync(
             Daqifi.Core.Device.IStreamingDevice device, CancellationToken cancellationToken = default) =>

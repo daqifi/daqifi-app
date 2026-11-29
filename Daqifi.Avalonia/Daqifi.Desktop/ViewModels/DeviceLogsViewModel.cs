@@ -421,7 +421,7 @@ public partial class DeviceLogsViewModel : ObservableObject
     /// </summary>
     /// <remarks>
     /// A <em>reported</em> disconnect now reaches the gate promptly: the device layer signals
-    /// <c>IsConnected</c> off Core's <c>StatusChanged</c> (issue #3) and
+    /// <c>IsConnected</c> off Core's <c>StateChanged</c> (issue #3) and
     /// <see cref="WatchSelectedDeviceConnectivity"/> subscribes the selected device, so an explicit
     /// disconnect, a USB removal, or a Core-detected transport loss updates this without waiting for
     /// the next connected-set change.
@@ -728,7 +728,7 @@ public partial class DeviceLogsViewModel : ObservableObject
                 // still passes and each remaining file would be issued against a dead transport.
                 //
                 // Covers a disconnect Core actually reports — an explicit Disconnect(), a USB
-                // removal, or a transport-signalled loss (Core's ConnectionStatus.Lost). It does NOT
+                // removal, or a transport-signalled loss (Core's DeviceState.Lost). It does NOT
                 // cover a fully silent TCP death: Core's TcpStreamTransport raises StatusChanged
                 // only from its connect-failure and DisconnectAsync paths (no read-error hook or
                 // keepalive), so IsConnected stays true and this check cannot see it. That case is

@@ -61,7 +61,7 @@ public static class FirmwareFailureClassifier
     /// </para>
     /// <list type="bullet">
     /// <item><description>
-    /// <b>PIC32</b> — <see cref="FirmwareUpdateState.JumpingToApp"/> is the LAST step and is entered
+    /// <b>PIC32</b> — <see cref="FirmwareUpdateState.JumpingToApplication"/> is the LAST step and is entered
     /// only after erase + program + CRC-verify all succeeded, so the firmware is already installed.
     /// <see cref="FirmwareUpdateState.Verifying"/> on this image is the CRC check, a real failure
     /// ("the device's flash CRC did not match"), and is intentionally NOT downgraded.
@@ -70,7 +70,7 @@ public static class FirmwareFailureClassifier
     /// <b>WiFi module</b> — <see cref="FirmwareUpdateState.ReconnectingAfterFlash"/> is entered at
     /// exactly one place, and only after Core has confirmed the WINC flash tool printed its success
     /// marker; the state covers the serial re-enumeration + LAN restore alone. The WiFi flow never
-    /// enters <see cref="FirmwareUpdateState.JumpingToApp"/> (there is no bootloader jump), and the
+    /// enters <see cref="FirmwareUpdateState.JumpingToApplication"/> (there is no bootloader jump), and the
     /// PIC32 flow never enters <c>ReconnectingAfterFlash</c>.
     /// </description></item>
     /// </list>
@@ -98,7 +98,7 @@ public static class FirmwareFailureClassifier
     {
         ArgumentNullException.ThrowIfNull(exception);
 
-        return exception.FailedState is FirmwareUpdateState.JumpingToApp
+        return exception.FailedState is FirmwareUpdateState.JumpingToApplication
             or FirmwareUpdateState.ReconnectingAfterFlash;
     }
 
@@ -109,7 +109,7 @@ public static class FirmwareFailureClassifier
     /// <param name="failedState">
     /// The state Core failed in. <see cref="FirmwareUpdateState.ReconnectingAfterFlash"/> is the WiFi
     /// module's post-flash reconnect; anything else reaching here is the PIC32's
-    /// <see cref="FirmwareUpdateState.JumpingToApp"/>.
+    /// <see cref="FirmwareUpdateState.JumpingToApplication"/>.
     /// </param>
     /// <returns>The message to present, phrased for the image that was flashed.</returns>
     // @port: Daqifi.Desktop.Device.Firmware.FirmwareFailureClassifier.BuildInstalledButNotReconnectedMessage

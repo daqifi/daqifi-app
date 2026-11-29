@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using Daqifi.Core.Device.Network;
 using Daqifi.Core.Device.SdCard;
@@ -151,9 +152,35 @@ internal sealed class ScriptedDevice : IStreamingDevice
     /// below <c>ActiveSample</c> is production code.</summary>
     public AnalogChannel AddAnalogInput(int index)
     {
-        var channel = new AnalogChannel(this, new CoreAnalogChannel(index)) { Name = $"AI{index}" };
+        var coreChannel = new CoreAnalogChannel(index);
+        var channel = new AnalogChannel(this, coreChannel) { Name = $"AI{index}" };
+        _coreChannels[channel] = coreChannel;
         DataChannels.Add(channel);
         return channel;
+    }
+
+    /// <summary>The Core channel behind each input this device built.</summary>
+    private readonly Dictionary<IChannel, CoreAnalogChannel> _coreChannels = [];
+
+    /// <summary>
+    /// Records a channel as enabled or not, the way a real device's channel commands do. Since Core
+    /// 2.0 a channel's enabled state is Core's: <c>IsActive</c> reads it, and only the device's
+    /// commands change it. This device has no Core device to send them, so it sets Core's channel
+    /// directly, through the setter Core keeps internal, and announces the change as the real
+    /// wrapper does.
+    /// </summary>
+    private void SetActive(IChannel channel, bool active)
+    {
+        if (!_coreChannels.TryGetValue(channel, out var coreChannel))
+        {
+            return;
+        }
+
+        typeof(CoreAnalogChannel).GetProperty(nameof(CoreAnalogChannel.IsEnabled))!
+            .GetSetMethod(nonPublic: true)!
+            .Invoke(coreChannel, [active]);
+        typeof(AbstractChannel).GetMethod("RaiseIsActiveChanged", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(channel, null);
     }
 
     /// <summary>Delivers one reading on <paramref name="channel"/> the way the streaming path
@@ -240,7 +267,7 @@ internal sealed class ScriptedDevice : IStreamingDevice
 
     public int PwmFrequencyHz { get; set; }
 
-    public int PwmFrequencyFloorHz => Daqifi.Core.Device.DaqifiStreamingDevice.MinPwmFrequencyHz;
+    public int PwmFrequencyFloorHz => Daqifi.Core.Device.DaqifiStreamingDevice.MinimumPwmFrequencyHz;
 
     public void Reboot() { }
 
@@ -279,13 +306,19 @@ internal sealed class ScriptedDevice : IStreamingDevice
 
     public void StopStreaming() { }
 
-    public void AddChannel(IChannel channel) { }
+    public void AddChannel(IChannel channel) => SetActive(channel, true);
 
-    public void RemoveChannel(IChannel channel) { }
+    public void RemoveChannel(IChannel channel) => SetActive(channel, false);
 
-    public void AddChannels(IEnumerable<IChannel> channels) { }
+    public void AddChannels(IEnumerable<IChannel> channels)
+    {
+        foreach (var channel in channels) { SetActive(channel, true); }
+    }
 
-    public void RemoveAllChannels() { }
+    public void RemoveAllChannels()
+    {
+        foreach (var channel in DataChannels) { SetActive(channel, false); }
+    }
 
     public void SetChannelOutputValue(IChannel channel, double value) { }
 

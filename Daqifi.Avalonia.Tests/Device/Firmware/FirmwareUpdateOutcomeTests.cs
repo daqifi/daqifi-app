@@ -336,7 +336,7 @@ public class FirmwareUpdateOutcomeTests : IDisposable
         using var harness = ConnectedDevice(versionBeforeFlash: "3.8.0");
         // A WINC module that the app has not read (WifiFirmwareNeedsFlash treats it as outdated), on
         // a machine that can flash it: the WiFi step has work to do.
-        harness.Device.Metadata.Capabilities.HasWincWifiModule = true;
+        harness.Device.Metadata = harness.Device.Metadata with { Capabilities = harness.Device.Metadata.Capabilities with { HasWincWifiModule = true } };
         _host.SelectedDevice = harness.Device;
         _downloads.LatestFirmwarePath = FirmwareFile();
         var reading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -409,7 +409,7 @@ public class FirmwareUpdateOutcomeTests : IDisposable
         var device = new SerialStreamingDevice("COM-TEST-570");
         Assert.Equal("COM-TEST-570", FirmwareUpdateMessages.DeviceNameFor(device));
 
-        device.Metadata.PartNumber = "Nq1";
+        device.Metadata = device.Metadata with { PartNumber = "Nq1" };
         Assert.Equal("Nq1", FirmwareUpdateMessages.DeviceNameFor(device));
 
         device.FriendlyName = "Bench rig";
@@ -474,8 +474,9 @@ public class FirmwareUpdateOutcomeTests : IDisposable
 
     /// <summary>
     /// Issue #642 through the coordinator: a device that was on a site network with WPA comes back
-    /// open, as its own access point. The drawer shows what the device reports, and Core's metadata
-    /// holds it too, so the next hydrate from Core does not bring the old WPA back (core#986).
+    /// open, as its own access point. The drawer shows what the device reports, and so does this
+    /// device's metadata. Core's copy changes with the device's next status reply: Core 2.0 applies
+    /// an open network's 0 itself (core#986, fixed by core#1021), so the app no longer writes it.
     /// </summary>
     [Fact]
     public async Task After_the_update_the_drawer_shows_the_settings_the_device_reports()
@@ -492,8 +493,8 @@ public class FirmwareUpdateOutcomeTests : IDisposable
         Assert.Equal(WifiMode.SelfHosted, drawer.Mode);
         Assert.Equal(WifiSecurityType.None, drawer.SecurityType);
         Assert.Equal(AccessPointSsid, drawer.Ssid);
-        Assert.Equal((uint)WifiSecurityType.None, harness.Core.Metadata.WifiSecurityMode);
-        Assert.Equal(AccessPointSsid, harness.Core.Metadata.Ssid);
+        Assert.Equal(WifiSecurityType.None, harness.Device.Metadata.WifiSecurityMode);
+        Assert.Equal(AccessPointSsid, harness.Device.Metadata.Ssid);
     }
 
     /// <summary>
@@ -622,12 +623,10 @@ public class FirmwareUpdateOutcomeTests : IDisposable
     public async Task Settings_applied_in_this_session_are_what_the_update_is_compared_with()
     {
         using var harness = ConnectedDevice(versionBeforeFlash: "3.9.0");
-        foreach (var metadata in new[] { harness.Core.Metadata, harness.Device.Metadata })
-        {
-            metadata.WifiInfrastructureMode = (uint)WifiMode.SelfHosted;
-            metadata.WifiSecurityMode = (uint)WifiSecurityType.None;
-            metadata.Ssid = AccessPointSsid;
-        }
+        // Core 2.0's metadata is a snapshot that only Core replaces; the test stands in for the
+        // status reply that would have carried these settings.
+        harness.Core.UpdateMetadataForTest(metadata => metadata with { WifiInfrastructureMode = WifiMode.SelfHosted, WifiSecurityMode = WifiSecurityType.None, Ssid = AccessPointSsid });
+        harness.Device.Metadata = harness.Device.Metadata with { WifiInfrastructureMode = WifiMode.SelfHosted, WifiSecurityMode = WifiSecurityType.None, Ssid = AccessPointSsid };
 
         harness.Device.NetworkConfiguration = new NetworkConfiguration
         {
@@ -637,8 +636,8 @@ public class FirmwareUpdateOutcomeTests : IDisposable
             Password = "site-passphrase",
         };
         await harness.Device.UpdateNetworkConfiguration().WaitAsync(Timeout);
-        Assert.Equal("SiteNetwork", harness.Core.Metadata.Ssid);
-        Assert.Equal((uint)WifiMode.ExistingNetwork, harness.Device.Metadata.WifiInfrastructureMode);
+        Assert.Equal("SiteNetwork", harness.Device.Metadata.Ssid);
+        Assert.Equal(WifiMode.ExistingNetwork, harness.Device.Metadata.WifiInfrastructureMode);
 
         _host.SelectedDevice = harness.Device;
         _host.FirmwareFilePath = FirmwareFile();
@@ -787,12 +786,10 @@ public class FirmwareUpdateOutcomeTests : IDisposable
     /// </summary>
     private static void OnSiteNetwork(Harness harness)
     {
-        foreach (var metadata in new[] { harness.Core.Metadata, harness.Device.Metadata })
-        {
-            metadata.WifiInfrastructureMode = (uint)WifiMode.ExistingNetwork;
-            metadata.WifiSecurityMode = (uint)WifiSecurityType.WpaPskPhrase;
-            metadata.Ssid = "SiteNetwork";
-        }
+        // Core 2.0's metadata is a snapshot that only Core replaces; the test stands in for the
+        // status reply that would have carried these settings.
+        harness.Core.UpdateMetadataForTest(metadata => metadata with { WifiInfrastructureMode = WifiMode.ExistingNetwork, WifiSecurityMode = WifiSecurityType.WpaPskPhrase, Ssid = "SiteNetwork" });
+        harness.Device.Metadata = harness.Device.Metadata with { WifiInfrastructureMode = WifiMode.ExistingNetwork, WifiSecurityMode = WifiSecurityType.WpaPskPhrase, Ssid = "SiteNetwork" };
 
         harness.Device.NetworkConfiguration = new NetworkConfiguration
         {
@@ -865,11 +862,11 @@ public class FirmwareUpdateOutcomeTests : IDisposable
     private static Harness ConnectedDevice(string versionBeforeFlash = "")
     {
         var transport = new Daqifi.Avalonia.Tests.Device.CapturingTransport();
-        var core = new DaqifiStreamingDevice("core", transport, NullLogger.Instance);
+        var core = new TestCoreDevice("core", transport, NullLogger.Instance);
         core.Connect();
-        core.Metadata.FirmwareVersion = versionBeforeFlash;
+        core.Metadata = core.Metadata with { FirmwareVersion = versionBeforeFlash };
         var device = new SerialStreamingDevice("COM-TEST-570", core);
-        device.Metadata.PartNumber = "Nq1";
+        device.Metadata = device.Metadata with { PartNumber = "Nq1" };
         device.DeviceVersion = versionBeforeFlash;
         return new Harness(transport, core, device);
     }
@@ -934,13 +931,13 @@ public class FirmwareUpdateOutcomeTests : IDisposable
 
         public int WifiDownloads;
 
-        public Task<(string ExtractedPath, string Version)?> DownloadWifiFirmwareAsync(
+        public Task<WifiFirmwareDownloadResult?> DownloadWifiFirmwareAsync(
             string destinationDirectory,
             IProgress<int>? progress = null,
             CancellationToken cancellationToken = default)
         {
             Interlocked.Increment(ref WifiDownloads);
-            return Task.FromResult<(string ExtractedPath, string Version)?>(null);
+            return Task.FromResult<WifiFirmwareDownloadResult?>(null);
         }
 
         public Task<FirmwareReleaseInfo?> GetLatestWifiReleaseAsync(CancellationToken cancellationToken = default)
@@ -978,17 +975,16 @@ public class FirmwareUpdateOutcomeTests : IDisposable
         public Task UpdateFirmwareAsync(
             Daqifi.Core.Device.IStreamingDevice device,
             string hexFilePath,
+            FirmwareUpdateTarget? target = null,
             IProgress<FirmwareUpdateProgress>? progress = null,
-            CancellationToken cancellationToken = default) => throw new NotSupportedException();
-
-        public Task UpdateFirmwareAsync(
-            Daqifi.Core.Device.IStreamingDevice device,
-            string hexFilePath,
-            IProgress<FirmwareUpdateProgress>? progress,
-            string? targetDevicePath,
-            string? targetLocationKey,
             CancellationToken cancellationToken = default)
         {
+            if (target is null)
+            {
+                // The coordinator always names a target; an untargeted flash is not a path these tests drive.
+                throw new NotSupportedException();
+            }
+
             foreach (var report in Reports)
             {
                 progress?.Report(report);
@@ -1003,9 +999,9 @@ public class FirmwareUpdateOutcomeTests : IDisposable
         public Task UpdateWifiModuleAsync(
             Daqifi.Core.Device.IStreamingDevice device,
             string firmwarePath,
+            WifiUpdateOptions? options = null,
             IProgress<FirmwareUpdateProgress>? progress = null,
-            CancellationToken cancellationToken = default,
-            bool skipVersionCheck = false)
+            CancellationToken cancellationToken = default)
         {
             Interlocked.Increment(ref WifiFlashes);
             return Task.CompletedTask;

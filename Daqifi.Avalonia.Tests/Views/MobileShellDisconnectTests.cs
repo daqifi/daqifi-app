@@ -33,7 +33,7 @@ public sealed class MobileShellDisconnectTests : IDisposable
 
     public MobileShellDisconnectTests()
     {
-        _core = new CoreStreamingDevice("core", _transport, NullLogger.Instance);
+        _core = new TestCoreDevice("core", _transport, NullLogger.Instance);
         _core.Connect();
         _core.PopulateChannelsFromStatus(new DaqifiOutMessage
         {
@@ -42,7 +42,7 @@ public sealed class MobileShellDisconnectTests : IDisposable
         });
 
         _device = new ShellTestDevice("DAQiFi-TEST");
-        _device.Metadata.Capabilities = new DeviceCapabilities { MaxSamplingRate = 1000 };
+        _device.Metadata = _device.Metadata with { Capabilities = new DeviceCapabilities { MaximumSampleRateHz = 1000 } };
         _device.AttachCore(_core);
         _device.SyncFromCore(_core);
         // After the sync, which writes the metadata the Core device reports (none, here).

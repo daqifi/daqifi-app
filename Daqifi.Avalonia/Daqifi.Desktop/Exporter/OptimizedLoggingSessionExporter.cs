@@ -5,7 +5,7 @@
 
 using System.IO;
 using System.Text;
-using Daqifi.Core.Logging.Export;
+using Daqifi.Core.Export;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Models;
@@ -53,7 +53,10 @@ public class OptimizedLoggingSessionExporter
 
     #region Private Fields
     private readonly AppLogger _appLogger = AppLogger.Instance;
-    private readonly string _delimiter = DaqifiSettings.Instance.CsvDelimiter;
+    // Core 2.0 takes the delimiter as one character. The setting only ever holds one of the
+    // single-character CsvDelimiterOptions (it is validated on the way in), so its first character
+    // is the whole delimiter.
+    private readonly char _delimiter = DaqifiSettings.Instance.CsvDelimiter[0];
     private readonly IDbContextFactory<LoggingContext>? _loggingContext;
     #endregion
 
@@ -238,7 +241,7 @@ public class OptimizedLoggingSessionExporter
             return null;
         }
 
-        if (source.GetChannels().Count == 0)
+        if (source.Channels.Count == 0)
         {
             return null;
         }

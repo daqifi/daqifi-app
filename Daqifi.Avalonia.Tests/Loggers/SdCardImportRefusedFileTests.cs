@@ -224,7 +224,7 @@ public sealed class SdCardImportRefusedFileTests : IDisposable
         for (var i = 0; i < cleanEntries; i++)
         {
             ct.ThrowIfCancellationRequested();
-            yield return new SdCardLogEntry(SampleBase.AddMilliseconds(i), [i * 0.5], 0u, null);
+            yield return new SdCardLogEntry { Timestamp = SampleBase.AddMilliseconds(i), AnalogValues = [i * 0.5], DigitalData = 0u, AnalogTimestamps = null };
             await Task.Yield();
         }
 

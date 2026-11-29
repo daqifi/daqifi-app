@@ -148,6 +148,10 @@ public sealed class ChannelTileViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(IsActive));
             OnPropertyChanged(nameof(ShowValue));
             OnPropertyChanged(nameof(Value));
+
+            // Core 2.0 can record a switch after the click returns (a command parked behind
+            // another operation), so the pane's counts follow the channel, not the click.
+            _parent?.RequestCountsRefresh();
         }
         else if (e.PropertyName == nameof(IChannel.Name))
         {

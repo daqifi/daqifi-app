@@ -14,15 +14,15 @@ namespace Daqifi.Avalonia.Tests.Device;
 /// first. <c>ChannelsPopulated</c> is raised from the device's first status message, which carries
 /// the board's part number and channel counts and nothing else; the capability document — the only
 /// thing in <c>Daqifi.Core</c> 1.7.0 that can move <c>DeviceCapabilities</c> off the board table,
-/// <c>MaxSamplingRate</c> included — is read afterwards, by <c>ReadCapabilityDocumentAsync</c>.
+/// <c>MaximumSampleRateHz</c> included — is read afterwards, by <c>ReadCapabilityDocumentAsync</c>.
 /// Core re-raises <c>ChannelsPopulated</c> for that document only when it adds analog-output
 /// channels, so on a board that has none nothing tells the wrapper the document arrived. The
 /// post-initialize hydrate is what does.
 ///
 /// Measured on the bench Nq1 (fw 3.7.2, USB) against the pinned package: at the single
-/// <c>ChannelsPopulated</c> raise the metadata held <c>MaxSamplingRate</c> 1000 and a null
+/// <c>ChannelsPopulated</c> raise the metadata held <c>MaximumSampleRateHz</c> 1000 and a null
 /// <c>CapabilityDocument</c>; when <c>InitializeAsync()</c> returned it held the device's own
-/// schema-2 document and <c>MaxSamplingRate</c> 22000, from that document's
+/// schema-2 document and <c>MaximumSampleRateHz</c> 22000, from that document's
 /// <c>streaming.sample_rate_range_hz.max</c>. That ordering is what the double below replays.
 ///
 /// Core 1.10.0 (daqifi-core#907) moved the Nyquist1 board-table ceiling to 22000, the value the
@@ -67,19 +67,19 @@ public class AbstractStreamingDeviceMetadataHydrationTests
         // device's own answers were not available yet.
         Assert.NotNull(capabilitiesAtChannelsPopulated);
         Assert.Equal(DeviceType.Nyquist1, device.Metadata.DeviceType);
-        Assert.Equal(BoardTableCeilingHz, capabilitiesAtChannelsPopulated!.MaxSamplingRate);
+        Assert.Equal(BoardTableCeilingHz, capabilitiesAtChannelsPopulated!.MaximumSampleRateHz);
         Assert.Null(documentAtChannelsPopulated);
 
         // And the second hydrate is what carried them across.
         Assert.NotNull(device.Metadata.CapabilityDocument);
-        Assert.Equal(DocumentCeilingHz, device.Metadata.Capabilities.MaxSamplingRate);
+        Assert.Equal(DocumentCeilingHz, device.Metadata.Capabilities.MaximumSampleRateHz);
     }
 
     [Fact]
     public void The_ceiling_the_rate_guard_clamps_against_is_the_one_the_document_states()
     {
         // Why the hydrate is not merely tidy: AbstractStreamingDevice.StreamingFrequency clamps to
-        // Capabilities.MaxSamplingRate, so a wrapper still holding the board table would accept a
+        // Capabilities.MaximumSampleRateHz, so a wrapper still holding the board table would accept a
         // rate this device says it cannot sustain (or, with a higher document ceiling, refuse one
         // it can).
         var device = new TestDevice(CoreDeviceThatLearns(LowerCeilingDocument()));
@@ -101,7 +101,7 @@ public class AbstractStreamingDeviceMetadataHydrationTests
         device.StreamingFrequency = BoardTableCeilingHz + 5000;
 
         Assert.Null(device.Metadata.CapabilityDocument);
-        Assert.Equal(BoardTableCeilingHz, device.Metadata.Capabilities.MaxSamplingRate);
+        Assert.Equal(BoardTableCeilingHz, device.Metadata.Capabilities.MaximumSampleRateHz);
         Assert.Equal(BoardTableCeilingHz, device.StreamingFrequency);
     }
 
@@ -129,7 +129,7 @@ public class AbstractStreamingDeviceMetadataHydrationTests
     /// part of this path a unit test cannot own. Everything the assertions read — the metadata
     /// copy, the event wiring, the connect template — is production code.
     /// </remarks>
-    private sealed class LearningCoreDevice(string name) : DaqifiStreamingDevice(name)
+    private sealed class LearningCoreDevice(string name) : TestCoreDevice(name)
     {
         public CapabilityDocument? Document { get; init; }
 
@@ -149,13 +149,13 @@ public class AbstractStreamingDeviceMetadataHydrationTests
                 DigitalPortNum = 16
             };
 
-            Metadata.UpdateFromProtobuf(status);
+            Metadata = Metadata.WithStatusForTest(status);
             PopulateChannelsFromStatus(status);
             AfterChannelsPopulated?.Invoke();
 
             if (Document != null)
             {
-                Metadata.ApplyCapabilityDocument(Document);
+                Metadata = Metadata.WithCapabilityDocumentForTest(Document);
             }
 
             return Task.CompletedTask;

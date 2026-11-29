@@ -102,7 +102,7 @@ public class SdCardSessionImporter : ISdCardSessionImporter
         CancellationToken ct = default)
     {
         _logger.Information($"Starting file import from '{Path.GetFileName(filePath)}'");
-        var logSession = await SdCardFileParserFactory.ParseFileAsync(filePath, null, ct);
+        var logSession = await SdCardLogFile.ParseFileAsync(filePath, null, ct);
         return await ImportSessionAsync(logSession, progress, ct);
     }
 
@@ -166,7 +166,7 @@ public class SdCardSessionImporter : ISdCardSessionImporter
             var fileInfo = new FileInfo(downloadResult.FilePath);
             _logger.Information(
                 $"Download complete: FileName='{downloadResult.FileName}', " +
-                $"ReportedSize={downloadResult.FileSize}, " +
+                $"ReportedSize={downloadResult.SizeInBytes}, " +
                 $"DiskSize={fileInfo.Length}, " +
                 $"TempPath='{downloadResult.FilePath}'");
 
@@ -195,13 +195,13 @@ public class SdCardSessionImporter : ISdCardSessionImporter
             };
 
             _logger.Information(
-                $"Using device config override: Resolution={deviceConfig.Resolution}, " +
+                $"Using device config override: FullScaleCount={deviceConfig.FullScaleCount}, " +
                 $"AnalogPorts={deviceConfig.AnalogPortCount}, DigitalPorts={deviceConfig.DigitalPortCount}");
 
             await using var fileStream = new FileStream(
                 downloadResult.FilePath, FileMode.Open, FileAccess.Read,
                 FileShare.Read, 65536, useAsync: true);
-            var logSession = await SdCardFileParserFactory.ParseAsync(
+            var logSession = await SdCardLogFile.ParseAsync(
                 fileStream, downloadResult.FileName, parseOptions, ct);
             var result = await ImportSessionAsync(logSession, progress, ct);
 
@@ -360,7 +360,7 @@ public class SdCardSessionImporter : ISdCardSessionImporter
             $"SD card session config: AnalogPorts={config?.AnalogPortCount ?? 0}, " +
             $"DigitalPorts={config?.DigitalPortCount ?? 0}, " +
             $"Device={config?.DeviceSerialNumber ?? "Unknown"}, " +
-            $"TimestampFreq={logSession.TimestampFrequency} Hz " +
+            $"TimestampFreq={logSession.TimestampFrequencyHz} Hz " +
             $"(source: {logSession.TimestampFrequencySource})");
 
         // Held until this method returns: while it is, no copy of the app's startup cleanup flags
@@ -380,14 +380,14 @@ public class SdCardSessionImporter : ISdCardSessionImporter
         // Only Fallback is worth a warning, and only Fallback is actually a problem: it is the
         // one outcome where the frequency is a guess rather than something the file or the
         // device stated. SdCardTimestampSource.None cannot occur here — it means the fallback
-        // was disabled, and this importer never sets FallbackTimestampFrequency, so Core's
+        // was disabled, and this importer never sets FallbackTimestampFrequencyHz, so Core's
         // default is always in play: 42 MHz since Core 1.10.0, 50 MHz before (daqifi-core#902).
         if (logSession.TimestampFrequencySource == SdCardTimestampSource.Fallback)
         {
             _logger.Warning(
                 $"SD card file '{logSession.FileName}' states no timestamp frequency and no " +
                 "connected device supplied one, so timestamps were reconstructed from the " +
-                $"parser's default of {logSession.TimestampFrequency:N0} Hz. Shipped Nyquist " +
+                $"parser's default of {logSession.TimestampFrequencyHz:N0} Hz. Shipped Nyquist " +
                 "firmware reports a 42 MHz timestamp clock; where that default does not match " +
                 "the recording device, every timestamp in this session is scaled by a constant " +
                 "factor.");
@@ -708,7 +708,7 @@ public class SdCardSessionImporter : ISdCardSessionImporter
 
         var session = new LoggingSession(newId, sessionName)
         {
-            SessionStart = logSession.FileCreatedDate ?? DateTime.Now,
+            SessionStart = logSession.CreatedDate ?? DateTime.Now,
 
             // Committed BEFORE a single sample is parsed, so from this moment until the import
             // finishes the row must not read as a finished session. Everything that reads the

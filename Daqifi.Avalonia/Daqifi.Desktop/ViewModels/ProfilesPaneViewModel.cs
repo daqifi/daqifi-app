@@ -8,7 +8,7 @@ using System.ComponentModel;
 using System.Xml;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using Daqifi.Core.Logging.Export;
+using Daqifi.Core.Export;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Device;
@@ -288,7 +288,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
 
         if (deviceItem.IsSelected)
         {
-            foreach (var ch in deviceItem.Device.DataChannels.OrderBy(c => c.Name, ChannelNameComparer.Instance))
+            foreach (var ch in deviceItem.Device.DataChannels.OrderBy(c => c.Name, ChannelNameComparer.Default))
                 deviceItem.ChannelItems.Add(new NewProfileChannelItem { Channel = ch });
         }
         else
@@ -661,18 +661,20 @@ public partial class ProfilesPaneViewModel : ObservableObject
             .Matches(Daqifi.Core.Device.DeviceIdentity.Create(device.DeviceSerialNo, device.MacAddress));
 
     /// <summary>
-    /// Switch every channel on the device off, in the app and on the board. Every active channel,
-    /// not just the profile's: one the user switched on outside the profile would otherwise stay
-    /// subscribed with nothing behind it, and no later Unsubscribe could find it (#529 audit).
+    /// Switch every channel on the device off, in the app and on the board. Every subscribed
+    /// channel, not just the profile's: one the user switched on outside the profile would
+    /// otherwise stay subscribed with nothing behind it (#529 audit).
     /// </summary>
     /// <remarks>
-    /// Unsubscribe BEFORE RemoveAllChannels: Unsubscribe's lookup filters by IsActive, and
-    /// RemoveAllChannels sets IsActive=false on every channel, which would make it a silent no-op.
+    /// Every channel of the device, not only the active ones: Core 2.0 records a channel as enabled
+    /// only when its command goes out, so one whose enable is still parked behind another operation
+    /// is subscribed but not yet active (review of PR #706). Unsubscribing a channel that is not
+    /// subscribed does nothing.
     /// </remarks>
     // Downstream-only: no upstream counterpart.
     private static void ClearDevice(IStreamingDevice device)
     {
-        foreach (var ch in device.DataChannels.Where(c => c.IsActive).ToList())
+        foreach (var ch in device.DataChannels.ToList())
             LoggingManager.Instance.Unsubscribe(ch);
         device.RemoveAllChannels();
     }

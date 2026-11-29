@@ -54,7 +54,7 @@ internal static class ForegroundServiceCoordinator
     /// <remarks>
     /// The list-change subscription alone is not enough. <see cref="Sync"/> decides from each
     /// device's <c>IsConnected</c>, but <c>ConnectedDevices</c> only notifies on add/remove — so a
-    /// device that drops while still listed (Core reports <c>ConnectionStatus.Lost</c>, and the
+    /// device that drops while still listed (Core reports <c>DeviceState.Lost</c>, and the
     /// owner has not torn it down yet, or never does) changed nothing this class was watching.
     /// The service and its Wi-Fi lock would then stay up indefinitely with no device attached:
     /// a battery drain plus an ongoing notification the user cannot dismiss.

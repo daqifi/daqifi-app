@@ -338,9 +338,8 @@ public class ConnectionDialogSerialListTests
     /// </summary>
     private sealed class SilentSerialDeviceFinder : SerialDeviceFinder
     {
-        public override Task<IEnumerable<IDeviceInfo>> DiscoverAsync(
-            CancellationToken cancellationToken = default) =>
-            Task.FromResult(Enumerable.Empty<IDeviceInfo>());
+        protected override Task<IReadOnlyList<IDeviceInfo>> RunPassAsync(CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<IDeviceInfo>>([]);
     }
 
     /// <summary>Awaits the dialog's own serial stop, so the finder is really retired.</summary>

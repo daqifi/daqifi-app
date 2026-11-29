@@ -149,7 +149,10 @@ public sealed class LoggingManagerStreamRecorderTests : IDisposable
         public override ChannelDirection Direction { get; set; } = ChannelDirection.Input;
         public override int Index => 0;
         public override ChannelType Type => ChannelType.Analog;
-        public override bool IsActive { get; set; }
+        // Core 2.0 makes the production IsActive read-only; a test sets this double's.
+        public override bool IsActive => Active;
+
+        public bool Active { get; set; }
         public override bool IsDigital => false;
         public override bool IsAnalog => true;
     }

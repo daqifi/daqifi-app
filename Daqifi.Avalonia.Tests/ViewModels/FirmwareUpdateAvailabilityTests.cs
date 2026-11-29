@@ -591,7 +591,7 @@ public class FirmwareUpdateAvailabilityTests : IDisposable
     private static SerialStreamingDevice Nq1(string serial, string firmwareVersion)
     {
         var device = new SerialStreamingDevice("COM-TEST-569", "DAQiFi Nq1", serial, firmwareVersion);
-        device.Metadata.PartNumber = "Nq1";
+        device.Metadata = device.Metadata with { PartNumber = "Nq1" };
         return device;
     }
 

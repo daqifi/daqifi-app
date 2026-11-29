@@ -416,10 +416,10 @@ public sealed class DroppedDeviceSessionStopTests : IDisposable
     /// <summary>An <see cref="IFirmwareDownloadService"/> that reaches no network.</summary>
     private sealed class OfflineDownloadService : IFirmwareDownloadService
     {
-        public Task<(string ExtractedPath, string Version)?> DownloadWifiFirmwareAsync(
+        public Task<WifiFirmwareDownloadResult?> DownloadWifiFirmwareAsync(
             string destinationDirectory,
             IProgress<int>? progress = null,
-            CancellationToken cancellationToken = default) => Task.FromResult<(string, string)?>(null);
+            CancellationToken cancellationToken = default) => Task.FromResult<WifiFirmwareDownloadResult?>(null);
 
         public Task<string?> DownloadLatestFirmwareAsync(
             string destinationDirectory,

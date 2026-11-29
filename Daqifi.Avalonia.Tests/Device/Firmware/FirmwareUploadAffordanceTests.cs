@@ -232,7 +232,7 @@ public class FirmwareUploadAffordanceTests : IDisposable
     private static SerialStreamingDevice WincDevice()
     {
         var device = new SerialStreamingDevice("COM-TEST-241-WINC");
-        device.Metadata.Capabilities.HasWincWifiModule = true;
+        device.Metadata = device.Metadata with { Capabilities = device.Metadata.Capabilities with { HasWincWifiModule = true } };
         return device;
     }
 
@@ -310,13 +310,13 @@ public class FirmwareUploadAffordanceTests : IDisposable
         /// </summary>
         public Action? OnWifiDownload { get; set; }
 
-        public Task<(string ExtractedPath, string Version)?> DownloadWifiFirmwareAsync(
+        public Task<WifiFirmwareDownloadResult?> DownloadWifiFirmwareAsync(
             string destinationDirectory,
             IProgress<int>? progress = null,
             CancellationToken cancellationToken = default)
         {
             OnWifiDownload?.Invoke();
-            return Task.FromResult<(string, string)?>(null);
+            return Task.FromResult<WifiFirmwareDownloadResult?>(null);
         }
 
         public Task<string?> DownloadLatestFirmwareAsync(
@@ -363,23 +363,16 @@ public class FirmwareUploadAffordanceTests : IDisposable
         public Task UpdateFirmwareAsync(
             Daqifi.Core.Device.IStreamingDevice device,
             string hexFilePath,
+            FirmwareUpdateTarget? target = null,
             IProgress<FirmwareUpdateProgress>? progress = null,
-            CancellationToken cancellationToken = default) => Task.CompletedTask;
-
-        public Task UpdateFirmwareAsync(
-            Daqifi.Core.Device.IStreamingDevice device,
-            string hexFilePath,
-            IProgress<FirmwareUpdateProgress>? progress,
-            string? targetDevicePath,
-            string? targetLocationKey,
             CancellationToken cancellationToken = default) => Task.CompletedTask;
 
         public Task UpdateWifiModuleAsync(
             Daqifi.Core.Device.IStreamingDevice device,
             string firmwarePath,
+            WifiUpdateOptions? options = null,
             IProgress<FirmwareUpdateProgress>? progress = null,
-            CancellationToken cancellationToken = default,
-            bool skipVersionCheck = false) => Task.CompletedTask;
+            CancellationToken cancellationToken = default) => Task.CompletedTask;
 
         public Task<WifiFirmwareStatus> CheckWifiFirmwareStatusAsync(
             Daqifi.Core.Device.IStreamingDevice device,

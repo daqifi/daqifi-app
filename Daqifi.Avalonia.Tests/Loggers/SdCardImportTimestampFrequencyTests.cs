@@ -1,3 +1,4 @@
+using Daqifi.Core.Communication.Messages;
 using System.Runtime.CompilerServices;
 using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Core.Device.SdCard;
@@ -176,7 +177,7 @@ public sealed class SdCardImportTimestampFrequencyTests : IDisposable
     {
         var session = new SdCardLogSession("log_20260908_141236.bin", SampleBase, null, Entries(4))
         {
-            TimestampFrequency = frequencyHz,
+            TimestampFrequencyHz = frequencyHz,
             TimestampFrequencySource = source
         };
 
@@ -205,17 +206,19 @@ public sealed class SdCardImportTimestampFrequencyTests : IDisposable
     {
         var device = new RecordingStreamingDevice
         {
-            SdCardConfiguration = new SdCardDeviceConfiguration(
-                AnalogPortCount: 1,
-                DigitalPortCount: 0,
-                TimestampFrequency: frequencyHz,
-                DeviceSerialNumber: "SN-OK",
-                DevicePartNumber: "Nq1",
-                FirmwareRevision: "3.9.1",
-                CalibrationValues: [(1.0, 0.0)],
-                Resolution: 4096,
-                PortRange: [10.0],
-                InternalScaleM: [1.0]),
+            SdCardConfiguration = new SdCardDeviceConfiguration
+            {
+                AnalogPortCount = 1,
+                DigitalPortCount = 0,
+                TimestampFrequencyHz = frequencyHz,
+                DeviceSerialNumber = "SN-OK",
+                DevicePartNumber = "Nq1",
+                FirmwareVersion = "3.9.1",
+                CalibrationValues = [(1.0, 0.0)],
+                FullScaleCount = 4096,
+                PortRange = [10.0],
+                InternalScaleM = [1.0],
+            },
             OnDownload = (name, _) => Task.FromResult(WriteLogThatStatesNoClock(name))
         };
 
@@ -244,7 +247,7 @@ public sealed class SdCardImportTimestampFrequencyTests : IDisposable
             }
         }
 
-        return new SdCardDownloadResult(name, new FileInfo(path).Length, TimeSpan.Zero, path);
+        return new SdCardDownloadResult { FileName = name, SizeInBytes = new FileInfo(path).Length, Duration = TimeSpan.Zero, FilePath = path };
     }
 
     private List<long> TimesOf(int sessionId)
@@ -270,7 +273,7 @@ public sealed class SdCardImportTimestampFrequencyTests : IDisposable
         for (var i = 0; i < count; i++)
         {
             ct.ThrowIfCancellationRequested();
-            yield return new SdCardLogEntry(SampleBase.AddMilliseconds(i), [i * 0.5], 0u, null);
+            yield return new SdCardLogEntry { Timestamp = SampleBase.AddMilliseconds(i), AnalogValues = [i * 0.5], DigitalData = 0u, AnalogTimestamps = null };
             await Task.Yield();
         }
     }

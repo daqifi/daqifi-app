@@ -7,7 +7,7 @@ namespace Daqifi.Avalonia.Tests.Models;
 
 /// <summary>
 /// Pins that the SD log format labels and the import picker's filters both come from Core's
-/// <see cref="SdCardFileParserFactory"/> rather than a list copied into this repo.
+/// <see cref="SdCardLogFile"/> rather than a list copied into this repo.
 /// </summary>
 /// <remarks>
 /// These assertions are deliberately written against <c>SupportedExtensions</c> instead of a
@@ -26,9 +26,9 @@ public class SdCardLogFormatInfoTests
     [Fact]
     public void EveryExtensionCoreSupports_HasANonUnknownLabel()
     {
-        Assert.NotEmpty(SdCardFileParserFactory.SupportedExtensions);
+        Assert.NotEmpty(SdCardLogFile.SupportedExtensions);
 
-        foreach (var extension in SdCardFileParserFactory.SupportedExtensions)
+        foreach (var extension in SdCardLogFile.SupportedExtensions)
         {
             var display = SdCardLogFormatInfo.DisplayNameFor($"log_20260623_143217{extension}");
 
@@ -71,7 +71,7 @@ public class SdCardLogFormatInfoTests
         var types = SdCardLogFormatInfo.BuildFilePickerFileTypes();
         var everyPattern = types.SelectMany(t => t.Patterns ?? Array.Empty<string>()).ToList();
 
-        foreach (var extension in SdCardFileParserFactory.SupportedExtensions)
+        foreach (var extension in SdCardLogFile.SupportedExtensions)
         {
             Assert.Contains($"*{extension}", everyPattern);
         }
@@ -81,7 +81,7 @@ public class SdCardLogFormatInfoTests
     public void PickerFilters_LeadWithACombinedEntryThenOnePerFormatThenAllFiles()
     {
         var types = SdCardLogFormatInfo.BuildFilePickerFileTypes();
-        var formatCount = SdCardFileParserFactory.SupportedExtensions.Count;
+        var formatCount = SdCardLogFile.SupportedExtensions.Count;
 
         // combined + one per format + "All Files"
         Assert.Equal(formatCount + 2, types.Count);
@@ -94,7 +94,7 @@ public class SdCardLogFormatInfoTests
         // list shows, so the two cannot disagree about what a ".bin" is called.
         foreach (var (type, extension) in types
                      .Skip(1).Take(formatCount)
-                     .Zip(SdCardFileParserFactory.SupportedExtensions))
+                     .Zip(SdCardLogFile.SupportedExtensions))
         {
             Assert.Equal(new[] { $"*{extension}" }, type.Patterns);
             Assert.StartsWith(SdCardLogFormatInfo.DisplayNameFor($"*{extension}"), type.Name);

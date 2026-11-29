@@ -1130,11 +1130,11 @@ internal static class AvaloniaCapture
     /// </summary>
     private sealed class OfflineFirmwareDownloadService : IFirmwareDownloadService
     {
-        public Task<(string ExtractedPath, string Version)?> DownloadWifiFirmwareAsync(
+        public Task<WifiFirmwareDownloadResult?> DownloadWifiFirmwareAsync(
             string destinationDirectory,
             IProgress<int>? progress = null,
             CancellationToken cancellationToken = default)
-            => Task.FromResult<(string, string)?>(null);
+            => Task.FromResult<WifiFirmwareDownloadResult?>(null);
 
         public Task<string?> DownloadLatestFirmwareAsync(
             string destinationDirectory,

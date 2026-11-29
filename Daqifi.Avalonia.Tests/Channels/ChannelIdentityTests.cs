@@ -1,3 +1,4 @@
+using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Core.Communication.Messages;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Device;
@@ -26,22 +27,24 @@ namespace Daqifi.Avalonia.Tests.Channels;
 /// under test.
 /// </para>
 /// </remarks>
-public sealed class ChannelIdentityTests
+public sealed class ChannelIdentityTests : IDisposable
 {
     private const string Serial = "SN-670";
 
-    /// <summary>A wrapper with no transport: what it would send to the board is recorded.</summary>
-    private sealed class BenchDevice : AbstractStreamingDevice
+    /// <summary>
+    /// A wrapper over a connected Core device whose analog inputs are Core's own channels: Core 2.0
+    /// carries out and records a channel switch, so what reaches the board is read off the wire.
+    /// </summary>
+    private sealed class BenchDevice(int analogInputs) : CoreBackedBenchDevice(analogInputs);
+
+    private readonly List<BenchDevice> _devices = [];
+
+    public void Dispose()
     {
-        public override ConnectionType ConnectionType => ConnectionType.Usb;
-
-        internal List<string> Sent { get; } = [];
-
-        protected override void SendMessage(IOutboundMessage<string> message) => Sent.Add(message.Data);
-
-        /// <summary>The last analog-input enable mask the board was sent.</summary>
-        internal string LastAdcMask() =>
-            Sent.Last(s => s.StartsWith("ENAble:VOLTage:DC ", StringComparison.Ordinal))["ENAble:VOLTage:DC ".Length..];
+        foreach (var device in _devices)
+        {
+            device.Dispose();
+        }
     }
 
     /// <summary>Nothing on the subscribe path may touch the database.</summary>
@@ -52,12 +55,13 @@ public sealed class ChannelIdentityTests
     }
 
     /// <summary>A device whose analog input <c>i</c> carries <c>names[i]</c>.</summary>
-    private static BenchDevice Device(string serial, params string[] names)
+    private BenchDevice Device(string serial, params string[] names)
     {
-        var device = new BenchDevice { Name = "Nq1", DeviceSerialNo = serial };
+        var device = new BenchDevice(names.Length) { Name = "Nq1", DeviceSerialNo = serial };
+        _devices.Add(device);
         for (var i = 0; i < names.Length; i++)
         {
-            device.DataChannels.Add(new AnalogChannel(device, new CoreAnalogChannel(i)) { Name = names[i] });
+            device.AddAnalogInput(i, names[i]);
         }
 
         return device;
@@ -67,7 +71,7 @@ public sealed class ChannelIdentityTests
     /// A board that reported no serial number, as Core 1.10.0 allows: <paramref name="macAddress"/>
     /// is its only durable identifier, or it has none when that is empty.
     /// </summary>
-    private static BenchDevice UnserializedBoard(string macAddress, params string[] names)
+    private BenchDevice UnserializedBoard(string macAddress, params string[] names)
     {
         var device = Device(string.Empty, names);
         device.MacAddress = macAddress;
@@ -123,7 +127,6 @@ public sealed class ChannelIdentityTests
         var manager = NewManager();
         var oldInstance = UnserializedBoard("AA-BB-CC-00-00-01", "Temp").DataChannels[0];
         manager.Subscribe(oldInstance);
-        oldInstance.IsActive = false;
 
         var newInstance = UnserializedBoard("aa:bb:cc:00:00:01", "AI0").DataChannels[0];
         manager.SubscribeReplacingStale(newInstance);
@@ -257,6 +260,10 @@ public sealed class ChannelIdentityTests
         var first = device.DataChannels[0];
         var second = device.DataChannels[1];
         var manager = NewManager();
+
+        // Enabled first, as the Channels pane does (AddChannel, then Subscribe): Core 2.0 owns the
+        // enabled state, and the logging manager unsubscribes only a channel that is enabled.
+        device.AddChannels([first, second]);
         manager.Subscribe(first);
         manager.Subscribe(second);
 
@@ -264,7 +271,6 @@ public sealed class ChannelIdentityTests
 
         Assert.Same(first, Assert.Single(manager.SubscribedChannels));
         Assert.True(first.IsActive, "The channel the user did not turn off must stay subscribed and active.");
-        Assert.False(second.IsActive);
     }
 
     /// <summary>Subscribing the same channel twice still subscribes it once.</summary>
@@ -293,7 +299,6 @@ public sealed class ChannelIdentityTests
         var manager = NewManager();
         var oldInstance = Device(Serial, "Temp").DataChannels[0];
         manager.Subscribe(oldInstance);
-        oldInstance.IsActive = false;   // the old connection is gone
 
         var newInstance = Device(Serial, "AI0").DataChannels[0];
         manager.SubscribeReplacingStale(newInstance);

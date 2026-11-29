@@ -25,7 +25,7 @@ public class FirmwareFailureClassifierTests
     private static readonly FirmwareUpdateState[] PostFlashReconnectStates =
     [
         // PIC32: the last step, entered only after erase + program + CRC-verify all passed.
-        FirmwareUpdateState.JumpingToApp,
+        FirmwareUpdateState.JumpingToApplication,
         // WiFi module: entered only after the WINC flash tool printed its success marker.
         FirmwareUpdateState.ReconnectingAfterFlash,
     ];
@@ -38,7 +38,7 @@ public class FirmwareFailureClassifierTests
     [Fact]
     public void Wifi_post_flash_reconnect_timeout_is_not_a_flash_failure()
     {
-        // The regression this class exists for. Before it, only JumpingToApp was carved out, so this
+        // The regression this class exists for. Before it, only JumpingToApplication was carved out, so this
         // exception fell through to the generic branch: an Error log (hence a Sentry event) and a
         // dialog telling the user to power-cycle and try again.
         Assert.True(FirmwareFailureClassifier.IsPostFlashReconnectTimeout(
@@ -50,7 +50,7 @@ public class FirmwareFailureClassifierTests
     {
         // The carve-out that already shipped. It must survive the widening.
         Assert.True(FirmwareFailureClassifier.IsPostFlashReconnectTimeout(
-            Failure(FirmwareUpdateState.JumpingToApp)));
+            Failure(FirmwareUpdateState.JumpingToApplication)));
     }
 
     [Fact]
@@ -117,7 +117,7 @@ public class FirmwareFailureClassifierTests
     public void Pic32_message_does_not_claim_the_wifi_module_was_flashed()
     {
         var message = FirmwareFailureClassifier.BuildInstalledButNotReconnectedMessage(
-            FirmwareUpdateState.JumpingToApp);
+            FirmwareUpdateState.JumpingToApplication);
 
         Assert.StartsWith("Firmware was installed successfully", message, StringComparison.Ordinal);
         Assert.DoesNotContain("WiFi", message, StringComparison.Ordinal);
@@ -145,7 +145,7 @@ public class FirmwareFailureClassifierTests
         // A caller that dropped the failedState argument would still compile and still read as an
         // "installed" message; only this catches it.
         Assert.NotEqual(
-            FirmwareFailureClassifier.BuildInstalledButNotReconnectedMessage(FirmwareUpdateState.JumpingToApp),
+            FirmwareFailureClassifier.BuildInstalledButNotReconnectedMessage(FirmwareUpdateState.JumpingToApplication),
             FirmwareFailureClassifier.BuildInstalledButNotReconnectedMessage(FirmwareUpdateState.ReconnectingAfterFlash));
     }
 

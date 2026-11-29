@@ -12,7 +12,7 @@ namespace Daqifi.Avalonia.Tests.Device;
 /// straight onto the Core device (<c>InitializeStreaming</c> and <c>StartSdCardLogging</c> both
 /// do <c>coreDevice.StreamingFrequency = StreamingFrequency</c>), and Core's setter is
 /// validating — it throws <see cref="ArgumentOutOfRangeException"/> outside
-/// <c>1..DeviceCapabilities.MaxSamplingRate</c>. So a rate the wrapper accepts but Core does not
+/// <c>1..DeviceCapabilities.MaximumSampleRateHz</c>. So a rate the wrapper accepts but Core does not
 /// is not a wrong number, it is a device that refuses to start recording at the moment the user
 /// presses the button, with the cause several screens away from where the value was set.
 ///
@@ -50,7 +50,7 @@ public class StreamingFrequencyRangeTests
     private static TestDevice DeviceAdvertising(int maxSamplingRate)
     {
         var device = new TestDevice();
-        device.Metadata.Capabilities = new DeviceCapabilities { MaxSamplingRate = maxSamplingRate };
+        device.Metadata = device.Metadata with { Capabilities = new DeviceCapabilities { MaximumSampleRateHz = maxSamplingRate } };
         return device;
     }
 
@@ -62,34 +62,34 @@ public class StreamingFrequencyRangeTests
     [InlineData(int.MinValue)]
     public void Core_rejects_a_rate_below_one(int rate)
     {
-        var core = new DaqifiStreamingDevice("core");
+        var core = new TestCoreDevice("core");
 
-        Assert.Throws<ArgumentOutOfRangeException>(() => core.StreamingFrequency = rate);
+        Assert.Throws<ArgumentOutOfRangeException>(() => core.SampleRateHz = rate);
     }
 
     [Fact]
     public void Core_rejects_a_rate_above_the_advertised_maximum()
     {
-        var core = new DaqifiStreamingDevice("core");
-        core.Metadata.Capabilities = new DeviceCapabilities { MaxSamplingRate = 1000 };
+        var core = new TestCoreDevice("core");
+        core.Metadata = core.Metadata with { Capabilities = new DeviceCapabilities { MaximumSampleRateHz = 1000 } };
 
-        Assert.Throws<ArgumentOutOfRangeException>(() => core.StreamingFrequency = 1001);
+        Assert.Throws<ArgumentOutOfRangeException>(() => core.SampleRateHz = 1001);
     }
 
     [Fact]
     public void Core_accepts_a_rate_above_1000_when_the_device_advertises_it()
     {
-        var core = new DaqifiStreamingDevice("core");
-        core.Metadata.Capabilities = new DeviceCapabilities { MaxSamplingRate = 22000 };
+        var core = new TestCoreDevice("core");
+        core.Metadata = core.Metadata with { Capabilities = new DeviceCapabilities { MaximumSampleRateHz = 22000 } };
 
-        core.StreamingFrequency = 5000;
+        core.SampleRateHz = 5000;
 
         // 1000 is the UI slider's ceiling and the board table's default, not a hardware limit:
         // a device that describes itself as faster is entitled to be driven faster. Pinning
         // this stops the wrapper's guard from being written as a hard-coded 1000.
         // 22000 is not a hypothetical either: it is what the bench Nq1 (fw 3.7.2) states in its
         // own capability document, which the connect template hydrates onto the wrapper (#257).
-        Assert.Equal(5000, core.StreamingFrequency);
+        Assert.Equal(5000, core.SampleRateHz);
     }
 
     // ---- What the wrapper stores ----------------------------------------------------------
@@ -147,7 +147,7 @@ public class StreamingFrequencyRangeTests
     [Fact]
     public void An_unusable_advertised_ceiling_still_leaves_one_hertz_settable()
     {
-        // MaxSamplingRate is a mutable, unvalidated public field on Core's capabilities, so a
+        // MaximumSampleRateHz is a mutable, unvalidated public field on Core's capabilities, so a
         // capability document can leave it at zero. Core sanitizes that ceiling to 1 rather than
         // producing an impossible "1..0" range; the wrapper has to agree, or it would store a
         // rate Core then rejects.
@@ -189,16 +189,16 @@ public class StreamingFrequencyRangeTests
         // repeatedly on a live device and a reconnect builds a fresh Core device, and each of
         // those re-hydrates Capabilities onto this same instance. A board that then describes a
         // lower ceiling must not leave the old rate stored.
-        var core = new DaqifiStreamingDevice("core");
-        core.Metadata.Capabilities = new DeviceCapabilities { MaxSamplingRate = 1000 };
+        var core = new TestCoreDevice("core");
+        core.Metadata = core.Metadata with { Capabilities = new DeviceCapabilities { MaximumSampleRateHz = 1000 } };
 
         device.Sync(core);
 
         Assert.Equal(1000, device.StreamingFrequency);
 
         // And the value is one the re-described device will take, which is the whole point.
-        core.StreamingFrequency = device.StreamingFrequency;
-        Assert.Equal(1000, core.StreamingFrequency);
+        core.SampleRateHz = device.StreamingFrequency;
+        Assert.Equal(1000, core.SampleRateHz);
     }
 
     [Fact]
@@ -207,8 +207,8 @@ public class StreamingFrequencyRangeTests
         var device = DeviceAdvertising(1000);
         device.StreamingFrequency = 250;
 
-        var core = new DaqifiStreamingDevice("core");
-        core.Metadata.Capabilities = new DeviceCapabilities { MaxSamplingRate = 22000 };
+        var core = new TestCoreDevice("core");
+        core.Metadata = core.Metadata with { Capabilities = new DeviceCapabilities { MaximumSampleRateHz = 22000 } };
 
         device.Sync(core);
 
@@ -224,16 +224,16 @@ public class StreamingFrequencyRangeTests
         // Capabilities can be replaced without the re-clamp having run yet — hydration installs
         // the new set before it corrects the rate, and Capabilities is a public mutable property
         // besides. Acquisition starting in that window must not hand Core the old rate.
-        device.Metadata.Capabilities = new DeviceCapabilities { MaxSamplingRate = 1000 };
+        device.Metadata = device.Metadata with { Capabilities = new DeviceCapabilities { MaximumSampleRateHz = 1000 } };
 
         device.ClampForHandoff();
 
         Assert.Equal(1000, device.StreamingFrequency);
 
-        var core = new DaqifiStreamingDevice("core");
-        core.Metadata.Capabilities = new DeviceCapabilities { MaxSamplingRate = 1000 };
-        core.StreamingFrequency = device.StreamingFrequency;
-        Assert.Equal(1000, core.StreamingFrequency);
+        var core = new TestCoreDevice("core");
+        core.Metadata = core.Metadata with { Capabilities = new DeviceCapabilities { MaximumSampleRateHz = 1000 } };
+        core.SampleRateHz = device.StreamingFrequency;
+        Assert.Equal(1000, core.SampleRateHz);
     }
 
     [Fact]
@@ -260,15 +260,15 @@ public class StreamingFrequencyRangeTests
     public void Whatever_the_wrapper_stores_is_a_rate_Core_will_accept(int rate, int maxSamplingRate)
     {
         var device = DeviceAdvertising(maxSamplingRate);
-        var core = new DaqifiStreamingDevice("core");
-        core.Metadata.Capabilities = new DeviceCapabilities { MaxSamplingRate = maxSamplingRate };
+        var core = new TestCoreDevice("core");
+        core.Metadata = core.Metadata with { Capabilities = new DeviceCapabilities { MaximumSampleRateHz = maxSamplingRate } };
 
         device.StreamingFrequency = rate;
 
         // This is exactly what InitializeStreaming and StartSdCardLogging do with the stored
         // value. Before the guard, each of these rows threw here.
-        core.StreamingFrequency = device.StreamingFrequency;
+        core.SampleRateHz = device.StreamingFrequency;
 
-        Assert.Equal(device.StreamingFrequency, core.StreamingFrequency);
+        Assert.Equal(device.StreamingFrequency, core.SampleRateHz);
     }
 }

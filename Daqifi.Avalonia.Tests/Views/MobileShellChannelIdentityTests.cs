@@ -36,12 +36,12 @@ public sealed class MobileShellChannelIdentityTests : IDisposable
     public MobileShellChannelIdentityTests()
     {
         _shell.PostToUiThread = action => action();
-        _core = new CoreStreamingDevice("core", _transport, NullLogger.Instance);
+        _core = new TestCoreDevice("core", _transport, NullLogger.Instance);
         _core.Connect();
         _core.PopulateChannelsFromStatus(new DaqifiOutMessage { AnalogInPortNum = AnalogPorts, AnalogInRes = 65535 });
 
         _device = new ShellTestDevice("Channel identity test device");
-        _device.Metadata.Capabilities = new DeviceCapabilities { MaxSamplingRate = 1000 };
+        _device.Metadata = _device.Metadata with { Capabilities = new DeviceCapabilities { MaximumSampleRateHz = 1000 } };
         _device.AttachCore(_core);
         _device.SyncFromCore(_core);
 

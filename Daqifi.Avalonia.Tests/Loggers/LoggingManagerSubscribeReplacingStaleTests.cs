@@ -32,6 +32,10 @@ public class LoggingManagerSubscribeReplacingStaleTests
         public TestChannel Init()
         {
             DeviceSerialNo = deviceSerialNo;
+
+            // Enabled, as the device's AddChannel leaves a channel before the caller subscribes it.
+            // Core 2.0 owns this state; the logging manager no longer writes it.
+            Active = true;
             return this;
         }
 
@@ -44,7 +48,10 @@ public class LoggingManagerSubscribeReplacingStaleTests
         public override ChannelDirection Direction { get; set; } = ChannelDirection.Input;
         public override int Index => 0;
         public override ChannelType Type => ChannelType.Analog;
-        public override bool IsActive { get; set; }
+        // Core 2.0 makes the production IsActive read-only; a test sets this double's.
+        public override bool IsActive => Active;
+
+        public bool Active { get; set; }
         public override bool IsDigital => false;
         public override bool IsAnalog => true;
     }
@@ -67,7 +74,7 @@ public class LoggingManagerSubscribeReplacingStaleTests
         var manager = NewManager();
         var oldInstance = Channel("AI0", Board);
         manager.Subscribe(oldInstance);
-        oldInstance.IsActive = false;   // the old device is gone
+        oldInstance.Active = false;   // the old device is gone
 
         var newInstance = Channel("AI0", Board);
         manager.Subscribe(newInstance);
@@ -81,13 +88,12 @@ public class LoggingManagerSubscribeReplacingStaleTests
         var manager = NewManager();
         var oldInstance = Channel("AI0", Board);
         manager.Subscribe(oldInstance);
-        oldInstance.IsActive = false;
+        oldInstance.Active = false;
 
         var newInstance = Channel("AI0", Board);
         manager.SubscribeReplacingStale(newInstance);
 
         Assert.Same(newInstance, Assert.Single(manager.SubscribedChannels));
-        Assert.True(newInstance.IsActive);
     }
 
     [Fact]

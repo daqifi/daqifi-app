@@ -1,3 +1,4 @@
+using Daqifi.Core.Communication.Messages;
 using System.Globalization;
 using Daqifi.Core.Device.SdCard;
 using Daqifi.Desktop.Loggers;
@@ -76,7 +77,7 @@ public class SdCardImportFixtureTests
         var path = FixturePath("empty-log.bin");
         Assert.Equal(0, new FileInfo(path).Length);
 
-        var session = await SdCardFileParserFactory.ParseFileAsync(path, Options());
+        var session = await SdCardLogFile.ParseFileAsync(path, Options());
         var entries = await ReadEntriesAsync(session);
 
         Assert.Empty(entries);
@@ -132,7 +133,7 @@ public class SdCardImportFixtureTests
         var bytes = BuildProtobufLog(sampleCount: 20, substitutedIndices: [4, 10, 16]);
 
         using var stream = new MemoryStream(bytes);
-        var session = await SdCardFileParserFactory.ParseAsync(stream, "partial-timestamps.bin", Options());
+        var session = await SdCardLogFile.ParseAsync(stream, "partial-timestamps.bin", Options());
         var entries = await ReadEntriesAsync(session);
 
         Assert.Equal(20, entries.Count);
@@ -170,7 +171,7 @@ public class SdCardImportFixtureTests
         var bytes = BuildProtobufLog(sampleCount: 20);
 
         using var stream = new MemoryStream(bytes);
-        var session = await SdCardFileParserFactory.ParseAsync(stream, "healthy.bin", Options());
+        var session = await SdCardLogFile.ParseAsync(stream, "healthy.bin", Options());
         var entries = await ReadEntriesAsync(session);
 
         Assert.Equal(20, entries.Count);
@@ -190,7 +191,7 @@ public class SdCardImportFixtureTests
         // reported several samples against the same tick. Core says so — HasDeviceTimestamp is
         // true for all six entries — but the tick-equality inference this replaced saw a run of
         // identical timestamps and told the user 40% of their samples had been invented.
-        var session = await SdCardFileParserFactory.ParseFileAsync(
+        var session = await SdCardLogFile.ParseFileAsync(
             FixturePath("duplicate-device-ticks.csv"), Options());
         var entries = await ReadEntriesAsync(session);
 

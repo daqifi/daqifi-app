@@ -17,7 +17,7 @@ namespace Daqifi.Avalonia.Tests;
 /// Linux) beside Core's. Core's <c>SerialStreamTransport</c> polls for its own port every second;
 /// on two consecutive misses, or five consecutive I/O faults, it closes the port and raises its
 /// <c>StatusChanged</c> with <c>IsConnected == false</c>, which the Core device reports as
-/// <see cref="ConnectionStatus.Lost"/>. Both detectors ended in the same teardown and raced for it.
+/// <see cref="DeviceState.Lost"/>. Both detectors ended in the same teardown and raced for it.
 /// The app's watcher is deleted, so this path must carry every USB unplug alone.
 /// </para>
 /// <para>
@@ -39,12 +39,12 @@ public sealed class UsbUnplugDetectionTests : IDisposable
 
     public UsbUnplugDetectionTests()
     {
-        _core = new DaqifiStreamingDevice("core", _transport, NullLogger.Instance);
+        _core = new TestCoreDevice("core", _transport, NullLogger.Instance);
         _core.Connect();
 
         _device = new ProbeSerialDevice("/dev/cu.usbmodem-test-441", _core) { DeviceSerialNo = "SN-USB-441" };
         // The one Core event the unplug path needs, subscribed the way Connect subscribes it.
-        _core.StatusChanged += _device.ForwardCoreStatus;
+        _core.StateChanged += _device.ForwardCoreStatus;
 
         var channel = new FakeChannel("AI0", "SN-USB-441");
         _device.DataChannels.Add(channel);
@@ -64,7 +64,7 @@ public sealed class UsbUnplugDetectionTests : IDisposable
 
     public void Dispose()
     {
-        _core.StatusChanged -= _device.ForwardCoreStatus;
+        _core.StateChanged -= _device.ForwardCoreStatus;
         _transport.CloseStream();
         _core.Dispose();
         _transport.Dispose();
@@ -73,15 +73,15 @@ public sealed class UsbUnplugDetectionTests : IDisposable
     [Fact]
     public void A_transport_that_reports_its_port_gone_removes_the_USB_device()
     {
-        var reported = new List<ConnectionStatus>();
-        _core.StatusChanged += (_, e) => reported.Add(e.Status);
+        var reported = new List<DeviceState>();
+        _core.StateChanged += (_, e) => reported.Add(e.CurrentState);
 
         // What SerialStreamTransport does when its port-presence poll misses twice.
         _transport.Disconnect();
 
         // Lost, and then Disconnected from the teardown it starts. The teardown runs inside the
         // Lost notification, so a handler later in the list can see the two in either order.
-        Assert.Contains(ConnectionStatus.Lost, reported);
+        Assert.Contains(DeviceState.Lost, reported);
         Assert.DoesNotContain(_device, _manager.ConnectedDevices);
         Assert.Single(_released);
         Assert.Empty(_subscribed);
@@ -128,6 +128,6 @@ public sealed class UsbUnplugDetectionTests : IDisposable
     private sealed class ProbeSerialDevice(string portName, DaqifiStreamingDevice core)
         : SerialStreamingDevice(portName, core)
     {
-        public void ForwardCoreStatus(object? sender, DeviceStatusEventArgs e) => OnCoreStatusChanged(sender, e);
+        public void ForwardCoreStatus(object? sender, DeviceStateChangedEventArgs e) => OnCoreStatusChanged(sender, e);
     }
 }

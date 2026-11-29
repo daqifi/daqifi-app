@@ -19,7 +19,7 @@ namespace Daqifi.Avalonia.Tests.Device.Firmware;
 /// <para>
 /// Core 1.10.0 enters the USB-to-WINC bridge in its prep step: <c>POWer:STATe 1</c>,
 /// <c>LAN:FWUpdate</c>, then <c>LAN:APPLY</c> (daqifi-core#877). It sends them through the device
-/// the app gives it. An earlier revision gave it a <see cref="BootloaderSessionStreamingDeviceAdapter"/>,
+/// the app gives it. An earlier revision gave it a bootloader-session stand-in (now Core's <c>BootloaderSessionDevice</c>),
 /// whose <c>Send</c> does nothing, so the APPLY that enters the bridge never reached the board and
 /// the tool found no bridge. A test that reads only the options cannot see that; these tests read
 /// the wire.
@@ -43,10 +43,10 @@ public sealed class WifiBridgeEntryTransportTests : IDisposable
 
     public WifiBridgeEntryTransportTests()
     {
-        _coreDevice = new DaqifiStreamingDevice("core", _transport, NullLogger.Instance);
+        _coreDevice = new TestCoreDevice("core", _transport, NullLogger.Instance);
         _coreDevice.Connect();
         _device = new SerialStreamingDevice("COM-TEST-582", _coreDevice);
-        _device.Metadata.Capabilities.HasWincWifiModule = true;
+        _device.Metadata = _device.Metadata with { Capabilities = _device.Metadata.Capabilities with { HasWincWifiModule = true } };
     }
 
     public void Dispose()
@@ -110,7 +110,7 @@ public sealed class WifiBridgeEntryTransportTests : IDisposable
         await CreateCoordinator(tool).UpdateWifiModuleOnlyAsync(_device);
 
         var afterTool = _transport.SentText[tool.WireAtStart!.Length..];
-        var exit = afterTool.IndexOf(ScpiMessageProducer.SetUsbTransparencyMode(0).Data, StringComparison.Ordinal);
+        var exit = afterTool.IndexOf(ScpiMessageProducer.SetUsbTransparencyMode(false).Data, StringComparison.Ordinal);
         var apply = afterTool.IndexOf(ScpiMessageProducer.ApplyNetworkLan.Data, StringComparison.Ordinal);
         var save = afterTool.IndexOf(ScpiMessageProducer.SaveNetworkLan.Data, StringComparison.Ordinal);
 
@@ -132,7 +132,7 @@ public sealed class WifiBridgeEntryTransportTests : IDisposable
         await Assert.ThrowsAnyAsync<Exception>(() => CreateCoordinator(tool).UpdateWifiModuleOnlyAsync(_device));
 
         var afterTool = _transport.SentText[tool.WireAtStart!.Length..];
-        var exit = afterTool.IndexOf(ScpiMessageProducer.SetUsbTransparencyMode(0).Data, StringComparison.Ordinal);
+        var exit = afterTool.IndexOf(ScpiMessageProducer.SetUsbTransparencyMode(false).Data, StringComparison.Ordinal);
         var apply = afterTool.IndexOf(ScpiMessageProducer.ApplyNetworkLan.Data, StringComparison.Ordinal);
 
         Assert.True(exit >= 0, $"The transparent-mode exit was not written after the tool. Wire after the tool: {afterTool}");
@@ -191,11 +191,12 @@ public sealed class WifiBridgeEntryTransportTests : IDisposable
     /// <summary>Hands the coordinator a WiFi package that is already on disk.</summary>
     private sealed class LocalWifiPackage(string extractedPath) : IFirmwareDownloadService
     {
-        public Task<(string ExtractedPath, string Version)?> DownloadWifiFirmwareAsync(
+        public Task<WifiFirmwareDownloadResult?> DownloadWifiFirmwareAsync(
             string destinationDirectory,
             IProgress<int>? progress = null,
             CancellationToken cancellationToken = default) =>
-            Task.FromResult<(string, string)?>((extractedPath, "19.7.7"));
+            Task.FromResult<WifiFirmwareDownloadResult?>(
+                new WifiFirmwareDownloadResult { ExtractedPath = extractedPath, Version = "19.7.7" });
 
         public Task<string?> DownloadLatestFirmwareAsync(
             string destinationDirectory,
@@ -236,23 +237,16 @@ public sealed class WifiBridgeEntryTransportTests : IDisposable
         public Task UpdateFirmwareAsync(
             IStreamingDevice device,
             string hexFilePath,
+            FirmwareUpdateTarget? target = null,
             IProgress<FirmwareUpdateProgress>? progress = null,
-            CancellationToken cancellationToken = default) => throw new NotSupportedException();
-
-        public Task UpdateFirmwareAsync(
-            IStreamingDevice device,
-            string hexFilePath,
-            IProgress<FirmwareUpdateProgress>? progress,
-            string? targetDevicePath,
-            string? targetLocationKey,
             CancellationToken cancellationToken = default) => throw new NotSupportedException();
 
         public Task UpdateWifiModuleAsync(
             IStreamingDevice device,
             string firmwarePath,
+            WifiUpdateOptions? options = null,
             IProgress<FirmwareUpdateProgress>? progress = null,
-            CancellationToken cancellationToken = default,
-            bool skipVersionCheck = false) => throw new NotSupportedException();
+            CancellationToken cancellationToken = default) => throw new NotSupportedException();
 
         public Task<WifiFirmwareStatus> CheckWifiFirmwareStatusAsync(
             IStreamingDevice device,

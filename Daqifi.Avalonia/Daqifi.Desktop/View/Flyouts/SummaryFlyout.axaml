@@ -193,11 +193,11 @@
                             <TextBlock Grid.Row="5" Grid.Column="0" Classes="cellHeader" Text="Latency (ms)"
                                        ToolTip.Tip="How far behind the device's own account of when a sample was taken the host was when it saw it. Negative means the device clock is running ahead of the host's."/>
                             <TextBlock Grid.Row="5" Grid.Column="1" Classes="cell"
-                                       Text="{Binding Snapshot.MinLatency.TotalMilliseconds}" TextAlignment="Right"/>
+                                       Text="{Binding Snapshot.MinimumLatency.TotalMilliseconds}" TextAlignment="Right"/>
                             <TextBlock Grid.Row="5" Grid.Column="2" Classes="cell"
                                        Text="{Binding Snapshot.MeanLatency.TotalMilliseconds}" TextAlignment="Right"/>
                             <TextBlock Grid.Row="5" Grid.Column="3" Classes="cell"
-                                       Text="{Binding Snapshot.MaxLatency.TotalMilliseconds}" TextAlignment="Right"/>
+                                       Text="{Binding Snapshot.MaximumLatency.TotalMilliseconds}" TextAlignment="Right"/>
                         </Grid>
                     </StackPanel>
                 </Border>
@@ -242,19 +242,19 @@
 
                                         <TextBlock Grid.Row="4" Grid.Column="0" Classes="cellHeader" Text="Interval (ms)"/>
                                         <TextBlock Grid.Row="4" Grid.Column="1" Classes="cell"
-                                                   Text="{Binding MinSampleInterval.TotalMilliseconds}" TextAlignment="Right"/>
+                                                   Text="{Binding MinimumSampleInterval.TotalMilliseconds}" TextAlignment="Right"/>
                                         <TextBlock Grid.Row="4" Grid.Column="2" Classes="cell"
                                                    Text="{Binding MeanSampleInterval.TotalMilliseconds}" TextAlignment="Right"/>
                                         <TextBlock Grid.Row="4" Grid.Column="3" Classes="cell"
-                                                   Text="{Binding MaxSampleInterval.TotalMilliseconds}" TextAlignment="Right"/>
+                                                   Text="{Binding MaximumSampleInterval.TotalMilliseconds}" TextAlignment="Right"/>
 
                                         <TextBlock Grid.Row="5" Grid.Column="0" Classes="cellHeader" Text="Value"/>
                                         <TextBlock Grid.Row="5" Grid.Column="1" Classes="cell"
-                                                   Text="{Binding MinValue}" TextAlignment="Right"/>
+                                                   Text="{Binding MinimumValue}" TextAlignment="Right"/>
                                         <TextBlock Grid.Row="5" Grid.Column="2" Classes="cell"
                                                    Text="{Binding MeanValue}" TextAlignment="Right"/>
                                         <TextBlock Grid.Row="5" Grid.Column="3" Classes="cell"
-                                                   Text="{Binding MaxValue}" TextAlignment="Right"/>
+                                                   Text="{Binding MaximumValue}" TextAlignment="Right"/>
 
                                         <TextBlock Grid.Row="6" Grid.Column="0" Classes="cellHeader" Text="Out of order"
                                                    ToolTip.Tip="Samples that arrived stamped behind one already seen on this channel."/>

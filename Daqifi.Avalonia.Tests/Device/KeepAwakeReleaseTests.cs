@@ -20,7 +20,7 @@ namespace Daqifi.Avalonia.Tests.Device;
 /// <para>
 /// The request goes through <see cref="IKeepAwake"/>, so these tests run on any platform. The
 /// device and its Core device are real (<see cref="CoreDecodingHarness"/>), and the drop is a real
-/// one: the transport reports that it closed, and Core reports <see cref="ConnectionStatus.Lost"/>.
+/// one: the transport reports that it closed, and Core reports <see cref="DeviceState.Lost"/>.
 /// </para>
 /// </remarks>
 public sealed class KeepAwakeReleaseTests : IDisposable
@@ -69,7 +69,7 @@ public sealed class KeepAwakeReleaseTests : IDisposable
         _harness.Transport.Disconnect();
 
         // The premise: the drop was real, and the device saw it.
-        Assert.Equal(ConnectionStatus.Lost, _harness.Core.Status);
+        Assert.Equal(DeviceState.Lost, _harness.Core.State);
         Assert.False(_harness.Device.IsStreaming);
         Assert.Equal(0, _keepAwake.Held);
     }
@@ -186,7 +186,7 @@ public sealed class KeepAwakeReleaseTests : IDisposable
         Assert.Null(dropFailure.Value);
 
         // The premise: the drop was real, and the device saw it.
-        Assert.Equal(ConnectionStatus.Lost, _harness.Core.Status);
+        Assert.Equal(DeviceState.Lost, _harness.Core.State);
         Assert.False(_harness.Device.IsStreaming);
 
         // What ConnectionManager does next.

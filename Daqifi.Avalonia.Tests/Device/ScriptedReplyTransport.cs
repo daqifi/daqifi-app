@@ -55,15 +55,18 @@ internal sealed class ScriptedReplyTransport(Func<string, byte[]?> reply) : Stre
 
     public event EventHandler<TransportStatusEventArgs>? StatusChanged;
 
-    public Task ConnectAsync() => ConnectAsync(null);
+    // False, as Core 1.x read every transport that was not its own serial one: the tests
+    // written against it expect a network link. Core 2.0 asks the transport.
+    public bool IsUsbConnection { get; init; }
 
-    public Task ConnectAsync(ConnectionRetryOptions? retryOptions)
+    public Task ConnectAsync(ConnectionRetryOptions? retryOptions = null, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         Connect();
         return Task.CompletedTask;
     }
 
-    public Task DisconnectAsync()
+    public Task DisconnectAsync(CancellationToken cancellationToken = default)
     {
         Disconnect();
         return Task.CompletedTask;

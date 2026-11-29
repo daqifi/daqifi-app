@@ -4,7 +4,7 @@
 // the correspondence map.
 
 using System.Runtime.CompilerServices;
-using Daqifi.Core.Logging.Export;
+using Daqifi.Core.Export;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Logger;
 using Microsoft.EntityFrameworkCore;
@@ -26,7 +26,7 @@ public sealed class LoggingSessionSampleSource : ISampleSource
     private readonly IDbContextFactory<LoggingContext> _contextFactory;
     private readonly ICollection<DataSample>? _inMemorySamples;
     private IReadOnlyList<ChannelDescriptor>? _channelsCache;
-    private int? _countCache;
+    private long? _countCache;
     #endregion
 
     #region Constructors
@@ -63,7 +63,15 @@ public sealed class LoggingSessionSampleSource : ISampleSource
     /// through <see cref="InCsvColumnOrder"/> so the sequences match too.
     /// </summary>
     // @port: Daqifi.Desktop.Exporter.LoggingSessionSampleSource.GetChannels
-    public IReadOnlyList<ChannelDescriptor> GetChannels()
+    public IReadOnlyList<ChannelDescriptor> Channels => LoadChannels();
+
+    /// <summary>
+    /// The unit of every value this source yields. A session can mix analog volts with digital
+    /// levels, so there is no single unit to name, and Core writes no unit row for <c>null</c>.
+    /// </summary>
+    public string? ValueUnit => null;
+
+    private IReadOnlyList<ChannelDescriptor> LoadChannels()
     {
         if (_channelsCache != null)
         {
@@ -130,7 +138,7 @@ public sealed class LoggingSessionSampleSource : ISampleSource
     /// to drive progress reporting. Honors <paramref name="cancellationToken"/> on the DB path.
     /// </summary>
     // @port: Daqifi.Desktop.Exporter.LoggingSessionSampleSource.GetSampleCountAsync
-    public async ValueTask<int> GetSampleCountAsync(CancellationToken cancellationToken = default)
+    public async ValueTask<long?> GetSampleCountAsync(CancellationToken cancellationToken = default)
     {
         if (_countCache.HasValue)
         {
@@ -147,7 +155,7 @@ public sealed class LoggingSessionSampleSource : ISampleSource
         context.ChangeTracker.AutoDetectChangesEnabled = false;
         _countCache = await context.Samples
             .AsNoTracking()
-            .CountAsync(s => s.LoggingSessionID == _session.ID, cancellationToken)
+            .LongCountAsync(s => s.LoggingSessionID == _session.ID, cancellationToken)
             .ConfigureAwait(false);
         return _countCache.Value;
     }
@@ -160,7 +168,7 @@ public sealed class LoggingSessionSampleSource : ISampleSource
     /// via per-row token checks, matching the legacy exporter's responsiveness.
     /// </summary>
     // @port: Daqifi.Desktop.Exporter.LoggingSessionSampleSource.StreamSamples
-    public async IAsyncEnumerable<SampleRow> StreamSamples([EnumeratorCancellation] CancellationToken cancellationToken = default)
+    public async IAsyncEnumerable<SampleRow> StreamSamplesAsync([EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         if (_inMemorySamples != null)
         {

@@ -129,7 +129,13 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
 
     [NotMapped]
     // @port: Daqifi.Desktop.Channel.AbstractChannel.IsActive
-    public abstract bool IsActive { get; set; }
+    public abstract bool IsActive { get; }
+
+    /// <summary>
+    /// Announces a change of <see cref="IsActive"/> after the owning device ran Core's channel
+    /// command, which is what changes it.
+    /// </summary>
+    internal void RaiseIsActiveChanged() => OnPropertyChanged(nameof(IsActive));
 
     [NotMapped]
     // @port: Daqifi.Desktop.Channel.AbstractChannel.IsDigital

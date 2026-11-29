@@ -24,6 +24,15 @@ public class DigitalChannel : AbstractChannel
     /// Core channel implementation handling device communication
     /// </summary>
     private Daqifi.Core.Channel.IDigitalChannel _coreChannel;
+
+    /// <summary>
+    /// The duty cycle to send on the next PWM enable. Core 2.0 records a duty cycle only when it
+    /// sends one, so a value the user picks while PWM is off is kept here until the enable sends it.
+    /// </summary>
+    private int _dutyCyclePercent;
+
+    /// <summary>How many output-level commands the owner has handed to Core for this pin.</summary>
+    private long _outputCommands;
     #endregion
 
     #region Properties
@@ -62,18 +71,20 @@ public class DigitalChannel : AbstractChannel
         get => _coreChannel.Direction;
         set
         {
-            if (_coreChannel.Direction != value)
+            if (_coreChannel.Direction == value)
             {
-                _coreChannel.Direction = value;
-                OnPropertyChanged();
-                OnPropertyChanged(nameof(TypeString));
-
-                // Update derived state
-                IsOutput = value == ChannelDirection.Output;
-
-                // Notify owner of direction change
-                _owner?.SetChannelDirection(this, value);
+                return;
             }
+
+            // Core 2.0 changes a pin's direction only through the device command, and records it
+            // when the command goes out. A command that is not sent leaves Core's direction as it
+            // was, so the derived state below snaps back to the direction the pin really has.
+            _owner?.SetChannelDirection(this, value);
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(TypeString));
+
+            // Update derived state
+            IsOutput = _coreChannel.Direction == ChannelDirection.Output;
         }
     }
 
@@ -84,21 +95,12 @@ public class DigitalChannel : AbstractChannel
     public override int Index => _coreChannel.ChannelNumber;
 
     /// <summary>
-    /// Gets or sets whether the channel is active. Synchronized with core IsEnabled.
+    /// Gets whether the channel is enabled for acquisition. Core owns this state: the device's
+    /// <see cref="IStreamingDevice.AddChannel"/> and <see cref="IStreamingDevice.RemoveChannel"/>
+    /// change it through Core's channel commands.
     /// </summary>
     // @port: Daqifi.Desktop.Channel.DigitalChannel.IsActive
-    public override bool IsActive
-    {
-        get => _coreChannel.IsEnabled;
-        set
-        {
-            if (_coreChannel.IsEnabled != value)
-            {
-                _coreChannel.IsEnabled = value;
-                OnPropertyChanged();
-            }
-        }
-    }
+    public override bool IsActive => _coreChannel.IsEnabled;
 
     /// <summary>
     /// Gets whether this channel's hardware supports PWM output. Delegates to Core,
@@ -126,10 +128,22 @@ public class DigitalChannel : AbstractChannel
 
             _owner?.SetChannelPwmEnabled(this, value);
 
-            // Core zeroes the channel's stored output value when PWM disables (the pin goes
-            // transiently high-impedance); keep the desktop commanded-state flag in lockstep
-            // without re-issuing a drive command.
-            HydrateIsDigitalOn(CommandedOutputValue(_coreChannel));
+            // The firmware zeroes the pin's stored output value when PWM disables (the pin goes
+            // transiently high-impedance). Keep the commanded-state flag in step without
+            // re-issuing a drive command.
+            if (!value && !_coreChannel.IsPwmEnabled)
+            {
+                HydrateIsDigitalOn(false);
+            }
+
+            // The direction follows PWM: Core reads a PWM pin as an output, and the pin goes back
+            // to its stored direction when PWM stops. Re-derived here when the change went out at
+            // once, as the owner's follow-up does for a parked one, or a delayed enable followed
+            // by an immediate disable left the drawer on OUTPUT (review of PR #706).
+            if (_coreChannel.IsPwmEnabled == value)
+            {
+                RefreshCommandedState();
+            }
             OnPropertyChanged();
         }
     }
@@ -143,19 +157,22 @@ public class DigitalChannel : AbstractChannel
     // @port: Daqifi.Desktop.Channel.DigitalChannel.PwmDutyCyclePercent
     public override int PwmDutyCyclePercent
     {
-        get => _coreChannel.PwmDutyCyclePercent;
+        get => _coreChannel.IsPwmEnabled ? _coreChannel.PwmDutyCyclePercent : _dutyCyclePercent;
         set
         {
             var clamped = Math.Clamp(value, MIN_PWM_DUTY_CYCLE_PERCENT, MAX_PWM_DUTY_CYCLE_PERCENT);
-            if (_coreChannel.PwmDutyCyclePercent != clamped)
+            if (PwmDutyCyclePercent != clamped)
             {
                 if (_coreChannel.IsPwmEnabled)
                 {
                     _owner?.SetChannelPwmDutyCycle(this, clamped);
+
+                    // What Core recorded, so a command that was not sent snaps the control back.
+                    _dutyCyclePercent = _coreChannel.PwmDutyCyclePercent;
                 }
                 else
                 {
-                    _coreChannel.PwmDutyCyclePercent = clamped;
+                    _dutyCyclePercent = clamped;
                 }
             }
 
@@ -195,24 +212,58 @@ public class DigitalChannel : AbstractChannel
 
         // Initialize derived desktop state based on core
         IsOutput = coreChannel.Direction == ChannelDirection.Output;
-        HydrateIsDigitalOn(CommandedOutputValue(coreChannel));
+        _dutyCyclePercent = coreChannel.PwmDutyCyclePercent;
     }
 
     /// <summary>
-    /// The output value Core last recorded as commanded on <paramref name="coreChannel"/>.
+    /// Shows the pin's direction and PWM state as Core now records them, after a command that Core
+    /// parked behind another operation has gone out. Core announces nothing when it does, so the
+    /// owning device calls this (on the UI thread) once it sees the state land.
     /// </summary>
-    /// <remarks>
-    /// Core 1.10.0 marks <c>IDigitalChannel.OutputValue</c> obsolete and points to <c>IsHigh</c>,
-    /// the pin's streamed level. This app's output toggle (<c>IsDigitalOn</c>) shows the COMMANDED
-    /// state on purpose, which is what Core still documents this value as: "a local note of the
-    /// last commanded value". Moving the toggle to the streamed level is a product change, tracked
-    /// separately from the Core 1.10.0 uptake (issue #584). Until Core removes the member, the one
-    /// read is here, with the warning suppressed for this reason.
-    /// </remarks>
-#pragma warning disable CS0618
-    private static bool CommandedOutputValue(Daqifi.Core.Channel.IDigitalChannel coreChannel) =>
-        coreChannel.OutputValue;
-#pragma warning restore CS0618
+    // Downstream-only: no upstream counterpart.
+    internal void RefreshCommandedState()
+    {
+        if (_coreChannel.IsPwmEnabled)
+        {
+            _dutyCyclePercent = _coreChannel.PwmDutyCyclePercent;
+        }
+
+        // Derived state first, so a handler of the notifications below reads it settled.
+        IsOutput = _coreChannel.Direction == ChannelDirection.Output;
+        OnPropertyChanged(nameof(Direction));
+        OnPropertyChanged(nameof(TypeString));
+        OnPropertyChanged(nameof(IsPwmEnabled));
+        OnPropertyChanged(nameof(PwmDutyCyclePercent));
+    }
+
+    /// <summary>
+    /// How many output-level commands the owner has handed to Core for this pin, so a parked PWM
+    /// disable can tell whether a later level replaced its reset.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    internal long OutputCommands => Interlocked.Read(ref _outputCommands);
+
+    /// <summary>The owner handed Core an output-level command for this pin.</summary>
+    // Downstream-only: no upstream counterpart.
+    internal void NoteOutputCommand() => Interlocked.Increment(ref _outputCommands);
+
+    /// <summary>
+    /// A parked PWM enable or disable has gone out. A disable zeroes the pin's stored output level
+    /// on the device, as in <see cref="IsPwmEnabled"/>'s setter, unless a level command handed to
+    /// Core after it (<paramref name="outputCommandsBefore"/> is the count when the disable was
+    /// handed over) has replaced that reset: Core sends in order, so that level is what the pin has
+    /// (sixth review of PR #706).
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    internal void OnPwmCommandLanded(bool enabled, long outputCommandsBefore)
+    {
+        if (!enabled && OutputCommands == outputCommandsBefore)
+        {
+            HydrateIsDigitalOn(false);
+        }
+
+        RefreshCommandedState();
+    }
 
     // @port: Daqifi.Desktop.Channel.DigitalChannel.ReplaceCoreChannel
     internal void ReplaceCoreChannel(Daqifi.Core.Channel.IDigitalChannel coreChannel)
@@ -220,44 +271,11 @@ public class DigitalChannel : AbstractChannel
         ArgumentNullException.ThrowIfNull(coreChannel);
 
         // Core repopulates channels in place, so a status message normally hands back the object
-        // this wrapper already holds. Copying its state onto itself is not a no-op in Core 1.10.0:
-        // while PWM runs, Direction reads Output (the timer drives the pin), and writing that back
-        // replaced the direction the pin returns to when PWM stops (issue #584).
-        var sameChannel = ReferenceEquals(_coreChannel, coreChannel);
-        var outputValue = CommandedOutputValue(_coreChannel);
-
-        if (!sameChannel)
-        {
-            var wasEnabled = _coreChannel.IsEnabled;
-            var direction = _coreChannel.Direction;
-            var isPwmEnabled = _coreChannel.IsPwmEnabled;
-            var pwmDutyCyclePercent = _coreChannel.PwmDutyCyclePercent;
-
-            _coreChannel = coreChannel;
-            _coreChannel.IsEnabled = wasEnabled;
-
-            // While PWM runs the old channel reports Output whatever the pin returns to, so that
-            // value says nothing about the direction to keep; the new channel's own value (from
-            // the status message) is the better one.
-            if (!isPwmEnabled)
-            {
-                _coreChannel.Direction = direction;
-            }
-
-            // Core 1.10.0 marks these setters obsolete because they send nothing to the device.
-            // That is what this needs: carry the app's last commanded state onto the new Core
-            // object, with no device command re-issued (see the comment below). Reached only when
-            // Core hands over a different object, which it does not do on a normal repopulate.
-#pragma warning disable CS0618
-            _coreChannel.OutputValue = outputValue;
-            _coreChannel.IsPwmEnabled = isPwmEnabled;
-#pragma warning restore CS0618
-            _coreChannel.PwmDutyCyclePercent = pwmDutyCyclePercent;
-        }
-
-        // Keep the desktop commanded-state flag in lockstep with Core's mirror so the
-        // tile/toggle cannot desync after a refresh (no device command is re-issued).
-        HydrateIsDigitalOn(outputValue);
+        // this wrapper already holds. Core 2.0 makes a channel's state read-only, so when it does
+        // hand over a different object there is no state to carry onto it: that object's state is
+        // the device's own, from the status message. The commanded output level (IsDigitalOn) and
+        // the duty cycle to send next live on this wrapper, so they survive the swap.
+        _coreChannel = coreChannel;
 
         OnPropertyChanged(nameof(Name));
         OnPropertyChanged(nameof(Direction));

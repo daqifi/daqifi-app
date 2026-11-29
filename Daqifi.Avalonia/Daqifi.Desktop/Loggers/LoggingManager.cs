@@ -813,7 +813,8 @@ public partial class LoggingManager : ObservableObject
                 return;
             }
 
-            channel.IsActive = true;
+            // Core 2.0 owns the channel's enabled state; the caller enabled it on the device
+            // (AddChannel) before subscribing it here.
 
             // Only attach streaming handlers if in Stream mode
             if (CurrentMode == LoggingMode.Stream)
@@ -843,8 +844,8 @@ public partial class LoggingManager : ObservableObject
     /// connection to the same board makes it a no-op: the new instance is never wired, and a
     /// recording of it keeps no samples. The desktop clears those leftovers when a device leaves
     /// (<c>DaqifiViewModel.UpdateUi</c>, "ConnectedDevices"); the mobile shell has no such hook,
-    /// so it replaces them here instead. <see cref="Unsubscribe"/> cannot do it, because it
-    /// matches only an ACTIVE entry and a dead device's channels need not be active.
+    /// so it replaces them here instead. <see cref="Unsubscribe"/> cannot do it: it removes one
+    /// instance, the one it is given or the active one first, and leaves the others.
     /// </remarks>
     public void SubscribeReplacingStale(IChannel channel)
     {
@@ -884,15 +885,24 @@ public partial class LoggingManager : ObservableObject
         {
             var current = _subscribedChannels;
 
-            var subscribedChannel = current.FirstOrDefault(
-                x => AbstractChannel.IsSameInput(x, channel) && x.IsActive);
+            // This instance first, then an active instance of the same input, then any instance of
+            // it. Not filtered on IsActive alone: Core 2.0 records a channel as enabled only when
+            // its command goes out, so a channel whose enable is still parked behind another
+            // operation is subscribed but not yet active, and an IsActive-only lookup left it
+            // subscribed for good (review of PR #706). The active preference keeps the choice
+            // #670 made when a leftover instance of the same input sits earlier in the list.
+            var subscribedChannel =
+                current.FirstOrDefault(x => ReferenceEquals(x, channel))
+                ?? current.FirstOrDefault(x => AbstractChannel.IsSameInput(x, channel) && x.IsActive)
+                ?? current.FirstOrDefault(x => AbstractChannel.IsSameInput(x, channel));
 
             if (subscribedChannel == null)
             {
                 return;
             }
 
-            subscribedChannel.IsActive = false;
+            // Core 2.0 owns the channel's enabled state; the caller disables it on the device
+            // (RemoveChannel) after unsubscribing it here.
 
             // Remove event handler if it's attached
             subscribedChannel.OnChannelUpdated -= HandleChannelUpdate;
@@ -1434,7 +1444,6 @@ public partial class LoggingManager : ObservableObject
         {
             foreach (var channel in _subscribedChannels)
             {
-                channel.IsActive = false;
                 channel.OnChannelUpdated -= HandleChannelUpdate;
             }
 

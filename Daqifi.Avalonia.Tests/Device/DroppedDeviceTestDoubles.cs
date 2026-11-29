@@ -94,7 +94,7 @@ internal sealed class DroppableTestDevice : AbstractStreamingDevice
             // handler: the window between SubscribeDeviceEvents and the end of Connect.
             if (PretendLostOnceWired && _pretendConnected && HasConnectionLostSubscriber())
             {
-                ReportCoreStatus(ConnectionStatus.Lost);
+                ReportCoreStatus(DeviceState.Lost);
             }
 
             return PretendConnectSucceeds || PretendTransportDiesDuringConnect || PretendLostOnceWired
@@ -104,7 +104,7 @@ internal sealed class DroppableTestDevice : AbstractStreamingDevice
     }
 
     /// <summary>
-    /// Connects, then has Core report the transport <see cref="ConnectionStatus.Lost"/> as soon as
+    /// Connects, then has Core report the transport <see cref="DeviceState.Lost"/> as soon as
     /// the manager has attached its loss handler and reads the device state again (#617 review).
     /// The handler posts its teardown to the UI thread, so a test that queues that post sees the
     /// device still listed while its transport is gone, which is the state the manager must catch.
@@ -178,14 +178,14 @@ internal sealed class DroppableTestDevice : AbstractStreamingDevice
     /// device off Connected by the time it reports the transition, so a subscriber reading
     /// <see cref="IsConnected"/> during teardown must see the settled value.
     /// </remarks>
-    public void ReportCoreStatus(ConnectionStatus status)
+    public void ReportCoreStatus(DeviceState status)
     {
-        if (status is ConnectionStatus.Lost or ConnectionStatus.Failed)
+        if (status is DeviceState.Lost or DeviceState.Failed)
         {
             _pretendConnected = false;
         }
 
-        OnCoreStatusChanged(this, new DeviceStatusEventArgs(status));
+        OnCoreStatusChanged(this, new DeviceStateChangedEventArgs(DeviceState.Ready, status));
     }
 }
 
@@ -229,7 +229,10 @@ internal sealed class FakeChannel : AbstractChannel
 
     public override ChannelType Type => ChannelType.Analog;
 
-    public override bool IsActive
+    // Core 2.0 makes the production IsActive read-only; a test sets this double's.
+    public override bool IsActive => _isActive;
+
+    public bool Active
     {
         get => _isActive;
         set => _isActive = value;

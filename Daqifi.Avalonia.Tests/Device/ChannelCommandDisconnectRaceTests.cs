@@ -2,7 +2,9 @@ using System.Net;
 using CommunityToolkit.Mvvm.Input;
 using Daqifi.Core.Communication.Messages;
 using Daqifi.Core.Communication.Transport;
+using Daqifi.Core.Channel;
 using Daqifi.Core.Device;
+using AnalogChannel = Daqifi.Desktop.Channel.AnalogChannel;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 using CoreStreamingDevice = Daqifi.Core.Device.DaqifiStreamingDevice;
@@ -51,12 +53,15 @@ public class ChannelCommandDisconnectRaceTests
     public void Toggling_a_channel_as_a_serial_device_drops_does_not_end_the_app()
     {
         using var harness = Harness.Serial();
-        harness.Channel.IsActive = false;
+        harness.DisableChannel();
 
         harness.Device.AddChannel(harness.Channel);
 
         Assert.Equal(1, harness.Core.SendAttempts);
-        Assert.True(harness.Channel.IsActive);
+
+        // Core 2.0 records a channel change only when its command goes out, so the dropped send
+        // leaves the channel off: the app no longer claims a channel the device never enabled.
+        Assert.False(harness.Channel.IsActive);
     }
 
     [Fact]
@@ -67,7 +72,7 @@ public class ChannelCommandDisconnectRaceTests
         harness.Device.RemoveChannel(harness.Channel);
 
         Assert.Equal(1, harness.Core.SendAttempts);
-        Assert.False(harness.Channel.IsActive);
+        Assert.True(harness.Channel.IsActive, "A disable that never went out leaves the channel on.");
     }
 
     [Fact]
@@ -76,7 +81,7 @@ public class ChannelCommandDisconnectRaceTests
         // ProfilesPaneViewModel.ApplyProfileToDevices(activate: true). Its window is wider than
         // the channel pane's: a confirm overlay is awaited between the device snapshot and this.
         using var harness = Harness.Serial();
-        harness.Channel.IsActive = false;
+        harness.DisableChannel();
 
         harness.Device.AddChannels([harness.Channel]);
 
@@ -86,26 +91,29 @@ public class ChannelCommandDisconnectRaceTests
     [Fact]
     public void Deactivating_a_profile_as_a_serial_device_drops_does_not_end_the_app()
     {
-        // ApplyProfileToDevices(activate: false). Two commands, and the second must still be
-        // attempted after the first has failed — each is guarded on its own.
+        // ApplyProfileToDevices(activate: false). Core 2.0's DisableAllChannels sends one command
+        // per channel type the device has, and this one has analog inputs only.
         using var harness = Harness.Serial();
 
         harness.Device.RemoveAllChannels();
 
-        Assert.Equal(2, harness.Core.SendAttempts);
-        Assert.False(harness.Channel.IsActive);
+        Assert.Equal(1, harness.Core.SendAttempts);
+        Assert.True(harness.Channel.IsActive, "A disable that never went out leaves the channel on.");
     }
 
     [Fact]
     public void Toggling_a_channel_as_a_usb_device_drops_does_not_end_the_app()
     {
         using var harness = Harness.Usb();
-        harness.Channel.IsActive = false;
+        harness.DisableChannel();
 
         harness.Device.AddChannel(harness.Channel);
 
         Assert.Equal(1, harness.Core.SendAttempts);
-        Assert.True(harness.Channel.IsActive);
+
+        // Core 2.0 records a channel change only when its command goes out, so the dropped send
+        // leaves the channel off: the app no longer claims a channel the device never enabled.
+        Assert.False(harness.Channel.IsActive);
     }
 
     [Fact]
@@ -115,7 +123,7 @@ public class ChannelCommandDisconnectRaceTests
 
         harness.Device.RemoveAllChannels();
 
-        Assert.Equal(2, harness.Core.SendAttempts);
+        Assert.Equal(1, harness.Core.SendAttempts);
     }
 
     [Fact]
@@ -125,12 +133,15 @@ public class ChannelCommandDisconnectRaceTests
         // already wrapped Send. It is here so the consolidation cannot silently regress the
         // behaviour it was consolidated from.
         using var harness = Harness.Wifi();
-        harness.Channel.IsActive = false;
+        harness.DisableChannel();
 
         harness.Device.AddChannel(harness.Channel);
 
         Assert.Equal(1, harness.Core.SendAttempts);
-        Assert.True(harness.Channel.IsActive);
+
+        // Core 2.0 records a channel change only when its command goes out, so the dropped send
+        // leaves the channel off: the app no longer claims a channel the device never enabled.
+        Assert.False(harness.Channel.IsActive);
     }
 
     [Fact]
@@ -159,20 +170,38 @@ public class ChannelCommandDisconnectRaceTests
             Core = core;
             Device = device;
 
-            Channel = new FakeChannel("AI0", "SN-291") { IsActive = true };
+            // A real wrapper of the Core device's own channel: Core 2.0 commands only channels it
+            // described, and records their state itself. Enabled to start with, through Core.
+            _coreChannel = core.GetChannelsSnapshot().OfType<IAnalogChannel>().Single();
+            Channel = new AnalogChannel(device, _coreChannel) { Name = "AI0" };
             device.DataChannels.Add(Channel);
+            core.EnableChannel(_coreChannel);
+            Assert.True(Channel.IsActive);
 
             // Guard the arrangement: if the Core device were not connected, every wrapper would
             // return at its own connectivity check and none of these tests would touch the race.
             Assert.True(core.IsConnected);
+            core.ResetSendAttempts();
             core.FailSends = true;
+        }
+
+        private readonly IAnalogChannel _coreChannel;
+
+        /// <summary>Turns the channel off through Core before the drop, without counting the send.</summary>
+        public void DisableChannel()
+        {
+            Core.FailSends = false;
+            Core.DisableChannel(_coreChannel);
+            Assert.False(Channel.IsActive);
+            Core.ResetSendAttempts();
+            Core.FailSends = true;
         }
 
         public DroppedCoreDevice Core { get; }
 
         public IStreamingDevice Device { get; }
 
-        public FakeChannel Channel { get; }
+        public AnalogChannel Channel { get; }
 
         public static Harness Serial()
         {
@@ -197,6 +226,7 @@ public class ChannelCommandDisconnectRaceTests
             var transport = new ParkingTransport();
             var core = new DroppedCoreDevice(transport);
             core.Connect();
+            core.PopulateChannelsFromStatus(new DaqifiOutMessage { AnalogInPortNum = 1, AnalogInRes = 65535 });
             return (transport, core);
         }
 
@@ -216,10 +246,12 @@ public class ChannelCommandDisconnectRaceTests
     /// after the caller's connectivity guard had already passed.
     /// </summary>
     private sealed class DroppedCoreDevice(IStreamTransport transport)
-        : CoreStreamingDevice("core-291", transport, NullLogger.Instance)
+        : TestCoreDevice("core-291", transport, NullLogger.Instance)
     {
         /// <summary>Commands that reached Core, whether or not they were allowed to fail.</summary>
         public int SendAttempts { get; private set; }
+
+        public void ResetSendAttempts() => SendAttempts = 0;
 
         public bool FailSends { get; set; }
 
@@ -260,7 +292,7 @@ public class ChannelCommandDisconnectRaceTests
     }
 
     /// <summary>
-    /// The least transport that lets Core reach <see cref="ConnectionStatus.Connected"/>. Reads
+    /// The least transport that lets Core reach <see cref="DeviceState.Connected"/>. Reads
     /// park until disposal so Core's consumer thread sits idle rather than spinning on an
     /// end-of-stream; nothing is written, because <see cref="DroppedCoreDevice"/> never gets that
     /// far.
@@ -279,15 +311,18 @@ public class ChannelCommandDisconnectRaceTests
 
         public void CloseStream() => _stream.Dispose();
 
-        public Task ConnectAsync() => ConnectAsync(null);
+        // False, as Core 1.x read every transport that was not its own serial one: the tests
+        // written against it expect a network link. Core 2.0 asks the transport.
+        public bool IsUsbConnection { get; init; }
 
-        public Task ConnectAsync(ConnectionRetryOptions? retryOptions)
+        public Task ConnectAsync(ConnectionRetryOptions? retryOptions = null, CancellationToken cancellationToken = default)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             Connect();
             return Task.CompletedTask;
         }
 
-        public Task DisconnectAsync()
+        public Task DisconnectAsync(CancellationToken cancellationToken = default)
         {
             Disconnect();
             return Task.CompletedTask;
