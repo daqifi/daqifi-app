@@ -443,7 +443,7 @@ public class SdCardFailureClassifierTests
     /// <summary>A genuine SQLITE_FULL, from an in-memory database capped at two pages.</summary>
     internal static SqliteException RealSqliteFull()
     {
-        using var connection = new SqliteConnection("Data Source=:memory:");
+        using var connection = new SqliteConnection(TestDatabase.ConnectionString(":memory:"));
         connection.Open();
         using var command = connection.CreateCommand();
         command.CommandText = "PRAGMA max_page_count = 2; CREATE TABLE t (v BLOB);";
