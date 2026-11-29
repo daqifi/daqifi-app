@@ -5,6 +5,7 @@ using System.Xml.Linq;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Daqifi.Avalonia.Tests.Device;
+using Daqifi.Avalonia.Tests.ViewModels;
 using Daqifi.Desktop;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels;
@@ -45,6 +46,10 @@ public sealed class MainWindowKeyBindingTests : IDisposable
 
     private readonly List<Desktop.Device.IStreamingDevice> _registered = [];
 
+    // Before anything can touch LoggingManager.Instance (Dispose does): a Lazy that first runs
+    // without the app host caches that failure for the rest of the test process.
+    public MainWindowKeyBindingTests() => Daqifi.Desktop.App.InitializeMobile();
+
     public void Dispose()
     {
         try { LoggingManager.Instance.Active = false; } catch { /* best-effort cleanup */ }
@@ -55,11 +60,7 @@ public sealed class MainWindowKeyBindingTests : IDisposable
         }
     }
 
-    private static DaqifiViewModel NewViewModel()
-    {
-        App.InitializeMobile();
-        return new DaqifiViewModel(new NullDialogService());
-    }
+    private static DaqifiViewModel NewViewModel() => new(new NullDialogService());
 
     // ---------------------------------------------------------------------------------------------
     // The XAML half
@@ -138,8 +139,8 @@ public sealed class MainWindowKeyBindingTests : IDisposable
     [Fact]
     public void Each_shortcut_uses_the_platform_command_modifier()
     {
-        var other = new PlatformHotkeyConfiguration().CommandModifiers;
-        var mac = PlatformHotkeyConfiguration.Apple.CommandModifiers;
+        var other = OtherPlatforms.CommandModifiers;
+        var mac = MacPlatform.CommandModifiers;
 
         foreach (var shortcut in Shortcuts())
         {
@@ -171,8 +172,8 @@ public sealed class MainWindowKeyBindingTests : IDisposable
 
         Assert.Equal(shortcuts.Count, shortcuts.Select(s => s.Default).Distinct().Count());
 
-        var otherTextGestures = TextEditingGestures(new PlatformHotkeyConfiguration());
-        var macTextGestures = TextEditingGestures(PlatformHotkeyConfiguration.Apple);
+        var otherTextGestures = TextEditingGestures(OtherPlatforms);
+        var macTextGestures = TextEditingGestures(MacPlatform);
         Assert.NotEmpty(otherTextGestures);
         Assert.NotEmpty(macTextGestures);
 
@@ -182,6 +183,15 @@ public sealed class MainWindowKeyBindingTests : IDisposable
             Assert.DoesNotContain(shortcut.MacOS, macTextGestures);
         }
     }
+
+    // Avalonia's own per-platform defaults. Both members are [PrivateApi], which the reference
+    // assembly leaves out, so they are reached by reflection: if Avalonia drops them this fails
+    // loudly rather than falling back to a list copied into this file.
+    private static PlatformHotkeyConfiguration OtherPlatforms =>
+        (PlatformHotkeyConfiguration)typeof(PlatformHotkeyConfiguration).GetConstructor(Type.EmptyTypes)!.Invoke(null);
+
+    private static PlatformHotkeyConfiguration MacPlatform =>
+        (PlatformHotkeyConfiguration)typeof(PlatformHotkeyConfiguration).GetProperty("Apple")!.GetValue(null)!;
 
     private static HashSet<KeyGesture> TextEditingGestures(PlatformHotkeyConfiguration configuration) =>
         typeof(PlatformHotkeyConfiguration)
