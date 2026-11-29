@@ -403,6 +403,97 @@ public sealed class ExportRememberedChoicesTests : IDisposable
         Assert.True(File.Exists(Path.Combine(_documents, "Run (4).csv")));
     }
 
+    /// <summary>
+    /// The reviewer's case on PR #722: Browse to a FREE name, so the save panel asks nothing; then a
+    /// file is made at that path before Export. The panel never asked to replace it, so it is kept.
+    /// </summary>
+    [Fact]
+    public async Task A_file_made_after_a_free_name_was_picked_is_not_replaced()
+    {
+        var session = SeedSession("Pump test", samples: 3);
+        var fresh = Path.Combine(_documents, "fresh.csv");
+        var viewModel = OpenSingle(session);
+        viewModel.AcceptPickedFile(fresh);
+        File.WriteAllText(fresh, "a measurement made after Browse");
+
+        await viewModel.ExportLoggingSessionsCommand.ExecuteAsync(null);
+
+        Assert.False(viewModel.ExportSucceeded);
+        Assert.Contains("'fresh.csv' already exists, and it was not replaced", viewModel.ExportResultMessage, StringComparison.Ordinal);
+        Assert.Equal("a measurement made after Browse", File.ReadAllText(fresh));
+    }
+
+    /// <summary>
+    /// A file made at the destination DURING the export — after every check the dialog makes before
+    /// it writes — is kept as well: the final move does not replace a file the user did not confirm.
+    /// The file is made from inside the export, on its first database read after the pre-flight.
+    /// </summary>
+    [Fact]
+    public async Task A_file_made_during_the_export_is_not_replaced()
+    {
+        var session = SeedSession("Pump test", samples: 3);
+        var destination = Path.Combine(_documents, "Pump test.csv");
+        var contexts = new ActOnContext(_contexts, call: 2, () => File.WriteAllText(destination, "made mid-export"));
+        var viewModel = new ExportDialogViewModel(contexts, session.ID, _ => session.Name);
+        viewModel.ApplyRememberedChoices(NewStore(), _documents);
+        Assert.Equal(destination, viewModel.ExportFilePath);
+
+        await viewModel.ExportLoggingSessionsCommand.ExecuteAsync(null);
+
+        Assert.True(contexts.Acted);
+        Assert.False(viewModel.ExportSucceeded);
+        Assert.Equal(
+            "'Pump test.csv' already exists, and it was not replaced. To replace it, press Browse and choose it there. Or type another name.",
+            viewModel.ExportResultMessage);
+        Assert.Equal("made mid-export", File.ReadAllText(destination));
+        Assert.DoesNotContain(Directory.GetFiles(_documents), f => Path.GetFileName(f).StartsWith("daqifi-exporting-", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// The same in Export All: a file made at one session's free name mid-export is kept, that
+    /// session is named as not exported, and the other session is still written.
+    /// </summary>
+    [Fact]
+    public async Task Export_all_keeps_a_file_made_at_a_session_name_during_the_export()
+    {
+        var first = SeedSession("One", samples: 3);
+        var second = SeedSession("Two", samples: 3);
+        var secondFile = Path.Combine(_documents, "Two.csv");
+        // Calls 1 and 2 look the two sessions up; call 3 is the first session's export.
+        var contexts = new ActOnContext(_contexts, call: 3, () => File.WriteAllText(secondFile, "made mid-export"));
+        var viewModel = new ExportDialogViewModel(contexts, new[] { first, second }) { ExportFilePath = _documents };
+
+        await viewModel.ExportLoggingSessionsCommand.ExecuteAsync(null);
+
+        Assert.True(contexts.Acted);
+        Assert.False(viewModel.ExportSucceeded);
+        Assert.Equal(
+            "Exported 1 of 2 sessions. 'Two.csv' already exists, and it was not replaced. Export again to write the session under a free name.",
+            viewModel.ExportResultMessage);
+        Assert.Equal("made mid-export", File.ReadAllText(secondFile));
+        Assert.Contains("AI0", File.ReadAllText(Path.Combine(_documents, "One.csv")), StringComparison.Ordinal);
+    }
+
+    /// <summary>Runs an action on the <c>call</c>-th database context the export asks for.</summary>
+    private sealed class ActOnContext(IDbContextFactory<LoggingContext> inner, int call, Action action)
+        : IDbContextFactory<LoggingContext>
+    {
+        private int _calls;
+
+        public bool Acted { get; private set; }
+
+        public LoggingContext CreateDbContext()
+        {
+            if (Interlocked.Increment(ref _calls) == call)
+            {
+                action();
+                Acted = true;
+            }
+
+            return inner.CreateDbContext();
+        }
+    }
+
     private LoggingSession SeedSession(string name, int samples = 1)
     {
         var id = ++_nextSessionId;

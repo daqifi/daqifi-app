@@ -372,14 +372,30 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
-    /// Takes the file the save panel returned. The panel itself asks before it gives back a file
-    /// that exists, so that path, and only that path, may replace an existing file.
+    /// Takes the file the save panel returned. The panel asks "Replace?" before it gives back a file
+    /// that exists, so a path that named a file at that moment, and only that path, may replace one.
+    /// A path that was free when the panel returned it got no such question: a file made there
+    /// afterwards is not the user's to lose (review of PR #722).
     /// </summary>
     internal void AcceptPickedFile(string path)
     {
-        _replaceConfirmedPath = path;
+        _replaceConfirmedPath = Path.Exists(path) ? path : null;
         ExportFilePath = path;
     }
+
+    /// <summary>
+    /// Whether the export may replace a file at <paramref name="filepath"/>: only when the user chose
+    /// that existing file in the save panel. Every other write fails rather than replace a file, up
+    /// to the final move (<see cref="OptimizedLoggingSessionExporter"/>'s <c>replaceExisting</c>).
+    /// </summary>
+    private bool ReplaceConfirmed(string filepath) =>
+        string.Equals(filepath, _replaceConfirmedPath, StringComparison.Ordinal);
+
+    /// <summary>What the user is told when the destination is a file the export may not replace.</summary>
+    private string AlreadyExistsMessage(string filepath) =>
+        $"'{Path.GetFileName(filepath)}' already exists, and it was not replaced. " + (_writesIntoFolder
+            ? "Export again to write the session under a free name."
+            : "To replace it, press Browse and choose it there. Or type another name.");
 
     /// <summary>
     /// True when a one-file export would replace a file that the user did not choose in the save
@@ -390,9 +406,7 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     /// writes gets a name that is free in the folder (<see cref="ExportFileNamer.NextCsvPath"/>).
     /// </summary>
     private bool IsUnconfirmedReplace(string filepath) =>
-        !_writesIntoFolder
-        && Path.Exists(filepath)
-        && !string.Equals(filepath, _replaceConfirmedPath, StringComparison.Ordinal);
+        !_writesIntoFolder && Path.Exists(filepath) && !ReplaceConfirmed(filepath);
 
     /// <summary>
     /// What the single-session save picker is opened with. The suggested name is the CSV name in the
@@ -529,8 +543,7 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
                     var reason = DescribeUnwritableDestination(filepath, out var probeError);
                     if (reason == null && IsUnconfirmedReplace(filepath))
                     {
-                        failureReason = $"'{Path.GetFileName(filepath)}' already exists. To replace it, press "
-                                        + "Browse and choose it there. Or type another name.";
+                        failureReason = AlreadyExistsMessage(filepath);
                         AppLogger.Instance.Information($"Export stopped: {failureReason}");
                         return;
                     }
@@ -567,8 +580,18 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
                         // session's file is staged and moved into place only on success, so the
                         // failed one left nothing, and the next one is as safe to try as the first.
                         // A cancel is not a failure: it still ends the run, from the catch below.
-                        failures.Add(new ExportFailure(filepath, ex));
-                        LogSessionFailure(session.ID, filepath, ex);
+                        // A file that appeared at the destination after the checks above, which the
+                        // final move refused to replace. Said plainly, and not an error to report.
+                        var appeared = ex is IOException && !ReplaceConfirmed(filepath) && Path.Exists(filepath);
+                        failures.Add(new ExportFailure(filepath, ex, appeared ? AlreadyExistsMessage(filepath) : null));
+                        if (appeared)
+                        {
+                            AppLogger.Instance.Warning(ex, $"Export of session {session.ID} did not replace '{filepath}', which appeared during the export.");
+                        }
+                        else
+                        {
+                            LogSessionFailure(session.ID, filepath, ex);
+                        }
                     }
                 }
             }, cancellationToken);
@@ -754,7 +777,8 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     private bool ExportAllSamples(LoggingSession session, string filepath, IProgress<int> progress, CancellationToken cancellationToken, int sessionIndex, int totalSessions)
     {
         var loggingSessionExporter = new OptimizedLoggingSessionExporter(_loggingContext);
-        return loggingSessionExporter.ExportLoggingSession(session, filepath, ExportRelativeTime, progress, cancellationToken, sessionIndex, totalSessions);
+        return loggingSessionExporter.ExportLoggingSession(session, filepath, ExportRelativeTime, progress, cancellationToken, sessionIndex, totalSessions,
+            replaceExisting: ReplaceConfirmed(filepath));
     }
 
     /// <returns>Whether the CSV was written; see <see cref="OptimizedLoggingSessionExporter.ExportAverageSamples"/>.</returns>
@@ -762,7 +786,8 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     private bool ExportAverageSamples(LoggingSession session, string filepath, IProgress<int> progress, CancellationToken cancellationToken, int sessionIndex, int totalSessions)
     {
         var loggingSessionExporter = new OptimizedLoggingSessionExporter(_loggingContext);
-        return loggingSessionExporter.ExportAverageSamples(session, filepath, AverageWindow, ExportRelativeTime, progress, cancellationToken, sessionIndex, totalSessions);
+        return loggingSessionExporter.ExportAverageSamples(session, filepath, AverageWindow, ExportRelativeTime, progress, cancellationToken, sessionIndex, totalSessions,
+            replaceExisting: ReplaceConfirmed(filepath));
     }
 
     /// <summary>
@@ -860,9 +885,9 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     /// (<c>daqifi-exporting-…</c>), which the user has never seen and cannot find.
     /// </remarks>
     private static string DescribeFailure(ExportFailure failure) =>
-        DestinationFailureClassifier.IsBlocked(failure.Error) || DestinationFailureClassifier.IsDiskFull(failure.Error)
+        failure.Message ?? (DestinationFailureClassifier.IsBlocked(failure.Error) || DestinationFailureClassifier.IsDiskFull(failure.Error)
             ? DestinationFailureClassifier.Describe(failure.Error, failure.Filepath, EXPORT_FILE)
-            : $"Could not export '{Path.GetFileName(failure.Filepath)}' because of an unexpected error. The log has the details.";
+            : $"Could not export '{Path.GetFileName(failure.Filepath)}' because of an unexpected error. The log has the details.");
 
     /// <summary>
     /// Logs one session that could not be written, once. A destination fault — including a path
@@ -884,8 +909,10 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
 
     /// <summary>
     /// One session whose file could not be written: the file it was going to, and why not.
+    /// <paramref name="Message"/> is what to tell the user, when it is known better than the
+    /// exception can say.
     /// </summary>
-    private sealed record ExportFailure(string Filepath, Exception Error);
+    private sealed record ExportFailure(string Filepath, Exception Error, string? Message = null);
 
     /// <summary>
     /// One session mapped to the file it will be written to.

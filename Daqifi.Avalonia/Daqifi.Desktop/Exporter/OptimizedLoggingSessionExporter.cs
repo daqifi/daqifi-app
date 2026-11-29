@@ -95,6 +95,7 @@ public class OptimizedLoggingSessionExporter
     /// <param name="cancellationToken">Token that aborts the export.</param>
     /// <param name="sessionIndex">Zero-based index of this session within a multi-session export.</param>
     /// <param name="totalSessions">Total number of sessions in this export run.</param>
+    /// <param name="replaceExisting">False to leave a file already at <paramref name="filepath"/> as it is and fail instead; see <see cref="RunExport"/>.</param>
     /// <returns>
     /// <c>true</c> when the CSV was written; <c>false</c> when the session held no data to export, in
     /// which case nothing was written and the destination still holds whatever it held before.
@@ -112,12 +113,13 @@ public class OptimizedLoggingSessionExporter
     /// </remarks>
     // @port: Daqifi.Desktop.Exporter.OptimizedLoggingSessionExporter.ExportLoggingSession
     public bool ExportLoggingSession(LoggingSession loggingSession, string filepath, bool exportRelativeTime,
-        IProgress<int> progress, CancellationToken cancellationToken, int sessionIndex, int totalSessions) =>
+        IProgress<int> progress, CancellationToken cancellationToken, int sessionIndex, int totalSessions,
+        bool replaceExisting = true) =>
         WriteCsv(loggingSession, filepath, new CsvExportOptions
         {
             Delimiter = _delimiter,
             UseRelativeTime = exportRelativeTime,
-        }, progress, cancellationToken, sessionIndex, totalSessions);
+        }, progress, cancellationToken, sessionIndex, totalSessions, replaceExisting);
 
     /// <summary>
     /// As <see cref="ExportLoggingSession"/>, but folds a FAILURE into the same false its sibling
@@ -166,6 +168,7 @@ public class OptimizedLoggingSessionExporter
     /// <param name="cancellationToken">Token that aborts the export.</param>
     /// <param name="sessionIndex">Zero-based index of this session within a multi-session export.</param>
     /// <param name="totalSessions">Total number of sessions in this export run.</param>
+    /// <param name="replaceExisting">False to leave a file already at <paramref name="filepath"/> as it is and fail instead; see <see cref="RunExport"/>.</param>
     /// <returns>As <see cref="ExportLoggingSession"/>: whether the CSV was written.</returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="averageQuantity"/> is not positive.</exception>
     /// <remarks>
@@ -179,7 +182,8 @@ public class OptimizedLoggingSessionExporter
     /// </remarks>
     // @port: Daqifi.Desktop.Exporter.OptimizedLoggingSessionExporter.ExportAverageSamples
     public bool ExportAverageSamples(LoggingSession session, string filepath, int averageQuantity,
-        bool exportRelativeTime, IProgress<int> progress, CancellationToken cancellationToken, int sessionIndex, int totalSessions)
+        bool exportRelativeTime, IProgress<int> progress, CancellationToken cancellationToken, int sessionIndex, int totalSessions,
+        bool replaceExisting = true)
     {
         // Thrown, not logged-and-returned, so it reaches the caller unchanged. A window of zero or
         // less cannot produce a single row, and the bare `return` this used to do was
@@ -193,7 +197,7 @@ public class OptimizedLoggingSessionExporter
             Delimiter = _delimiter,
             UseRelativeTime = exportRelativeTime,
             AverageWindow = averageQuantity,
-        }, progress, cancellationToken, sessionIndex, totalSessions);
+        }, progress, cancellationToken, sessionIndex, totalSessions, replaceExisting);
     }
     #endregion
 
@@ -205,7 +209,8 @@ public class OptimizedLoggingSessionExporter
     /// no source to build.
     /// </summary>
     private bool WriteCsv(LoggingSession session, string filepath, CsvExportOptions options,
-        IProgress<int> progress, CancellationToken cancellationToken, int sessionIndex, int totalSessions)
+        IProgress<int> progress, CancellationToken cancellationToken, int sessionIndex, int totalSessions,
+        bool replaceExisting = true)
     {
         var source = TryBuildSource(session);
         if (source == null)
@@ -213,7 +218,7 @@ public class OptimizedLoggingSessionExporter
             return false;
         }
 
-        RunExport(source, filepath, options, progress, cancellationToken, sessionIndex, totalSessions);
+        RunExport(source, filepath, options, progress, cancellationToken, sessionIndex, totalSessions, replaceExisting);
         return true;
     }
 
@@ -250,8 +255,15 @@ public class OptimizedLoggingSessionExporter
     }
 
     // @port: Daqifi.Desktop.Exporter.OptimizedLoggingSessionExporter.RunExport
+    /// <param name="replaceExisting">
+    /// False when the user did not agree to replace a file at <paramref name="filepath"/>: the final
+    /// move then fails with an <see cref="IOException"/> if a file is there by the time the export
+    /// finishes — one that appeared after the dialog's checks, during a long export, say — and that
+    /// file is left as it was (review of PR #722).
+    /// </param>
     private static void RunExport(ISampleSource source, string filepath, CsvExportOptions options,
-        IProgress<int> progress, CancellationToken cancellationToken, int sessionIndex, int totalSessions)
+        IProgress<int> progress, CancellationToken cancellationToken, int sessionIndex, int totalSessions,
+        bool replaceExisting)
     {
         // Fold the [0..100] per-session progress that core reports into the
         // overall (sessionIndex + p/100) * (100/totalSessions) shape the dialog
@@ -294,7 +306,7 @@ public class OptimizedLoggingSessionExporter
                     .GetResult();
             }
 
-            File.Move(stagingPath, filepath, overwrite: true);
+            File.Move(stagingPath, filepath, overwrite: replaceExisting);
         }
         catch
         {
