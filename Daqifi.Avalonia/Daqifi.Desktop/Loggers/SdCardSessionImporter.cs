@@ -10,6 +10,7 @@ using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Logger;
+using Daqifi.Desktop.ViewModels; // SdCardFailureClassifier.ClassifyLocalStorageFault (a full disk is not an Error)
 using EFCore.BulkExtensions;
 using Microsoft.EntityFrameworkCore;
 using ChannelType = Daqifi.Core.Channel.ChannelType;
@@ -667,16 +668,21 @@ public class SdCardSessionImporter : ISdCardSessionImporter
     /// </param>
     /// <param name="context">What the importer did about it, which is logged unchanged.</param>
     /// <remarks>
-    /// Warning for a file the parser refused, Error for everything else — the same rule
-    /// <c>DeviceLogsViewModel.LogFailure</c> applies to the device-side conditions, and the one
-    /// #412 applies to a NaN reading. The line is still written in full for either: this decides
-    /// whether a bad file pages the team, not whether it is recorded.
+    /// Warning for a file the parser refused or a full disk on this computer, Error for everything
+    /// else — the same rule <c>DeviceLogsViewModel.LogFailure</c> applies to the device-side
+    /// conditions, and the one #412 applies to a NaN reading. The line is still written in full
+    /// for either: this decides whether a bad file or a full disk pages the team, not whether it
+    /// is recorded (#698).
     /// </remarks>
     private void LogImportFailure(Exception ex, SdCardLogParseFailure? parseFailure, string context)
     {
         if (parseFailure != null)
         {
             _logger.Warning(ex, $"{context}. {parseFailure.Explanation}");
+        }
+        else if (SdCardFailureClassifier.ClassifyLocalStorageFault(ex) is { IsExpectedDeviceCondition: true } diskFull)
+        {
+            _logger.Warning(ex, $"{context}. {diskFull.Guidance}");
         }
         else
         {

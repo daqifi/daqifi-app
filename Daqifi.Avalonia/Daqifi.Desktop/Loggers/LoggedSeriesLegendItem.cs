@@ -41,6 +41,13 @@ public partial class LoggedSeriesLegendItem : ObservableObject
     [ObservableProperty]
     private OxyColor _seriesColor;
 
+    /// <summary>
+    /// Statistics of this series over the plot's visible time range, kept current by
+    /// <see cref="DatabaseLogger"/>. <see cref="VisibleRangeStats.Empty"/> while the series is hidden.
+    /// </summary>
+    [ObservableProperty]
+    private VisibleRangeStats _visibleStats = VisibleRangeStats.Empty;
+
     private bool _isVisible;
     // @port: Daqifi.Desktop.Logger.LoggedSeriesLegendItem.IsVisible
     public bool IsVisible

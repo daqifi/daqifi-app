@@ -426,15 +426,28 @@
                 </ItemsControl.ItemsPanel>
                 <ItemsControl.ItemTemplate>
                   <DataTemplate x:DataType="IBrush">
-                    <Button Width="44"
-                            Height="44"
-                            Margin="0,0,8,8"
-                            CornerRadius="8"
-                            BorderBrush="{DynamicResource BorderDim}"
-                            BorderThickness="1"
-                            Background="{Binding}"
-                            Command="{Binding $parent[ItemsControl].DataContext.SetColorCommand}"
-                            CommandParameter="{Binding}" />
+                    <!-- 52 = the 44 swatch + the 8 gap it had as a margin, so the pitch is
+                         unchanged; the ring marks the channel's current colour, as on desktop. -->
+                    <Grid Width="52" Height="52">
+                      <Border CornerRadius="11"
+                              BorderBrush="{DynamicResource TextPrimary}"
+                              BorderThickness="2">
+                        <Border.IsVisible>
+                          <MultiBinding Converter="{StaticResource BrushColorMatch}">
+                            <Binding />
+                            <Binding Path="$parent[ItemsControl].DataContext.SelectedChannel.ChannelColorBrush" />
+                          </MultiBinding>
+                        </Border.IsVisible>
+                      </Border>
+                      <Button Width="44"
+                              Height="44"
+                              CornerRadius="8"
+                              BorderBrush="{DynamicResource BorderDim}"
+                              BorderThickness="1"
+                              Background="{Binding}"
+                              Command="{Binding $parent[ItemsControl].DataContext.SetColorCommand}"
+                              CommandParameter="{Binding}" />
+                    </Grid>
                   </DataTemplate>
                 </ItemsControl.ItemTemplate>
               </ItemsControl>

@@ -12,7 +12,7 @@ namespace Daqifi.Avalonia.Tests.ViewModels;
 /// per-device pruning compare.
 /// </summary>
 /// <remarks>
-/// The probe that calls <c>AddWifiNotification</c> talks to a board, so these call the method
+/// The probe that calls <c>WifiFirmwareProbe.AddNotification</c> talks to a board, so these call the method
 /// directly, as <c>ScaleResultsRejectedNoticeTests</c> does for its notice.
 /// </remarks>
 [Collection(AppHostCollection.Name)]
@@ -35,7 +35,7 @@ public class WifiModuleNoticeSerialTests
     {
         var viewModel = NewViewModel();
 
-        viewModel.AddWifiNotification(Board(BenchDecimal), "Unknown");
+        viewModel.WifiFirmwareProbe.AddNotification(Board(BenchDecimal), "Unknown");
 
         var notice = Assert.Single(viewModel.NotificationList);
         Assert.StartsWith($"Device {BenchIdnHex}: WiFi module firmware could not be read", notice.Message);
@@ -47,7 +47,7 @@ public class WifiModuleNoticeSerialTests
     {
         var viewModel = NewViewModel();
 
-        viewModel.AddWifiNotification(Board(BenchDecimal), "Unknown");
+        viewModel.WifiFirmwareProbe.AddNotification(Board(BenchDecimal), "Unknown");
 
         Assert.Equal(BenchDecimal, Assert.Single(viewModel.NotificationList).DeviceSerialNo);
     }
@@ -57,8 +57,8 @@ public class WifiModuleNoticeSerialTests
     {
         var viewModel = NewViewModel();
 
-        viewModel.AddWifiNotification(Board(BenchDecimal), "Unknown");
-        viewModel.AddWifiNotification(Board(BenchDecimal), "19.5.4");
+        viewModel.WifiFirmwareProbe.AddNotification(Board(BenchDecimal), "Unknown");
+        viewModel.WifiFirmwareProbe.AddNotification(Board(BenchDecimal), "19.5.4");
 
         var notice = Assert.Single(viewModel.NotificationList);
         Assert.StartsWith($"Device {BenchIdnHex}: WiFi module firmware is out of date (19.5.4)", notice.Message);
@@ -73,7 +73,7 @@ public class WifiModuleNoticeSerialTests
     {
         var viewModel = NewViewModel();
 
-        viewModel.AddWifiNotification(Board("SN-0001", friendlyName: "12345"), "Unknown");
+        viewModel.WifiFirmwareProbe.AddNotification(Board("SN-0001", friendlyName: "12345"), "Unknown");
 
         Assert.StartsWith("Device SN-0001: ", Assert.Single(viewModel.NotificationList).Message);
     }

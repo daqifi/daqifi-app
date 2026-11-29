@@ -54,6 +54,13 @@ public interface ILoggingSessionListHost
     bool IsLoggingActive { get; }
 
     /// <summary>
+    /// True after logging stops until the stopped session is saved: its buffered samples and its
+    /// sample count are written in the background. Gates the "delete all" path too (#698).
+    /// Downstream addition.
+    /// </summary>
+    bool IsSavingSession { get; }
+
+    /// <summary>
     /// The app's one <see cref="SessionStoreGate"/>, which every import claims before it writes
     /// sessions into the database (#682). The "delete all" purge claims it before it replaces the
     /// database file, so the purge and an import never overlap, in either order. Downstream addition.

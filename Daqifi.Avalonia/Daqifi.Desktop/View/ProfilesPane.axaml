@@ -659,6 +659,15 @@
                                     </Panel>
                                 </Button>
 
+                                <!-- Downstream-only: no upstream counterpart. -->
+                                <Button Content="DUPLICATE PROFILE"
+                                        Margin="0,0,0,8"
+                                        Theme="{StaticResource PillButton}"
+                                        ToolTip.Tip="Save a copy of this profile under a new name. The copy is not activated."
+                                        AutomationProperties.AutomationId="DuplicateProfileButton"
+                                        Command="{Binding DuplicateProfileCommand}"
+                                        CommandParameter="{Binding SelectedProfile}"/>
+
                                 <Button Content="DELETE PROFILE"
                                         Theme="{StaticResource DangerPillButton}"
                                         AutomationProperties.AutomationId="DeleteProfileButton"
@@ -843,10 +852,19 @@
                         <Button Content="CANCEL"
                                 Theme="{StaticResource PillButton}"
                                 Command="{Binding ConfirmOverlay.NegativeCommand}"/>
+                        <!-- Affirmative is one of two styles depending on whether the
+                             confirmed action is destructive (DELETE is, SWITCH is not); only
+                             one is visible at a time. Same pattern as LoggedDataPanePrototype. -->
                         <Button Content="{Binding ConfirmOverlay.AffirmativeLabel}"
                                 Theme="{StaticResource AccentPillButton}"
                                 Margin="10,0,0,0"
-                                Command="{Binding ConfirmOverlay.AffirmativeCommand}"/>
+                                Command="{Binding ConfirmOverlay.AffirmativeCommand}"
+                                IsVisible="{Binding !ConfirmOverlay.AffirmativeIsDestructive}"/>
+                        <Button Content="{Binding ConfirmOverlay.AffirmativeLabel}"
+                                Theme="{StaticResource DangerPillButton}"
+                                Margin="10,0,0,0"
+                                Command="{Binding ConfirmOverlay.AffirmativeCommand}"
+                                IsVisible="{Binding ConfirmOverlay.AffirmativeIsDestructive}"/>
                     </StackPanel>
                 </StackPanel>
             </Border>

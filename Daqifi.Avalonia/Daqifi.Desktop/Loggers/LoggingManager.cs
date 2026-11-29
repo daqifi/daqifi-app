@@ -9,6 +9,7 @@ using Daqifi.Desktop.Models;
 using Daqifi.Desktop.Common.Loggers;
 using System.Globalization;
 using System.IO;
+using System.Xml;
 using System.Xml.Linq;
 using System.Collections.ObjectModel;
 using Microsoft.EntityFrameworkCore;
@@ -758,25 +759,29 @@ public partial class LoggingManager : ObservableObject
     /// after it, while the update path omitted <c>&lt;Channels&gt;</c> when no channel was active
     /// and ordered the two the other way round. The reader carried a comment explaining the
     /// difference; it now only has to explain the older files.
+    /// <para>
+    /// Every text value goes through <see cref="XmlText"/>, because one character that XML cannot
+    /// hold made <c>XDocument.Save</c> throw and the whole profile was not saved (see that method).
+    /// </para>
     /// </remarks>
     private static XElement BuildProfileElement(Profile profile) =>
         new("Profile",
-            new XElement("Name", profile.Name),
+            new XElement("Name", XmlText(profile.Name)),
             new XElement("ProfileID", profile.ProfileId),
             new XElement("CreatedOn", profile.CreatedOn),
             new XElement("Devices",
                 from device in profile.Devices
                 select new XElement("Device",
-                    new XElement("DeviceName", device.DeviceName),
-                    new XElement("DevicePartNumber", device.DevicePartName),
-                    new XElement("MACAddress", device.MacAddress),
-                    new XElement("DeviceSerialNo", device.DeviceSerialNo),
+                    new XElement("DeviceName", XmlText(device.DeviceName)),
+                    new XElement("DevicePartNumber", XmlText(device.DevicePartName)),
+                    new XElement("MACAddress", XmlText(device.MacAddress)),
+                    new XElement("DeviceSerialNo", XmlText(device.DeviceSerialNo)),
                     new XElement("Channels",
                         from channel in device.Channels
                         where channel.IsChannelActive
                         select new XElement("Channel",
-                            new XElement("Name", channel.Name),
-                            new XElement("Type", channel.Type),
+                            new XElement("Name", XmlText(channel.Name)),
+                            new XElement("Type", XmlText(channel.Type)),
                             new XElement("IsActive", channel.IsChannelActive),
                             // Left out when unknown, so a file stays in the shape older readers know.
                             channel.Index is int index ? new XElement("Index", index) : null
@@ -786,6 +791,50 @@ public partial class LoggingManager : ObservableObject
                 )
             )
         );
+
+    /// <summary>
+    /// <paramref name="text"/> with each character that XML 1.0 cannot hold replaced by U+FFFD,
+    /// the Unicode replacement character.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <c>XDocument.Save</c> throws <see cref="ArgumentException"/> for a control character such as
+    /// U+0007, for a lone surrogate such as U+D800 and for U+FFFE and U+FFFF. Only the profile
+    /// name is checked before a save (the Profiles pane refuses it). A channel name comes from the
+    /// NAME box, which takes anything the user pastes, and the device fields come from the board.
+    /// So one such character in one channel name stopped the whole profile saving, and the only
+    /// trace was an error in the log.
+    /// </para>
+    /// <para>
+    /// Replace, not drop: the rest of the name stays as it was, the user can see where the
+    /// character was, and two names that differed only by that character do not both become the
+    /// shorter name. U+FFFD is valid XML, so the name reads back the same and saves again
+    /// unchanged. A valid surrogate pair, such as an emoji, is kept.
+    /// </para>
+    /// </remarks>
+    // Downstream-only: upstream let the writer throw.
+    internal static string? XmlText(string? text)
+    {
+        if (text is null || text.All(XmlConvert.IsXmlChar))
+        {
+            return text;
+        }
+
+        var chars = text.ToCharArray();
+        for (var i = 0; i < chars.Length; i++)
+        {
+            if (i + 1 < chars.Length && XmlConvert.IsXmlSurrogatePair(chars[i + 1], chars[i]))
+            {
+                i++;
+            }
+            else if (!XmlConvert.IsXmlChar(chars[i]))
+            {
+                chars[i] = '\uFFFD';
+            }
+        }
+
+        return new string(chars);
+    }
 
     /// <summary>
     /// Finds a profile element by id, tolerating entries with no <c>&lt;ProfileID&gt;</c> at all —

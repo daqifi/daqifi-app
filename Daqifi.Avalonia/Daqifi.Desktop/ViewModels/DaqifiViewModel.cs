@@ -23,7 +23,6 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Daqifi.Core.Firmware;
 using Daqifi.Desktop.Device.Firmware;
 using Daqifi.Desktop.Device.SerialDevice;
-using IWifiChipInfoProvider = Daqifi.Core.Firmware.IWifiChipInfoProvider;
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.ComponentModel;
@@ -226,48 +225,10 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     private readonly FirmwareUpdateCoordinator _firmwareCoordinator;
 
     /// <summary>
-    /// Keys (serial number, falling back to COM port) of USB devices whose WiFi firmware
-    /// has already been probed this connection. Prevents the connect-time probe — which
-    /// powers on the WiFi module and can take several seconds — from re-running on every
-    /// UI refresh. Entries are pruned when their device disconnects. Case-insensitive to
-    /// match the casing used elsewhere for serial numbers / COM keys.
+    /// The connect-time WiFi module probe: its once-per-connection cache, cancellation and notices.
+    /// Internal so tests can drive it through the shell that wires it.
     /// </summary>
-    private readonly HashSet<string> _wifiFirmwareCheckedDevices = new(StringComparer.OrdinalIgnoreCase);
-
-    // Cancels an in-flight WiFi firmware probe. A probe powers on the WiFi module and runs a
-    // multi-second SCPI exchange; if a firmware flash starts while one is in flight it corrupts
-    // the bootloader handshake, so the flash commands cancel it before touching the device.
-    private CancellationTokenSource? _wifiCheckCts;
-
-    // Guards against overlapping probes. CheckWifiFirmwareAsync is fire-and-forget from the
-    // ConnectedDevices change handler (UI thread); a second change firing before the first probe's
-    // awaits finish would race on the cache / dispose the in-flight CTS out from under it.
-    // 0 = idle, 1 = a probe pass is running. Interlocked single-flight guard (see CheckWifiFirmwareAsync).
-    private int _wifiCheckInProgress;
-
-    // The currently-running probe task (null when none). A flash awaits this after cancelling so an
-    // in-flight POWer:STATe 1 / GETChipInfo? exchange is fully unwound before the device enters WiFi
-    // update mode — cancelling the token alone does NOT abort an SCPI write already on the wire, and
-    // any byte that lands while the WINC is bridging corrupts the program (bricks the module).
-    private Task? _wifiProbeTask;
-
-    /// <summary>
-    /// How the connect-time WiFi probe asks "am I on the UI thread?". Nothing in the app reassigns
-    /// it. It is a field only so that a test can replace it by reflection (not <c>readonly</c>, for
-    /// the same reason as <c>DatabaseLogger._marshalToUiThread</c>). The default is the same
-    /// <c>Dispatcher.UIThread.CheckAccess()</c> call that the probe made before, at the same two
-    /// points, so the shipping path does not change. The lambda reads the dispatcher only when it
-    /// runs, so making the view model does not touch it.
-    ///
-    /// <para>The seam is necessary. Outside a running Avalonia application the dispatcher binds to
-    /// the first thread that touches it and is never pumped. In the full test suite another test
-    /// touches it first, so the probe takes the <c>InvokeAsync</c> branch, which never completes:
-    /// without this seam, <c>WifiChipInfoRetryStatusTests</c>' connect-time test timed out after
-    /// 10 s (run alone, it passed). With an answer of "yes", the test runs the real probe on a thread
-    /// that stands in for the UI thread, and shows that the probe does not write the firmware status
-    /// line (issue #308, #241).</para>
-    /// </summary>
-    private Func<bool> _checkUiThreadAccess = static () => Dispatcher.UIThread.CheckAccess();
+    internal WifiFirmwareProbe WifiFirmwareProbe { get; }
 
     private readonly LoggingSessionListViewModel _loggingSessionList;
     private ConnectionDialogViewModel? _connectionDialogViewModel;
@@ -283,6 +244,12 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     private CancellationTokenSource? _friendlyNameAppliedCts;
     private DispatcherTimer? _loggingElapsedTimer;
     private long? _loggingStartedAt;
+
+    /// <summary>
+    /// Reads the Live Graph legend's values 4 times a second, and runs only while a session streams.
+    /// </summary>
+    private DispatcherTimer? _legendValueTimer;
+    internal const int LEGEND_VALUE_INTERVAL_MS = 250;
 
     /// <summary>
     /// The clock <see cref="LoggingElapsed"/> is measured with. Monotonic, so a wall-clock change
@@ -320,6 +287,11 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     public ObservableCollection<IChannel> ActiveChannels { get; } = [];
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ActiveInputChannels
     public ObservableCollection<IChannel> ActiveInputChannels { get; } = [];
+
+    /// <summary>
+    /// The Live Graph legend's rows: <see cref="ActiveInputChannels"/>, each with its live value.
+    /// </summary>
+    public ObservableCollection<LegendChannelViewModel> LegendChannels { get; } = [];
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.LoggingSessions
     public ObservableCollection<LoggingSession> LoggingSessions => TryGetLoggingManager()?.LoggingSessions ?? _fallbackLoggingSessions;
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.HasLoggingSessions
@@ -1081,6 +1053,16 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             // grab the connected device when it reboots into the bootloader mid-update.
             watcher: App.ServiceProvider?.GetService<IBootloaderWatcher>());
 
+        WifiFirmwareProbe = new WifiFirmwareProbe(
+            ConnectionManager.Instance,
+            NotificationList,
+            refreshNotificationCount: () => NotificationCount = NotificationList.Count,
+            isDebugModeEnabled: () => IsDebugModeEnabled,
+            isFirmwareUploading: () => IsFirmwareUploading,
+            probeResultApplied: () => UpdateWifiFirmwareOnlyCommand.NotifyCanExecuteChanged(),
+            appLogger: _appLogger,
+            firmwareLogger: resolvedFirmwareLogger);
+
         // Logged-data session-list actions (display/export/delete + collection plumbing) live in the
         // list view model (issue #592). The view model keeps the bound properties + thin command
         // bindings and feeds the list through the ILoggingSessionListHost seam (implemented below);
@@ -1414,6 +1396,76 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         if (keep != nameof(IsLiveGraphSettingsOpen)) IsLiveGraphSettingsOpen = false;
         if (keep != nameof(IsLogSummaryOpen)) IsLogSummaryOpen = false;
     }
+
+    #region Keyboard shortcuts
+    // MainWindow.axaml binds these to its Window.KeyBindings. Avalonia asks CanExecute on every key
+    // press, so each guard is read fresh and needs no change notification. A modal dialog is its own
+    // window, so its keys never reach MainWindow; the in-pane confirm prompts are not, so every
+    // shortcut here is off while one of them waits for an answer.
+    // Downstream-only: upstream had no keyboard shortcuts.
+
+    /// <summary>The <see cref="SelectedIndex"/> of the Live Graph tab in <c>MainWindow.axaml</c>.</summary>
+    internal const int LiveGraphTabIndex = 0;
+
+    /// <summary>The <see cref="SelectedIndex"/> of the Logged Data tab in <c>MainWindow.axaml</c>.</summary>
+    internal const int LoggedDataTabIndex = 1;
+
+    private bool CanUseShortcut() => !ConfirmOverlay.IsOpen && !FirmwareUpdateConfirm.IsOpen;
+
+    /// <summary>Ctrl/Cmd+1 to 5: shows the main tab at <paramref name="index"/>.</summary>
+    [RelayCommand(CanExecute = nameof(CanUseShortcut))]
+    private void SelectTab(int index) => SelectedIndex = index;
+
+    /// <summary>Ctrl/Cmd+comma: opens the Settings drawer.</summary>
+    [RelayCommand(CanExecute = nameof(CanUseShortcut))]
+    private void OpenAppSettings() => IsAppSettingsOpen = true;
+
+    /// <summary>Ctrl/Cmd+L: what a click on the logging toggle does, and only when it is enabled.</summary>
+    /// <remarks>
+    /// Once per press. A held key repeats its key-down, and each repeat would flip the run again: a
+    /// held shortcut could end with logging off, or split one run into several sessions. So the
+    /// shortcut is spent when it fires, until <see cref="ShortcutKeyReleased"/> sees a key go up.
+    /// </remarks>
+    [RelayCommand(CanExecute = nameof(CanToggleLoggingFromShortcut))]
+    private void ToggleLogging()
+    {
+        _toggleLoggingKeyHeld = true;
+        IsLogging = !IsLogging;
+    }
+
+    private bool _toggleLoggingKeyHeld;
+
+    private bool CanToggleLoggingFromShortcut() => CanUseShortcut() && CanToggleLogging && !_toggleLoggingKeyHeld;
+
+    /// <summary>
+    /// MainWindow runs this on every key-up, tunnelling, so a focused control cannot hide it. Any
+    /// key counts: macOS may not report the L key going up while Cmd is held, but it does report Cmd.
+    /// </summary>
+    [RelayCommand]
+    private void ShortcutKeyReleased() => _toggleLoggingKeyHeld = false;
+
+    /// <summary>Ctrl/Cmd+Shift+N: what the Devices pane's ADD DEVICE button does.</summary>
+    [RelayCommand(CanExecute = nameof(CanUseShortcut))]
+    private Task AddDevice() =>
+        ShowConnectionDialogCommand.CanExecute(null) ? ShowConnectionDialogCommand.ExecuteAsync(null) : Task.CompletedTask;
+
+    /// <summary>Ctrl/Cmd+0: resets the zoom of the plot on the tab that is showing.</summary>
+    [RelayCommand(CanExecute = nameof(CanResetZoom))]
+    private void ResetZoom()
+    {
+        if (SelectedIndex == LiveGraphTabIndex)
+        {
+            Plotter?.ResetZoomLiveGraphCommand.Execute(null);
+        }
+        else
+        {
+            DbLogger?.ResetZoomCommand.Execute(null);
+        }
+    }
+
+    private bool CanResetZoom() =>
+        CanUseShortcut() && SelectedIndex is LiveGraphTabIndex or LoggedDataTabIndex;
+    #endregion
 
     [RelayCommand]
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.DisconnectDevice
@@ -1825,7 +1877,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// subsequent flash can await it draining (see <see cref="QuiesceWifiFirmwareProbeAsync"/>) — that
     /// tracking is load-bearing for the "no SCPI on the bridging WINC during a flash" guarantee.
     /// Triggered on connect and when debug mode is enabled (the probe itself is debug-gated and a no-op
-    /// otherwise). All probe-start paths must go through here, never a bare <c>CheckWifiFirmwareAsync()</c>.
+    /// otherwise). All probe-start paths must go through here, never a bare <c>WifiFirmwareProbe.CheckAsync()</c>.
     /// </summary>
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.TriggerWifiFirmwareProbe
     private void TriggerWifiFirmwareProbe()
@@ -1835,13 +1887,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         // probe result also re-notifies once it lands).
         UpdateWifiFirmwareOnlyCommand.NotifyCanExecuteChanged();
 
-        var probe = CheckWifiFirmwareAsync();
-        // The re-entrancy guard returns an already-completed task when a probe is in progress; only
-        // track a task that actually started so the flash's quiesce awaits the real probe.
-        if (!probe.IsCompleted)
-        {
-            _wifiProbeTask = probe;
-        }
+        WifiFirmwareProbe.Start();
     }
 
     [RelayCommand]
@@ -1992,6 +2038,24 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             // this line is the one that says what the user was told about it.
             _appLogger.Warning(ex, $"SD card log file import refused: {parseFailure.Explanation}");
             await ShowMessage("Import Failed", parseFailure.BuildUserMessage(), MessageBoxButton.OK);
+        }
+        catch (Exception ex) when (SdCardFailureClassifier.ClassifyLocalStorageFault(ex) is { } storageFault)
+        {
+            // The session could not be saved on this computer: a full disk, or the database
+            // refused the write. The generic handler below told the user to verify the file, which
+            // is not the problem (#698). The sentence comes from the classifier the DEVICE LOGS
+            // import uses, so the two import paths say the same thing for one fault. Only a full
+            // disk is an expected condition (Warning, no Sentry issue).
+            if (storageFault.IsExpectedDeviceCondition)
+            {
+                _appLogger.Warning(ex, $"SD card log file import could not be saved: {storageFault.Guidance}");
+            }
+            else
+            {
+                _appLogger.Error(ex, "Error importing SD card log file");
+            }
+
+            await ShowMessage("Import Failed", storageFault.Guidance, MessageBoxButton.OK);
         }
         catch (Exception ex)
         {
@@ -2698,6 +2762,48 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     }
 
     /// <summary>
+    /// Starts the legend's value timer while a session streams, and stops it after. A stop reads the
+    /// values once more, so the legend keeps the last value the session saw.
+    /// </summary>
+    // Downstream-only: upstream's legend shows no value.
+    internal void UpdateLegendValueTimer(bool streaming)
+    {
+        if (streaming && _legendValueTimer == null)
+        {
+            _legendValueTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(LEGEND_VALUE_INTERVAL_MS) };
+            _legendValueTimer.Tick += OnLegendValueTimerTick;
+            _legendValueTimer.Start();
+        }
+        else if (!streaming && _legendValueTimer != null)
+        {
+            StopLegendValueTimer();
+            RefreshLegendValues();
+        }
+    }
+
+    /// <summary>Whether the legend's value timer is running. For tests.</summary>
+    internal bool IsLegendValueTimerRunning => _legendValueTimer != null;
+
+    private void OnLegendValueTimerTick(object? sender, EventArgs e) => RefreshLegendValues();
+
+    /// <summary>Reads each legend row's value. The legend timer's tick.</summary>
+    internal void RefreshLegendValues()
+    {
+        foreach (var row in LegendChannels)
+        {
+            row.RefreshValue();
+        }
+    }
+
+    private void StopLegendValueTimer()
+    {
+        if (_legendValueTimer == null) return;
+        _legendValueTimer.Stop();
+        _legendValueTimer.Tick -= OnLegendValueTimerTick;
+        _legendValueTimer = null;
+    }
+
+    /// <summary>
     /// Keeps the elapsed clock in step with <see cref="IsLogging"/>.
     /// </summary>
     /// <remarks>
@@ -2795,13 +2901,14 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                 // races the connection handshake. The WiFi version is shown inline on the device pane,
                 // so it must be populated on connect. A device with a blank/erased WINC simply times
                 // out → "unknown", which is the correct display. The per-connection guard
-                // (_wifiFirmwareCheckedDevices) keeps this to one probe each. Go through
+                // (in WifiFirmwareProbe) keeps this to one probe each. Go through
                 // TriggerWifiFirmwareProbe so the task is tracked for the pre-flash quiesce.
                 TriggerWifiFirmwareProbe();
                 break;
             case "SubscribedChannels":
                 ActiveChannels.Clear();
                 ActiveInputChannels.Clear();
+                LegendChannels.Clear();
 
                 // Sort channels naturally by name before adding to collections
                 var sortedChannels = LoggingManager.Instance.SubscribedChannels
@@ -2812,9 +2919,13 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                     if (!channel.IsOutput) // Condition changed to remove IsVisible filter
                     {
                         ActiveInputChannels.Add(channel);
+                        LegendChannels.Add(new LegendChannelViewModel(channel));
                     }
                     ActiveChannels.Add(channel);
                 }
+                break;
+            case nameof(LoggingManager.Active):
+                UpdateLegendValueTimer(LoggingManager.Instance.Active);
                 break;
             case nameof(LoggingManager.LoggingSessions):
                 _loggingSessionList.AttachCollection(LoggingManager.Instance.LoggingSessions);
@@ -3169,245 +3280,12 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// <c>POWer:STATe 1</c> / <c>GETChipInfo?</c> can land while the WINC is bridging and brick it.
     /// </summary>
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.QuiesceWifiFirmwareProbeAsync
-    public async Task QuiesceWifiFirmwareProbeAsync(CancellationToken cancellationToken = default)
-    {
-        CancelWifiFirmwareCheck();
-
-        var inflight = _wifiProbeTask;
-        if (inflight != null)
-        {
-            // CheckWifiFirmwareAsync already swallows cancellation/probe faults; this await just blocks
-            // until the probe's last SCPI exchange has returned (or been cancelled) so nothing overlaps.
-            // Honor the caller's token (the firmware-upload CTS) so a user CancelUpload() can interrupt
-            // this wait instead of being stuck behind a slow probe unwind.
-            try { await inflight.WaitAsync(cancellationToken).ConfigureAwait(false); }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
-            catch { /* probe outcome is irrelevant here; we only need it to have stopped touching the device */ }
-            _wifiProbeTask = null;
-        }
-    }
+    public Task QuiesceWifiFirmwareProbeAsync(CancellationToken cancellationToken = default) =>
+        WifiFirmwareProbe.QuiesceAsync(cancellationToken);
 
     #endregion
 
-    #region WiFi firmware probe and WiFi-only flash
-
-    /// <summary>
-    /// Probes the WiFi module firmware for each connected USB device and flags any whose
-    /// firmware is below <see cref="FirmwareUpdateCoordinator.MinimumWifiFirmwareVersion"/> — or whose
-    /// chip info cannot be read (<c>SYSTem:COMMunicate:LAN:GETChipInfo?</c> fails) — as needing a
-    /// WiFi-only flash. The probe powers on the WiFi module (<c>SYSTem:POWer:STATe 1</c>) and is run at
-    /// most once per device connection. Only USB-connected serial devices can be probed or flashed.
-    /// </summary>
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.CheckWifiFirmwareAsync
-    private async Task CheckWifiFirmwareAsync()
-    {
-        // Single-flight the probe: a second ConnectedDevices change before this one's awaits finish
-        // would race on _wifiFirmwareCheckedDevices and dispose the in-flight _wifiCheckCts out from
-        // under the first probe. Triggers are UI-thread today, but use Interlocked so the guard holds
-        // even if a probe continuation resumes off the UI thread.
-        if (Interlocked.Exchange(ref _wifiCheckInProgress, 1) == 1)
-        {
-            return;
-        }
-
-        try
-        {
-            await CheckWifiFirmwareCoreAsync();
-        }
-        catch (OperationCanceledException)
-        {
-            // Expected when a firmware flash starts and cancels the probe.
-        }
-        catch (Exception ex)
-        {
-            // Fire-and-forget (_ = CheckWifiFirmwareAsync()): swallow so an unexpected probe failure
-            // can't surface as an unobserved task exception. This is the unexpected path (per-device
-            // failures are handled in the loop), so log at Error to capture it in telemetry/Sentry.
-            _appLogger.Error(ex, "WiFi firmware probe failed unexpectedly.");
-        }
-        finally
-        {
-            Interlocked.Exchange(ref _wifiCheckInProgress, 0);
-        }
-    }
-
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.CheckWifiFirmwareCoreAsync
-    private async Task CheckWifiFirmwareCoreAsync()
-    {
-        // WiFi firmware is an advanced, debug-gated feature: normal users shouldn't see or worry about
-        // it. Gating the probe here means a non-debug session never queries the WINC at all — which also
-        // means a blank/fresh WINC is never touched on connect for those users.
-        if (!IsDebugModeEnabled)
-        {
-            return;
-        }
-
-        // Hard stop before touching any device: never probe while a flash is running. The probe sends
-        // SCPI (POWer:STATe 1 / GETChipInfo?); a byte landing on a WINC that is bridging for a flash
-        // corrupts the program and bricks the module. (The device only reconnects after it has rebooted
-        // out of bridge mode, so a post-flash reconnect is already a safe moment to probe.)
-        if (IsFirmwareUploading)
-        {
-            return;
-        }
-
-        // Fresh cancellation source for this probe pass; CancelWifiFirmwareCheck() (called when a
-        // firmware flash starts) aborts the in-flight SCPI exchange so it can never overlap the flash.
-        // Cancel (not just dispose) the prior source first.
-        _wifiCheckCts?.Cancel();
-        // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.Dispose
-        _wifiCheckCts?.Dispose();
-        _wifiCheckCts = new CancellationTokenSource();
-        var wifiCheckToken = _wifiCheckCts.Token;
-
-        // Snapshot the UI-owned ConnectedDevices list on the dispatcher: this probe is fire-and-forget
-        // and can resume on a thread-pool thread, while the list is mutated on the UI thread. One
-        // snapshot is reused for both the prune below and the loop, so we never enumerate the live list.
-        var connectedDevices = !_checkUiThreadAccess()
-            ? await Dispatcher.UIThread.InvokeAsync(() => ConnectionManager.Instance.ConnectedDevices.ToList())
-            : ConnectionManager.Instance.ConnectedDevices.ToList();
-
-        // Prune devices that have disconnected so a reconnect re-probes them. Case-insensitive to
-        // match _wifiFirmwareCheckedDevices and serial handling elsewhere.
-        var connectedKeys = connectedDevices
-            .Select(GetWifiCheckKey)
-            .Where(k => !string.IsNullOrWhiteSpace(k))
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        _wifiFirmwareCheckedDevices.RemoveWhere(k => !connectedKeys.Contains(k));
-
-        foreach (var device in connectedDevices)
-        {
-            // WiFi firmware can only be probed/flashed over USB on a serial device, and only on
-            // the Nyquist family (WINC1500 module). ESP32-based / unrecognized devices integrate
-            // WiFi into the SoC — GETChipInfo? returns non-version data — so skip them entirely.
-            if (device.ConnectionType != Device.ConnectionType.Usb ||
-                !device.HasWincWifiModule ||
-                device is not SerialStreamingDevice serialStreamingDevice ||
-                serialStreamingDevice is not IWifiChipInfoProvider lanChipProvider)
-            {
-                continue;
-            }
-
-            // Only probe a device that is still fully connected (it may have dropped during the settle
-            // wait), and never one that is mid firmware-update or the device currently being updated.
-            // Re-checked per-device because these can flip during the loop's awaits.
-            var deviceBeingUpdated = ConnectionManager.Instance.DeviceBeingUpdated;
-            if (!device.IsConnected
-                || IsFirmwareUploading
-                || wifiCheckToken.IsCancellationRequested
-                || (deviceBeingUpdated != null && ReferenceEquals(deviceBeingUpdated, device)))
-            {
-                continue;
-            }
-
-            var key = GetWifiCheckKey(device);
-            // Add() returns false if already present, so the probe runs once per connection.
-            // The synchronous Add before the first await guards against re-entrant UI refreshes.
-            if (string.IsNullOrWhiteSpace(key) || !_wifiFirmwareCheckedDevices.Add(key))
-            {
-                continue;
-            }
-
-            try
-            {
-                _appLogger.Information($"Checking WiFi module firmware for {key}.");
-
-                // SYSTem:POWer:STATe 1 — power on the WiFi module before GETChipInfo?.
-                serialStreamingDevice.PowerOnWifiModule();
-
-                // Core owns the retry loop; the budget is the coordinator's, shared so the
-                // connect-time probe and the during-a-flash probe can never disagree about how
-                // hard to try — the same reason WifiFirmwareNeedsFlash is shared below.
-                // Keep the whole probe result, not just .ChipInfo: when nothing was read, the
-                // result is the only record of WHY, and the outcome line below is the only one
-                // that survives the app's Information+ log floor (see DescribeUnreadableModule).
-                var probe = await lanChipProvider.GetWifiChipInfoWithRetryAsync(
-                    FirmwareUpdateCoordinator.WifiChipInfoRetryOptions,
-                    _firmwareLogger,
-                    wifiCheckToken);
-                var chipInfo = probe.ChipInfo;
-                var needsFlash = FirmwareUpdateCoordinator.WifiFirmwareNeedsFlash(chipInfo, out var reportedVersion);
-
-                // These mutate UI-bound state (device properties + the NotificationList collection),
-                // so marshal them onto the UI thread — the probe can resume on a thread-pool thread
-                // when the ConnectedDevices change that started it fired off the UI thread.
-                void ApplyResult()
-                {
-                    device.WifiFirmwareVersion = reportedVersion;
-                    device.IsWifiFirmwareOutdated = needsFlash;
-                    UpdateWifiFirmwareOnlyCommand.NotifyCanExecuteChanged();
-
-                    if (needsFlash && !string.IsNullOrWhiteSpace(device.DeviceSerialNo))
-                    {
-                        AddWifiNotification(device, reportedVersion);
-                    }
-                    else if (!needsFlash)
-                    {
-                        RemoveWifiNotification(device);
-                    }
-                }
-
-                if (!_checkUiThreadAccess())
-                {
-                    // InvokeAsync (awaited) rather than a blocking Invoke — this probe runs on a
-                    // thread-pool thread and shouldn't block it waiting on the UI thread. Avalonia's
-                    // InvokeAsync has no CancellationToken overload (WPF passed wifiCheckToken); the
-                    // loop re-checks the token before and after each device instead.
-                    await Dispatcher.UIThread.InvokeAsync(ApplyResult, DispatcherPriority.Normal);
-                }
-                else
-                {
-                    ApplyResult();
-                }
-
-                _appLogger.Information(needsFlash
-                    ? $"WiFi firmware for {key} needs a flash (reported: {reportedVersion}, minimum: {FirmwareUpdateCoordinator.MinimumWifiFirmwareVersion}){FirmwareUpdateCoordinator.DescribeUnreadableModule(probe)}."
-                    : $"WiFi firmware for {key} is up to date ({reportedVersion}).");
-            }
-            catch (OperationCanceledException)
-            {
-                // A firmware flash started and cancelled the probe — expected. Drop the key so the
-                // device is re-probed once it reconnects after the flash.
-                _appLogger.Information($"WiFi firmware check for {key} cancelled (firmware update in progress).");
-                _wifiFirmwareCheckedDevices.Remove(key);
-                return;
-            }
-            catch (Exception ex)
-            {
-                _appLogger.Warning($"WiFi firmware check failed for {key}: {ex.Message}");
-                // Allow a retry on a later UI refresh.
-                _wifiFirmwareCheckedDevices.Remove(key);
-            }
-        }
-    }
-
-    /// <summary>
-    /// Aborts any in-flight WiFi firmware probe. Called when a firmware flash begins so the
-    /// probe's SCPI exchange can never overlap the flash and corrupt the bootloader handshake.
-    /// </summary>
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.CancelWifiFirmwareCheck
-    private void CancelWifiFirmwareCheck()
-    {
-        try
-        {
-            _wifiCheckCts?.Cancel();
-        }
-        catch (ObjectDisposedException)
-        {
-            // Already disposed — nothing in flight.
-        }
-    }
-
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.GetWifiCheckKey
-    private static string? GetWifiCheckKey(IStreamingDevice device)
-    {
-        if (!string.IsNullOrWhiteSpace(device.DeviceSerialNo))
-        {
-            return device.DeviceSerialNo;
-        }
-
-        return (device as SerialStreamingDevice)?.PortName;
-    }
+    #region WiFi-only flash (the probe itself is WifiFirmwareProbe)
 
     [RelayCommand(CanExecute = nameof(CanUpdateWifiFirmwareOnly))]
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.UpdateWifiFirmwareOnly
@@ -3431,7 +3309,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
         ConnectionManager.Instance.DeviceBeingUpdated = SelectedDevice;
 
-        CancelWifiFirmwareCheck();
+        WifiFirmwareProbe.Cancel();
         _appLogger.AddBreadcrumb("firmware", $"WiFi-only firmware update started for {serialStreamingDevice.Name}");
 
         try
@@ -3458,12 +3336,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
             // Clear the outdated state and allow a fresh probe on reconnect.
             SelectedDevice.IsWifiFirmwareOutdated = false;
-            RemoveWifiNotification(SelectedDevice);
-            var key = GetWifiCheckKey(SelectedDevice);
-            if (!string.IsNullOrWhiteSpace(key))
-            {
-                _wifiFirmwareCheckedDevices.Remove(key);
-            }
+            WifiFirmwareProbe.Forget(SelectedDevice);
             UpdateWifiFirmwareOnlyCommand.NotifyCanExecuteChanged();
 
             ShowUploadSuccessMessage("WiFi firmware");
@@ -3554,62 +3427,6 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// </summary>
     public string WifiFlashUnavailableMessage => FirmwareUpdateCoordinator.WifiFlashUnavailableMessage;
 
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.AddWifiNotification
-    internal void AddWifiNotification(IStreamingDevice device, string reportedVersion)
-    {
-        var versionText = string.Equals(reportedVersion, "Unknown", StringComparison.OrdinalIgnoreCase)
-            ? "could not be read"
-            : $"is out of date ({reportedVersion})";
-        // The text shows the serial in its display form (#493); the notice keeps the stored serial
-        // below, because de-duplication and the per-device pruning compare that one.
-        var message = $"Device {DeviceSerials.ToDisplay(device.DeviceSerialNo)}: WiFi module firmware {versionText} " +
-                      $"(minimum {FirmwareUpdateCoordinator.MinimumWifiFirmwareVersion}). Click below to update just the WiFi module.";
-
-        var existingNotification = NotificationList.FirstOrDefault(n => n.IsWifiFirmwareUpdate
-                                                                        && !string.IsNullOrWhiteSpace(n.DeviceSerialNo)
-                                                                        && DeviceSerials.SameDevice(n.DeviceSerialNo, device.DeviceSerialNo));
-
-        // Notifications.Message is init-only, so to refresh stale text (e.g. the reported WiFi
-        // version changed on re-probe) replace the existing entry rather than mutating it.
-        if (existingNotification != null)
-        {
-            if (existingNotification.Message == message)
-            {
-                return;
-            }
-            NotificationList.Remove(existingNotification);
-        }
-
-        NotificationList.Add(new Notifications
-        {
-            DeviceSerialNo = device.DeviceSerialNo,
-            Message = message,
-            IsWifiFirmwareUpdate = true
-        });
-
-        NotificationCount = NotificationList.Count;
-    }
-
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.RemoveWifiNotification
-    private void RemoveWifiNotification(IStreamingDevice deviceToRemove)
-    {
-        if (deviceToRemove?.DeviceSerialNo == null)
-        {
-            return;
-        }
-
-        var notificationToRemove = NotificationList
-            .FirstOrDefault(x => x.IsWifiFirmwareUpdate
-                                 && !string.IsNullOrWhiteSpace(x.DeviceSerialNo)
-                                 && DeviceSerials.SameDevice(x.DeviceSerialNo, deviceToRemove.DeviceSerialNo));
-
-        if (notificationToRemove != null)
-        {
-            NotificationList.Remove(notificationToRemove);
-            NotificationCount = NotificationList.Count;
-        }
-    }
-
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ShowUploadSuccessMessage
     private void ShowUploadSuccessMessage(string firmwareLabel)
     {
@@ -3698,6 +3515,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// <summary>True while logging is active. Sourced from <see cref="LoggingManager"/>.</summary>
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ILoggingSessionListHost.IsLoggingActive
     bool ILoggingSessionListHost.IsLoggingActive => LoggingManager.Instance.Active;
+
+    /// <summary>True while a stopped session is still being saved. Sourced from <see cref="LoggingManager"/>.</summary>
+    bool ILoggingSessionListHost.IsSavingSession => LoggingManager.Instance.IsSavingSession;
 
     /// <summary>
     /// The shell's one <see cref="SessionStoreGate"/> (#682). DEVICE LOGS (which gets it at
@@ -3837,11 +3657,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             _appLogger.Information("[DEBUG_MODE] Debug mode disabled");
             // Hide all WiFi-firmware concerns from the normal view: drop any "WiFi firmware out of
             // date" prompts and forget which devices were checked so re-enabling re-probes fresh.
-            foreach (var device in ConnectedDevices.ToList())
-            {
-                RemoveWifiNotification(device);
-            }
-            _wifiFirmwareCheckedDevices.Clear();
+            WifiFirmwareProbe.Reset(ConnectedDevices.ToList());
         }
 
         // Notify all connected devices about debug mode change
@@ -3987,6 +3803,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
         // Logging elapsed-time DispatcherTimer.
         StopLoggingElapsedTimer();
+
+        StopLegendValueTimer();
 
         // Unsubscribe from the long-lived singletons + the VM's own collection so they don't keep this
         // view model alive after the window closes. (-= is a no-op for handlers that were never wired,

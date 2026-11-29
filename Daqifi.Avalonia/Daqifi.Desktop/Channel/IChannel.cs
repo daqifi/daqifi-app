@@ -70,6 +70,15 @@ public interface IChannel
     // @port: Daqifi.Desktop.Channel.IChannel.ChannelColorBrush
     IBrush ChannelColorBrush { get; set; }
 
+    /// <summary>
+    /// <see cref="ChannelColorBrush"/> in the form a <see cref="DataSample"/> records it
+    /// (<see cref="DataSample.FormatColor"/>), or <see langword="null"/> while the channel has no
+    /// brush. An immutable brush is rendered once each time it is assigned; any other brush can
+    /// change colour in place, so it is rendered on each read.
+    /// </summary>
+    // Downstream-only: upstream samples render the brush as each one arrives.
+    string? ChannelColorText { get; }
+
     // @port: Daqifi.Desktop.Channel.IChannel.IsBidirectional
     bool IsBidirectional { get; set; }
 

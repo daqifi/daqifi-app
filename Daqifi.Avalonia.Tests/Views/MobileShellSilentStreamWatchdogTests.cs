@@ -303,6 +303,58 @@ public sealed class MobileShellSilentStreamWatchdogTests : IDisposable
     }
 
     /// <summary>
+    /// The backstop posts its check to the UI thread, so a check can still be queued when the user
+    /// stops the stream. It must do nothing when it finally runs, however much silence is behind it.
+    /// </summary>
+    [Fact]
+    public void A_backstop_check_queued_before_a_stop_does_nothing_after_it()
+    {
+        var queued = new List<Action>();
+        _shell.PostToUiThread = queued.Add;
+        StartStreaming();
+        _clock.Advance(TimeSpan.FromSeconds(1));
+        _clock.FireTimers();
+        Assert.Single(queued);
+
+        _shell.StreamToggleCommand.Execute(null);   // stop
+        _clock.Advance(TimeSpan.FromSeconds(30));
+        queued.ForEach(check => check());
+
+        Assert.False(_shell.IsStreaming);
+        Assert.True(_shell.IsConnected, $"A check queued by a stopped stream dropped the connection ({_shell.Status}).");
+        Assert.Equal("Streaming stopped.", _shell.Status);
+    }
+
+    /// <summary>
+    /// The same queued check, run after the user has started streaming again: it belongs to the old
+    /// stream, whose silence must not count against the new one.
+    /// </summary>
+    [Fact]
+    public void A_backstop_check_queued_by_the_previous_stream_does_not_trip_the_restarted_one()
+    {
+        var queued = new List<Action>();
+        _shell.PostToUiThread = queued.Add;
+        StartStreaming();
+        _clock.Advance(TimeSpan.FromSeconds(7));
+        _clock.FireTimers();
+        Assert.Single(queued);
+
+        _shell.StreamToggleCommand.Execute(null);   // stop
+        _clock.Advance(TimeSpan.FromSeconds(30));
+        StartStreaming();
+        queued.ForEach(check => check());
+
+        Assert.True(_shell.IsStreaming, $"The old stream's check tripped the restarted one ({_shell.Status}).");
+        Assert.True(_shell.IsConnected);
+
+        // And the restarted stream still has a full window of its own.
+        Poll(WatchdogPolls - 1);
+        Assert.True(_shell.IsStreaming);
+        Poll(1);
+        Assert.False(_shell.IsConnected);
+    }
+
+    /// <summary>
     /// While the render timer polls normally, the backstop must not judge the stream on its own.
     /// </summary>
     [Fact]
@@ -506,52 +558,5 @@ public sealed class MobileShellSilentStreamWatchdogTests : IDisposable
         }
 
         return message;
-    }
-
-    /// <summary>
-    /// A clock that moves only when the test moves it. Its timers fire only when the test calls
-    /// <see cref="FireTimers"/>.
-    /// </summary>
-    private sealed class ManualClock : TimeProvider
-    {
-        private readonly List<ManualTimer> _timers = [];
-        private long _ticks;
-
-        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
-
-        public override long GetTimestamp() => _ticks;
-
-        public void Advance(TimeSpan by) => _ticks += by.Ticks;
-
-        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
-        {
-            var timer = new ManualTimer(callback, state);
-            _timers.Add(timer);
-            return timer;
-        }
-
-        public int LiveTimers => _timers.Count(t => !t.IsDisposed);
-
-        public void FireTimers()
-        {
-            foreach (var timer in _timers.Where(t => !t.IsDisposed).ToList()) { timer.Fire(); }
-        }
-
-        private sealed class ManualTimer(TimerCallback callback, object? state) : ITimer
-        {
-            public bool IsDisposed { get; private set; }
-
-            public void Fire() => callback(state);
-
-            public bool Change(TimeSpan dueTime, TimeSpan period) => !IsDisposed;
-
-            public void Dispose() => IsDisposed = true;
-
-            public ValueTask DisposeAsync()
-            {
-                Dispose();
-                return ValueTask.CompletedTask;
-            }
-        }
     }
 }

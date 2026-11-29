@@ -196,9 +196,19 @@ public partial class ProfilesPaneViewModel : ObservableObject
     // @port: Daqifi.Desktop.ViewModels.ProfilesPaneViewModel.ActivateProfileCommand
     public IAsyncRelayCommand<Profile> ActivateProfileCommand { get; }
 
-    /// <summary>Deletes the supplied profile when it is not currently active.</summary>
+    /// <summary>
+    /// Asks for confirmation, then deletes the supplied profile. Refused while logging, and while
+    /// any profile is active.
+    /// </summary>
     // @port: Daqifi.Desktop.ViewModels.ProfilesPaneViewModel.DeleteProfileCommand
-    public IRelayCommand<Profile> DeleteProfileCommand { get; }
+    public IAsyncRelayCommand<Profile> DeleteProfileCommand { get; }
+
+    /// <summary>
+    /// Saves a copy of the supplied profile under a new name and opens the copy in the drawer. The
+    /// copy is not activated.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    public IRelayCommand<Profile> DuplicateProfileCommand { get; }
 
     /// <summary>Saves the new-profile form as a new <see cref="Profile"/>.</summary>
     // @port: Daqifi.Desktop.ViewModels.ProfilesPaneViewModel.SaveNewProfileCommand
@@ -231,7 +241,8 @@ public partial class ProfilesPaneViewModel : ObservableObject
         OpenNewDrawerCommand = new RelayCommand(OpenNewDrawer);
         CloseDrawerCommand = new RelayCommand(CloseDrawer);
         ActivateProfileCommand = new AsyncRelayCommand<Profile>(ActivateProfile);
-        DeleteProfileCommand = new RelayCommand<Profile>(DeleteProfile);
+        DeleteProfileCommand = new AsyncRelayCommand<Profile>(DeleteProfile);
+        DuplicateProfileCommand = new RelayCommand<Profile>(DuplicateProfile);
         SaveNewProfileCommand = new RelayCommand(SaveNewProfile, CanSaveNewProfile);
         SaveCurrentSettingsCommand = new RelayCommand(SaveCurrentSettings);
 
@@ -733,21 +744,22 @@ public partial class ProfilesPaneViewModel : ObservableObject
     }
 
     // @port: Daqifi.Desktop.ViewModels.ProfilesPaneViewModel.DeleteProfile
-    private void DeleteProfile(Profile? profile)
+    private async Task DeleteProfile(Profile? profile)
     {
         if (profile == null) return;
+        if (RefusedDelete(profile)) return;
 
-        if (LoggingManager.Instance.Active)
-        {
-            DrawerError = "Cannot delete a profile while logging is active.";
-            return;
-        }
+        // A delete cannot be undone, and the button sits under ACTIVATE in the drawer.
+        var confirmed = await ConfirmOverlay.ShowAsync(
+            "Delete profile",
+            $"Delete profile '{profile.Name}'? This can't be undone.",
+            affirmativeLabel: "DELETE",
+            isDestructive: true);
+        if (!confirmed) return;
 
-        if (profile.IsProfileActive || Profiles.Any(p => p.IsProfileActive))
-        {
-            DrawerError = "Deactivate the profile before deleting it.";
-            return;
-        }
+        // The overlay is in-pane only, so logging can start from another tab while it is open.
+        // Check again against what is true now, as activation does (#529 audit).
+        if (RefusedDelete(profile)) return;
 
         // Drop the pending edit before closing rather than writing it back: this profile is being
         // deleted, so persisting it first is work that can only fail for nothing.
@@ -758,6 +770,104 @@ public partial class ProfilesPaneViewModel : ObservableObject
         {
             ShowError(profile, ProfileWriteFailureMessage("delete this profile"));
         }
+    }
+
+    /// <summary>
+    /// Refuse a delete while logging or while any profile is active, saying why in the drawer.
+    /// </summary>
+    /// <remarks>
+    /// Any active profile, not only this one: <see cref="LoggingManager.UnsubscribeProfile"/> also
+    /// clears the subscribed channel list, which would take the channels of the active profile out
+    /// of it. The message used to say "Deactivate the profile" when the active profile was a
+    /// different one, so it named neither.
+    /// </remarks>
+    // Downstream-only: extracted from DeleteProfile so the check can run again after the confirm.
+    private bool RefusedDelete(Profile profile)
+    {
+        if (LoggingManager.Instance.Active)
+        {
+            DrawerError = "Cannot delete a profile while logging is active.";
+            return true;
+        }
+
+        var active = profile.IsProfileActive ? profile : Profiles.FirstOrDefault(p => p.IsProfileActive);
+        if (active == null) return false;
+
+        DrawerError = DeleteWhileActiveMessage(profile, active);
+        return true;
+    }
+
+    /// <summary>What the drawer says when a delete is refused because a profile is active.</summary>
+    internal static string DeleteWhileActiveMessage(Profile profile, Profile active) =>
+        ReferenceEquals(profile, active)
+            ? $"Deactivate '{profile.Name}' before you delete it."
+            : $"Deactivate the active profile '{active.Name}' before you delete '{profile.Name}'. " +
+              $"A delete clears the channel list that '{active.Name}' uses.";
+
+    /// <summary>
+    /// Save a copy of <paramref name="profile"/> as "&lt;name&gt; (copy)" and open the copy in the
+    /// drawer. The copy shares no device or channel object with the original, so an edit to one does
+    /// not change the other. It is off: nothing on a device changes.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    private void DuplicateProfile(Profile? profile)
+    {
+        if (profile == null) return;
+
+        // The drawer shows the copy next, so save an edit open on the original first (#541).
+        if (SaveOpenEdit() is { } unsaved)
+        {
+            DrawerError = unsaved;
+            return;
+        }
+
+        var copy = new Profile
+        {
+            Name = CopyName(profile.Name),
+            ProfileId = Guid.NewGuid(),
+            CreatedOn = DateTime.Now,
+            Devices = new ObservableCollection<ProfileDevice>(profile.Devices.Select(pd => new ProfileDevice
+            {
+                DeviceName = pd.DeviceName,
+                DevicePartName = pd.DevicePartName,
+                DeviceSerialNo = pd.DeviceSerialNo,
+                MacAddress = pd.MacAddress,
+                SamplingFrequency = pd.SamplingFrequency,
+                Channels = pd.Channels.Select(c => new ProfileChannel
+                {
+                    Name = c.Name,
+                    SerialNo = c.SerialNo,
+                    Type = c.Type,
+                    IsChannelActive = c.IsChannelActive,
+                    Index = c.Index,
+                }).ToList(),
+            })),
+        };
+
+        if (!LoggingManager.Instance.SubscribeProfile(copy))
+        {
+            DrawerError = ProfileWriteFailureMessage("save the copy of this profile");
+            return;
+        }
+
+        DrawerError = string.Empty;
+        SelectedProfile = copy;
+        IsNewProfile = false;
+        IsDrawerOpen = true;
+    }
+
+    /// <summary>
+    /// "&lt;name&gt; (copy)", or "&lt;name&gt; (copy 2)", "(copy 3)" and so on when a saved profile
+    /// already has that name.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    private string CopyName(string name)
+    {
+        var baseName = $"{name.Trim()} (copy";
+        var candidate = baseName + ")";
+        for (var n = 2; Profiles.Any(p => string.Equals(p.Name?.Trim(), candidate, StringComparison.OrdinalIgnoreCase)); n++)
+            candidate = $"{baseName} {n})";
+        return candidate;
     }
 
     // @port: Daqifi.Desktop.ViewModels.ProfilesPaneViewModel.SaveNewProfile
