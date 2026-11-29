@@ -57,6 +57,9 @@ public class CopyDeviceInfoTests
 
         var first = pane.ShowDeviceInfoCopiedAsync();
         Assert.True(pane.DeviceInfoCopied);
+        // The second copy comes well after the first, so its three seconds end well after the
+        // first's and the check between the two awaits does not race them.
+        await Task.Delay(TimeSpan.FromSeconds(1.5));
         var second = pane.ShowDeviceInfoCopiedAsync();
 
         await first;
