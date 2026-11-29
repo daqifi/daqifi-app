@@ -87,6 +87,26 @@ public partial class PlotLogger : ObservableObject, ILogger
     /// </summary>
     private readonly Dictionary<(string deviceSerial, string channelName), string?> _rawSeriesColors = [];
     private string _plotStatsSummary = EMPTY_PLOT_STATS_SUMMARY;
+
+    /// <summary>
+    /// Where the plot settings are kept between runs, or null when they are not kept (tests, and any
+    /// plot built with the parameterless constructor). Set only after the saved values are applied, so
+    /// applying them does not write them straight back.
+    /// </summary>
+    private LiveGraphSettingsStore? _settingsStore;
+
+    private LiveGraphWindow _timeWindow = LiveGraphWindow.Auto;
+
+    /// <summary>
+    /// True while the user holds the view (issue #499). Samples keep arriving into
+    /// <see cref="LoggedPoints"/>, trimmed as usual; each series draws a copy of its points taken when
+    /// the pause began, so the held view does not empty as the live buffer trims. Only UI-thread code
+    /// reads or writes this, under <c>PlotModel.SyncRoot</c> where the series are touched.
+    /// </summary>
+    private bool _isPaused;
+
+    /// <summary>The greatest X (elapsed ms) drained so far, NaN when there is none: the live edge.</summary>
+    private double _latestX = double.NaN;
     #endregion
 
     #region Render cadence
@@ -222,6 +242,44 @@ public partial class PlotLogger : ObservableObject, ILogger
         }
     }
 
+    /// <summary>
+    /// True while the time axis is held for inspection instead of following the live edge. The Pause
+    /// button and any pan or zoom of the time axis set it; Follow live, Reset zoom and a cleared plot
+    /// clear it.
+    /// </summary>
+    public bool IsPaused => _isPaused;
+
+    /// <summary>The time-window choices the plot settings offer.</summary>
+    public IReadOnlyList<LiveGraphWindow> TimeWindows => LiveGraphWindow.All;
+
+    /// <summary>
+    /// How much time the X axis shows while it follows the live edge: Auto fits everything buffered;
+    /// a fixed window keeps the newest sample at the right edge. Each series still holds at most
+    /// about 5,000 points, so at a high sample rate a long window is partly empty on the left.
+    /// </summary>
+    public LiveGraphWindow TimeWindow
+    {
+        get => _timeWindow;
+        set
+        {
+            value ??= LiveGraphWindow.Auto;
+            if (_timeWindow == value)
+            {
+                return;
+            }
+
+            _timeWindow = value;
+            lock (PlotModel.SyncRoot)
+            {
+                ApplyFollowWindowLocked();
+            }
+
+            PlotModel.InvalidatePlot(true);
+            OnPropertyChanged();
+            SaveSettings();
+        }
+    }
+
     // @port: Daqifi.Desktop.Logger.PlotLogger.FirstTime
     public DateTime? FirstTime { get; set; }
 
@@ -237,7 +295,13 @@ public partial class PlotLogger : ObservableObject, ILogger
     public bool HasPlotData
     {
         get => _hasPlotData;
-        private set => SetProperty(ref _hasPlotData, value);
+        private set
+        {
+            if (SetProperty(ref _hasPlotData, value))
+            {
+                PauseCommand.NotifyCanExecuteChanged();
+            }
+        }
     }
 
     // @port: Daqifi.Desktop.Logger.PlotLogger.LoggedPoints
@@ -264,6 +328,7 @@ public partial class PlotLogger : ObservableObject, ILogger
             PlotModel.Axes[0].StringFormat = "0." + new string('#', _precision);
             PlotModel.InvalidatePlot(true);
             OnPropertyChanged();
+            SaveSettings();
         }
     }
 
@@ -276,6 +341,7 @@ public partial class PlotLogger : ObservableObject, ILogger
             PlotModel.Axes[2].MajorGridlineThickness = value ? 1 : 0;
             PlotModel.InvalidatePlot(true);
             OnPropertyChanged();
+            SaveSettings();
         }
     }
 
@@ -287,8 +353,8 @@ public partial class PlotLogger : ObservableObject, ILogger
         {
             PlotModel.Axes[2].MinorGridlineThickness = value ? 1 : 0;
             PlotModel.InvalidatePlot(true);
-
             OnPropertyChanged();
+            SaveSettings();
         }
     }
 
@@ -301,6 +367,7 @@ public partial class PlotLogger : ObservableObject, ILogger
             PlotModel.Axes[0].MajorGridlineThickness = value ? 1 : 0;
             PlotModel.InvalidatePlot(true);
             OnPropertyChanged();
+            SaveSettings();
         }
     }
 
@@ -313,6 +380,7 @@ public partial class PlotLogger : ObservableObject, ILogger
             PlotModel.Axes[0].MinorGridlineThickness = value ? 1 : 0;
             PlotModel.InvalidatePlot(true);
             OnPropertyChanged();
+            SaveSettings();
         }
     }
     #endregion
@@ -323,6 +391,22 @@ public partial class PlotLogger : ObservableObject, ILogger
     internal PlotLogger(int maxPendingSamples) : this()
     {
         _maxPendingSamples = maxPendingSamples;
+    }
+
+    /// <summary>
+    /// The app's plot: applies the settings <paramref name="settingsStore"/> kept from the last run,
+    /// and saves them there whenever one changes.
+    /// </summary>
+    public PlotLogger(LiveGraphSettingsStore settingsStore) : this()
+    {
+        var settings = settingsStore.Load();
+        TimeWindow = LiveGraphWindow.FromSeconds(settings.WindowSeconds);
+        Precision = settings.Precision;
+        ShowingMajorXAxisGrid = settings.MajorXGrid;
+        ShowingMinorXAxisGrid = settings.MinorXGrid;
+        ShowingMajorYAxisGrid = settings.MajorYGrid;
+        ShowingMinorYAxisGrid = settings.MinorYGrid;
+        _settingsStore = settingsStore;
     }
 
     public PlotLogger()
@@ -382,6 +466,13 @@ public partial class PlotLogger : ObservableObject, ILogger
         PlotModel.Axes.Add(analogAxis);
         PlotModel.Axes.Add(digitalAxis);
         PlotModel.Axes.Add(timeAxis);
+
+        // A pan or zoom of the time axis while live holds the view (issue #499). AxisChanged is
+        // obsolete in OxyPlot 2.2 but has no replacement and is still raised for every pan, zoom and
+        // reset; the Logged Data plot's minimap relies on it the same way.
+#pragma warning disable CS0618
+        timeAxis.AxisChanged += OnTimeAxisChanged;
+#pragma warning restore CS0618
 
         // We use our own legend so disable theirs
         PlotModel.IsLegendVisible = false;
@@ -498,6 +589,7 @@ public partial class PlotLogger : ObservableObject, ILogger
         if (drained > 0)
         {
             _hasNewData = true;
+            ApplyFollowWindowLocked();
         }
 
         return drained;
@@ -548,6 +640,11 @@ public partial class PlotLogger : ObservableObject, ILogger
 
         // Ticks is 100 nanoseconds
         var deltaTime = (dataSample.TimestampTicks - FirstTime.Value.Ticks) / 10000.0;
+        if (double.IsNaN(_latestX) || deltaTime > _latestX)
+        {
+            _latestX = deltaTime;
+        }
+
         var scaledSampleValue = dataSample.Value;
         var points = LoggedPoints[key];
 
@@ -600,7 +697,9 @@ public partial class PlotLogger : ObservableObject, ILogger
         var newLineSeries = new LineSeries
         {
             Title = channelName,
-            ItemsSource = newDataPoints,
+            // While paused the other series draw a copy taken when the pause began, so a series that
+            // starts during the pause has nothing to show until Follow live.
+            ItemsSource = _isPaused ? new List<DataPoint>() : newDataPoints,
             Color = ChannelSeriesColor.ParseOrFallback(newColor),
             // Collapse the points that land on one pixel column to that column's first, min, max and
             // last before drawing, so the geometry drawn is at most about four points per pixel of
@@ -701,7 +800,9 @@ public partial class PlotLogger : ObservableObject, ILogger
                 }
             }
 
-            if (_hasNewData || visibilityChanged)
+            // A paused view draws a snapshot, so new samples alone need no redraw; a new series
+            // still needs its first update.
+            if ((_hasNewData && !_isPaused) || addedSeries || visibilityChanged)
             {
                 _hasNewData = false;
                 PlotModel.InvalidatePlot(true);
@@ -827,6 +928,7 @@ public partial class PlotLogger : ObservableObject, ILogger
         // render tick and OxyPlot's own update and render hold, so a clear can never interleave with
         // them and tear the collections (issue #759). Samples still queued from before the clear are
         // discarded with it: they belong to the acquisition being cleared.
+        bool wasPaused;
         lock (PlotModel.SyncRoot)
         {
             while (_pendingSamples.TryDequeue(out _))
@@ -839,8 +941,20 @@ public partial class PlotLogger : ObservableObject, ILogger
             LoggedPoints.Clear();
             _rawSeriesColors.Clear();
             PlotModel.Series.Clear();
+
+            // A new acquisition starts at the live edge, not in a view held over the last one.
+            wasPaused = _isPaused;
+            _isPaused = false;
+            _latestX = double.NaN;
+            PlotModel.Axes[2].Reset();
+            ApplyFollowWindowLocked();
             PlotModel.InvalidatePlot(true);
             FirstTime = null;
+        }
+
+        if (wasPaused)
+        {
+            OnPropertyChanged(nameof(IsPaused));
         }
 
         // Raised outside the lock, like every other change notification here: no binding handler may
@@ -890,11 +1004,120 @@ public partial class PlotLogger : ObservableObject, ILogger
     private void ResetZoomLiveGraph()
     {
         PlotModel.ResetAllAxes();
+        FollowLive();
         PlotModel.InvalidatePlot(true);
+    }
+
+    /// <summary>Holds the time axis at what is on screen now (issue #499).</summary>
+    [RelayCommand(CanExecute = nameof(HasPlotData))]
+    private void Pause() => EnterPause(freezeAxis: true);
+
+    /// <summary>Returns the time axis to the live edge and the series to the live points.</summary>
+    [RelayCommand]
+    private void FollowLive()
+    {
+        lock (PlotModel.SyncRoot)
+        {
+            if (!_isPaused)
+            {
+                return;
+            }
+
+            _isPaused = false;
+            foreach (var (key, series) in LoggedChannels)
+            {
+                series.ItemsSource = LoggedPoints[key];
+            }
+
+            PlotModel.Axes[2].Reset();
+            ApplyFollowWindowLocked();
+        }
+
+        PlotModel.InvalidatePlot(true);
+        OnPropertyChanged(nameof(IsPaused));
     }
 
     [RelayCommand]
     // @port: Daqifi.Desktop.Logger.PlotLogger.SaveLiveGraph
     private Task SaveLiveGraphAsync() => GraphImageSaver.SaveAsync(PlotModel, "Save Live Graph");
+    #endregion
+
+    #region Follow live and pause (issue #499)
+    /// <summary>
+    /// Stops following the live edge. Each series switches to a copy of its points, so the view
+    /// holds while the live buffers keep filling and trimming: at most one extra copy of the capped
+    /// buffer per series, however long the pause lasts.
+    /// </summary>
+    /// <param name="freezeAxis">True to hold the time axis at its current range. False when the user
+    /// already moved it, by a pan or zoom that OxyPlot has applied.</param>
+    private void EnterPause(bool freezeAxis)
+    {
+        lock (PlotModel.SyncRoot)
+        {
+            if (_isPaused)
+            {
+                return;
+            }
+
+            // Set first: the Zoom below raises AxisChanged, which must find the plot already paused.
+            _isPaused = true;
+            var timeAxis = PlotModel.Axes[2];
+            if (freezeAxis && timeAxis.ActualMaximum > timeAxis.ActualMinimum)
+            {
+                timeAxis.Zoom(timeAxis.ActualMinimum, timeAxis.ActualMaximum);
+            }
+
+            foreach (var (key, series) in LoggedChannels)
+            {
+                series.ItemsSource = new List<DataPoint>(LoggedPoints[key]);
+            }
+        }
+
+        PlotModel.InvalidatePlot(true);
+        OnPropertyChanged(nameof(IsPaused));
+    }
+
+    /// <summary>
+    /// A pan or zoom of the time axis, by mouse, touch or the zoom buttons, holds the view where the
+    /// user put it. A reset is not a user move: Reset zoom, Follow live and a cleared plot raise it.
+    /// </summary>
+    private void OnTimeAxisChanged(object? sender, AxisChangedEventArgs e)
+    {
+        if (e.ChangeType != AxisChangeTypes.Reset)
+        {
+            EnterPause(freezeAxis: false);
+        }
+    }
+
+    /// <summary>
+    /// Sets the time axis' range for following the live edge: none for Auto, so OxyPlot fits the
+    /// data, or the window ending at the newest sample. Until a full window has arrived the window
+    /// starts at zero, so the trace grows from the left. A paused or zoomed axis ignores this range
+    /// (its view range wins), so it is safe to call at any time. The caller holds
+    /// <c>PlotModel.SyncRoot</c>.
+    /// </summary>
+    private void ApplyFollowWindowLocked()
+    {
+        var timeAxis = PlotModel.Axes[2];
+        if (_timeWindow.Seconds == 0 || double.IsNaN(_latestX))
+        {
+            timeAxis.Minimum = double.NaN;
+            timeAxis.Maximum = double.NaN;
+            return;
+        }
+
+        var span = _timeWindow.Seconds * 1000.0;
+        var minimum = Math.Max(0, _latestX - span);
+        timeAxis.Minimum = minimum;
+        timeAxis.Maximum = minimum + span;
+    }
+
+    private void SaveSettings() => _settingsStore?.Save(new LiveGraphSettings(
+        _timeWindow.Seconds,
+        _precision,
+        ShowingMajorXAxisGrid,
+        ShowingMinorXAxisGrid,
+        ShowingMajorYAxisGrid,
+        ShowingMinorYAxisGrid));
     #endregion
 }

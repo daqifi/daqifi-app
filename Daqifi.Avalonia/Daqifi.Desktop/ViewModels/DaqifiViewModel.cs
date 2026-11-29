@@ -1127,7 +1127,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                     // Manage data for plotting
                     LoggingManager.Instance.PropertyChanged += UpdateUi;
                     _loggingSessionList.AttachCollection(LoggingManager.Instance.LoggingSessions);
-                    Plotter = new PlotLogger();
+                    // The grid lines, precision and time window the user chose last run; the
+                    // defaults (minor grid lines off) on a new install (#499).
+                    Plotter = new PlotLogger(LiveGraphSettingsStore.CreateDefault());
                     LoggingManager.Instance.AddLogger(Plotter);
 
                     // Database logging
@@ -1181,10 +1183,6 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                     {
                         LoggingManager.Instance.ReloadPersistedLoggingSessions();
                     }
-
-                    // Configure default grid lines
-                    Plotter.ShowingMinorXAxisGrid = false;
-                    Plotter.ShowingMinorYAxisGrid = false;
 
                     // Firewall configuration requires administrator rights. Only attempt it
                     // on an elevated, non-test launch (production). Un-elevated runs (the UI

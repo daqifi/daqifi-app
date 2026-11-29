@@ -563,6 +563,15 @@ captures once and verifies against the one for the current host, failing on a ch
 screen, a missing one, and one the baseline does not list (`shasum -c` only checks the
 names it was given, so the extra-file direction is checked separately).
 
+Ten desktop screens were re-recorded 2026-11-29 (macOS 26.5, Apple silicon, .NET SDK 10.0.303)
+for the Live Graph pause and time window (#499): `desktop-1-livegraph`, `desktop-6` to
+`desktop-9`, and the same five at the minimum size. The Live Graph toolbar has a new Pause button
+at its left end, and the drawer screens show that toolbar behind the drawer. `desktop-8` and
+`desktop-min-8` also show the plot settings' new TIME WINDOW section and the rename of PRECISION
+to Y-AXIS DECIMALS. The other thirty hashes did not move: the `--check-baseline` capture of this
+change at `0147f21` matched them byte for byte. Five `--determinism` runs agreed on all forty,
+and the hashes are from determinism run 1.
+
 `desktop-6-settings-drawer`, `desktop-min-6-settings-drawer`, `mobile-landscape-1-stream` and
 `mobile-portrait-1-stream` were re-recorded 2026-11-29 (macOS 26.5, Apple silicon, .NET SDK
 10.0.303) for the version change from 3.3.0 to 4.0.0 (#709). These are the four screens that show

@@ -42,8 +42,22 @@
                             Title="Plot Settings"
                             CloseCommand="{Binding CloseLiveGraphSettingsCommand}"/>
 
-        <!-- ── Grid visibility ── -->
+        <!-- ── Time window (#499): how much time the X axis shows while it follows live.
+             Auto fits everything buffered, as before. ── -->
         <Border Grid.Row="1" Classes="drawerSection">
+            <StackPanel>
+                <TextBlock Text="TIME WINDOW" Classes="drawerSectionLabel"/>
+
+                <ComboBox AutomationProperties.Name="Time window"
+                          HorizontalAlignment="Stretch"
+                          FontSize="12"
+                          ItemsSource="{Binding Plotter.TimeWindows}"
+                          SelectedItem="{Binding Plotter.TimeWindow, Mode=TwoWay}"/>
+            </StackPanel>
+        </Border>
+
+        <!-- ── Grid visibility ── -->
+        <Border Grid.Row="2" Classes="drawerSection">
             <StackPanel>
                 <TextBlock Text="GRID LINES" Classes="drawerSectionLabel"/>
 
@@ -77,14 +91,14 @@
             </StackPanel>
         </Border>
 
-        <!-- ── Graph precision ── -->
-        <Border Grid.Row="2" Classes="drawerSection" BorderThickness="0">
+        <!-- ── Y-axis label decimals (was "PRECISION": it sets only the analog axis labels) ── -->
+        <Border Grid.Row="3" Classes="drawerSection" BorderThickness="0">
             <StackPanel>
-                <TextBlock Text="PRECISION" Classes="drawerSectionLabel"/>
+                <TextBlock Text="Y-AXIS DECIMALS" Classes="drawerSectionLabel"/>
 
                 <Grid ColumnDefinitions="*,Auto">
                     <Slider Grid.Column="0"
-                            AutomationProperties.Name="Graph precision"
+                            AutomationProperties.Name="Y-axis decimals"
                             VerticalAlignment="Center"
                             Minimum="0" Maximum="10"
                             TickFrequency="1"
