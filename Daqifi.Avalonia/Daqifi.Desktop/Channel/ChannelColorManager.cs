@@ -19,10 +19,16 @@ public class ChannelColorManager
 
     #region Properties
 
+    /// <summary>
+    /// The one channel palette: every new channel is born with one of these
+    /// (<see cref="NewColor"/>), and the channel settings drawer offers exactly these as its
+    /// swatches (<c>ChannelsPaneViewModel.Palette</c>), so the drawer can always mark the
+    /// channel's current colour (issue #430).
+    /// </summary>
     // WPF built these with BrushConverter and froze them; Avalonia has no Freezable —
     // ImmutableSolidColorBrush gives the same thread-safe, never-changing brush guarantee.
     // @port: Daqifi.Desktop.Channel.ChannelColorManager.Brushes
-    public List<IBrush> Brushes { get; } =
+    public IBrush[] Brushes { get; } =
     [
         // 700-shade set — interleaved warm/cool for maximum perceptual separation
         new ImmutableSolidColorBrush(Color.Parse(MaterialColors.Red700)),
@@ -84,7 +90,7 @@ public class ChannelColorManager
     // @port: Daqifi.Desktop.Channel.ChannelColorManager.NewColor
     public IBrush NewColor()
     {
-        var newColor = Brushes[_colorCount++ % Brushes.Count];
+        var newColor = Brushes[_colorCount++ % Brushes.Length];
         return newColor;
     }
 }
