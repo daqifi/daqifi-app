@@ -2595,6 +2595,12 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// </summary>
     private readonly Dictionary<(object Target, string Property), long> _latestRequests = [];
 
+    /// <summary>
+    /// For each (target, property) pair being followed, the follow-up that follows it; it
+    /// completes once that follow-up has announced. Guarded by <see cref="_latestRequests"/>.
+    /// </summary>
+    private readonly Dictionary<(object Target, string Property), Task> _followUps = [];
+
     private long _requestSequence;
 
     /// <summary>
@@ -2619,6 +2625,14 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// reads off. The later request's own follow-up announces that channel.
     /// </para>
     /// <para>
+    /// A request can supersede one whose follow-up is still waiting, and the target can already
+    /// read the requested state: profile activation re-enables an input that is still on, behind a
+    /// "disable all" that has not gone out. When a backlog puts the two in separate replay batches,
+    /// the earlier follow-up announces the input off between them. So such a target is followed
+    /// too, and settles only once the earlier follow-up has finished (Core sends in order, so its
+    /// commands have gone out) and the target reads the requested state (fourth review of PR #706).
+    /// </para>
+    /// <para>
     /// Call it right after the command and before the first announcement of the change, so a
     /// command that lands while that announcement's handlers run is still followed.
     /// </para>
@@ -2628,40 +2642,76 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         where T : notnull
     {
         var all = targets.ToList();
+        var coreDevice = CoreDevice is { IsConnected: true } connected ? connected : null;
+        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var earlier = new Dictionary<T, Task>();
+        var pending = new List<T>();
         long sequence;
         lock (_latestRequests)
         {
             sequence = ++_requestSequence;
             foreach (var target in all)
             {
-                _latestRequests[(target, property)] = sequence;
-            }
-        }
-
-        var pending = all.Where(target => !landed(target)).ToList();
-        if (pending.Count > 0 && CoreDevice is { IsConnected: true } coreDevice)
-        {
-            bool Settled(T target)
-            {
-                lock (_latestRequests)
+                var key = ((object)target, property);
+                _latestRequests[key] = sequence;
+                if (_followUps.TryGetValue(key, out var followUp) && !followUp.IsCompleted)
                 {
-                    if (_latestRequests.TryGetValue((target, property), out var latest) && latest != sequence)
-                    {
-                        return true;
-                    }
+                    earlier[target] = followUp;
                 }
 
-                return landed(target);
+                if (earlier.ContainsKey(target) || !landed(target))
+                {
+                    pending.Add(target);
+                    if (coreDevice != null)
+                    {
+                        _followUps[key] = finished.Task;
+                    }
+                }
+            }
+        }
+
+        if (pending.Count == 0 || coreDevice == null)
+        {
+            return pending;
+        }
+
+        bool Settled(T target)
+        {
+            lock (_latestRequests)
+            {
+                if (_latestRequests.TryGetValue((target, property), out var latest) && latest != sequence)
+                {
+                    return true;
+                }
             }
 
-            _ = Task.Run(() => FollowParkedCommandAsync(
-                coreDevice, () => pending.All(Settled), () => announce(pending)));
+            return (!earlier.TryGetValue(target, out var followUp) || followUp.IsCompleted) && landed(target);
         }
+
+        void Finish()
+        {
+            lock (_latestRequests)
+            {
+                foreach (var target in pending)
+                {
+                    if (_followUps.TryGetValue((target, property), out var followUp) && followUp == finished.Task)
+                    {
+                        _followUps.Remove((target, property));
+                    }
+                }
+            }
+
+            finished.TrySetResult();
+        }
+
+        _ = Task.Run(() => FollowParkedCommandAsync(
+            coreDevice, () => pending.All(Settled), () => announce(pending), Finish));
 
         return pending;
     }
 
-    private async Task FollowParkedCommandAsync(CoreStreamingDevice coreDevice, Func<bool> settled, Action announce)
+    private async Task FollowParkedCommandAsync(
+        CoreStreamingDevice coreDevice, Func<bool> settled, Action announce, Action finished)
     {
         using var window = new CancellationTokenSource(ParkedChannelChangeWindow);
         try
@@ -2695,6 +2745,12 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         catch (Exception ex)
         {
             AppLogger.Warning(ex, $"Could not announce a channel change on device {DeviceDisplayName}.");
+        }
+        finally
+        {
+            // After the announcement is raised or posted, so a later follow-up waiting on this one
+            // announces after it.
+            finished();
         }
     }
 

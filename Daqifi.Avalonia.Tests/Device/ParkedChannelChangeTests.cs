@@ -232,6 +232,61 @@ public sealed class ParkedChannelChangeTests
         Assert.True(announcements >= 2);
     }
 
+    /// <summary>
+    /// Fourth review of PR #706: a profile that keeps an active input parks "disable all" and then
+    /// "enable AI0", and a backlog puts them in separate replay batches. AI0 read on when the enable
+    /// was queued, so it was not followed; the disable's follow-up then announced AI0 OFF between
+    /// the batches, and nothing announced it again once the enable went out. The tile's last read
+    /// must be ON.
+    /// </summary>
+    [Fact]
+    public async Task An_input_a_profile_keeps_is_announced_on_after_a_disable_in_an_earlier_batch()
+    {
+        using var device = new CoreBackedBenchDevice(analogInputs: 2, digitalChannels: 1);
+        var ai0 = device.AddAnalogInput(0, "AI0");
+        var ai1 = device.AddAnalogInput(1, "AI1");
+        var dio = device.AddDigitalChannel(0, "DIO0");
+        device.AddChannels([ai0, ai1]);
+        Assert.True(ai0.IsActive && ai1.IsActive);
+
+        var seen = new List<bool>();
+        ((INotifyPropertyChanged)ai0).PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(AbstractChannel.IsActive))
+            {
+                lock (seen)
+                {
+                    seen.Add(ai0.IsActive);
+                }
+            }
+        };
+
+        var releaseTheDevice = await HoldTheDeviceAsync(device);
+        for (var i = 0; i < 127; i++)
+        {
+            device.SetChannelOutputValue(dio, i % 2);   // the disable ends the second batch
+        }
+
+        device.RemoveAllChannels();   // what ProfilesPaneViewModel.ClearDevice sends
+        device.AddChannels([ai0]);    // then the profile's channels
+        Assert.True(ai1.IsActive, "The disable went out at once, so nothing was parked.");
+
+        await releaseTheDevice();
+        Assert.True(SpinWait.SpinUntil(() => ai0.IsActive && !ai1.IsActive, Patience), "The profile switch never went out.");
+
+        bool LastSeenOn()
+        {
+            lock (seen)
+            {
+                return seen.Count > 0 && seen[^1];
+            }
+        }
+
+        Assert.True(SpinWait.SpinUntil(LastSeenOn, TimeSpan.FromSeconds(3)),
+            $"The tile last read AI0 as [{string.Join(", ", seen)}].");
+        Assert.Equal("1", device.LastAdcMask());
+    }
+
     private static Task AnnouncedActive(AbstractChannel channel)
     {
         var announced = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
