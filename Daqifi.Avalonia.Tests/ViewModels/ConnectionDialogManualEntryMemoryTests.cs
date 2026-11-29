@@ -2,6 +2,7 @@ using System.Reflection;
 using Daqifi.Core.Device.Discovery;
 using Daqifi.Desktop;
 using Daqifi.Desktop.Device;
+using Daqifi.Desktop.Device.Firmware;
 using Daqifi.Desktop.Models;
 using Daqifi.Desktop.ViewModels;
 using Xunit;
@@ -15,7 +16,8 @@ namespace Daqifi.Avalonia.Tests.ViewModels;
 /// <para>
 /// These tests never open a port or a socket. The connect itself is replaced through the view
 /// model's <c>_connectDevice</c> seam, the Manual USB port check through <c>_isPortAvailable</c>, and
-/// the serial finder that a failed attempt restarts through <c>_createSerialFinder</c>. Each test has
+/// the finders that a failed attempt restarts through <c>_createSerialFinder</c> and
+/// <c>_createWifiFinder</c>. Each test has
 /// its own memory file in its own temp directory.
 /// </para>
 /// </summary>
@@ -142,14 +144,50 @@ public sealed class ConnectionDialogManualEntryMemoryTests : IDisposable
                 new ConnectionAttemptResult(device, await release.Task)));
         viewModel.Value.ManualIpAddress = "127.0.0.1";
 
-        Assert.False(viewModel.Value.IsConnectInProgress);
+        Assert.False(viewModel.Value.IsCommandRunning);
 
         var running = viewModel.Value.ConnectManualWifiCommand.ExecuteAsync(null);
-        Assert.True(viewModel.Value.IsConnectInProgress);
+        Assert.True(viewModel.Value.IsCommandRunning);
 
         release.SetResult(DAQiFiConnectionStatus.Error);
         await running;
-        Assert.False(viewModel.Value.IsConnectInProgress);
+        Assert.False(viewModel.Value.IsCommandRunning);
+    }
+
+    /// <summary>
+    /// The interval PR #721's review found: Open Firmware has started but is still waiting for
+    /// discovery to stop, so its firmware dialog is not shown yet. Escape must not close the window
+    /// then, because once the drain ends the firmware dialog is shown over this window, and with
+    /// the window gone there is no owner for it.
+    /// </summary>
+    [Fact]
+    public async Task Open_firmware_waiting_for_discovery_to_stop_is_reported_as_running()
+    {
+        using var viewModel = CreateViewModel(new ManualConnectionMemory(MemoryPath));
+        var passCanFinish = new TaskCompletionSource();
+        SetPrivateField(
+            viewModel.Value,
+            "_createWifiFinder",
+            (Func<WifiDeviceFinder>)(() => new BlockingWiFiFinder(passCanFinish.Task)));
+        typeof(ConnectionDialogViewModel)
+            .GetMethod("StartWiFiDiscovery", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(viewModel.Value, null);
+
+        Assert.False(viewModel.Value.IsCommandRunning);
+
+        // Returns at the first real suspension, which is the WiFi drain: the pass cannot finish.
+        var running = viewModel.Value.ConnectHidCommand.ExecuteAsync(
+            new[] { new HeldBootloader("test-hid-path", "Test bootloader") });
+
+        Assert.False(running.IsCompleted, "Open Firmware must be suspended on the discovery drain.");
+        Assert.True(viewModel.Value.IsCommandRunning);
+
+        passCanFinish.SetResult();
+        // Past the drain the real command builds the firmware dialog's view model, which needs the
+        // app's service container and so throws here; that part is not under test.
+        await Record.ExceptionAsync(() => running);
+
+        Assert.False(viewModel.Value.IsCommandRunning);
     }
 
     [Fact]
@@ -203,6 +241,10 @@ public sealed class ConnectionDialogManualEntryMemoryTests : IDisposable
             viewModel,
             "_createSerialFinder",
             (Func<SerialDeviceFinder>)(() => new SilentSerialDeviceFinder()));
+        SetPrivateField(
+            viewModel,
+            "_createWifiFinder",
+            (Func<WifiDeviceFinder>)(() => new BlockingWiFiFinder(Task.CompletedTask)));
         return new ClosingViewModel(viewModel);
     }
 
@@ -234,6 +276,18 @@ public sealed class ConnectionDialogManualEntryMemoryTests : IDisposable
     {
         protected override Task<IReadOnlyList<IDeviceInfo>> RunPassAsync(CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<IDeviceInfo>>([]);
+    }
+    /// <summary>
+    /// A WiFi finder that binds no socket and whose pass does not return until the test says so —
+    /// so stopping it waits, as stopping a scan on a wedged transport does.
+    /// </summary>
+    private sealed class BlockingWiFiFinder(Task passCanFinish) : WifiDeviceFinder
+    {
+        protected override async Task<IReadOnlyList<IDeviceInfo>> RunPassAsync(CancellationToken cancellationToken)
+        {
+            await passCanFinish.ConfigureAwait(false);
+            return [];
+        }
     }
     #endregion
 }

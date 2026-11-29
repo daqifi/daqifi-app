@@ -78,11 +78,11 @@ public partial class ConnectionDialog : Window
         }
     }
 
-    // Escape closes the dialog, as its close button does — except while a connect is running, so
-    // the attempt's outcome (an inline error, or the dialog closing by itself) is not lost.
+    // Escape closes the dialog, as its close button does — except while one of its commands is
+    // running (see ConnectionDialogViewModel.IsCommandRunning for why).
     private void Window_KeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.Key != Key.Escape || DataContext is ConnectionDialogViewModel { IsConnectInProgress: true }) { return; }
+        if (e.Key != Key.Escape || DataContext is ConnectionDialogViewModel { IsCommandRunning: true }) { return; }
 
         e.Handled = true;
         Close();

@@ -661,14 +661,18 @@ public partial class ConnectionDialogViewModel : ObservableObject
     public IAsyncRelayCommand ConnectManualWifiCommand { get; }
 
     /// <summary>
-    /// True while any of the four connect commands is running. The dialog does not close on Escape
-    /// then: the attempt is still going, and its result has to land somewhere the user can see it.
+    /// True while any of the dialog's commands is running: one of the four connects, or Open Firmware
+    /// from the moment it starts draining discovery until the firmware dialog it opens has closed.
+    /// The dialog does not close on Escape then. A connect's result has to land somewhere the user
+    /// can see it, and Open Firmware still has to show its dialog over this window once the drain is
+    /// done — with this window gone, there is no owner to show it on (PR #721 review).
     /// </summary>
-    public bool IsConnectInProgress =>
+    public bool IsCommandRunning =>
         ConnectCommand.IsRunning
         || ConnectSerialCommand.IsRunning
         || ConnectManualSerialCommand.IsRunning
-        || ConnectManualWifiCommand.IsRunning;
+        || ConnectManualWifiCommand.IsRunning
+        || ConnectHidCommand.IsRunning;
 
     // @port: Daqifi.Desktop.ViewModels.ConnectionDialogViewModel.ConnectAsync
     private async Task ConnectAsync(object? selectedItems)
