@@ -852,10 +852,19 @@
                         <Button Content="CANCEL"
                                 Theme="{StaticResource PillButton}"
                                 Command="{Binding ConfirmOverlay.NegativeCommand}"/>
+                        <!-- Affirmative is one of two styles depending on whether the
+                             confirmed action is destructive (DELETE is, SWITCH is not); only
+                             one is visible at a time. Same pattern as LoggedDataPanePrototype. -->
                         <Button Content="{Binding ConfirmOverlay.AffirmativeLabel}"
                                 Theme="{StaticResource AccentPillButton}"
                                 Margin="10,0,0,0"
-                                Command="{Binding ConfirmOverlay.AffirmativeCommand}"/>
+                                Command="{Binding ConfirmOverlay.AffirmativeCommand}"
+                                IsVisible="{Binding !ConfirmOverlay.AffirmativeIsDestructive}"/>
+                        <Button Content="{Binding ConfirmOverlay.AffirmativeLabel}"
+                                Theme="{StaticResource DangerPillButton}"
+                                Margin="10,0,0,0"
+                                Command="{Binding ConfirmOverlay.AffirmativeCommand}"
+                                IsVisible="{Binding ConfirmOverlay.AffirmativeIsDestructive}"/>
                     </StackPanel>
                 </StackPanel>
             </Border>

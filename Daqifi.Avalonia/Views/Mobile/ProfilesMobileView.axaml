@@ -601,11 +601,19 @@
                     Content="CANCEL"
                     Command="{Binding ConfirmOverlay.NegativeCommand}"/>
             <!-- desktop: Button.Content (ConfirmOverlay.AffirmativeLabel) +
-                 Button.Command (ConfirmOverlay.AffirmativeCommand) — affirmative → AccentPillButton -->
+                 Button.Command (ConfirmOverlay.AffirmativeCommand). Two styles, one visible:
+                 DangerPillButton when the action is destructive (DELETE), AccentPillButton
+                 otherwise (SWITCH). Same pattern as LoggedSessionsMobileView. -->
             <Button Theme="{StaticResource AccentPillButton}"
                     MinHeight="44"
                     Content="{Binding ConfirmOverlay.AffirmativeLabel}"
-                    Command="{Binding ConfirmOverlay.AffirmativeCommand}"/>
+                    Command="{Binding ConfirmOverlay.AffirmativeCommand}"
+                    IsVisible="{Binding !ConfirmOverlay.AffirmativeIsDestructive}"/>
+            <Button Theme="{StaticResource DangerPillButton}"
+                    MinHeight="44"
+                    Content="{Binding ConfirmOverlay.AffirmativeLabel}"
+                    Command="{Binding ConfirmOverlay.AffirmativeCommand}"
+                    IsVisible="{Binding ConfirmOverlay.AffirmativeIsDestructive}"/>
           </StackPanel>
         </StackPanel>
       </Border>

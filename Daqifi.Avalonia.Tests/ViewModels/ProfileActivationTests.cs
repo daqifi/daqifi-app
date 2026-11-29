@@ -853,6 +853,8 @@ public sealed class ProfileActivationTests : IDisposable
 
         var switching = Activate(second);
         Assert.True(_pane.ConfirmOverlay.IsOpen);
+        // SWITCH is not destructive: the view shows the accent button, not the danger one.
+        Assert.False(_pane.ConfirmOverlay.AffirmativeIsDestructive);
         LoggingManager.Instance.Active = true;
         _pane.ConfirmOverlay.AffirmativeCommand.Execute(null);
         await switching;

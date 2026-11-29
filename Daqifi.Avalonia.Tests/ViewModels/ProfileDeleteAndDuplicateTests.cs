@@ -98,6 +98,7 @@ public sealed class ProfileDeleteAndDuplicateTests : IDisposable
         Assert.True(pane.ConfirmOverlay.IsOpen);
         Assert.Equal("Delete profile 'Keep me'? This can't be undone.", pane.ConfirmOverlay.Message);
         Assert.Equal("DELETE", pane.ConfirmOverlay.AffirmativeLabel);
+        Assert.True(pane.ConfirmOverlay.AffirmativeIsDestructive);
         Assert.True(InList(profile));
 
         pane.ConfirmOverlay.NegativeCommand.Execute(null);
