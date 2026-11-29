@@ -80,6 +80,8 @@ public sealed class ExportFileNamerPropertyTests : IDisposable
         string.Concat(Enumerable.Repeat("\U0001F600", 70)),     // 280 bytes of emoji
         new string('x', 260),
         "Session_4", "Run (2)", "run (2)",
+        // Noncharacters: .NET's Normalize throws on U+FFFE, and macOS refuses a file name holding any.
+        "\uFFFE", "\uFFFF", "\uFDD0", "\uFDEF", "\U0001FFFE", "\U0010FFFF", "before\uFFFEafter",
     ];
 
     private readonly string _directory = Path.Combine(Path.GetTempPath(), "inv-export-namer-" + Guid.NewGuid().ToString("N"));
@@ -106,6 +108,7 @@ public sealed class ExportFileNamerPropertyTests : IDisposable
                 Assert.True(file.Length > ".csv".Length, $"empty base name: {why}");
                 Assert.True(file.IndexOfAny(InvalidOnAnyDesktop) < 0, $"invalid character: {why}");
                 Assert.False(IsWindowsDeviceName(file), $"Windows device name: {why}");
+                Assert.False(file.EnumerateRunes().Any(IsNoncharacter), $"noncharacter, which macOS refuses: {why}");
                 Assert.True(Encoding.UTF8.GetByteCount(file) <= MaxFileNameBytes, $"{Encoding.UTF8.GetByteCount(file)} UTF-8 bytes: {why}");
                 // HFS+ stores the decomposed form and counts UTF-16 code units of it.
                 var decomposed = WellFormed(file).Normalize(NormalizationForm.FormD);
@@ -245,6 +248,10 @@ public sealed class ExportFileNamerPropertyTests : IDisposable
 
         return name.ToString();
     }
+
+    /// <summary>U+FDD0..U+FDEF, and the last two code points of each of the 17 planes.</summary>
+    private static bool IsNoncharacter(Rune rune) =>
+        rune.Value is >= 0xFDD0 and <= 0xFDEF || rune.Value % 0x10000 >= 0xFFFE;
 
     /// <summary>The part before the first dot, less trailing spaces, is a device name.</summary>
     private static bool IsWindowsDeviceName(string file)

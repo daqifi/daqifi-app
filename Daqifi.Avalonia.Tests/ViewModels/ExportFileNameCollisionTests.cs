@@ -107,6 +107,42 @@ public sealed class ExportFileNameCollisionTests : IDisposable
     }
 
     /// <summary>
+    /// A session name holding a Unicode noncharacter made <c>string.Normalize</c> throw (U+FFFE),
+    /// and Export All resolves every target before its try block, so the whole export faulted. And
+    /// macOS refuses a file name holding any noncharacter. The noncharacter becomes <c>_</c>, and
+    /// the session exports next to an ordinary one.
+    /// </summary>
+    [Theory]
+    [InlineData("before\uFFFEafter", "before_after.csv")]
+    [InlineData("x\uFDD0", "x_.csv")]
+    [InlineData("y\U0010FFFF", "y_.csv")]
+    public async Task A_session_name_with_a_noncharacter_exports_next_to_an_ordinary_one(string name, string file)
+    {
+        var odd = SeedSession(name, "AI0", 1.25);
+        var ordinary = SeedSession("Morning run", "AI1", 2.5);
+        var destination = Path.Combine(_root, "export");
+
+        var viewModel = new ExportDialogViewModel(_contexts, new[] { odd, ordinary });
+        await viewModel.ExportToDirectoryAsync(destination);
+
+        Assert.True(viewModel.ExportSucceeded, viewModel.ExportResultMessage);
+        Assert.Equal(
+            new[] { file, "Morning run.csv" }.Order(StringComparer.Ordinal).ToArray(),
+            Directory.GetFiles(destination).Select(Path.GetFileName).Order(StringComparer.Ordinal).ToArray());
+    }
+
+    /// <summary>
+    /// The mobile writer hands <see cref="ExportFileNamer.WithSuffix"/> a stem that did not come
+    /// through the namer's sanitizer, so counting and folding must not throw on a noncharacter.
+    /// </summary>
+    [Fact]
+    public void A_noncharacter_in_a_raw_stem_does_not_throw()
+    {
+        Assert.Equal(5, ExportFileNamer.FileNameBytes("a\uFFFEb"));
+        Assert.Equal("a\uFFFEb (2)", ExportFileNamer.WithSuffix("a\uFFFEb", 2, ".csv", "x"));
+    }
+
+    /// <summary>
     /// Two sessions with blank stored names must still get a file each, and neither may be called
     /// <c>.csv</c>. This one passed before the fix as well — <see cref="LoggingSession.Name"/>
     /// substitutes <c>"Session {ID}"</c> for a blank name, so the two were already distinct by the

@@ -204,15 +204,39 @@ internal sealed class ExportFileNamer
     /// <paramref name="name"/> with every character that a file name cannot contain on Windows,
     /// macOS or Linux replaced by <c>_</c>. No other change: no trim and no length limit.
     /// </summary>
+    /// <remarks>
+    /// That includes the 66 Unicode noncharacters (see <see cref="IsNoncharacter"/>): macOS refuses
+    /// to create a file whose name holds one, so that session's export failed with an
+    /// <see cref="IOException"/>. A noncharacter outside the BMP is a surrogate pair, so the name is
+    /// read one code point at a time. An unpaired surrogate is kept: it is legal on Windows, and
+    /// Linux and macOS store it as U+FFFD.
+    /// </remarks>
     internal static string ReplaceInvalidChars(string name)
     {
-        foreach (var invalid in InvalidFileNameChars)
+        var safe = new StringBuilder(name.Length);
+        for (var i = 0; i < name.Length; i++)
         {
-            name = name.Replace(invalid, '_');
+            if (char.IsSurrogatePair(name, i))
+            {
+                var pair = name.Substring(i++, 2);
+                safe.Append(IsNoncharacter(char.ConvertToUtf32(pair, 0)) ? "_" : pair);
+            }
+            else
+            {
+                var c = name[i];
+                safe.Append(Array.IndexOf(InvalidFileNameChars, c) >= 0 || IsNoncharacter(c) ? '_' : c);
+            }
         }
 
-        return name;
+        return safe.ToString();
     }
+
+    /// <summary>
+    /// Whether <paramref name="codePoint"/> is a Unicode noncharacter: U+FDD0 to U+FDEF, and the
+    /// last two code points of every plane (U+FFFE, U+FFFF, U+1FFFE, ... U+10FFFF).
+    /// </summary>
+    private static bool IsNoncharacter(int codePoint) =>
+        (codePoint & 0xFFFE) == 0xFFFE || codePoint is >= 0xFDD0 and <= 0xFDEF;
 
     /// <summary>The names Windows keeps for devices, with or without an extension.</summary>
     private static readonly HashSet<string> WindowsDeviceNames = new(
@@ -279,11 +303,25 @@ internal sealed class ExportFileNamer
             Encoding.UTF8.GetByteCount(WellFormed(text).Normalize(NormalizationForm.FormD)));
 
     /// <summary>
-    /// <paramref name="text"/> with each unpaired surrogate replaced by U+FFFD: the name Linux and
-    /// macOS store, since they keep names as UTF-8. It can also be normalized, which the raw text
-    /// cannot (<see cref="string.Normalize()"/> throws on an unpaired surrogate).
+    /// <paramref name="text"/> with each unpaired surrogate and each noncharacter replaced by
+    /// U+FFFD, so that it can be normalized: <see cref="string.Normalize()"/> throws on both (on
+    /// U+FFFE, at least, on every OS this was tried on). An unpaired surrogate is also stored as
+    /// U+FFFD by Linux and macOS, which keep names as UTF-8. A noncharacter never reaches a written
+    /// name (<see cref="ReplaceInvalidChars"/>), but these two also count and compare text that
+    /// does not come through it, such as the stem <c>StorageExportWriter</c> hands to
+    /// <see cref="WithSuffix"/>, and must not throw on it.
     /// </summary>
-    private static string WellFormed(string text) => Encoding.UTF8.GetString(Encoding.UTF8.GetBytes(text));
+    private static string WellFormed(string text)
+    {
+        var wellFormed = new StringBuilder(text.Length);
+        foreach (var rune in text.EnumerateRunes())
+        {
+            // EnumerateRunes already yields U+FFFD for an unpaired surrogate.
+            wellFormed.Append((IsNoncharacter(rune.Value) ? Rune.ReplacementChar : rune).ToString());
+        }
+
+        return wellFormed.ToString();
+    }
 
     /// <summary>The name of a session whose own name cannot be used.</summary>
     private static string FallbackName(int sessionId) => $"Session_{sessionId}";
