@@ -1080,13 +1080,28 @@ public partial class PlotLogger : ObservableObject, ILogger
     /// <summary>
     /// A pan or zoom of the time axis, by mouse, touch or the zoom buttons, holds the view where the
     /// user put it. A reset is not a user move: Reset zoom, Follow live and a cleared plot raise it.
+    /// On a plot with no trace yet there is nothing to hold, so the move is undone instead: a pause
+    /// there would give every series that starts later an empty snapshot, and a zoom left in place
+    /// would hide the first samples outside a range chosen on an empty plot.
     /// </summary>
     private void OnTimeAxisChanged(object? sender, AxisChangedEventArgs e)
     {
-        if (e.ChangeType != AxisChangeTypes.Reset)
+        if (e.ChangeType == AxisChangeTypes.Reset)
         {
-            EnterPause(freezeAxis: false);
+            return;
         }
+
+        if (!HasPlotData)
+        {
+            lock (PlotModel.SyncRoot)
+            {
+                PlotModel.Axes[2].Reset();
+            }
+
+            return;
+        }
+
+        EnterPause(freezeAxis: false);
     }
 
     /// <summary>

@@ -204,6 +204,26 @@ public class LivePlotFollowAndPauseTests
         Assert.Same(plotter.LoggedPoints.Values.Single(), plotter.LoggedChannels.Values.Single().ItemsSource);
     }
 
+    /// <summary>
+    /// PR #736 review: a time zoom on the empty plot used to pause it, so the first channel then
+    /// drew an empty snapshot and showed nothing. With no trace there is nothing to hold.
+    /// </summary>
+    [Fact]
+    public void Zooming_the_time_axis_before_the_first_sample_neither_pauses_nor_hides_it()
+    {
+        var plotter = new PlotLogger();
+        Layout(plotter);
+
+        plotter.ZoomInXCommand.Execute(null);
+        Feed(plotter, 0, 10);
+        Layout(plotter);
+
+        Assert.False(plotter.IsPaused);
+        Assert.Equal(10, DrawnPoints(plotter).Count);
+        Assert.InRange(TimeAxis(plotter).ActualMinimum, double.MinValue, 0);
+        Assert.InRange(TimeAxis(plotter).ActualMaximum, LastX(10), double.MaxValue);
+    }
+
     [Fact]
     public void Pause_is_offered_only_once_the_plot_holds_a_point()
     {
