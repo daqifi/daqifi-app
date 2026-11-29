@@ -7,6 +7,7 @@ using System.Windows.Input;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Daqifi.Desktop.ViewModels;
@@ -25,6 +26,11 @@ public partial class ConnectionDialog : Window
     {
         InitializeComponent();
         DataContextChanged += OnDataContextChanged;
+
+        // Tunnel, not the bubbling KeyDown attribute the other handlers use: the list handles Enter
+        // itself on the way back up, so a bubbling handler never sees it.
+        DeviceList.AddHandler(KeyDownEvent, DeviceList_KeyDown, RoutingStrategies.Tunnel);
+        SerialList.AddHandler(KeyDownEvent, DeviceList_KeyDown, RoutingStrategies.Tunnel);
     }
 
     // WPF's DependencyPropertyChangedEventArgs (with NewValue) → Avalonia's plain EventHandler;

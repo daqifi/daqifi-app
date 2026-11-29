@@ -5,7 +5,8 @@ namespace Daqifi.Avalonia.Tests.Views;
 
 /// <summary>
 /// Pins the connection dialog's keyboard wiring and the accessible names of its two manual fields in
-/// the markup.
+/// the markup. (Enter on a list row is attached in the code-behind, as a tunnelling handler, so it
+/// is not visible here.)
 ///
 /// <para>
 /// The XAML compiler checks that each named handler exists in the code-behind, but not that it is
@@ -39,14 +40,13 @@ public class ConnectionDialogKeyboardMarkupTests
     [Theory]
     [InlineData("DeviceList")]
     [InlineData("SerialList")]
-    public void Each_discovered_device_list_connects_on_double_click_and_enter(string listName)
+    public void Each_discovered_device_list_connects_on_double_click(string listName)
     {
         var list = Assert.Single(
             Root.Descendants(Avalonia + "ListBox"),
             e => (string?)e.Attribute(Xaml + "Name") == listName);
 
         Assert.Equal("DeviceList_DoubleTapped", (string?)list.Attribute("DoubleTapped"));
-        Assert.Equal("DeviceList_KeyDown", (string?)list.Attribute("KeyDown"));
     }
 
     [Fact]

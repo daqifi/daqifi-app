@@ -233,7 +233,6 @@
                                  ItemsSource="{Binding AvailableWiFiDevices}"
                                  SelectionMode="Multiple"
                                  DoubleTapped="DeviceList_DoubleTapped"
-                                 KeyDown="DeviceList_KeyDown"
                                  Classes="tileList"
                                  ItemContainerTheme="{StaticResource TileListBoxItem}">
                             <ListBox.ItemTemplate>
@@ -355,7 +354,6 @@
                                  ItemsSource="{Binding AvailableSerialDevices}"
                                  SelectionMode="Multiple"
                                  DoubleTapped="DeviceList_DoubleTapped"
-                                 KeyDown="DeviceList_KeyDown"
                                  Classes="tileList"
                                  ItemContainerTheme="{StaticResource TileListBoxItem}">
                             <ListBox.ItemTemplate>
