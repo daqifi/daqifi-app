@@ -63,13 +63,15 @@ internal static partial class HeadlessBench
     /// case; text that matches nothing says so; Escape and the × each empty the box and give the
     /// list back its live collection; the × and the message show only when they apply.</item>
     /// <item><c>enter</c> — Down from the search box moves into the list; the arrow keys move the
-    /// highlight and open nothing; Enter opens the highlighted session on the plot; Enter on a row's
-    /// focused cog button stays the cog's.</item>
+    /// highlight and open nothing; Enter opens the highlighted session on the plot, and a second Enter
+    /// while it loads starts no second load; Enter on a row's focused cog button stays the cog's.</item>
     /// <item><c>delete</c> — Delete asks before it deletes (cancel keeps the session in the list and
     /// the database); Backspace, the Mac "delete" key, asks too, and accepting deletes only that
     /// session.</item>
     /// <item><c>f2</c> — F2 opens the highlighted session's settings with the whole name selected in
-    /// the focused NAME box, so the name typed next replaces it.</item>
+    /// the focused NAME box, so the name typed next replaces it; with a search on, the renamed
+    /// session stays listed while the drawer is open and leaves when it closes if it no longer
+    /// matches.</item>
     /// <item><c>dates</c> — in de-DE, the rows, the open session's header and the drawer show the
     /// date and time as de-DE writes them.</item>
     /// </list>
@@ -99,7 +101,7 @@ internal static partial class HeadlessBench
         RunSessionSearchCheck(main, shell, list, search, kiln);
         RunSessionEnterCheck(main, shell, list, search);
         RunSessionDeleteCheck(main, shell, list, tank);
-        RunSessionF2Check(main, shell, list, pump);
+        RunSessionF2Check(main, shell, list, search, pump);
         RunSessionDatesCheck(main, shell, list, oven);
     }
 
@@ -197,11 +199,26 @@ internal static partial class HeadlessBench
         evidence.Add($"Down: highlighted '{second?.Name}', open session still '{shell.DbLogger.CurrentSession?.Name ?? "none"}' " +
                      $"(unchanged={notOpened})");
 
-        // Enter opens it.
-        PressKey(main, Key.Enter, PhysicalKey.Enter);
+        // Enter opens it, once. A second Enter at once, while that load runs (#732 review), must not
+        // start a second load: the busy overlay stops a second click, and a key must not get past it.
+        var loads = 0;
+        void CountLoads(object? _, System.ComponentModel.PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName == nameof(DaqifiViewModel.IsLoggedDataBusy) && shell.IsLoggedDataBusy) { loads++; }
+        }
+        shell.PropertyChanged += CountLoads;
+        main.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        main.KeyRelease(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        var busyAtSecond = shell.IsLoggedDataBusy;
+        main.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        main.KeyRelease(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
         var opened = PumpUntil(() => ReferenceEquals(shell.DbLogger.CurrentSession, second) && !shell.IsLoggedDataBusy,
                                KeysStepTimeout);
-        evidence.Add($"Enter: open session '{shell.DbLogger.CurrentSession?.Name ?? "none"}' (the highlighted one={opened})");
+        PumpFor(TimeSpan.FromMilliseconds(300));
+        shell.PropertyChanged -= CountLoads;
+        var once = busyAtSecond && loads == 1 && !shell.IsLoggedDataBusy;
+        evidence.Add($"Enter twice at once (busy at the second={busyAtSecond}): open session " +
+                     $"'{shell.DbLogger.CurrentSession?.Name ?? "none"}' (the highlighted one={opened}), loads started {loads}");
         var shot = Capture(main, "t1-keys-enter");
 
         // Enter on a row's focused action button stays that button's: the cog opens the settings of
@@ -219,7 +236,7 @@ internal static partial class HeadlessBench
         shell.CloseLoggedSessionSettingsCommand.Execute(null);
         Pump();
 
-        Step(1, "LOGGED-KEYS", "enter", inList && moved && notOpened && opened && cogOk, string.Join("; ", evidence), shot);
+        Step(1, "LOGGED-KEYS", "enter", inList && moved && notOpened && opened && once && cogOk, string.Join("; ", evidence), shot);
     }
 
     private static void RunSessionDeleteCheck(Window main, DaqifiViewModel shell, ListBox list, LoggingSession tank)
@@ -257,8 +274,14 @@ internal static partial class HeadlessBench
         Step(1, "LOGGED-KEYS", "delete", cancelOk && acceptOk, string.Join("; ", evidence), null);
     }
 
-    private static void RunSessionF2Check(Window main, DaqifiViewModel shell, ListBox list, LoggingSession pump)
+    private static void RunSessionF2Check(Window main, DaqifiViewModel shell, ListBox list, TextBox search, LoggingSession pump)
     {
+        // With a search on that only this session matches, so the rename below must take it out.
+        search.Focus();
+        Pump();
+        main.KeyTextInput("Pump");
+        Pump();
+        var searched = Listed(list) is [var only] && ReferenceEquals(only, pump);
         FocusRow(list, pump);
         var closedBefore = !shell.IsLoggingSessionSettingsOpen;
         PressKey(main, Key.F2, PhysicalKey.F2);
@@ -275,19 +298,30 @@ internal static partial class HeadlessBench
         var shot = Capture(main, "t1-keys-f2");
 
         // The name typed next replaces the old one.
-        main.KeyTextInput("Bench pump");
+        main.KeyTextInput("Bench burner");
         Pump();
-        var stored = WaitForStoredSessionName(pump.ID, "Bench pump");
-        var replaced = box?.Text == "Bench pump" && pump.Name == "Bench pump" && stored == "Bench pump";
+        var stored = WaitForStoredSessionName(pump.ID, "Bench burner");
+        var replaced = box?.Text == "Bench burner" && pump.Name == "Bench burner" && stored == "Bench burner";
 
-        Step(1, "LOGGED-KEYS", "f2", closedBefore && open && focused && allSelected && replaced,
-             $"F2 on '{KeysSeedNames[0]}' (drawer closed before={closedBefore}): drawer open on it={open}, NAME box '{text}' " +
-             $"focused={focused}, selection {selection} of {text?.Length}; typed 'Bench pump': box '{box?.Text}', " +
-             $"session '{pump.Name}', database '{stored}'",
-             shot);
-
+        // While the drawer is open the session being renamed stays listed and selected, though it
+        // no longer matches; when the drawer closes, the search runs again and it goes (#732 review).
+        var keptWhileEditing = Listed(list).Contains(pump) && ReferenceEquals(shell.SelectedLoggingSession, pump);
         shell.CloseLoggedSessionSettingsCommand.Execute(null);
+        PumpFor(TimeSpan.FromMilliseconds(200));
+        var afterClose = Describe(list);
+        var refiltered = Listed(list).Count == 0 && shell.HasNoSessionSearchMatches
+                         && shell.SessionSearchNoMatchText == "No sessions match 'Pump'";
+        shell.ClearSessionSearchCommand.Execute(null);
         Pump();
+
+        Step(1, "LOGGED-KEYS", "f2", searched && closedBefore && open && focused && allSelected && replaced
+                                      && keptWhileEditing && refiltered,
+             $"searched 'Pump' (only '{KeysSeedNames[0]}' listed={searched}); F2 on it (drawer closed before={closedBefore}): " +
+             $"drawer open on it={open}, NAME box '{text}' focused={focused}, selection {selection} of {text?.Length}; " +
+             $"typed 'Bench burner': box '{box?.Text}', session '{pump.Name}', database '{stored}'; still listed and " +
+             $"selected while the drawer is open={keptWhileEditing}; drawer closed: {afterClose}, " +
+             $"no-match message='{(shell.HasNoSessionSearchMatches ? shell.SessionSearchNoMatchText : "")}' (refiltered={refiltered})",
+             shot);
     }
 
     private static void RunSessionDatesCheck(Window main, DaqifiViewModel shell, ListBox list, LoggingSession oven)

@@ -360,6 +360,20 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     [RelayCommand]
     private void ClearSessionSearch() => SessionSearchText = string.Empty;
 
+    /// <summary>
+    /// A rename in the session drawer changes <see cref="LoggingSession.Name"/> in place, which no
+    /// collection change reports, so the search is run again when the drawer closes (#732 review).
+    /// Not on each keystroke: the session the user is renaming must stay in the list, and selected,
+    /// until the edit is finished.
+    /// </summary>
+    partial void OnIsLoggingSessionSettingsOpenChanged(bool value)
+    {
+        if (!value && _sessionSearchMatches is not null)
+        {
+            RefreshSessionSearch();
+        }
+    }
+
     private void RefreshSessionSearch()
     {
         _sessionSearchMatches = string.IsNullOrWhiteSpace(SessionSearchText)

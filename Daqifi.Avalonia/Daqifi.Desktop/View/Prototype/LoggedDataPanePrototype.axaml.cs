@@ -112,29 +112,39 @@ public partial class LoggedDataPanePrototype : UserControl
             return;
         }
 
-        switch (e.Key)
+        System.Windows.Input.ICommand? command = e.Key switch
         {
-            case Key.Enter:
-                vm.DisplayLoggingSessionCommand.Execute(session);
-                break;
-            case Key.Delete:
-            case Key.Back:
-                vm.DeleteLoggingSessionCommand.Execute(session);
-                break;
-            case Key.F2:
-                vm.OpenLoggingSessionSettingsCommand.Execute(session);
-                // After the drawer is shown: a hidden TextBox cannot take focus.
-                Dispatcher.UIThread.Post(() =>
-                {
-                    SessionNameTextBox.Focus();
-                    SessionNameTextBox.SelectAll();
-                }, DispatcherPriority.Loaded);
-                break;
-            default:
-                return;
+            Key.Enter => vm.DisplayLoggingSessionCommand,
+            Key.Delete or Key.Back => vm.DeleteLoggingSessionCommand,
+            Key.F2 => vm.OpenLoggingSessionSettingsCommand,
+            _ => null,
+        };
+        if (command is null)
+        {
+            return;
         }
 
         e.Handled = true;
+
+        // The busy overlay stops a click while a session loads or deletes, but not a key. A second
+        // Enter during a load started a second load, and either one's end cleared the overlay while
+        // the other still ran (#732 review). So a key does what a click could do then: nothing.
+        if (vm.IsLoggedDataBusy || !command.CanExecute(session))
+        {
+            return;
+        }
+
+        command.Execute(session);
+
+        if (e.Key == Key.F2)
+        {
+            // After the drawer is shown: a hidden TextBox cannot take focus.
+            Dispatcher.UIThread.Post(() =>
+            {
+                SessionNameTextBox.Focus();
+                SessionNameTextBox.SelectAll();
+            }, DispatcherPriority.Loaded);
+        }
     }
 
     /// <summary>Escape empties the search box. Down moves to the list, onto the highlighted
