@@ -118,6 +118,36 @@ public class VisibleRangeStatsTests
         Assert.Equal(VisibleRangeStats.NO_VALUE, stats.MeanText);
     }
 
+    /// <summary>Review on #733: a plain running sum rounded the 1 away and reported a mean of 0.</summary>
+    [Fact]
+    public void The_mean_survives_values_that_cancel()
+    {
+        var stats = VisibleRangeStats.Compute(Points((0, 1e16), (1, 1), (2, -1e16)), 0, 2, isExact: true);
+
+        Assert.Equal(1.0 / 3, stats.Mean);
+    }
+
+    /// <summary>Review on #733: a plain running sum overflowed to infinity and the strip showed a dash.</summary>
+    [Theory]
+    [InlineData(1e308)]
+    [InlineData(-1e308)]
+    public void The_mean_survives_a_sum_that_would_overflow(double reading)
+    {
+        var stats = VisibleRangeStats.Compute(Points((0, reading), (1, reading)), 0, 1, isExact: true);
+
+        Assert.Equal(reading, stats.Mean);
+        Assert.NotEqual(VisibleRangeStats.NO_VALUE, stats.MeanText);
+    }
+
+    [Fact]
+    public void The_mean_of_huge_readings_of_both_signs_is_finite()
+    {
+        var stats = VisibleRangeStats.Compute(
+            Points((0, double.MaxValue), (1, double.MaxValue), (2, -double.MaxValue), (3, 0)), 0, 3, isExact: true);
+
+        Assert.Equal(double.MaxValue / 4, stats.Mean, double.MaxValue / 4 * 1e-15);
+    }
+
     [Fact]
     public void Points_with_a_NaN_time_are_outside_every_range()
     {

@@ -76,7 +76,6 @@ public sealed record VisibleRangeStats(int Count, double Min, double Max, double
         var nonFinite = 0;
         var min = double.PositiveInfinity;
         var max = double.NegativeInfinity;
-        var sum = 0.0;
 
         for (var i = 0; i < points.Count; i++)
         {
@@ -94,7 +93,6 @@ public sealed record VisibleRangeStats(int Count, double Min, double Max, double
             }
 
             count++;
-            sum += y;
             if (y < min)
             {
                 min = y;
@@ -108,7 +106,40 @@ public sealed record VisibleRangeStats(int Count, double Min, double Max, double
 
         return count == 0
             ? Empty with { NonFiniteCount = nonFinite, IsExact = isExact }
-            : new VisibleRangeStats(count, min, max, sum / count, nonFinite, isExact);
+            : new VisibleRangeStats(count, min, max, CompensatedMean(points, xMin, xMax, count, Math.Max(-min, max)), nonFinite, isExact);
+    }
+
+    /// <summary>
+    /// The mean of the finite values in range, as a second pass once the count and the largest
+    /// magnitude are known. A plain running sum gets two kinds of reading wrong: values that cancel
+    /// ([1e16, 1, -1e16] summed to 0, not 1) and values whose sum overflows (two readings of 1e308
+    /// summed to infinity). So every value is scaled by a power of two chosen to keep the sum finite
+    /// (exact, unlike any other factor) and added with Neumaier's compensated summation.
+    /// </summary>
+    private static double CompensatedMean(IReadOnlyList<DataPoint> points, double xMin, double xMax, int count, double maxMagnitude)
+    {
+        // |sum| <= count * maxMagnitude < 2^(ILogB(count) + 1 + ILogB(maxMagnitude) + 1); keep that
+        // below 2^1000 so neither the sum nor its compensation term can reach double's 2^1024 limit.
+        var sumExponent = Math.ILogB(count) + Math.ILogB(maxMagnitude) + 2;
+        var scale = maxMagnitude == 0 || sumExponent <= 1000 ? 0 : 1000 - sumExponent;
+
+        var sum = 0.0;
+        var compensation = 0.0;
+        for (var i = 0; i < points.Count; i++)
+        {
+            var point = points[i];
+            if (!(point.X >= xMin && point.X <= xMax) || !double.IsFinite(point.Y))
+            {
+                continue;
+            }
+
+            var y = Math.ScaleB(point.Y, scale);
+            var total = sum + y;
+            compensation += Math.Abs(sum) >= Math.Abs(y) ? (sum - total) + y : (y - total) + sum;
+            sum = total;
+        }
+
+        return Math.ScaleB((sum + compensation) / count, -scale);
     }
 
     private string Format(double value)
