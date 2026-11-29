@@ -51,6 +51,20 @@ public class ChannelSyncInvariantTests
         Assert.Same(first, tile.CoreChannel);
     }
 
+    [Fact]
+    public void A_duplicate_already_in_DataChannels_does_not_make_the_sync_throw()
+    {
+        // DataChannels has a public setter, so a duplicate can also arrive from outside the sync.
+        var device = new SyncTestDevice();
+        device.SyncChannelsFromCore([new CoreAnalogChannel(0)]);
+        var tile = Assert.Single(device.DataChannels);
+        device.DataChannels.Add(tile);
+
+        device.SyncChannelsFromCore([new CoreAnalogChannel(0)]);
+
+        Assert.Same(tile, Assert.Single(device.DataChannels));
+    }
+
     /// <summary>
     /// Random lists of Core channels, synced one after another: duplicates (the same Core object
     /// and a new one), channels that go and come back, an index that changes type, the order
