@@ -201,12 +201,16 @@ internal static partial class HeadlessBench
 
         // Enter opens it, once. A second Enter at once, while that load runs (#732 review), must not
         // start a second load: the busy overlay stops a second click, and a key must not get past it.
-        var loads = 0;
+        // Counted as the load command's runs: each run gets a new ExecutionTask. IsLoggedDataBusy
+        // cannot count them, as a second load sets it to the true it already is, which raises nothing.
+        var display = shell.DisplayLoggingSessionCommand;
+        // Distinct tasks, as the command can report the same task more than once.
+        var runs = new HashSet<Task>();
         void CountLoads(object? _, System.ComponentModel.PropertyChangedEventArgs e)
         {
-            if (e.PropertyName == nameof(DaqifiViewModel.IsLoggedDataBusy) && shell.IsLoggedDataBusy) { loads++; }
+            if (e.PropertyName == nameof(display.ExecutionTask) && display.ExecutionTask is { } task) { runs.Add(task); }
         }
-        shell.PropertyChanged += CountLoads;
+        display.PropertyChanged += CountLoads;
         main.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
         main.KeyRelease(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
         var busyAtSecond = shell.IsLoggedDataBusy;
@@ -215,7 +219,8 @@ internal static partial class HeadlessBench
         var opened = PumpUntil(() => ReferenceEquals(shell.DbLogger.CurrentSession, second) && !shell.IsLoggedDataBusy,
                                KeysStepTimeout);
         PumpFor(TimeSpan.FromMilliseconds(300));
-        shell.PropertyChanged -= CountLoads;
+        display.PropertyChanged -= CountLoads;
+        var loads = runs.Count;
         var once = busyAtSecond && loads == 1 && !shell.IsLoggedDataBusy;
         evidence.Add($"Enter twice at once (busy at the second={busyAtSecond}): open session " +
                      $"'{shell.DbLogger.CurrentSession?.Name ?? "none"}' (the highlighted one={opened}), loads started {loads}");
