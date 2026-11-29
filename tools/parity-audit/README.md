@@ -572,7 +572,9 @@ The nine screens: `desktop-8-livegraph-settings-flyout` and `desktop-min-8-liveg
 device name on the USB tile, and the port text box on the Manual tab). The other thirty-one hashes did not move. That includes the mobile
 screens, which use `MonoFontFamily`: it already drew Menlo on macOS. `main` at `0147f21`
 reproduced the manifest on all forty on the same host, five `--determinism` runs agreed on all
-forty after the change, and the hashes are from determinism run 1.
+forty after the change, and the hashes are from determinism run 1. Checked again after merging
+`main` at `7d5de13` into the branch: that `main` reproduced its own manifest on all forty, the
+merged tree passed five `--determinism` runs, and the same nine screens, and no others, differed.
 
 `dialog-export-configure` was re-recorded 2026-11-29 (macOS 26.5, Apple silicon, .NET SDK
 10.0.303): the Export Location box is now enabled, so the user can type a path, and it no longer
