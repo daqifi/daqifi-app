@@ -42,7 +42,7 @@
             <!-- Export Location -->
             <HeaderedContentControl Grid.Row="0" Header="Export Location" Theme="{StaticResource DarkGroupBox}">
                 <Grid ColumnDefinitions="*,Auto">
-                    <TextBox Grid.Column="0" HorizontalAlignment="Stretch" Text="{Binding ExportFilePath, Mode=OneWay}" IsEnabled="False"/>
+                    <TextBox Grid.Column="0" HorizontalAlignment="Stretch" Text="{Binding ExportFilePath, Mode=TwoWay}"/>
                     <Button Grid.Column="1" Content="Browse" Command="{Binding BrowseCommand}" Margin="8,0,0,0" Theme="{StaticResource DarkSecondaryButton}"/>
                 </Grid>
             </HeaderedContentControl>
@@ -87,8 +87,14 @@
 
             <!-- Actions -->
             <DockPanel Grid.Row="4" HorizontalAlignment="Right" Margin="0,8,0,0">
-                <Button Click="btnCancel_Click" Content="Cancel" Width="100" Height="32" Margin="0,0,10,0" Theme="{StaticResource DarkSecondaryButton}"/>
-                <Button Content="Export" Command="{Binding ExportLoggingSessionsCommand}" Width="100" Height="32" Theme="{StaticResource DarkPrimaryButton}"/>
+                <!--
+                    Return exports and Escape closes. Only while this form shows: Avalonia ignores the
+                    keys for a button that is not effectively visible, as these are in the other states.
+                -->
+                <Button Click="btnCancel_Click" Content="Cancel" Width="100" Height="32" Margin="0,0,10,0" Theme="{StaticResource DarkSecondaryButton}"
+                        IsCancel="True"/>
+                <Button Content="Export" Command="{Binding ExportLoggingSessionsCommand}" Width="100" Height="32" Theme="{StaticResource DarkPrimaryButton}"
+                        IsDefault="True"/>
             </DockPanel>
         </Grid>
 

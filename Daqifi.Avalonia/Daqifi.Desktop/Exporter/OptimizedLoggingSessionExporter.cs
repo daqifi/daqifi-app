@@ -95,6 +95,7 @@ public class OptimizedLoggingSessionExporter
     /// <param name="cancellationToken">Token that aborts the export.</param>
     /// <param name="sessionIndex">Zero-based index of this session within a multi-session export.</param>
     /// <param name="totalSessions">Total number of sessions in this export run.</param>
+    /// <param name="replaceExisting">False to leave a file already at <paramref name="filepath"/> as it is and fail instead; see <see cref="RunExport"/>.</param>
     /// <returns>
     /// <c>true</c> when the CSV was written; <c>false</c> when the session held no data to export, in
     /// which case nothing was written and the destination still holds whatever it held before.
@@ -112,12 +113,13 @@ public class OptimizedLoggingSessionExporter
     /// </remarks>
     // @port: Daqifi.Desktop.Exporter.OptimizedLoggingSessionExporter.ExportLoggingSession
     public bool ExportLoggingSession(LoggingSession loggingSession, string filepath, bool exportRelativeTime,
-        IProgress<int> progress, CancellationToken cancellationToken, int sessionIndex, int totalSessions) =>
+        IProgress<int> progress, CancellationToken cancellationToken, int sessionIndex, int totalSessions,
+        bool replaceExisting = true) =>
         WriteCsv(loggingSession, filepath, new CsvExportOptions
         {
             Delimiter = _delimiter,
             UseRelativeTime = exportRelativeTime,
-        }, progress, cancellationToken, sessionIndex, totalSessions);
+        }, progress, cancellationToken, sessionIndex, totalSessions, replaceExisting);
 
     /// <summary>
     /// As <see cref="ExportLoggingSession"/>, but folds a FAILURE into the same false its sibling
@@ -166,6 +168,7 @@ public class OptimizedLoggingSessionExporter
     /// <param name="cancellationToken">Token that aborts the export.</param>
     /// <param name="sessionIndex">Zero-based index of this session within a multi-session export.</param>
     /// <param name="totalSessions">Total number of sessions in this export run.</param>
+    /// <param name="replaceExisting">False to leave a file already at <paramref name="filepath"/> as it is and fail instead; see <see cref="RunExport"/>.</param>
     /// <returns>As <see cref="ExportLoggingSession"/>: whether the CSV was written.</returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="averageQuantity"/> is not positive.</exception>
     /// <remarks>
@@ -179,7 +182,8 @@ public class OptimizedLoggingSessionExporter
     /// </remarks>
     // @port: Daqifi.Desktop.Exporter.OptimizedLoggingSessionExporter.ExportAverageSamples
     public bool ExportAverageSamples(LoggingSession session, string filepath, int averageQuantity,
-        bool exportRelativeTime, IProgress<int> progress, CancellationToken cancellationToken, int sessionIndex, int totalSessions)
+        bool exportRelativeTime, IProgress<int> progress, CancellationToken cancellationToken, int sessionIndex, int totalSessions,
+        bool replaceExisting = true)
     {
         // Thrown, not logged-and-returned, so it reaches the caller unchanged. A window of zero or
         // less cannot produce a single row, and the bare `return` this used to do was
@@ -193,7 +197,7 @@ public class OptimizedLoggingSessionExporter
             Delimiter = _delimiter,
             UseRelativeTime = exportRelativeTime,
             AverageWindow = averageQuantity,
-        }, progress, cancellationToken, sessionIndex, totalSessions);
+        }, progress, cancellationToken, sessionIndex, totalSessions, replaceExisting);
     }
     #endregion
 
@@ -205,7 +209,8 @@ public class OptimizedLoggingSessionExporter
     /// no source to build.
     /// </summary>
     private bool WriteCsv(LoggingSession session, string filepath, CsvExportOptions options,
-        IProgress<int> progress, CancellationToken cancellationToken, int sessionIndex, int totalSessions)
+        IProgress<int> progress, CancellationToken cancellationToken, int sessionIndex, int totalSessions,
+        bool replaceExisting = true)
     {
         var source = TryBuildSource(session);
         if (source == null)
@@ -213,7 +218,7 @@ public class OptimizedLoggingSessionExporter
             return false;
         }
 
-        RunExport(source, filepath, options, progress, cancellationToken, sessionIndex, totalSessions);
+        RunExport(source, filepath, options, progress, cancellationToken, sessionIndex, totalSessions, replaceExisting);
         return true;
     }
 
@@ -250,8 +255,15 @@ public class OptimizedLoggingSessionExporter
     }
 
     // @port: Daqifi.Desktop.Exporter.OptimizedLoggingSessionExporter.RunExport
+    /// <param name="replaceExisting">
+    /// False when the user did not agree to replace a file at <paramref name="filepath"/>: the final
+    /// move then fails with an <see cref="IOException"/> if a file is there by the time the export
+    /// finishes — one that appeared after the dialog's checks, during a long export, say — and that
+    /// file is left as it was (review of PR #722).
+    /// </param>
     private static void RunExport(ISampleSource source, string filepath, CsvExportOptions options,
-        IProgress<int> progress, CancellationToken cancellationToken, int sessionIndex, int totalSessions)
+        IProgress<int> progress, CancellationToken cancellationToken, int sessionIndex, int totalSessions,
+        bool replaceExisting)
     {
         // Fold the [0..100] per-session progress that core reports into the
         // overall (sessionIndex + p/100) * (100/totalSessions) shape the dialog
@@ -294,7 +306,14 @@ public class OptimizedLoggingSessionExporter
                     .GetResult();
             }
 
-            File.Move(stagingPath, filepath, overwrite: true);
+            if (replaceExisting)
+            {
+                File.Move(stagingPath, filepath, overwrite: true);
+            }
+            else
+            {
+                PublishWithoutReplacing(stagingPath, filepath);
+            }
         }
         catch
         {
@@ -303,6 +322,78 @@ public class OptimizedLoggingSessionExporter
             // Stream.Dispose is idempotent, so the ordinary path double-disposing is a no-op.
             staging.Dispose();
             DiscardStagedExport(stagingPath);
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Moves the finished <paramref name="stagingPath"/> to <paramref name="filepath"/> only if no
+    /// file is there, and throws <see cref="IOException"/> otherwise, leaving that file as it was.
+    /// The name appears in one step, already holding the whole CSV.
+    /// </summary>
+    /// <remarks>
+    /// <para><c>File.Move(..., overwrite: false)</c> is not enough on macOS and Linux: .NET 10 checks
+    /// that the destination is absent and then renames (measured in 10.0.11's
+    /// <c>FileSystem.MoveFile</c>), and a rename replaces. Two exports finishing together on one free
+    /// name could both pass the check, and the second replaced the first. Claiming the name first
+    /// with an empty <see cref="FileMode.CreateNew"/> file fixed that, but showed an empty file at
+    /// the final name until the rename, which a folder importer could read (both from the review of
+    /// PR #722).</para>
+    /// <para>So on macOS and Linux this makes a hard link (<c>link(2)</c>): the new name points at the
+    /// finished staging file, and the call fails with <c>EEXIST</c> if the name is taken. It is one
+    /// operation, so it cannot replace a file, and nothing sees the name before its content. The
+    /// staging name is then removed. On Windows, <c>File.Move</c> without overwrite is already one
+    /// such operation (<c>MoveFileEx</c> without <c>MOVEFILE_REPLACE_EXISTING</c>).</para>
+    /// <para>A file system with no hard links (FAT and exFAT, as on many USB sticks) falls back to the
+    /// exclusive claim: still never a replace, but an empty file is visible for a moment.</para>
+    /// </remarks>
+    internal static void PublishWithoutReplacing(string stagingPath, string filepath)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            File.Move(stagingPath, filepath, overwrite: false);
+            return;
+        }
+
+        if (HardLink.Create(stagingPath, filepath, out var errno))
+        {
+            // Published. The staging name is only a second name for the same file now, so failing to
+            // remove it must not turn a written export into a reported failure.
+            DiscardStagedExport(stagingPath);
+            return;
+        }
+
+        if (errno == HardLink.EEXIST)
+        {
+            throw new IOException($"Could not publish the export: '{filepath}' already exists.");
+        }
+
+        PublishThroughClaim(stagingPath, filepath);
+    }
+
+    /// <summary>
+    /// The fallback of <see cref="PublishWithoutReplacing"/> where hard links are not supported:
+    /// claim the name with one exclusive create, then rename the staging file over the empty claim.
+    /// If the rename fails, the claim is removed, but only while it is still empty.
+    /// </summary>
+    private static void PublishThroughClaim(string stagingPath, string filepath)
+    {
+        new FileStream(filepath, FileMode.CreateNew, FileAccess.Write, FileShare.None).Dispose();
+        try
+        {
+            File.Move(stagingPath, filepath, overwrite: true);
+        }
+        catch
+        {
+            try
+            {
+                if (new FileInfo(filepath).Length == 0) { File.Delete(filepath); }
+            }
+            catch
+            {
+                // Best effort, as for the staging file: the move's failure is what gets reported.
+            }
+
             throw;
         }
     }
