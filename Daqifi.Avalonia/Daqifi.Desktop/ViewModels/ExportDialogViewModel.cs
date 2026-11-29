@@ -39,12 +39,13 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     /// </summary>
     private CancellationTokenSource? _cts;
 
-    // When true, every session is written as a separate "{session}.csv" file inside the
-    // directory named by <see cref="ExportFilePath"/>, regardless of how many sessions are
-    // being exported. Set only by the UI-test export hook (<see cref="ExportToDirectoryAsync"/>)
-    // so a single-session export through the hook still lands in a directory the harness owns;
-    // the interactive dialog leaves this false and keeps the file/directory-per-count behaviour.
-    private bool _forceDirectoryLayout;
+    // When true, <see cref="ExportFilePath"/> is a folder and every session is written into it as
+    // its own "{session}.csv"; when false it is the one CSV file. True for the "Export All" dialog,
+    // whose Browse is a folder picker, and for the UI-test export hook
+    // (<see cref="ExportToDirectoryAsync"/>). It used to follow the session COUNT instead, so
+    // "Export All" with exactly one logged session tried to write the CSV over the folder the user
+    // had just picked, and failed.
+    private bool _writesIntoFolder;
 
     /// <summary>
     /// Where this dialog remembers its choices, or null when it neither reads nor writes any. Set by
@@ -188,6 +189,7 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     {
         _loggingContext = App.ServiceProvider.GetRequiredService<IDbContextFactory<LoggingContext>>();
         _sessionsIds = sessions.Select(s => s.ID).ToList();
+        _writesIntoFolder = true;
         BrowseCommand = BrowseExportDirectoryCommand;
         ApplyRememberedChoices(ExportChoicesStore.Default, DocumentsFolder());
     }
@@ -226,6 +228,7 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
         _loggingContext = loggingContext;
         _sessionsIds = sessions.Select(s => s.ID).ToList();
         _sessionNameLookup = id => sessions.FirstOrDefault(s => s.ID == id)?.Name;
+        _writesIntoFolder = true;
         BrowseCommand = BrowseExportDirectoryCommand;
     }
     #endregion
@@ -265,7 +268,7 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
         var folder = UsableFolder(choices?.Folder) ?? UsableFolder(fallbackFolder);
         if (folder == null) { return; }
 
-        if (_sessionsIds.Count != 1)
+        if (_writesIntoFolder)
         {
             ExportFilePath = folder;
             return;
@@ -310,16 +313,11 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
-    /// The folder the destination is in, for the next open — or null for a destination that is not
-    /// a full path.
+    /// The folder the destination is: the box itself when it names a folder, else the folder the
+    /// file is in. Not checked here; <see cref="UsableFolder"/> checks it where it is used.
     /// </summary>
-    private string? DestinationFolder()
-    {
-        var path = ExportFilePath.Trim();
-        if (!Path.IsPathFullyQualified(path)) { return null; }
-
-        return Directory.Exists(path) ? path : Path.GetDirectoryName(path);
-    }
+    private string? DestinationFolder() =>
+        Directory.Exists(ExportFilePath) ? ExportFilePath : Path.GetDirectoryName(ExportFilePath);
 
     /// <summary>
     /// Where a picker opens: the folder of the path in the box, so Browse starts where the export
@@ -863,7 +861,7 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     /// <summary>
     /// Resolves the destination file for every selected session up front, so the export can be
     /// pre-flighted before any data is written. Per-session file naming only applies when writing
-    /// into a directory (multi-session export, or the directory-layout test hook); a plain
+    /// into a folder (the Export All dialog, or the UI-test hook); a plain
     /// single-file export writes straight to <see cref="ExportFilePath"/> and so doesn't depend on
     /// LoggingManager. Sessions no longer in the in-memory list fall back to "Session_{id}".
     /// </summary>
@@ -878,13 +876,12 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     private List<ExportTarget> ResolveExportTargets()
     {
         var targets = new List<ExportTarget>(_sessionsIds.Count);
-        var perSessionFiles = _forceDirectoryLayout || _sessionsIds.Count > 1;
         var namer = new ExportFileNamer();
 
         foreach (var sessionId in _sessionsIds)
         {
             string filepath;
-            if (perSessionFiles)
+            if (_writesIntoFolder)
             {
                 filepath = namer.NextCsvPath(ExportFilePath, _sessionNameLookup(sessionId), sessionId);
             }
@@ -974,7 +971,7 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     internal Task ExportToDirectoryAsync(string directory)
     {
         Directory.CreateDirectory(directory);
-        _forceDirectoryLayout = true;
+        _writesIntoFolder = true;
         ExportFilePath = directory;
 
         // The default options the summary promises, not whatever an earlier export left

@@ -177,13 +177,18 @@ public sealed class ExportRememberedChoicesTests : IDisposable
         Assert.Null(NewStore().Load());
     }
 
+    /// <summary>
+    /// A folder deleted since, and a relative one. "." exists wherever the tests run, so only the
+    /// full-path check keeps it out: a relative folder means whatever the app's working folder
+    /// happens to be.
+    /// </summary>
     [Theory]
     [InlineData("gone")]
     [InlineData("relative")]
     public void A_remembered_folder_that_cannot_be_used_falls_back(string kind)
     {
         var session = SeedSession("Pump test");
-        var remembered = kind == "gone" ? Path.Combine(_root, "deleted-since") : "exports";
+        var remembered = kind == "gone" ? Path.Combine(_root, "deleted-since") : ".";
         NewStore().Save(new ExportChoices(remembered, RelativeTime: true, Average: false, AverageWindow: 2));
 
         var viewModel = OpenSingle(session);
@@ -270,14 +275,26 @@ public sealed class ExportRememberedChoicesTests : IDisposable
         Assert.Equal("Pump test (2).csv", viewModel.ExportFilePickerOptions().SuggestedFileName);
     }
 
+    /// <summary>
+    /// "Export All" with exactly one logged session. Its Browse is a folder picker, so the box holds
+    /// a folder, and the session must land inside it. It used to fail with "Could not export
+    /// 'Documents'": the dialog chose file-or-folder by the session count, so with one session it
+    /// tried to write the CSV over the folder itself. One click makes this the common path, since
+    /// the box now opens on a folder.
+    /// </summary>
     [Fact]
-    public async Task PROBE_export_all_with_one_session_into_a_folder()
+    public async Task Export_all_with_one_session_writes_into_the_folder()
     {
         var session = SeedSession("Only", samples: 3);
-        var vm = new ExportDialogViewModel(_contexts, new[] { session }) { ExportFilePath = _documents };
-        await vm.ExportLoggingSessionsCommand.ExecuteAsync(null);
-        Assert.True(vm.ExportSucceeded, vm.ExportResultMessage);
+        var viewModel = new ExportDialogViewModel(_contexts, new[] { session });
+        viewModel.ApplyRememberedChoices(NewStore(), _documents);
+        Assert.Equal(_documents, viewModel.ExportFilePath);
+
+        await viewModel.ExportLoggingSessionsCommand.ExecuteAsync(null);
+
+        Assert.True(viewModel.ExportSucceeded, viewModel.ExportResultMessage);
         Assert.True(File.Exists(Path.Combine(_documents, "Only.csv")));
+        Assert.Equal(_documents, NewStore().Load()?.Folder);
     }
 
     private LoggingSession SeedSession(string name, int samples = 1)
