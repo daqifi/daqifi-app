@@ -4,6 +4,7 @@
              xmlns:ia="using:Avalonia.Xaml.Interactivity"
              xmlns:iac="using:Avalonia.Xaml.Interactions.Core"
              xmlns:vm="using:Daqifi.Desktop.ViewModels"
+             xmlns:prototype="using:Daqifi.Desktop.View.Prototype"
              x:Class="Daqifi.Desktop.View.Prototype.ChannelsPanePrototype"
              x:DataType="vm:ChannelsPaneViewModel"
              x:CompileBindings="True"
@@ -15,8 +16,10 @@
         Dialect decisions:
         - Visibility + BoolToVis/InvertedBoolToVis → IsVisible / IsVisible="{Binding !X}";
           IntToVisibility kept (app-registered, returns bool) → IsVisible.
-        - MouseBinding LeftClick on Border/Rectangle → ia:Interaction.Behaviors +
-          iac:EventTriggerBehavior EventName="Tapped" (hal: xaml_behaviors).
+        - MouseBinding LeftClick on Rectangle → ia:Interaction.Behaviors +
+          iac:EventTriggerBehavior EventName="Tapped" (hal: xaml_behaviors). The channel tile
+          used the same Tapped trigger until it became a ChannelTileToggle (see the template),
+          because a Border takes no keyboard focus and has no automation role.
         - Keyed WPF Styles → ControlThemes (PillButton / DarkToggleSwitch / SegmentedToggle)
           with ^:pointerover / ^:checked "/template/" selector styles; SectionLabel /
           SectionCount → TextBlock class styles in UserControl.Styles (BasedOn flattened).
@@ -145,6 +148,37 @@
             </Style>
         </ControlTheme>
 
+        <!-- The channel tile's toggle (ChannelTileToggle in the code-behind). It draws nothing
+             but a transparent hit area and the keyboard focus ring: the tile's look stays on the
+             Border.channelTile styles. The ring sits 1 px outside the tile, in the gap between
+             tiles, so it does not cover the 2 px active border. It uses TextPrimary, the colour
+             of every other focus rim in the app (Shell.axaml, DarkDialog.axaml), and only on
+             :focus-visible, so a mouse click does not draw it. -->
+        <ControlTheme x:Key="ChannelTileToggleTheme" TargetType="ToggleButton">
+            <Setter Property="Background" Value="Transparent"/>
+            <!-- The app's ring replaces Fluent's default focus adorner, which drew a white rim
+                 inside the tile, over the type stripe. ClipToBounds is off so the ring can draw
+                 outside the toggle (a Button clips by default). -->
+            <Setter Property="FocusAdorner" Value="{x:Null}"/>
+            <Setter Property="ClipToBounds" Value="False"/>
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Panel Background="{TemplateBinding Background}">
+                        <Border x:Name="FocusRing"
+                                Margin="-5"
+                                CornerRadius="7"
+                                BorderThickness="2"
+                                BorderBrush="{DynamicResource TextPrimary}"
+                                IsVisible="False"
+                                IsHitTestVisible="False"/>
+                    </Panel>
+                </ControlTemplate>
+            </Setter>
+            <Style Selector="^:focus-visible /template/ Border#FocusRing">
+                <Setter Property="IsVisible" Value="True"/>
+            </Style>
+        </ControlTheme>
+
         <DataTemplate x:Key="ChannelTileTemplate" x:DataType="vm:ChannelTileViewModel">
             <!-- Fill, border and border width come from the Border.channelTile styles below,
                  keyed on the "active" class (issue #494). No local value here: a local value
@@ -153,15 +187,24 @@
                     Classes="channelTile"
                     Classes.active="{Binding IsActive}"
                     Classes.loggingLocked="{Binding $parent[UserControl].DataContext.IsLoggingActive}"
-                    AutomationProperties.AutomationId="{Binding Name}"
                     CornerRadius="4">
-                <ia:Interaction.Behaviors>
-                    <iac:EventTriggerBehavior EventName="Tapped">
-                        <iac:InvokeCommandAction Command="{Binding $parent[UserControl].DataContext.ToggleChannelCommand}"
-                                                 CommandParameter="{Binding}"/>
-                    </iac:EventTriggerBehavior>
-                </ia:Interaction.Behaviors>
                 <Grid ColumnDefinitions="3,*">
+                    <!-- The tile's click, Space, Enter, focus and accessible name. It is the
+                         bottom layer, so the drive switch and the gear above it stay separate
+                         controls with their own focus, not controls inside a button. The text
+                         and stripe above it do not take the pointer, so a click on them reaches
+                         it. Its name comes from the channelTileToggle styles below. While
+                         logging, the command cannot execute, so the toggle is disabled and reads
+                         as dimmed; the pointer then falls through to the Border, which shows the
+                         locked cursor and tooltip. -->
+                    <prototype:ChannelTileToggle Grid.ColumnSpan="2"
+                                                 Classes="channelTileToggle"
+                                                 Classes.withDevice="{Binding ShowDeviceLabel}"
+                                                 Theme="{StaticResource ChannelTileToggleTheme}"
+                                                 IsChecked="{Binding IsActive, Mode=OneWay}"
+                                                 AutomationProperties.AutomationId="{Binding Name}"
+                                                 Command="{Binding $parent[UserControl].DataContext.ToggleChannelCommand}"
+                                                 CommandParameter="{Binding}"/>
                     <!-- Active fill: the channel's type colour at low opacity over the tile surface. -->
                     <Rectangle Grid.ColumnSpan="2"
                                Fill="{Binding StripeBrush}"
@@ -169,14 +212,15 @@
                                RadiusX="2" RadiusY="2"
                                IsVisible="{Binding IsActive}"
                                IsHitTestVisible="False"/>
-                    <Rectangle Grid.Column="0" Fill="{Binding StripeBrush}"/>
+                    <Rectangle Grid.Column="0" Fill="{Binding StripeBrush}" IsHitTestVisible="False"/>
                     <Grid Grid.Column="1" Margin="12,10,10,10">
                         <StackPanel>
                             <TextBlock Text="{Binding Name}"
                                        Foreground="{DynamicResource TextPrimary}"
                                        FontFamily="Consolas"
                                        FontSize="20"
-                                       FontWeight="Medium"/>
+                                       FontWeight="Medium"
+                                       IsHitTestVisible="False"/>
                             <StackPanel Orientation="Horizontal"
                                         Margin="0,2,0,0"
                                         IsVisible="{Binding ShowValue}">
@@ -185,7 +229,8 @@
                                            Foreground="{Binding Channel.ChannelColorBrush}"
                                            FontFamily="Consolas"
                                            FontSize="14"
-                                           VerticalAlignment="Center"/>
+                                           VerticalAlignment="Center"
+                                           IsHitTestVisible="False"/>
                                 <!-- Digital-output quick toggle: drives the pin immediately.
                                      Literal id (one per DO tile, targeted by position) — a
                                      {Binding Name} id can evaluate empty at element creation.
@@ -204,7 +249,8 @@
                             </StackPanel>
                         </StackPanel>
                         <StackPanel HorizontalAlignment="Left"
-                                    VerticalAlignment="Bottom">
+                                    VerticalAlignment="Bottom"
+                                    IsHitTestVisible="False">
                             <TextBlock Text="{Binding TypeLabel}"
                                        Foreground="{DynamicResource TextTertiary}"
                                        FontSize="9"
@@ -362,6 +408,36 @@
             <Setter Property="ToolTip.Tip" Value="Channel selection is locked while logging is active."/>
         </Style>
 
+        <!-- The tile toggle's accessible name: the channel name and its state, as a screen reader
+             says it ("AI0, active"). A style, not a local value, so the :checked style can
+             replace it; :checked follows IsActive and nothing else (ChannelTileToggle), and the
+             Name binding follows a rename. With more than one device connected, the tile shows its
+             device name, and so does the accessible name ("AI0, Nyquist 1, active"): two boards
+             both have an AI0. Order matters: a later style wins, so each withDevice style comes
+             after the style it replaces. -->
+        <Style Selector="prototype|ChannelTileToggle.channelTileToggle" x:DataType="vm:ChannelTileViewModel">
+            <Setter Property="AutomationProperties.Name" Value="{Binding Name, StringFormat='{}{0}, inactive'}"/>
+        </Style>
+        <Style Selector="prototype|ChannelTileToggle.channelTileToggle:checked" x:DataType="vm:ChannelTileViewModel">
+            <Setter Property="AutomationProperties.Name" Value="{Binding Name, StringFormat='{}{0}, active'}"/>
+        </Style>
+        <Style Selector="prototype|ChannelTileToggle.channelTileToggle.withDevice" x:DataType="vm:ChannelTileViewModel">
+            <Setter Property="AutomationProperties.Name">
+                <MultiBinding StringFormat="{}{0}, {1}, inactive">
+                    <Binding Path="Name"/>
+                    <Binding Path="DeviceName"/>
+                </MultiBinding>
+            </Setter>
+        </Style>
+        <Style Selector="prototype|ChannelTileToggle.channelTileToggle.withDevice:checked" x:DataType="vm:ChannelTileViewModel">
+            <Setter Property="AutomationProperties.Name">
+                <MultiBinding StringFormat="{}{0}, {1}, active">
+                    <Binding Path="Name"/>
+                    <Binding Path="DeviceName"/>
+                </MultiBinding>
+            </Setter>
+        </Style>
+
     </UserControl.Styles>
 
     <Grid Background="{DynamicResource Surface}">
@@ -459,9 +535,12 @@
                                Fill="{DynamicResource BorderDim}"
                                Margin="0,0,0,14"
                                IsVisible="{Binding TotalAnalogCount, Converter={StaticResource IntToVisibility}}"/>
+                    <!-- ClipToBounds="False" on the three tile lists: an ItemsControl clips by
+                         default, which cut off the focus ring of the first row and column. -->
                     <ItemsControl ItemsSource="{Binding AnalogInputs}"
                                   AutomationProperties.AutomationId="ChannelList"
                                   ItemTemplate="{StaticResource ChannelTileTemplate}"
+                                  ClipToBounds="False"
                                   ItemsPanel="{StaticResource TileWrap}"
                                   Margin="0,0,0,24"/>
 
@@ -484,6 +563,7 @@
                                IsVisible="{Binding TotalDigitalInCount, Converter={StaticResource IntToVisibility}}"/>
                     <ItemsControl ItemsSource="{Binding DigitalInputs}"
                                   ItemTemplate="{StaticResource ChannelTileTemplate}"
+                                  ClipToBounds="False"
                                   ItemsPanel="{StaticResource TileWrap}"
                                   Margin="0,0,0,24"/>
 
@@ -506,6 +586,7 @@
                                IsVisible="{Binding TotalDigitalOutCount, Converter={StaticResource IntToVisibility}}"/>
                     <ItemsControl ItemsSource="{Binding DigitalOutputs}"
                                   ItemTemplate="{StaticResource ChannelTileTemplate}"
+                                  ClipToBounds="False"
                                   ItemsPanel="{StaticResource TileWrap}"
                                   Margin="0,0,0,32"/>
 
@@ -616,7 +697,8 @@
                                     BorderThickness="1"
                                     CornerRadius="3"
                                     Padding="10,0">
-                                <TextBox Text="{Binding SelectedChannel.Name}"
+                                <TextBox AutomationProperties.Name="Channel name"
+                                         Text="{Binding SelectedChannel.Name}"
                                          Background="Transparent"
                                          BorderThickness="0"
                                          Foreground="{DynamicResource TextPrimary}"
@@ -784,7 +866,8 @@
                                                    Foreground="{DynamicResource TextTertiary}"
                                                    VerticalAlignment="Center"
                                                    Margin="8,0,0,0"/>
-                                        <TextBox AutomationProperties.AutomationId="PwmFrequencyInput"
+                                        <TextBox AutomationProperties.Name="PWM frequency in hertz"
+                                                 AutomationProperties.AutomationId="PwmFrequencyInput"
                                                  Text="{Binding SelectedDevice.PwmFrequencyHz, UpdateSourceTrigger=LostFocus}"
                                                  Background="Transparent"
                                                  BorderThickness="0"
@@ -822,7 +905,8 @@
                                         CornerRadius="3"
                                         Padding="10,0"
                                         IsEnabled="{Binding SelectedChannel.IsScalingActive}">
-                                    <TextBox Text="{Binding SelectedChannel.ScaleExpression, Delay=300}"
+                                    <TextBox AutomationProperties.Name="Scale expression"
+                                             Text="{Binding SelectedChannel.ScaleExpression, Delay=300}"
                                              Background="Transparent"
                                              BorderThickness="0"
                                              Foreground="{DynamicResource TextPrimary}"
