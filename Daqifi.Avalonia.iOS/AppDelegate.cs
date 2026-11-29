@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.iOS;
+using Daqifi.Avalonia.Services;
 using Foundation;
 
 namespace Daqifi.Avalonia.iOS;
@@ -43,6 +44,7 @@ public partial class AppDelegate : AvaloniaAppDelegate<App>
         // creates its file, so the position here is not load-bearing.
         Daqifi.Avalonia.Services.ScopedFolderAccess.Current = new BookmarkScopedFolderAccess();
         return base.CustomizeAppBuilder(builder)
-            .WithInterFont();
+            .WithInterFont()
+            .WithMonospaceFallback();
     }
 }

@@ -15,6 +15,7 @@ using Avalonia.Platform;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Daqifi.Avalonia.Services;
 using Daqifi.Avalonia.Views;
 using Daqifi.Core.Device.SdCard;
 using Daqifi.Core.Firmware;
@@ -237,7 +238,8 @@ internal static class AvaloniaCapture
             // tool exists to produce. The desktop head is unaffected: UsePlatformDetect wires it up.
             .UseHarfBuzz()
             .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false })
-            .WithInterFont();
+            .WithInterFont()
+            .WithMonospaceFallback();
 
     /// <summary>
     /// Fails the run unless the app is still pinned to the Dark theme variant.
