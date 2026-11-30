@@ -185,10 +185,8 @@ installation ID and, when a device is connected, the Nyquist serial number.
 
 The description live in Play Console (last fully edited 2026-08-14) is an older text than the
 one above. On 2026-11-30 two parts of it were changed to match: the range bullet, and the PRIVACY
-paragraph. Both changes are saved and wait for "Send for review". The PRIVACY paragraph saved
-there is the earlier version ("It never carries your name, email address, IP address or
-measurement data"), which overstates what a report leaves out. Replace it with the paragraph
-above before sending for review.
+paragraph, which is now the same as above (the description there is 1800 characters). Both
+changes are saved and wait for "Send for review".
 
 **3. The OPEN SOURCE paragraph — removed, then restored 2026-10-27 with corrections.**
 The inherited text advertised GPL-3.0 with source at `github.com/daqifi/daqifi-android` — the
