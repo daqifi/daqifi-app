@@ -58,6 +58,18 @@ but the map they index is not in this repository.
   goes stale on the next bump. That logic is *referenced, not ported*; bugs in device
   communication usually belong there rather than here.
 
+## Installing on Windows
+
+Each release carries `DAQiFi-<version>-win-x64.msi`. Run it and choose whether to install
+for everyone on the PC (the default, needs administrator rights) or only for you. After
+that, the app updates itself.
+
+For a silent install, `msiexec /i DAQiFi-<version>-win-x64.msi /qn ALLUSERS=1` installs for
+the whole PC, and the same command without `ALLUSERS=1` installs for the current user only.
+
+A WinGet package (`DAQiFi.DAQiFi`) is prepared but not yet in the WinGet repository. It is
+planned for the first stable 4.0.0 release. See [installer/winget](installer/winget/README.md).
+
 ## Installing on Linux
 
 Releases built by the release workflow carry `DAQiFi-<version>-linux-x64.AppImage`.

@@ -1,0 +1,34 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.10.0.schema.json
+PackageIdentifier: DAQiFi.DAQiFi
+PackageVersion: 4.0.0-beta.1
+MinimumOSVersion: 10.0.17763.0
+InstallerType: msi
+InstallModes:
+- interactive
+- silent
+- silentWithProgress
+UpgradeBehavior: install
+ProductCode: '{8AFDDF3F-348C-46E5-ACE9-D56D6197CF6D}'
+AppsAndFeaturesEntries:
+- DisplayName: DAQiFi
+  Publisher: DAQiFi
+  ProductCode: '{8AFDDF3F-348C-46E5-ACE9-D56D6197CF6D}'
+  UpgradeCode: '{9D6BF458-920E-5EE5-BEAE-A0524165E85A}'
+  InstallerType: msi
+Installers:
+- Architecture: x64
+  Scope: machine
+  InstallerUrl: https://github.com/daqifi/daqifi-app/releases/download/v4.0.0-beta.1/DAQiFi-4.0.0-beta.1-win-x64.msi
+  InstallerSha256: 98AAA82895D2074E845AD362D1EA7432376B1A9BBD8BAE6B7CD3A563E46D462B
+  InstallerSwitches:
+    Custom: ALLUSERS=1
+  InstallationMetadata:
+    DefaultInstallLocation: '%ProgramFiles%\Daqifi.App'
+- Architecture: x64
+  Scope: user
+  InstallerUrl: https://github.com/daqifi/daqifi-app/releases/download/v4.0.0-beta.1/DAQiFi-4.0.0-beta.1-win-x64.msi
+  InstallerSha256: 98AAA82895D2074E845AD362D1EA7432376B1A9BBD8BAE6B7CD3A563E46D462B
+  InstallationMetadata:
+    DefaultInstallLocation: '%LocalAppData%\Daqifi.App'
+ManifestType: installer
+ManifestVersion: 1.10.0

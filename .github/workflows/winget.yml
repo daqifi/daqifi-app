@@ -1,0 +1,63 @@
+name: WinGet
+
+# Sends each stable release to the Windows Package Manager community repository
+# (microsoft/winget-pkgs) as a pull request, so `winget install DAQiFi.DAQiFi` and
+# `winget upgrade` get the new MSI (#481).
+#
+# When it runs: a person publishes a release that is NOT marked as a pre-release
+# ("released"). The release workflow creates every release as a draft, so this never runs for
+# a draft or a beta. A beta is offered through winget only if someone sends it by hand.
+#
+# What it needs, and why it skips without it:
+#
+#   - At least one version of DAQiFi.DAQiFi must already be in winget-pkgs. The action builds
+#     the new version's manifests from the newest one there; it cannot create a package. The
+#     first submission is made by hand from installer/winget/ (see installer/winget/README.md).
+#   - The secret WINGET_TOKEN: a CLASSIC personal access token with the public_repo scope
+#     (add the workflow scope too, so the action can sync its fork), from a GitHub account
+#     that has a fork of microsoft/winget-pkgs. Fine-grained tokens are not supported by the
+#     action. Without the secret the job writes a notice and succeeds, so a release is never
+#     marked failed because winget is not set up.
+#
+# What it changes in the manifests: the installer URL, its SHA-256 and the MSI ProductCode,
+# which changes with every version. The two installers (Scope machine with ALLUSERS=1, Scope
+# user) both point at the same MSI. Check that the first pull request it opens keeps both.
+
+on:
+  release:
+    types: [released]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to send to winget-pkgs, for example v4.0.0'
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  winget:
+    name: Submit to winget-pkgs
+    runs-on: ubuntu-latest
+    env:
+      WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+      TAG: ${{ github.event.release.tag_name || github.event.inputs.tag }}
+    steps:
+      - name: Check that winget submission is set up
+        id: check
+        run: |
+          if [ -z "${WINGET_TOKEN}" ]; then
+            echo "::notice::WINGET_TOKEN is not set, so ${TAG} was not sent to winget-pkgs. See installer/winget/README.md."
+            echo "enabled=false" >> "${GITHUB_OUTPUT}"
+          else
+            echo "enabled=true" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Open the winget-pkgs pull request
+        if: steps.check.outputs.enabled == 'true'
+        uses: vedantmgoyal9/winget-releaser@v2
+        with:
+          identifier: DAQiFi.DAQiFi
+          release-tag: ${{ env.TAG }}
+          installers-regex: '-win-x64\.msi$'
+          token: ${{ secrets.WINGET_TOKEN }}
