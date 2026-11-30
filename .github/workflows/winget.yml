@@ -1,0 +1,163 @@
+name: WinGet
+
+# Sends each stable release to the Windows Package Manager community repository
+# (microsoft/winget-pkgs) as a pull request, so `winget install DAQiFi.DAQiFi` and
+# `winget upgrade` get the new MSI (#481).
+#
+# When it runs: a person publishes a release that is NOT marked as a pre-release
+# ("released"). The release workflow creates every release as a draft, so this never runs for
+# a draft or a beta. It can also be started by hand with a tag. A run by hand is a dry run by
+# default: it makes and checks the manifests and opens no pull request.
+#
+# How the manifests are made: NOT by winget-releaser or `komac update`. Those rebuild the
+# installer list from an analysis of the new MSI, which gives one installer, so the machine
+# installer and its ALLUSERS=1 switch would be lost. Instead
+# .github/scripts/make_winget_manifests.py copies installer/winget/manifests/.../4.0.0-beta.1,
+# changes the version, URL, SHA-256 and ProductCode, and fails if the result does not have
+# both installers (Scope machine with ALLUSERS=1, Scope user). Komac then only submits that
+# folder (`komac submit`), without changing it.
+#
+# What the submission needs, and why it skips without it:
+#
+#   - At least one version of DAQiFi.DAQiFi must already be in winget-pkgs. The first
+#     submission is made by hand (see installer/winget/README.md).
+#   - The secret WINGET_TOKEN: a CLASSIC personal access token with the public_repo scope.
+#     Komac opens the pull request from the fork of winget-pkgs that belongs to the TOKEN'S
+#     OWN ACCOUNT, named winget-pkgs (GitHub's default name). That fork must exist; Komac does
+#     not create it. So the account that owns the token is the account that owns the fork,
+#     and there is nothing else to configure. Fine-grained tokens cannot open the pull request.
+#     Without the secret the job still makes and checks the manifests, then writes a notice
+#     and succeeds, so a release is never marked failed because winget is not set up.
+
+on:
+  release:
+    types: [released]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to send to winget-pkgs, for example v4.0.0'
+        required: true
+      dry-run:
+        description: 'Make and check the manifests, but do not open the pull request'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  winget:
+    name: Submit to winget-pkgs
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event.release.tag_name || github.event.inputs.tag }}
+      # A release event is never a dry run. A run by hand is one unless the box is cleared.
+      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.dry-run == 'true' }}
+      KOMAC_VERSION: 2.17.2
+      # From the release asset's digest on github.com/russellbanks/Komac (2026-11-30).
+      KOMAC_SHA256: b03b020eec98acfb0b53e284a6e21815b884be33de6785b97e7a120f0e748966
+    steps:
+      # The manifest template comes from the default branch, so a fix to it applies to the next
+      # release without re-tagging.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+
+      - name: Self-test the manifest script
+        run: python3 .github/scripts/test_make_winget_manifests.py
+
+      - name: Find the release MSI
+        id: msi
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          release=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}")
+          if [ "$(jq -r .prerelease <<<"${release}")" = "true" ] && [ "${DRY_RUN}" != "true" ]; then
+            echo "::error::${TAG} is a pre-release. Only stable releases go to winget-pkgs (see installer/winget/README.md)."
+            exit 1
+          fi
+          mapfile -t assets < <(jq -r '.assets[] | select(.name | test("-win-x64\\.msi$")) | .name' <<<"${release}")
+          if [ "${#assets[@]}" -ne 1 ]; then
+            echo "::error::${TAG} has ${#assets[@]} assets named *-win-x64.msi; expected exactly 1."
+            exit 1
+          fi
+          name="${assets[0]}"
+          url=$(jq -r --arg n "${name}" '.assets[] | select(.name == $n) | .browser_download_url' <<<"${release}")
+          digest=$(jq -r --arg n "${name}" '.assets[] | select(.name == $n) | .digest // ""' <<<"${release}")
+          curl -fsSL --retry 3 -o "${RUNNER_TEMP}/${name}" "${url}"
+          sha=$(sha256sum "${RUNNER_TEMP}/${name}" | cut -d' ' -f1)
+          if [ -n "${digest}" ] && [ "${digest}" != "sha256:${sha}" ]; then
+            echo "::error::Downloaded ${name} has SHA-256 ${sha}, but the release says ${digest}."
+            exit 1
+          fi
+          {
+            echo "path=${RUNNER_TEMP}/${name}"
+            echo "url=${url}"
+            echo "sha256=${sha}"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Read the MSI ProductCode
+        id: code
+        env:
+          MSI: ${{ steps.msi.outputs.path }}
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y -qq msitools >/dev/null
+          code=$(msiinfo export "${MSI}" Property | tr -d '\r' | awk -F'\t' '$1 == "ProductCode" { print $2 }')
+          if [ -z "${code}" ]; then
+            echo "::error::No ProductCode in the MSI's Property table."
+            exit 1
+          fi
+          echo "product-code=${code}" >> "${GITHUB_OUTPUT}"
+
+      - name: Make and check the manifests
+        id: manifests
+        env:
+          URL: ${{ steps.msi.outputs.url }}
+          SHA256: ${{ steps.msi.outputs.sha256 }}
+          PRODUCT_CODE: ${{ steps.code.outputs.product-code }}
+        run: |
+          set -euo pipefail
+          folder=$(python3 .github/scripts/make_winget_manifests.py \
+            --template installer/winget/manifests/d/DAQiFi/DAQiFi/4.0.0-beta.1 \
+            --version "${TAG#v}" --url "${URL}" --sha256 "${SHA256}" \
+            --product-code "${PRODUCT_CODE}" --out "${RUNNER_TEMP}/winget")
+          for file in "${folder}"/*.yaml; do
+            echo "::group::$(basename "${file}")"
+            cat "${file}"
+            echo "::endgroup::"
+          done
+          echo "folder=${folder}" >> "${GITHUB_OUTPUT}"
+
+      - name: Check that winget submission is set up
+        id: check
+        env:
+          WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+        run: |
+          if [ -z "${WINGET_TOKEN}" ]; then
+            echo "::notice::WINGET_TOKEN is not set, so ${TAG} was not sent to winget-pkgs. The manifests were made and checked. See installer/winget/README.md."
+            echo "enabled=false" >> "${GITHUB_OUTPUT}"
+          else
+            echo "enabled=true" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Open the winget-pkgs pull request
+        if: steps.check.outputs.enabled == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.WINGET_TOKEN }}
+          FOLDER: ${{ steps.manifests.outputs.folder }}
+        run: |
+          set -euo pipefail
+          archive="komac-${KOMAC_VERSION}-x86_64-unknown-linux-gnu.tar.gz"
+          curl -fsSL --retry 3 -o "${RUNNER_TEMP}/${archive}" \
+            "https://github.com/russellbanks/Komac/releases/download/v${KOMAC_VERSION}/${archive}"
+          echo "${KOMAC_SHA256}  ${RUNNER_TEMP}/${archive}" | sha256sum -c -
+          mkdir -p "${RUNNER_TEMP}/komac"
+          tar -xzf "${RUNNER_TEMP}/${archive}" -C "${RUNNER_TEMP}/komac"
+          komac=$(find "${RUNNER_TEMP}/komac" -type f -name komac | head -n 1)
+          args=(submit "${FOLDER}" --yes)
+          if [ "${DRY_RUN}" = "true" ]; then
+            args+=(--dry-run)
+          fi
+          "${komac}" "${args[@]}"

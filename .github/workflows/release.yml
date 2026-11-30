@@ -23,6 +23,9 @@ name: Release
 #
 # macOS is not here yet: it needs notarisation first (#350, tracked on #344).
 #
+# When a stable (not pre-release) release is published, winget.yml sends its MSI to the
+# WinGet community repository (#481).
+#
 # Pack identity is permanent once shipped. packId Daqifi.App decides the install folder
 # (Program Files\Daqifi.App) and the updater's identity; changing it later strands every
 # installed copy on its old version. It is also deliberately not "DAQiFi", so an uninstall can
