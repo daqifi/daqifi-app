@@ -182,8 +182,10 @@ Store's has one, and the answer there is Yes (see `apple-listing-copy.md`), so t
 paragraph above no longer calls the reports anonymous. It names what a report carries: the
 installation ID and, when a device is connected, the Nyquist serial number.
 
-The description live in Play Console (1563 characters, last fully edited 2026-08-14) is an older
-text than the one above. Only the range bullet was changed there.
+The description live in Play Console (last fully edited 2026-08-14) is an older text than the
+one above. On 2026-11-30 two parts of it were changed to match: the range bullet, and the PRIVACY
+paragraph, which is now the same as above. It is 1711 characters. Both changes are saved and wait
+for "Send for review".
 
 **3. The OPEN SOURCE paragraph — removed, then restored 2026-10-27 with corrections.**
 The inherited text advertised GPL-3.0 with source at `github.com/daqifi/daqifi-android` — the
