@@ -95,7 +95,8 @@ def validate_inputs(version: str, url: str, sha256: str, product_code: str) -> t
         raise ManifestError(f"version {version!r} is not like 4.0.0 or 4.0.0-beta.2")
     if not (url.startswith("https://") and url.endswith(".msi")):
         raise ManifestError(f"url {url!r} is not an https URL of an .msi")
-    sha256 = sha256.upper()
+    # GitHub gives a release asset's digest as "sha256:<hex>"; accept it as it is copied.
+    sha256 = sha256.removeprefix("sha256:").upper()
     if not SHA256_RE.match(sha256):
         raise ManifestError(f"sha256 {sha256!r} is not 64 hex digits")
     product_code = product_code.upper()
@@ -104,6 +105,13 @@ def validate_inputs(version: str, url: str, sha256: str, product_code: str) -> t
     if not GUID_RE.match(product_code):
         raise ManifestError(f"product code {product_code!r} is not a GUID")
     return sha256, product_code
+
+
+def _version_pattern(version: str) -> re.Pattern[str]:
+    """The version as a whole token: not after a digit or a dot (so 14.0.0 is not 4.0.0), but
+    after the "v" of a tag, yes; and not followed by more of a version (so 4.0.0-beta.10 does
+    not contain 4.0.0-beta.1)."""
+    return re.compile(rf"(?<![0-9.]){re.escape(version)}(?![0-9A-Za-z])")
 
 
 def make_manifests(template_dir: str, version: str, url: str, sha256: str,
@@ -132,15 +140,16 @@ def make_manifests(template_dir: str, version: str, url: str, sha256: str,
         # URL first: it contains the old version, which the next replace would change.
         text = text.replace(old_url, url)
         text = text.replace(old_sha, sha256).replace(old_code, product_code)
-        # Not after a digit or a dot (so 14.0.0 is not 4.0.0), but after the "v" of a tag, yes.
-        text = re.sub(rf"(?<![0-9.]){re.escape(old_version)}(?![0-9A-Za-z])", version, text)
+        text = _version_pattern(old_version).sub(version, text)
         result[name] = text
 
     check_installer_manifest(result[INSTALLER_FILE], version, url, sha256, product_code)
     for name, text in result.items():
         if _field(text, "PackageVersion") != [version]:
             raise ManifestError(f"{name}: PackageVersion is not {version}")
-        for old in {old_version, old_sha, old_code} - {version, sha256, product_code}:
+        if old_version != version and _version_pattern(old_version).search(text):
+            raise ManifestError(f"{name}: still contains the template version {old_version}")
+        for old in {old_sha, old_code} - {sha256, product_code}:
             if old in text:
                 raise ManifestError(f"{name}: still contains the template value {old}")
     return result

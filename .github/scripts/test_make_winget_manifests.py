@@ -85,6 +85,25 @@ case("unchanged fields are kept",
 case("same file names as the template",
      sorted(files) == sorted(n for n in os.listdir(TEMPLATE) if n.endswith(".yaml")))
 
+# ---- a later beta whose version starts with the template's (4.0.0-beta.1) ----
+for later in ("4.0.0-beta.10", "4.0.0-beta.11", "4.0.0-beta.19"):
+    later_url = URL.replace("4.0.0", later)
+    error = raises(m.make_manifests, TEMPLATE, later, later_url, SHA, CODE)
+    case(f"{later} is accepted", error is None, str(error))
+    if error is None:
+        made = m.make_manifests(TEMPLATE, later, later_url, SHA, CODE)
+        case(f"{later}: every PackageVersion is {later}",
+             all(m._field(text, "PackageVersion") == [later] for text in made.values()))
+        case(f"{later}: release notes URL is the {later} tag",
+             f"releases/tag/v{later}\n" in made["DAQiFi.DAQiFi.locale.en-US.yaml"])
+
+# ---- GitHub's digest format is accepted as it is copied ----
+prefix_error = raises(m.make_manifests, TEMPLATE, VERSION, URL, "sha256:" + SHA, CODE)
+case("sha256: prefix is accepted", prefix_error is None, str(prefix_error))
+if prefix_error is None:
+    case("sha256: prefix is removed from the manifest",
+         m.make_manifests(TEMPLATE, VERSION, URL, "sha256:" + SHA, CODE)[m.INSTALLER_FILE].count(SHA.upper()) == 2)
+
 # ---- regenerating the template's own release reproduces it byte for byte ----
 with open(os.path.join(TEMPLATE, m.INSTALLER_FILE), encoding="utf-8") as handle:
     original = handle.read()

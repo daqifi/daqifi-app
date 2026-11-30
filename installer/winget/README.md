@@ -74,7 +74,8 @@ disable it after the test.
    `python3 .github/scripts/make_winget_manifests.py --template <this folder's 4.0.0-beta.1>
    --version <version> --url <MSI URL> --sha256 <hash> --product-code <code> --out <dir>`.
    The SHA-256 is the release asset's digest
-   (`gh api repos/daqifi/daqifi-app/releases/tags/<tag> --jq '.assets[] | select(.name|endswith(".msi")) | .digest'`).
+   (`gh api repos/daqifi/daqifi-app/releases/tags/<tag> --jq '.assets[] | select(.name|endswith(".msi")) | .digest | ltrimstr("sha256:")'`; the script
+   also accepts the value with its `sha256:` prefix).
    The ProductCode is in the MSI's Property table (`msiinfo export <msi> Property`, from
    msitools), or in the log of an install with `/l*v`.
 2. On Windows, run `winget validate --manifest <new folder>`.
