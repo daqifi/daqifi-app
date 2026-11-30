@@ -19,7 +19,7 @@ Tracked in daqifi-app#104.
 | App name | DAQiFi |
 | Bundle ID | `com.daqifi.app` (registered 2026-11-29) |
 | App Store URL | None yet. The app is not on the App Store. The Android version is on Google Play testing as `com.daqifi.app`. |
-| Protocol | UDP. Subnet-directed broadcast to port 30303, replies received on UDP port 30303. |
+| Protocol | UDP. Subnet-directed broadcast of `DAQiFi?` to port 30303, replies received on UDP port 30303. Then unicast TCP to the port the device advertises (9760 by default). |
 | APIs | BSD sockets through .NET `System.Net.Sockets.UdpClient` (the app is .NET / Avalonia). |
 | Platforms | iOS and iPadOS |
 
@@ -35,11 +35,12 @@ Tracked in daqifi-app#104.
 **Why does your app need to send or receive multicast or broadcast traffic?**
 
 > To find DAQiFi devices on the local network. When the user taps "Scan for devices", the app sends
-> two short UDP queries ("DAQiFi?" and the older "Discovery: Who is out there?") as subnet-directed
-> broadcasts to UDP port 30303. Each Nyquist on
-> the network replies with its name, IP address, firmware version and serial number, and the app
-> lists the devices so the user can tap one to connect. After the user picks a device, all traffic
-> is ordinary unicast TCP to that device's IP address on port 9760.
+> one short UDP query ("DAQiFi?") as a subnet-directed broadcast to UDP port 30303, once on each
+> active network interface. Each Nyquist on the network replies with its name, IP address, TCP
+> port, firmware version and serial number, and the app lists the devices so the user can tap one
+> to connect. After the user picks a device, all device communication is ordinary unicast TCP to
+> that device's IP address, on the TCP port the device gave in its reply (9760 by default). A user
+> who connects by IP address can also type a port.
 >
 > The Nyquist firmware does not advertise itself with Bonjour/mDNS, so the Network framework's
 > browse APIs cannot find it. The broadcast query is the device's only discovery protocol, and it
@@ -47,10 +48,14 @@ Tracked in daqifi-app#104.
 
 **How often, and to whom?**
 
-> Only while the user scans, and only on the local subnet. A scan sends the queries about every
-> 4.5 seconds and stops after 30 seconds, or when the user picks a device or the app goes to the
-> background.
-> No traffic leaves the local network, and no traffic is sent in the background.
+> Only while the user scans, and only on the local subnet. A scan sends the query about every
+> 4.5 seconds. The scan stops after 30 seconds, when the user taps Stop, when the app connects to a
+> device, or when the app goes to the background. If a connection fails, the scan continues until
+> one of those events, so the user can pick a device again.
+>
+> All broadcast traffic stays on the local subnet, and the app sends no broadcast in the
+> background. Separately from discovery, the app can send crash reports to Sentry over the
+> internet. Those are ordinary unicast HTTPS requests, not broadcast or multicast traffic.
 
 **What happens without the entitlement?**
 
@@ -60,7 +65,9 @@ Tracked in daqifi-app#104.
 ## Before submitting
 
 - Make sure the scan timings above still match `MobileShellViewModel` (`WifiPassWindow` 3 s,
-  `WifiPassPause` 1.5 s, `WifiSweepLimit` 30 s on 2026-11-29) and the queries still match Core's
-  `WifiDeviceFinder`.
+  `WifiPassPause` 1.5 s, `WifiSweepLimit` 30 s on 2026-11-29) and the query still matches Core's
+  `WifiDeviceFinder`. In Core 2.0.0 the finder sends only `DAQiFi?\r\n`. It uses
+  `Discovery: Who is out there?` only to reject its own echoes, so do not describe that string as
+  a query.
 - The app's `Info.plist` already has `NSLocalNetworkUsageDescription`. iOS also requires the user
   to grant Local Network access, separately from this entitlement.
