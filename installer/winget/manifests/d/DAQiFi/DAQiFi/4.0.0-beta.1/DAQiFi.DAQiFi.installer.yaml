@@ -12,9 +12,9 @@ ProductCode: '{8AFDDF3F-348C-46E5-ACE9-D56D6197CF6D}'
 AppsAndFeaturesEntries:
 - DisplayName: DAQiFi
   Publisher: DAQiFi
-  ProductCode: '{8AFDDF3F-348C-46E5-ACE9-D56D6197CF6D}'
+  ProductCode: MSI:Daqifi.App
   UpgradeCode: '{9D6BF458-920E-5EE5-BEAE-A0524165E85A}'
-  InstallerType: msi
+  InstallerType: exe
 Installers:
 - Architecture: x64
   Scope: machine

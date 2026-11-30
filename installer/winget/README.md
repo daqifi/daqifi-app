@@ -29,19 +29,43 @@ result does not have both installers and the switch. Its self-test,
     but a silent install without `ALLUSERS=1` installs for the current user only.
   - **Scope user**, no extra switch. It installs to `%LOCALAPPDATA%\Daqifi.App` with no UAC
     prompt.
-- `ProductCode` and `AppsAndFeaturesEntries` (ProductCode, UpgradeCode, DisplayName, Publisher)
-  let winget match an installed copy. The MSI hides its own Apps entry
-  (`ARPSYSTEMCOMPONENT=1`). The entry Windows shows is Velopack's `MSI:Daqifi.App`, with
-  DisplayName `DAQiFi`, Publisher `DAQiFi`, the full version as DisplayVersion
-  (`4.0.0-beta.1`), and a quiet uninstall command (`msiexec /x {ProductCode} /qn`).
-- The ProductCode changes with every version. The UpgradeCode
-  `{9D6BF458-920E-5EE5-BEAE-A0524165E85A}` does not.
+- The top-level `ProductCode` is the MSI's product code. It changes with every version. The
+  UpgradeCode `{9D6BF458-920E-5EE5-BEAE-A0524165E85A}` does not.
+- `AppsAndFeaturesEntries` describes the Apps entry that Windows shows, not the MSI's own
+  entry: `ProductCode: MSI:Daqifi.App` and `InstallerType: exe`, the same in every version
+  (#746). See "How WinGet matches an installed copy" below.
 - `UpgradeBehavior: install`: an upgrade runs the new MSI over the old one, which is how the
   MSI is built to upgrade (vpk 1.3, same-version upgrades allowed).
 
-The app also updates itself (Velopack). Whether the Apps entry's DisplayVersion follows a
-self-update, so that `winget upgrade` does not offer a version that is already installed, is
-not tested yet: it needs two MSI releases (#352).
+The app also updates itself (Velopack). The Apps entry's DisplayVersion follows a self-update
+(measured 2026-11-30, beta.1 to beta.2, both scopes; #352), so WinGet sees the version that is
+really installed.
+
+### How WinGet matches an installed copy (#746)
+
+An installed DAQiFi has two Apps entries:
+
+| Key | Written by | Visible | `WindowsInstaller` |
+|---|---|---|---|
+| `{ProductCode}` of the MSI | Windows Installer | No: the MSI sets `ARPSYSTEMCOMPONENT=1` | Yes |
+| `MSI:Daqifi.App` | Velopack (the MSI template in vpk) | Yes: DisplayName `DAQiFi`, Publisher `DAQiFi`, the full version as DisplayVersion, quiet uninstall `msiexec /x {ProductCode} /qn` | No |
+
+WinGet ignores hidden entries, and it reads an entry without `WindowsInstaller` = 1 as an `exe`
+install. So WinGet sees DAQiFi only as `MSI:Daqifi.App`, an `exe` install. vpk has no option to
+change either entry. The `AppsAndFeaturesEntries` item says exactly that: `ProductCode:
+MSI:Daqifi.App` lets WinGet match the visible entry, and `InstallerType: exe` lets WinGet accept
+the MSI as an upgrade for it (WinGet accepts an installer when the installer type, or the type of
+one of its `AppsAndFeaturesEntries`, is compatible with the installed type).
+`.github/scripts/make_winget_manifests.py` refuses a manifest that does not have these two
+values. It also refuses an `AppsAndFeaturesEntries` list inside an installer: WinGet uses a
+non-empty installer-level list instead of the top-level one, so such a list would drop the
+`MSI:Daqifi.App` / `exe` item for that scope.
+
+`winget upgrade --manifest` and `winget uninstall --manifest` search only the top-level
+`ProductCode`, the hidden MSI entry, so they never find an installed copy. To test an upgrade
+from a local manifest, use a copy of the new manifest whose top-level `ProductCode` is also
+`MSI:Daqifi.App` (see "First submission"). Do not publish that copy: the top-level
+`ProductCode` must stay the MSI's.
 
 ## Tested (2026-11-29)
 
@@ -55,12 +79,30 @@ and the published v4.0.0-beta.1 MSI:
 | `winget install --manifest … --scope machine --silent` (elevated) | Hash verified, installed to `C:\Program Files\Daqifi.App`, exit 0, Apps entry under HKLM with DisplayVersion `4.0.0-beta.1` |
 | Uninstall with the entry's quiet command | Exit 0, no Apps entry and no install folder left |
 
-Not tested:
+Tested 2026-11-30, with v4.0.0-beta.1 and v4.0.0-beta.2 (the Microsoft Store source's terms
+were accepted on the VM for this):
 
-- `winget uninstall` and `winget list`. On a client that has the Microsoft Store source, these
-  stop until someone accepts that source's terms, and they were not accepted on the test VM.
-- An upgrade from one version to the next. There is only one MSI release so far. It can be
-  tested before anything is published, with `winget upgrade --manifest` (step 3 below).
+| Check | Result |
+|---|---|
+| `msiexec /i` beta.2 over beta.1, each scope (what `UpgradeBehavior: install` runs) | Major upgrade: one visible Apps entry, beta.2's product code, DisplayVersion `4.0.0-beta.2` |
+| `winget list --name DAQiFi` | Lists `ARP\User\Arm64\MSI:Daqifi.App` and `ARP\Machine\Arm64\MSI:Daqifi.App` |
+| Before #746 was corrected: `winget upgrade --manifest <beta.2>`, each scope | Fails: `No installed package found matching input criteria` |
+| Before #746 was corrected, with the top-level `ProductCode` set to `MSI:Daqifi.App` | Fails: `Installed package type 'exe' is not compatible with installer type msi` |
+| After the correction, with the top-level `ProductCode` set to `MSI:Daqifi.App` for the test: `winget upgrade --manifest <beta.2>` from beta.1, each scope | **Works.** One visible Apps entry, DisplayVersion `4.0.0-beta.2`. Machine scope: only beta.2's product is registered. (With a per-user AND a machine copy on one PC, an elevated `--scope machine` upgrade matched the per-user copy.) |
+| After the correction, the published form (top-level `ProductCode` = the MSI's): `winget install --manifest`, each scope | Works |
+| The same: `winget uninstall --manifest` | Fails: `No installed package found` (it searches only the top-level `ProductCode`) |
+| The same: `winget uninstall --product-code MSI:Daqifi.App`, each scope | **Works.** No Apps entry, no install folder and no MSI product left. The data folder stays. |
+
+These results all come from `--manifest` installs and from searches by product code. A package
+installed from a source (`winget install DAQiFi.DAQiFi`) and `winget upgrade DAQiFi.DAQiFi` /
+`winget uninstall DAQiFi.DAQiFi` without `--manifest` are **not tested**: that needs the package
+in winget-pkgs or a test source. They are expected to work, because a source search matches the
+installed key `msi:daqifi.app` against the product codes of the catalog package, which include the
+`AppsAndFeaturesEntries` product code, and WinGet takes the installed type from the Apps entry
+also for a source install (the tracking catalog does not override it). A source-backed upgrade
+needs two versions in a source, so #746 stays open until the second version is in winget-pkgs:
+then install the older version by package ID, upgrade by package ID and uninstall by package ID,
+in both scopes, with the unchanged manifests.
 
 Local manifest installs need the admin setting `LocalManifestFiles`. It is per user: enable it
 from an elevated prompt in the same account (`winget settings --enable LocalManifestFiles`), and
@@ -79,13 +121,15 @@ disable it after the test.
    The ProductCode is in the MSI's Property table (`msiinfo export <msi> Property`, from
    msitools), or in the log of an install with `/l*v`.
 2. On Windows, run `winget validate --manifest <new folder>`.
-3. Test the upgrade from the published beta, once for each scope. For the machine scope, from an
-   elevated prompt:
+3. Test the upgrade from the published beta, once for each scope. `--manifest` searches only
+   the top-level `ProductCode`, so make a TEST copy of the new folder whose top-level
+   `ProductCode` is `MSI:Daqifi.App` (see "How WinGet matches an installed copy"). Submit the
+   unchanged folder, never the test copy. For the machine scope, from an elevated prompt:
    1. `winget install --manifest <this folder's 4.0.0-beta.1> --scope machine --silent`
-   2. `winget upgrade --manifest <new folder> --scope machine --silent`
+   2. `winget upgrade --manifest <test copy> --scope machine --silent`
    3. Check that the Apps entry under HKLM (`MSI:Daqifi.App`) shows the new DisplayVersion, that
       the app is still in `C:\Program Files\Daqifi.App`, and that there is no second entry.
-   4. Uninstall it with the entry's quiet uninstall command.
+   4. Uninstall it with `winget uninstall --product-code MSI:Daqifi.App --scope machine --silent`.
 
    Then the same with `--scope user`, without elevation: the entry is under HKCU and the app is
    in `%LOCALAPPDATA%\Daqifi.App`. Also do one fresh `winget install --manifest <new folder>`
