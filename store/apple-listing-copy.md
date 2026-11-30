@@ -83,8 +83,9 @@ ads and no tracking. When the app has an error, it sends a report to our
 error-reporting provider so we can find and fix the defect. A report
 carries a random ID for this installation and, if a DAQiFi device is
 connected, its serial number. The app does not add your name, email
-address or IP address. The error message itself can include a value the
-app was working on, such as one reading or a file name you typed.
+address or IP address. A report also includes the app's recent diagnostic
+messages, which can contain readings it rejected and names you gave
+profiles or export files.
 
 SUPPORTED DEVICES
 Nyquist 1 (16 analog inputs, 16 digital I/O). Nyquist 2 and 3 share the same
@@ -96,7 +97,7 @@ at github.com/daqifi/daqifi-app.
 
 Questions or problems: daqifi.com/contact
 ```
-`1887 / 4000`
+`1917 / 4000`
 
 ### What changed from the Play copy
 
@@ -121,10 +122,10 @@ policy.
 | Used for tracking? | No |
 | Purpose | App Functionality |
 
-An error message can contain a value the app was working on: a rejected reading
-(`AbstractChannel.TryScale` logs the input of a scale expression that gave a non-finite result) or
-the file name a user typed (`StorageExportWriter` logs it when an export fails). Log messages
-become Sentry breadcrumbs and event messages. These are collected only as part of a diagnostic
+A report includes the recent log messages (Sentry breadcrumbs) as well as the error. They can
+contain rejected readings (`AbstractChannel.TryScale` logs the input of each of the first scale
+results it rejects), a profile name (`ProfilesPaneViewModel` adds "Profile activated: <name>"), and
+an export file name (`StorageExportWriter` logs it when an export fails). These are collected only as part of a diagnostic
 report, so they are declared under **Other Diagnostic Data**, and the description says that they
 can occur instead of promising that a report never contains a reading.
 

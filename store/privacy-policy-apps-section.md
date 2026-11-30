@@ -10,8 +10,9 @@ app:
 | Android may request location permission | The app requests no location permission. |
 | Android requests "Nearby devices" | The app does not request `NEARBY_WIFI_DEVICES`. It requests network and Wi-Fi state, Wi-Fi multicast, notifications, and a connected-device foreground service. |
 | "No information about your network ... is recorded, transmitted, or shared" | Crash reports can contain the DAQiFi device's local IP address and port: the connection errors and warnings in `DaqifiStreamingDevice` and the manual-IP errors in `ConnectionDialogViewModel` log them, and log lines go to Sentry. |
-| Reports contain no measurement data | An error message can contain one reading (`AbstractChannel.TryScale` logs the input that a scale expression rejected) or a file name the user typed (`StorageExportWriter` logs it when an export fails). Log messages go to Sentry. |
-| Crash diagnostics are the only data sent | The installed Windows and Linux apps also check GitHub for updates (`AppUpdateViewModel`: 30 s after start, then every 6 hours; feed `GithubSource` for `daqifi/daqifi-app`). Velopack 1.3.39's `GitBase.GetReleaseFeed` lists the releases and downloads `releases.<channel>.json`; it sends no staging ID and no local version. The off switch (`MachinePolicy.DisableUpdates`) is a Windows registry policy only. |
+| Reports contain no measurement data | A report carries the recent log messages (Sentry breadcrumbs) as well as the error. They can contain several rejected readings (`AbstractChannel.TryScale` logs the input of each of the first rejected scale results), a profile name (`ProfilesPaneViewModel` adds "Profile activated: <name>" as a breadcrumb), and an export file name (`StorageExportWriter` logs it when an export fails). |
+| Crash diagnostics are the only data sent | The installed Windows and Linux apps also check GitHub for updates (`AppUpdateViewModel`: 30 s after start, then every 6 hours; feed `GithubSource` for `daqifi/daqifi-app`). Velopack 1.3.39's `GitBase.GetReleaseFeed` lists the releases and downloads `releases.<channel>.json`; it sends no staging ID and no local version. The off switch (`MachinePolicy.DisableUpdates`) is a Windows registry policy only. When an update is offered, `GitHubReleaseNotes` also reads the release notes from api.github.com with the User-Agent `DAQiFi/<version>`. |
+| (not mentioned) | The desktop app on Windows, macOS and Linux asks GitHub for the latest Nyquist firmware release while a device is connected (`DaqifiViewModel.UpdateUi` → `FirmwareUpdateCoordinator.RefreshFirmwareUpdatesAsync` → `GitHubFirmwareDownloadService`), and downloads firmware from GitHub when the user updates a device. The mobile apps do not. |
 | Covers "mobile applications" only | The Windows, macOS and Linux app sends the same crash reports, and the WinGet manifest points to this policy. |
 
 Replace that section with the text below. It is a proposal: someone who owns the policy must
@@ -28,20 +29,21 @@ USB cable.
 
 There are no user accounts, no ads and no tracking. DAQiFi operates no server that the
 applications send your measurements to. The applications send data off your phone, tablet or
-computer only for the error reports and, on Windows and Linux, the update checks described below.
+computer only for the error reports, the desktop update checks and the desktop firmware checks
+described below.
 
 **Measurement data.** Readings streamed from your DAQiFi device stay on your phone, tablet or
 computer. If you save or export a recording, it is written where you choose. Recordings and data
-streams are never uploaded to DAQiFi. The one exception is that an error report can contain a
-single value, as described below.
+streams are never uploaded to DAQiFi. Error reports are the one exception: as described below,
+they can include readings that the application rejected.
 
 **Crash diagnostics.** When an application has an error or crashes, it sends a report to our
 error-reporting provider, Sentry, so that we can find and fix the defect. A report contains:
 
 - the error, where in the application it occurred, and the application version;
-- the error message and the application's recent log messages. These can include a value the
-  application was working on when the error happened, such as one reading that it could not
-  process, or text you entered, such as the name you gave an export file;
+- the error message and the application's recent diagnostic messages. These can include
+  readings that the application rejected and names you entered, such as the names of profiles
+  or export files;
 - the model and operating-system version of your phone, tablet or computer;
 - a random identifier that the application creates when it first runs. It lets us see that
   several reports came from the same installation. It is not made from your name, account,
@@ -55,9 +57,9 @@ The applications also report that a session started and whether it ended normall
 crash, with the same identifier, so that we can tell how often crashes happen.
 
 The applications are configured not to add your name, email address or IP address to a
-report, and reports never contain a recording or a data stream. Text that you type, such as a file
-name, is sent only when it is part of an error message, so do not put personal information in file
-names if you want to keep it out of error reports. Because a report contains the installation
+report, and reports never contain a recording or a data stream. Names that you give profiles or
+export files can appear in a report's recent diagnostic messages, so do not put personal
+information in them if you want to keep it out of error reports. Because a report contains the installation
 identifier, and can contain your DAQiFi device's serial number, reports from one installation can
 be associated with each other, and a serial number could be matched to a purchase record. We use
 the reports only to diagnose and fix defects, and we do not use them to identify you or to contact
@@ -68,12 +70,21 @@ identifier. To ask us to delete reports, contact us using the details below.
 **Update checks (Windows and Linux).** When the desktop application is installed with its
 installer (Windows) or as an AppImage (Linux), it checks for a new version about 30 seconds after
 it starts and then every six hours while it runs. Each check is a request to GitHub, which hosts
-the releases, and a download from GitHub when you choose to install an update. GitHub receives
-the request and your IP address, as for any web request; the request contains no measurement data
-and no identifier from the application. GitHub's privacy statement is at
+the releases. When a new version is found, the application also reads its release notes from
+GitHub, and it downloads the update from GitHub when you choose to install it. GitHub receives
+each request and your IP address, as for any web request. The requests contain the application's
+version in a standard header, but no measurement data and no identifier from the application.
+GitHub's privacy statement is at
 docs.github.com/site-policy/privacy-policies/github-general-privacy-statement. On Windows, an
-administrator can turn update checks off with a machine policy. The macOS, Android and iOS applications do not make these checks; app
-stores update those.
+administrator can turn update checks off with a machine policy. The macOS, Android and iOS
+applications do not check for application updates.
+
+**Firmware checks (Windows, macOS and Linux).** While a DAQiFi device is connected, the desktop
+application also asks GitHub for the latest Nyquist firmware release, so that it can tell you
+when your device's firmware is out of date. It downloads firmware from GitHub only when you choose
+to update a device. As with update checks, GitHub receives the request and your IP address, and
+the request contains no measurement data. The Android and iOS applications do not check for
+firmware.
 
 **Permissions.** The applications ask only for what they need to find and talk to your DAQiFi
 device:

@@ -80,8 +80,9 @@ ads and no tracking. When the app has an error, it sends a report to our
 error-reporting provider so we can find and fix the defect. A report
 carries a random ID for this installation and, if a DAQiFi device is
 connected, its serial number. The app does not add your name, email
-address or IP address. The error message itself can include a value the
-app was working on, such as one reading or a file name you typed.
+address or IP address. A report also includes the app's recent diagnostic
+messages, which can contain readings it rejected and names you gave
+profiles or export files.
 
 SUPPORTED DEVICES
 Nyquist 1 (16 analog inputs, 16 digital I/O). Nyquist 2 and 3 share the same
@@ -93,7 +94,7 @@ at github.com/daqifi/daqifi-app.
 
 Questions or problems: daqifi.com/contact
 ```
-`1923 / 4000`
+`1953 / 4000`
 
 ---
 
@@ -185,8 +186,10 @@ installation ID and, when a device is connected, the Nyquist serial number.
 
 The description live in Play Console (last fully edited 2026-08-14) is an older text than the
 one above. On 2026-11-30 two parts of it were changed to match: the range bullet, and the PRIVACY
-paragraph, which is now the same as above (the description there is 1800 characters). Both
-changes are saved and wait for "Send for review".
+paragraph. Both changes are saved and wait for "Send for review". The PRIVACY paragraph saved
+there ends with "The error message itself can include a value the app was working on, such as
+one reading or a file name you typed." That understates the recent diagnostic messages a report
+carries. Replace its last two sentences with the ones above before sending for review.
 
 **3. The OPEN SOURCE paragraph — removed, then restored 2026-10-27 with corrections.**
 The inherited text advertised GPL-3.0 with source at `github.com/daqifi/daqifi-android` — the
