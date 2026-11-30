@@ -55,8 +55,10 @@
 	     its own (System.Security.Cryptography is used only for hashing, in the
 	     desktop updater). Without this key, App Store Connect asks the export
 	     question on every upload and holds the build until someone answers.
-	     If the app ever adds its own encryption, this must become true and the
-	     export documents must be filed. See store/apple-listing-copy.md. -->
+	     If the app or a dependency changes how it uses encryption, answer App
+	     Store Connect's encryption questions again before that release: the
+	     value, and any documents, depend on whether the use is exempt, the
+	     algorithm and the countries of sale. See store/apple-listing-copy.md. -->
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 </dict>
