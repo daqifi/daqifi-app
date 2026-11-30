@@ -170,11 +170,16 @@ Sentry crash reporting is now active, and the Data safety form declares Crash lo
 Diagnostics. Claiming "no analytics" beside that declaration reads as a contradiction. The
 replacement text distinguishes tracking (none) from crash diagnostics (yes, anonymous).
 
-*2026-11-30:* the Data safety form is not complete. Sentry sends its random installation ID with
-every crash event and session update (see "Why Device ID is declared" in
-`apple-listing-copy.md`). Add **Device or other IDs**: collected, not shared, for App
-functionality, not optional. The ID is not linked to a name or an account, so "anonymous" in the
-description stays true in the sense that no person is identified.
+*2026-11-30:* Sentry sends its random installation ID with every crash event and session update
+(see "Why Device ID is declared" in `apple-listing-copy.md`), so the Data safety form now also
+declares **Device or other IDs**: collected, not shared, not ephemeral, required, purpose
+Analytics (the same answers as Crash logs and Diagnostics). The same day, "Per-channel range and
+scaling" became "Per-channel scaling" in the Play Console description. Both changes are saved in
+Play Console and wait for "Send for review". The ID is not linked to a name or an account, so
+"anonymous" in the description stays true in the sense that no person is identified.
+
+The description live in Play Console (1563 characters, last fully edited 2026-08-14) is an older
+text than the one above. Only the range bullet was changed there.
 
 **3. The OPEN SOURCE paragraph — removed, then restored 2026-10-27 with corrections.**
 The inherited text advertised GPL-3.0 with source at `github.com/daqifi/daqifi-android` — the

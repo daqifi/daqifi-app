@@ -130,8 +130,10 @@ the same installation, so it is an identifier and must be declared. It is not us
 and it is not shared. To stop sending it instead, the app would have to clear the user ID in
 `BeforeSend` and turn off `AutoSessionTracking`, which removes the crash-free-session numbers.
 
-Play's Data safety form must say the same: add **Device or other IDs** (collected, not shared,
-for App functionality, not optional). See `store/listing-copy.md`.
+Play's Data safety form says the same since 2026-11-30: **Device or other IDs**, collected, not
+shared, not ephemeral, required, purpose Analytics. That matches Play's Crash logs and Diagnostics
+answers, because Play's definition of Analytics includes diagnosing crashes. See
+`store/listing-copy.md`.
 
 ## Age rating
 
