@@ -75,12 +75,13 @@ RECORD
 • Export to a location you choose, ready to share or open on a computer
 
 PRIVACY
-Your measurements stay between the app and your Nyquist. There are no
-accounts, no ads and no tracking. When the app crashes, it sends a crash
-report to our error-reporting provider so we can find and fix the defect.
-A report carries a random ID for this installation and, if a DAQiFi device
-is connected, its serial number. It never carries your name, email address,
-IP address or measurement data.
+Your recordings stay on your phone or tablet. There are no accounts, no
+ads and no tracking. When the app has an error, it sends a report to our
+error-reporting provider so we can find and fix the defect. A report
+carries a random ID for this installation and, if a DAQiFi device is
+connected, its serial number. The app does not add your name, email
+address or IP address. The error message itself can include a value the
+app was working on, such as one reading or a file name you typed.
 
 SUPPORTED DEVICES
 Nyquist 1 (16 analog inputs, 16 digital I/O). Nyquist 2 and 3 share the same
@@ -92,7 +93,7 @@ at github.com/daqifi/daqifi-app.
 
 Questions or problems: daqifi.com/contact
 ```
-`1834 / 4000`
+`1923 / 4000`
 
 ---
 
@@ -184,8 +185,10 @@ installation ID and, when a device is connected, the Nyquist serial number.
 
 The description live in Play Console (last fully edited 2026-08-14) is an older text than the
 one above. On 2026-11-30 two parts of it were changed to match: the range bullet, and the PRIVACY
-paragraph, which is now the same as above. It is 1711 characters. Both changes are saved and wait
-for "Send for review".
+paragraph. Both changes are saved and wait for "Send for review". The PRIVACY paragraph saved
+there is the earlier version ("It never carries your name, email address, IP address or
+measurement data"), which overstates what a report leaves out. Replace it with the paragraph
+above before sending for review.
 
 **3. The OPEN SOURCE paragraph — removed, then restored 2026-10-27 with corrections.**
 The inherited text advertised GPL-3.0 with source at `github.com/daqifi/daqifi-android` — the

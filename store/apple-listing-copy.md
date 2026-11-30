@@ -78,12 +78,13 @@ RECORD
   or open on a computer
 
 PRIVACY
-Your measurements stay between the app and your Nyquist. There are no
-accounts, no ads and no tracking. When the app crashes, it sends a crash
-report to our error-reporting provider so we can find and fix the defect.
-A report carries a random ID for this installation and, if a DAQiFi device
-is connected, its serial number. It never carries your name, email address,
-IP address or measurement data.
+Your recordings stay on your iPhone or iPad. There are no accounts, no
+ads and no tracking. When the app has an error, it sends a report to our
+error-reporting provider so we can find and fix the defect. A report
+carries a random ID for this installation and, if a DAQiFi device is
+connected, its serial number. The app does not add your name, email
+address or IP address. The error message itself can include a value the
+app was working on, such as one reading or a file name you typed.
 
 SUPPORTED DEVICES
 Nyquist 1 (16 analog inputs, 16 digital I/O). Nyquist 2 and 3 share the same
@@ -95,7 +96,7 @@ at github.com/daqifi/daqifi-app.
 
 Questions or problems: daqifi.com/contact
 ```
-`1799 / 4000`
+`1887 / 4000`
 
 ### What changed from the Play copy
 
@@ -119,6 +120,13 @@ policy.
 | Linked to the user's identity? | **Yes, for all three.** Apple counts data as linked when it is tied to the user through their device or other details. Every crash report and session update carries the same installation ID, and a crash report made while streaming also carries the connected Nyquist's serial number (`MobileShellViewModel` → `AppLogger.SetDeviceContext`), which DAQiFi can match to an order. No name, email or IP address is sent (`SendDefaultPii = false`; account names are scrubbed from events and breadcrumbs in `AppLogger`). |
 | Used for tracking? | No |
 | Purpose | App Functionality |
+
+An error message can contain a value the app was working on: a rejected reading
+(`AbstractChannel.TryScale` logs the input of a scale expression that gave a non-finite result) or
+the file name a user typed (`StorageExportWriter` logs it when an export fails). Log messages
+become Sentry breadcrumbs and event messages. These are collected only as part of a diagnostic
+report, so they are declared under **Other Diagnostic Data**, and the description says that they
+can occur instead of promising that a report never contains a reading.
 
 All other data types: not collected. There is no account, no location, no contacts, no
 identifiers for advertising.

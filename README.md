@@ -132,12 +132,14 @@ the same commit.
 
 ## Privacy
 
-Your measurements stay between the app and your Nyquist. There are no accounts, no ads
-and no tracking. The app sends crash reports (via Sentry) so defects can be found and
-fixed. Each report carries a random ID for the installation and, if a Nyquist is
-connected, its serial number, but never a name, email address, IP address or measurement
-data. Because of that ID, the App Store lists these reports as data linked to you. Crash
-reporting can be compiled out with `-p:SentryDsn=`.
+Your recordings stay on your computer, phone or tablet. There are no accounts, no ads and
+no tracking. The app sends error reports (via Sentry) so defects can be found and fixed.
+Each report carries a random ID for the installation and, if a Nyquist is connected, its
+serial number. The app does not add a name, email address or IP address, but an error
+message can include a value the app was working on, such as one reading or a file name
+the user typed. Because of the ID, the App Store lists these reports as data linked to
+you. Crash reporting can be compiled out with `-p:SentryDsn=`. The installed Windows and
+Linux apps also check GitHub for updates (see "Installing on Linux" above).
 
 ## Contributing
 
