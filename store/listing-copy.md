@@ -61,7 +61,7 @@ DISCOVER AND CONNECT
 CONFIGURE YOUR CHANNELS
 • Enable and disable analog input channels individually
 • Set sample frequency
-• Per-channel range and scaling
+• Per-channel scaling
 • Digital I/O configuration
 
 SEE YOUR DATA
@@ -90,7 +90,7 @@ at github.com/daqifi/daqifi-app.
 
 Questions or problems: daqifi.com/contact
 ```
-`1697 / 4000`
+`1687 / 4000`
 
 ---
 
@@ -169,6 +169,12 @@ granted. Explaining a permission the app does not request would only confuse.
 Sentry crash reporting is now active, and the Data safety form declares Crash logs and
 Diagnostics. Claiming "no analytics" beside that declaration reads as a contradiction. The
 replacement text distinguishes tracking (none) from crash diagnostics (yes, anonymous).
+
+*2026-11-30:* the Data safety form is not complete. Sentry sends its random installation ID with
+every crash event and session update (see "Why Device ID is declared" in
+`apple-listing-copy.md`). Add **Device or other IDs**: collected, not shared, for App
+functionality, not optional. The ID is not linked to a name or an account, so "anonymous" in the
+description stays true in the sense that no person is identified.
 
 **3. The OPEN SOURCE paragraph — removed, then restored 2026-10-27 with corrections.**
 The inherited text advertised GPL-3.0 with source at `github.com/daqifi/daqifi-android` — the

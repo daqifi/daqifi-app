@@ -64,7 +64,7 @@ DISCOVER AND CONNECT
 CONFIGURE YOUR CHANNELS
 • Enable and disable analog input channels individually
 • Set sample frequency
-• Per-channel range and scaling
+• Per-channel scaling
 • Digital I/O configuration
 
 SEE YOUR DATA
@@ -93,7 +93,7 @@ at github.com/daqifi/daqifi-app.
 
 Questions or problems: daqifi.com/contact
 ```
-`1661 / 4000`
+`1651 / 4000`
 
 ### What changed from the Play copy
 
@@ -113,13 +113,25 @@ policy.
 | Question | Answer |
 |---|---|
 | Do you or your third-party partners collect data from this app? | Yes |
-| Data types | **Diagnostics → Crash Data** and **Diagnostics → Other Diagnostic Data** (Sentry crash reports and session health; `AutoSessionTracking = true`) |
-| Linked to the user's identity? | No (`SendDefaultPii = false`; account names are scrubbed from events and breadcrumbs in `AppLogger`) |
+| Data types | **Diagnostics → Crash Data**, **Diagnostics → Other Diagnostic Data** (Sentry crash reports and session health; `AutoSessionTracking = true`) and **Identifiers → Device ID** (Sentry's installation ID, see below) |
+| Linked to the user's identity? | No, for all three (`SendDefaultPii = false`; account names are scrubbed from events and breadcrumbs in `AppLogger`; the installation ID is a random value, not connected to a name, account or contact detail) |
 | Used for tracking? | No |
 | Purpose | App Functionality |
 
 All other data types: not collected. There is no account, no location, no contacts, no
 identifiers for advertising.
+
+**Why Device ID is declared.** Sentry 7.1.0 makes a random installation ID and keeps it in the
+app's storage. It sends this ID with each session update (the `did` field) and, because
+`AppLogger` sets `IsGlobalModeEnabled = true`, as the user ID on every crash event
+(`GlobalRootScopeIntegration` sets `scope.User.Id ??= options.InstallationId`).
+`SendDefaultPii = false` does not stop this. The ID lets Sentry see that two reports came from
+the same installation, so it is an identifier and must be declared. It is not used for tracking
+and it is not shared. To stop sending it instead, the app would have to clear the user ID in
+`BeforeSend` and turn off `AutoSessionTracking`, which removes the crash-free-session numbers.
+
+Play's Data safety form must say the same: add **Device or other IDs** (collected, not shared,
+for App functionality, not optional). See `store/listing-copy.md`.
 
 ## Age rating
 
