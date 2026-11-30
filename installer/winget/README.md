@@ -9,8 +9,16 @@ The package points at the MSI that the release workflow attaches to each GitHub 
 
 `manifests/d/DAQiFi/DAQiFi/4.0.0-beta.1/` holds the three manifests (version, installer,
 default locale, schema 1.10.0) for v4.0.0-beta.1, in the folder layout winget-pkgs uses. They
-are the base for the first submission. After that, `.github/workflows/winget.yml` makes the
-manifests for each new stable release, so these files are not kept up to date.
+are the **template** for every later version: `.github/scripts/make_winget_manifests.py` copies
+them and changes only the version, the installer URL, its SHA-256 and the MSI ProductCode. Keep
+them correct; do not change them to a newer version.
+
+The script exists because the usual tools lose an installer. winget-releaser and
+`komac update` rebuild the installer list from an analysis of the new MSI, and for this MSI that
+analysis gives one entry. The machine installer and its `ALLUSERS=1` switch would be lost, and
+`winget install --scope machine` would install for the current user only. The script fails if its
+result does not have both installers and the switch. Its self-test,
+`.github/scripts/test_make_winget_manifests.py`, runs in the CI script self-tests.
 
 ## How the installer is declared
 
@@ -49,11 +57,10 @@ and the published v4.0.0-beta.1 MSI:
 
 Not tested:
 
-- `winget uninstall`, `winget list` and `winget upgrade`. On a client that has the Microsoft
-  Store source, these stop until someone accepts that source's terms, and they were not
-  accepted on the test VM. `winget list` and `winget upgrade` can match the package only after
-  it is in winget-pkgs.
-- An upgrade from one version to the next: there is only one MSI release so far.
+- `winget uninstall` and `winget list`. On a client that has the Microsoft Store source, these
+  stop until someone accepts that source's terms, and they were not accepted on the test VM.
+- An upgrade from one version to the next. There is only one MSI release so far. It can be
+  tested before anything is published, with `winget upgrade --manifest` (step 3 below).
 
 Local manifest installs need the admin setting `LocalManifestFiles`. It is per user: enable it
 from an elevated prompt in the same account (`winget settings --enable LocalManifestFiles`), and
@@ -62,15 +69,32 @@ disable it after the test.
 ## First submission (by hand)
 
 1. Wait for the first release that should be offered through winget (see "Which release goes
-   first"). Copy this folder's manifests to a new version folder and change the version, URL,
-   SHA-256 and ProductCode. The SHA-256 is on the release asset
+   first"). Run the WinGet workflow by hand with that tag and with "dry run" ticked. It makes
+   and checks the manifests and prints them in the log. To make them locally instead:
+   `python3 .github/scripts/make_winget_manifests.py --template <this folder's 4.0.0-beta.1>
+   --version <version> --url <MSI URL> --sha256 <hash> --product-code <code> --out <dir>`.
+   The SHA-256 is the release asset's digest
    (`gh api repos/daqifi/daqifi-app/releases/tags/<tag> --jq '.assets[] | select(.name|endswith(".msi")) | .digest'`).
-   The ProductCode is in the MSI's Property table, or in the log of an install with `/l*v`.
-2. Run `winget validate --manifest <folder>` and install from it once, as above.
-3. Fork microsoft/winget-pkgs, add the folder under `manifests/d/DAQiFi/DAQiFi/<version>/`, and
-   open a pull request. Komac (`komac new`) or `wingetcreate new` can do steps 1–3 instead.
-4. After it is merged, add the `WINGET_TOKEN` secret (see the comment at the top of
-   `.github/workflows/winget.yml`). Later stable releases then go out automatically.
+   The ProductCode is in the MSI's Property table (`msiinfo export <msi> Property`, from
+   msitools), or in the log of an install with `/l*v`.
+2. On Windows, run `winget validate --manifest <new folder>`.
+3. Test the upgrade from the published beta, once for each scope. For the machine scope, from an
+   elevated prompt:
+   1. `winget install --manifest <this folder's 4.0.0-beta.1> --scope machine --silent`
+   2. `winget upgrade --manifest <new folder> --scope machine --silent`
+   3. Check that the Apps entry under HKLM (`MSI:Daqifi.App`) shows the new DisplayVersion, that
+      the app is still in `C:\Program Files\Daqifi.App`, and that there is no second entry.
+   4. Uninstall it with the entry's quiet uninstall command.
+
+   Then the same with `--scope user`, without elevation: the entry is under HKCU and the app is
+   in `%LOCALAPPDATA%\Daqifi.App`. Also do one fresh `winget install --manifest <new folder>`
+   for each scope. Do not submit if the upgrade adds a second entry or changes the scope.
+4. Submit the folder: `komac submit <new folder>` (it uses your own fork of winget-pkgs), or add
+   it to a fork by hand under `manifests/d/DAQiFi/DAQiFi/<version>/` and open the pull request.
+5. After it is merged, add the `WINGET_TOKEN` secret. Komac opens each pull request from the
+   fork of winget-pkgs that belongs to the token's own account, so the account that makes the
+   token must have a fork named `winget-pkgs`. There is no fork setting: the token decides it.
+   Later stable releases then go out automatically (see `.github/workflows/winget.yml`).
 
 ## Which release goes first
 
