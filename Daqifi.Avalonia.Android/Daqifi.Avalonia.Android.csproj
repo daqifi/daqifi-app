@@ -28,8 +28,9 @@
 		<!-- Every Play upload needs a unique, increasing versionCode. 1 is already consumed by
 		     the first internal-testing upload, which was built from 91338e4 — before the Sentry
 		     initialisation fix and every Qodo-found defect landed. That build must not be
-		     promoted to production; see the release note in tools/play/README.md. -->
-		<ApplicationVersion>4</ApplicationVersion>
+		     promoted to production; see the release note in tools/play/README.md.
+		     4 is 3.3.0 from 6ff2e26 (internal track, 2026-08-20). 5 is the first 4.0.0 build. -->
+		<ApplicationVersion>5</ApplicationVersion>
 		<!-- android:versionName. From Directory.Build.props, the single place the app's version
 		     is declared, so the store version and the version a crash is tagged with in Sentry
 		     cannot drift apart (#126). -->
