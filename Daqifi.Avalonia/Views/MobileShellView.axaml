@@ -99,181 +99,193 @@
 		<ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
 		<!-- Cap the content column so a wide landscape/tablet window shows a centered
 		     column (like the desktop) instead of edge-to-edge-stretched buttons; more
-		     generous than the form panes' 880 so the live plot still gets good width. -->
-		<DockPanel MaxWidth="1100" HorizontalAlignment="Center">
-			<StackPanel DockPanel.Dock="Top" Spacing="6">
-				<TextBlock Text="DAQiFi"
-				           FontSize="{DynamicResource FontSizeDisplay}" FontWeight="Bold"
-				           Foreground="{DynamicResource TextPrimary}" HorizontalAlignment="Center" />
-				<TextBlock x:Name="VersionText"
-				           FontSize="{DynamicResource FontSizeCaption}"
-				           Foreground="{DynamicResource TextTertiary}"
-				           HorizontalAlignment="Center" />
-			</StackPanel>
+		     generous than the form panes' 880 so the live plot still gets good width.
 
-			<!-- Scan only while disconnected. While connected the device list is hidden, so a scan
-			     found devices that nobody could see or tap (#598); the device bar below takes
-			     this slot instead. -->
-			<Button DockPanel.Dock="Top"
-			        Classes="scanToggle"
-			        Classes.scanning="{Binding IsScanning}"
-			        Command="{Binding ScanCommand}"
-			        IsVisible="{Binding !IsConnected}"
-			        HorizontalAlignment="Stretch"
-			        HorizontalContentAlignment="Center"
-			        Margin="0,20,0,10" Padding="0,14"
-			        FontSize="{DynamicResource FontSizeSubtitle}" FontWeight="SemiBold"
-			        Foreground="White" Background="{DynamicResource Accent}"
-			        CornerRadius="10">
-				<Panel>
-					<TextBlock Text="Scan for devices" IsVisible="{Binding !IsScanning}" />
-					<TextBlock Text="Stop scanning" IsVisible="{Binding IsScanning}" />
-				</Panel>
-			</Button>
+		     The column STRETCHES up to that cap. It was HorizontalAlignment="Center", which
+		     sizes a panel to its content, and the plot has no width of its own (LivePlot does
+		     not override MeasureOverride, so it asks for 0). The column was then only as wide
+		     as its widest text: about a third of an iPad, and a different width in every state,
+		     because idle, scanning, connected and streaming each show different text.
 
-			<!-- Connected device bar (#598): which board this phone holds, and the control that lets
-			     it go. The Nyquist accepts one TCP client, so without DISCONNECT the phone kept the
-			     board from the desktop app and every other phone until the app process ended. Same
-			     slot and top margin as the scan button it replaces, so the screen does not jump, and
-			     shown while streaming too: DISCONNECT stops the stream first. The red pill is the
-			     DISCONNECT the desktop device drawer shows (DangerPillButton). -->
-			<Border DockPanel.Dock="Top"
-			        IsVisible="{Binding IsConnected}"
-			        Margin="0,20,0,10" Padding="16,10,10,10"
-			        Background="{DynamicResource SurfaceRaised}"
-			        BorderBrush="{DynamicResource BorderDim}" BorderThickness="1"
-			        CornerRadius="12">
-				<Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
-					<Ellipse Grid.Column="0" Width="10" Height="10" VerticalAlignment="Center"
-					         Fill="{DynamicResource StatusGreen}" />
-					<StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-						<TextBlock Text="{Binding ConnectedDeviceName}" Classes="mono"
-						           FontSize="{DynamicResource FontSizeSubtitle}" FontWeight="SemiBold"
-						           Foreground="{DynamicResource TextPrimary}"
-						           TextTrimming="CharacterEllipsis" />
-						<TextBlock Text="{Binding ConnectedDeviceDetail}"
-						           FontSize="{DynamicResource FontSizeCaption}"
-						           Foreground="{DynamicResource TextTertiary}"
-						           TextTrimming="CharacterEllipsis" />
-					</StackPanel>
-					<Button Grid.Column="2" Theme="{StaticResource DangerPillButton}"
-					        Content="DISCONNECT"
-					        AutomationProperties.Name="Disconnect"
-					        Command="{Binding DisconnectCommand}"
-					        MinHeight="44" Padding="18,0" VerticalAlignment="Center"
-					        FontSize="{DynamicResource FontSizeSmall}" />
-				</Grid>
-			</Border>
-
-			<!-- Stream toggle appears once a device is connected -->
-			<Button DockPanel.Dock="Top"
-			        Classes="streamToggle"
-			        Classes.streaming="{Binding IsStreaming}"
-			        Classes.record="{Binding ShowRecordStyle}"
-			        AutomationProperties.Name="{Binding StreamButtonText}"
-			        Command="{Binding StreamToggleCommand}"
-			        IsVisible="{Binding IsConnected}"
-			        HorizontalAlignment="Stretch"
-			        HorizontalContentAlignment="Center"
-			        Margin="0,0,0,10" Padding="0,14"
-			        FontSize="{DynamicResource FontSizeSubtitle}" FontWeight="SemiBold"
-			        Foreground="White"
-			        CornerRadius="10">
-				<StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center">
-					<Ellipse Width="10" Height="10" VerticalAlignment="Center" Fill="White"
-					         IsVisible="{Binding ShowRecordStyle}" />
-					<TextBlock Text="{Binding StreamButtonText}" VerticalAlignment="Center" />
+		     Rows: the controls (Auto), the plot (*), the device list (Auto), the connect row
+		     (Auto). The ScrollViewer arranges its content at least as tall as the viewport, so
+		     the * row takes every pixel that the other rows leave, and the plot fills a tablet
+		     screen instead of staying a 360 px strip. When the rows do not fit (a phone, or the
+		     channel picker on a short screen) the * row falls back to the plot's MinHeight and
+		     the page scrolls, which is what the phone did before. -->
+		<Grid MaxWidth="1100" RowDefinitions="Auto,*,Auto,Auto">
+			<StackPanel Grid.Row="0">
+				<StackPanel Spacing="6">
+					<TextBlock Text="DAQiFi"
+					           FontSize="{DynamicResource FontSizeDisplay}" FontWeight="Bold"
+					           Foreground="{DynamicResource TextPrimary}" HorizontalAlignment="Center" />
+					<TextBlock x:Name="VersionText"
+					           FontSize="{DynamicResource FontSizeCaption}"
+					           Foreground="{DynamicResource TextTertiary}"
+					           HorizontalAlignment="Center" />
 				</StackPanel>
-			</Button>
 
-			<!-- What the last recording produced (#597): the saved session and where to find it,
-			     or why nothing was kept. Stays until the next stream starts, and through a
-			     disconnect, because that is exactly when a user wonders where the data went. -->
-			<Border DockPanel.Dock="Top" IsVisible="{Binding HasRecordingOutcome}"
-			        Classes="recordOutcome" Classes.saved="{Binding RecordingSaved}"
-			        Classes.saving="{Binding IsSavingRecording}"
-			        Background="{DynamicResource SurfaceRaised}" BorderThickness="1"
-			        CornerRadius="12" Padding="14,10" Margin="0,0,0,10">
-				<Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
-					<i:Icon Grid.Column="0" Value="mdi-progress-upload" FontSize="20" VerticalAlignment="Center"
-					        Foreground="{DynamicResource TextSecondary}" IsVisible="{Binding IsSavingRecording}" />
-					<i:Icon Grid.Column="0" Value="mdi-check-circle" FontSize="20" VerticalAlignment="Center"
-					        Foreground="{DynamicResource StatusGreen}" IsVisible="{Binding RecordingSaved}" />
-					<i:Icon Grid.Column="0" Value="mdi-alert-circle-outline" FontSize="20" VerticalAlignment="Center"
-					        Foreground="{DynamicResource StatusAmber}" IsVisible="{Binding ShowRecordingWarning}" />
-					<TextBlock Grid.Column="1" Text="{Binding RecordingOutcome}" TextWrapping="Wrap"
-					           VerticalAlignment="Center"
-					           FontSize="{DynamicResource FontSizeLabel}"
-					           Foreground="{DynamicResource TextPrimary}" />
-				</Grid>
-			</Border>
+				<!-- Scan only while disconnected. While connected the device list is hidden, so a scan
+				     found devices that nobody could see or tap (#598); the device bar below takes
+				     this slot instead. -->
+				<Button Classes="scanToggle"
+				        Classes.scanning="{Binding IsScanning}"
+				        Command="{Binding ScanCommand}"
+				        IsVisible="{Binding !IsConnected}"
+				        HorizontalAlignment="Stretch"
+				        HorizontalContentAlignment="Center"
+				        Margin="0,20,0,10" Padding="0,14"
+				        FontSize="{DynamicResource FontSizeSubtitle}" FontWeight="SemiBold"
+				        Foreground="White" Background="{DynamicResource Accent}"
+				        CornerRadius="10">
+					<Panel>
+						<TextBlock Text="Scan for devices" IsVisible="{Binding !IsScanning}" />
+						<TextBlock Text="Stop scanning" IsVisible="{Binding IsScanning}" />
+					</Panel>
+				</Button>
 
-			<!-- Channel + sample-rate picker: shown once connected, before streaming -->
-			<Border DockPanel.Dock="Top" IsVisible="{Binding ShowChannelSelector}"
-			        Background="{DynamicResource SurfaceRaised}"
-			        BorderBrush="{DynamicResource BorderDim}" BorderThickness="1"
-			        CornerRadius="12" Padding="14,12" Margin="0,0,0,10">
-				<StackPanel Spacing="10">
-					<!-- Record switch (#597). The phone had no way to keep a stream, while APP LOGS
-					     said that streamed sessions appear there. On, the next stream is recorded
-					     through the desktop's own logging path (LoggingManager + DatabaseLogger),
-					     so the session lands in APP LOGS with its plot, export and delete. First
-					     in the card so it is in reach without scrolling, in landscape too. -->
+				<!-- Connected device bar (#598): which board this phone holds, and the control that lets
+				     it go. The Nyquist accepts one TCP client, so without DISCONNECT the phone kept the
+				     board from the desktop app and every other phone until the app process ended. Same
+				     slot and top margin as the scan button it replaces, so the screen does not jump, and
+				     shown while streaming too: DISCONNECT stops the stream first. The red pill is the
+				     DISCONNECT the desktop device drawer shows (DangerPillButton). -->
+				<Border IsVisible="{Binding IsConnected}"
+				        Margin="0,20,0,10" Padding="16,10,10,10"
+				        Background="{DynamicResource SurfaceRaised}"
+				        BorderBrush="{DynamicResource BorderDim}" BorderThickness="1"
+				        CornerRadius="12">
 					<Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
-						<Border Grid.Column="0" Width="36" Height="36" CornerRadius="18"
-						        Background="{DynamicResource SurfaceActive}" VerticalAlignment="Center">
-							<Ellipse Width="12" Height="12" Fill="{DynamicResource StatusRed}"
-							         HorizontalAlignment="Center" VerticalAlignment="Center" />
-						</Border>
-						<StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
-							<TextBlock Text="Record to APP LOGS"
-							           FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold"
-							           Foreground="{DynamicResource TextPrimary}" />
-							<TextBlock Text="Keep every sample as a session to plot and export."
+						<Ellipse Grid.Column="0" Width="10" Height="10" VerticalAlignment="Center"
+						         Fill="{DynamicResource StatusGreen}" />
+						<StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+							<TextBlock Text="{Binding ConnectedDeviceName}" Classes="mono"
+							           FontSize="{DynamicResource FontSizeSubtitle}" FontWeight="SemiBold"
+							           Foreground="{DynamicResource TextPrimary}"
+							           TextTrimming="CharacterEllipsis" />
+							<TextBlock Text="{Binding ConnectedDeviceDetail}"
 							           FontSize="{DynamicResource FontSizeCaption}"
-							           Foreground="{DynamicResource TextTertiary}" TextWrapping="Wrap" />
+							           Foreground="{DynamicResource TextTertiary}"
+							           TextTrimming="CharacterEllipsis" />
 						</StackPanel>
-						<ToggleSwitch Grid.Column="2" IsChecked="{Binding RecordStream}"
-						              AutomationProperties.Name="Record to APP LOGS"
-						              OnContent="" OffContent="" MinWidth="0"
-						              VerticalAlignment="Center" />
+						<Button Grid.Column="2" Theme="{StaticResource DangerPillButton}"
+						        Content="DISCONNECT"
+						        AutomationProperties.Name="Disconnect"
+						        Command="{Binding DisconnectCommand}"
+						        MinHeight="44" Padding="18,0" VerticalAlignment="Center"
+						        FontSize="{DynamicResource FontSizeSmall}" />
 					</Grid>
-					<Border Height="1" Background="{DynamicResource BorderDim}" />
+				</Border>
 
-					<Grid ColumnDefinitions="Auto,*,Auto,Auto" VerticalAlignment="Center">
-						<TextBlock Grid.Column="0" Text="Rate (Hz):"
-						           VerticalAlignment="Center" FontSize="{DynamicResource FontSizeBody}"
-						           Foreground="{DynamicResource TextSecondary}" Margin="0,0,10,0" />
-						<ComboBox Grid.Column="1" MinWidth="90" HorizontalAlignment="Left"
-						          ItemsSource="{Binding AvailableRates}"
-						          SelectedItem="{Binding SampleRate}" />
-						<Button Grid.Column="2" Content="All" Theme="{StaticResource AccentPillButton}"
-						        Command="{Binding SelectAllChannelsCommand}" Margin="0,0,6,0" />
-						<Button Grid.Column="3" Content="None" Theme="{StaticResource PillButton}"
-						        Command="{Binding SelectNoChannelsCommand}" />
+				<!-- Stream toggle appears once a device is connected -->
+				<Button Classes="streamToggle"
+				        Classes.streaming="{Binding IsStreaming}"
+				        Classes.record="{Binding ShowRecordStyle}"
+				        AutomationProperties.Name="{Binding StreamButtonText}"
+				        Command="{Binding StreamToggleCommand}"
+				        IsVisible="{Binding IsConnected}"
+				        HorizontalAlignment="Stretch"
+				        HorizontalContentAlignment="Center"
+				        Margin="0,0,0,10" Padding="0,14"
+				        FontSize="{DynamicResource FontSizeSubtitle}" FontWeight="SemiBold"
+				        Foreground="White"
+				        CornerRadius="10">
+					<StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center">
+						<Ellipse Width="10" Height="10" VerticalAlignment="Center" Fill="White"
+						         IsVisible="{Binding ShowRecordStyle}" />
+						<TextBlock Text="{Binding StreamButtonText}" VerticalAlignment="Center" />
+					</StackPanel>
+				</Button>
+
+				<!-- What the last recording produced (#597): the saved session and where to find it,
+				     or why nothing was kept. Stays until the next stream starts, and through a
+				     disconnect, because that is exactly when a user wonders where the data went. -->
+				<Border IsVisible="{Binding HasRecordingOutcome}"
+				        Classes="recordOutcome" Classes.saved="{Binding RecordingSaved}"
+				        Classes.saving="{Binding IsSavingRecording}"
+				        Background="{DynamicResource SurfaceRaised}" BorderThickness="1"
+				        CornerRadius="12" Padding="14,10" Margin="0,0,0,10">
+					<Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+						<i:Icon Grid.Column="0" Value="mdi-progress-upload" FontSize="20" VerticalAlignment="Center"
+						        Foreground="{DynamicResource TextSecondary}" IsVisible="{Binding IsSavingRecording}" />
+						<i:Icon Grid.Column="0" Value="mdi-check-circle" FontSize="20" VerticalAlignment="Center"
+						        Foreground="{DynamicResource StatusGreen}" IsVisible="{Binding RecordingSaved}" />
+						<i:Icon Grid.Column="0" Value="mdi-alert-circle-outline" FontSize="20" VerticalAlignment="Center"
+						        Foreground="{DynamicResource StatusAmber}" IsVisible="{Binding ShowRecordingWarning}" />
+						<TextBlock Grid.Column="1" Text="{Binding RecordingOutcome}" TextWrapping="Wrap"
+						           VerticalAlignment="Center"
+						           FontSize="{DynamicResource FontSizeLabel}"
+						           Foreground="{DynamicResource TextPrimary}" />
 					</Grid>
-					<TextBlock Text="Channels to stream:" FontSize="{DynamicResource FontSizeCaption}"
-					           Foreground="{DynamicResource TextTertiary}" />
-					<ScrollViewer MaxHeight="360">
-						<ItemsControl ItemsSource="{Binding Channels}">
-							<ItemsControl.ItemsPanel>
-								<ItemsPanelTemplate>
-									<UniformGrid Columns="2" />
-								</ItemsPanelTemplate>
-							</ItemsControl.ItemsPanel>
-							<ItemsControl.ItemTemplate>
-								<DataTemplate x:DataType="views:ChannelToggle">
-									<CheckBox IsChecked="{Binding IsSelected}"
-									          Content="{Binding Name}"
-									          Foreground="{DynamicResource TextPrimary}"
-									          FontSize="{DynamicResource FontSizeBody}"
-									          Margin="0,2" />
-								</DataTemplate>
-							</ItemsControl.ItemTemplate>
-						</ItemsControl>
-					</ScrollViewer>
-				</StackPanel>
-			</Border>
+				</Border>
+
+				<!-- Channel + sample-rate picker: shown once connected, before streaming -->
+				<Border IsVisible="{Binding ShowChannelSelector}"
+				        Background="{DynamicResource SurfaceRaised}"
+				        BorderBrush="{DynamicResource BorderDim}" BorderThickness="1"
+				        CornerRadius="12" Padding="14,12" Margin="0,0,0,10">
+					<StackPanel Spacing="10">
+						<!-- Record switch (#597). The phone had no way to keep a stream, while APP LOGS
+						     said that streamed sessions appear there. On, the next stream is recorded
+						     through the desktop's own logging path (LoggingManager + DatabaseLogger),
+						     so the session lands in APP LOGS with its plot, export and delete. First
+						     in the card so it is in reach without scrolling, in landscape too. -->
+						<Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+							<Border Grid.Column="0" Width="36" Height="36" CornerRadius="18"
+							        Background="{DynamicResource SurfaceActive}" VerticalAlignment="Center">
+								<Ellipse Width="12" Height="12" Fill="{DynamicResource StatusRed}"
+								         HorizontalAlignment="Center" VerticalAlignment="Center" />
+							</Border>
+							<StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+								<TextBlock Text="Record to APP LOGS"
+								           FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold"
+								           Foreground="{DynamicResource TextPrimary}" />
+								<TextBlock Text="Keep every sample as a session to plot and export."
+								           FontSize="{DynamicResource FontSizeCaption}"
+								           Foreground="{DynamicResource TextTertiary}" TextWrapping="Wrap" />
+							</StackPanel>
+							<ToggleSwitch Grid.Column="2" IsChecked="{Binding RecordStream}"
+							              AutomationProperties.Name="Record to APP LOGS"
+							              OnContent="" OffContent="" MinWidth="0"
+							              VerticalAlignment="Center" />
+						</Grid>
+						<Border Height="1" Background="{DynamicResource BorderDim}" />
+
+						<Grid ColumnDefinitions="Auto,*,Auto,Auto" VerticalAlignment="Center">
+							<TextBlock Grid.Column="0" Text="Rate (Hz):"
+							           VerticalAlignment="Center" FontSize="{DynamicResource FontSizeBody}"
+							           Foreground="{DynamicResource TextSecondary}" Margin="0,0,10,0" />
+							<ComboBox Grid.Column="1" MinWidth="90" HorizontalAlignment="Left"
+							          ItemsSource="{Binding AvailableRates}"
+							          SelectedItem="{Binding SampleRate}" />
+							<Button Grid.Column="2" Content="All" Theme="{StaticResource AccentPillButton}"
+							        Command="{Binding SelectAllChannelsCommand}" Margin="0,0,6,0" />
+							<Button Grid.Column="3" Content="None" Theme="{StaticResource PillButton}"
+							        Command="{Binding SelectNoChannelsCommand}" />
+						</Grid>
+						<TextBlock Text="Channels to stream:" FontSize="{DynamicResource FontSizeCaption}"
+						           Foreground="{DynamicResource TextTertiary}" />
+						<ScrollViewer MaxHeight="360">
+							<ItemsControl ItemsSource="{Binding Channels}">
+								<ItemsControl.ItemsPanel>
+									<ItemsPanelTemplate>
+										<UniformGrid Columns="2" />
+									</ItemsPanelTemplate>
+								</ItemsControl.ItemsPanel>
+								<ItemsControl.ItemTemplate>
+									<DataTemplate x:DataType="views:ChannelToggle">
+										<CheckBox IsChecked="{Binding IsSelected}"
+										          Content="{Binding Name}"
+										          Foreground="{DynamicResource TextPrimary}"
+										          FontSize="{DynamicResource FontSizeBody}"
+										          Margin="0,2" />
+									</DataTemplate>
+								</ItemsControl.ItemTemplate>
+							</ItemsControl>
+						</ScrollViewer>
+					</StackPanel>
+				</Border>
+			</StackPanel>
 
 			<!-- Plot area is ALWAYS present (not just while streaming) so the Live Graph
 			     chrome shows in every state — disconnected, connected, streaming — mirroring
@@ -282,7 +294,7 @@
 			     skeleton (like the desktop "No channels streaming" card). The connect actions
 			     below coexist with it — connect never replaces the plot, and the plot never
 			     hides connect. -->
-			<Panel DockPanel.Dock="Top" MinHeight="300" Height="360" Margin="0,0,0,10">
+			<Panel Grid.Row="1" MinHeight="360" Margin="0,0,0,10">
 				<views:LivePlot x:Name="Plot" IsVisible="{Binding IsStreaming}" />
 				<!-- REC badge (#597), in the plot's free top-right corner: the legend owns the
 				     top-left and the sample count the bottom-left. -->
@@ -319,7 +331,33 @@
 				</Border>
 			</Panel>
 
-			<StackPanel DockPanel.Dock="Bottom" Spacing="8" Margin="0,12,0,0">
+			<ScrollViewer Grid.Row="2" IsVisible="{Binding ShowDeviceList}">
+				<ItemsControl ItemsSource="{Binding Devices}">
+					<ItemsControl.ItemTemplate>
+						<DataTemplate x:DataType="views:MobileDeviceItem">
+							<Button Command="{Binding ConnectCommand}"
+							        AutomationProperties.Name="{Binding Name}"
+							        HorizontalAlignment="Stretch"
+							        HorizontalContentAlignment="Stretch"
+							        Margin="0,6" Padding="16,12"
+							        Background="{DynamicResource SurfaceRaised}"
+							        BorderBrush="{DynamicResource BorderDim}" BorderThickness="1"
+							        CornerRadius="12">
+								<StackPanel Spacing="4">
+									<TextBlock Text="{Binding Name}"
+									           FontSize="{DynamicResource FontSizeSubtitle}" FontWeight="SemiBold"
+									           Foreground="{DynamicResource TextPrimary}" />
+									<TextBlock Text="{Binding Detail}"
+									           FontSize="{DynamicResource FontSizeCaption}"
+									           Foreground="{DynamicResource TextTertiary}" />
+								</StackPanel>
+							</Button>
+						</DataTemplate>
+					</ItemsControl.ItemTemplate>
+				</ItemsControl>
+			</ScrollViewer>
+
+			<StackPanel Grid.Row="3" Spacing="8" Margin="0,12,0,0">
 				<TextBlock Text="{Binding Status}"
 				           TextWrapping="Wrap"
 				           FontSize="{DynamicResource FontSizeLabel}"
@@ -329,7 +367,11 @@
 				<TextBlock Text="Or connect by IP (data port 9760):"
 				           FontSize="{DynamicResource FontSizeSmall}"
 				           Foreground="{DynamicResource TextTertiary}" />
-				<Grid ColumnDefinitions="*,90,Auto" ColumnSpacing="8">
+				<!-- Capped and left-aligned: now that the column is the full tablet width, an
+				     uncapped * column made the address box about 800 px wide for 15 characters.
+				     A phone is narrower than the cap, so nothing changes there. -->
+				<Grid ColumnDefinitions="*,90,Auto" ColumnSpacing="8"
+				      MaxWidth="560" HorizontalAlignment="Left">
 					<!-- Number pad for the address and the port (#589): Number is the pad that has the dot. -->
 					<TextBox Grid.Column="0" Text="{Binding ManualIp}"
 					         TextInputOptions.ContentType="Number"
@@ -356,33 +398,7 @@
 				        Foreground="{DynamicResource Surface}"
 				        Background="{DynamicResource StatusAmber}" CornerRadius="8" />
 			</StackPanel>
-
-			<ScrollViewer IsVisible="{Binding ShowDeviceList}">
-				<ItemsControl ItemsSource="{Binding Devices}">
-					<ItemsControl.ItemTemplate>
-						<DataTemplate x:DataType="views:MobileDeviceItem">
-							<Button Command="{Binding ConnectCommand}"
-							        AutomationProperties.Name="{Binding Name}"
-							        HorizontalAlignment="Stretch"
-							        HorizontalContentAlignment="Stretch"
-							        Margin="0,6" Padding="16,12"
-							        Background="{DynamicResource SurfaceRaised}"
-							        BorderBrush="{DynamicResource BorderDim}" BorderThickness="1"
-							        CornerRadius="12">
-								<StackPanel Spacing="4">
-									<TextBlock Text="{Binding Name}"
-									           FontSize="{DynamicResource FontSizeSubtitle}" FontWeight="SemiBold"
-									           Foreground="{DynamicResource TextPrimary}" />
-									<TextBlock Text="{Binding Detail}"
-									           FontSize="{DynamicResource FontSizeCaption}"
-									           Foreground="{DynamicResource TextTertiary}" />
-								</StackPanel>
-							</Button>
-						</DataTemplate>
-					</ItemsControl.ItemTemplate>
-				</ItemsControl>
-			</ScrollViewer>
-		</DockPanel>
+		</Grid>
 		</ScrollViewer>
 	</Border>
 </UserControl>
