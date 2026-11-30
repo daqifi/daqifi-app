@@ -50,5 +50,16 @@
 	<!-- App icon asset catalogue (generated — see daqifi-design-tokens). -->
 	<key>XSAppIconAssets</key>
 	<string>Assets.xcassets/AppIcon.appiconset</string>
+	<!-- Export compliance. The app's only encryption is the operating system's
+	     HTTPS (Sentry error reports), which is exempt; it has no encryption of
+	     its own (System.Security.Cryptography is used only for hashing, in the
+	     desktop updater). Without this key, App Store Connect asks the export
+	     question on every upload and holds the build until someone answers.
+	     If the app or a dependency changes how it uses encryption, answer App
+	     Store Connect's encryption questions again before that release: the
+	     value, and any documents, depend on whether the use is exempt, the
+	     algorithm and the countries of sale. See store/apple-listing-copy.md. -->
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 </dict>
 </plist>

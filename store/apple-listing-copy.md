@@ -159,14 +159,14 @@ user-generated content, no chat and no purchases.
 ## Export compliance
 
 The app uses only standard HTTPS (Sentry) and the operating system's encryption. That is exempt.
-To skip the question on every upload, add this to `Daqifi.Avalonia.iOS/Info.plist`:
-
-```xml
-<key>ITSAppUsesNonExemptEncryption</key>
-<false/>
-```
-
-Not added yet: it is a build change and belongs in its own PR.
+`Daqifi.Avalonia.iOS/Info.plist` already declares `ITSAppUsesNonExemptEncryption` = `false`
+(PR #745), so App Store Connect does not ask the export question on upload. Do not add the key
+again. Before an upload, check its value in the packaged app, as the runbook's "Building the App
+Store IPA" section in `docs/RUNBOOK-macos-ios.md` describes. If the app or a dependency changes
+how it uses encryption, answer App Store Connect's encryption questions again before that release.
+Whether the key stays `false`, and which documents (if any) are needed, depends on whether the use
+is exempt, the algorithm, and the countries the app is sold in; see Apple's
+[export compliance documentation](https://developer.apple.com/help/app-store-connect/reference/app-information/export-compliance-documentation-for-encryption/).
 
 ## Screenshots
 

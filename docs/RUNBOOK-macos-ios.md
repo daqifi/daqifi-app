@@ -600,6 +600,41 @@ The simulator is fine for UI work but **cannot validate discovery** — the netw
 behaviour is the whole risk, so a real device on the same LAN as a bench Nyquist
 is required before calling it done.
 
+#### Building the App Store IPA (first done 2026-11-30)
+
+With the "Apple Distribution: DAQiFi, LLC" identity in the login keychain and
+the "DAQiFi App Store" profile installed:
+
+    ~/.dotnet/dotnet restore Daqifi.Avalonia.iOS/Daqifi.Avalonia.iOS.csproj
+    ~/.dotnet/dotnet publish Daqifi.Avalonia.iOS/Daqifi.Avalonia.iOS.csproj \
+      -c Release -r ios-arm64 --no-restore \
+      -p:CodesignKey=<SHA-1 of the Apple Distribution certificate> \
+      "-p:CodesignProvision=DAQiFi App Store"
+
+The IPA is `Daqifi.Avalonia.iOS/bin/Release/net10.0-ios/ios-arm64/publish/Daqifi.Avalonia.iOS.ipa`
+(about 22 MB). Three traps, each one failed build:
+
+- **Pass the certificate's SHA-1, not its name.** MSBuild splits `-p:` values at
+  commas, so `CodesignKey="Apple Distribution: DAQiFi, LLC (…)"` fails with
+  `MSB1006: Property is not valid`. Get the hash with
+  `security find-identity -v -p codesigning`.
+- **Do not pass `-o`.** With `publish -o <dir>` the frameworks (Sentry, SkiaSharp,
+  HarfBuzz) are not copied into `.app/Frameworks`, and the build fails in
+  `dsymutil`: `cannot parse the debug map for '…/Frameworks/libHarfBuzzSharp…'`.
+- **Before the csproj fix, every build was a simulator build.** The SDK sets
+  `SdkIsSimulator` when `RuntimeIdentifiers` contains a simulator RID, even with
+  `-r ios-arm64`, so `main.arm64.o` was compiled for the simulator and the link
+  failed (`building for 'iOS-simulator', but linking in dylib … built for 'iOS'`).
+  The csproj now narrows the list when the RID is `ios-arm64`; see the comment
+  there.
+
+Check the result before uploading it: `codesign --verify --deep --strict` on the
+unzipped `.app`, `get-task-allow` false in its entitlements, and
+`ITSAppUsesNonExemptEncryption` false in its `Info.plist`. The build warns
+`IL2045` about `AssemblyMetadataAttribute` in `AppLogger.ResolveSentryDsn`; the
+attribute (and so the Sentry DSN) is still in the device build's
+`Daqifi.Avalonia.dll`, checked with `System.Reflection.Metadata` on 2026-11-30.
+
 QA mirrors the Android list in
 [#72](https://github.com/daqifi/daqifi-avalonia/issues/72): boots, WiFi discovery
 finds devices, **tap-to-connect works**, stream + plot 16 ch @ 100 Hz renders,
