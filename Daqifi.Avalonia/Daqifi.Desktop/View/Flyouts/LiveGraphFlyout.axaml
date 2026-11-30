@@ -33,7 +33,7 @@
         </Style>
     </UserControl.Styles>
 
-    <Grid RowDefinitions="Auto,Auto,Auto,Auto">
+    <Grid RowDefinitions="Auto,*">
 
         <!-- The shared panel header (#615); its look is the DrawerHeader theme in
              Resources/Shell.axaml, the same one the settings drawer uses. -->
@@ -42,66 +42,90 @@
                             Title="Plot Settings"
                             CloseCommand="{Binding CloseLiveGraphSettingsCommand}"/>
 
-        <!-- ── Grid visibility ── -->
-        <Border Grid.Row="1" Classes="drawerSection">
+        <!-- The sections scroll under the header, as in the settings drawer: at the minimum
+             window height (480 px) the last one does not fit. -->
+        <ScrollViewer Grid.Row="1"
+                      VerticalScrollBarVisibility="Auto"
+                      HorizontalScrollBarVisibility="Disabled">
             <StackPanel>
-                <TextBlock Text="GRID LINES" Classes="drawerSectionLabel"/>
 
-                <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,10">
-                    <TextBlock Grid.Column="0" Text="Major X-Axis" Classes="drawerRowLabel"/>
-                    <ToggleSwitch Grid.Column="1" Classes="drawerToggle"
-                                  AutomationProperties.Name="Major X-axis grid lines"
-                                  IsChecked="{Binding Plotter.ShowingMajorXAxisGrid, Mode=TwoWay}"/>
-                </Grid>
+                <!-- ── Time window (#499): how much time the X axis shows while it follows live.
+                     Auto fits everything buffered, as before. ── -->
+                <Border Classes="drawerSection">
+                    <StackPanel>
+                        <TextBlock Text="TIME WINDOW" Classes="drawerSectionLabel"/>
 
-                <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,10">
-                    <TextBlock Grid.Column="0" Text="Minor X-Axis" Classes="drawerRowLabel"/>
-                    <ToggleSwitch Grid.Column="1" Classes="drawerToggle"
-                                  AutomationProperties.Name="Minor X-axis grid lines"
-                                  IsChecked="{Binding Plotter.ShowingMinorXAxisGrid, Mode=TwoWay}"/>
-                </Grid>
+                        <ComboBox AutomationProperties.Name="Time window"
+                                  HorizontalAlignment="Stretch"
+                                  FontSize="12"
+                                  ItemsSource="{Binding Plotter.TimeWindows}"
+                                  SelectedItem="{Binding Plotter.TimeWindow, Mode=TwoWay}"/>
+                    </StackPanel>
+                </Border>
 
-                <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,10">
-                    <TextBlock Grid.Column="0" Text="Major Y-Axis" Classes="drawerRowLabel"/>
-                    <ToggleSwitch Grid.Column="1" Classes="drawerToggle"
-                                  AutomationProperties.Name="Major Y-axis grid lines"
-                                  IsChecked="{Binding Plotter.ShowingMajorYAxisGrid, Mode=TwoWay}"/>
-                </Grid>
+                <!-- ── Grid visibility ── -->
+                <Border Classes="drawerSection">
+                    <StackPanel>
+                        <TextBlock Text="GRID LINES" Classes="drawerSectionLabel"/>
 
-                <Grid ColumnDefinitions="*,Auto">
-                    <TextBlock Grid.Column="0" Text="Minor Y-Axis" Classes="drawerRowLabel"/>
-                    <ToggleSwitch Grid.Column="1" Classes="drawerToggle"
-                                  AutomationProperties.Name="Minor Y-axis grid lines"
-                                  IsChecked="{Binding Plotter.ShowingMinorYAxisGrid, Mode=TwoWay}"/>
-                </Grid>
+                        <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,10">
+                            <TextBlock Grid.Column="0" Text="Major X-Axis" Classes="drawerRowLabel"/>
+                            <ToggleSwitch Grid.Column="1" Classes="drawerToggle"
+                                          AutomationProperties.Name="Major X-axis grid lines"
+                                          IsChecked="{Binding Plotter.ShowingMajorXAxisGrid, Mode=TwoWay}"/>
+                        </Grid>
+
+                        <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,10">
+                            <TextBlock Grid.Column="0" Text="Minor X-Axis" Classes="drawerRowLabel"/>
+                            <ToggleSwitch Grid.Column="1" Classes="drawerToggle"
+                                          AutomationProperties.Name="Minor X-axis grid lines"
+                                          IsChecked="{Binding Plotter.ShowingMinorXAxisGrid, Mode=TwoWay}"/>
+                        </Grid>
+
+                        <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,10">
+                            <TextBlock Grid.Column="0" Text="Major Y-Axis" Classes="drawerRowLabel"/>
+                            <ToggleSwitch Grid.Column="1" Classes="drawerToggle"
+                                          AutomationProperties.Name="Major Y-axis grid lines"
+                                          IsChecked="{Binding Plotter.ShowingMajorYAxisGrid, Mode=TwoWay}"/>
+                        </Grid>
+
+                        <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock Grid.Column="0" Text="Minor Y-Axis" Classes="drawerRowLabel"/>
+                            <ToggleSwitch Grid.Column="1" Classes="drawerToggle"
+                                          AutomationProperties.Name="Minor Y-axis grid lines"
+                                          IsChecked="{Binding Plotter.ShowingMinorYAxisGrid, Mode=TwoWay}"/>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <!-- ── Y-axis label decimals (was "PRECISION": it sets only the analog axis labels) ── -->
+                <Border Classes="drawerSection" BorderThickness="0">
+                    <StackPanel>
+                        <TextBlock Text="Y-AXIS DECIMALS" Classes="drawerSectionLabel"/>
+
+                        <Grid ColumnDefinitions="*,Auto">
+                            <Slider Grid.Column="0"
+                                    AutomationProperties.Name="Y-axis decimals"
+                                    VerticalAlignment="Center"
+                                    Minimum="0" Maximum="10"
+                                    TickFrequency="1"
+                                    IsSnapToTickEnabled="True"
+                                    Value="{Binding Plotter.Precision}"
+                                    Margin="0,0,12,0"/>
+                            <TextBlock Grid.Column="1"
+                                       Text="{Binding Plotter.Precision}"
+                                       FontFamily="Consolas"
+                                       FontSize="16"
+                                       Foreground="{DynamicResource TextPrimary}"
+                                       VerticalAlignment="Center"
+                                       MinWidth="20"
+                                       TextAlignment="Center"/>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
             </StackPanel>
-        </Border>
-
-        <!-- ── Graph precision ── -->
-        <Border Grid.Row="2" Classes="drawerSection" BorderThickness="0">
-            <StackPanel>
-                <TextBlock Text="PRECISION" Classes="drawerSectionLabel"/>
-
-                <Grid ColumnDefinitions="*,Auto">
-                    <Slider Grid.Column="0"
-                            AutomationProperties.Name="Graph precision"
-                            VerticalAlignment="Center"
-                            Minimum="0" Maximum="10"
-                            TickFrequency="1"
-                            IsSnapToTickEnabled="True"
-                            Value="{Binding Plotter.Precision}"
-                            Margin="0,0,12,0"/>
-                    <TextBlock Grid.Column="1"
-                               Text="{Binding Plotter.Precision}"
-                               FontFamily="Consolas"
-                               FontSize="16"
-                               Foreground="{DynamicResource TextPrimary}"
-                               VerticalAlignment="Center"
-                               MinWidth="20"
-                               TextAlignment="Center"/>
-                </Grid>
-            </StackPanel>
-        </Border>
+        </ScrollViewer>
 
     </Grid>
 </UserControl>

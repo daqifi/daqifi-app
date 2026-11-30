@@ -563,6 +563,17 @@ captures once and verifies against the one for the current host, failing on a ch
 screen, a missing one, and one the baseline does not list (`shasum -c` only checks the
 names it was given, so the extra-file direction is checked separately).
 
+Ten desktop screens were re-recorded 2026-11-29 (macOS 26.5, Apple silicon, .NET SDK 10.0.303)
+for the Live Graph pause and time window (#499): `desktop-1-livegraph`, `desktop-6` to
+`desktop-9`, and the same five at the minimum size. The Live Graph toolbar has a new Pause button
+at its left end, and the drawer screens show that toolbar behind the drawer. `desktop-8` and
+`desktop-min-8` also show the plot settings' new TIME WINDOW section, the rename of PRECISION to
+Y-AXIS DECIMALS, and the sections in a scroll viewer under the header. At the minimum size the
+decimals slider is below the fold and the drawer now scrolls to it, so the mono-font digit from
+the entry below is not in view there. `desktop-8` shows that digit in Menlo. The recording was
+taken on the branch merged with `main` at `cc81958`. The other thirty hashes are `main`'s, byte
+for byte. Five `--determinism` runs agreed on all forty, and the hashes are from determinism run 1.
+
 Nine screens were re-recorded 2026-11-29 (macOS 26.5, Apple silicon, .NET SDK 10.0.303) because
 `FontFamily="Consolas"` now draws in Menlo on macOS (`Daqifi.Avalonia/Services/AppFonts.cs`,
 which the harness calls like the app heads do). Before, macOS had no Consolas and drew Helvetica.
