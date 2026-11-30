@@ -1276,10 +1276,35 @@ jobs:
           fi
           echo "lock files unchanged by restore"
 
+      # The build below is simulator-only, so it cannot see the device build pick the
+      # simulator SDK again. That happened before #745: the SDK sets SdkIsSimulator when
+      # RuntimeIdentifiers contains a simulator RID, even with -r ios-arm64, so every
+      # App Store build linked as a simulator binary and failed. The csproj narrows the
+      # list for ios-arm64. This checks that evaluation, both ways, with no signing
+      # identity: a device RID must not select the simulator, and the simulator RID
+      # still must.
+      - name: Device RID must select the device SDK
+        run: |
+          set -euo pipefail
+          check() {
+            local rid="$1" want="$2" got
+            got=$(dotnet msbuild Daqifi.Avalonia.iOS/Daqifi.Avalonia.iOS.csproj \
+              -p:Configuration=Release -p:RuntimeIdentifier="${rid}" \
+              -getProperty:SdkIsSimulator)
+            if [ "${got}" != "${want}" ]; then
+              echo "::error::RuntimeIdentifier=${rid} gives SdkIsSimulator='${got}', expected '${want}'." \
+                   "See the comment on RuntimeIdentifiers in Daqifi.Avalonia.iOS.csproj."
+              exit 1
+            fi
+            echo "${rid}: SdkIsSimulator=${got}"
+          }
+          check ios-arm64 false
+          check iossimulator-arm64 true
+
       # Simulator, not device. ios-arm64 needs an Apple signing identity and a
       # provisioning profile, which a hosted runner does not have; iossimulator-arm64
       # compiles the same managed code, which is the coverage this job exists for. The
-      # device RID stays covered by restore and by the lock file.
+      # device RID stays covered by restore, by the lock file, and by the SDK check above.
       #
       # It no longer runs the same TRIMMER, and that is a real gap rather than a
       # detail: the head sets MtouchInterpreter as a project property, and
