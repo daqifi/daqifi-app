@@ -37,6 +37,18 @@
 		     Mac to build it on. Add it back off the strength of a real build on
 		     Intel hardware, not on the strength of it looking harmless. -->
 		<RuntimeIdentifiers>iossimulator-arm64;ios-arm64</RuntimeIdentifiers>
+		<!-- A device build (-r ios-arm64) must not see the simulator RID. The iOS
+		     SDK sets SdkIsSimulator=true when EITHER RuntimeIdentifier OR
+		     RuntimeIdentifiers contains "simulator", so with the list above every
+		     build, -r ios-arm64 included, compiled main.arm64.o for the simulator
+		     (LC_BUILD_VERSION platform 7) and failed to link the device
+		     frameworks ("building for 'iOS-simulator', but linking in dylib ...
+		     built for 'iOS'"). Passing -p:RuntimeIdentifiers=ios-arm64 instead is
+		     refused next to -r, and alone it takes the multi-RID path, which
+		     leaves the .app with no Frameworks folder. Narrowing the list here,
+		     only when the RID is the device one, keeps restore (which runs with
+		     no RID) on the full list, so packages.lock.json does not change. -->
+		<RuntimeIdentifiers Condition="'$(RuntimeIdentifier)' == 'ios-arm64'">ios-arm64</RuntimeIdentifiers>
 		<!-- Interpret EF CORE ONLY, not the whole app (#102). This replaces
 		     <UseInterpreter>true</UseInterpreter>, which was the same knob set to
 		     "all". Still REQUIRED, still not a tuning knob: iOS is aot-only, EF Core
