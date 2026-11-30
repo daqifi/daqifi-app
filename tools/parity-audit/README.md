@@ -563,6 +563,18 @@ captures once and verifies against the one for the current host, failing on a ch
 screen, a missing one, and one the baseline does not list (`shasum -c` only checks the
 names it was given, so the extra-file direction is checked separately).
 
+`mobile-portrait-1-stream`, `mobile-landscape-1-stream` and `mobile-portrait-5-settings` were
+re-recorded 2026-11-29 for the Live Graph tablet layout (#742). The phone stream screen's column
+now stretches to the window width (it was centred and only as wide as its widest text), and the
+plot fills the free height instead of a fixed 360 px. In portrait the plot now reaches down to the
+status line. In landscape the window is short, so the plot keeps its 360 px minimum and the page
+scrolls, and the column is wider. The settings screen shows the portrait stream screen behind its
+drawer. The other thirty-seven hashes did not move. The new hashes are the bytes that five CI
+`--determinism` runs agreed on, on macOS 26.7.2 (runner image `macos26/20261123.0526.1`), at
+`034bfc9`, the branch head on `main` at `bb49979`. On macOS 26.5 (Apple silicon, .NET SDK
+10.0.303), three local `--determinism` runs of the same tree agreed on all forty, and their run 1
+passed `--check-captured` against this manifest.
+
 Ten desktop screens were re-recorded 2026-11-29 (macOS 26.5, Apple silicon, .NET SDK 10.0.303)
 for the Live Graph pause and time window (#499): `desktop-1-livegraph`, `desktop-6` to
 `desktop-9`, and the same five at the minimum size. The Live Graph toolbar has a new Pause button
