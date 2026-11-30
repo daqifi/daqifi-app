@@ -1,0 +1,188 @@
+# App Store listing copy — DAQiFi (iOS and iPadOS)
+
+Paste-ready text for App Store Connect. Adapted from `listing-copy.md` (the Play listing). The
+character counts were checked with a script against Apple's limits.
+
+Bundle ID `com.daqifi.app`, team PBN4Y99PQ2, SKU suggestion `daqifi-app`. The app record does not
+exist yet: on 2026-11-29 App Store Connect refused "New App" until the Account Holder accepts the
+pending agreement (Business → Paid Apps Agreement, "New Agreement Available").
+
+## Do not submit before the multicast entitlement
+
+Device discovery on a real iPhone needs `com.apple.developer.networking.multicast`
+(`apple-multicast-entitlement-request.md`, daqifi-app#104). Until Apple approves it, only
+"connect by IP address" works on a device. The description below says devices are found
+automatically. Do not submit it for review until the entitlement is approved and the build carries
+it. TestFlight builds before that are fine: testers can connect by IP address.
+
+## App information
+
+| Field | Value | Limit |
+|---|---|---|
+| Name | `DAQiFi` | 6 / 30 |
+| Subtitle | `Live data from DAQiFi devices` | 29 / 30 |
+| Primary category | Utilities | |
+| Secondary category | Productivity | |
+| Support URL | `https://daqifi.com/contact` | |
+| Marketing URL | `https://daqifi.com` | |
+| Privacy policy URL | `https://daqifi.com/privacy-policy/` (the same URL Play has) | |
+| Copyright | `2026 DAQiFi, LLC` | |
+| Price | Free | |
+
+## Promotional text (170 max)
+
+```
+Connect your iPhone or iPad to a DAQiFi Nyquist over Wi-Fi, choose your channels, and watch your signals live.
+```
+`110 / 170`
+
+## Keywords (100 max, comma separated, no spaces needed)
+
+```
+data acquisition,DAQ,Nyquist,sensor,voltage,analog,logger,measurement,oscilloscope,CSV,Wi-Fi
+```
+`92 / 100`
+
+## Description (4000 max)
+
+```
+DAQiFi turns your iPhone or iPad into a front end for DAQiFi Nyquist wireless
+data-acquisition hardware. Connect over Wi-Fi, configure your channels, watch
+signals live, and save recordings on your device.
+
+REQUIRES DAQiFi HARDWARE
+This app is a companion for DAQiFi Nyquist devices. It is not a standalone
+measurement tool and does nothing useful without a Nyquist on your network.
+Hardware is available at daqifi.com.
+
+DISCOVER AND CONNECT
+• Nyquist devices on your Wi-Fi network are found automatically
+• Or join the device's own DAQiFi-XXXX access point and connect directly,
+  with no router involved
+• Manual IP entry for fixed-address setups
+
+CONFIGURE YOUR CHANNELS
+• Enable and disable analog input channels individually
+• Set sample frequency
+• Per-channel range and scaling
+• Digital I/O configuration
+
+SEE YOUR DATA
+• Live plotting while the device streams
+• Numeric readouts for every enabled channel
+• Plot several channels together, or focus on one
+
+RECORD
+• Save streamed data on your device as a session
+• Export sessions as CSV to a location you choose in Files, ready to share
+  or open on a computer
+
+PRIVACY
+The app talks only to your Nyquist over your local network. There are no
+accounts, no ads, and no advertising or analytics tracking. The app sends
+anonymous crash diagnostics so we can find and fix defects; no personal
+information is attached to them.
+
+SUPPORTED DEVICES
+Nyquist 1 (16 analog inputs, 16 digital I/O). Nyquist 2 and 3 share the same
+protocol family.
+
+OPEN SOURCE
+This app is open source under the MIT License. Read or build the code yourself
+at github.com/daqifi/daqifi-app.
+
+Questions or problems: daqifi.com/contact
+```
+`1661 / 4000`
+
+### What changed from the Play copy
+
+- "Android phone" became "iPhone or iPad".
+- **"Acquisition keeps running when you switch away from the app" is removed.** It is true on
+  Android, where a foreground service holds the connection. The iOS app has no
+  `UIBackgroundModes` in `Info.plist`, so iOS suspends it and the stream stops when the app leaves
+  the screen. Do not restore this line unless the iOS head gets a supported background mode.
+- "Save streamed data to your phone as CSV" became a session that is exported to Files, which is
+  how the iOS export works (Export all, PR #603).
+
+## App Privacy (the "nutrition label")
+
+Keep this the same as Play's Data safety answers (Crash logs and Diagnostics) and the privacy
+policy.
+
+| Question | Answer |
+|---|---|
+| Do you or your third-party partners collect data from this app? | Yes |
+| Data types | **Diagnostics → Crash Data** and **Diagnostics → Other Diagnostic Data** (Sentry crash reports and session health; `AutoSessionTracking = true`) |
+| Linked to the user's identity? | No (`SendDefaultPii = false`; account names are scrubbed from events and breadcrumbs in `AppLogger`) |
+| Used for tracking? | No |
+| Purpose | App Functionality |
+
+All other data types: not collected. There is no account, no location, no contacts, no
+identifiers for advertising.
+
+## Age rating
+
+Answer **None / No** to every content question. The result is 4+. The app has no web view, no
+user-generated content, no chat and no purchases.
+
+## Export compliance
+
+The app uses only standard HTTPS (Sentry) and the operating system's encryption. That is exempt.
+To skip the question on every upload, add this to `Daqifi.Avalonia.iOS/Info.plist`:
+
+```xml
+<key>ITSAppUsesNonExemptEncryption</key>
+<false/>
+```
+
+Not added yet: it is a build change and belongs in its own PR.
+
+## Screenshots
+
+In `store/ios/`. Taken on 2026-11-29 in the iOS 26 simulators, connected over Wi-Fi to the
+bench Nyquist (fw 3.9.1) running its built-in sine test pattern
+(`SYSTem:STReam:TEST:PATtern 6`, set back to `0` after). The status bar was set to 9:41, full
+battery, with `xcrun simctl status_bar … override`.
+
+**The Live Graph and connected screenshots show the layout from PR #742** (head `034bfc9e`,
+4.0.0 Release build), which makes the Live Graph fill the iPad width and height. Do not upload
+them until #742 is merged and in the build that goes to review: the store must show what the
+user gets. The two Channels screenshots were taken with `main` before #742; that PR does not
+change the Channels tab.
+
+| File | Size | Apple slot |
+|---|---|---|
+| `iphone-69-01-live-graph.png` | 1320 × 2868 | iPhone 6.9" — hero: three channels, phase-shifted sines, 100 Hz |
+| `iphone-69-02-connected.png` | 1320 × 2868 | iPhone 6.9" — connected, rate and channel picker |
+| `iphone-69-03-live-graph-detail.png` | 1320 × 2868 | iPhone 6.9" — the plot a few seconds later, more cycles |
+| `iphone-69-04-channels.png` | 1320 × 2868 | iPhone 6.9" — Channels tab with live voltages |
+| `ipad-13-01-live-graph.png` | 2064 × 2752 | iPad 13" — live graph |
+| `ipad-13-02-connected.png` | 2064 × 2752 | iPad 13" — connected, channel picker |
+| `ipad-13-03-channels.png` | 2064 × 2752 | iPad 13" — Channels tab |
+
+Notes:
+
+- The live graph keeps the whole stream on screen, so after about 20 s the sines become a solid
+  band. Take the hero shot 3–5 s after Start streaming.
+- Over Wi-Fi from the simulator, a dropped packet shows as a vertical jump in all three traces.
+  Take a burst of frames (`xcrun simctl io … screenshot` once a second) and keep one with no
+  jump.
+- No discovery screenshot: the simulator scan did not find the board (its UDP discovery reply was
+  also missing from the Mac at that time, while TCP worked), so the shots were taken after
+  "connect by IP address".
+
+## Signing (for the TestFlight build)
+
+Done 2026-11-29 by an Admin, without the Account Holder:
+
+- **Apple Distribution certificate** "Apple Distribution: DAQiFi, LLC (PBN4Y99PQ2)", ID
+  `WUV9V62U6W`, expires 2027-11-29. Its private key was made on the build Mac and is in
+  `~/.daqifi-signing/` and the login keychain. Back up `apple-distribution.p12` (password in
+  `apple-distribution.p12.pw`) to the DAQiFi TrueNAS share next to the Android upload key.
+- **App Store provisioning profile** "DAQiFi App Store", UUID
+  `25106182-c6b1-4dd3-ae70-d0bbbf312f4e`, for `com.daqifi.app`, expires 2027-11-29. Installed in
+  `~/Library/MobileDevice/Provisioning Profiles/`. When the multicast entitlement is approved, the
+  profile must be regenerated so that it includes it.
+- The team also has an older "iOS Distribution" certificate made by the Account Holder (expires
+  2027-04-15). Its key is not on the build Mac.
