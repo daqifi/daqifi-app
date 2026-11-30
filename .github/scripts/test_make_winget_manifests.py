@@ -145,6 +145,14 @@ per_installer = mutated_template("  Scope: user\n", "  Scope: user\n  ProductCod
 case("a ProductCode inside an installer entry is refused",
      raises(m.make_manifests, per_installer, VERSION, URL, SHA, CODE) is not None)
 
+# The reviewer's case on #748: an installer-level list replaces the top-level one for that scope.
+machine_arp = mutated_template(
+    "    Custom: ALLUSERS=1\n",
+    "    Custom: ALLUSERS=1\n  AppsAndFeaturesEntries:\n  - DisplayName: DAQiFi\n    InstallerType: msi\n")
+err = raises(m.make_manifests, machine_arp, VERSION, URL, SHA, CODE)
+case("an installer-level AppsAndFeaturesEntries list is refused",
+     err is not None and "machine installer has its own AppsAndFeaturesEntries" in err, str(err))
+
 # ---- bad input values ----
 case("bad version is refused", raises(m.make_manifests, TEMPLATE, "v4.0.0", URL, SHA, CODE) is not None)
 case("non-https URL is refused",

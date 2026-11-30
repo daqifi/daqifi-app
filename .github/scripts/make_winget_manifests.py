@@ -117,8 +117,15 @@ def check_installer_manifest(text: str, version: str, url: str, sha256: str,
                 f"AppsAndFeaturesEntries {name} is {_field(arp_entries[0], name)}, not {want}: "
                 "it must describe the visible Apps entry that Velopack writes (#746)")
     for entry in entries:
+        scope = _one(entry, "Scope")
         if _field(entry, "ProductCode"):
-            raise ManifestError("an installer entry has its own ProductCode; keep it top-level only")
+            raise ManifestError(f"{scope} installer has its own ProductCode; keep it top-level only")
+        # WinGet uses a non-empty installer-level list INSTEAD of the top-level one, so a list
+        # here would drop the checked MSI:Daqifi.App / exe entry for this scope (#746).
+        if re.search(r"^\s*AppsAndFeaturesEntries:", entry, re.MULTILINE):
+            raise ManifestError(
+                f"{scope} installer has its own AppsAndFeaturesEntries, which would replace the "
+                "top-level item for that scope (#746); keep the list top-level only")
     if _field(text, "PackageVersion") != [version]:
         raise ManifestError(f"PackageVersion is not {version}")
 

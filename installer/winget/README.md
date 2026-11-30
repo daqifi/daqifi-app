@@ -57,7 +57,9 @@ MSI:Daqifi.App` lets WinGet match the visible entry, and `InstallerType: exe` le
 the MSI as an upgrade for it (WinGet accepts an installer when the installer type, or the type of
 one of its `AppsAndFeaturesEntries`, is compatible with the installed type).
 `.github/scripts/make_winget_manifests.py` refuses a manifest that does not have these two
-values.
+values. It also refuses an `AppsAndFeaturesEntries` list inside an installer: WinGet uses a
+non-empty installer-level list instead of the top-level one, so such a list would drop the
+`MSI:Daqifi.App` / `exe` item for that scope.
 
 `winget upgrade --manifest` and `winget uninstall --manifest` search only the top-level
 `ProductCode`, the hidden MSI entry, so they never find an installed copy. To test an upgrade
@@ -97,8 +99,10 @@ installed from a source (`winget install DAQiFi.DAQiFi`) and `winget upgrade DAQ
 in winget-pkgs or a test source. They are expected to work, because a source search matches the
 installed key `msi:daqifi.app` against the product codes of the catalog package, which include the
 `AppsAndFeaturesEntries` product code, and WinGet takes the installed type from the Apps entry
-also for a source install (the tracking catalog does not override it). Check them with the first
-version in winget-pkgs.
+also for a source install (the tracking catalog does not override it). A source-backed upgrade
+needs two versions in a source, so #746 stays open until the second version is in winget-pkgs:
+then install the older version by package ID, upgrade by package ID and uninstall by package ID,
+in both scopes, with the unchanged manifests.
 
 Local manifest installs need the admin setting `LocalManifestFiles`. It is per user: enable it
 from an elevated prompt in the same account (`winget settings --enable LocalManifestFiles`), and
