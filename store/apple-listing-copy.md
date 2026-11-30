@@ -78,10 +78,12 @@ RECORD
   or open on a computer
 
 PRIVACY
-The app talks only to your Nyquist over your local network. There are no
-accounts, no ads, and no advertising or analytics tracking. The app sends
-anonymous crash diagnostics so we can find and fix defects; no personal
-information is attached to them.
+Your measurements stay between the app and your Nyquist. There are no
+accounts, no ads and no tracking. When the app crashes, it sends a crash
+report to our error-reporting provider so we can find and fix the defect.
+A report carries a random ID for this installation and, if a DAQiFi device
+is connected, its serial number. It never carries your name, email address,
+IP address or measurement data.
 
 SUPPORTED DEVICES
 Nyquist 1 (16 analog inputs, 16 digital I/O). Nyquist 2 and 3 share the same
@@ -93,7 +95,7 @@ at github.com/daqifi/daqifi-app.
 
 Questions or problems: daqifi.com/contact
 ```
-`1651 / 4000`
+`1799 / 4000`
 
 ### What changed from the Play copy
 
@@ -114,7 +116,7 @@ policy.
 |---|---|
 | Do you or your third-party partners collect data from this app? | Yes |
 | Data types | **Diagnostics → Crash Data**, **Diagnostics → Other Diagnostic Data** (Sentry crash reports and session health; `AutoSessionTracking = true`) and **Identifiers → Device ID** (Sentry's installation ID, see below) |
-| Linked to the user's identity? | No, for all three (`SendDefaultPii = false`; account names are scrubbed from events and breadcrumbs in `AppLogger`; the installation ID is a random value, not connected to a name, account or contact detail) |
+| Linked to the user's identity? | **Yes, for all three.** Apple counts data as linked when it is tied to the user through their device or other details. Every crash report and session update carries the same installation ID, and a crash report made while streaming also carries the connected Nyquist's serial number (`MobileShellViewModel` → `AppLogger.SetDeviceContext`), which DAQiFi can match to an order. No name, email or IP address is sent (`SendDefaultPii = false`; account names are scrubbed from events and breadcrumbs in `AppLogger`). |
 | Used for tracking? | No |
 | Purpose | App Functionality |
 
@@ -127,8 +129,11 @@ app's storage. It sends this ID with each session update (the `did` field) and, 
 (`GlobalRootScopeIntegration` sets `scope.User.Id ??= options.InstallationId`).
 `SendDefaultPii = false` does not stop this. The ID lets Sentry see that two reports came from
 the same installation, so it is an identifier and must be declared. It is not used for tracking
-and it is not shared. To stop sending it instead, the app would have to clear the user ID in
-`BeforeSend` and turn off `AutoSessionTracking`, which removes the crash-free-session numbers.
+and it is not shared. Not sending it was considered and rejected on 2026-11-30: the app would
+have to clear the user ID in `BeforeSend`, turn off `AutoSessionTracking` (which removes the
+crash-free-session numbers) and drop the Nyquist serial number from crash reports. So the data
+is declared as linked, and the description and privacy policy describe the ID instead of
+calling the reports anonymous.
 
 Play's Data safety form says the same since 2026-11-30: **Device or other IDs**, collected, not
 shared, not ephemeral, required, purpose Analytics. That matches Play's Crash logs and Diagnostics

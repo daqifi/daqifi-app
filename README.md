@@ -132,10 +132,12 @@ the same commit.
 
 ## Privacy
 
-The app talks only to your Nyquist over your local network. There are no accounts, no
-ads, and no advertising or analytics tracking. It sends anonymous crash diagnostics
-(via Sentry) so defects can be found and fixed; no personal information is attached.
-Crash reporting can be compiled out with `-p:SentryDsn=`.
+Your measurements stay between the app and your Nyquist. There are no accounts, no ads
+and no tracking. The app sends crash reports (via Sentry) so defects can be found and
+fixed. Each report carries a random ID for the installation and, if a Nyquist is
+connected, its serial number, but never a name, email address, IP address or measurement
+data. Because of that ID, the App Store lists these reports as data linked to you. Crash
+reporting can be compiled out with `-p:SentryDsn=`.
 
 ## Contributing
 

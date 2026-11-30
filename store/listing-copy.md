@@ -75,10 +75,12 @@ RECORD
 • Export to a location you choose, ready to share or open on a computer
 
 PRIVACY
-The app talks only to your Nyquist over your local network. There are no
-accounts, no ads, and no advertising or analytics tracking. The app sends
-anonymous crash diagnostics so we can find and fix defects; no personal
-information is attached to them.
+Your measurements stay between the app and your Nyquist. There are no
+accounts, no ads and no tracking. When the app crashes, it sends a crash
+report to our error-reporting provider so we can find and fix the defect.
+A report carries a random ID for this installation and, if a DAQiFi device
+is connected, its serial number. It never carries your name, email address,
+IP address or measurement data.
 
 SUPPORTED DEVICES
 Nyquist 1 (16 analog inputs, 16 digital I/O). Nyquist 2 and 3 share the same
@@ -90,7 +92,7 @@ at github.com/daqifi/daqifi-app.
 
 Questions or problems: daqifi.com/contact
 ```
-`1687 / 4000`
+`1834 / 4000`
 
 ---
 
@@ -175,8 +177,10 @@ replacement text distinguishes tracking (none) from crash diagnostics (yes, anon
 declares **Device or other IDs**: collected, not shared, not ephemeral, required, purpose
 Analytics (the same answers as Crash logs and Diagnostics). The same day, "Per-channel range and
 scaling" became "Per-channel scaling" in the Play Console description. Both changes are saved in
-Play Console and wait for "Send for review". The ID is not linked to a name or an account, so
-"anonymous" in the description stays true in the sense that no person is identified.
+Play Console and wait for "Send for review". Play's form has no "linked" question. The App
+Store's has one, and the answer there is Yes (see `apple-listing-copy.md`), so the PRIVACY
+paragraph above no longer calls the reports anonymous. It names what a report carries: the
+installation ID and, when a device is connected, the Nyquist serial number.
 
 The description live in Play Console (1563 characters, last fully edited 2026-08-14) is an older
 text than the one above. Only the range bullet was changed there.
