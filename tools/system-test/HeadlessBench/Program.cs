@@ -1203,7 +1203,7 @@ internal static partial class HeadlessBench
     private static readonly string[] ScriptedStates =
         [StateSessions500, StateSession10H, StateExportReadonly, StateSdEmpty, StateDropMidStream,
          StateDisconnectMidStream, StateModeChangeMidSession, StateNameRefused, StatePlotIngest,
-         StateSessionNameBox, StateSessionIdReuse];
+         StateSessionNameBox, StateSessionIdReuse, StateSessionListKeys];
 
     /// <summary>Serial number the two device states give their <see cref="ScriptedDevice"/>. It
     /// reaches the UI — the drop notification names the device by it — so the rows assert against
@@ -1323,6 +1323,10 @@ internal static partial class HeadlessBench
                 (sessions, samples) = SeedSessionIdReuse(db, start);
                 break;
 
+            case StateSessionListKeys:
+                (sessions, samples) = SeedSessionListKeys(db);
+                break;
+
             default:
                 throw new ArgumentException($"unknown --scripted state '{_scripted}'");
         }
@@ -1391,6 +1395,7 @@ internal static partial class HeadlessBench
             case StatePlotIngest: UiProbe = (1, "GRAPH-INGEST"); RunPlotIngestRow(main, shell); break;
             case StateSessionNameBox: UiProbe = (1, "LOGGED-NAME"); RunSessionNameBoxRow(main, shell); break;
             case StateSessionIdReuse: UiProbe = (1, "LOGGED-DEL"); RunSessionIdReuseRow(main, shell); break;
+            case StateSessionListKeys: UiProbe = (1, "LOGGED-KEYS"); RunSessionListKeysRow(main, shell); break;
             default: throw new ArgumentException($"unknown --scripted state '{_scripted}'");
         }
     }

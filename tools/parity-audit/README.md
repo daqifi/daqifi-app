@@ -567,10 +567,25 @@ Ten desktop screens were re-recorded 2026-11-29 (macOS 26.5, Apple silicon, .NET
 for the Live Graph pause and time window (#499): `desktop-1-livegraph`, `desktop-6` to
 `desktop-9`, and the same five at the minimum size. The Live Graph toolbar has a new Pause button
 at its left end, and the drawer screens show that toolbar behind the drawer. `desktop-8` and
-`desktop-min-8` also show the plot settings' new TIME WINDOW section and the rename of PRECISION
-to Y-AXIS DECIMALS. The recording was taken on the branch merged with `main` at `7d5de13`. The
-other thirty hashes are `main`'s, byte for byte. Five `--determinism` runs agreed on all forty,
-and the hashes are from determinism run 1.
+`desktop-min-8` also show the plot settings' new TIME WINDOW section, the rename of PRECISION to
+Y-AXIS DECIMALS, and the sections in a scroll viewer under the header. At the minimum size the
+decimals slider is below the fold and the drawer now scrolls to it, so the mono-font digit from
+the entry below is not in view there. `desktop-8` shows that digit in Menlo. The recording was
+taken on the branch merged with `main` at `cc81958`. The other thirty hashes are `main`'s, byte
+for byte. Five `--determinism` runs agreed on all forty, and the hashes are from determinism run 1.
+
+Nine screens were re-recorded 2026-11-29 (macOS 26.5, Apple silicon, .NET SDK 10.0.303) because
+`FontFamily="Consolas"` now draws in Menlo on macOS (`Daqifi.Avalonia/Services/AppFonts.cs`,
+which the harness calls like the app heads do). Before, macOS had no Consolas and drew Helvetica.
+The nine screens: `desktop-8-livegraph-settings-flyout` and `desktop-min-8-livegraph-settings-flyout`
+(the precision value), `devicelogs-2` to `-5` (the device serial number), and
+`dialog-connect-usb-idle`, `dialog-connect-usb-error` and `dialog-connect-manual-usb-error` (the
+device name on the USB tile, and the port text box on the Manual tab). The other thirty-one hashes did not move. That includes the mobile
+screens, which use `MonoFontFamily`: it already drew Menlo on macOS. `main` at `0147f21`
+reproduced the manifest on all forty on the same host, five `--determinism` runs agreed on all
+forty after the change, and the hashes are from determinism run 1. Checked again after merging
+`main` at `7d5de13` into the branch: that `main` reproduced its own manifest on all forty, the
+merged tree passed five `--determinism` runs, and the same nine screens, and no others, differed.
 
 `dialog-export-configure` was re-recorded 2026-11-29 (macOS 26.5, Apple silicon, .NET SDK
 10.0.303): the Export Location box is now enabled, so the user can type a path, and it no longer

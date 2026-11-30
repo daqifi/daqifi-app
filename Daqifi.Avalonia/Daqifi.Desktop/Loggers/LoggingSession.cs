@@ -231,6 +231,16 @@ public class LoggingSession : ObservableObject
         return (value / 1_000_000_000d).ToString(value < 10_000_000_000L ? "0.00" : "0.0", culture) + "B";
     }
 
+    /// <summary>
+    /// When the session started, as the user's own locale writes a short date and a short time
+    /// ("g"): <c>11/20/2026 9:00 AM</c> in en-US, <c>20.11.2026 09:00</c> in de-DE. The session list,
+    /// the header of the open session, the mobile list and the list's search all use this one
+    /// string, so the search matches the date the user can see. Before, the desktop wrote
+    /// "M/d/yyyy h:mm tt" for every locale.
+    /// </summary>
+    [NotMapped]
+    public string SessionStartDisplay => SessionStart.ToString("g", System.Globalization.CultureInfo.CurrentCulture);
+
     /// <summary>True when <see cref="SampleCount"/> is available.</summary>
     [NotMapped]
     // @port: Daqifi.Desktop.Logger.LoggingSession.HasSampleCount
@@ -253,7 +263,7 @@ public class LoggingSession : ObservableObject
             var parts = new List<string>(4)
             {
                 Name,
-                SessionStart.ToString("g", System.Globalization.CultureInfo.CurrentCulture)
+                SessionStartDisplay
             };
             if (HasSampleCount)
             {

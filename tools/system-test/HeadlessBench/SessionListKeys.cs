@@ -1,0 +1,384 @@
+using System.Globalization;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Input;
+using Avalonia.VisualTree;
+using Daqifi.Desktop.Logger;
+using Daqifi.Desktop.ViewModels;
+using EFCore.BulkExtensions;
+
+// The Logged Data session list's keys and search box, kept out of Program.cs like SessionNameBox.cs,
+// so the rows other PRs edit there do not collide with this one.
+//
+//   * --scripted session-list-keys: no board. Seeds four named sessions on fixed dates and boots the
+//     app in the de-DE culture. Types in the list's search box and presses real keys on the headless
+//     window, so the real ListBox, TextBox and the pane's own key handlers run.
+//
+// Before, the list had no search, the arrow keys highlighted a row that no key could open, there
+// was no Delete or F2 key, and every date was written "M/d/yyyy h:mm tt" whatever the locale.
+
+internal static partial class HeadlessBench
+{
+    private const string StateSessionListKeys = "session-list-keys";
+
+    /// <summary>The names <see cref="StateSessionListKeys"/> seeds, for session IDs 1 to 4, one day
+    /// apart from <see cref="KeysSeedStart"/>.</summary>
+    private static readonly string[] KeysSeedNames = ["Pump test", "Kiln ramp", "Tank 4 overnight", "Oven soak"];
+
+    /// <summary>Fixed, so the date the row searches for is known: session N starts N days later.</summary>
+    private static readonly DateTime KeysSeedStart = new(2026, 3, 14, 9, 5, 0, DateTimeKind.Local);
+
+    /// <summary>The culture the state boots in: one whose dates the old fixed "M/d/yyyy h:mm tt" got
+    /// wrong in every part (day first, dots, 24-hour time).</summary>
+    private static readonly CultureInfo KeysCulture = CultureInfo.GetCultureInfo("de-DE");
+
+    private const int KeysSeedSamples = 20;
+
+    private static readonly TimeSpan KeysStepTimeout = TimeSpan.FromSeconds(30);
+
+    private static (int Sessions, long Samples) SeedSessionListKeys(LoggingContext db)
+    {
+        // Before the app boots, on the thread that will run it, so every binding formats in it.
+        CultureInfo.DefaultThreadCurrentCulture = KeysCulture;
+        CultureInfo.CurrentCulture = KeysCulture;
+
+        for (var id = 1; id <= KeysSeedNames.Length; id++)
+        {
+            db.Sessions.Add(NewSession(id, KeysSeedStart.AddDays(id), KeysSeedNames[id - 1], KeysSeedSamples));
+            db.SessionDeviceMetadata.Add(NewMetadata(id));
+        }
+        db.SaveChanges();
+        db.BulkInsert(Enumerable.Range(1, KeysSeedNames.Length)
+            .SelectMany(id => Enumerable.Range(0, KeysSeedSamples)
+                .Select(i => NewSample(id, KeysSeedStart.AddDays(id).AddSeconds(i), i * 0.01)))
+            .ToList());
+        return (KeysSeedNames.Length, (long)KeysSeedNames.Length * KeysSeedSamples);
+    }
+
+    /// <summary>
+    /// LOGGED-KEYS: the session list's search box and keys. Five checks:
+    /// <list type="bullet">
+    /// <item><c>search</c> — typing filters the list by name and by the date the row shows, ignoring
+    /// case; text that matches nothing says so; Escape and the × each empty the box and give the
+    /// list back its live collection; the × and the message show only when they apply.</item>
+    /// <item><c>enter</c> — Down from the search box moves into the list; the arrow keys move the
+    /// highlight and open nothing; Enter opens the highlighted session on the plot, and a second Enter
+    /// while it loads starts no second load; Enter on a row's focused cog button stays the cog's.</item>
+    /// <item><c>delete</c> — Delete asks before it deletes (cancel keeps the session in the list and
+    /// the database); Backspace, the Mac "delete" key, asks too, and accepting deletes only that
+    /// session.</item>
+    /// <item><c>f2</c> — F2 opens the highlighted session's settings with the whole name selected in
+    /// the focused NAME box, so the name typed next replaces it; with a search on, the renamed
+    /// session stays listed while the drawer is open and leaves when it closes if it no longer
+    /// matches.</item>
+    /// <item><c>dates</c> — in de-DE, the rows, the open session's header and the drawer show the
+    /// date and time as de-DE writes them.</item>
+    /// </list>
+    /// </summary>
+    private static void RunSessionListKeysRow(Window main, DaqifiViewModel shell)
+    {
+        shell.SelectedIndex = LoggedDataTabIndex;
+        PumpFor(TimeSpan.FromMilliseconds(500));
+
+        var seeded = Enumerable.Range(1, KeysSeedNames.Length)
+            .Select(id => shell.LoggingSessions.FirstOrDefault(s => s.ID == id && s.Name == KeysSeedNames[id - 1]))
+            .ToArray();
+        var list = main.GetVisualDescendants().OfType<ListBox>().FirstOrDefault(l => l.Name == "SessionList");
+        var search = main.GetVisualDescendants().OfType<TextBox>().FirstOrDefault(t => t.Name == "SessionSearchBox");
+        if (seeded.Any(s => s is null) || list is null || search is null)
+        {
+            var lost = $"setup: the four seeded sessions did not all reach the list ({ListedSessions(shell)}), " +
+                       $"or the pane has no SessionList ({list is not null}) or SessionSearchBox ({search is not null})";
+            foreach (var check in new[] { "search", "enter", "delete", "f2", "dates" })
+            {
+                Step(1, "LOGGED-KEYS", check, false, lost, null);
+            }
+            return;
+        }
+        var (pump, kiln, tank, oven) = (seeded[0]!, seeded[1]!, seeded[2]!, seeded[3]!);
+
+        RunSessionSearchCheck(main, shell, list, search, kiln);
+        RunSessionEnterCheck(main, shell, list, search);
+        RunSessionDeleteCheck(main, shell, list, tank);
+        RunSessionF2Check(main, shell, list, search, pump);
+        RunSessionDatesCheck(main, shell, list, oven);
+    }
+
+    private static void RunSessionSearchCheck(Window main, DaqifiViewModel shell, ListBox list, TextBox search, LoggingSession kiln)
+    {
+        var ok = true;
+        var evidence = new List<string>();
+        var clear = main.GetVisualDescendants().OfType<Button>()
+            .FirstOrDefault(b => AutomationProperties.GetName(b) == "Clear search");
+        bool ClearShown() => clear?.IsEffectivelyVisible == true;
+        bool NoMatchShown(out string? text)
+        {
+            var block = main.GetVisualDescendants().OfType<TextBlock>()
+                .FirstOrDefault(t => t.Text?.StartsWith("No sessions match", StringComparison.Ordinal) == true);
+            text = block?.Text;
+            return block?.IsEffectivelyVisible == true;
+        }
+
+        // The controls first, so the checks below cannot pass on a box that does nothing.
+        var allBefore = Listed(list).Count == 4 && ReferenceEquals(list.ItemsSource, shell.LoggingSessions);
+        var clearHiddenBefore = !ClearShown();
+        ok &= allBefore && clearHiddenBefore && clear is not null;
+        evidence.Add($"before: the list shows {Describe(list)} from the live collection={ReferenceEquals(list.ItemsSource, shell.LoggingSessions)}, " +
+                     $"× found={clear is not null} and hidden={clearHiddenBefore}");
+
+        // 1. A name, typed in another case than it is stored.
+        search.Focus();
+        Pump();
+        main.KeyTextInput("KILN");
+        Pump();
+        var byName = Listed(list);
+        var nameOk = byName.Count == 1 && ReferenceEquals(byName[0], kiln) && ClearShown() && !NoMatchShown(out _);
+        ok &= nameOk;
+        evidence.Add($"typed 'KILN': {Describe(list)}, × shown={ClearShown()}, no-match message shown={NoMatchShown(out _)}");
+        var shot = Capture(main, "t1-keys-search");
+
+        // 2. Escape empties the box and gives the list back.
+        PressKey(main, Key.Escape, PhysicalKey.Escape);
+        var escOk = search.Text == string.Empty && shell.SessionSearchText == string.Empty
+                    && ReferenceEquals(list.ItemsSource, shell.LoggingSessions) && Listed(list).Count == 4 && !ClearShown();
+        ok &= escOk;
+        evidence.Add($"Escape: box '{search.Text}', {Describe(list)}, live collection={ReferenceEquals(list.ItemsSource, shell.LoggingSessions)}, " +
+                     $"× shown={ClearShown()}");
+
+        // 3. The date the row shows, as de-DE writes it.
+        var date = kiln.SessionStart.ToString("d", KeysCulture);
+        main.KeyTextInput(date);
+        Pump();
+        var byDate = Listed(list);
+        var dateOk = byDate.Count == 1 && ReferenceEquals(byDate[0], kiln);
+        ok &= dateOk;
+        evidence.Add($"typed '{date}': {Describe(list)}");
+
+        // 4. Text that matches nothing says so.
+        search.SelectAll();
+        Pump();
+        main.KeyTextInput("furnace");
+        Pump();
+        var noneShown = NoMatchShown(out var message);
+        var noneOk = Listed(list).Count == 0 && noneShown && message == "No sessions match 'furnace'";
+        ok &= noneOk;
+        evidence.Add($"typed 'furnace': {Describe(list)}, message shown={noneShown} '{message}'");
+        Capture(main, "t1-keys-nomatch");
+
+        // 5. The × empties it too.
+        clear?.Command?.Execute(clear.CommandParameter);
+        Pump();
+        var clearOk = search.Text == string.Empty && ReferenceEquals(list.ItemsSource, shell.LoggingSessions)
+                      && Listed(list).Count == 4 && !NoMatchShown(out _) && !ClearShown();
+        ok &= clearOk;
+        evidence.Add($"×: box '{search.Text}', {Describe(list)}, message shown={NoMatchShown(out _)}, × shown={ClearShown()}");
+
+        Step(1, "LOGGED-KEYS", "search", ok, string.Join("; ", evidence), shot);
+    }
+
+    private static void RunSessionEnterCheck(Window main, DaqifiViewModel shell, ListBox list, TextBox search)
+    {
+        var evidence = new List<string>();
+        var openBefore = shell.DbLogger.CurrentSession;
+
+        // Down from the search box: into the list, on a row.
+        search.Focus();
+        Pump();
+        PressKey(main, Key.Down, PhysicalKey.ArrowDown);
+        var first = list.SelectedItem as LoggingSession;
+        var inList = FocusedRow(list) is { } focusedFirst && ReferenceEquals(focusedFirst, first);
+        evidence.Add($"Down in the search box: focus on row '{FocusedRow(list)?.Name}', highlighted '{first?.Name}'");
+
+        // Arrow keys move the highlight and open nothing.
+        PressKey(main, Key.Down, PhysicalKey.ArrowDown);
+        PumpFor(TimeSpan.FromMilliseconds(300));
+        var second = list.SelectedItem as LoggingSession;
+        var moved = second is not null && !ReferenceEquals(second, first) && ReferenceEquals(FocusedRow(list), second);
+        var notOpened = ReferenceEquals(shell.DbLogger.CurrentSession, openBefore) && !shell.IsLoggedDataBusy;
+        evidence.Add($"Down: highlighted '{second?.Name}', open session still '{shell.DbLogger.CurrentSession?.Name ?? "none"}' " +
+                     $"(unchanged={notOpened})");
+
+        // Enter opens it, once. A second Enter at once, while that load runs (#732 review), must not
+        // start a second load: the busy overlay stops a second click, and a key must not get past it.
+        // Counted as the load command's runs: each run gets a new ExecutionTask. IsLoggedDataBusy
+        // cannot count them, as a second load sets it to the true it already is, which raises nothing.
+        var display = shell.DisplayLoggingSessionCommand;
+        // Distinct tasks, as the command can report the same task more than once.
+        var runs = new HashSet<Task>();
+        void CountLoads(object? _, System.ComponentModel.PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName == nameof(display.ExecutionTask) && display.ExecutionTask is { } task) { runs.Add(task); }
+        }
+        display.PropertyChanged += CountLoads;
+        main.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        main.KeyRelease(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        var busyAtSecond = shell.IsLoggedDataBusy;
+        main.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        main.KeyRelease(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        var opened = PumpUntil(() => ReferenceEquals(shell.DbLogger.CurrentSession, second) && !shell.IsLoggedDataBusy,
+                               KeysStepTimeout);
+        PumpFor(TimeSpan.FromMilliseconds(300));
+        display.PropertyChanged -= CountLoads;
+        var loads = runs.Count;
+        var once = busyAtSecond && loads == 1 && !shell.IsLoggedDataBusy;
+        evidence.Add($"Enter twice at once (busy at the second={busyAtSecond}): open session " +
+                     $"'{shell.DbLogger.CurrentSession?.Name ?? "none"}' (the highlighted one={opened}), loads started {loads}");
+        var shot = Capture(main, "t1-keys-enter");
+
+        // Enter on a row's focused action button stays that button's: the cog opens the settings of
+        // its own row, and the list does not open a session over it.
+        var cog = first is null ? null : list.ContainerFromItem(first)?.GetVisualDescendants().OfType<Button>()
+            .FirstOrDefault(b => AutomationProperties.GetName(b) == "Session settings");
+        cog?.Focus(NavigationMethod.Tab);
+        Pump();
+        PressKey(main, Key.Enter, PhysicalKey.Enter);
+        PumpFor(TimeSpan.FromMilliseconds(400));
+        var cogOk = cog is not null && shell.IsLoggingSessionSettingsOpen && ReferenceEquals(shell.SelectedLoggingSession, first)
+                    && ReferenceEquals(shell.DbLogger.CurrentSession, second) && !shell.IsLoggedDataBusy;
+        evidence.Add($"Enter on the cog of '{first?.Name}' (found={cog is not null}): drawer open={shell.IsLoggingSessionSettingsOpen} " +
+                     $"on '{shell.SelectedLoggingSession?.Name}', open session still '{shell.DbLogger.CurrentSession?.Name ?? "none"}'");
+        shell.CloseLoggedSessionSettingsCommand.Execute(null);
+        Pump();
+
+        Step(1, "LOGGED-KEYS", "enter", inList && moved && notOpened && opened && once && cogOk, string.Join("; ", evidence), shot);
+    }
+
+    private static void RunSessionDeleteCheck(Window main, DaqifiViewModel shell, ListBox list, LoggingSession tank)
+    {
+        var evidence = new List<string>();
+
+        // Delete, then cancel: nothing is deleted.
+        FocusRow(list, tank);
+        PressKey(main, Key.Delete, PhysicalKey.Delete);
+        var asked = PumpUntil(() => shell.ConfirmOverlay.IsOpen, KeysStepTimeout);
+        var question = shell.ConfirmOverlay.Message;
+        var storedWhileAsking = StoredSessionIds().Contains(tank.ID);
+        shell.ConfirmOverlay.NegativeCommand.Execute(null);
+        PumpUntil(() => !shell.ConfirmOverlay.IsOpen && !shell.IsLoggedDataBusy, KeysStepTimeout);
+        PumpFor(TimeSpan.FromMilliseconds(200));
+        var kept = shell.LoggingSessions.Contains(tank) && StoredSessionIds().Contains(tank.ID);
+        var cancelOk = asked && question == $"Are you sure you want to delete {tank.Name}?" && storedWhileAsking && kept;
+        evidence.Add($"Delete on '{tank.Name}': asked={asked} '{question}', still stored while asking={storedWhileAsking}; " +
+                     $"cancel: in the list and the database={kept}");
+
+        // Backspace (the Mac "delete" key), then accept: only that session goes.
+        var othersBefore = StoredSessionIds().Where(id => id != tank.ID).ToList();
+        FocusRow(list, tank);
+        PressKey(main, Key.Back, PhysicalKey.Backspace);
+        var askedAgain = PumpUntil(() => shell.ConfirmOverlay.IsOpen, KeysStepTimeout);
+        var questionAgain = shell.ConfirmOverlay.Message;
+        shell.ConfirmOverlay.AffirmativeCommand.Execute(null);
+        var gone = PumpUntil(() => !shell.IsLoggedDataBusy && !shell.LoggingSessions.Contains(tank)
+                                   && !StoredSessionIds().Contains(tank.ID), KeysStepTimeout);
+        var othersKept = StoredSessionIds().SequenceEqual(othersBefore);
+        var acceptOk = askedAgain && questionAgain == $"Are you sure you want to delete {tank.Name}?" && gone && othersKept;
+        evidence.Add($"Backspace on '{tank.Name}': asked={askedAgain} '{questionAgain}'; accept: deleted={gone}, " +
+                     $"database IDs now [{string.Join(", ", StoredSessionIds())}] (the others kept={othersKept}), list {ListedSessions(shell)}");
+
+        Step(1, "LOGGED-KEYS", "delete", cancelOk && acceptOk, string.Join("; ", evidence), null);
+    }
+
+    private static void RunSessionF2Check(Window main, DaqifiViewModel shell, ListBox list, TextBox search, LoggingSession pump)
+    {
+        // With a search on that only this session matches, so the rename below must take it out.
+        search.Focus();
+        Pump();
+        main.KeyTextInput("Pump");
+        Pump();
+        var searched = Listed(list) is [var only] && ReferenceEquals(only, pump);
+        FocusRow(list, pump);
+        var closedBefore = !shell.IsLoggingSessionSettingsOpen;
+        PressKey(main, Key.F2, PhysicalKey.F2);
+        PumpFor(TimeSpan.FromMilliseconds(400));
+        var box = main.GetVisualDescendants().OfType<TextBox>()
+            .FirstOrDefault(t => t.Name == "SessionNameTextBox" && t.IsEffectivelyVisible);
+        var open = shell.IsLoggingSessionSettingsOpen && ReferenceEquals(shell.SelectedLoggingSession, pump);
+        var text = box?.Text;
+        var focused = box?.IsKeyboardFocusWithin == true;
+        var selection = box is null ? "none" : $"{Math.Min(box.SelectionStart, box.SelectionEnd)}..{Math.Max(box.SelectionStart, box.SelectionEnd)}";
+        var allSelected = box is not null && text == pump.Name
+                          && Math.Min(box.SelectionStart, box.SelectionEnd) == 0
+                          && Math.Max(box.SelectionStart, box.SelectionEnd) == pump.Name.Length;
+        var shot = Capture(main, "t1-keys-f2");
+
+        // The name typed next replaces the old one.
+        main.KeyTextInput("Bench burner");
+        Pump();
+        var stored = WaitForStoredSessionName(pump.ID, "Bench burner");
+        var typedBox = box?.Text;
+        var replaced = typedBox == "Bench burner" && pump.Name == "Bench burner" && stored == "Bench burner";
+
+        // While the drawer is open the session being renamed stays listed and selected, though it
+        // no longer matches; when the drawer closes, the search runs again and it goes (#732 review).
+        var keptWhileEditing = Listed(list).Contains(pump) && ReferenceEquals(shell.SelectedLoggingSession, pump);
+        shell.CloseLoggedSessionSettingsCommand.Execute(null);
+        PumpFor(TimeSpan.FromMilliseconds(200));
+        var afterClose = Describe(list);
+        var noMatch = shell.HasNoSessionSearchMatches ? shell.SessionSearchNoMatchText : "(none shown)";
+        var refiltered = Listed(list).Count == 0 && noMatch == "No sessions match 'Pump'";
+        shell.ClearSessionSearchCommand.Execute(null);
+        Pump();
+
+        Step(1, "LOGGED-KEYS", "f2", searched && closedBefore && open && focused && allSelected && replaced
+                                      && keptWhileEditing && refiltered,
+             $"searched 'Pump' (only '{KeysSeedNames[0]}' listed={searched}); F2 on it (drawer closed before={closedBefore}): " +
+             $"drawer open on it={open}, NAME box '{text}' focused={focused}, selection {selection} of {text?.Length}; " +
+             $"typed 'Bench burner': box '{typedBox}', session '{pump.Name}', database '{stored}'; still listed and " +
+             $"selected while the drawer is open={keptWhileEditing}; drawer closed: {afterClose}, " +
+             $"message '{noMatch}' (refiltered={refiltered})",
+             shot);
+    }
+
+    private static void RunSessionDatesCheck(Window main, DaqifiViewModel shell, ListBox list, LoggingSession oven)
+    {
+        var shown = oven.SessionStart.ToString("g", KeysCulture);
+        var date = oven.SessionStart.ToString("d", KeysCulture);
+        var time = oven.SessionStart.ToString("t", KeysCulture);
+        // The control: de-DE really is a format the old one was not.
+        var differs = shown != oven.SessionStart.ToString("M/d/yyyy h:mm tt", CultureInfo.InvariantCulture);
+
+        var row = list.ContainerFromItem(oven)?.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text).ToList() ?? [];
+        var rowOk = row.Contains(shown);
+
+        // The open session's header, and the drawer's STARTED and TIME.
+        shell.DisplayLoggingSessionCommand.Execute(oven);
+        PumpUntil(() => ReferenceEquals(shell.DbLogger.CurrentSession, oven) && !shell.IsLoggedDataBusy, KeysStepTimeout);
+        shell.OpenLoggingSessionSettingsCommand.Execute(oven);
+        PumpFor(TimeSpan.FromMilliseconds(400));
+        var visible = main.GetVisualDescendants().OfType<TextBlock>()
+            .Where(t => t.IsEffectivelyVisible).Select(t => t.Text).ToList();
+        var headerOk = visible.Count(t => t == shown) >= 2;   // the row and the header
+        var drawerOk = visible.Contains(date) && visible.Contains(time);
+        var shot = Capture(main, "t1-keys-dates");
+        shell.CloseLoggedSessionSettingsCommand.Execute(null);
+        Pump();
+
+        Step(1, "LOGGED-KEYS", "dates", differs && rowOk && headerOk && drawerOk,
+             $"culture {CultureInfo.CurrentCulture.Name}: '{oven.Name}' started {oven.SessionStart:O}; expected '{shown}' " +
+             $"(not the old fixed format={differs}); row shows [{string.Join(" | ", row)}] (has it={rowOk}); " +
+             $"row + header show it={headerOk}; drawer shows '{date}' and '{time}'={drawerOk}",
+             shot);
+    }
+
+    /// <summary>The sessions the list is showing now, in its order.</summary>
+    private static List<LoggingSession> Listed(ListBox list) => list.Items.OfType<LoggingSession>().ToList();
+
+    private static string Describe(ListBox list) =>
+        $"{Listed(list).Count} row(s) [{string.Join(", ", Listed(list).Select(s => $"'{s.Name}'"))}]";
+
+    /// <summary>The session of the row that has keyboard focus, if a row has it.</summary>
+    private static LoggingSession? FocusedRow(ListBox list) =>
+        list.GetVisualDescendants().OfType<ListBoxItem>().FirstOrDefault(item => item.IsFocused)?.DataContext as LoggingSession;
+
+    /// <summary>Puts keyboard focus on <paramref name="session"/>'s row, as an arrow key or a Tab
+    /// does. The confirmation takes the focus, so each key below starts from here.</summary>
+    private static void FocusRow(ListBox list, LoggingSession session)
+    {
+        list.ScrollIntoView(session);
+        Pump();
+        list.SelectedItem = session;
+        list.ContainerFromItem(session)?.Focus(NavigationMethod.Directional);
+        Pump();
+    }
+}

@@ -249,23 +249,30 @@
                                    AutomationProperties.AutomationId="StreamRateText">
                             <Run Text="{Binding SelectedStreamingFrequency}"/><Run Text=" Hz"/>
                         </TextBlock>
+                        <TextBlock Text="  ·  "
+                                   FontSize="11"
+                                   Foreground="{DynamicResource TextTertiary}"
+                                   VerticalAlignment="Center"/>
                     </StackPanel>
 
-                    <!-- Elapsed time (SD-card mode) -->
+                    <!-- Elapsed time (both modes). The digits change every second, so they use the
+                         monospace font stack: plain Consolas falls back to a proportional font on
+                         macOS, and the chip would then shift sideways on every tick. -->
                     <StackPanel Orientation="Horizontal"
-                                VerticalAlignment="Center"
-                                IsVisible="{Binding IsSdCardLoggingActive}">
+                                VerticalAlignment="Center">
                         <TextBlock Text="ELAPSED"
                                    FontSize="9"
                                    FontWeight="SemiBold"
                                    Foreground="{DynamicResource TextTertiary}"
                                    VerticalAlignment="Center"
                                    Margin="0,1,5,0"/>
-                        <TextBlock Text="{Binding SdLoggingElapsed}"
-                                   FontFamily="Consolas"
+                        <TextBlock Text="{Binding LoggingElapsed}"
+                                   FontFamily="{DynamicResource MonoFontFamily}"
                                    FontSize="11"
                                    Foreground="{DynamicResource TextSecondary}"
-                                   VerticalAlignment="Center"/>
+                                   VerticalAlignment="Center"
+                                   AutomationProperties.AutomationId="LoggingElapsedText"
+                                   AutomationProperties.Name="{Binding LoggingElapsed}"/>
                     </StackPanel>
                 </StackPanel>
 
@@ -540,9 +547,9 @@
                              the overlay is. AutomationProperties.Name is pinned to the bound value so
                              the once-a-second update is reliably readable out-of-process (mirrors the
                              LoggingStatusText / PlotStatsText hooks). -->
-                        <TextBlock Text="{Binding SdLoggingElapsed}"
+                        <TextBlock Text="{Binding LoggingElapsed}"
                                    AutomationProperties.AutomationId="SdLoggingElapsedText"
-                                   AutomationProperties.Name="{Binding SdLoggingElapsed}"
+                                   AutomationProperties.Name="{Binding LoggingElapsed}"
                                    FontFamily="Consolas"
                                    FontSize="22"
                                    Foreground="{DynamicResource StatusGreen}"

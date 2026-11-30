@@ -9,6 +9,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels;
@@ -42,6 +43,12 @@ public partial class LoggedDataPanePrototype : UserControl
         // Avalonia's headless automation drives the ItemsControl directly, so no analog is needed;
         // production virtualization behavior is unchanged.
 
+        // Tunnelling: Enter on a focused row never reached a bubbling handler on the list (measured,
+        // HeadlessBench LOGGED-KEYS/enter), so the list's own key handling marks it handled first.
+        // The search box tunnels too: the TextBox uses Escape and Down itself.
+        SessionList.AddHandler(KeyDownEvent, OnSessionListKeyDown, RoutingStrategies.Tunnel);
+        SessionSearchBox.AddHandler(KeyDownEvent, OnSessionSearchKeyDown, RoutingStrategies.Tunnel);
+
         Loaded += (_, _) => FollowNameBoxHost(DataContext as DaqifiViewModel);
         DataContextChanged += (_, _) =>
         {
@@ -74,6 +81,90 @@ public partial class LoggedDataPanePrototype : UserControl
             Dispatcher.UIThread.Post(
                 () => this.FindControl<Button>("ConfirmCancelButton")?.Focus(),
                 DispatcherPriority.Input);
+        }
+    }
+
+    /// <summary>
+    /// The session list's keys. Enter opens the highlighted session on the plot, as a click on its
+    /// row does. Delete (and Backspace, the key a Mac keyboard labels "delete") asks to delete it,
+    /// through the same command and confirmation as the row's trash button. F2 opens its settings
+    /// with the name selected, so the user can type a new name at once.
+    /// </summary>
+    /// <remarks>
+    /// The arrow keys only move the highlight; they do not open a session. Opening one reads all
+    /// its samples behind a busy overlay that covers the pane, so opening on every arrow press
+    /// would make the user wait for each session they pass on the way to the one they want.
+    /// </remarks>
+    private void OnSessionListKeyDown(object? sender, KeyEventArgs e)
+    {
+        // A row's own action buttons keep their keys: Enter on the focused cog opens the settings.
+        if (e.Handled || e.KeyModifiers != KeyModifiers.None || DataContext is not DaqifiViewModel vm
+            || (e.Source as Visual)?.FindAncestorOfType<Button>(includeSelf: true) is not null)
+        {
+            return;
+        }
+
+        // The row that has the focus, else the selected row.
+        var session = (e.Source as Visual)?.FindAncestorOfType<ListBoxItem>(includeSelf: true)?.DataContext as LoggingSession
+                      ?? SessionList.SelectedItem as LoggingSession;
+        if (session is null)
+        {
+            return;
+        }
+
+        System.Windows.Input.ICommand? command = e.Key switch
+        {
+            Key.Enter => vm.DisplayLoggingSessionCommand,
+            Key.Delete or Key.Back => vm.DeleteLoggingSessionCommand,
+            Key.F2 => vm.OpenLoggingSessionSettingsCommand,
+            _ => null,
+        };
+        if (command is null)
+        {
+            return;
+        }
+
+        e.Handled = true;
+
+        // The busy overlay stops a click while a session loads or deletes, but not a key. A second
+        // Enter during a load started a second load, and either one's end cleared the overlay while
+        // the other still ran (#732 review). So a key does what a click could do then: nothing.
+        if (vm.IsLoggedDataBusy || !command.CanExecute(session))
+        {
+            return;
+        }
+
+        command.Execute(session);
+
+        if (e.Key == Key.F2)
+        {
+            // After the drawer is shown: a hidden TextBox cannot take focus.
+            Dispatcher.UIThread.Post(() =>
+            {
+                SessionNameTextBox.Focus();
+                SessionNameTextBox.SelectAll();
+            }, DispatcherPriority.Loaded);
+        }
+    }
+
+    /// <summary>Escape empties the search box. Down moves to the list, onto the highlighted
+    /// session or else the first one, so the user can type, press Down, then Enter.</summary>
+    private void OnSessionSearchKeyDown(object? sender, KeyEventArgs e)
+    {
+        switch (e.Key)
+        {
+            case Key.Escape when DataContext is DaqifiViewModel { SessionSearchText.Length: > 0 } vm:
+                vm.ClearSessionSearchCommand.Execute(null);
+                e.Handled = true;
+                break;
+            case Key.Down when SessionList.ItemCount > 0:
+                if (SessionList.SelectedIndex < 0)
+                {
+                    SessionList.SelectedIndex = 0;
+                }
+                SessionList.ContainerFromIndex(SessionList.SelectedIndex)?.Focus(NavigationMethod.Directional);
+                e.Handled = true;
+                break;
         }
     }
 
