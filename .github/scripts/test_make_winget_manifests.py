@@ -72,7 +72,12 @@ case("user installer has no switch",
      any("Scope: user" in e and "InstallerSwitches" not in e for e in entries))
 case("both URLs are the new MSI", installer.count(URL) == 2)
 case("SHA-256 is upper case, twice", installer.count(SHA.upper()) == 2)
-case("ProductCode replaced at both places", installer.count(CODE) == 2)
+case("top-level ProductCode replaced, once", installer.count(CODE) == 1 and f"ProductCode: '{CODE}'\n" in installer)
+arp = m._list_entries(installer, "AppsAndFeaturesEntries")
+case("Apps entry item keeps MSI:Daqifi.App and exe (#746)",
+     len(arp) == 1 and m._field(arp[0], "ProductCode") == ["MSI:Daqifi.App"]
+     and m._field(arp[0], "InstallerType") == ["exe"])
+case("top-level InstallerType stays msi", m._top(installer, "InstallerType") == ["msi"])
 case("no beta.1 left in any file",
      not any("4.0.0-beta.1" in t for t in files.values()))
 locale = files["DAQiFi.DAQiFi.locale.en-US.yaml"]
@@ -125,6 +130,20 @@ start = original.index("- Architecture: x64\n  Scope: user")
 one_entry = mutated_template(original[start:original.index("ManifestType: installer")], "")
 case("template with one installer is refused",
      raises(m.make_manifests, one_entry, VERSION, URL, SHA, CODE) is not None)
+
+# ---- templates whose Apps entry item no longer describes the visible Velopack entry (#746) ----
+arp_msi = mutated_template("  InstallerType: exe\n", "  InstallerType: msi\n")
+err = raises(m.make_manifests, arp_msi, VERSION, URL, SHA, CODE)
+case("Apps entry InstallerType msi is refused", err is not None and "#746" in err, str(err))
+arp_guid = mutated_template("  ProductCode: MSI:Daqifi.App\n", "  ProductCode: '{8AFDDF3F-348C-46E5-ACE9-D56D6197CF6D}'\n")
+err = raises(m.make_manifests, arp_guid, VERSION, URL, SHA, CODE)
+case("Apps entry ProductCode as the MSI GUID is refused", err is not None and "#746" in err, str(err))
+top_exe = mutated_template("InstallerType: msi\nInstallModes:", "InstallerType: exe\nInstallModes:")
+case("top-level InstallerType other than msi is refused",
+     raises(m.make_manifests, top_exe, VERSION, URL, SHA, CODE) is not None)
+per_installer = mutated_template("  Scope: user\n", "  Scope: user\n  ProductCode: '{8AFDDF3F-348C-46E5-ACE9-D56D6197CF6D}'\n")
+case("a ProductCode inside an installer entry is refused",
+     raises(m.make_manifests, per_installer, VERSION, URL, SHA, CODE) is not None)
 
 # ---- bad input values ----
 case("bad version is refused", raises(m.make_manifests, TEMPLATE, "v4.0.0", URL, SHA, CODE) is not None)

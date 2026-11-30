@@ -11,6 +11,14 @@ So this script copies the checked-in manifests and changes only what changes per
 the version, the installer URL, its SHA-256 and the MSI ProductCode. Then it checks that
 the result still has both installers and the machine switch, and fails if it does not.
 
+It also checks the AppsAndFeaturesEntries item, which must describe the Apps entry that
+Windows shows (#746). Velopack's MSI hides its own Windows Installer entry
+(ARPSYSTEMCOMPONENT=1) and writes a visible entry with the key `MSI:Daqifi.App` and no
+WindowsInstaller value, so WinGet reads that entry as an `exe` install. The item must say
+`ProductCode: MSI:Daqifi.App` and `InstallerType: exe`: otherwise WinGet does not match the
+installed copy, or refuses to upgrade it with an MSI. These values are the same in every
+version, so the script does not change them; only the top-level ProductCode (the MSI's) does.
+
 Usage:
   make_winget_manifests.py --template DIR --version 4.0.0 --url https://.../x.msi \
       --sha256 HEX --product-code '{GUID}' --out ROOT
@@ -31,6 +39,9 @@ import sys
 IDENTIFIER = "DAQiFi.DAQiFi"
 INSTALLER_FILE = f"{IDENTIFIER}.installer.yaml"
 MACHINE_SWITCH = "ALLUSERS=1"
+# The visible Apps entry that Velopack's MSI writes, as WinGet sees it (#746).
+ARP_PRODUCT_CODE = "MSI:Daqifi.App"
+ARP_INSTALLER_TYPE = "exe"
 
 VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$")
 SHA256_RE = re.compile(r"^[0-9A-F]{64}$")
@@ -54,14 +65,25 @@ def _one(text: str, name: str) -> str:
     return values[0]
 
 
-def split_installers(text: str) -> list[str]:
-    """The text of each entry under `Installers:`, one string per entry."""
+def _top(text: str, name: str) -> list[str]:
+    """Every value of a top-level (not indented) `Name: value` line, with quotes removed."""
+    pattern = re.compile(rf"^{re.escape(name)}:\s*(.+?)\s*$", re.MULTILINE)
+    return [value.strip("'\"") for value in pattern.findall(text)]
+
+
+def _list_entries(text: str, key: str) -> list[str]:
+    """The text of each entry of a top-level list, one string per entry."""
     # The list ends at the next top-level key: a line that starts with neither a space nor "-".
-    match = re.search(r"^Installers:[ \t]*\n(.*?)(?=^[^\s-])", text, re.MULTILINE | re.DOTALL)
+    match = re.search(rf"^{re.escape(key)}:[ \t]*\n(.*?)(?=^[^\s-])", text, re.MULTILINE | re.DOTALL)
     if not match:
-        raise ManifestError("no Installers: list")
+        raise ManifestError(f"no {key}: list")
     entries = re.split(r"^- ", match.group(1), flags=re.MULTILINE)
     return [entry for entry in entries if entry.strip()]
+
+
+def split_installers(text: str) -> list[str]:
+    """The text of each entry under `Installers:`, one string per entry."""
+    return _list_entries(text, "Installers")
 
 
 def check_installer_manifest(text: str, version: str, url: str, sha256: str,
@@ -82,9 +104,21 @@ def check_installer_manifest(text: str, version: str, url: str, sha256: str,
             raise ManifestError(f"machine installer: Custom switch is {custom}, not {MACHINE_SWITCH}")
         if scope == "user" and custom:
             raise ManifestError(f"user installer: has a Custom switch {custom}; it must have none")
-    codes = _field(text, "ProductCode")
-    if not codes or set(codes) != {product_code}:
-        raise ManifestError(f"ProductCode values {codes} are not all {product_code}")
+    if _top(text, "ProductCode") != [product_code]:
+        raise ManifestError(f"top-level ProductCode is {_top(text, 'ProductCode')}, not {product_code}")
+    if _top(text, "InstallerType") != ["msi"]:
+        raise ManifestError(f"top-level InstallerType is {_top(text, 'InstallerType')}, not msi")
+    arp_entries = _list_entries(text, "AppsAndFeaturesEntries")
+    if len(arp_entries) != 1:
+        raise ManifestError(f"expected one AppsAndFeaturesEntries item, found {len(arp_entries)}")
+    for name, want in (("ProductCode", ARP_PRODUCT_CODE), ("InstallerType", ARP_INSTALLER_TYPE)):
+        if _field(arp_entries[0], name) != [want]:
+            raise ManifestError(
+                f"AppsAndFeaturesEntries {name} is {_field(arp_entries[0], name)}, not {want}: "
+                "it must describe the visible Apps entry that Velopack writes (#746)")
+    for entry in entries:
+        if _field(entry, "ProductCode"):
+            raise ManifestError("an installer entry has its own ProductCode; keep it top-level only")
     if _field(text, "PackageVersion") != [version]:
         raise ManifestError(f"PackageVersion is not {version}")
 
@@ -130,7 +164,10 @@ def make_manifests(template_dir: str, version: str, url: str, sha256: str,
     old_version = _one(installer, "PackageVersion")
     old_url = _one(installer, "InstallerUrl")
     old_sha = _one(installer, "InstallerSha256")
-    old_code = _one(installer, "ProductCode")
+    top_codes = _top(installer, "ProductCode")
+    if len(top_codes) != 1:
+        raise ManifestError(f"expected one top-level ProductCode in the template, found {top_codes}")
+    old_code = top_codes[0]
     # The template must itself pass, so a hand edit that already lost a scope is caught here
     # and not blamed on the new release.
     check_installer_manifest(installer, old_version, old_url, old_sha, old_code)
