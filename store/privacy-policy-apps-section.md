@@ -24,8 +24,8 @@ tracks the policy.
 ## DAQiFi Applications
 
 The DAQiFi applications for Android, iOS, Windows, macOS and Linux are companions for DAQiFi
-data-acquisition hardware. They communicate with your DAQiFi device over your local network or a
-USB cable.
+data-acquisition hardware. They communicate with your DAQiFi device over your local network or,
+on Android and on a computer, a USB cable.
 
 There are no user accounts, no ads and no tracking. DAQiFi operates no server that the
 applications send your measurements to. The applications send data off your phone, tablet or
@@ -50,8 +50,9 @@ error-reporting provider, Sentry, so that we can find and fix the defect. A repo
   phone number or advertising identifier. If the application cannot store it, Sentry makes it
   from a one-way hash of the computer's network hardware address or computer name instead;
 - if a DAQiFi device is connected, that device's model, serial number and firmware version;
-- if the error happened while connecting to a DAQiFi device, that device's address on your local
-  network.
+- the address on your local network of a DAQiFi device that the application recently
+  connected to or failed to connect to, because connection messages are among the recent
+  diagnostic messages.
 
 The applications also report that a session started and whether it ended normally or in a
 crash, with the same identifier, so that we can tell how often crashes happen.
@@ -59,9 +60,10 @@ crash, with the same identifier, so that we can tell how often crashes happen.
 The applications are configured not to add your name, email address or IP address to a
 report, and reports never contain a recording or a data stream. Names that you give profiles or
 export files can appear in a report's recent diagnostic messages, so do not put personal
-information in them if you want to keep it out of error reports. Because a report contains the installation
-identifier, and can contain your DAQiFi device's serial number, reports from one installation can
-be associated with each other, and a serial number could be matched to a purchase record. We use
+information in them if you want to keep it out of error reports. Because a report contains the
+installation identifier, and can contain your DAQiFi device's serial number, reports from one
+installation can be associated with each other, and a serial number could be matched to a
+purchase record. We use
 the reports only to diagnose and fix defects, and we do not use them to identify you or to contact
 you. Sentry processes them on our behalf and does not use them for advertising; Sentry's privacy
 policy is at sentry.io/privacy. Uninstalling the application from a phone or tablet deletes the

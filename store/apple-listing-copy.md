@@ -111,23 +111,25 @@ Questions or problems: daqifi.com/contact
 
 ## App Privacy (the "nutrition label")
 
-Keep this the same as Play's Data safety answers (Crash logs and Diagnostics) and the privacy
-policy.
+Keep this consistent with Play's Data safety answers (Crash logs, Diagnostics, Device or other
+IDs) and the privacy policy. The purposes differ on purpose: Apple's **App Functionality**
+includes minimizing app crashes, while Play puts diagnosing crashes under **Analytics**.
 
 | Question | Answer |
 |---|---|
 | Do you or your third-party partners collect data from this app? | Yes |
 | Data types | **Diagnostics → Crash Data**, **Diagnostics → Other Diagnostic Data** (Sentry crash reports and session health; `AutoSessionTracking = true`) and **Identifiers → Device ID** (Sentry's installation ID, see below) |
-| Linked to the user's identity? | **Yes, for all three.** Apple counts data as linked when it is tied to the user through their device or other details. Every crash report and session update carries the same installation ID, and a crash report made while streaming also carries the connected Nyquist's serial number (`MobileShellViewModel` → `AppLogger.SetDeviceContext`), which DAQiFi can match to an order. No name, email or IP address is sent (`SendDefaultPii = false`; account names are scrubbed from events and breadcrumbs in `AppLogger`). |
+| Linked to the user's identity? | **Yes, for all three.** Apple counts data as linked when it is tied to the user through their device or other details. Every crash report and session update carries the same installation ID, and a crash report made while streaming also carries the connected Nyquist's serial number (`MobileShellViewModel` → `AppLogger.SetDeviceContext`), which DAQiFi can match to an order. The app adds no name, email or IP address (`SendDefaultPii = false`; account names are scrubbed from events and breadcrumbs in `AppLogger`), but names a user typed can appear in log messages (see below). |
 | Used for tracking? | No |
 | Purpose | App Functionality |
 
 A report includes the recent log messages (Sentry breadcrumbs) as well as the error. They can
 contain rejected readings (`AbstractChannel.TryScale` logs the input of each of the first scale
 results it rejects), a profile name (`ProfilesPaneViewModel` adds "Profile activated: <name>"), and
-an export file name (`StorageExportWriter` logs it when an export fails). These are collected only as part of a diagnostic
-report, so they are declared under **Other Diagnostic Data**, and the description says that they
-can occur instead of promising that a report never contains a reading.
+an export file name (`StorageExportWriter` logs it when an export fails). These are collected
+only as part of a diagnostic report, so they are declared under **Other Diagnostic Data**, and
+the description says that they can occur instead of promising that a report never contains a
+reading.
 
 All other data types: not collected. There is no account, no location, no contacts, no
 identifiers for advertising.
@@ -173,11 +175,12 @@ bench Nyquist (fw 3.9.1) running its built-in sine test pattern
 (`SYSTem:STReam:TEST:PATtern 6`, set back to `0` after). The status bar was set to 9:41, full
 battery, with `xcrun simctl status_bar … override`.
 
-**The Live Graph and connected screenshots show the layout from PR #742** (head `034bfc9e`,
-4.0.0 Release build), which makes the Live Graph fill the iPad width and height. Do not upload
-them until #742 is merged and in the build that goes to review: the store must show what the
-user gets. The two Channels screenshots were taken with `main` before #742; that PR does not
-change the Channels tab.
+**The Live Graph and connected screenshots show the layout from PR #742** (a 4.0.0 Release
+build of its commit `034bfc9e`), which makes the Live Graph fill the iPad width and height.
+#742 was merged on 2026-11-30 as `59735373`. Its only later commit (`8faefc73`) re-recorded the
+macOS visual baselines and did not change the app, so these screenshots match `main`. The build
+that goes to review must be from `main` at or after that commit. The two Channels screenshots
+were taken with `main` before #742; that PR does not change the Channels tab.
 
 | File | Size | Apple slot |
 |---|---|---|
