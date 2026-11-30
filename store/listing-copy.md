@@ -61,7 +61,7 @@ DISCOVER AND CONNECT
 CONFIGURE YOUR CHANNELS
 • Enable and disable analog input channels individually
 • Set sample frequency
-• Per-channel range and scaling
+• Per-channel scaling
 • Digital I/O configuration
 
 SEE YOUR DATA
@@ -75,10 +75,14 @@ RECORD
 • Export to a location you choose, ready to share or open on a computer
 
 PRIVACY
-The app talks only to your Nyquist over your local network. There are no
-accounts, no ads, and no advertising or analytics tracking. The app sends
-anonymous crash diagnostics so we can find and fix defects; no personal
-information is attached to them.
+Your recordings stay on your phone or tablet. There are no accounts, no
+ads and no tracking. When the app has an error, it sends a report to our
+error-reporting provider so we can find and fix the defect. A report
+carries a random ID for this installation and, if a DAQiFi device is
+connected, its serial number. The app does not add your name, email
+address or IP address. A report also includes the app's recent diagnostic
+messages, which can contain readings it rejected and names you gave
+profiles or export files.
 
 SUPPORTED DEVICES
 Nyquist 1 (16 analog inputs, 16 digital I/O). Nyquist 2 and 3 share the same
@@ -90,7 +94,7 @@ at github.com/daqifi/daqifi-app.
 
 Questions or problems: daqifi.com/contact
 ```
-`1697 / 4000`
+`1953 / 4000`
 
 ---
 
@@ -169,6 +173,21 @@ granted. Explaining a permission the app does not request would only confuse.
 Sentry crash reporting is now active, and the Data safety form declares Crash logs and
 Diagnostics. Claiming "no analytics" beside that declaration reads as a contradiction. The
 replacement text distinguishes tracking (none) from crash diagnostics (yes, anonymous).
+
+*2026-11-30:* Sentry sends its random installation ID with every crash event and session update
+(see "Why Device ID is declared" in `apple-listing-copy.md`), so the Data safety form now also
+declares **Device or other IDs**: collected, not shared, not ephemeral, required, purpose
+Analytics (the same answers as Crash logs and Diagnostics). The same day, "Per-channel range and
+scaling" became "Per-channel scaling" in the Play Console description. Both changes are saved in
+Play Console and wait for "Send for review". Play's form has no "linked" question. The App
+Store's has one, and the answer there is Yes (see `apple-listing-copy.md`), so the PRIVACY
+paragraph above no longer calls the reports anonymous. It names what a report carries: the
+installation ID and, when a device is connected, the Nyquist serial number.
+
+The description live in Play Console (last fully edited 2026-08-14) is an older text than the
+one above. On 2026-11-30 two parts of it were changed to match: the range bullet, and the PRIVACY
+paragraph, which is now the same as above (the description there is 1830 characters). Both
+changes are saved and wait for "Send for review".
 
 **3. The OPEN SOURCE paragraph — removed, then restored 2026-10-27 with corrections.**
 The inherited text advertised GPL-3.0 with source at `github.com/daqifi/daqifi-android` — the
