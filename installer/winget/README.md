@@ -39,9 +39,16 @@ result does not have both installers and the switch. Its self-test,
 - `UpgradeBehavior: install`: an upgrade runs the new MSI over the old one, which is how the
   MSI is built to upgrade (vpk 1.3, same-version upgrades allowed).
 
-The app also updates itself (Velopack). Whether the Apps entry's DisplayVersion follows a
-self-update, so that `winget upgrade` does not offer a version that is already installed, is
-not tested yet: it needs two MSI releases (#352).
+The app also updates itself (Velopack). The Apps entry's DisplayVersion follows a self-update
+(measured 2026-11-30, beta.1 to beta.2, both scopes; #352), so WinGet sees the version that is
+really installed.
+
+**Known problem: `winget upgrade` does not upgrade an installed DAQiFi (#746).** WinGet looks for
+the installed app by the manifest's `ProductCode`, but the MSI's own Apps entry is hidden
+(`SystemComponent` = 1), so WinGet does not find it. The visible entry, `MSI:Daqifi.App`, is
+written by Velopack without `WindowsInstaller` = 1, so WinGet treats DAQiFi as an `exe` install
+and refuses to upgrade it with an MSI. Fresh installs work. Decide how to correct this, or accept
+it, before the first submission.
 
 ## Tested (2026-11-29)
 
@@ -55,12 +62,21 @@ and the published v4.0.0-beta.1 MSI:
 | `winget install --manifest … --scope machine --silent` (elevated) | Hash verified, installed to `C:\Program Files\Daqifi.App`, exit 0, Apps entry under HKLM with DisplayVersion `4.0.0-beta.1` |
 | Uninstall with the entry's quiet command | Exit 0, no Apps entry and no install folder left |
 
+Tested 2026-11-30, with v4.0.0-beta.1 and v4.0.0-beta.2 (the Microsoft Store source's terms
+were accepted on the VM for this):
+
+| Check | Result |
+|---|---|
+| `msiexec /i` beta.2 over beta.1, each scope (what `UpgradeBehavior: install` runs) | Major upgrade: one visible Apps entry, beta.2's product code, DisplayVersion `4.0.0-beta.2` |
+| `winget upgrade --manifest <beta.2>`, each scope | **Fails**: `No installed package found matching input criteria` (#746) |
+| The same, with `ProductCode: MSI:Daqifi.App` | **Fails**: `Installed package type 'exe' is not compatible with installer type msi` (#746) |
+| `winget list --name DAQiFi` | Lists `ARP\User\Arm64\MSI:Daqifi.App` and `ARP\Machine\Arm64\MSI:Daqifi.App` |
+
 Not tested:
 
-- `winget uninstall` and `winget list`. On a client that has the Microsoft Store source, these
-  stop until someone accepts that source's terms, and they were not accepted on the test VM.
-- An upgrade from one version to the next. There is only one MSI release so far. It can be
-  tested before anything is published, with `winget upgrade --manifest` (step 3 below).
+- `winget upgrade` and `winget uninstall` for a package installed from a source (not from
+  `--manifest`). WinGet records such an install in its own tracking catalog, which can change
+  the result above. That needs the package in winget-pkgs, or a test source.
 
 Local manifest installs need the admin setting `LocalManifestFiles`. It is per user: enable it
 from an elevated prompt in the same account (`winget settings --enable LocalManifestFiles`), and
@@ -79,8 +95,8 @@ disable it after the test.
    The ProductCode is in the MSI's Property table (`msiinfo export <msi> Property`, from
    msitools), or in the log of an install with `/l*v`.
 2. On Windows, run `winget validate --manifest <new folder>`.
-3. Test the upgrade from the published beta, once for each scope. For the machine scope, from an
-   elevated prompt:
+3. Test the upgrade from the published beta, once for each scope. Until #746 is corrected,
+   step 2 of this test fails. For the machine scope, from an elevated prompt:
    1. `winget install --manifest <this folder's 4.0.0-beta.1> --scope machine --silent`
    2. `winget upgrade --manifest <new folder> --scope machine --silent`
    3. Check that the Apps entry under HKLM (`MSI:Daqifi.App`) shows the new DisplayVersion, that
