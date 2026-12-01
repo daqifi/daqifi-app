@@ -48,16 +48,20 @@ flowchart TD
 
 ## Notes (paste-ready)
 
-Replace each `[...]` before you paste. The text is 2305 bytes as written and about 2400 bytes when
+Replace each `[...]` before you paste. The text is 2921 bytes as written and about 3000 bytes when
 filled, under the 4000-byte limit. It is plain ASCII, so the byte count is the character count.
 
 ```text
-DAQiFi is the companion app for DAQiFi Nyquist data-acquisition hardware. A Nyquist is a battery-powered measurement instrument with analog and digital inputs. The app connects to it over the local Wi-Fi network. Without a Nyquist on the same network, the app can only show empty screens.
+DAQiFi is the companion app for DAQiFi Nyquist data-acquisition hardware. A Nyquist is a battery-powered measurement instrument with analog and digital inputs. The app connects to it over the local Wi-Fi network. Without a Nyquist on the same network, the app cannot read data, and a new installation shows empty screens.
 
-There is no account and no sign-in.
+BUSINESS MODEL
+The app is free, with no in-app purchases, subscriptions or ads. It is a companion for Nyquist hardware, which customers buy separately from DAQiFi (daqifi.com). There is no account and no sign-in.
+
+REGIONS
+The app has the same features and content in all regions. It is not offered in China mainland.
 
 DEMO VIDEO
-The attached video shows the app on a physical [iPhone model, iOS version] as it finds, connects to and reads a Nyquist 1 (firmware [version]). It was filmed with a camera, so the iPhone and the device are both in the frame. It shows each step below.
+The attached video shows the app on a physical [iPhone model, iOS version] as it finds, connects to and reads a Nyquist 1 (firmware [version]). It was filmed with a camera, so the iPhone and the device are both in the frame. It shows steps 1 to 4 below and the live voltages in the Channels tab.
 
 HOW TO USE THE APP WITH A DEVICE
 1. Live Graph tab: tap "Scan for devices". The first time, iOS asks for Local Network access. The app needs it to find the device. Each Nyquist on the network appears in a list.
@@ -69,12 +73,12 @@ HOW TO USE THE APP WITH A DEVICE
 WHAT YOU SEE WITHOUT A DEVICE
 This is the expected behavior and not a defect:
 - A scan stops after 30 seconds with "No DAQiFi device found on this WiFi network."
-- Channels shows "No device connected". Logged Data and Profiles are empty.
+- Channels shows "No device connected".
+- On a new installation, Logged Data and Profiles are empty. Sessions and profiles that were saved earlier stay available without a device, and a saved session can be exported.
 - Settings (CSV delimiter), Notifications and Help (opens daqifi.com/support) work.
 
 NETWORK USE
-The app uses the multicast networking entitlement only to find devices: while the user scans, it sends one short UDP broadcast query to port 30303 on the local subnet. All other device traffic is unicast TCP to the device that the user selected (port 9760 by default). The app does not scan in the background.
-
+The app uses the multicast networking entitlement only to find devices. While the user scans, it sends a short UDP broadcast query to port 30303 on the local subnet, and repeats it about every 4.5 seconds. A scan stops after 30 seconds, when the user taps Stop, when the app connects, or when the app goes to the background. All other device traffic is unicast TCP to the device that the user selected (port 9760 by default). 
 DATA
 Recordings stay on the device. There are no accounts, ads or tracking. When the app has an error, it sends an error report to our error-reporting provider (Sentry). The privacy policy describes it.
 
@@ -85,9 +89,10 @@ Open source (MIT): github.com/daqifi/daqifi-app
 ```
 
 The notes were checked against the app on 2026-12-01: the button and tab names, the 30-second
-scan limit and its message (`MobileShellViewModel`), the Help link (`MobileMainView`), the export
+scan limit, the 4.5-second repeat of the query and the scan's message (`MobileShellViewModel`), the Help link (`MobileMainView`), the export
 to Files (`LoggedSessionsMobileView`), and the empty screens of a new installation in the iOS
-simulator with no device on the network.
+simulator with no device on the network. The "NETWORK USE" paragraph must agree with
+`apple-multicast-entitlement-request.md`. Change both together.
 
 ## Demo video
 
@@ -123,10 +128,10 @@ middle of a step.
 | 3 | Tap the Nyquist. The device bar shows its name. | 10 |
 | 4 | Set "Rate (Hz)", select AI0 and one or two more channels, and tap "Start streaming". | 15 |
 | 5 | Change the signal on AI0 (turn the potentiometer, or connect and disconnect the cell). The AI0 trace follows it. | 20 |
-| 6 | Stop streaming. Turn on "Record to APP LOGS", tap "Start recording", change the signal again for about 10 s, then "Stop recording". | 25 |
-| 7 | Logged Data tab: the new session. Tap Export, select a folder in Files, save. Open the CSV in Files. | 30 |
-| 8 | Channels tab: the live voltages for the enabled channels. | 10 |
-| 9 | Tap DISCONNECT. | 5 |
+| 6 | While the stream runs, open the Channels tab. Change the signal again: the AI0 voltage follows it. Go back to Live Graph. | 15 |
+| 7 | Tap "Stop streaming". Turn on "Record to APP LOGS", tap "Start recording", change the signal again for about 10 s, then tap "Stop recording". "Stop recording" also stops the stream. | 25 |
+| 8 | Logged Data tab: the new session. Tap Export, select a folder in Files, save. Open the CSV in Files. | 30 |
+| 9 | Live Graph tab: tap DISCONNECT. | 5 |
 
 About 2.5 minutes in total.
 
