@@ -2,8 +2,11 @@
 # tests in docs/RUNBOOK-updates.md (#352). Test rig only.
 #
 #   uia.ps1                     list the named buttons and text in the newest DAQiFi window
-#   uia.ps1 -Press 'Settings'   press the first button whose name starts with that text, wait,
-#                               then list again
+#   uia.ps1 -Press 'Settings'   press the first visible, enabled button whose name starts with
+#                               that text, wait, then list again
+#
+# With -Press, the exit code is 1 if no such button exists, if it supports neither Invoke nor
+# Toggle, or if the action fails. "pressed" is printed only after the action returns.
 #
 # Run it as the logged-in user (from the VM host: prlctl exec "<vm>" --current-user powershell
 # -NoProfile -ExecutionPolicy Bypass -File <path>\uia.ps1 ...). Inline -Command strings break on
@@ -31,14 +34,24 @@ function Show-Window {
 
 if ($Press) {
   $win = $A::RootElement.FindFirst($Tree::Children, $byPid)
+  if (-not $win) { 'the DAQiFi process has no window'; exit 1 }
   $target = $win.FindAll($Tree::Descendants, [System.Windows.Automation.Condition]::TrueCondition) |
-    Where-Object { $_.Current.Name -like "$Press*" -and $_.Current.ControlType.ProgrammaticName -eq 'ControlType.Button' } |
+    Where-Object {
+      $c = $_.Current
+      $c.Name -like "$Press*" -and $c.ControlType.ProgrammaticName -eq 'ControlType.Button' -and
+        $c.IsEnabled -and -not $c.IsOffscreen
+    } |
     Select-Object -First 1
-  if (-not $target) { "no button named $Press*"; exit 1 }
+  if (-not $target) { "no visible, enabled button named $Press*"; exit 1 }
   $pattern = $null
-  if ($target.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) { $pattern.Invoke() }
-  elseif ($target.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$pattern)) { $pattern.Toggle() }
-  "pressed: $Press"
+  try {
+    if ($target.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) { $pattern.Invoke() }
+    elseif ($target.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$pattern)) { $pattern.Toggle() }
+    else { "the button $($target.Current.Name) supports neither Invoke nor Toggle"; exit 1 }
+  } catch {
+    "pressing $($target.Current.Name) failed: $($_.Exception.Message)"; exit 1
+  }
+  "pressed: $($target.Current.Name)"
   Start-Sleep -Seconds 3
 }
 Show-Window
