@@ -7,11 +7,15 @@ Bundle ID `com.daqifi.app`, team PBN4Y99PQ2, SKU `daqifi-app`, Apple ID 68415594
 was created on 2026-12-01 (the Free Apps Agreement is enough for a free app). Entered from this
 file on that day: App Information (subtitle, categories, content rights, age rating 4+), price
 Free in 174 countries (all except China mainland, see below), App Privacy (published), and the
-4.0.0 version text with "Sign-in required" off. Not entered yet: the screenshots, and the App Review contact and notes. App
-Store Connect turned on "iPhone and iPad Apps on Apple Silicon Macs" and "Apple Vision Pro"
-availability by default; neither has been tested. China mainland was removed from availability on
-2026-12-01: distribution there needs a Security Assessment, an AI-generated content declaration
-and an ICP filing number, and none of these has been prepared.
+4.0.0 version text with "Sign-in required" off. Not entered yet: the screenshots, and the App
+Review contact and notes. App Store Connect turned on "iPhone and iPad Apps on Apple Silicon Macs"
+and "Apple Vision Pro" availability by default; neither has been tested.
+
+China mainland was removed from availability on 2026-12-01. App Store Connect's App Compliance
+page lists a Security Assessment and an AI-generated content declaration for China mainland, and
+Apple asks for an ICP filing number where it applies. Apple makes the first two conditional on
+regulated features. Nobody has reviewed which of the three apply to this app (it has no feature
+that is known to need the AI declaration). Do that review before China mainland is added back.
 
 ## Do not submit before the multicast entitlement
 

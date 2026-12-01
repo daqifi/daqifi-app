@@ -640,17 +640,34 @@ The IPA is `Daqifi.Avalonia.iOS/bin/Release/net10.0-ios/ios-arm64/publish/Daqifi
   upload: ITMS-90034, "not signed using an Apple submission certificate".
   (`SentryObjC.framework` is unpacked fresh on each build, so it is signed.)
 
-Check the result before uploading it, on the unzipped `.app`:
+Check the result before uploading it, on the unzipped `.app`. Do **both** of
+the first two checks: each one finds a failure that the other does not.
 
+- `codesign --verify --deep --strict <app>` succeeds. This checks that the
+  sealed contents are intact; a changed resource fails it even when the signer
+  looks correct.
 - **Every** `Frameworks/*.framework`, and the app, shows
   `Authority=Apple Distribution: DAQiFi, LLC (PBN4Y99PQ2)` in `codesign -dvv`.
-  `codesign --verify --deep --strict` is not enough: it passes ad-hoc signed
-  frameworks.
+  The first check passes ad-hoc signed frameworks, so it does not find the
+  stamp trap above.
 - `get-task-allow` is false in the entitlements
   (`codesign -d --entitlements :- <app>`).
 - In `Info.plist`: `ITSAppUsesNonExemptEncryption` false, and `MinimumOSVersion`
   15.0 or higher. Below 14, App Store Connect refuses the `UILaunchScreen` key
   (ITMS-90475), and from April 2027 it refuses anything below 15.0 (ITMS-90068).
+- In `Info.plist`: `CFBundleVersion` (the build number) is higher than every
+  build already uploaded for this `CFBundleShortVersionString`. App Store Connect
+  refuses a build number that it already has.
+
+**Choose the build number before the build.** `ApplicationVersion` in the
+csproj is `CFBundleVersion`, and cleaning the output folders does not change it.
+Pass the next unused number, `-p:ApplicationVersion=<N>`, to the publish
+command (it keeps the display version, for example 4.0.0), or raise the value in
+the csproj in the PR that ships the build. Record each upload here:
+
+| Version | Build | Commit | Uploaded | Notes |
+|---|---|---|---|---|
+| 4.0.0 | 1 | `626818b4` | 2026-12-01 | First upload accepted. TestFlight, internal group. |
 
 To upload, the person who owns the Apple ID runs this in their own terminal. It
 uses an app-specific password (account.apple.com → Sign-In and Security →
