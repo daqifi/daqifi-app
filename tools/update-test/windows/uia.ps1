@@ -43,15 +43,17 @@ if ($Press) {
     } |
     Select-Object -First 1
   if (-not $target) { "no visible, enabled button named $Press*"; exit 1 }
+  # The name can change when the button is pressed (Download update becomes Cancel), so keep it.
+  $name = $target.Current.Name
   $pattern = $null
   try {
     if ($target.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) { $pattern.Invoke() }
     elseif ($target.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$pattern)) { $pattern.Toggle() }
-    else { "the button $($target.Current.Name) supports neither Invoke nor Toggle"; exit 1 }
+    else { "the button $name supports neither Invoke nor Toggle"; exit 1 }
   } catch {
-    "pressing $($target.Current.Name) failed: $($_.Exception.Message)"; exit 1
+    "pressing $name failed: $($_.Exception.Message)"; exit 1
   }
-  "pressed: $($target.Current.Name)"
+  "pressed: $name"
   Start-Sleep -Seconds 3
 }
 Show-Window

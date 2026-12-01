@@ -67,6 +67,18 @@ with `DAQIFI_UPDATE_FEED` removed, after beta.2 was published.
 | 2 | Release notes of N in Settings → UPDATES | Pass. (While N was a draft, the local-feed run showed "Release notes unavailable", as expected.) |
 | 10 | Download and Restart to update from GitHub | Pass: beta.1 found beta.2 by itself, downloaded it in about 1 minute, and relaunched as beta.2 |
 
+#### Withdrawal after a download (local feed, 2026-11-30)
+
+Per-user install only. This simulates a withdrawal: the GitHub step (back to a draft) was not done.
+
+1. beta.1 downloaded beta.2 from the local feed: "DAQiFi 4.0.0-beta.2 is ready." + Restart to
+   update.
+2. beta.2 was taken off the feed (`releases.win.json` with no assets).
+3. Check now: the offer changed to "Up to date. Checked at …", and Restart to update went away. The
+   downloaded package stayed in `%LOCALAPPDATA%\Daqifi.App\packages`.
+4. DAQiFi was closed and started again: still beta.1 (window title and `current\sq.version`), and
+   "Up to date". The package on disk was not installed.
+
 ### Not tested yet
 
 - **Data readability (row 17):** that N opens the settings, profiles and recorded sessions of
@@ -205,6 +217,13 @@ Do this if a row after publication fails, or if users report that N breaks the u
 - **Check the result** from an affected N-1 copy, set up as in "After publication" (no
   `DAQIFI_UPDATE_FEED`). Press Check now in Settings → UPDATES. It must say "Up to date", not
   offer N.
+- **Withdrawal stops new offers only.** A running N-1 copy that already downloaded N still shows
+  "DAQiFi N is ready." with Restart to update. The button installs the package from the last
+  check, with no new request to GitHub. The offer goes away only after the copy's next successful
+  check: 30 s after start-up, every 6 hours, or Check now. Auto-apply at start-up is off
+  (`Program.cs`), so a copy that closes without a restart does not install N. Tell users who see
+  "N is ready" to press Check now in Settings → UPDATES before they restart: the offer must change
+  to "Up to date". A check that fails (offline) keeps the offer.
 - **Copies that already have N keep it.** Velopack does not install an older version over a newer
   one. Fix them with N+1.
 - If N is a stable release that is already in winget-pkgs, also ask for its removal there.
