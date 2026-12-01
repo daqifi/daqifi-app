@@ -13,7 +13,7 @@ two gates:
 2. **After publication.** Rows 2 and 10 need the published release: GitHub serves the release
    notes and the public feed only for a published release. Start from a **new** N-1 installation
    with `DAQIFI_UPDATE_FEED` unset, and record these rows in their own table. If one of them
-   fails, mark N as a pre-release again (or remove it) before users find it.
+   fails, **withdraw N** (see "Withdrawing a bad release" below) before more users find it.
 
 ```mermaid
 flowchart LR
@@ -22,7 +22,8 @@ flowchart LR
   B -->|a row fails| F[Fix, then build N again]
   C --> D[New N-1 install<br/>no DAQIFI_UPDATE_FEED]
   D --> E[After publication: GitHub<br/>rows 2 and 10]
-  E -->|a row fails| G[Mark N as pre-release<br/>or remove it]
+  E -->|a row fails| G[Withdraw N:<br/>make it a draft again]
+  G --> H[Check: an N-1 copy<br/>says Up to date]
 ```
 
 ## Results
@@ -70,7 +71,7 @@ with `DAQIFI_UPDATE_FEED` removed, after beta.2 was published.
 
 - **Data readability (row 17):** that N opens the settings, profiles and recorded sessions of
   N-1. Row 7 shows only that the data folder stays.
-- **Sentry attribution (row 9):** a session from the updated VM, in a run-specific environment,
+- **Sentry attribution (row 9):** a session from the updated VM, in an environment for this run and scope,
   that carries N.
 - **Disk full** during the download.
 - **Skipping versions** (N-3 → N): there are only two Velopack releases so far.
@@ -96,7 +97,7 @@ The examples use a Parallels VM named "Windows 11" on a Mac host.
 - `prlctl exec … start ""` can hang. Run it in a subshell and kill the `prlctl` call after about
   15 s.
 - Parallels can run the VM with no window. Before a step that needs a person (the UAC prompt),
-  open the VM window: `open "~/Parallels/Windows 11.pvm"`.
+  open the VM window: `open "$HOME/Parallels/Windows 11.pvm"`.
 - To give the VM the bench Nyquist (row 17 and the restart gates), connect the USB device to the
   VM with `prlctl set "Windows 11" --device-connect <device name>`. It shows up as a USB serial
   COM port. The Mac does not see the board until you disconnect it again.
@@ -112,20 +113,24 @@ The examples use a Parallels VM named "Windows 11" on a Mac host.
 3. Start the feed, hidden: `Start-Process powershell -WindowStyle Hidden -ArgumentList
    '-NoProfile','-ExecutionPolicy','Bypass','-File','<folder>\faultfeed.ps1'`. Set the mode with
    `Set-Content <folder>\mode.txt ok` (or `truncate`, `corrupt`).
-4. Choose a Sentry environment name for this run, for example `update-test-20261130`. Set it for
-   the user, so that every DAQiFi process in this run reports under it, including the copy that
-   Velopack relaunches:
-   `[Environment]::SetEnvironmentVariable('DAQIFI_SENTRY_ENVIRONMENT', '<name>', 'User')`. Also
-   set `$env:DAQIFI_SENTRY_ENVIRONMENT` in each shell that starts DAQiFi, because a shell that is
-   already open does not read the new user value.
+4. Choose a run ID, for example `update-test-20261130`. Each install scope gets its own Sentry
+   environment: `<run ID>-user` and `<run ID>-machine`. With one environment for both scopes, the
+   session from the first scope would also pass row 9 for the second scope. You set the
+   environment at the start of each scope (step 3 of the normal update).
 
 ### The normal update (rows 1 to 9 and 17)
 
 1. Install N-1 for the current user: `msiexec /i <N-1 msi> /qn`. For the machine install, run
    the same with `ALLUSERS=1` as SYSTEM (`prlctl exec` without `--current-user`).
 2. Put a marker file in `%LOCALAPPDATA%\DAQiFi` (row 7).
-3. Start N-1 with the local feed: `$env:DAQIFI_UPDATE_FEED='http://127.0.0.1:8765/';
-   Start-Process "<install folder>\DAQiFi.exe"`.
+3. Set the Sentry environment of this scope (`<run ID>-user` or `<run ID>-machine`) for the
+   user, so that every DAQiFi process reports under it, including the copy that Velopack
+   relaunches:
+   `[Environment]::SetEnvironmentVariable('DAQIFI_SENTRY_ENVIRONMENT', '<environment>', 'User')`.
+   Set `$env:DAQIFI_SENTRY_ENVIRONMENT` to the same value in the shell that starts DAQiFi, because
+   a shell that is already open does not read the new user value. Then start N-1 with the local
+   feed: `$env:DAQIFI_UPDATE_FEED='http://127.0.0.1:8765/'; Start-Process "<install
+   folder>\DAQiFi.exe"`.
 4. Prepare the data for row 17, in N-1:
    - change one setting from its default, and write down which setting and value;
    - save a profile with a name you can recognise, and write down its channels and rate;
@@ -145,9 +150,9 @@ The examples use a Parallels VM named "Windows 11" on a Mac host.
      channels and rate; the session is in Logged Data with the same name, start time and number
      of samples, and a new CSV export has the same data rows as the export from N-1 (the header
      can differ if N changed the export format);
-   - row 9, in Sentry: Releases → N, filtered to this run's environment, shows at least one
-     session. N-1 shows one in the same environment from step 3. A release entry with no session
-     in this environment does not pass the row.
+   - row 9, in Sentry: filter to the environment of the scope you are testing. N-1 shows a
+     session from step 3, and N shows at least one session. A session in the other scope's
+     environment, or a release entry with no session, does not pass the row.
 8. Uninstall with the Apps entry's quiet command and check that only the data folder stays.
 
 ### The failure paths (rows 11 to 16)
@@ -183,6 +188,27 @@ Do these only after N is published.
    longer than from the local feed), and `uia.ps1 -Press 'Restart to update'`. Then do the
    checks of step 7 above for the version, the Apps entry and the elevation.
 7. Record rows 2 and 10 in the "After publication" table of the run.
+
+### Withdrawing a bad release
+
+Do this if a row after publication fails, or if users report that N breaks the update.
+
+- **Do not use the pre-release flag for this.** The app reads GitHub pre-releases when its own
+  version is a pre-release (`VelopackAppUpdateService`, `prerelease: IsPrerelease()`). A beta
+  release is a pre-release already, so the flag changes nothing for beta users. On a stable
+  release, the flag hides N only from stable copies; beta copies still find it.
+- **To withdraw N for all users,** the release owner turns it back into a draft:
+  `gh release edit <tag> --draft=true`. The app reads releases from the GitHub API with no token,
+  and that API does not list drafts, so no copy finds N. The release files stay, so you can
+  publish N again later. After the edit, read the tag back
+  (`gh release view <tag> --json tagName,isDraft`): an edit to a draft can move its tag.
+- **Check the result** from an affected N-1 copy, set up as in "After publication" (no
+  `DAQIFI_UPDATE_FEED`). Press Check now in Settings → UPDATES. It must say "Up to date", not
+  offer N.
+- **Copies that already have N keep it.** Velopack does not install an older version over a newer
+  one. Fix them with N+1.
+- If N is a stable release that is already in winget-pkgs, also ask for its removal there.
+  WinGet reads its own manifests, not the update feed, so they still list N.
 
 ### Afterwards
 
