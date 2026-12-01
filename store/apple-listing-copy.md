@@ -3,9 +3,19 @@
 Paste-ready text for App Store Connect. Adapted from `listing-copy.md` (the Play listing). The
 character counts were checked with a script against Apple's limits.
 
-Bundle ID `com.daqifi.app`, team PBN4Y99PQ2, SKU suggestion `daqifi-app`. The app record does not
-exist yet: on 2026-11-29 App Store Connect refused "New App" until the Account Holder accepts the
-pending agreement (Business → Paid Apps Agreement, "New Agreement Available").
+Bundle ID `com.daqifi.app`, team PBN4Y99PQ2, SKU `daqifi-app`, Apple ID 6841559442. The app record
+was created on 2026-12-01 (the Free Apps Agreement is enough for a free app). Entered from this
+file on that day: App Information (subtitle, categories, content rights, age rating 4+), price
+Free in 174 countries (all except China mainland, see below), App Privacy (published), and the
+4.0.0 version text with "Sign-in required" off. Not entered yet: the screenshots, and the App
+Review contact and notes. App Store Connect turned on "iPhone and iPad Apps on Apple Silicon Macs"
+and "Apple Vision Pro" availability by default; neither has been tested.
+
+China mainland was removed from availability on 2026-12-01. App Store Connect's App Compliance
+page lists a Security Assessment and an AI-generated content declaration for China mainland, and
+Apple asks for an ICP filing number where it applies. Apple makes the first two conditional on
+regulated features. Nobody has reviewed which of the three apply to this app (it has no feature
+that is known to need the AI declaration). Do that review before China mainland is added back.
 
 ## Do not submit before the multicast entitlement
 
@@ -27,7 +37,7 @@ it. TestFlight builds before that are fine: testers can connect by IP address.
 | Marketing URL | `https://daqifi.com` | |
 | Privacy policy URL | `https://daqifi.com/privacy-policy/` (the same URL Play has) | |
 | Copyright | `2026 DAQiFi, LLC` | |
-| Price | Free | |
+| Price | Free, in every country or region except China mainland | |
 
 ## Promotional text (170 max)
 

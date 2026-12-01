@@ -34,7 +34,9 @@
 	</array>
 	<!-- Empty dict = the system-generated launch screen. Without a launch screen
 	     of some kind iOS letterboxes the app to a legacy screen size, which reads
-	     as a layout bug rather than a missing asset. -->
+	     as a layout bug rather than a missing asset. App Store Connect accepts
+	     this key only when MinimumOSVersion is 14 or higher (ITMS-90475), which
+	     is one reason SupportedOSPlatformVersion in the csproj is 15.0. -->
 	<key>UILaunchScreen</key>
 	<dict/>
 	<!-- DAQiFi discovery is a UDP sweep on port 30303 (WiFiDeviceFinder). iOS

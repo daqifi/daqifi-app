@@ -603,8 +603,11 @@ is required before calling it done.
 #### Building the App Store IPA (first done 2026-11-30)
 
 With the "Apple Distribution: DAQiFi, LLC" identity in the login keychain and
-the "DAQiFi App Store" profile installed:
+the "DAQiFi App Store" profile installed. Delete **both** output folders for the
+device RID first (see the stamp trap below):
 
+    rm -rf Daqifi.Avalonia.iOS/bin/Release/net10.0-ios/ios-arm64 \
+           Daqifi.Avalonia.iOS/obj/Release/net10.0-ios/ios-arm64
     ~/.dotnet/dotnet restore Daqifi.Avalonia.iOS/Daqifi.Avalonia.iOS.csproj
     ~/.dotnet/dotnet publish Daqifi.Avalonia.iOS/Daqifi.Avalonia.iOS.csproj \
       -c Release -r ios-arm64 --no-restore \
@@ -612,7 +615,7 @@ the "DAQiFi App Store" profile installed:
       "-p:CodesignProvision=DAQiFi App Store"
 
 The IPA is `Daqifi.Avalonia.iOS/bin/Release/net10.0-ios/ios-arm64/publish/Daqifi.Avalonia.iOS.ipa`
-(about 22 MB). Three traps, each one failed build:
+(about 22 MB). Four traps, each one failed build or upload:
 
 - **Pass the certificate's SHA-1, not its name.** MSBuild splits `-p:` values at
   commas, so `CodesignKey="Apple Distribution: DAQiFi, LLC (…)"` fails with
@@ -628,9 +631,55 @@ The IPA is `Daqifi.Avalonia.iOS/bin/Release/net10.0-ios/ios-arm64/publish/Daqifi
   The csproj now narrows the list when the RID is `ios-arm64`; see the comment
   there.
 
-Check the result before uploading it: `codesign --verify --deep --strict` on the
-unzipped `.app`, `get-task-allow` false in its entitlements, and
-`ITSAppUsesNonExemptEncryption` false in its `Info.plist`. The build warns
+- **A stale `obj` folder leaves two frameworks unsigned.** The SDK writes a stamp
+  per framework under `obj/Release/net10.0-ios/ios-arm64/codesign/` and skips a
+  framework whose stamp is newer than its files. `libSkiaSharp.framework` and
+  `libHarfBuzzSharp.framework` are copied from the NuGet cache with their old
+  file dates (months old), so after any earlier device build their stamps always
+  look newer, and they stay ad-hoc signed. App Store Connect then refuses the
+  upload: ITMS-90034, "not signed using an Apple submission certificate".
+  (`SentryObjC.framework` is unpacked fresh on each build, so it is signed.)
+
+Check the result before uploading it, on the unzipped `.app`. Do **both** of
+the first two checks: each one finds a failure that the other does not.
+
+- `codesign --verify --deep --strict <app>` succeeds. This checks that the
+  sealed contents are intact; a changed resource fails it even when the signer
+  looks correct.
+- **Every** `Frameworks/*.framework`, and the app, shows
+  `Authority=Apple Distribution: DAQiFi, LLC (PBN4Y99PQ2)` in `codesign -dvv`.
+  The first check passes ad-hoc signed frameworks, so it does not find the
+  stamp trap above.
+- `get-task-allow` is false in the entitlements
+  (`codesign -d --entitlements :- <app>`).
+- In `Info.plist`: `ITSAppUsesNonExemptEncryption` false, and `MinimumOSVersion`
+  15.0 or higher. Below 14, App Store Connect refuses the `UILaunchScreen` key
+  (ITMS-90475), and from April 2027 it refuses anything below 15.0 (ITMS-90068).
+- In `Info.plist`: `CFBundleVersion` (the build number) is higher than every
+  build already uploaded for this `CFBundleShortVersionString`. App Store Connect
+  refuses a build number that it already has.
+
+**Choose the build number before the build.** `ApplicationVersion` in the
+csproj is `CFBundleVersion`, and cleaning the output folders does not change it.
+Pass the next unused number, `-p:ApplicationVersion=<N>`, to the publish
+command (it keeps the display version, for example 4.0.0), or raise the value in
+the csproj in the PR that ships the build. Record each upload here:
+
+| Version | Build | Commit | Uploaded | Notes |
+|---|---|---|---|---|
+| 4.0.0 | 1 | `626818b4` | 2026-12-01 | First upload accepted. TestFlight, internal group. |
+
+To upload, the person who owns the Apple ID runs this in their own terminal. It
+uses an app-specific password (account.apple.com → Sign-In and Security →
+App-Specific Passwords), not the Apple ID password. An App Store Connect API key
+would avoid the password, but only the Account Holder can turn on API access.
+
+    read -s "ASC_APP_PASSWORD?App-specific password: " && export ASC_APP_PASSWORD
+    xcrun altool --upload-app -t ios -u <Apple ID> -p @env:ASC_APP_PASSWORD \
+      -f Daqifi.Avalonia.iOS/bin/Release/net10.0-ios/ios-arm64/publish/Daqifi.Avalonia.iOS.ipa
+
+From April 2027, App Store Connect also requires the iOS 27 SDK (Xcode 27) for
+uploads (ITMS-90725, a warning until then). The build warns
 `IL2045` about `AssemblyMetadataAttribute` in `AppLogger.ResolveSentryDsn`; the
 attribute (and so the Sentry DSN) is still in the device build's
 `Daqifi.Avalonia.dll`, checked with `System.Reflection.Metadata` on 2026-11-30.

@@ -3,8 +3,14 @@
 		<TargetFramework>net10.0-ios</TargetFramework>
 		<!-- Deployment floor, NOT the SDK version. Avalonia.iOS 12.1.6 ships its
 		     lib under net10.0-ios26.0, which pins the SDK it is compiled against;
-		     the app itself still runs back to this minimum. -->
-		<SupportedOSPlatformVersion>13.0</SupportedOSPlatformVersion>
+		     the app itself still runs back to this minimum.
+		     15.0, not 13.0, for two App Store rules (first upload, 2026-12-01):
+		     - ITMS-90475: an app that supports iPad multitasking must have a launch
+		       screen, and Apple accepts the UILaunchScreen key in Info.plist only
+		       when MinimumOSVersion is 14 or higher. At 13.0 the upload is refused.
+		     - ITMS-90068: from April 2027, App Store Connect refuses apps that
+		       target less than iOS 15.0. -->
+		<SupportedOSPlatformVersion>15.0</SupportedOSPlatformVersion>
 		<OutputType>Exe</OutputType>
 		<Nullable>enable</Nullable>
 		<ImplicitUsings>enable</ImplicitUsings>
