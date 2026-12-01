@@ -1,0 +1,237 @@
+# Runbook: testing the self-update from one release to the next (#352)
+
+The app updates itself with Velopack. A broken update path looks like "no new version yet" until
+a user is left on an old build, and a bad update can remove the working app from a PC that
+nobody watches. This runbook is the test to repeat before a release is published: the normal
+update, and the ways it can fail.
+
+Each run uses two real releases: **N-1** (installed first) and **N** (the update). The test has
+two gates:
+
+1. **Draft gate.** While N is still a **draft**, test it through a local feed: rows 1, 3 to 9 and
+   11 to 17. Publish N only when these rows pass.
+2. **After publication.** Rows 2 and 10 need the published release: GitHub serves the release
+   notes and the public feed only for a published release. Start from a **new** N-1 installation
+   with `DAQIFI_UPDATE_FEED` unset, and record these rows in their own table. If one of them
+   fails, **withdraw N** (see "Withdrawing a bad release" below) before more users find it.
+
+```mermaid
+flowchart LR
+  A[N is a draft] --> B[Draft gate: local feed<br/>rows 1, 3-9, 11-17]
+  B -->|all pass| C[Publish N]
+  B -->|a row fails| F[Fix, then build N again]
+  C --> D[New N-1 install<br/>no DAQIFI_UPDATE_FEED]
+  D --> E[After publication: GitHub<br/>rows 2 and 10]
+  E -->|a row fails| G[Withdraw N:<br/>make it a draft again]
+  G --> H[Check: an N-1 copy<br/>says Up to date]
+```
+
+## Results
+
+### 2026-11-30: v4.0.0-beta.1 → v4.0.0-beta.2
+
+Test machine: Parallels Windows 11 ARM64 VM (the app runs under x64 emulation). Controls pressed
+through UI Automation (`tools/update-test/windows/uia.ps1`).
+
+#### Draft gate (local feed)
+
+| # | Test | Per-user install | Machine install |
+|---|---|---|---|
+| 1 | N-1 finds N, about 30 s after start | Pass | Pass |
+| 3 | Download, size and SHA-256 | Pass (80,745,361 bytes) | Pass; the package goes to the user's `%LOCALAPPDATA%\Daqifi.App` (#747) |
+| 4 | Elevation | Not needed | The app says "Installing needs administrator permission. Windows will ask when DAQiFi restarts.", then UAC |
+| 5 | Restart to update relaunches as N | Pass | Pass, and the relaunched app is **not** elevated |
+| 6 | Apps entry DisplayVersion is N | Pass | Pass |
+| 7 | Data folder `%LOCALAPPDATA%\DAQiFi` kept (a marker file in it) | Pass. This shows only that the folder stays; row 17 is the data check | Pass |
+| 8 | Uninstall after the self-update | Pass | Pass, but 83 MB stay in `%LOCALAPPDATA%\Daqifi.App` (#747) |
+| 9 | A Sentry session from the updated installation carries N | **Not verified.** Sentry has release `4.0.0-beta.2+41d73561`, and no CI step creates releases, so some running copy of beta.2 sent it. That is supporting evidence only: nothing ties it to this VM. This run did not set a run-specific environment. | — |
+| 11 | **Offline** (all HTTP and HTTPS through a dead proxy) | Pass: no dialog, "Couldn't check for updates." + Check now, one warning per check (no retry storm), no Sentry report queued | Not repeated |
+| 12 | **Connection drops** at 20 MB of 80 MB | Pass: Velopack retries once, then "Couldn't download the update." + Try again; no partial file kept; N-1 still installed and running. Try again with a good feed installs N. | Not repeated |
+| 13 | **Corrupt package** (full length, 64 KB changed) | Pass: `ChecksumFailedException: SHA256 doesn't match`; partial file deleted; N-1 unchanged | Not repeated |
+| 14 | **A DLL locked** by another process (like an antivirus scan) during Restart to update | Pass: Velopack retries for about 10 s, gives up ("one or more running processes prevented it"), and **relaunches N-1**. The app then says "DAQiFi 4.0.0-beta.2 wasn't installed." + Try again. | Not repeated |
+| 15 | **The manifest `current\sq.version` locked** during Restart to update | **Partial**: the update stops after about 2 s ("Manifest file does not exist or is not readable") and Velopack does **not** relaunch anything, so DAQiFi stays closed. The installed N-1 is unchanged and starts normally; the app then says "wasn't installed" + Try again, and Try again installs N. | Not repeated |
+| 16 | **A second copy running** | Pass: the app holds the restart ("Restart when other copies of DAQiFi on this PC are closed."). With the other copy closed, Restart to update installs N. The message does not change when the other copy closes, but the button works. | Not repeated |
+| 17 | N reads the data of N-1: a changed setting, a saved profile, a recorded session | **Not tested** | Not tested |
+
+No Sentry issue was created for either release during these tests (checked for the last 24 h).
+Row 15 is an artificial lock on Velopack's own manifest; a real one would have to last longer than
+Velopack's three retries.
+
+#### After publication (GitHub)
+
+Per-user install only. A new beta.1 installation (the earlier copy uninstalled first), started
+with `DAQIFI_UPDATE_FEED` removed, after beta.2 was published.
+
+| # | Test | Per-user install |
+|---|---|---|
+| 2 | Release notes of N in Settings → UPDATES | Pass. (While N was a draft, the local-feed run showed "Release notes unavailable", as expected.) |
+| 10 | Download and Restart to update from GitHub | Pass: beta.1 found beta.2 by itself, downloaded it in about 1 minute, and relaunched as beta.2 |
+
+#### Withdrawal after a download (local feed, 2026-11-30)
+
+Per-user install only. This simulates a withdrawal: the GitHub step (back to a draft) was not done.
+
+1. beta.1 downloaded beta.2 from the local feed: "DAQiFi 4.0.0-beta.2 is ready." + Restart to
+   update.
+2. beta.2 was taken off the feed (`releases.win.json` with no assets).
+3. Check now: the offer changed to "Up to date. Checked at …", and Restart to update went away. The
+   downloaded package stayed in `%LOCALAPPDATA%\Daqifi.App\packages`.
+4. DAQiFi was closed and started again: still beta.1 (window title and `current\sq.version`), and
+   "Up to date". The package on disk was not installed.
+
+### Not tested yet
+
+- **Data readability (row 17):** that N opens the settings, profiles and recorded sessions of
+  N-1. Row 7 shows only that the data folder stays.
+- **Sentry attribution (row 9):** a session from the updated VM, in an environment for this run and scope,
+  that carries N.
+- **Disk full** during the download.
+- **Skipping versions** (N-3 → N): there are only two Velopack releases so far.
+- **The restart gates on real hardware:** a restart must not occur during a logging session or a
+  firmware update. Unit tests cover the gates; a run with a Nyquist connected in the VM does not
+  exist yet.
+- **macOS:** no updater until notarisation (#350).
+- **Linux:** each release run of `linux-appimage.yml` applies the new package over an older
+  AppImage ("Update the AppImage from an older version"). A real desktop update from N-1 has not
+  been done.
+- The machine install for rows 11 to 16, and for the rows after publication.
+
+## How to run it (Windows)
+
+### The VM
+
+The examples use a Parallels VM named "Windows 11" on a Mac host.
+
+- `prlctl exec "Windows 11" --current-user <command>` runs a command as the logged-in user.
+  Without `--current-user` it runs as SYSTEM, which is elevated but cannot see the shared Mac
+  folders.
+- Run `prlctl resume "Windows 11"` before each call. The VM pauses when it is idle.
+- `prlctl exec … start ""` can hang. Run it in a subshell and kill the `prlctl` call after about
+  15 s.
+- Parallels can run the VM with no window. Before a step that needs a person (the UAC prompt),
+  open the VM window: `open "$HOME/Parallels/Windows 11.pvm"`.
+- To give the VM the bench Nyquist (row 17 and the restart gates), connect the USB device to the
+  VM with `prlctl set "Windows 11" --device-connect <device name>`. It shows up as a USB serial
+  COM port. The Mac does not see the board until you disconnect it again.
+
+### Set-up, once per run
+
+1. Make a folder `%USERPROFILE%\daqifi-update-test` in the VM, and copy into it:
+   - the N-1 MSI from its GitHub release;
+   - into `feed\`: `releases.win.json`, `RELEASES` and `Daqifi.App-<N>-full.nupkg` from the N
+     release (a draft is fine: `gh release download <tag> --pattern …` works for drafts);
+   - `tools/update-test/windows/faultfeed.ps1` and `uia.ps1` from this repository.
+2. Check the hashes of the copied files against the release asset digests.
+3. Start the feed, hidden: `Start-Process powershell -WindowStyle Hidden -ArgumentList
+   '-NoProfile','-ExecutionPolicy','Bypass','-File','<folder>\faultfeed.ps1'`. Set the mode with
+   `Set-Content <folder>\mode.txt ok` (or `truncate`, `corrupt`).
+4. Choose a run ID, for example `update-test-20261130`. Each install scope gets its own Sentry
+   environment: `<run ID>-user` and `<run ID>-machine`. With one environment for both scopes, the
+   session from the first scope would also pass row 9 for the second scope. You set the
+   environment at the start of each scope (step 3 of the normal update).
+
+### The normal update (rows 1 to 9 and 17)
+
+1. Install N-1 for the current user: `msiexec /i <N-1 msi> /qn`. For the machine install, run
+   the same with `ALLUSERS=1` as SYSTEM (`prlctl exec` without `--current-user`).
+2. Put a marker file in `%LOCALAPPDATA%\DAQiFi` (row 7).
+3. Set the Sentry environment of this scope (`<run ID>-user` or `<run ID>-machine`) for the
+   user, so that every DAQiFi process reports under it, including the copy that Velopack
+   relaunches:
+   `[Environment]::SetEnvironmentVariable('DAQIFI_SENTRY_ENVIRONMENT', '<environment>', 'User')`.
+   Set `$env:DAQIFI_SENTRY_ENVIRONMENT` to the same value in the shell that starts DAQiFi, because
+   a shell that is already open does not read the new user value. Then start N-1 with the local
+   feed: `$env:DAQIFI_UPDATE_FEED='http://127.0.0.1:8765/'; Start-Process "<install
+   folder>\DAQiFi.exe"`.
+4. Prepare the data for row 17, in N-1:
+   - change one setting from its default, and write down which setting and value;
+   - save a profile with a name you can recognise, and write down its channels and rate;
+   - with the Nyquist connected, record a short logging session. In Logged Data, write down its
+     name, start time and number of samples, and export it to CSV.
+5. Wait until the update notification shows (about 30 s after start). Then
+   `uia.ps1 -Press Settings`, `uia.ps1 -Press 'Download update'`, wait for "is ready", and
+   `uia.ps1 -Press 'Restart to update'`. Each call exits with code 1 if it could not press the
+   button.
+6. For the machine install, a person must click Yes on the UAC prompt.
+7. Check:
+   - the window title is `DAQiFi v<N>`, and `current\sq.version` says N;
+   - the Apps entry (`MSI:Daqifi.App` under HKCU or HKLM) says N;
+   - the marker is still there (row 7);
+   - the relaunched process is not elevated (read `TokenElevation` from the process token);
+   - row 17, in N: the setting has the value you wrote down; the profile loads with the same
+     channels and rate; the session is in Logged Data with the same name, start time and number
+     of samples, and a new CSV export has the same data rows as the export from N-1 (the header
+     can differ if N changed the export format);
+   - row 9, in Sentry: filter to the environment of the scope you are testing. N-1 shows a
+     session from step 3, and N shows at least one session. A session in the other scope's
+     environment, or a release entry with no session, does not pass the row.
+8. Uninstall with the Apps entry's quiet command and check that only the data folder stays.
+
+### The failure paths (rows 11 to 16)
+
+Reinstall N-1 before each row.
+
+| Row | How |
+|---|---|
+| 11 Offline | Start N-1 with `$env:HTTPS_PROXY` and `$env:HTTP_PROXY` set to `http://127.0.0.1:9` and no `DAQIFI_UPDATE_FEED`. Press Check now three times. Read the app log (`%LOCALAPPDATA%\DAQiFi\Logs`) and look for new files in `%LOCALAPPDATA%\DAQiFi\SentryCache`. |
+| 12 Dropped connection | Mode `truncate`, Download update. Then mode `ok`, Try again, Restart to update. |
+| 13 Corrupt package | Mode `corrupt`, Download update. Read `%LOCALAPPDATA%\velopack\velopack_Daqifi.App.log` for the checksum error. |
+| 14 Locked DLL | Mode `ok`, download until "is ready". From a separate process, open `current\Avalonia.Base.dll` with `[IO.File]::Open(<path>, 'Open', 'Read', 'Read')` and hold it for 2 minutes. Press Restart to update. |
+| 15 Locked manifest | The same, with `current\sq.version` opened with share `None`. |
+| 16 Second copy | With N-1 running, start a second copy, download, press Restart to update; then close the other copy and press it again. |
+
+Velopack's updater writes to `%LOCALAPPDATA%\velopack\velopack.log` and
+`velopack_Daqifi.App.log`; read them for every failure row.
+
+### After publication (rows 2 and 10)
+
+Do these only after N is published.
+
+1. Uninstall every test copy, then install N-1 again from its MSI. Do not use a copy that the
+   local feed already updated.
+2. Make sure that `DAQIFI_UPDATE_FEED` is not set: remove it from the shell
+   (`Remove-Item Env:DAQIFI_UPDATE_FEED`) and check that it is not a user or machine variable
+   (`[Environment]::GetEnvironmentVariable('DAQIFI_UPDATE_FEED', 'User')` and `'Machine'` both
+   return nothing). Otherwise the app tests the local feed again.
+3. Stop the local feed process, so that a missed variable fails instead of passing.
+4. Start N-1 and wait until the update notification shows.
+5. Row 2: `uia.ps1 -Press Settings`. Settings → UPDATES must show the release notes of N.
+6. Row 10: `uia.ps1 -Press 'Download update'`, wait for "is ready" (from GitHub this takes
+   longer than from the local feed), and `uia.ps1 -Press 'Restart to update'`. Then do the
+   checks of step 7 above for the version, the Apps entry and the elevation.
+7. Record rows 2 and 10 in the "After publication" table of the run.
+
+### Withdrawing a bad release
+
+Do this if a row after publication fails, or if users report that N breaks the update.
+
+- **Do not use the pre-release flag for this.** The app reads GitHub pre-releases when its own
+  version is a pre-release (`VelopackAppUpdateService`, `prerelease: IsPrerelease()`). A beta
+  release is a pre-release already, so the flag changes nothing for beta users. On a stable
+  release, the flag hides N only from stable copies; beta copies still find it.
+- **To withdraw N for all users,** the release owner turns it back into a draft:
+  `gh release edit <tag> --draft=true`. The app reads releases from the GitHub API with no token,
+  and that API does not list drafts, so no copy finds N. The release files stay, so you can
+  publish N again later. After the edit, read the tag back
+  (`gh release view <tag> --json tagName,isDraft`): an edit to a draft can move its tag.
+- **Check the result** from an affected N-1 copy, set up as in "After publication" (no
+  `DAQIFI_UPDATE_FEED`). Press Check now in Settings → UPDATES. It must say "Up to date", not
+  offer N.
+- **Withdrawal stops new offers only.** A running N-1 copy that already downloaded N still shows
+  "DAQiFi N is ready." with Restart to update. The button installs the package from the last
+  check, with no new request to GitHub. The offer goes away only after the copy's next successful
+  check: 30 s after start-up, every 6 hours, or Check now. Auto-apply at start-up is off
+  (`Program.cs`), so a copy that closes without a restart does not install N. Tell users who see
+  "N is ready" to press Check now in Settings → UPDATES before they restart: the offer must change
+  to "Up to date". A check that fails (offline) keeps the offer.
+- **Copies that already have N keep it.** Velopack does not install an older version over a newer
+  one. Fix them with N+1.
+- If N is a stable release that is already in winget-pkgs, also ask for its removal there.
+  WinGet reads its own manifests, not the update feed, so they still list N.
+
+### Afterwards
+
+Stop the feed process, uninstall the test copies, and delete the test folder. Remove the user
+variable: `[Environment]::SetEnvironmentVariable('DAQIFI_SENTRY_ENVIRONMENT', $null, 'User')`.
+Record the run in the Results section above: the date, the versions, the machine and every row,
+with the draft gate and the rows after publication in separate tables.
