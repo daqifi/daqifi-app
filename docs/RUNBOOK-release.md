@@ -89,14 +89,33 @@ never the branch the run starts from.
 The run creates the release as a **draft** and attaches the Windows MSI, both update packages
 and the update feeds. Three things are worth looking at rather than assuming:
 
-- **The `Pack the MSI` step logs `Using Azure Trusted Signing (endpoint: …)`.** If instead the
-  `Decide what signs this build` step wrote a notice saying nothing is configured to sign, the
-  release is unsigned and the run still went green. That is on purpose — a fork must still
-  build — which is exactly why it has to be read.
-- **`Name the certificate to sign with` echoes the metadata** it wrote, including the profile.
-  Confirm it is the profile you meant.
+- **`Decide and check what signs this build` echoes the metadata it wrote**, including the
+  certificate profile. It is the first step after the checkout, it has no condition of its own,
+  and it is the only place the signer is decided. Confirm the profile is the one you meant.
+- **`Pack the MSI` logs `Using Azure Trusted Signing (endpoint: …)`.** If instead it wrote
+  `::notice::Nothing is configured to sign this build`, the release is unsigned and the run
+  still went green. A **prerelease** is allowed to do that — a fork must still build — which is
+  exactly why the line has to be read rather than assumed. A **stable** tag with no signer is
+  refused outright, in the step above (see the refusals below).
 - **The MSI's Digital Signatures tab says `DAQiFi, LLC`** once the production profile is in use.
   This is #342's acceptance check and it needs a real download on a clean machine.
+
+One case breaks the rule above: if `WINDOWS_SIGN_PARAMS` is set, that certificate signs instead
+of Artifact Signing, and the pack log carries **no** `Using Azure Trusted Signing` line even
+though the build is signed. The decide step says so (`WINDOWS_SIGN_PARAMS is set; signing with
+that certificate, not Artifact Signing`). That override is also the one signing path that can
+involve credentials of its own, so the "nothing to store or renew" above is true of Artifact
+Signing and not of it. Nothing uses it today.
+
+### Refusals you can hit, and what each means
+
+All three stop the run before anything is packaged:
+
+| Message | Cause |
+| --- | --- |
+| `… is a stable release and nothing is configured to sign it` | no signer at all, usually a `release` environment that was deleted and recreated empty |
+| `… must be signed by daqifi-public-trust, but SIGNING_CERT_PROFILE is '…'` | still on the test profile; see the profile section above |
+| `SIGNING_CERT_PROFILE is unset on the release environment` | the variable is missing while the Azure secrets are present |
 
 ### 4. Test the update while it is still a draft
 
