@@ -18,8 +18,8 @@ Apple's rules for this case (read on 2026-12-01):
 
 ```mermaid
 flowchart TD
-  E[Multicast entitlement approved<br/>build carries it] --> V[Film the demo video<br/>on a physical iPhone]
-  P[Privacy policy update published<br/>daqifi-wp 28] --> S
+  E[Multicast entitlement approved<br/>requested 2026-12-01<br/>build carries it] --> V[Film the demo video<br/>on a physical iPhone]
+  P[Privacy policy update published<br/>done 2026-12-01] --> S
   V --> F[Fill the placeholders in the notes]
   F --> S[Enter App Review Information<br/>attach the video]
   Sh[Screenshots uploaded] --> S
@@ -30,8 +30,8 @@ flowchart TD
 
 | # | Item | Why | State on 2026-12-01 |
 |---|---|---|---|
-| 1 | The multicast entitlement is approved, and the build that goes to review carries it (`apple-multicast-entitlement-request.md`, daqifi-app#104). | Without it, "Scan for devices" finds nothing on a real iPhone. The video must show the scan, and the notes and the description say that the app finds devices. | Not known to be requested. Only the Account Holder can submit the form. |
-| 2 | The privacy policy update is published (daqifi-wp#28). | The live policy calls an error report "anonymous". The App Privacy answers and the description say that a report carries an installation ID and, when a device is connected, its serial number. Guideline 5.1.1 requires the privacy policy to identify the data that the app collects. | daqifi-wp#28 is open. |
+| 1 | The multicast entitlement is approved, and the build that goes to review carries it (`apple-multicast-entitlement-request.md`, daqifi-app#104). | Without it, "Scan for devices" finds nothing on a real iPhone. The video must show the scan, and the notes and the description say that the app finds devices. | Requested by the Account Holder on 2026-12-01. Apple has not answered yet. |
+| 2 | The privacy policy update is published (daqifi-wp#28). | Before the update, the live policy called an error report "anonymous". The App Privacy answers and the description say that a report carries an installation ID and, when a device is connected, its serial number. Guideline 5.1.1 requires the privacy policy to identify the data that the app collects. | Done: the live policy describes the installation ID and the serial number since 2026-12-01 (checked on the page). |
 | 3 | The screenshots in `store/ios/` are uploaded. | A version without screenshots cannot be submitted. | Not uploaded. |
 | 4 | The build is from `main` with the iOS 15 minimum (daqifi-app#750) and the Live Graph layout (daqifi-app#742). | Earlier builds are refused at upload (ITMS-90475) or do not match the screenshots. | #742 is merged. #750 is open. |
 | 5 | Decide about "iPhone and iPad Apps on Apple Silicon Macs" and "Apple Vision Pro" availability. | App Store Connect turned both on by default. Nobody has run the app on either. | Open. Test the app on each, or turn it off in Pricing and Availability. |
