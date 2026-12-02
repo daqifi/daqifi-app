@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
   <!-- Windows-only manifest; ignored on other platforms. -->
-  <assemblyIdentity version="4.0.0.0" name="Daqifi.Avalonia.Desktop"/>
+  <assemblyIdentity version="4.0.1.0" name="Daqifi.Avalonia.Desktop"/>
   <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
     <application>
       <!-- Windows 10 and 11 -->
