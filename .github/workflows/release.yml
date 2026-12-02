@@ -267,23 +267,30 @@ jobs:
       #
       # A run without AZURE_CLIENT_ID still builds, and ships unsigned. That is what a fork gets,
       # and what this repo got before the release environment existed.
-      - name: Decide whether this run can sign
+      # WINDOWS_SIGN_PARAMS is checked here and not only at pack time, because the two paths are
+      # exclusive: if the override is signing, Artifact Signing must not even sign in, or a run
+      # that overrides it fails on a profile it was never going to use.
+      - name: Decide what signs this build
         id: signing
         env:
           # Read through env rather than `if: secrets.AZURE_CLIENT_ID != ''`, because the secrets
           # context is not available in a step-level if: there the expression is always false.
           CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          SIGN_PARAMS: ${{ secrets.WINDOWS_SIGN_PARAMS }}
         run: |
           set -euo pipefail
-          if [ -n "${CLIENT_ID}" ]; then
-            echo 'enabled=true' >> "$GITHUB_OUTPUT"
+          if [ -n "${SIGN_PARAMS}" ]; then
+            echo 'azure=false' >> "$GITHUB_OUTPUT"
+            echo "::notice::WINDOWS_SIGN_PARAMS is set; signing with that certificate, not Artifact Signing."
+          elif [ -n "${CLIENT_ID}" ]; then
+            echo 'azure=true' >> "$GITHUB_OUTPUT"
           else
-            echo 'enabled=false' >> "$GITHUB_OUTPUT"
-            echo "::notice::No Artifact Signing identity is configured; everything ships unsigned."
+            # No notice here: the pack step emits the unsigned one.
+            echo 'azure=false' >> "$GITHUB_OUTPUT"
           fi
 
       - name: Sign in to Azure
-        if: steps.signing.outputs.enabled == 'true'
+        if: steps.signing.outputs.azure == 'true'
         uses: azure/login@v2
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
@@ -291,7 +298,7 @@ jobs:
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
       - name: Name the certificate to sign with
-        if: steps.signing.outputs.enabled == 'true'
+        if: steps.signing.outputs.azure == 'true'
         env:
           PROFILE: ${{ vars.SIGNING_CERT_PROFILE }}
         run: |
