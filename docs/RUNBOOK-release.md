@@ -22,7 +22,7 @@ It does not repeat what is already written down:
 | **Linux** | AppImage + update package, unsigned by design. Full path. |
 | **macOS** | **Not in the pipeline.** Blocked on #350, itself blocked on #109. A macOS build is still a hand build, and an un-notarized one will not launch from a download. |
 | **Android / iOS** | Out of scope by store policy — see #341. |
-| **WinGet** | Manifests are built and checked on every stable release. The pull request is **not** opened until `WINGET_TOKEN` exists and `DAQiFi.DAQiFi` is already in winget-pkgs. Without it the job writes a notice and succeeds. |
+| **WinGet** | Manifests are built and checked on every stable release. The workflow opens the winget-pkgs pull request whenever `WINGET_TOKEN` exists; without it the job writes a notice and succeeds. The workflow does **not** check that `DAQiFi.DAQiFi` is already in winget-pkgs, so the order is an operator step: leave `WINGET_TOKEN` unset until the first submission, made by hand, is merged. |
 
 ## One-time state, and who holds it
 
@@ -86,8 +86,19 @@ never the branch the run starts from.
 
 ### 3. Read the run before trusting it
 
-The run creates the release as a **draft** and attaches the Windows MSI, both update packages
-and the update feeds. Three things are worth looking at rather than assuming:
+The run creates the release as a **draft**. The Windows job creates it and attaches the MSI, its
+update package and its feed; a separate job, **Attach the Linux AppImage**, adds the Linux files
+afterwards and can still be running or fail when the Windows files are already there. Wait until
+the whole Release workflow has succeeded, then check that the draft has all eight files:
+
+- `DAQiFi-<version>-win-x64.msi` and `DAQiFi-<version>-linux-x64.AppImage`
+- `Daqifi.App-<version>-full.nupkg` and `Daqifi.App-<version>-linux-full.nupkg`
+- `releases.win.json`, `RELEASES`, `releases.linux.json` and `RELEASES-linux`
+
+Do not publish before that: after publication the Linux attach step refuses the release, and the
+correction is a new version.
+
+Four things in the Windows job are worth looking at rather than assuming:
 
 - **`Decide and check what signs this build` echoes the metadata it wrote**, including the
   certificate profile. It is the first step after the checkout, it has no condition of its own,
@@ -97,8 +108,17 @@ and the update feeds. Three things are worth looking at rather than assuming:
   still went green. A **prerelease** is allowed to do that — a fork must still build — which is
   exactly why the line has to be read rather than assumed. A **stable** tag with no signer is
   refused outright, in the step above (see the refusals below).
-- **The MSI's Digital Signatures tab says `DAQiFi, LLC`** once the production profile is in use.
-  This is #342's acceptance check and it needs a real download on a clean machine.
+- **`Check the MSI's signature` prints what `Get-AuthenticodeSignature` reports** for the
+  packed MSI, before anything is uploaded. When a signer is configured it refuses an MSI that is
+  not signed by `DAQiFi, LLC`, and for a stable release one whose status is not `Valid`. A
+  prerelease on the test profile passes with an untrusted status (`UnknownError` or
+  `NotTrusted`), as expected.
+- **A downloaded MSI is trusted on a clean Windows machine** once the production profile is in
+  use. This is #342's acceptance check. The test and the production profiles carry the same
+  publisher name, so the name alone does not prove trust. Download the MSI from the release, then:
+  `Get-AuthenticodeSignature .\DAQiFi-<version>-win-x64.msi | Format-List Status, SignerCertificate`.
+  `Status` must be `Valid` and the signer `DAQiFi, LLC`. Then also check the MSI's Digital
+  Signatures tab, and that the installer shows `DAQiFi, LLC` as the publisher.
 
 One case breaks the rule above: if `WINDOWS_SIGN_PARAMS` is set, that certificate signs instead
 of Artifact Signing, and the pack log carries **no** `Using Azure Trusted Signing` line even
@@ -109,13 +129,21 @@ Signing and not of it. Nothing uses it today.
 
 ### Refusals you can hit, and what each means
 
-All three stop the run before anything is packaged:
+These three stop the run before anything is packaged:
 
 | Message | Cause |
 | --- | --- |
 | `… is a stable release and nothing is configured to sign it` | no signer at all, usually a `release` environment that was deleted and recreated empty |
 | `… must be signed by daqifi-public-trust, but SIGNING_CERT_PROFILE is '…'` | still on the test profile; see the profile section above |
 | `SIGNING_CERT_PROFILE is unset on the release environment` | the variable is missing while the Azure secrets are present |
+
+These stop the run after packing, before anything is uploaded (`Check the MSI's signature`):
+
+| Message | Cause |
+| --- | --- |
+| `A signer was configured, but the packed MSI has no signature` | vpk did not sign; read the `Pack the MSI` log |
+| `The packed MSI is signed by '…', not 'DAQiFi, LLC'` | a different certificate signed, for example through `WINDOWS_SIGN_PARAMS` |
+| `… Windows reports its signature as '…', not Valid` | a stable release signed by the test profile or by an untrusted certificate |
 
 ### 4. Test the update while it is still a draft
 
@@ -128,7 +156,16 @@ from having nothing to offer.
 The draft's notes say "Notes to follow" — replace them. Publishing a **stable** release fires
 the WinGet workflow; publishing a prerelease does not.
 
-Then the two rows of `RUNBOOK-updates.md` that only a published release can exercise.
+Then the two rows of `RUNBOOK-updates.md` that only a published release can exercise (rows 2
+and 10). Start them from an installed version that is **eligible** for the new release:
+
+- A published **prerelease**: start from an older prerelease, for example `4.0.1-beta.1` for
+  `4.0.1-beta.2`. A stable installation reads stable releases only, so it never offers a
+  prerelease, and the rows would fail although the release is good.
+- A published **stable** release: start from the previous stable release, or from a prerelease
+  of it.
+
+Record both versions with the results.
 
 ## You get one attempt per tag
 
@@ -154,10 +191,11 @@ Two related refusals, both recoverable:
 - [ ] #755 merged, so the pipeline signs at all
 - [ ] one prerelease run signed with the test profile, log read
 - [ ] `SIGNING_CERT_PROFILE` flipped to `daqifi-public-trust`
-- [ ] one prerelease run signed with the production profile, and a downloaded MSI showing
-      `DAQiFi, LLC` on a clean Windows machine (#342)
+- [ ] one prerelease run signed with the production profile, and a downloaded MSI whose
+      `Get-AuthenticodeSignature` reports `Status` `Valid` and the signer `DAQiFi, LLC` on a clean
+      Windows machine (#342)
 - [ ] `RUNBOOK-updates.md` run for that pair of releases (#352)
-- [ ] WinGet: first submission by hand, then `WINGET_TOKEN` (installer/winget/README.md)
+- [ ] WinGet: first submission by hand; set `WINGET_TOKEN` only after it is merged (installer/winget/README.md)
 
 SmartScreen is worth one sentence of expectation management: a trusted signature removes
 "Unknown publisher", it does not remove the SmartScreen prompt. Reputation accrues with download
