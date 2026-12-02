@@ -30,9 +30,11 @@ flowchart LR
 
 ### 2026-12-01: v4.0.0-beta.2 → v4.0.0
 
-The first update from a pre-release to a stable release. For Windows, v4.0.0 (`4c37d4c5`) has the
-same app code as beta.2: since beta.2, only the iOS project and documentation changed. Same VM
-and the same tools as the beta.1 → beta.2 run. Run ID `update-test-20261202`.
+The first update from a pre-release to a stable release. v4.0.0 (`4c37d4c5`) has the same Windows
+application and updater code as beta.2. Other files changed since beta.2: the iOS project, the
+documentation, the WinGet manifest generator, its tests and the beta.1 template (the
+`AppsAndFeaturesEntries` values of #746; the beta.2 tag still has the old values), and the
+update-test scripts in `tools/update-test/windows/`. Same VM as the beta.1 → beta.2 run. Run ID `update-test-20261202`.
 
 #### Draft gate (local feed)
 
@@ -46,16 +48,23 @@ and the same tools as the beta.1 → beta.2 run. Run ID `update-test-20261202`.
 | 7 | Data folder kept (a marker file in it) | Pass | Pass |
 | 8 | Uninstall after the self-update | Pass: no install folder, no Apps entry, data folder kept | Pass, but 82.9 MB stay in `%LOCALAPPDATA%\Daqifi.App` (#747) |
 | 9 | A Sentry session from the updated installation carries N | Pass: environment `update-test-20261202-user` has one session of `4.0.0+4c37d4c5…` (read from Sentry's sessions API in a signed-in browser). Its status is `abnormal`. The beta.2 session before the update is `abnormal` too (see the note below the table) | Pass: `update-test-20261202-machine` has one `4.0.0+4c37d4c5…` session, status `healthy`. The beta.2 session before the update is `abnormal` |
-| 11–16 | Failure paths | Not repeated: the update code is unchanged since the beta.1 → beta.2 run, where they passed | Not repeated |
+| 11–16 | Failure paths | Not repeated (the updater code is unchanged). In the beta.1 → beta.2 run, rows 11 to 14 and 16 passed and row 15 was **partial**: with `current\sq.version` locked, Velopack did not relaunch DAQiFi | **Not verified**: no run has tested the failure paths on a machine install |
 | 17 | N reads the data of N-1 | **Partly**: a setting changed in beta.2 (CSV delimiter to semicolon) is kept in N. Profiles and sessions not tested | The same setting kept |
 | — | N checks again | "Up to date" (N is stable, so it reads stable releases only) | — |
 
-**Sentry marks each N-1 session `abnormal` when Restart to update ends it.** Velopack's
-`ApplyUpdatesAndRestart` exits the process itself, so the app's `Exit` handler, which calls
-`AppLogger.Shutdown()` and ends the Sentry session, does not run. The SDK then reports the open
-session as `abnormal` at the next start. Both beta.2 sessions in this run show this. So every
-update lowers the N-1 release's healthy-session rate in Sentry, although nothing crashed.
-daqifi-app#753 (merged after the v4.0.0 tag) ends the session before the restart. Updates from
+**Sentry marks each N-1 session `abnormal` when Restart to update ends it.** Two causes, in both
+beta.2 and v4.0.0:
+
+- `AppLogger.Shutdown()` flushes and disposes the SDK, but it does not call `EndSession`. Sentry
+  7.1.0 does not end a desktop session on dispose or at process exit, so it keeps the session open
+  and reports it as `abnormal` at the next start. This applies to a normal close too.
+- On Restart to update, Velopack's `ApplyUpdatesAndRestart` exits the process itself, so the app's
+  `Exit` handler, which calls `AppLogger.Shutdown()`, does not run at all.
+
+Both beta.2 sessions in this run show this. So every update lowers the N-1 release's
+healthy-session rate in Sentry, although nothing crashed. daqifi-app#753 (merged after the v4.0.0
+tag) makes two changes: `AppLogger.Shutdown()` ends the session as exited, and the updater
+hand-off runs that clean-up after `Update.exe` starts and before the process exits. Updates from
 4.0.0 still show this, because the N-1 copy runs the old code.
 
 #### After publication (GitHub)
@@ -74,10 +83,12 @@ update.** The cause is the test, not the release. The app writes the version tha
 `update-attempt` in the data folder before the restart, and the new copy deletes the file after
 its first check that works. Uninstall keeps the data folder. A file from the draft gate that said
 `4.0.0` must still have been there (the message shows only then), so the new beta.2 copy read it as a failed install of 4.0.0. The app
-deleted the file when it read it, and Try again downloaded and installed normally. A user can see
-the same message only after an uninstall and a reinstall of an earlier version, and one press of
-Try again clears it. For the next run, delete `%LOCALAPPDATA%\DAQiFi\update-attempt` before the
-installation in step 1.
+deleted the file when it read it, and Try again downloaded and installed normally. This
+explanation applies only to this test set-up. In normal use the message means that an install
+did not happen: for example, a cancelled administrator prompt or a locked file (row 14). In that
+case, read `%LOCALAPPDATA%\velopack\velopack_Daqifi.App.log` and correct the cause before you
+press Try again. Try again only downloads again; installing still needs Restart to update. For
+the next run, delete `%LOCALAPPDATA%\DAQiFi\update-attempt` before the installation in step 1.
 
 ### 2026-11-30: v4.0.0-beta.1 → v4.0.0-beta.2
 
@@ -132,10 +143,9 @@ Per-user install only. This simulates a withdrawal: the GitHub step (back to a d
 
 ### Not tested yet
 
-- **Data readability (row 17):** that N opens the settings, profiles and recorded sessions of
-  N-1. Row 7 shows only that the data folder stays.
-- **Sentry attribution (row 9):** a session from the updated VM, in an environment for this run and scope,
-  that carries N.
+- **Data readability (row 17):** that N loads a saved profile of N-1, and opens and exports a
+  session that N-1 recorded. A changed setting (the CSV delimiter) is verified in the v4.0.0 run.
+  Row 7 shows only that the data folder stays.
 - **Disk full** during the download.
 - **Skipping versions** (N-3 → N): there are only two Velopack releases so far.
 - **The restart gates on real hardware:** a restart must not occur during a logging session or a
@@ -145,7 +155,7 @@ Per-user install only. This simulates a withdrawal: the GitHub step (back to a d
 - **Linux:** each release run of `linux-appimage.yml` applies the new package over an older
   AppImage ("Update the AppImage from an older version"). A real desktop update from N-1 has not
   been done.
-- The machine install for rows 11 to 16, and for the rows after publication.
+- The machine install for rows 11 to 16 (in no run), and for the rows after publication.
 
 ## How to run it (Windows)
 
