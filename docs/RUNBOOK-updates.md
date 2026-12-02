@@ -28,6 +28,28 @@ flowchart LR
 
 ## Results
 
+### 2026-12-01: v4.0.0-beta.2 → v4.0.0
+
+The first update from a pre-release to a stable release. For Windows, v4.0.0 (`4c37d4c5`) has the
+same app code as beta.2: since beta.2, only the iOS project and documentation changed. Same VM
+and the same tools as the beta.1 → beta.2 run. Run ID `update-test-20261202`.
+
+#### Draft gate (local feed)
+
+| # | Test | Per-user install | Machine install |
+|---|---|---|---|
+| 1 | N-1 finds N, about 30 s after start | Pass (about 35 s) | Pass |
+| 3 | Download, size and SHA-256 | Pass (80,745,195 bytes; the package in `packages\` has the release digest) | Pass; the package goes to the user's `%LOCALAPPDATA%\Daqifi.App` (#747) |
+| 4 | Elevation | Not needed | The app's "Update" dialog says "Installing needs administrator permission. Windows will ask when DAQiFi restarts." While the dialog is open, the status line says "Restart when DAQiFi's other windows are closed" (the dialog is the other window). OK, then the UAC prompt for `Update.exe` (publisher Unknown); a person clicked Yes |
+| 5 | Restart to update relaunches as N | Pass, not elevated | Pass, not elevated |
+| 6 | Apps entry DisplayVersion is N | Pass | Pass. The hidden Windows Installer entry stays at beta.2's product code, as before |
+| 7 | Data folder kept (a marker file in it) | Pass | Pass |
+| 8 | Uninstall after the self-update | Pass: no install folder, no Apps entry, data folder kept | Pass, but 82.9 MB stay in `%LOCALAPPDATA%\Daqifi.App` (#747) |
+| 9 | A Sentry session from the updated installation carries N | **Not verified.** Sentry had no `4.0.0+4c37d4c5…` release about 5 minutes after the update, and its release-health data was empty for beta.2 as well | — |
+| 11–16 | Failure paths | Not repeated: the update code is unchanged since the beta.1 → beta.2 run, where they passed | Not repeated |
+| 17 | N reads the data of N-1 | **Partly**: a setting changed in beta.2 (CSV delimiter to semicolon) is kept in N. Profiles and sessions not tested | The same setting kept |
+| — | N checks again | "Up to date" (N is stable, so it reads stable releases only) | — |
+
 ### 2026-11-30: v4.0.0-beta.1 → v4.0.0-beta.2
 
 Test machine: Parallels Windows 11 ARM64 VM (the app runs under x64 emulation). Controls pressed
