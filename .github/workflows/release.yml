@@ -134,6 +134,20 @@ jobs:
         with:
           ref: ${{ needs.version.outputs.sha }}
 
+      # The signing helper comes from the commit that supplied THIS workflow (github.workflow_sha),
+      # not from the tag the app is built from. A workflow_dispatch that rebuilds an older tag
+      # checks out that tag above, and a tag made before windows_signing.py existed (v4.0.0-beta.2,
+      # say) has no helper at all, so the run would stop before packaging. The same applies to a
+      # fix to the helper made after a tag: the rebuild must use the fixed rules. On a tag push the
+      # two commits are the same one. Only .github/scripts is checked out, into its own folder, so
+      # nothing here can change what the app is built from.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .release-tools
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
       # Signing is decided and validated FIRST, before the minutes of restore, publish and pack,
       # so a misconfigured release environment fails in seconds rather than at the end. Only the
       # Azure sign-in waits until just before packing, further down: its token is good for about
@@ -148,7 +162,8 @@ jobs:
       # Its whole output is SIGN_METADATA: set means Artifact Signing signs this build, unset
       # means it does not, and no second flag restates that downstream.
       #
-      # The rules live in .github/scripts/windows_signing.py ("decide"), not here, so that
+      # The rules live in .github/scripts/windows_signing.py ("decide"), loaded from the
+      # workflow's own commit (see the checkout above), not here in shell, so that
       # test_windows_signing.py runs every case in PR CI ("CI script self-tests") with dummy
       # values. Before that, this step was the only place they ran: a tag push.
       - name: Decide and check what signs this build
@@ -161,7 +176,7 @@ jobs:
           PROFILE: ${{ vars.SIGNING_CERT_PROFILE }}
         run: |
           set -euo pipefail
-          python .github/scripts/windows_signing.py decide \
+          python .release-tools/.github/scripts/windows_signing.py decide \
             --metadata-out "${RUNNER_TEMP}/artifact-signing.json" >> "$GITHUB_ENV"
 
       # From global.json, never a floating 10.0.x: the SDK patch decides package versions the
@@ -355,7 +370,7 @@ jobs:
           $signer = if ($s.SignerCertificate) { $s.SignerCertificate.GetNameInfo('SimpleName', $false) } else { '' }
           Write-Host "Get-AuthenticodeSignature: $($s.Status): $($s.StatusMessage)"
           # --signer=<name> and not two arguments, so an empty name (no signature) still parses.
-          python .github/scripts/windows_signing.py verify --status "$($s.Status)" "--signer=$signer"
+          python .release-tools/.github/scripts/windows_signing.py verify --status "$($s.Status)" "--signer=$signer"
           exit $LASTEXITCODE
 
       - name: Collect the release files
