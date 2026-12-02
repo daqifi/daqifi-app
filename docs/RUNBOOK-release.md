@@ -39,8 +39,19 @@ None of this is in the repository, so it is invisible until it fails.
 There is no key, no `.pfx` and no password anywhere in that list, and nothing to renew. Artifact
 Signing keeps the certificate in Microsoft's service, where it lasts three days and rotates on
 its own; a release run proves who it is with the run's own OIDC token. If signing ever breaks,
-the thing to check is the federated credential's subject — `repo:daqifi/daqifi-app:environment:release`
-— which is why the Windows job declares that environment.
+the thing to check is the federated credential's subject —
+`repo:daqifi@23706072/daqifi-app@1297869314:environment:release` — which is why the Windows job
+declares that environment.
+
+The subject uses `name@id` for the owner and the repo, because the repo uses GitHub's immutable
+subject. The plain form `repo:daqifi/daqifi-app:environment:release` does not match, and the
+"Sign in to Azure" step then fails with `AADSTS700213: No matching federated identity record`.
+The step log prints the subject that the token presented, on the line `subject claim -`. To read
+the form that the repo uses:
+
+```bash
+gh api repos/daqifi/daqifi-app/actions/oidc/customization/sub
+```
 
 ## The signing profile: test until proven, then production
 

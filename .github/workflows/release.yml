@@ -110,7 +110,10 @@ jobs:
     needs: version
     runs-on: windows-latest
     # Artifact Signing's federated credential names this environment in its subject
-    # (repo:daqifi/daqifi-app:environment:release), and that is why there is one. A credential
+    # (repo:daqifi@23706072/daqifi-app@1297869314:environment:release), and that is why there is
+    # one. The repo uses GitHub's immutable subject, so the token names the owner and the repo by
+    # name@id; a credential with the plain repo:daqifi/daqifi-app form is refused (AADSTS700213).
+    # Read the form with: gh api repos/daqifi/daqifi-app/actions/oidc/customization/sub. A credential
     # keyed to a ref could not cover both a v* tag push and a workflow_dispatch from a branch,
     # because a subject cannot wildcard refs/tags/v*. The environment also holds the AZURE_* ids
     # and SIGNING_CERT_PROFILE, so no part of signing is repo-wide, and a protection rule can
