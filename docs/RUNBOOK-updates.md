@@ -28,6 +28,49 @@ flowchart LR
 
 ## Results
 
+### 2026-12-02: v4.0.0-beta.2 → v4.0.1-beta.2 (the first signed release)
+
+The first release that the pipeline signed with the production profile of Artifact Signing
+(#342). v4.0.1-beta.2 is `cc65bbfa`. Since v4.0.0 it adds the signing pipeline (#755) and the
+Sentry session fix (#753). N-1 is v4.0.0-beta.2, not v4.0.0: a stable installation reads stable
+releases only, so it does not see a prerelease. The update skips v4.0.0, because the feed offers
+the newest release only. Same VM as the earlier runs (Windows 11 ARM64, x64 app through
+emulation). Run ID `update-test-20261202-401`.
+
+Before the update test, `Get-AuthenticodeSignature` in the VM read the downloaded MSI (SHA-256
+equal to the release digest) as `Valid`, signer `DAQiFi, LLC`, timestamped by Microsoft Public
+RSA Time Stamping Authority, chain to Microsoft Identity Verification Root Certificate Authority
+2020.
+
+#### Draft gate (local feed)
+
+| # | Test | Per-user install | Machine install |
+|---|---|---|---|
+| 1 | N-1 finds N, about 30 s after start | Pass (about 41 s) | Pass (about 35 s) |
+| 3 | Download, size and SHA-256 | Pass (81,561,079 bytes; the package in `packages\` has the release digest) | Pass; the package goes to the user's `%LOCALAPPDATA%\Daqifi.App` (#747) |
+| 4 | Elevation | Not needed | The "Update" dialog says that installing needs administrator permission; OK, then the UAC prompt for `Update.exe`. **The prompt shows "Verified publisher: DAQiFi, LLC"** (it said Unknown in every earlier run). The installed `Update.exe` of N-1 is unsigned, so the prompt is for the signed `Update.exe` of N. A person clicked Yes |
+| 5 | Restart to update relaunches as N | Pass, not elevated | Pass, not elevated |
+| 6 | Apps entry DisplayVersion is N | Pass | Pass. The hidden Windows Installer entry stays at beta.2's product code, as before |
+| 7 | Data folder kept (a marker file in it) | Pass | Pass |
+| 8 | Uninstall after the self-update | Pass: no install folder, no Apps entry, data folder kept | Pass, but 87.7 MB stay in `%LOCALAPPDATA%\Daqifi.App` (#747) |
+| 9 | A Sentry session from the updated installation carries N | Pass: `update-test-20261202-401-user` has one `4.0.1-beta.2+cc65bbfa…` session, status **`healthy`** (the copy was closed normally, so #753 ended it). The beta.2 session before the update is `abnormal` (beta.2 has no #753) | Pass: `update-test-20261202-401-machine` has one N session, `healthy`; the beta.2 session is `abnormal` |
+| — | Signatures after the update (new in this run) | `Update.exe`, `DAQiFi.exe`, and in `current\` `Daqifi.Avalonia.Desktop.exe`, `Daqifi.Avalonia.Desktop.dll`, `Daqifi.Avalonia.dll` and `Daqifi.Core.dll`: all `Valid`, `DAQiFi, LLC`. Before the update, the same files of beta.2 are `NotSigned` | The same six files, all `Valid`, `DAQiFi, LLC` |
+| 11–16 | Failure paths | Not repeated. These rows test the updater of N-1, and N-1 is the same beta.2 as in the v4.0.0 run | **Not verified** (no run has tested them on a machine install) |
+| 17 | N reads the data of N-1 | **Partly**: the CSV delimiter set to semicolon in beta.2 is kept in N. Profiles and sessions not tested | **Partly**: the delimiter changed back to comma in beta.2 is kept in N |
+| — | N checks again | "Up to date" | "Up to date" |
+
+#### After publication (GitHub)
+
+Per-user install only. v4.0.1-beta.2 was published as a prerelease at 23:04 UTC on 2026-12-02.
+A new beta.2 installation from its MSI, with `DAQIFI_UPDATE_FEED` not set in the shell, the user
+or the machine, with the local feed stopped (port 8765 closed), and with no `update-attempt` file.
+Environment `update-test-20261202-401-live`.
+
+| # | Test | Per-user install |
+|---|---|---|
+| 2 | Release notes of N in Settings → UPDATES | Pass: the v4.0.1-beta.2 notes from GitHub, then the notes of v4.0.0, which the update skips. |
+| 10 | Download and Restart to update from GitHub | Pass: beta.2 found 4.0.1-beta.2 by itself in less than 45 s. The download took less than 10 s; the package is 81,561,079 bytes with the release's SHA-256. It relaunched as 4.0.1-beta.2, not elevated. The Apps entry shows 4.0.1-beta.2, the marker was kept, the six files are `Valid` / `DAQiFi, LLC`, and N says "Up to date" |
+
 ### 2026-12-01: v4.0.0-beta.2 → v4.0.0
 
 The first update from a pre-release to a stable release. v4.0.0 (`4c37d4c5`) has the same Windows
@@ -147,7 +190,8 @@ Per-user install only. This simulates a withdrawal: the GitHub step (back to a d
   session that N-1 recorded. A changed setting (the CSV delimiter) is verified in the v4.0.0 run.
   Row 7 shows only that the data folder stays.
 - **Disk full** during the download.
-- **Skipping versions** (N-3 → N): there are only two Velopack releases so far.
+- **Skipping versions** further than one release: the v4.0.1-beta.2 run skips v4.0.0 (N-2 → N
+  with a full package). A longer skip has not been tested.
 - **The restart gates on real hardware:** a restart must not occur during a logging session or a
   firmware update. Unit tests cover the gates; a run with a Nyquist connected in the VM does not
   exist yet.
