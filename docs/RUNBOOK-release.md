@@ -67,10 +67,42 @@ proves OIDC, the certificate profile and vpk's signing path without putting a re
 an unproven pipeline. A stable tag is refused while it is set that way, so the worst case is a
 failed run and not a bad release. Prereleases are allowed either profile.
 
-Flip it once a run has signed successfully:
+Flip it once a run has signed successfully **and** the `release` environment is protected (next
+section):
 
 ```
 gh variable set SIGNING_CERT_PROFILE -R daqifi/daqifi-app --env release --body daqifi-public-trust
+```
+
+### Protect the `release` environment before the flip
+
+The federated credential trusts any job that names `environment: release` in this repository.
+Without protection on the environment, that includes a workflow on any branch: a person or a
+token with write access can push a branch with a changed workflow, dispatch it, and sign any
+file. The smoke test for #755 did exactly that from a feature branch. With the test profile this
+is harmless, because Windows does not trust that signature. With the production profile, the
+same run makes a file that Windows trusts as `DAQiFi, LLC`.
+
+Pull requests from forks cannot do this: GitHub gives them no OIDC token and no environment
+secrets. The risk is a branch in this repository, from a person, an automation or a leaked token
+with write access.
+
+Before the flip, set these on the `release` environment (Settings → Environments → release):
+
+- **Deployment branches and tags:** selected only, `main` and the tag pattern `v*`. A workflow on
+  any other branch then cannot get the token. Dispatch a rebuild with `--ref main`. This does not
+  stop a person with write access from pushing a NEW `v*` tag on changed code: the tag runs the
+  workflow from that code. Only required reviewers close that gap.
+- **Tag ruleset** for `refs/tags/v*`: block update and deletion, so that a release tag cannot be
+  moved to other code after it is pushed. This also enforces "one attempt per tag".
+- **Required reviewers** (optional): a person approves each Windows signing run. This is the only
+  setting that also stops a leaked admin token, if "Prevent self-review" is on and "Allow
+  administrators to bypass" is off. It adds one approval to each release.
+
+Check the result:
+
+```
+gh api repos/daqifi/daqifi-app/environments/release -q '{deployment_branch_policy, protection_rules, can_admins_bypass}'
 ```
 
 ## Publishing
@@ -204,6 +236,8 @@ Two related refusals, both recoverable:
 
 - [ ] #755 merged, so the pipeline signs at all
 - [ ] one prerelease run signed with the test profile, log read
+- [ ] the `release` environment limited to `main` and `v*` tags, and `v*` tags protected from
+      update and deletion (see "Protect the `release` environment before the flip")
 - [ ] `SIGNING_CERT_PROFILE` flipped to `daqifi-public-trust`
 - [ ] one prerelease run signed with the production profile, and a downloaded MSI whose
       `Get-AuthenticodeSignature` reports `Status` `Valid` and the signer `DAQiFi, LLC` on a clean
