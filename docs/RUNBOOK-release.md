@@ -120,13 +120,15 @@ Four things in the Windows job are worth looking at rather than assuming:
   exactly why the line has to be read rather than assumed. A **stable** tag with no signer is
   refused outright, in the step above (see the refusals below).
 - **`Check the MSI's signature` prints what `Get-AuthenticodeSignature` reports** for the
-  packed MSI, before anything is uploaded. When a signer is configured it refuses an MSI that is
-  not signed by `DAQiFi, LLC`, and for a stable release one whose status is not `Valid`. A
-  prerelease on the test profile passes with an untrusted status (`UnknownError` or
-  `NotTrusted`), as expected.
+  packed MSI, before anything is uploaded. The two profiles sign with different publisher
+  names: the production certificate is `DAQiFi, LLC`, and the test certificate is
+  `DAQiFi, LLC(TEST ONLY)`. When a signer is configured, the step refuses an MSI with no
+  signature or with a different signer. A prerelease can have either name, and an untrusted
+  status (`UnknownError` or `NotTrusted`) is correct for the test profile. A stable release must
+  be `DAQiFi, LLC` with the status `Valid`.
 - **A downloaded MSI is trusted on a clean Windows machine** once the production profile is in
-  use. This is #342's acceptance check. The test and the production profiles carry the same
-  publisher name, so the name alone does not prove trust. Download the MSI from the release, then:
+  use. This is #342's acceptance check. The name `DAQiFi, LLC` shows the production profile,
+  but only the status shows that Windows trusts it. Download the MSI from the release, then:
   `Get-AuthenticodeSignature .\DAQiFi-<version>-win-x64.msi | Format-List Status, SignerCertificate`.
   `Status` must be `Valid` and the signer `DAQiFi, LLC`. Then also check the MSI's Digital
   Signatures tab, and that the installer shows `DAQiFi, LLC` as the publisher.
@@ -154,6 +156,7 @@ These stop the run after packing, before anything is uploaded (`Check the MSI's 
 | --- | --- |
 | `A signer was configured, but the packed MSI has no signature` | vpk did not sign; read the `Pack the MSI` log |
 | `The packed MSI is signed by '…', not 'DAQiFi, LLC'` | a different certificate signed, for example through `WINDOWS_SIGN_PARAMS` |
+| `… signed by 'DAQiFi, LLC(TEST ONLY)', which is the test profile's certificate, and this is a stable release` | the test profile signed a stable tag |
 | `… Windows reports its signature as '…', not Valid` | a stable release signed by the test profile or by an untrusted certificate |
 
 ### 4. Test the update while it is still a draft

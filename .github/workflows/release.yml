@@ -360,9 +360,9 @@ jobs:
       # A green pack step is no evidence that anything was signed (a run with no signer packs
       # unsigned and succeeds, and WINDOWS_SIGN_PARAMS skips the profile check entirely), so the
       # MSI that is about to be uploaded is read here. windows_signing.py ("verify") decides:
-      # when a signer was configured, the MSI must be signed by DAQiFi, LLC; a stable release must
-      # also have a signature Windows trusts (Status Valid), which the test profile's does not,
-      # although it carries the same publisher name. Nothing is uploaded if this fails.
+      # when a signer was configured, the MSI must be signed by DAQiFi, LLC, or for a prerelease by
+      # the test profile's DAQiFi, LLC(TEST ONLY); a stable release must be DAQiFi, LLC with a
+      # signature Windows trusts (Status Valid). Nothing is uploaded if this fails.
       - name: Check the MSI's signature
         shell: pwsh
         env:
