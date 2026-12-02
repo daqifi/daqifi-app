@@ -621,14 +621,26 @@ public class AppLogger : IAppLogger
 
     /// <inheritdoc />
     // @port: Daqifi.Desktop.Common.Loggers.AppLogger.Shutdown
-    public void Shutdown()
+    public void Shutdown() => Shutdown(SessionEndStatus.Exited);
+
+    /// <summary>
+    /// <see cref="Shutdown()"/> with the status that ends the Sentry session: <c>Exited</c> for a
+    /// normal close or a hand-off to the updater, <c>Crashed</c> for an exception that terminates
+    /// the process.
+    /// </summary>
+    /// <remarks>
+    /// The app's AppDomain handler is added before Sentry starts, so it runs before Sentry's own
+    /// handler and disposes the hub first. Sentry's handler then cannot mark the session as crashed,
+    /// so the app's handler must give that status here.
+    /// </remarks>
+    public void Shutdown(SessionEndStatus status)
     {
-        EndSentrySession(ShutdownFlushTimeout);
+        EndSentrySession(status, ShutdownFlushTimeout);
         _sentryDisposable?.Dispose();
     }
 
     /// <summary>
-    /// Ends the Sentry session with the status <c>exited</c>, then waits up to
+    /// Ends the Sentry session with <paramref name="status"/>, then waits up to
     /// <paramref name="flushTimeout"/> for the reports to go.
     /// </summary>
     /// <remarks>
@@ -646,9 +658,9 @@ public class AppLogger : IAppLogger
     /// flush waits the full timeout. Nothing happens when Sentry is off.
     /// </para>
     /// </remarks>
-    internal static void EndSentrySession(TimeSpan flushTimeout)
+    internal static void EndSentrySession(SessionEndStatus status, TimeSpan flushTimeout)
     {
-        SentrySdk.EndSession(SessionEndStatus.Exited);
+        SentrySdk.EndSession(status);
         SentrySdk.FlushAsync(flushTimeout).GetAwaiter().GetResult();
     }
 
