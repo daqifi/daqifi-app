@@ -28,6 +28,68 @@ flowchart LR
 
 ## Results
 
+### 2026-12-01: v4.0.0-beta.2 → v4.0.0
+
+The first update from a pre-release to a stable release. v4.0.0 (`4c37d4c5`) has the same Windows
+application and updater code as beta.2. Other files changed since beta.2: the iOS project, the
+documentation, the WinGet manifest generator, its tests and the beta.1 template (the
+`AppsAndFeaturesEntries` values of #746; the beta.2 tag still has the old values), and the
+update-test scripts in `tools/update-test/windows/`. Same VM as the beta.1 → beta.2 run. Run ID `update-test-20261202`.
+
+#### Draft gate (local feed)
+
+| # | Test | Per-user install | Machine install |
+|---|---|---|---|
+| 1 | N-1 finds N, about 30 s after start | Pass (about 35 s) | Pass |
+| 3 | Download, size and SHA-256 | Pass (80,745,195 bytes; the package in `packages\` has the release digest) | Pass; the package goes to the user's `%LOCALAPPDATA%\Daqifi.App` (#747) |
+| 4 | Elevation | Not needed | The app's "Update" dialog says "Installing needs administrator permission. Windows will ask when DAQiFi restarts." While the dialog is open, the status line says "Restart when DAQiFi's other windows are closed" (the dialog is the other window). OK, then the UAC prompt for `Update.exe` (publisher Unknown); a person clicked Yes |
+| 5 | Restart to update relaunches as N | Pass, not elevated | Pass, not elevated |
+| 6 | Apps entry DisplayVersion is N | Pass | Pass. The hidden Windows Installer entry stays at beta.2's product code, as before |
+| 7 | Data folder kept (a marker file in it) | Pass | Pass |
+| 8 | Uninstall after the self-update | Pass: no install folder, no Apps entry, data folder kept | Pass, but 82.9 MB stay in `%LOCALAPPDATA%\Daqifi.App` (#747) |
+| 9 | A Sentry session from the updated installation carries N | Pass: environment `update-test-20261202-user` has one session of `4.0.0+4c37d4c5…` (read from Sentry's sessions API in a signed-in browser). Its status is `abnormal`. The beta.2 session before the update is `abnormal` too (see the note below the table) | Pass: `update-test-20261202-machine` has one `4.0.0+4c37d4c5…` session, status `healthy`. The beta.2 session before the update is `abnormal` |
+| 11–16 | Failure paths | Not repeated (the updater code is unchanged). In the beta.1 → beta.2 run, rows 11 to 14 and 16 passed and row 15 was **partial**: with `current\sq.version` locked, Velopack did not relaunch DAQiFi | **Not verified**: no run has tested the failure paths on a machine install |
+| 17 | N reads the data of N-1 | **Partly**: a setting changed in beta.2 (CSV delimiter to semicolon) is kept in N. Profiles and sessions not tested | The same setting kept |
+| — | N checks again | "Up to date" (N is stable, so it reads stable releases only) | — |
+
+**Sentry marks each N-1 session `abnormal` when Restart to update ends it.** Two causes, in both
+beta.2 and v4.0.0:
+
+- `AppLogger.Shutdown()` flushes and disposes the SDK, but it does not call `EndSession`. Sentry
+  7.1.0 does not end a desktop session on dispose or at process exit, so it keeps the session open
+  and reports it as `abnormal` at the next start. This applies to a normal close too.
+- On Restart to update, Velopack's `ApplyUpdatesAndRestart` exits the process itself, so the app's
+  `Exit` handler, which calls `AppLogger.Shutdown()`, does not run at all.
+
+Both beta.2 sessions in this run show this. So every update lowers the N-1 release's
+healthy-session rate in Sentry, although nothing crashed. daqifi-app#753 (merged after the v4.0.0
+tag) makes two changes: `AppLogger.Shutdown()` ends the session as exited, and the updater
+hand-off runs that clean-up after `Update.exe` starts and before the process exits. Updates from
+4.0.0 still show this, because the N-1 copy runs the old code.
+
+#### After publication (GitHub)
+
+Per-user install only. v4.0.0 was published at 04:31 UTC on 2026-12-02. A new beta.2 installation
+from its MSI, started with `DAQIFI_UPDATE_FEED` not set in the shell, the user or the machine,
+and with the local feed stopped (port 8765 closed). Environment `update-test-20261202-live`.
+
+| # | Test | Per-user install |
+|---|---|---|
+| 2 | Release notes of N in Settings → UPDATES | Pass: Settings → UPDATES shows the v4.0.0 notes from GitHub. |
+| 10 | Download and Restart to update from GitHub | Pass: beta.2 found 4.0.0 by itself about 35 s after start (it skips the two 3.3.0 betas, which have no `releases.win.json`). The download took less than 45 s. The package is 80,745,195 bytes with the release's SHA-256. It relaunched as 4.0.0, not elevated. The Apps entry shows 4.0.0, the marker file and the CSV delimiter were kept, and N says "Up to date" |
+
+**The first offer said "DAQiFi 4.0.0 wasn't installed." and showed Try again, not Download
+update.** The cause is the test, not the release. The app writes the version that it installs to
+`update-attempt` in the data folder before the restart, and the new copy deletes the file after
+its first check that works. Uninstall keeps the data folder. A file from the draft gate that said
+`4.0.0` must still have been there (the message shows only then), so the new beta.2 copy read it as a failed install of 4.0.0. The app
+deleted the file when it read it, and Try again downloaded and installed normally. This
+explanation applies only to this test set-up. In normal use the message means that an install
+did not happen: for example, a cancelled administrator prompt or a locked file (row 14). In that
+case, read `%LOCALAPPDATA%\velopack\velopack_Daqifi.App.log` and correct the cause before you
+press Try again. Try again only downloads again; installing still needs Restart to update. For
+the next run, delete `%LOCALAPPDATA%\DAQiFi\update-attempt` before the installation in step 1.
+
 ### 2026-11-30: v4.0.0-beta.1 → v4.0.0-beta.2
 
 Test machine: Parallels Windows 11 ARM64 VM (the app runs under x64 emulation). Controls pressed
@@ -81,10 +143,9 @@ Per-user install only. This simulates a withdrawal: the GitHub step (back to a d
 
 ### Not tested yet
 
-- **Data readability (row 17):** that N opens the settings, profiles and recorded sessions of
-  N-1. Row 7 shows only that the data folder stays.
-- **Sentry attribution (row 9):** a session from the updated VM, in an environment for this run and scope,
-  that carries N.
+- **Data readability (row 17):** that N loads a saved profile of N-1, and opens and exports a
+  session that N-1 recorded. A changed setting (the CSV delimiter) is verified in the v4.0.0 run.
+  Row 7 shows only that the data folder stays.
 - **Disk full** during the download.
 - **Skipping versions** (N-3 → N): there are only two Velopack releases so far.
 - **The restart gates on real hardware:** a restart must not occur during a logging session or a
@@ -94,7 +155,7 @@ Per-user install only. This simulates a withdrawal: the GitHub step (back to a d
 - **Linux:** each release run of `linux-appimage.yml` applies the new package over an older
   AppImage ("Update the AppImage from an older version"). A real desktop update from N-1 has not
   been done.
-- The machine install for rows 11 to 16, and for the rows after publication.
+- The machine install for rows 11 to 16 (in no run), and for the rows after publication.
 
 ## How to run it (Windows)
 
@@ -197,8 +258,9 @@ Velopack's updater writes to `%LOCALAPPDATA%\velopack\velopack.log` and
 
 Do these only after N is published.
 
-1. Uninstall every test copy, then install N-1 again from its MSI. Do not use a copy that the
-   local feed already updated.
+1. Uninstall every test copy, delete `%LOCALAPPDATA%\DAQiFi\update-attempt` (an earlier run can
+   leave it), then install N-1 again from its MSI. Do not use a copy that the local feed already
+   updated.
 2. Make sure that `DAQIFI_UPDATE_FEED` is not set: remove it from the shell
    (`Remove-Item Env:DAQIFI_UPDATE_FEED`) and check that it is not a user or machine variable
    (`[Environment]::GetEnvironmentVariable('DAQIFI_UPDATE_FEED', 'User')` and `'Machine'` both
