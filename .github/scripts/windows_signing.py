@@ -30,9 +30,10 @@ the only other place this logic executes, and a regression there is found one ta
           makes a green run evidence that something was signed.
         - A prerelease may have an untrusted chain (the test profile: UnknownError or NotTrusted),
           but not a broken signature (HashMismatch and the like).
-        - A stable release must also have Status Valid, so its chain is trusted. The test profile
-          carries the same publisher name, so the name alone cannot tell the two apart. This also
-          covers WINDOWS_SIGN_PARAMS, which decide cannot check before packing.
+        - The test profile's certificate carries its OWN publisher name, DAQiFi, LLC(TEST ONLY),
+          so a prerelease may be signed by either name. A stable release must be DAQiFi, LLC with
+          Status Valid, which the test profile cannot reach on either count. This also covers
+          WINDOWS_SIGN_PARAMS, which decide cannot check before packing.
 
 Errors are printed as ::error:: lines and exit 1. Nothing here reads a secret's value beyond
 whether it is empty.
@@ -50,8 +51,12 @@ ACCOUNT = "daqifisigning"
 # The one profile whose signature Windows trusts. Named here rather than inferred from the
 # profile name, so renaming a test profile cannot quietly satisfy the stable check.
 PUBLIC_TRUST_PROFILE = "daqifi-public-trust"
-# The publisher on both profiles' certificates (the simple name of the subject).
+# The simple name of each profile's certificate subject, read from the live profiles on
+# 2026-12-02. They are NOT the same string: Artifact Signing appends "(TEST ONLY)" to the CN of a
+# PublicTrustTest certificate, so a check that expects one name for both refuses every build the
+# test profile signs -- which is every prerelease, until the production profile is selected.
 EXPECTED_SIGNER = "DAQiFi, LLC"
+TEST_SIGNER = "DAQiFi, LLC(TEST ONLY)"
 
 
 def _env(name: str) -> str:
@@ -130,7 +135,13 @@ def verify(status: str, signer: str) -> int:
             "A signer was configured, but the packed MSI has no signature. The pack step did not "
             "sign; nothing was uploaded.")
 
-    if signer != EXPECTED_SIGNER:
+    if signer == TEST_SIGNER and not _is_prerelease():
+        return _fail(
+            f"The packed MSI is signed by '{TEST_SIGNER}', which is the test profile's "
+            f"certificate, and this is a stable release; nothing was uploaded.")
+
+    allowed = {EXPECTED_SIGNER, TEST_SIGNER} if _is_prerelease() else {EXPECTED_SIGNER}
+    if signer not in allowed:
         return _fail(
             f"The packed MSI is signed by '{signer}', not '{EXPECTED_SIGNER}'; nothing was uploaded.")
 

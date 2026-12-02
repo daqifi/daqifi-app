@@ -99,8 +99,20 @@ OVERRIDE = {"SIGN_PARAMS": "/f dummy.pfx"}
 verify("unsigned prerelease, no signer configured: passes", {**PRE}, "NotSigned", "", code=0)
 verify("signer configured but MSI unsigned: refused", {**PRE, **META}, "NotSigned", "", code=1,
        message="has no signature")
-verify("prerelease, test profile (untrusted root): passes", {**PRE, **META}, "UnknownError", "DAQiFi, LLC", code=0)
-verify("stable, test profile (untrusted root): refused", {**STABLE, **META}, "UnknownError", "DAQiFi, LLC",
+# The test profile signs under its own publisher name. Every case below that stands for a
+# test-profile build uses that name, because asserting "DAQiFi, LLC" here is what let the suite
+# pass while the pipeline refused every prerelease it signed.
+TEST_NAME = "DAQiFi, LLC(TEST ONLY)"
+
+verify("prerelease, test profile (untrusted root): passes", {**PRE, **META}, "UnknownError", TEST_NAME, code=0)
+verify("prerelease, test profile reported NotTrusted: passes", {**PRE, **META}, "NotTrusted", TEST_NAME, code=0)
+verify("prerelease, production profile: passes", {**PRE, **META}, "Valid", "DAQiFi, LLC", code=0)
+verify("stable, test profile name: refused by name, whatever the status",
+       {**STABLE, **META}, "Valid", TEST_NAME, code=1, message="test profile")
+verify("stable, test profile (untrusted root): refused", {**STABLE, **META}, "UnknownError", TEST_NAME,
+       code=1, message="test profile")
+verify("prerelease, test profile, hash mismatch: refused", {**PRE, **META}, "HashMismatch", TEST_NAME, code=1)
+verify("stable, production profile but untrusted: refused", {**STABLE, **META}, "UnknownError", "DAQiFi, LLC",
        code=1, message="not Valid")
 verify("stable, production profile: passes", {**STABLE, **META}, "Valid", "DAQiFi, LLC", code=0)
 verify("stable, override with another publisher: refused", {**STABLE, **OVERRIDE}, "Valid", "Someone Else",
@@ -108,8 +120,8 @@ verify("stable, override with another publisher: refused", {**STABLE, **OVERRIDE
 verify("prerelease, override with another publisher: refused", {**PRE, **OVERRIDE}, "Valid", "Someone Else", code=1)
 verify("stable, override, untrusted: refused", {**STABLE, **OVERRIDE}, "NotTrusted", "DAQiFi, LLC", code=1)
 verify("stable, override, trusted DAQiFi: passes", {**STABLE, **OVERRIDE}, "Valid", "DAQiFi, LLC", code=0)
-verify("prerelease, test profile reported NotTrusted: passes", {**PRE, **META}, "NotTrusted", "DAQiFi, LLC", code=0)
-verify("prerelease, hash mismatch: refused", {**PRE, **META}, "HashMismatch", "DAQiFi, LLC", code=1)
+verify("prerelease, production profile reported NotTrusted: passes", {**PRE, **META}, "NotTrusted", "DAQiFi, LLC", code=0)
+verify("prerelease, production profile, hash mismatch: refused", {**PRE, **META}, "HashMismatch", "DAQiFi, LLC", code=1)
 verify("stable, hash mismatch: refused", {**STABLE, **META}, "HashMismatch", "DAQiFi, LLC", code=1)
 
 if failures:
