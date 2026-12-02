@@ -45,10 +45,16 @@ and the same tools as the beta.1 → beta.2 run. Run ID `update-test-20261202`.
 | 6 | Apps entry DisplayVersion is N | Pass | Pass. The hidden Windows Installer entry stays at beta.2's product code, as before |
 | 7 | Data folder kept (a marker file in it) | Pass | Pass |
 | 8 | Uninstall after the self-update | Pass: no install folder, no Apps entry, data folder kept | Pass, but 82.9 MB stay in `%LOCALAPPDATA%\Daqifi.App` (#747) |
-| 9 | A Sentry session from the updated installation carries N | **Partly.** Sentry created the release `4.0.0+4c37d4c5…` at 02:43 UTC, after the update. While N was a draft, only this VM ran that build (CI keeps its AppImage start out of Sentry), so the data came from this VM. Which scope sent it is not verified: the Sentry tools used here give no session counts per environment, and the browser was not signed in to Sentry | See per-user |
+| 9 | A Sentry session from the updated installation carries N | Pass: environment `update-test-20261202-user` has one session of `4.0.0+4c37d4c5…` (read from Sentry's sessions API in a signed-in browser). Its status is `abnormal`. The beta.2 session before the update is `abnormal` too (see the note below the table) | Pass: `update-test-20261202-machine` has one `4.0.0+4c37d4c5…` session, status `healthy`. The beta.2 session before the update is `abnormal` |
 | 11–16 | Failure paths | Not repeated: the update code is unchanged since the beta.1 → beta.2 run, where they passed | Not repeated |
 | 17 | N reads the data of N-1 | **Partly**: a setting changed in beta.2 (CSV delimiter to semicolon) is kept in N. Profiles and sessions not tested | The same setting kept |
 | — | N checks again | "Up to date" (N is stable, so it reads stable releases only) | — |
+
+**Sentry marks each N-1 session `abnormal` when Restart to update ends it.** Velopack's
+`ApplyUpdatesAndRestart` exits the process itself, so the app's `Exit` handler, which calls
+`AppLogger.Shutdown()` and ends the Sentry session, does not run. The SDK then reports the open
+session as `abnormal` at the next start. Both beta.2 sessions in this run show this. So every
+update lowers the N-1 release's healthy-session rate in Sentry, although nothing crashed.
 
 ### 2026-11-30: v4.0.0-beta.1 → v4.0.0-beta.2
 
