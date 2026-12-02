@@ -616,7 +616,7 @@ capture reproduced the manifest on all forty. The new hashes are the same bytes 
 The same four screens were re-recorded 2026-12-02 for the version change from 4.0.0 to 4.0.1
 (#757): the settings drawer now reads `4.0.1 (capture)` and the phone stream screen `v4.0.1`. The
 other thirty-six hashes did not move. The new hashes are the bytes that five CI `--determinism`
-runs agreed on, on macOS 26.7.2 (25G332), arm64, runner image macos26/20261123.0526.1 (runner image `macos-26-arm64` `20261123.0526.1`), at the #757 head
+runs agreed on, on macOS 26.7.2 (25G332), arm64, runner image `macos26/20261123.0526.1`, at the #757 head
 `179897eb`. No pixel diff was made for this change; the portrait stream capture was looked at and
 shows `v4.0.1`.
 
