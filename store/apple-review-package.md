@@ -33,7 +33,7 @@ flowchart TD
 | 1 | The multicast entitlement is approved, and the build that goes to review carries it (`apple-multicast-entitlement-request.md`, daqifi-app#104). | Without it, "Scan for devices" finds nothing on a real iPhone. The video must show the scan, and the notes and the description say that the app finds devices. | Requested by the Account Holder on 2026-12-01. Apple has not answered yet. |
 | 2 | The privacy policy update is published (daqifi-wp#28). | Before the update, the live policy called an error report "anonymous". The App Privacy answers and the description say that a report carries an installation ID and, when a device is connected, its serial number. Guideline 5.1.1 requires the privacy policy to identify the data that the app collects. | Done: the live policy describes the installation ID and the serial number since 2026-12-01 (checked on the page). |
 | 3 | The screenshots in `store/ios/` are uploaded. | A version without screenshots cannot be submitted. | Not uploaded. |
-| 4 | The build is from `main` with the iOS 15 minimum (daqifi-app#750) and the Live Graph layout (daqifi-app#742). | Earlier builds are refused at upload (ITMS-90475) or do not match the screenshots. | #742 is merged. #750 is open. |
+| 4 | The build is from `main` with the iOS 15 minimum (daqifi-app#750) and the Live Graph layout (daqifi-app#742). | Earlier builds are refused at upload (ITMS-90475) or do not match the screenshots. | Both are merged (#742 on 2026-11-30, #750 on 2026-12-01). Check that the build you submit was made from `main` at or after #750. |
 | 5 | Decide about "iPhone and iPad Apps on Apple Silicon Macs" and "Apple Vision Pro" availability. | App Store Connect turned both on by default. Nobody has run the app on either. | Open. Test the app on each, or turn it off in Pricing and Availability. |
 | 6 | Fill the placeholders in the notes (the `[...]` text). | The notes must name the video's iPhone, the firmware and the tested devices. | Open. |
 
@@ -48,7 +48,7 @@ flowchart TD
 
 ## Notes (paste-ready)
 
-Replace each `[...]` before you paste. The text is 2921 bytes as written and about 3000 bytes when
+Replace each `[...]` before you paste. The text is 3023 bytes as written and about 3100 bytes when
 filled, under the 4000-byte limit. It is plain ASCII, so the byte count is the character count.
 
 ```text
@@ -67,7 +67,7 @@ HOW TO USE THE APP WITH A DEVICE
 1. Live Graph tab: tap "Scan for devices". The first time, iOS asks for Local Network access. The app needs it to find the device. Each Nyquist on the network appears in a list.
 2. Tap a device to connect. Or type the device's IP address under "Or connect by IP" and tap Connect.
 3. Set "Rate (Hz)", select the channels to stream, and tap "Start streaming". The graph shows the live signals.
-4. Turn on "Record to APP LOGS" before you start, to keep the samples. The Logged Data tab lists recorded sessions. "Export" saves a session as a CSV file to a location that you select in Files.
+4. To record: tap "Stop streaming". Turn on "Record to APP LOGS" (it shows only while the app is connected and not streaming), tap "Start recording", then tap "Stop recording". The Logged Data tab lists the recorded session. "Export" saves it as a CSV file to a location that you select in Files.
 5. Channels tab: turn channels on or off, name them, and set digital outputs. Profiles tab: save and restore a device and channel configuration.
 
 WHAT YOU SEE WITHOUT A DEVICE
