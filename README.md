@@ -127,6 +127,12 @@ lock file that has drifted from its project's dependencies fails the build rathe
 being silently regenerated. If you change a `PackageReference`, refresh the lock file in
 the same commit.
 
+## Releasing
+
+Pushing a `v*` tag builds, signs and attaches a draft release;
+[docs/RUNBOOK-release.md](docs/RUNBOOK-release.md) is the order to do the rest in, including the
+one-time state that lives outside the repository and the refusals that are deliberate.
+
 ## Repository layout
 
 - `Daqifi.Avalonia/` — the shared application: views (`.axaml`), view models, and the

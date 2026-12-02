@@ -109,8 +109,21 @@ jobs:
     name: Windows MSI
     needs: version
     runs-on: windows-latest
+    # Artifact Signing's federated credential names this environment in its subject
+    # (repo:daqifi@23706072/daqifi-app@1297869314:environment:release), and that is why there is
+    # one. The repo uses GitHub's immutable subject, so the token names the owner and the repo by
+    # name@id; a credential with the plain repo:daqifi/daqifi-app form is refused (AADSTS700213).
+    # Read the form with: gh api repos/daqifi/daqifi-app/actions/oidc/customization/sub. A credential
+    # keyed to a ref could not cover both a v* tag push and a workflow_dispatch from a branch,
+    # because a subject cannot wildcard refs/tags/v*. The environment also holds the AZURE_* ids
+    # and SIGNING_CERT_PROFILE, so no part of signing is repo-wide, and a protection rule can
+    # later gate a signed release without touching this file.
+    environment: release
     permissions:
       contents: write
+      # azure/login trades this run's OIDC token for an Azure one. No key material exists here to
+      # leak; see the signing steps below.
+      id-token: write
     env:
       TAG: ${{ needs.version.outputs.tag }}
       VERSION: ${{ needs.version.outputs.version }}
@@ -123,6 +136,51 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.version.outputs.sha }}
+
+      # The signing helper comes from the commit that supplied THIS workflow (github.workflow_sha),
+      # not from the tag the app is built from. A workflow_dispatch that rebuilds an older tag
+      # checks out that tag above, and a tag made before windows_signing.py existed (v4.0.0-beta.2,
+      # say) has no helper at all, so the run would stop before packaging. The same applies to a
+      # fix to the helper made after a tag: the rebuild must use the fixed rules. On a tag push the
+      # two commits are the same one. Only .github/scripts is checked out, into its own folder, so
+      # nothing here can change what the app is built from.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .release-tools
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      # Signing is decided and validated FIRST, before the minutes of restore, publish and pack,
+      # so a misconfigured release environment fails in seconds rather than at the end. Only the
+      # Azure sign-in waits until just before packing, further down: its token is good for about
+      # an hour and a cold Windows build can eat much of that.
+      #
+      # ONE step decides, and it carries no `if:` of its own. An earlier draft of this PR split
+      # the decision from the checks and gated the checks on "is Artifact Signing on?", which
+      # meant the case of no signer AT ALL skipped every check: a stable tag then packed an
+      # unsigned MSI and said so in a notice nobody reads. Whatever decides must also be what
+      # refuses, or the refusals have a hole exactly where the configuration is most broken.
+      #
+      # Its whole output is SIGN_METADATA: set means Artifact Signing signs this build, unset
+      # means it does not, and no second flag restates that downstream.
+      #
+      # The rules live in .github/scripts/windows_signing.py ("decide"), loaded from the
+      # workflow's own commit (see the checkout above), not here in shell, so that
+      # test_windows_signing.py runs every case in PR CI ("CI script self-tests") with dummy
+      # values. Before that, this step was the only place they ran: a tag push.
+      - name: Decide and check what signs this build
+        env:
+          CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          # WINDOWS_SIGN_PARAMS is read here and not only at pack time, because the two paths are
+          # exclusive: if the override is signing, Artifact Signing must not even sign in, or a
+          # run that overrides it fails on a profile it was never going to use.
+          SIGN_PARAMS: ${{ secrets.WINDOWS_SIGN_PARAMS }}
+          PROFILE: ${{ vars.SIGNING_CERT_PROFILE }}
+        run: |
+          set -euo pipefail
+          python .release-tools/.github/scripts/windows_signing.py decide \
+            --metadata-out "${RUNNER_TEMP}/artifact-signing.json" >> "$GITHUB_ENV"
 
       # From global.json, never a floating 10.0.x: the SDK patch decides package versions the
       # lock files record (see build.yml and #107).
@@ -248,9 +306,28 @@ jobs:
       - name: Install vpk
         run: dotnet tool install --global vpk --version "${VPK_VERSION}"
 
-      # Signing is wired but inert until #342 provides a certificate: set the WINDOWS_SIGN_PARAMS
-      # secret to signtool parameters and vpk signs the app, Update.exe and the MSI in one step.
-      # Without it everything ships unsigned, so Windows shows "Unknown publisher" (fine for betas).
+      # Signing (#342). Azure Artifact Signing keeps the certificate in Microsoft's service, where
+      # it lasts three days and rotates on its own, so nothing here holds a key, a .pfx or any
+      # secret at all: the run proves who it is with its OIDC token, which azure/login exchanges
+      # and vpk then picks up through the az CLI. vpk talks to the service itself -- it ships
+      # Azure.CodeSigning and re-fetches the chain when the certificate rotates mid-run -- so
+      # there is no signtool dlib to install here. Its only input is the metadata below.
+      #
+      # A run without AZURE_CLIENT_ID still builds, and ships unsigned. That is what a fork gets,
+      # and what this repo got before the release environment existed.
+      - name: Sign in to Azure
+        if: env.SIGN_METADATA != ''
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      # vpk signs the app, Update.exe and the MSI in one step, timestamping against
+      # timestamp.acs.microsoft.com, which is its default. WINDOWS_SIGN_PARAMS signs with some
+      # other certificate instead of Artifact Signing: vpk refuses --signParams and
+      # --azureTrustedSignFile together, so exactly one is passed. With neither, everything ships
+      # unsigned and Windows shows "Unknown publisher" (fine for betas).
       #
       # No --delta: deltas need the previous release downloaded first, and the first update
       # after an MSI install downloads the full package anyway (velopack#1118). Adding them is a
@@ -263,8 +340,10 @@ jobs:
           sign=()
           if [ -n "${SIGN_PARAMS}" ]; then
             sign=(--signParams "${SIGN_PARAMS}")
+          elif [ -n "${SIGN_METADATA:-}" ]; then
+            sign=(--azureTrustedSignFile "${SIGN_METADATA}")
           else
-            echo "::notice::WINDOWS_SIGN_PARAMS is not set; the installer and app are unsigned."
+            echo "::notice::Nothing is configured to sign this build; the installer and app are unsigned."
           fi
           vpk pack \
             --packId "${PACK_ID}" --packTitle "${PACK_TITLE}" --packAuthors DAQiFi \
@@ -277,6 +356,25 @@ jobs:
             --delta None \
             "${sign[@]}" \
             --outputDir "${RUNNER_TEMP}/releases"
+
+      # A green pack step is no evidence that anything was signed (a run with no signer packs
+      # unsigned and succeeds, and WINDOWS_SIGN_PARAMS skips the profile check entirely), so the
+      # MSI that is about to be uploaded is read here. windows_signing.py ("verify") decides:
+      # when a signer was configured, the MSI must be signed by DAQiFi, LLC, or for a prerelease by
+      # the test profile's DAQiFi, LLC(TEST ONLY); a stable release must be DAQiFi, LLC with a
+      # signature Windows trusts (Status Valid). Nothing is uploaded if this fails.
+      - name: Check the MSI's signature
+        shell: pwsh
+        env:
+          SIGN_PARAMS: ${{ secrets.WINDOWS_SIGN_PARAMS }}
+        run: |
+          $msi = Join-Path $env:RUNNER_TEMP "releases/$($env:PACK_ID)-win.msi"
+          $s = Get-AuthenticodeSignature -LiteralPath $msi
+          $signer = if ($s.SignerCertificate) { $s.SignerCertificate.GetNameInfo('SimpleName', $false) } else { '' }
+          Write-Host "Get-AuthenticodeSignature: $($s.Status): $($s.StatusMessage)"
+          # --signer=<name> and not two arguments, so an empty name (no signature) still parses.
+          python .release-tools/.github/scripts/windows_signing.py verify --status "$($s.Status)" "--signer=$signer"
+          exit $LASTEXITCODE
 
       - name: Collect the release files
         run: |

@@ -178,9 +178,21 @@ in the repository. If the first submission is a beta, everyone who uses winget g
 until a stable version is merged, and the installed app then follows beta updates, because the
 updater follows prereleases when the running version has a `-` suffix.
 
-The plan is to make the first submission with the first stable 4.0.0 release.
+The first submission is the first stable release that is signed: 4.0.1. The plan was 4.0.0, but
+4.0.0 was published unsigned before Artifact Signing worked (#342). winget accepts an unsigned
+MSI, but Windows then shows "Unknown publisher". With a signed first submission, every version
+from winget shows `DAQiFi, LLC` as the publisher. Do not submit 4.0.0.
+
+A valid signature does not stop SmartScreen warnings. SmartScreen can still warn about the signed
+MSI until the file and the publisher have download reputation. A warning is not a sign that
+signing failed: the signature check below is the test.
+
+Before the submission, read the signature of the published MSI on a clean Windows machine:
+`Get-AuthenticodeSignature <msi>` must show `Valid` and the signer `DAQiFi, LLC` (see
+`docs/RUNBOOK-release.md`).
 
 ## Not done here
 
-- The MSI is not signed yet (#342). winget lists unsigned installers, but Windows SmartScreen
-  can warn on the first run.
+- The MSI is not signed in 4.0.0 and earlier. Signing starts with the release pipeline from
+  #342; the first signed release is the first that goes to winget (see "Which release goes
+  first").
