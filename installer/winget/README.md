@@ -125,6 +125,18 @@ Local manifest installs need the admin setting `LocalManifestFiles`. It is per u
 from an elevated prompt in the same account (`winget settings --enable LocalManifestFiles`), and
 disable it after the test.
 
+Tested 2026-12-02 with the published v4.0.0, before the first submission. The manifests are the
+ones that the WinGet workflow made from the release (identical to the output of
+`make_winget_manifests.py` with the same values). Same VM, winget v1.29.380:
+
+| Check | Per-user (not elevated) | Machine (elevated) |
+|---|---|---|
+| `winget validate --manifest`, the published form and the test copy | Manifest validation succeeded | — |
+| `winget install --manifest <4.0.0-beta.1>` | Exit 0, hash verified. Apps entry under HKCU, `4.0.0-beta.1` | Exit 0, hash verified. Apps entry under HKLM, `4.0.0-beta.1`, in `C:\Program Files\Daqifi.App` |
+| `winget upgrade --manifest <4.0.0 test copy>` | Exit 0. One visible Apps entry, `4.0.0`, still in `%LOCALAPPDATA%\Daqifi.App` | Exit 0. One visible Apps entry, `4.0.0`, still in `C:\Program Files\Daqifi.App`. Only 4.0.0's MSI product is registered |
+| `winget uninstall --product-code MSI:Daqifi.App` | Exit 0, no entry and no install folder left | The same |
+| `winget install --manifest <4.0.0 published form>`, then uninstall | Exit 0 both. Apps entry `4.0.0` | The same |
+
 ## First submission (by hand)
 
 1. Wait for the first release that should be offered through winget (see "Which release goes
