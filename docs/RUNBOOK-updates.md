@@ -164,7 +164,11 @@ The examples use a Parallels VM named "Windows 11" on a Mac host.
      can differ if N changed the export format);
    - row 9, in Sentry: filter to the environment of the scope you are testing. N-1 shows a
      session from step 3, and N shows at least one session. A session in the other scope's
-     environment, or a release entry with no session, does not pass the row.
+     environment, or a release entry with no session, does not pass the row. The N-1 session
+     that ended with Restart to update must have the status `exited` (healthy), not `abnormal`.
+     Read it in the release's health page or from the sessions API, grouped by `session.status`.
+     Only an N-1 that contains the fix for this (the PR after 4.0.0) can pass this part: 4.0.0 and
+     older did not end the session on an update or on a normal close.
 8. Uninstall with the Apps entry's quiet command and check that only the data folder stays.
 
 ### The failure paths (rows 11 to 16)

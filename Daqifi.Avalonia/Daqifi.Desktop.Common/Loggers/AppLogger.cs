@@ -24,6 +24,9 @@ public class AppLogger : IAppLogger
     private IDisposable? _sentryDisposable;
     private static readonly bool IsTestMode = IsRunningInTestEnvironment();
 
+    /// <summary>How long <see cref="Shutdown"/> waits for pending reports to be sent.</summary>
+    private static readonly TimeSpan ShutdownFlushTimeout = TimeSpan.FromSeconds(2);
+
     /// <summary>
     /// Matches the account segment of a home directory — <c>/Users/<i>name</i></c>,
     /// <c>C:\Users\<i>name</i></c>, <c>/home/<i>name</i></c>.
@@ -620,8 +623,33 @@ public class AppLogger : IAppLogger
     // @port: Daqifi.Desktop.Common.Loggers.AppLogger.Shutdown
     public void Shutdown()
     {
-        SentrySdk.FlushAsync(TimeSpan.FromSeconds(2)).GetAwaiter().GetResult();
+        EndSentrySession(ShutdownFlushTimeout);
         _sentryDisposable?.Dispose();
+    }
+
+    /// <summary>
+    /// Ends the Sentry session with the status <c>exited</c>, then waits up to
+    /// <paramref name="flushTimeout"/> for the reports to go.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Sentry 7.1.0 does not end the session when the SDK is disposed or when the process exits.
+    /// It keeps the open session in a <c>.session</c> file in the cache folder, and the next start
+    /// sends that session with the status <c>abnormal</c>. So a session that this method does not
+    /// end counts as unhealthy in Sentry's release health, for the version that ran it. Measured
+    /// with a console on Sentry 7.1.0 and this app's options: after <c>Init</c> and <c>Dispose</c>,
+    /// and after <c>Init</c> and <c>Environment.Exit</c>, the <c>.session</c> file stayed. After
+    /// <c>EndSession</c> and a flush, it was gone and the cache held an <c>exited</c> update.
+    /// </para>
+    /// <para>
+    /// With no network, the update stays in the cache folder and goes on the next start, and the
+    /// flush waits the full timeout. Nothing happens when Sentry is off.
+    /// </para>
+    /// </remarks>
+    internal static void EndSentrySession(TimeSpan flushTimeout)
+    {
+        SentrySdk.EndSession(SessionEndStatus.Exited);
+        SentrySdk.FlushAsync(flushTimeout).GetAwaiter().GetResult();
     }
 
     // @port: Daqifi.Desktop.Common.Loggers.AppLogger.MapBreadcrumbLevel
