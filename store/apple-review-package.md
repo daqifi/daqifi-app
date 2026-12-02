@@ -1,0 +1,157 @@
+# App Review package — DAQiFi (iOS and iPadOS)
+
+What App Review needs to review the app, and the order to do it in. The app has no demo mode and
+no account, and it does nothing useful without a DAQiFi Nyquist on the same Wi-Fi network. A
+reviewer does not have a Nyquist. Without the information below, the most probable result is a
+rejection under guideline 2.1 (the reviewer cannot test the app).
+
+Apple's rules for this case (read on 2026-12-01):
+
+- "Provide information for a complete review"
+  (developer.apple.com/help/app-review/before-submitting-for-review/complete-review/) says that an
+  app with required hardware must provide a video, not a screen recording, that shows the app on
+  a physical Apple device as it pairs and interacts with the hardware. The same page asks for the
+  device models and OS versions that you tested on, and says incomplete submissions are rejected.
+- The App Review page (developer.apple.com/distribute/app-review/) says to be prepared to provide
+  a demo video or the hardware when features need specific hardware.
+- The Notes field holds up to 4000 bytes.
+
+```mermaid
+flowchart TD
+  E[Multicast entitlement approved<br/>requested 2026-12-01<br/>build carries it] --> V[Film the demo video<br/>on a physical iPhone]
+  P[Privacy policy update published<br/>done 2026-12-01] --> S
+  V --> F[Fill the placeholders in the notes]
+  F --> S[Enter App Review Information<br/>attach the video]
+  Sh[Screenshots uploaded] --> S
+  S --> R[Add for Review]
+```
+
+## Before you submit
+
+| # | Item | Why | State on 2026-12-01 |
+|---|---|---|---|
+| 1 | The multicast entitlement is approved, and the build that goes to review carries it (`apple-multicast-entitlement-request.md`, daqifi-app#104). | Without it, "Scan for devices" finds nothing on a real iPhone. The video must show the scan, and the notes and the description say that the app finds devices. | Requested by the Account Holder on 2026-12-01. Apple has not answered yet. |
+| 2 | The privacy policy update is published (daqifi-wp#28). | Before the update, the live policy called an error report "anonymous". The App Privacy answers and the description say that a report carries an installation ID and, when a device is connected, its serial number. Guideline 5.1.1 requires the privacy policy to identify the data that the app collects. | Done: the live policy describes the installation ID and the serial number since 2026-12-01 (checked on the page). |
+| 3 | The screenshots in `store/ios/` are uploaded. | A version without screenshots cannot be submitted. | Not uploaded. |
+| 4 | The build is from `main` with the iOS 15 minimum (daqifi-app#750) and the Live Graph layout (daqifi-app#742). | Earlier builds are refused at upload (ITMS-90475) or do not match the screenshots. | Both are merged (#742 on 2026-11-30, #750 on 2026-12-01). Check that the build you submit was made from `main` at or after #750. |
+| 5 | Decide about "iPhone and iPad Apps on Apple Silicon Macs" and "Apple Vision Pro" availability. | App Store Connect turned both on by default. Nobody has run the app on either. | Open. Test the app on each, or turn it off in Pricing and Availability. |
+| 6 | Fill the placeholders in the notes (the `[...]` text). | The notes must name the video's iPhone, the firmware and the tested devices. | Open. |
+
+## App Review Information fields
+
+| Field | Value |
+|---|---|
+| Sign-in required | Off (already set on 2026-12-01). There is no account. |
+| Contact first and last name, phone, email | A person who can answer App Review's messages and calls quickly during the review. Write the phone number with the plus sign and the country code. Enter these only in App Store Connect: this repository is public. |
+| Notes | The text below. |
+| Attachment | The demo video (see the shot list). |
+
+## Notes (paste-ready)
+
+Replace each `[...]` before you paste. The text is 3023 bytes as written and about 3100 bytes when
+filled, under the 4000-byte limit. It is plain ASCII, so the byte count is the character count.
+
+```text
+DAQiFi is the companion app for DAQiFi Nyquist data-acquisition hardware. A Nyquist is a battery-powered measurement instrument with analog and digital inputs. The app connects to it over the local Wi-Fi network. Without a Nyquist on the same network, the app cannot read data, and a new installation shows empty screens.
+
+BUSINESS MODEL
+The app is free, with no in-app purchases, subscriptions or ads. It is a companion for Nyquist hardware, which customers buy separately from DAQiFi (daqifi.com). There is no account and no sign-in.
+
+REGIONS
+The app has the same features and content in all regions. It is not offered in China mainland.
+
+DEMO VIDEO
+The attached video shows the app on a physical [iPhone model, iOS version] as it finds, connects to and reads a Nyquist 1 (firmware [version]). It was filmed with a camera, so the iPhone and the device are both in the frame. It shows steps 1 to 4 below and the live voltages in the Channels tab.
+
+HOW TO USE THE APP WITH A DEVICE
+1. Live Graph tab: tap "Scan for devices". The first time, iOS asks for Local Network access. The app needs it to find the device. Each Nyquist on the network appears in a list.
+2. Tap a device to connect. Or type the device's IP address under "Or connect by IP" and tap Connect.
+3. Set "Rate (Hz)", select the channels to stream, and tap "Start streaming". The graph shows the live signals.
+4. To record: tap "Stop streaming". Turn on "Record to APP LOGS" (it shows only while the app is connected and not streaming), tap "Start recording", then tap "Stop recording". The Logged Data tab lists the recorded session. "Export" saves it as a CSV file to a location that you select in Files.
+5. Channels tab: turn channels on or off, name them, and set digital outputs. Profiles tab: save and restore a device and channel configuration.
+
+WHAT YOU SEE WITHOUT A DEVICE
+This is the expected behavior and not a defect:
+- A scan stops after 30 seconds with "No DAQiFi device found on this WiFi network."
+- Channels shows "No device connected".
+- On a new installation, Logged Data and Profiles are empty. Sessions and profiles that were saved earlier stay available without a device, and a saved session can be exported.
+- Settings (CSV delimiter), Notifications and Help (opens daqifi.com/support) work.
+
+NETWORK USE
+The app uses the multicast networking entitlement only to find devices. While the user scans, it sends a short UDP broadcast query to port 30303 on the local subnet, and repeats it about every 4.5 seconds. A scan stops after 30 seconds, when the user taps Stop, when the app connects, or when the app goes to the background. All other device traffic is unicast TCP to the device that the user selected (port 9760 by default). 
+DATA
+Recordings stay on the device. There are no accounts, ads or tracking. When the app has an error, it sends an error report to our error-reporting provider (Sentry). The privacy policy describes it.
+
+TESTED ON
+[device models and iOS/iPadOS versions]
+
+Open source (MIT): github.com/daqifi/daqifi-app
+```
+
+The notes were checked against the app on 2026-12-01: the button and tab names, the 30-second
+scan limit, the 4.5-second repeat of the query and the scan's message (`MobileShellViewModel`), the Help link (`MobileMainView`), the export
+to Files (`LoggedSessionsMobileView`), and the empty screens of a new installation in the iOS
+simulator with no device on the network. The "NETWORK USE" paragraph must agree with
+`apple-multicast-entitlement-request.md`. Change both together.
+
+## Demo video
+
+### What Apple asks for
+
+A video, not a screen recording, of the app on a physical iPhone or iPad as it pairs and interacts
+with the hardware. Apple's pages give no length, resolution or file format.
+
+### Set-up
+
+- A Nyquist 1 on the bench, charged and on, with a known firmware version. Write the version in
+  the notes.
+- The iPhone on the same Wi-Fi network as the Nyquist. Use a build that carries the multicast
+  entitlement (item 1 above). Delete the app first and install it again, so that the Local Network
+  prompt appears on camera.
+- A real signal on one analog input that you can change on camera, for example a 1.5 V cell
+  that you connect to AI0 and ground and then disconnect, or a potentiometer across that cell with
+  its wiper on AI0. Do not use the firmware test pattern: the video must show the app reading the
+  hardware.
+- A second phone or a camera on a stand. Film the iPhone screen and the Nyquist in one frame.
+  Turn off auto-brightness on the iPhone and turn its brightness up, so that the screen is
+  readable on camera.
+
+### Shot list
+
+Film it as one continuous take if possible. If you must cut, cut only between scenes, never in the
+middle of a step.
+
+| Scene | On camera | Seconds |
+|---|---|---|
+| 1 | The Nyquist on, and the iPhone's Settings > Wi-Fi with the network name. | 10 |
+| 2 | Open DAQiFi. Tap "Scan for devices". The Local Network prompt appears: tap Allow. The Nyquist appears in the list. | 20 |
+| 3 | Tap the Nyquist. The device bar shows its name. | 10 |
+| 4 | Set "Rate (Hz)", select AI0 and one or two more channels, and tap "Start streaming". | 15 |
+| 5 | Change the signal on AI0 (turn the potentiometer, or connect and disconnect the cell). The AI0 trace follows it. | 20 |
+| 6 | While the stream runs, open the Channels tab. Change the signal again: the AI0 voltage follows it. Go back to Live Graph. | 15 |
+| 7 | Tap "Stop streaming". Turn on "Record to APP LOGS", tap "Start recording", change the signal again for about 10 s, then tap "Stop recording". "Stop recording" also stops the stream. | 25 |
+| 8 | Logged Data tab: the new session. Tap Export, select a folder in Files, save. Open the CSV in Files. | 30 |
+| 9 | Live Graph tab: tap DISCONNECT. | 5 |
+
+About 2.5 minutes in total.
+
+### Do it again if
+
+- The trace jumps in all channels at the same time (a dropped Wi-Fi packet). It looks like a
+  defect.
+- The screen is not readable in the video, or the device is out of the frame when the trace
+  changes.
+- The scan does not find the device and you must use "connect by IP". The notes say that the scan
+  finds it.
+
+### File and delivery
+
+Export as MP4 (H.264), 1080p. Attach it in App Review Information. A developer on Apple's forums
+reports that an attachment must be uploaded again for each new version, and that a direct link to
+the video file also works. Keep the original file with the other store assets, so that it is
+available for each version.
+
+## Open decision
+
+Apple's App Review page also allows providing the hardware. Whether DAQiFi lends App Review a
+Nyquist if they ask is a decision for DAQiFi. The notes do not offer it.
