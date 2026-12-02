@@ -55,6 +55,29 @@ and the same tools as the beta.1 → beta.2 run. Run ID `update-test-20261202`.
 `AppLogger.Shutdown()` and ends the Sentry session, does not run. The SDK then reports the open
 session as `abnormal` at the next start. Both beta.2 sessions in this run show this. So every
 update lowers the N-1 release's healthy-session rate in Sentry, although nothing crashed.
+daqifi-app#753 (merged after the v4.0.0 tag) ends the session before the restart. Updates from
+4.0.0 still show this, because the N-1 copy runs the old code.
+
+#### After publication (GitHub)
+
+Per-user install only. v4.0.0 was published at 04:31 UTC on 2026-12-02. A new beta.2 installation
+from its MSI, started with `DAQIFI_UPDATE_FEED` not set in the shell, the user or the machine,
+and with the local feed stopped (port 8765 closed). Environment `update-test-20261202-live`.
+
+| # | Test | Per-user install |
+|---|---|---|
+| 2 | Release notes of N in Settings → UPDATES | Pass: Settings → UPDATES shows the v4.0.0 notes from GitHub. |
+| 10 | Download and Restart to update from GitHub | Pass: beta.2 found 4.0.0 by itself about 35 s after start (it skips the two 3.3.0 betas, which have no `releases.win.json`). The download took less than 45 s. The package is 80,745,195 bytes with the release's SHA-256. It relaunched as 4.0.0, not elevated. The Apps entry shows 4.0.0, the marker file and the CSV delimiter were kept, and N says "Up to date" |
+
+**The first offer said "DAQiFi 4.0.0 wasn't installed." and showed Try again, not Download
+update.** The cause is the test, not the release. The app writes the version that it installs to
+`update-attempt` in the data folder before the restart, and the new copy deletes the file after
+its first check that works. Uninstall keeps the data folder. A file from the draft gate that said
+`4.0.0` must still have been there (the message shows only then), so the new beta.2 copy read it as a failed install of 4.0.0. The app
+deleted the file when it read it, and Try again downloaded and installed normally. A user can see
+the same message only after an uninstall and a reinstall of an earlier version, and one press of
+Try again clears it. For the next run, delete `%LOCALAPPDATA%\DAQiFi\update-attempt` before the
+installation in step 1.
 
 ### 2026-11-30: v4.0.0-beta.1 → v4.0.0-beta.2
 
@@ -215,8 +238,9 @@ Velopack's updater writes to `%LOCALAPPDATA%\velopack\velopack.log` and
 
 Do these only after N is published.
 
-1. Uninstall every test copy, then install N-1 again from its MSI. Do not use a copy that the
-   local feed already updated.
+1. Uninstall every test copy, delete `%LOCALAPPDATA%\DAQiFi\update-attempt` (an earlier run can
+   leave it), then install N-1 again from its MSI. Do not use a copy that the local feed already
+   updated.
 2. Make sure that `DAQIFI_UPDATE_FEED` is not set: remove it from the shell
    (`Remove-Item Env:DAQIFI_UPDATE_FEED`) and check that it is not a user or machine variable
    (`[Environment]::GetEnvironmentVariable('DAQIFI_UPDATE_FEED', 'User')` and `'Machine'` both
