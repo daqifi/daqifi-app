@@ -139,52 +139,30 @@ jobs:
       # Azure sign-in waits until just before packing, further down: its token is good for about
       # an hour and a cold Windows build can eat much of that.
       #
-      # WINDOWS_SIGN_PARAMS is read here and not only at pack time, because the two paths are
-      # exclusive: if the override is signing, Artifact Signing must not even sign in, or a run
-      # that overrides it fails on a profile it was never going to use.
-      - name: Decide what signs this build
-        id: signing
+      # ONE step decides, and it carries no `if:` of its own. An earlier draft of this PR split
+      # the decision from the checks and gated the checks on "is Artifact Signing on?", which
+      # meant the case of no signer AT ALL skipped every check: a stable tag then packed an
+      # unsigned MSI and said so in a notice nobody reads. Whatever decides must also be what
+      # refuses, or the refusals have a hole exactly where the configuration is most broken.
+      #
+      # Its whole output is SIGN_METADATA: set means Artifact Signing signs this build, unset
+      # means it does not, and no second flag restates that downstream.
+      #
+      # The rules live in .github/scripts/windows_signing.py ("decide"), not here, so that
+      # test_windows_signing.py runs every case in PR CI ("CI script self-tests") with dummy
+      # values. Before that, this step was the only place they ran: a tag push.
+      - name: Decide and check what signs this build
         env:
-          # Read through env rather than `if: secrets.AZURE_CLIENT_ID != ''`, because the secrets
-          # context is not available in a step-level if: there the expression is always false.
           CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          # WINDOWS_SIGN_PARAMS is read here and not only at pack time, because the two paths are
+          # exclusive: if the override is signing, Artifact Signing must not even sign in, or a
+          # run that overrides it fails on a profile it was never going to use.
           SIGN_PARAMS: ${{ secrets.WINDOWS_SIGN_PARAMS }}
-        run: |
-          set -euo pipefail
-          if [ -n "${SIGN_PARAMS}" ]; then
-            echo 'azure=false' >> "$GITHUB_OUTPUT"
-            echo "::notice::WINDOWS_SIGN_PARAMS is set; signing with that certificate, not Artifact Signing."
-          elif [ -n "${CLIENT_ID}" ]; then
-            echo 'azure=true' >> "$GITHUB_OUTPUT"
-          else
-            # No notice here: the pack step emits the unsigned one.
-            echo 'azure=false' >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Name the certificate to sign with
-        if: steps.signing.outputs.azure == 'true'
-        env:
           PROFILE: ${{ vars.SIGNING_CERT_PROFILE }}
-          # The one profile whose signature Windows trusts. Named here rather than inferred from
-          # the profile name, so renaming a test profile cannot quietly satisfy the check below.
-          PUBLIC_TRUST_PROFILE: daqifi-public-trust
         run: |
           set -euo pipefail
-          # No apostrophe in that message: bash parses the word of ${x:?word} with quote
-          # recognition even inside double quotes, so one would open a quote context.
-          : "${PROFILE:?SIGNING_CERT_PROFILE is unset on the release environment}"
-          # A PublicTrustTest profile signs under a root Windows does not trust, which is the
-          # point of it: the pipeline can be exercised without a real signature. It must never
-          # reach a stable release, which would then look signed and not be. Betas may use it.
-          if [ "${PRERELEASE}" != "true" ] && [ "${PROFILE}" != "${PUBLIC_TRUST_PROFILE}" ]; then
-            echo "::error::${TAG} is a stable release, so it must be signed by ${PUBLIC_TRUST_PROFILE}, but SIGNING_CERT_PROFILE is '${PROFILE}'. Set that variable on the release environment and re-run; nothing was packaged."
-            exit 1
-          fi
-          file="${RUNNER_TEMP}/artifact-signing.json"
-          printf '{\n  "Endpoint": "%s",\n  "CodeSigningAccountName": "%s",\n  "CertificateProfileName": "%s"\n}\n' \
-            'https://wus.codesigning.azure.net/' 'daqifisigning' "${PROFILE}" > "${file}"
-          cat "${file}"
-          echo "SIGN_METADATA=${file}" >> "$GITHUB_ENV"
+          python .github/scripts/windows_signing.py decide \
+            --metadata-out "${RUNNER_TEMP}/artifact-signing.json" >> "$GITHUB_ENV"
 
       # From global.json, never a floating 10.0.x: the SDK patch decides package versions the
       # lock files record (see build.yml and #107).
@@ -320,7 +298,7 @@ jobs:
       # A run without AZURE_CLIENT_ID still builds, and ships unsigned. That is what a fork gets,
       # and what this repo got before the release environment existed.
       - name: Sign in to Azure
-        if: steps.signing.outputs.azure == 'true'
+        if: env.SIGN_METADATA != ''
         uses: azure/login@v2
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
@@ -360,6 +338,25 @@ jobs:
             --delta None \
             "${sign[@]}" \
             --outputDir "${RUNNER_TEMP}/releases"
+
+      # A green pack step is no evidence that anything was signed (a run with no signer packs
+      # unsigned and succeeds, and WINDOWS_SIGN_PARAMS skips the profile check entirely), so the
+      # MSI that is about to be uploaded is read here. windows_signing.py ("verify") decides:
+      # when a signer was configured, the MSI must be signed by DAQiFi, LLC; a stable release must
+      # also have a signature Windows trusts (Status Valid), which the test profile's does not,
+      # although it carries the same publisher name. Nothing is uploaded if this fails.
+      - name: Check the MSI's signature
+        shell: pwsh
+        env:
+          SIGN_PARAMS: ${{ secrets.WINDOWS_SIGN_PARAMS }}
+        run: |
+          $msi = Join-Path $env:RUNNER_TEMP "releases/$($env:PACK_ID)-win.msi"
+          $s = Get-AuthenticodeSignature -LiteralPath $msi
+          $signer = if ($s.SignerCertificate) { $s.SignerCertificate.GetNameInfo('SimpleName', $false) } else { '' }
+          Write-Host "Get-AuthenticodeSignature: $($s.Status): $($s.StatusMessage)"
+          # --signer=<name> and not two arguments, so an empty name (no signature) still parses.
+          python .github/scripts/windows_signing.py verify --status "$($s.Status)" "--signer=$signer"
+          exit $LASTEXITCODE
 
       - name: Collect the release files
         run: |
