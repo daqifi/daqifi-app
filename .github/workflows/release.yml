@@ -112,14 +112,14 @@ jobs:
     # Artifact Signing's federated credential names this environment in its subject
     # (repo:daqifi/daqifi-app:environment:release), and that is why there is one. A credential
     # keyed to a ref could not cover both a v* tag push and a workflow_dispatch from a branch,
-    # because a subject cannot wildcard refs/tags/v*. The environment also holds the three
-    # AZURE_* ids and SIGNING_CERT_PROFILE, so no part of signing is repo-wide, and protection
-    # rules can later gate a signed release without touching this file.
+    # because a subject cannot wildcard refs/tags/v*. The environment also holds the AZURE_* ids
+    # and SIGNING_CERT_PROFILE, so no part of signing is repo-wide, and a protection rule can
+    # later gate a signed release without touching this file.
     environment: release
     permissions:
       contents: write
-      # azure/login trades this run's OIDC token for an Azure one. There is no key to leak here;
-      # see the signing steps below.
+      # azure/login trades this run's OIDC token for an Azure one. No key material exists here to
+      # leak; see the signing steps below.
       id-token: write
     env:
       TAG: ${{ needs.version.outputs.tag }}
@@ -260,15 +260,18 @@ jobs:
 
       # Signing (#342). Azure Artifact Signing keeps the certificate in Microsoft's service, where
       # it lasts three days and rotates on its own, so nothing here holds a key, a .pfx or any
-      # secret at all: the run proves who it is with its OIDC token. signtool reaches the service
-      # through the dlib that Microsoft.Trusted.Signing.Client ships, which reads the account and
-      # the certificate profile out of a metadata.json written below.
+      # secret at all: the run proves who it is with its OIDC token, which azure/login exchanges
+      # and vpk then picks up through the az CLI. vpk talks to the service itself -- it ships
+      # Azure.CodeSigning and re-fetches the chain when the certificate rotates mid-run -- so
+      # there is no signtool dlib to install here. Its only input is the metadata below.
       #
       # A run without AZURE_CLIENT_ID still builds, and ships unsigned. That is what a fork gets,
       # and what this repo got before the release environment existed.
-      - name: Can this run sign?
+      - name: Decide whether this run can sign
         id: signing
         env:
+          # Read through env rather than `if: secrets.AZURE_CLIENT_ID != ''`, because the secrets
+          # context is not available in a step-level if: there the expression is always false.
           CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
         run: |
           set -euo pipefail
@@ -287,48 +290,40 @@ jobs:
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
-      - name: Build the signtool parameters
+      - name: Name the certificate to sign with
         if: steps.signing.outputs.enabled == 'true'
         env:
-          # Pinned, like VPK_VERSION above: this package ships the dlib that does the signing, and
-          # floating it would change what signs a release with no commit saying so.
-          CLIENT_VERSION: '1.0.95'
           PROFILE: ${{ vars.SIGNING_CERT_PROFILE }}
         run: |
           set -euo pipefail
           # No apostrophe in that message: bash parses the word of ${x:?word} with quote
           # recognition even inside double quotes, so one would open a quote context.
           : "${PROFILE:?SIGNING_CERT_PROFILE is unset on the release environment}"
-          # RUNNER_TEMP has no spaces, which matters: signtool receives both paths below inside one
-          # unquoted parameter string.
-          dir="${RUNNER_TEMP}/signing"
-          nuget install Microsoft.Trusted.Signing.Client -Version "${CLIENT_VERSION}" \
-            -OutputDirectory "${dir}" -NonInteractive
-          dlib="${dir}/Microsoft.Trusted.Signing.Client.${CLIENT_VERSION}/bin/x64/Azure.CodeSigning.Dlib.dll"
-          test -f "${dlib}"
+          file="${RUNNER_TEMP}/artifact-signing.json"
           printf '{\n  "Endpoint": "%s",\n  "CodeSigningAccountName": "%s",\n  "CertificateProfileName": "%s"\n}\n' \
-            'https://wus.codesigning.azure.net/' 'daqifisigning' "${PROFILE}" > "${dir}/metadata.json"
-          cat "${dir}/metadata.json"
-          # /tr, not /t: an RFC 3161 timestamp. http is that protocol's own transport and the
-          # reply is itself signed, so it is not a downgrade.
-          echo "SIGN_PARAMS=/v /fd SHA256 /tr http://timestamp.acs.microsoft.com /td SHA256 /dlib $(cygpath -w "${dlib}") /dmdf $(cygpath -w "${dir}/metadata.json")" >> "$GITHUB_ENV"
+            'https://wus.codesigning.azure.net/' 'daqifisigning' "${PROFILE}" > "${file}"
+          cat "${file}"
+          echo "SIGN_METADATA=${file}" >> "$GITHUB_ENV"
 
-      # vpk signs the app, Update.exe and the MSI in one step. WINDOWS_SIGN_PARAMS overrides the
-      # parameters built above, for signing with some other certificate; with neither, everything
-      # ships unsigned and Windows says "Unknown publisher" (fine for betas).
+      # vpk signs the app, Update.exe and the MSI in one step, timestamping against
+      # timestamp.acs.microsoft.com, which is its default. WINDOWS_SIGN_PARAMS signs with some
+      # other certificate instead of Artifact Signing: vpk refuses --signParams and
+      # --azureTrustedSignFile together, so exactly one is passed. With neither, everything ships
+      # unsigned and Windows shows "Unknown publisher" (fine for betas).
       #
       # No --delta: deltas need the previous release downloaded first, and the first update
       # after an MSI install downloads the full package anyway (velopack#1118). Adding them is a
       # bandwidth optimisation for later, not a correctness one.
       - name: Pack the MSI
         env:
-          SIGN_PARAMS_OVERRIDE: ${{ secrets.WINDOWS_SIGN_PARAMS }}
+          SIGN_PARAMS: ${{ secrets.WINDOWS_SIGN_PARAMS }}
         run: |
           set -euo pipefail
-          params="${SIGN_PARAMS_OVERRIDE:-${SIGN_PARAMS:-}}"
           sign=()
-          if [ -n "${params}" ]; then
-            sign=(--signParams "${params}")
+          if [ -n "${SIGN_PARAMS}" ]; then
+            sign=(--signParams "${SIGN_PARAMS}")
+          elif [ -n "${SIGN_METADATA:-}" ]; then
+            sign=(--azureTrustedSignFile "${SIGN_METADATA}")
           else
             echo "::notice::Nothing is configured to sign this build; the installer and app are unsigned."
           fi
