@@ -99,7 +99,24 @@ installed from a source (`winget install DAQiFi.DAQiFi`) and `winget upgrade DAQ
 in winget-pkgs or a test source. They are expected to work, because a source search matches the
 installed key `msi:daqifi.app` against the product codes of the catalog package, which include the
 `AppsAndFeaturesEntries` product code, and WinGet takes the installed type from the Apps entry
-also for a source install (the tracking catalog does not override it). A source-backed upgrade
+also for a source install (the tracking catalog does not override it).
+
+The catalog side of this was checked in the winget-cli source on 2026-12-01 (commit
+[`f311fc21`](https://github.com/microsoft/winget-cli/tree/f311fc21e6dd90a7d5eea6c8ad73a9823d834f1c)):
+
+- `Manifest::GetProductCodes()` returns the installer product codes **and** the product code of
+  each `AppsAndFeaturesEntries` item
+  ([Manifest.cpp, line 172](https://github.com/microsoft/winget-cli/blob/f311fc21e6dd90a7d5eea6c8ad73a9823d834f1c/src/AppInstallerCommonCore/Manifest/Manifest.cpp#L172)).
+- The index of a source (the winget-pkgs index) stores that list in its product-code table
+  ([Interface_1_1.cpp, line 72](https://github.com/microsoft/winget-cli/blob/f311fc21e6dd90a7d5eea6c8ad73a9823d834f1c/src/AppInstallerRepositoryCore/Microsoft/Schema/1_1/Interface_1_1.cpp#L72)).
+  The 2.0 index copies it per package
+  ([Interface_2_0.cpp, line 753](https://github.com/microsoft/winget-cli/blob/f311fc21e6dd90a7d5eea6c8ad73a9823d834f1c/src/AppInstallerRepositoryCore/Microsoft/Schema/2_0/Interface_2_0.cpp#L753)),
+  and searches product codes with the case folded
+  ([line 34](https://github.com/microsoft/winget-cli/blob/f311fc21e6dd90a7d5eea6c8ad73a9823d834f1c/src/AppInstallerRepositoryCore/Microsoft/Schema/2_0/Interface_2_0.cpp#L34)).
+
+So a catalog search for the installed key `msi:daqifi.app` finds `DAQiFi.DAQiFi` through the
+`AppsAndFeaturesEntries` item. Each part of the path is now measured or read in the source, but
+the whole path from a source is not measured. A source-backed upgrade
 needs two versions in a source, so #746 stays open until the second version is in winget-pkgs:
 then install the older version by package ID, upgrade by package ID and uninstall by package ID,
 in both scopes, with the unchanged manifests.
