@@ -357,16 +357,19 @@ public static class App
     }
 
     // @port: Daqifi.Desktop.App.OnUnhandledException
-    private static void OnUnhandledException(object sender, UnhandledExceptionEventArgs e)
+    // Internal for the release-health tests (SentrySessionEndTests).
+    internal static void OnUnhandledException(object sender, UnhandledExceptionEventArgs e)
     {
         if (e.ExceptionObject is Exception ex)
         {
             AppLogger.Instance.Error(ex, "Unhandled AppDomain exception");
         }
 
+        // Crashed, not the Exited of a normal close: this handler runs before Sentry's own, which
+        // then finds the hub disposed and cannot mark the session as crashed itself.
         if (e.IsTerminating)
         {
-            try { AppLogger.Instance.Shutdown(); } catch { }
+            try { AppLogger.Instance.Shutdown(SessionEndStatus.Crashed); } catch { }
         }
     }
 

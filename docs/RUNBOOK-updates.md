@@ -165,6 +165,16 @@ The examples use a Parallels VM named "Windows 11" on a Mac host.
    - row 9, in Sentry: filter to the environment of the scope you are testing. N-1 shows a
      session from step 3, and N shows at least one session. A session in the other scope's
      environment, or a release entry with no session, does not pass the row.
+   - row 9, release health: N-1 has exactly one session in this scope's environment, from step 3
+     to Restart to update. Read the sessions API (`/api/0/organizations/<org>/sessions/` with
+     `field=sum(session)`, `groupBy=session.status`, `environment=<this scope's environment>`,
+     `query=release:"<N-1 release>"`). Expected: total 1, `healthy` 1, `abnormal` 0, `crashed` 0.
+     The app sends the end of that session as `exited`, and the API counts an `exited` session as
+     `healthy`, or as `errored` when the session reported a handled error. So `errored` 1 instead
+     of `healthy` 1 also passes, but only when the run's Sentry issues for this environment show
+     that error for N-1; write it down. `abnormal` 1 means the session was not ended, and fails.
+     Only an N-1 that contains the fix (#753) can pass this part: 4.0.0 and older did not end the
+     session on an update or on a normal close, so every one of their sessions shows `abnormal`.
 8. Uninstall with the Apps entry's quiet command and check that only the data folder stays.
 
 ### The failure paths (rows 11 to 16)
