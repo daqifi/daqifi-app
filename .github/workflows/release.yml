@@ -134,6 +134,58 @@ jobs:
         with:
           ref: ${{ needs.version.outputs.sha }}
 
+      # Signing is decided and validated FIRST, before the minutes of restore, publish and pack,
+      # so a misconfigured release environment fails in seconds rather than at the end. Only the
+      # Azure sign-in waits until just before packing, further down: its token is good for about
+      # an hour and a cold Windows build can eat much of that.
+      #
+      # WINDOWS_SIGN_PARAMS is read here and not only at pack time, because the two paths are
+      # exclusive: if the override is signing, Artifact Signing must not even sign in, or a run
+      # that overrides it fails on a profile it was never going to use.
+      - name: Decide what signs this build
+        id: signing
+        env:
+          # Read through env rather than `if: secrets.AZURE_CLIENT_ID != ''`, because the secrets
+          # context is not available in a step-level if: there the expression is always false.
+          CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          SIGN_PARAMS: ${{ secrets.WINDOWS_SIGN_PARAMS }}
+        run: |
+          set -euo pipefail
+          if [ -n "${SIGN_PARAMS}" ]; then
+            echo 'azure=false' >> "$GITHUB_OUTPUT"
+            echo "::notice::WINDOWS_SIGN_PARAMS is set; signing with that certificate, not Artifact Signing."
+          elif [ -n "${CLIENT_ID}" ]; then
+            echo 'azure=true' >> "$GITHUB_OUTPUT"
+          else
+            # No notice here: the pack step emits the unsigned one.
+            echo 'azure=false' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Name the certificate to sign with
+        if: steps.signing.outputs.azure == 'true'
+        env:
+          PROFILE: ${{ vars.SIGNING_CERT_PROFILE }}
+          # The one profile whose signature Windows trusts. Named here rather than inferred from
+          # the profile name, so renaming a test profile cannot quietly satisfy the check below.
+          PUBLIC_TRUST_PROFILE: daqifi-public-trust
+        run: |
+          set -euo pipefail
+          # No apostrophe in that message: bash parses the word of ${x:?word} with quote
+          # recognition even inside double quotes, so one would open a quote context.
+          : "${PROFILE:?SIGNING_CERT_PROFILE is unset on the release environment}"
+          # A PublicTrustTest profile signs under a root Windows does not trust, which is the
+          # point of it: the pipeline can be exercised without a real signature. It must never
+          # reach a stable release, which would then look signed and not be. Betas may use it.
+          if [ "${PRERELEASE}" != "true" ] && [ "${PROFILE}" != "${PUBLIC_TRUST_PROFILE}" ]; then
+            echo "::error::${TAG} is a stable release, so it must be signed by ${PUBLIC_TRUST_PROFILE}, but SIGNING_CERT_PROFILE is '${PROFILE}'. Set that variable on the release environment and re-run; nothing was packaged."
+            exit 1
+          fi
+          file="${RUNNER_TEMP}/artifact-signing.json"
+          printf '{\n  "Endpoint": "%s",\n  "CodeSigningAccountName": "%s",\n  "CertificateProfileName": "%s"\n}\n' \
+            'https://wus.codesigning.azure.net/' 'daqifisigning' "${PROFILE}" > "${file}"
+          cat "${file}"
+          echo "SIGN_METADATA=${file}" >> "$GITHUB_ENV"
+
       # From global.json, never a floating 10.0.x: the SDK patch decides package versions the
       # lock files record (see build.yml and #107).
       - uses: actions/setup-dotnet@v6
@@ -267,28 +319,6 @@ jobs:
       #
       # A run without AZURE_CLIENT_ID still builds, and ships unsigned. That is what a fork gets,
       # and what this repo got before the release environment existed.
-      # WINDOWS_SIGN_PARAMS is checked here and not only at pack time, because the two paths are
-      # exclusive: if the override is signing, Artifact Signing must not even sign in, or a run
-      # that overrides it fails on a profile it was never going to use.
-      - name: Decide what signs this build
-        id: signing
-        env:
-          # Read through env rather than `if: secrets.AZURE_CLIENT_ID != ''`, because the secrets
-          # context is not available in a step-level if: there the expression is always false.
-          CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-          SIGN_PARAMS: ${{ secrets.WINDOWS_SIGN_PARAMS }}
-        run: |
-          set -euo pipefail
-          if [ -n "${SIGN_PARAMS}" ]; then
-            echo 'azure=false' >> "$GITHUB_OUTPUT"
-            echo "::notice::WINDOWS_SIGN_PARAMS is set; signing with that certificate, not Artifact Signing."
-          elif [ -n "${CLIENT_ID}" ]; then
-            echo 'azure=true' >> "$GITHUB_OUTPUT"
-          else
-            # No notice here: the pack step emits the unsigned one.
-            echo 'azure=false' >> "$GITHUB_OUTPUT"
-          fi
-
       - name: Sign in to Azure
         if: steps.signing.outputs.azure == 'true'
         uses: azure/login@v2
@@ -296,21 +326,6 @@ jobs:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-
-      - name: Name the certificate to sign with
-        if: steps.signing.outputs.azure == 'true'
-        env:
-          PROFILE: ${{ vars.SIGNING_CERT_PROFILE }}
-        run: |
-          set -euo pipefail
-          # No apostrophe in that message: bash parses the word of ${x:?word} with quote
-          # recognition even inside double quotes, so one would open a quote context.
-          : "${PROFILE:?SIGNING_CERT_PROFILE is unset on the release environment}"
-          file="${RUNNER_TEMP}/artifact-signing.json"
-          printf '{\n  "Endpoint": "%s",\n  "CodeSigningAccountName": "%s",\n  "CertificateProfileName": "%s"\n}\n' \
-            'https://wus.codesigning.azure.net/' 'daqifisigning' "${PROFILE}" > "${file}"
-          cat "${file}"
-          echo "SIGN_METADATA=${file}" >> "$GITHUB_ENV"
 
       # vpk signs the app, Update.exe and the MSI in one step, timestamping against
       # timestamp.acs.microsoft.com, which is its default. WINDOWS_SIGN_PARAMS signs with some
