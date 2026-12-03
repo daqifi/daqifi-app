@@ -123,8 +123,9 @@ jobs:
   # every job green.
   #
   # How the required checks stay intact. The four heavy jobs below skip ONLY when this
-  # job outputs reuse == 'true'. A job skipped by its `if:` reports as Success, so the
-  # six required checks still report on the queue entry. Everything else gives a full
+  # job outputs reuse == 'true', or the docs-only job outputs docs_only == 'true'. A job
+  # skipped by its `if:` reports as Success, so the six required checks still report on
+  # the queue entry. Everything else gives a full
   # build: this job failing, erroring, timing out, or being skipped (every
   # pull_request run, and a merge_group run with the switch below set). That is why
   # those jobs use `!cancelled()` and not the implicit `success()`. With `success()`, a
@@ -170,11 +171,79 @@ jobs:
             --required "iOS head" \
             --required "Avalonia version lockstep"
 
+  # ---- Docs-only changes (measured, 2026-12-03) ----
+  #
+  # A change that touches only markdown cannot change what the four heavy jobs build,
+  # but it still held 2 of the org's 5 concurrent macOS runners for 3-4 minutes. Over
+  # 2026-11-21..12-02 that was 5 of 60 merged PRs (#751, #752, #754, #756, #758).
+  #
+  # So this job compares the tree being built against main and outputs docs_only ==
+  # 'true' only when every changed path is a .md outside every MSBuild project
+  # directory. docs_only_change.py says why the project directories are excluded, and
+  # its self-test (run by `CI script self-tests`) has one case per refusal.
+  #
+  # Why skipping is safe: main is always a built tree, because nothing reaches it
+  # except through the queue, and every queue entry is either built or differs from a
+  # built main only in markdown. The base is main on both events: the test merge's
+  # first parent on pull_request, and the queue's base_sha on merge_group. With another
+  # entry ahead in the queue, base_sha is either main, and then the diff includes that
+  # entry and builds unless both are docs-only, or the entry ahead, which its own run
+  # builds. This entry cannot merge before that one, and is rebuilt if that one fails.
+  #
+  # The heavy jobs skip on the same `!cancelled()` terms as the reuse check above:
+  # everything other than a literal 'true' builds, including this job failing.
+  #
+  # This job has NO `if:` on purpose. merge_queue_reuse.py refuses a pull-request run
+  # in which any job but its own was skipped, so a skipped docs-only job would silently
+  # turn off queue reuse for every PR. That is why the kill switch lives in the step.
+  #
+  # Kill switch: set the repository variable CI_DOCS_SKIP to 'off' and every run
+  # builds in full again. No code change is needed.
+  docs-only:
+    name: Docs-only change check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      docs_only: ${{ steps.decide.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The test-merge commit and its first parent, main, on pull_request.
+          fetch-depth: 2
+
+      - name: Compare the tree with main
+        id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          # Read only on merge_group, so no job reads pull-request context (see `on:`).
+          QUEUE_BASE: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || '' }}
+          SWITCH: ${{ vars.CI_DOCS_SKIP }}
+        run: |
+          set -euo pipefail
+          base=""
+          if [ "${SWITCH}" = "off" ]; then
+            echo "CI_DOCS_SKIP is off, so this run builds in full"
+          elif [ "${EVENT}" = "merge_group" ]; then
+            if git fetch --no-tags --depth=1 origin "${QUEUE_BASE}"; then
+              base="${QUEUE_BASE}"
+            fi
+          elif [ "${EVENT}" = "pull_request" ]; then
+            # actions/checkout gives the test merge of the PR with main. Anything else
+            # (one parent) is a shape this does not reason about, so it builds.
+            if git rev-parse -q --verify 'HEAD^2' >/dev/null; then
+              base=$(git rev-parse 'HEAD^1')
+            fi
+          fi
+          echo "comparing HEAD ${GITHUB_SHA} with base '${base}'"
+          python3 .github/scripts/docs_only_change.py --base "${base}" --head HEAD
+
   desktop:
     name: Library + Desktop head + capture harness
-    needs: queue-reuse
+    needs: [queue-reuse, docs-only]
     # See the queue-reuse job: `!cancelled()`, never the implicit `success()`.
-    if: ${{ !cancelled() && needs.queue-reuse.outputs.reuse != 'true' }}
+    if: >-
+      ${{ !cancelled() && needs.queue-reuse.outputs.reuse != 'true'
+          && needs.docs-only.outputs.docs_only != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -580,9 +649,11 @@ jobs:
     # macos-latest, matching the ios job, because this repo pins no macOS image.
     # Unlike that job nothing here depends on which one arrives: the Desktop head is
     # plain net10.0, so there is no workload to install and no Xcode to select.
-    needs: queue-reuse
+    needs: [queue-reuse, docs-only]
     # See the queue-reuse job: `!cancelled()`, never the implicit `success()`.
-    if: ${{ !cancelled() && needs.queue-reuse.outputs.reuse != 'true' }}
+    if: >-
+      ${{ !cancelled() && needs.queue-reuse.outputs.reuse != 'true'
+          && needs.docs-only.outputs.docs_only != 'true' }}
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
@@ -1014,9 +1085,11 @@ jobs:
 
   android:
     name: Android head
-    needs: queue-reuse
+    needs: [queue-reuse, docs-only]
     # See the queue-reuse job: `!cancelled()`, never the implicit `success()`.
-    if: ${{ !cancelled() && needs.queue-reuse.outputs.reuse != 'true' }}
+    if: >-
+      ${{ !cancelled() && needs.queue-reuse.outputs.reuse != 'true'
+          && needs.docs-only.outputs.docs_only != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -1128,19 +1201,22 @@ jobs:
     # The job is deliberate anyway. The alternative on offer was a path filter, and a
     # gate that only runs when someone remembers to touch the right directory is not a
     # gate. It would also buy almost nothing: 62 of 63 PRs in that window touched
-    # Daqifi.Avalonia/, which this head compiles, and none was docs-only. If capacity ever argues otherwise,
-    # narrow it on evidence, not on the assumption
-    # that shared-library changes cannot break a platform head — that assumption is
-    # exactly what #88 records going wrong on macOS.
+    # Daqifi.Avalonia/, which this head compiles. The one narrowing made since is on
+    # evidence: the docs-only job skips a change that is ONLY markdown outside every
+    # project (5 of 60 PRs over 2026-11-21..12-02). Narrow it further only on evidence
+    # too, never on the assumption that shared-library changes cannot break a platform
+    # head — that assumption is exactly what #88 records going wrong on macOS.
     #
     # 'latest' rather than a pinned image, unlike everything else in this repo, because
     # the thing that actually has to line up is the image's Xcode MAJOR against the one
     # the pinned SDK's workload wants, and a stale pin does not help with that — an
     # image carries only one Xcode major. When the label moves and the majors diverge,
     # the Xcode step below says so by name instead of failing 200 lines into a build.
-    needs: queue-reuse
+    needs: [queue-reuse, docs-only]
     # See the queue-reuse job: `!cancelled()`, never the implicit `success()`.
-    if: ${{ !cancelled() && needs.queue-reuse.outputs.reuse != 'true' }}
+    if: >-
+      ${{ !cancelled() && needs.queue-reuse.outputs.reuse != 'true'
+          && needs.docs-only.outputs.docs_only != 'true' }}
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
@@ -1461,7 +1537,8 @@ jobs:
     needs: [desktop, android, ios]
     # Explicit results rather than the implicit `success()`, which also looks at the
     # skipped queue-reuse job further up the chain. Skipped here when the heads were
-    # skipped by a verified reuse, and when any head failed (as before).
+    # skipped by a verified reuse or a docs-only change, and when any head failed (as
+    # before).
     if: >-
       ${{ !cancelled() && needs.desktop.result == 'success'
           && needs.android.result == 'success' && needs.ios.result == 'success' }}
@@ -1504,7 +1581,9 @@ jobs:
   # checkout gives the test-merge commit of the PR with main, which is exactly what the
   # jobs above built. One day of retention, because a queue entry reuses nothing older.
   # Not a required check, and it runs after all six report, so it adds nothing to the
-  # time to a green PR.
+  # time to a green PR. A docs-only run records nothing: its heads were skipped, not
+  # built, so a later queue entry must not reuse it. That entry skips on its own
+  # docs-only check instead.
   record-tree:
     name: Record the green tree
     needs: [scripts, desktop, macos, android, ios, avalonia-graph]

@@ -50,9 +50,10 @@ Require only checks that run on `merge_group`. From `build.yml`:
 | `iOS head` | macOS runner |
 | `Avalonia version lockstep` | needs the three head jobs |
 
-Two more jobs in `build.yml` are **not** to be required, and neither needs to be:
+Three more jobs in `build.yml` are **not** to be required, and none needs to be:
 `Merge-queue reuse check` runs on `merge_group` only, and `Record the green tree` runs on
-`pull_request` only. Both report as skipped (a pass) on the other event. See below.
+`pull_request` only. Both report as skipped (a pass) on the other event. `Docs-only change
+check` only decides whether the heavy jobs skip. See below.
 
 ## Reusing a green PR run of the same tree
 
@@ -93,6 +94,35 @@ single PR body to verify — it cannot be made merge-queue-aware, so it stays a
 pull-request-time check. Requiring it would hang every queue entry until timeout. The
 same reasoning applies to any future check whose input is the PR itself rather than
 the resulting tree.
+
+## Skipping docs-only changes
+
+A change that touches only markdown cannot change what the heavy jobs build, but it still
+held 2 of the org's 5 concurrent macOS runners for 3-4 minutes. Over 2026-11-21..12-02 that
+was **5 of 60 merged PRs**, all from release work. So the `Docs-only change check` job
+compares the tree being built with `main` and skips the four heavy jobs when the change is
+only markdown. The required checks still report, for the same reason as above.
+
+- **What counts as docs:** every changed path, on both sides of the diff (a rename counts
+  as a delete plus an add), is a `.md` file **outside every MSBuild project directory**.
+  Inside a project, a glob can make any file a build or test input: the test project
+  copies `Fixtures/**` to its output, for example. Outside every project, a file reaches a
+  build only through an explicit include. `BUILD_INPUT_MD` in
+  `.github/scripts/docs_only_change.py` lists those, and its self-test scans every MSBuild
+  file in the repo to keep the list complete.
+- **Why it is safe:** the base is `main` on both events. That is the test merge's first
+  parent on `pull_request` and `merge_group.base_sha` on `merge_group`. `main` is always a
+  built tree, because nothing reaches it except through this queue, and every entry is
+  either built or differs from a built `main` only in markdown.
+- **Every failure mode gives a full build,** as with the reuse check: an empty diff, a
+  missing base, a git error, or this job failing. The heavy jobs skip only on a literal
+  `docs_only == 'true'`.
+- **The job never skips itself.** `merge_queue_reuse.py` refuses a PR run in which any
+  job but the reuse check was skipped, so a skipped docs-only job would silently turn off
+  queue reuse. That is why the kill switch is read inside the step and not in an `if:`.
+- **A docs-only PR run records no green tree,** because its heads did not build. Its
+  queue entry skips on its own docs-only check instead.
+- **Kill switch:** set the repository variable `CI_DOCS_SKIP` to `off`.
 
 ## How it is configured
 
