@@ -188,10 +188,13 @@ flowchart LR
    Then the same with `--scope user`, without elevation: the entry is under HKCU and the app is
    in `%LOCALAPPDATA%\Daqifi.App`. Also do one fresh `winget install --manifest <new folder>`
    for each scope. Do not submit if the upgrade adds a second entry or changes the scope.
-4. Submit the folder from the organization's fork, `daqifi/winget-pkgs`:
-   `KOMAC_FORK_OWNER=daqifi komac submit <new folder>`. Without `KOMAC_FORK_OWNER`, Komac uses
-   the fork of your own account. Or add the folder to the fork by hand under
-   `manifests/d/DAQiFi/DAQiFi/<version>/` and open the pull request.
+4. Submit the folder from the organization's fork, `daqifi/winget-pkgs`. Set
+   `KOMAC_FORK_OWNER` first: without it, Komac uses the fork of your own account.
+   - PowerShell: `$env:KOMAC_FORK_OWNER = 'daqifi'`, then `komac submit <new folder>`.
+   - Bash: `KOMAC_FORK_OWNER=daqifi komac submit <new folder>`.
+
+   Or add the folder to the fork by hand under `manifests/d/DAQiFi/DAQiFi/<version>/` and open
+   the pull request.
 5. After it is merged, add the `WINGET_TOKEN` secret. The workflow sets
    `KOMAC_FORK_OWNER: daqifi`, so Komac opens each pull request from `daqifi/winget-pkgs`.
    The token's account must be able to push to that fork, and it shows as the author of each
