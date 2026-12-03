@@ -184,8 +184,12 @@ jobs:
   #
   # Why skipping is safe: main is always a built tree, because nothing reaches it
   # except through the queue, and every queue entry is either built or differs from a
-  # built main only in markdown. The base is main on both events: the test merge's
-  # first parent on pull_request, and the queue's base_sha on merge_group. With another
+  # built main only in markdown. So the shortcut runs ONLY when the base is main: the
+  # test merge's first parent on a pull_request whose base_ref is main, and the queue's
+  # base_sha on a merge_group whose base_ref is main. A PR stacked on a feature branch
+  # always builds, because that branch's tree has no build result anyone checked: a
+  # docs PR on top of it would report the platform checks as skipped while its merged
+  # tree carried unbuilt code (review on #765, replayed on the stacked #756). With another
   # entry ahead in the queue, base_sha is either main, and then the diff includes that
   # entry and builds unless both are docs-only, or the entry ahead, which its own run
   # builds. This entry cannot merge before that one, and is rebuilt if that one fails.
@@ -215,7 +219,10 @@ jobs:
         id: decide
         env:
           EVENT: ${{ github.event_name }}
-          # Read only on merge_group, so no job reads pull-request context (see `on:`).
+          # Each read is gated on its own event, so no job reads pull-request context on
+          # a merge group (see `on:`).
+          PR_BASE_REF: ${{ github.event_name == 'pull_request' && github.base_ref || '' }}
+          QUEUE_BASE_REF: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_ref || '' }}
           QUEUE_BASE: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || '' }}
           SWITCH: ${{ vars.CI_DOCS_SKIP }}
         run: |
@@ -224,13 +231,18 @@ jobs:
           if [ "${SWITCH}" = "off" ]; then
             echo "CI_DOCS_SKIP is off, so this run builds in full"
           elif [ "${EVENT}" = "merge_group" ]; then
-            if git fetch --no-tags --depth=1 origin "${QUEUE_BASE}"; then
+            if [ "${QUEUE_BASE_REF}" != "refs/heads/main" ]; then
+              echo "queue base is '${QUEUE_BASE_REF}', not main, so this run builds in full"
+            elif git fetch --no-tags --depth=1 origin "${QUEUE_BASE}"; then
               base="${QUEUE_BASE}"
             fi
           elif [ "${EVENT}" = "pull_request" ]; then
+            if [ "${PR_BASE_REF}" != "main" ]; then
+              # A stacked PR: its base branch was never proven built.
+              echo "PR targets '${PR_BASE_REF}', not main, so this run builds in full"
             # actions/checkout gives the test merge of the PR with main. Anything else
             # (one parent) is a shape this does not reason about, so it builds.
-            if git rev-parse -q --verify 'HEAD^2' >/dev/null; then
+            elif git rev-parse -q --verify 'HEAD^2' >/dev/null; then
               base=$(git rev-parse 'HEAD^1')
             fi
           fi

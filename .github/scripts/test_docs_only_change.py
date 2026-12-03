@@ -8,9 +8,12 @@ markdown file inside a project directory, a rename from code to markdown, an emp
 a missing or unknown base. A passing CI run would never show any of these as broken, so
 each one is a case here, built in a real throwaway git repository.
 
+A second group gives the base an MSBuild file that names markdown outside its project,
+explicitly, by a glob, through a task attribute, or in a form that cannot be resolved,
+and checks that a change to what it names builds.
+
 The last cases check the premise against THIS repository: that docs/ is still outside
-every project directory, and that no MSBuild file names a .md as an item, which is the
-one way a markdown file outside a project could become a build input.
+every project directory and named by no MSBuild file, so the shortcut can fire at all.
 
 Run directly (`python3 test_docs_only_change.py`); no test framework needed.
 Exits 0 if every case behaves, 1 otherwise.
@@ -21,7 +24,6 @@ from __future__ import annotations
 import contextlib
 import io
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -56,14 +58,14 @@ class Repo:
         "third_party/lib/Lib/Lib.csproj": "<Project />\n",
     }
 
-    def __init__(self) -> None:
+    def __init__(self, extra: dict[str, str] | None = None) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.path = self.tmp.name
         self.git("init", "-q", "-b", "main")
         self.git("config", "user.email", "test@example.invalid")
         self.git("config", "user.name", "test")
         self.git("config", "commit.gpgsign", "false")
-        for rel, text in self.BASE_FILES.items():
+        for rel, text in {**self.BASE_FILES, **(extra or {})}.items():
             self.write(rel, text)
         self.base = self.commit("base")
 
@@ -92,8 +94,9 @@ class Repo:
         self.tmp.cleanup()
 
 
-def case(name: str, expect: bool, change, **kw) -> None:
-    repo = Repo()
+def case(name: str, expect: bool, change, extra: dict[str, str] | None = None,
+         **kw) -> None:
+    repo = Repo(extra)
     try:
         change(repo)
         repo.commit(name)
@@ -147,6 +150,49 @@ def main() -> int:
     case("an unknown base builds", False,
          lambda r: r.write("docs/RUNBOOK.md", "edited\n"), base="f" * 40)
 
+    # MSBuild files that name markdown outside their own project.
+    def proj(body: str) -> dict[str, str]:
+        return {"Daqifi.Avalonia.Tests/Daqifi.Avalonia.Tests.csproj":
+                f"<Project><ItemGroup>{body}</ItemGroup></Project>\n"}
+    edit_runbook = lambda r: r.write("docs/RUNBOOK.md", "edited\n")  # noqa: E731
+    edit_readme = lambda r: r.write("README.md", "edited\n")  # noqa: E731
+    glob = proj('<None Include="../docs/**/*" CopyToOutputDirectory="PreserveNewest" />')
+    case("a project glob over ../docs builds a docs edit", False, edit_runbook, glob)
+    case("a project glob over ../docs leaves other docs skippable", True, edit_readme, glob)
+    case("a backslash glob ending in * builds", False, edit_runbook,
+         proj(r'<None Include="..\docs\*" />'))
+    case("a glob for non-markdown files leaves docs skippable", True, edit_runbook,
+         proj('<None Include="../docs/**/*.png" />'))
+    case("an explicit ../docs/RUNBOOK.md item builds", False, edit_runbook,
+         proj('<None Include="../docs/RUNBOOK.md" />'))
+    case("a $(MSBuildThisFileDirectory) glob builds", False, edit_runbook,
+         proj('<Content Include="$(MSBuildThisFileDirectory)../docs/*.md" />'))
+    case("a ;-list entry naming markdown builds", False, edit_runbook,
+         proj('<None Include="a.txt;../docs/RUNBOOK.md" />'))
+    case("a task attribute naming markdown builds", False, edit_runbook,
+         {"Daqifi.Avalonia.Tests/Daqifi.Avalonia.Tests.csproj":
+          '<Project><Target Name="T"><ReadLinesFromFile File="../docs/RUNBOOK.md" />'
+          '</Target></Project>\n'})
+    case("a property naming markdown builds", False, edit_runbook,
+         {"Daqifi.Avalonia.Tests/Daqifi.Avalonia.Tests.csproj":
+          '<Project><PropertyGroup><Notes>..\\docs\\RUNBOOK.md</Notes>'
+          '</PropertyGroup></Project>\n'})
+    case("an unresolvable glob builds any docs edit", False, edit_readme,
+         proj('<None Include="$(DocsRoot)/**" />'))
+    case("a .props glob with .. builds any docs edit", False, edit_readme,
+         {"Directory.Build.props":
+          r'<Project><ItemGroup><None Include="..\docs\**" /></ItemGroup></Project>' + "\n"})
+    case("a .props glob without .. stays inside each project", True, edit_runbook,
+         {"Directory.Build.props":
+          '<Project><ItemGroup><None Include="Fixtures/**" /></ItemGroup></Project>\n'})
+    case("a $(PublishDir) glob stays inside the project", True, edit_runbook,
+         {"Daqifi.Avalonia/Bundle.targets":
+          '<Project><ItemGroup><P Include="$(PublishDir)**/*" /></ItemGroup></Project>\n'})
+    case("an MSBuild file that is not XML builds", False, edit_readme,
+         {"Directory.Build.targets": "<Project>\n"})
+    case("an item outside the repository is ignored", True, edit_runbook,
+         proj('<Resource Include="../../../../other-repo/README.md" />'))
+
     # main(): exits 0 and writes the output even when it cannot decide.
     with tempfile.TemporaryDirectory() as tmp:
         out_file = os.path.join(tmp, "out")
@@ -170,46 +216,20 @@ def main() -> int:
     # The premise, checked against this repository.
     root = subprocess.run(["git", "-C", HERE, "rev-parse", "--show-toplevel"],
                           check=True, capture_output=True, text=True).stdout.strip()
-    dirs = doc.project_dirs(lambda a: subprocess.run(
-        ["git", "-C", root, *a], check=True, capture_output=True, text=True).stdout,
-        "HEAD")
-    for path in ("docs/RUNBOOK-release.md", "README.md", "store/listing-copy.md"):
-        owner = doc.in_project(path, dirs)
-        check(f"{path} is outside every project in this repo", owner is None,
-              f"(inside '{owner}'); a docs-only change can never skip the build")
 
-    tracked = subprocess.run(["git", "-C", root, "ls-files", "-z"], check=True,
-                             capture_output=True, text=True).stdout.split("\0")
-    msbuild = [p for p in tracked if p.endswith(doc.PROJECT_SUFFIXES + (".props", ".targets"))]
-    check("this repo has MSBuild files to scan", len(msbuild) > 5, f"found {len(msbuild)}")
-    # An item attribute value that names a .md, one entry of a `;` list at a time.
-    attr = re.compile(r'\b(?:Include|Update)\s*=\s*"([^"]*)"', re.IGNORECASE)
-    unlisted, resolved = [], set()
-    for p in msbuild:
-        with open(os.path.join(root, p), encoding="utf-8", errors="replace") as f:
-            text = re.sub(r"<!--.*?-->", "", f.read(), flags=re.DOTALL)
-        for m in attr.finditer(text):
-            for entry in m.group(1).split(";"):
-                entry = entry.strip()
-                if not re.search(r"\.md$", entry, re.IGNORECASE):
-                    continue
-                rel = entry.replace("\\", "/").replace("$(MSBuildThisFileDirectory)", "")
-                rel = rel.replace("$(MSBuildProjectDirectory)/", "")
-                target = os.path.normpath(os.path.join(os.path.dirname(p), rel)).replace(os.sep, "/")
-                if "$(" in rel or "*" in rel:
-                    unlisted.append(f"{p}: {entry} (cannot resolve; list what it matches)")
-                elif target in doc.BUILD_INPUT_MD or doc.in_project(target, dirs) is not None:
-                    resolved.add(target)
-                else:
-                    unlisted.append(f"{p}: {entry} -> {target}")
-    check("every MSBuild item that names a .md is in BUILD_INPUT_MD or inside a project",
-          not unlisted, "— add it to BUILD_INPUT_MD so a change to it builds: "
-          + "; ".join(unlisted))
-    stale = doc.BUILD_INPUT_MD - resolved
-    check("every BUILD_INPUT_MD entry is still named by an MSBuild file", not stale,
-          f"— remove {sorted(stale)} from BUILD_INPUT_MD")
-    check("BUILD_INPUT_MD entries build",
-          all(doc.classify([p], dirs)[0] is False for p in doc.BUILD_INPUT_MD))
+    def real_git(args: list[str]) -> str:
+        return subprocess.run(["git", "-C", root, *args], check=True,
+                              capture_output=True, text=True).stdout
+
+    dirs = doc.project_dirs(real_git, "HEAD")
+    inputs = doc.md_inputs(real_git, "HEAD", dirs)
+    check("every MSBuild entry in this repo that could name markdown resolves",
+          not inputs.unknown, f"— until it does, no change can skip: {inputs.unknown}")
+    check("the scan finds OxyPlot's pack-only README include",
+          "third_party/README.md" in inputs.files, f"files={sorted(inputs.files)}")
+    for path in ("docs/RUNBOOK-release.md", "README.md", "store/listing-copy.md"):
+        ok, reason = doc.classify([path], dirs, inputs)
+        check(f"a change to {path} alone can skip in this repo", ok, reason)
 
     if failures:
         print(f"\n{len(failures)} case(s) failed")

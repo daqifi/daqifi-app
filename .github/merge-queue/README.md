@@ -107,13 +107,18 @@ only markdown. The required checks still report, for the same reason as above.
   as a delete plus an add), is a `.md` file **outside every MSBuild project directory**.
   Inside a project, a glob can make any file a build or test input: the test project
   copies `Fixtures/**` to its output, for example. Outside every project, a file reaches a
-  build only through an explicit include. `BUILD_INPUT_MD` in
-  `.github/scripts/docs_only_change.py` lists those, and its self-test scans every MSBuild
-  file in the repo to keep the list complete.
-- **Why it is safe:** the base is `main` on both events. That is the test merge's first
-  parent on `pull_request` and `merge_group.base_sha` on `merge_group`. `main` is always a
-  built tree, because nothing reaches it except through this queue, and every entry is
-  either built or differs from a built `main` only in markdown.
+  build only through an MSBuild file that names it, explicitly or by a glob such as
+  `../docs/**/*`. So `.github/scripts/docs_only_change.py` reads every MSBuild file and
+  builds when a changed file is one that any attribute or property could name. An entry it
+  cannot resolve (`$(SomeRoot)/**`, or a `..` path in a `.props`) makes every markdown file
+  a possible input, and the run builds. Today the scan finds one such name: OxyPlot's
+  pack-only `third_party/README.md`.
+- **Why it is safe:** the shortcut runs **only when the base is `main`**: the test merge's
+  first parent on a `pull_request` whose base ref is `main`, and `merge_group.base_sha` on
+  a queue for `main`. `main` is always a built tree, because nothing reaches it except
+  through this queue, and every entry is either built or differs from a built `main` only
+  in markdown. A PR stacked on a feature branch always builds: that branch has no checked
+  build result, so a skip would report the platform checks green over unbuilt code.
 - **Every failure mode gives a full build,** as with the reuse check: an empty diff, a
   missing base, a git error, or this job failing. The heavy jobs skip only on a literal
   `docs_only == 'true'`.
