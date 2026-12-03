@@ -111,13 +111,18 @@ Questions or problems: daqifi.com/contact
 | `screenshot-05-logged-data.png` | Logged Data > APP LOGS: the list of recorded sessions, each with Export and Delete. |
 | `screenshot-06-session-detail.png` | A recorded session (Session_5, about 18 s at 100 Hz) opened as a plot of AI0/AI2/AI4. |
 
-Play requires **at least 4 phone screenshots, minimum 1080 px on each side**, to be eligible for
-promotion. Six are supplied; Play accepts up to eight. All are 1080x2160 — exactly **2:1**, which is Play's cap for
-phone screenshots, and 1080 on the short side. Raw
-captures off the bench A16 are 1080x2340 (2.17:1) and are rejected unless cropped. The crop
-removes the 100 px status bar and the bottom 80 px of the gesture-nav bar. The 55 px of nav bar
-that remain are painted solid black, so no part of the nav icons shows. No other pixels are
-changed.
+Play has two sets of rules for phone screenshots
+([Play Console Help](https://support.google.com/googleplay/android-developer/answer/9866151)):
+
+- **To upload:** 2 to 8 screenshots, PNG or JPEG, each side 320 to 3,840 px. The long side can be
+  at most 2.3 times the short side.
+- **To be eligible for recommendations (promotion):** at least 4 screenshots, 9:16 portrait at a
+  minimum of 1080x1920 (or 16:9 landscape at a minimum of 1920x1080).
+
+Six are supplied, all **1080x1920 (9:16)**, so the set meets both. Raw captures off the bench A16
+are 1080x2340. Each one is cropped to rows 117-2036 of the raw capture: the crop removes the status
+bar, 17 blank px above the app's top bar, the app's bottom tab bar and the gesture-nav bar. The app's
+top bar (Notifications, Settings, Help) stays. No other pixels are changed.
 
 **Current set: captured 2026-12-03.** App 4.0.1 (versionCode 6 build) on the bench Galaxy A16
 (Android 16). Nyquist 1 `DAQiFi,Nq1,7E2815916200E898,01-02`, firmware 3.9.1, hardware 2.0.0
