@@ -1,3 +1,5 @@
+using CommunityToolkit.Mvvm.Input;
+using Daqifi.Avalonia.Services;
 using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Avalonia.Views;
 using Daqifi.Core.Communication.Messages;
@@ -202,6 +204,126 @@ public sealed class MobileShellDisconnectTests : IDisposable
         }
     }
 
+    /// <summary>
+    /// Review on PR #764, first half: Back destroys the activity while a connect is still open, so
+    /// the connect completes on a shell that is already disposed. The device must be released, not
+    /// adopted. Otherwise it stays registered with its transport open, and the newer shell has no
+    /// handle to free the board's one client slot.
+    /// </summary>
+    [Fact]
+    public async Task A_device_that_finishes_connecting_after_dispose_is_released()
+    {
+        var late = new ShellTestDevice("Late board") { IpAddress = "192.168.4.30" };
+
+        _shell.Dispose();
+        late.AdoptInto(_shell);
+
+        await _shell.PendingRelease("192.168.4.30").WaitAsync(ReleaseTimeout);
+        Assert.Equal(1, late.DisconnectCalls);
+        Assert.DoesNotContain(late, ConnectionManager.Instance.ConnectedDevices);
+        Assert.False(_shell.IsConnected);
+    }
+
+    /// <summary>
+    /// The same review, end to end on the USB route, which is the one the reviewer reproduced. The
+    /// connector registers its device itself before it returns, so the release must also unregister
+    /// it.
+    /// </summary>
+    [Fact]
+    public async Task A_USB_connect_that_completes_after_dispose_releases_and_unregisters_the_device()
+    {
+        var registeredBefore = MobileUsbConnector.Current;
+        var connector = new DelayedUsbConnector();
+        var late = new UsbShellDevice();
+        MobileUsbConnector.Current = connector;
+        try
+        {
+            var connect = ((IAsyncRelayCommand)_shell.ConnectUsbCommand).ExecuteAsync(null);
+            await connector.Called.Task.WaitAsync(ReleaseTimeout);   // the connect is open
+
+            _shell.Dispose();
+            ConnectionManager.Instance.RegisterConnectedDevice(late);   // as the real connector does
+            connector.Result.SetResult(new UsbConnectResult(late, "connected"));
+            await connect.WaitAsync(ReleaseTimeout);
+
+            await _shell.PendingRelease(MobileShellViewModel.UsbEndpoint).WaitAsync(ReleaseTimeout);
+            Assert.Equal(1, late.DisconnectCalls);
+            Assert.DoesNotContain(late, ConnectionManager.Instance.ConnectedDevices);
+            Assert.False(_shell.IsConnected);
+        }
+        finally
+        {
+            MobileUsbConnector.Current = registeredBefore;
+            ConnectionManager.Instance.UnregisterConnectedDevice(late);
+        }
+    }
+
+    /// <summary>
+    /// A shell disposed before its connect even starts opens nothing: the wait for the previous
+    /// close ends after Back, and the connector is never called.
+    /// </summary>
+    [Fact]
+    public async Task A_shell_disposed_during_the_release_wait_does_not_start_a_USB_connect()
+    {
+        var registeredBefore = MobileUsbConnector.Current;
+        var connector = new DelayedUsbConnector();
+        using var gate = new ManualResetEventSlim(false);
+        var previous = new UsbShellDevice { DisconnectGate = gate };
+        MobileUsbConnector.Current = connector;
+        _shell.ReleaseWaitLimit = TimeSpan.FromSeconds(20);
+        try
+        {
+            Adopt(_shell, previous);
+            _shell.DisconnectCommand.Execute(null);   // the USB close hangs on the gate
+
+            var connect = ((IAsyncRelayCommand)_shell.ConnectUsbCommand).ExecuteAsync(null);
+            _shell.Dispose();
+            gate.Set();
+            await connect.WaitAsync(ReleaseTimeout);
+
+            Assert.False(connector.Called.Task.IsCompleted, "A disposed shell opened a USB connection.");
+        }
+        finally
+        {
+            gate.Set();
+            MobileUsbConnector.Current = registeredBefore;
+        }
+    }
+
+    /// <summary>
+    /// Review on PR #764, second half: after Back, a NEW shell replaces the disposed one, and the
+    /// close the old shell started is still running. A reconnect from the new shell to the same board
+    /// must wait for it, or the board refuses the connect because its one client slot is still taken.
+    /// A different board still does not wait.
+    /// </summary>
+    [Fact]
+    public async Task A_newer_shell_waits_for_a_close_that_an_older_shell_started()
+    {
+        using var gate = new ManualResetEventSlim(false);
+        var board = new ShellTestDevice("Board") { IpAddress = "192.168.4.40", DisconnectGate = gate };
+        using var replacement = new MobileShellViewModel { ReleaseWaitLimit = TimeSpan.FromSeconds(20) };
+        try
+        {
+            board.AdoptInto(_shell);
+            _shell.Dispose();   // Back: the close starts and hangs on the gate
+            Assert.True(SpinWait.SpinUntil(() => board.DisconnectCalls == 1, ReleaseTimeout),
+                "Arrangement: the old shell's close never started.");
+
+            Assert.True(replacement.WaitForPendingReleaseAsync("192.168.4.41").IsCompleted,
+                "A connect to another board waited for the old shell's close.");
+            var toSameBoard = replacement.WaitForPendingReleaseAsync("192.168.4.40");
+            await Task.Delay(200);
+            Assert.False(toSameBoard.IsCompleted, "The new shell did not wait for the old shell's close.");
+
+            gate.Set();
+            await toSameBoard.WaitAsync(ReleaseTimeout);
+        }
+        finally
+        {
+            gate.Set();
+        }
+    }
+
     [Theory]
     [InlineData("10.0.0.7", "10.0.0.7")]
     [InlineData(" 10.0.0.7 ", "10.0.0.7")]
@@ -230,11 +352,53 @@ public sealed class MobileShellDisconnectTests : IDisposable
 
     private sealed class UsbShellDevice : Daqifi.Desktop.Device.AbstractStreamingDevice
     {
+        private int _disconnectCalls;
+
         public override Daqifi.Desktop.Device.ConnectionType ConnectionType =>
             Daqifi.Desktop.Device.ConnectionType.Usb;
 
+        public int DisconnectCalls => Volatile.Read(ref _disconnectCalls);
+
+        public ManualResetEventSlim? DisconnectGate { get; set; }
+
+        public override bool Disconnect()
+        {
+            Interlocked.Increment(ref _disconnectCalls);
+            DisconnectGate?.Wait(TimeSpan.FromSeconds(30));
+            return base.Disconnect();
+        }
+
         protected override void SendMessage(IOutboundMessage<string> message)
         {
+        }
+    }
+
+    /// <summary>
+    /// <see cref="ShellTestDevice.AdoptInto"/> for a device that is not a <see cref="ShellTestDevice"/>.
+    /// </summary>
+    private static void Adopt(MobileShellViewModel shell, Daqifi.Desktop.Device.AbstractStreamingDevice device)
+    {
+        var adopt = typeof(MobileShellViewModel).GetMethod(
+            "AdoptConnectedDevice",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+        Assert.NotNull(adopt);
+        adopt.Invoke(shell, [device]);
+    }
+
+    /// <summary>A USB connector whose connect completes only when the test says so.</summary>
+    private sealed class DelayedUsbConnector : IMobileUsbConnector
+    {
+        public TaskCompletionSource Called { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource<UsbConnectResult> Result { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public bool IsDeviceAttached => true;
+
+        public Task<UsbConnectResult> ConnectAsync()
+        {
+            Called.TrySetResult();
+            return Result.Task;
         }
     }
 }
