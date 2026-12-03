@@ -188,12 +188,19 @@ flowchart LR
    Then the same with `--scope user`, without elevation: the entry is under HKCU and the app is
    in `%LOCALAPPDATA%\Daqifi.App`. Also do one fresh `winget install --manifest <new folder>`
    for each scope. Do not submit if the upgrade adds a second entry or changes the scope.
-4. Submit the folder: `komac submit <new folder>` (it uses your own fork of winget-pkgs), or add
-   it to a fork by hand under `manifests/d/DAQiFi/DAQiFi/<version>/` and open the pull request.
-5. After it is merged, add the `WINGET_TOKEN` secret. Komac opens each pull request from the
-   fork of winget-pkgs that belongs to the token's own account, so the account that makes the
-   token must have a fork named `winget-pkgs`. There is no fork setting: the token decides it.
-   Later stable releases then go out automatically (see `.github/workflows/winget.yml`).
+4. Submit the folder from the organization's fork, `daqifi/winget-pkgs`:
+   `KOMAC_FORK_OWNER=daqifi komac submit <new folder>`. Without `KOMAC_FORK_OWNER`, Komac uses
+   the fork of your own account. Or add the folder to the fork by hand under
+   `manifests/d/DAQiFi/DAQiFi/<version>/` and open the pull request.
+5. After it is merged, add the `WINGET_TOKEN` secret. The workflow sets
+   `KOMAC_FORK_OWNER: daqifi`, so Komac opens each pull request from `daqifi/winget-pkgs`.
+   The token's account must be able to push to that fork, and it shows as the author of each
+   pull request. Later stable releases then go out automatically (see
+   `.github/workflows/winget.yml`).
+
+The first submission is 4.0.1: microsoft/winget-pkgs#496171 (2026-12-03), from the branch
+`DAQiFi.DAQiFi-4.0.1` of `daqifi/winget-pkgs`, with the three files of the tested 4.0.1 folder
+unchanged.
 
 ## Which release goes first
 
