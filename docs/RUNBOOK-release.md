@@ -34,7 +34,7 @@ None of this is in the repository, so it is invisible until it fails.
 | `release` environment secret | `AZURE_TENANT_ID` | the DAQiFi tenant | yes |
 | `release` environment secret | `AZURE_SUBSCRIPTION_ID` | the subscription holding the signing account | yes |
 | `release` environment variable | `SIGNING_CERT_PROFILE` | which certificate profile signs | yes — see the next section |
-| repository secret | `WINGET_TOKEN` | classic PAT, `public_repo`, owned by an account whose `winget-pkgs` fork exists | **no** |
+| repository secret | `WINGET_TOKEN` | classic PAT, `public_repo`, owned by an account that can push to `daqifi/winget-pkgs` | **no** |
 
 There is no key, no `.pfx` and no password anywhere in that list, and nothing to renew. Artifact
 Signing keeps the certificate in Microsoft's service, where it lasts three days and rotates on

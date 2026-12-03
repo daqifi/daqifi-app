@@ -28,6 +28,65 @@ flowchart LR
 
 ## Results
 
+### 2026-12-02: v4.0.1-beta.2 and v4.0.0 → v4.0.1 (the first signed stable release)
+
+v4.0.1 is `22a8de22`. Since v4.0.1-beta.2 only the documentation changed (#758), so the
+application and the updater are the same code as beta.2. The release run used the production
+profile and passed the stable-release check: signer `DAQiFi, LLC`, status `Valid`. In the VM,
+`Get-AuthenticodeSignature` read the downloaded MSI (SHA-256 equal to the release digest) as
+`Valid`, signer `DAQiFi, LLC`, with a Microsoft timestamp.
+
+The draft gate has two N-1 releases:
+
+- **v4.0.1-beta.2**, the signed prerelease. A prerelease installation reads prereleases and
+  stable releases, so it sees 4.0.1. This N-1 contains #753.
+- **v4.0.0**, the current stable release. This is the update that most users get.
+
+Per-user install only. The machine install is not repeated: the application and the updater are
+the same as in beta.2, which passed the machine install about one hour before (see the next
+section). Same VM as the earlier runs. Sentry environments `update-test-20261202-4011-pre` (from
+beta.2) and `update-test-20261202-4011-stable` (from 4.0.0).
+
+```mermaid
+flowchart LR
+  B2[4.0.1-beta.2<br/>prerelease, signed] -->|draft gate| N[4.0.1]
+  S0[4.0.0<br/>stable, unsigned] -->|draft gate| N
+  N -->|publish| P[4.0.1 on GitHub]
+  S1[new 4.0.0 install] -->|rows 2 and 10| P
+```
+
+#### Draft gate (local feed)
+
+| # | Test | From 4.0.1-beta.2 | From 4.0.0 |
+|---|---|---|---|
+| 1 | N-1 finds N, about 30 s after start | Pass (about 33 s) | Pass (about 35 s) |
+| 3 | Download, size and SHA-256 | Pass (81,561,144 bytes; the package in `packages\` has the release digest) | Pass (the same) |
+| 4 | Elevation | Not needed | Not needed |
+| 5 | Restart to update relaunches as N | Pass, not elevated | Pass, not elevated |
+| 6 | Apps entry DisplayVersion is N | Pass | Pass |
+| 7 | Data folder kept (a marker file in it) | Pass | Pass |
+| 8 | Uninstall after the self-update | Pass: no install folder, no Apps entry, data folder kept | Pass: the same |
+| 9 | A Sentry session from the updated installation carries N | Pass: one `4.0.1+22a8de22…` session, `healthy`. **The beta.2 session that Restart to update ended is also `healthy`.** This is the first run whose N-1 contains #753, so it is the first proof that the updater hand-off of #753 ends the session | Pass: one `4.0.1+22a8de22…` session, `healthy`. The 4.0.0 session is `abnormal`, as expected: 4.0.0 does not contain #753 |
+| — | Signatures after the update | `Update.exe`, `DAQiFi.exe`, and in `current\` `Daqifi.Avalonia.Desktop.exe`, `Daqifi.Avalonia.Desktop.dll`, `Daqifi.Avalonia.dll` and `Daqifi.Core.dll`: all `Valid`, `DAQiFi, LLC` | The same six files, all `Valid`, `DAQiFi, LLC`. The 4.0.0 files were `NotSigned` before the update |
+| 11–16 | Failure paths | **Not tested.** 4.0.1-beta.2 contains #753, which changed `ApplyAndRestart`: it starts the updater, ends the logging and the Sentry session, then exits. No earlier run tested the failure paths with this hand-off. Row 5 shows only the normal restart. Rows 14 and 15 lock files during Restart to update, so their result with the new hand-off is not known | Not repeated. The last run of rows 11 to 16 is the beta.1 → beta.2 run (2026-11-30), with N-1 beta.1: rows 11 to 14 and 16 passed, row 15 was partial |
+| 17 | N reads the data of N-1 | **Partly**: the CSV delimiter set to semicolon in beta.2 is kept in N | **Not verified.** N shows comma, which is also the default (`DaqifiSettings.DefaultCsvDelimiter`), so a lost setting gives the same result. The settings file still has `<CsvDelimiter chosenByUser="true">,</CsvDelimiter>` after the update, so the stored choice was not deleted, but this does not show that N read it. Use semicolon to test this |
+| — | N checks again | "Up to date" | "Up to date" |
+
+While N is a draft, Settings → UPDATES says "Release notes unavailable." GitHub serves the notes
+only for a published release (row 2).
+
+#### After publication (GitHub)
+
+Per-user install only. v4.0.1 was published as the latest release at 23:36 UTC on 2026-12-02. A
+new v4.0.0 installation from its MSI, with `DAQIFI_UPDATE_FEED` not set in the shell, the user or
+the machine, with the local feed stopped (port 8765 closed), and with no `update-attempt` file.
+Environment `update-test-20261202-4011-live`.
+
+| # | Test | Per-user install |
+|---|---|---|
+| 2 | Release notes of N in Settings → UPDATES | Pass: "DAQiFi 4.0.1 is available." and the v4.0.1 notes from GitHub, with the "Windows: signed by DAQiFi, LLC" section |
+| 10 | Download and Restart to update from GitHub | Pass: 4.0.0 found 4.0.1 by itself in less than 45 s. The download took 11 s; the package is 81,561,144 bytes with the release's SHA-256. It relaunched as 4.0.1, not elevated. The Apps entry shows 4.0.1, the marker file was kept, the six files are `Valid` / `DAQiFi, LLC`, and N says "Up to date". The delimiter is comma, the default, so it gives no evidence about the settings (see row 17 above). Sentry: the 4.0.1 session is `healthy`, the 4.0.0 session `abnormal` |
+
 ### 2026-12-02: v4.0.0-beta.2 → v4.0.1-beta.2 (the first signed release)
 
 The first release that the pipeline signed with the production profile of Artifact Signing
@@ -56,7 +115,7 @@ RSA Time Stamping Authority, chain to Microsoft Identity Verification Root Certi
 | 9 | A Sentry session from the updated installation carries N | Pass: `update-test-20261202-401-user` has one `4.0.1-beta.2+cc65bbfa…` session, status **`healthy`** (the copy was closed normally, so #753 ended it). The beta.2 session before the update is `abnormal` (beta.2 has no #753) | Pass: `update-test-20261202-401-machine` has one N session, `healthy`; the beta.2 session is `abnormal` |
 | — | Signatures after the update (new in this run) | `Update.exe`, `DAQiFi.exe`, and in `current\` `Daqifi.Avalonia.Desktop.exe`, `Daqifi.Avalonia.Desktop.dll`, `Daqifi.Avalonia.dll` and `Daqifi.Core.dll`: all `Valid`, `DAQiFi, LLC`. Before the update, the same files of beta.2 are `NotSigned` | The same six files, all `Valid`, `DAQiFi, LLC` |
 | 11–16 | Failure paths | Not repeated. These rows test the updater of N-1, and N-1 is the same beta.2 as in the v4.0.0 run | **Not verified** (no run has tested them on a machine install) |
-| 17 | N reads the data of N-1 | **Partly**: the CSV delimiter set to semicolon in beta.2 is kept in N. Profiles and sessions not tested | **Partly**: the delimiter changed back to comma in beta.2 is kept in N |
+| 17 | N reads the data of N-1 | **Partly**: the CSV delimiter set to semicolon in beta.2 is kept in N. Profiles and sessions not tested | **Not verified**: the delimiter was changed back to comma in beta.2, and comma is also the default, so N shows the same value if the setting is lost (corrected after the run) |
 | — | N checks again | "Up to date" | "Up to date" |
 
 #### After publication (GitHub)
@@ -200,6 +259,9 @@ Per-user install only. This simulates a withdrawal: the GitHub step (back to a d
   AppImage ("Update the AppImage from an older version"). A real desktop update from N-1 has not
   been done.
 - The machine install for rows 11 to 16 (in no run), and for the rows after publication.
+- **The failure paths with the #753 hand-off:** rows 11 to 16 from an N-1 that contains #753
+  (4.0.1-beta.2 or later). Rows 14 and 15 lock files during Restart to update, and #753 changed
+  what happens then. Do this in the draft gate of the next release, from 4.0.1.
 
 ## How to run it (Windows)
 

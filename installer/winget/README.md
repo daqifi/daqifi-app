@@ -137,6 +137,31 @@ ones that the WinGet workflow made from the release (identical to the output of
 | `winget uninstall --product-code MSI:Daqifi.App` | Exit 0, no entry and no install folder left | The same |
 | `winget install --manifest <4.0.0 published form>`, then uninstall | Exit 0 both. Apps entry `4.0.0` | The same |
 
+Tested 2026-12-02 with the published v4.0.1, the first signed stable release and the first
+submission. The WinGet workflow ran on the publication: it made and checked the manifests, and it
+did not submit, because `WINGET_TOKEN` is not set. The manifests below are the output of
+`make_winget_manifests.py` from `origin/main` with the release's MSI URL, its digest
+(`FA5ED727…B400`) and its ProductCode (`{E5E2942B-313C-4670-984E-A1DCCD077AB2}`, MSI version
+4.0.199). The N-1 is the v4.0.0 manifest made the same way. Same VM, winget v1.29.380:
+
+```mermaid
+flowchart LR
+  A[winget install<br/>4.0.0 manifest] --> B[winget upgrade<br/>4.0.1 test copy]
+  B --> C[winget uninstall<br/>--product-code MSI:Daqifi.App]
+  C --> D[winget install<br/>4.0.1 published form]
+  D --> E[Signatures read]
+  E --> F[winget uninstall<br/>--product-code MSI:Daqifi.App]
+```
+
+| Check | Per-user (not elevated) | Machine (elevated) |
+|---|---|---|
+| `winget validate --manifest`, the published form and the test copy | Manifest validation succeeded | — |
+| `winget install --manifest <4.0.0>` | Exit 0, hash verified. Apps entry under HKCU, `4.0.0`, in `%LOCALAPPDATA%\Daqifi.App` | Exit 0, hash verified. Apps entry under HKLM, `4.0.0`, in `C:\Program Files\Daqifi.App` |
+| `winget upgrade --manifest <4.0.1 test copy>` | Exit 0, hash verified. One visible Apps entry, `4.0.1`, still in `%LOCALAPPDATA%\Daqifi.App`. Only 4.0.1's MSI product is registered | Exit 0, hash verified. One visible Apps entry, `4.0.1`, still in `C:\Program Files\Daqifi.App`. Only 4.0.1's MSI product is registered |
+| `winget uninstall --product-code MSI:Daqifi.App` | Exit 0, no entry and no install folder left | The same |
+| `winget install --manifest <4.0.1 published form>` | Exit 0, hash verified. Apps entry `4.0.1`. `DAQiFi.exe` and `current\Daqifi.Avalonia.Desktop.exe` are `Valid`, signer `DAQiFi, LLC` | The same, in `C:\Program Files\Daqifi.App` |
+| Then `winget uninstall --product-code MSI:Daqifi.App` | Exit 0, nothing left | The same |
+
 ## First submission (by hand)
 
 1. Wait for the first release that should be offered through winget (see "Which release goes
@@ -163,12 +188,22 @@ ones that the WinGet workflow made from the release (identical to the output of
    Then the same with `--scope user`, without elevation: the entry is under HKCU and the app is
    in `%LOCALAPPDATA%\Daqifi.App`. Also do one fresh `winget install --manifest <new folder>`
    for each scope. Do not submit if the upgrade adds a second entry or changes the scope.
-4. Submit the folder: `komac submit <new folder>` (it uses your own fork of winget-pkgs), or add
-   it to a fork by hand under `manifests/d/DAQiFi/DAQiFi/<version>/` and open the pull request.
-5. After it is merged, add the `WINGET_TOKEN` secret. Komac opens each pull request from the
-   fork of winget-pkgs that belongs to the token's own account, so the account that makes the
-   token must have a fork named `winget-pkgs`. There is no fork setting: the token decides it.
-   Later stable releases then go out automatically (see `.github/workflows/winget.yml`).
+4. Submit the folder from the organization's fork, `daqifi/winget-pkgs`. Set
+   `KOMAC_FORK_OWNER` first: without it, Komac uses the fork of your own account.
+   - PowerShell: `$env:KOMAC_FORK_OWNER = 'daqifi'`, then `komac submit <new folder>`.
+   - Bash: `KOMAC_FORK_OWNER=daqifi komac submit <new folder>`.
+
+   Or add the folder to the fork by hand under `manifests/d/DAQiFi/DAQiFi/<version>/` and open
+   the pull request.
+5. After it is merged, add the `WINGET_TOKEN` secret. The workflow sets
+   `KOMAC_FORK_OWNER: daqifi`, so Komac opens each pull request from `daqifi/winget-pkgs`.
+   The token's account must be able to push to that fork, and it shows as the author of each
+   pull request. Later stable releases then go out automatically (see
+   `.github/workflows/winget.yml`).
+
+The first submission is 4.0.1: microsoft/winget-pkgs#496171 (2026-12-03), from the branch
+`DAQiFi.DAQiFi-4.0.1` of `daqifi/winget-pkgs`, with the three files of the tested 4.0.1 folder
+unchanged.
 
 ## Which release goes first
 

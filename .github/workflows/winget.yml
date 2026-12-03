@@ -22,10 +22,12 @@ name: WinGet
 #   - At least one version of DAQiFi.DAQiFi must already be in winget-pkgs. The first
 #     submission is made by hand (see installer/winget/README.md).
 #   - The secret WINGET_TOKEN: a CLASSIC personal access token with the public_repo scope.
-#     Komac opens the pull request from the fork of winget-pkgs that belongs to the TOKEN'S
-#     OWN ACCOUNT, named winget-pkgs (GitHub's default name). That fork must exist; Komac does
-#     not create it. So the account that owns the token is the account that owns the fork,
-#     and there is nothing else to configure. Fine-grained tokens cannot open the pull request.
+#     Komac opens the pull request from the fork daqifi/winget-pkgs. KOMAC_FORK_OWNER below
+#     names that owner. Without it, Komac uses the fork of the token's own account. The fork
+#     must exist; Komac does not create it. So the token's account must be able to push to
+#     daqifi/winget-pkgs (a member of the daqifi organization with write access). The pull
+#     request shows that account as its author. Fine-grained tokens cannot open the pull
+#     request.
 #     Without the secret the job still makes and checks the manifests, then writes a notice
 #     and succeeds, so a release is never marked failed because winget is not set up.
 
@@ -56,6 +58,9 @@ jobs:
       KOMAC_VERSION: 2.17.2
       # From the release asset's digest on github.com/russellbanks/Komac (2026-11-30).
       KOMAC_SHA256: b03b020eec98acfb0b53e284a6e21815b884be33de6785b97e7a120f0e748966
+      # The owner of the winget-pkgs fork. Komac reads this in place of the token's own login
+      # (src/github/graphql/get_current_user.rs at v2.17.2).
+      KOMAC_FORK_OWNER: daqifi
     steps:
       # The manifest template comes from the default branch, so a fix to it applies to the next
       # release without re-tagging.
