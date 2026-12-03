@@ -16,9 +16,18 @@ MSBuild file that names it, explicitly or by a glob such as `../docs/**/*` or
 (equal to the base's whenever the diff is markdown only), resolves each path entry to
 the repo, expanding `$(MSBuildThisFileDirectory)` and, in a project file,
 `$(MSBuildProjectDirectory)` before normalizing `..`, and builds when a changed file
-matches one, using MSBuild's own `*`, `?` and `**` rules, case-insensitively. An entry
-it cannot resolve, such as `$(SomeRoot)/**` or a `..` path in a .props, makes every
-markdown file a possible input, and the run builds.
+matches one, using MSBuild's own `*`, `?` and `**` rules, case-insensitively. A
+property defined once in the repo as plain text is substituted, so `../docs/$(GuideName)`
+resolves. Item includes and Exists() targets are read strictly: an entry there that it
+cannot resolve, such as `$(SomeRoot)/**`, `../docs/$(Undefined)` or a `..` path in a
+.props, makes every markdown file a possible input, and the run builds.
+
+What it does not follow: a task parameter outside an item include built only from
+properties (`<Copy SourceFiles="$(A)$(B)" />`), and a property set outside the repo
+(the command line or the environment). Reading every such attribute strictly would
+make error messages like `Text="... '$(Path)' ..."` unresolvable and switch the skip
+off for every PR; MSBuild evaluation would need the SDK on every run and still not see
+what a target does when it executes.
 
 What it never does: say "docs only" on doubt. An empty diff, a missing base, a git
 error, or any path it cannot classify gives docs_only=false, and the full build runs.
@@ -64,6 +73,18 @@ OUTPUT_DIR_PROPS = ("$(PublishDir)", "$(OutDir)", "$(OutputPath)", "$(TargetDir)
                     "$(IntermediateOutputPath)", "$(BaseIntermediateOutputPath)",
                     "$(BaseOutputPath)")
 UNEXPANDED = re.compile(r"[$@%]\(")
+PROPERTY_REF = re.compile(r"\$\(([A-Za-z_][A-Za-z0-9_.-]*)\)")
+RESERVED_PROPS = {p[2:-1] for p in (THIS_FILE_DIR, *PROJECT_DIR_PROPS, *OUTPUT_DIR_PROPS)}
+
+# Item types whose Include is a name, not a file path. Every OTHER item's Include and
+# Update are read strictly: an entry with a reference this script cannot resolve
+# builds, even when nothing in it looks like markdown, because `../docs/$(GuideName)`
+# can name any file (review on #765).
+NON_FILE_ITEMS = {
+    "PackageReference", "PackageVersion", "GlobalPackageReference", "PackageDownload",
+    "FrameworkReference", "ProjectCapability", "Using", "InternalsVisibleTo",
+    "AssemblyAttribute", "SupportedPlatform", "TrimmerRootAssembly",
+}
 
 Git = Callable[[list[str]], str]
 
@@ -131,8 +152,9 @@ def _could_name_md(entry: str) -> bool:
     return any(c in last for c in "*?") or last.lower().endswith(".md")
 
 
-def _resolve(entry: str, msbuild_file: str, inputs: MdInputs) -> None:
-    where = f"{msbuild_file}: {entry}"
+def _resolve(entry: str, msbuild_file: str, inputs: MdInputs,
+             shown: str | None = None) -> None:
+    where = f"{msbuild_file}: {shown or entry}"
     e = entry.replace("\\", "/")
     is_project = msbuild_file.endswith(PROJECT_SUFFIXES)
     file_dir = posixpath.dirname(msbuild_file)
@@ -174,38 +196,117 @@ def _resolve(entry: str, msbuild_file: str, inputs: MdInputs) -> None:
         inputs.files.setdefault(target.lower(), where)
 
 
-def _scan_list(value: str, msbuild_file: str, inputs: MdInputs) -> None:
+def _tag(el: ET.Element) -> str:
+    return el.tag.rsplit("}", 1)[-1] if isinstance(el.tag, str) else ""
+
+
+# A bare path-building property function: `$([MSBuild]::NormalizePath(...))` or
+# `$([System.IO.Path]::Combine(...))`, with arguments that may hold `$(X)` references but
+# no further call or method chain.
+PATH_FUNCTION = re.compile(
+    r"\$\(\[(?:MSBuild|System\.IO\.Path)\]::(?:NormalizePath|Combine)"
+    r"\((?P<args>(?:[^()]|\$\([A-Za-z_][A-Za-z0-9_.-]*\))*)\)\)")
+
+
+def _names_non_md_file(definition: str) -> bool:
+    """True when a property definition can only be one file that is not markdown: its
+    last path name is a literal with no wildcard and no reference. That holds for a
+    plain path (`$(Dir)/App.axaml`) and for a bare PATH_FUNCTION whose last argument is
+    a quoted literal, such as
+    `$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)', '..', 'App.axaml'))`.
+    Any other property function, a method chain like `.Replace('axaml', 'md')`
+    included, could produce any name, so it is False."""
+    t = definition.strip()
+    if not t or any(c in t for c in "*?;"):
+        return False
+    m = PATH_FUNCTION.fullmatch(t)
+    if m:
+        last_arg = m.group("args").rsplit(",", 1)[-1].strip()
+        if len(last_arg) < 2 or last_arg[0] != "'" or last_arg[-1] != "'":
+            return False
+        literal = last_arg[1:-1]
+    elif t.startswith("$(["):
+        return False
+    else:
+        literal = t
+    last = literal.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
+    return bool(last) and not UNEXPANDED.search(last) and not last.lower().endswith(".md")
+
+
+def _expand(entry: str, defs: dict[str, list[str]]) -> str | None:
+    """Substitute properties defined in this repo. A property with exactly one plain
+    definition (no reference, no `;`) is replaced by its text. An entry that is a single
+    property whose every definition names one non-markdown file returns None: it cannot
+    name markdown. Anything else is left as written, and _resolve calls it unknown."""
+    whole = PROPERTY_REF.fullmatch(entry)
+    if whole and whole.group(1) not in RESERVED_PROPS:
+        values = defs.get(whole.group(1), [])
+        if values and all(_names_non_md_file(v) for v in values):
+            return None
+
+    def sub(m: re.Match[str]) -> str:
+        values = defs.get(m.group(1), [])
+        if (m.group(1) in RESERVED_PROPS or len(values) != 1
+                or UNEXPANDED.search(values[0]) or ";" in values[0]):
+            return m.group(0)
+        return values[0].strip()
+
+    return PROPERTY_REF.sub(sub, entry)
+
+
+def _scan_list(value: str, msbuild_file: str, inputs: MdInputs,
+               defs: dict[str, list[str]], strict: bool = False) -> None:
     for entry in value.split(";"):
         entry = entry.strip()
-        if entry and _could_name_md(entry):
-            _resolve(entry, msbuild_file, inputs)
+        if not entry:
+            continue
+        if not strict:
+            if _could_name_md(entry):
+                _resolve(entry, msbuild_file, inputs)
+            continue
+        expanded = _expand(entry, defs)
+        if expanded is not None and (_could_name_md(expanded)
+                                     or UNEXPANDED.search(expanded)):
+            _resolve(expanded, msbuild_file, inputs, shown=entry)
 
 
 def md_inputs(git: Git, rev: str) -> MdInputs:
-    """Scan every MSBuild file at `rev`: every attribute value and element text, one
-    `;`-separated entry at a time, for anything that could name a markdown file. Paths
-    inside a project directory are collected too; they never decide anything, because
-    a changed file there builds anyway."""
+    """Scan every MSBuild file at `rev` for anything that could name a markdown file.
+
+    Item Include/Update (other than NON_FILE_ITEMS) and Exists() targets in conditions
+    are file paths, so they are read strictly: an unresolvable reference there builds.
+    Every other attribute value and element text, one `;`-separated entry at a time,
+    is read only where it visibly ends in `.md` or a wildcard. Paths inside a project
+    directory are collected too; they never decide anything, because a changed file
+    there builds anyway."""
     inputs = MdInputs()
     paths = split_z(git(["ls-tree", "-r", "-z", "--name-only", rev]))
+    roots: list[tuple[str, ET.Element]] = []
     for path in sorted(p for p in paths if p.endswith(MSBUILD_SUFFIXES)):
         try:
-            root = ET.fromstring(git(["show", f"{rev}:{path}"]))
+            roots.append((path, ET.fromstring(git(["show", f"{rev}:{path}"]))))
         except ET.ParseError as e:
             inputs.unknown.append(f"{path}: not XML ({e})")
-            continue
+
+    defs: dict[str, list[str]] = {}
+    for _, root in roots:
+        for group in root.iter():
+            if _tag(group) == "PropertyGroup":
+                for prop in group:
+                    defs.setdefault(_tag(prop), []).append(prop.text or "")
+
+    for path, root in roots:
         for el in root.iter():
             for key, value in el.attrib.items():
                 if key == "Condition":
                     # A boolean expression, not a path list: it can hold a regex with
-                    # `*`. A condition reads a file only as Exists('...'), which takes
-                    # no glob, so only a quoted name ending in .md matters.
-                    for quoted in re.findall(r"'([^']*)'", value):
-                        if quoted.strip().lower().endswith(".md"):
-                            _resolve(quoted.strip(), path, inputs)
+                    # `*`. A condition reads a file only through Exists('...').
+                    for m in re.finditer(r"exists\s*\(\s*'([^']*)'\s*\)", value, re.I):
+                        _scan_list(m.group(1), path, inputs, defs, strict=True)
                     continue
-                _scan_list(value, path, inputs)
-            _scan_list(el.text or "", path, inputs)
+                strict = key in ("Include", "Update") and _tag(el) not in NON_FILE_ITEMS
+                _scan_list(value, path, inputs, defs, strict=strict)
+            _scan_list(el.text or "", path, inputs, defs)
     return inputs
 
 

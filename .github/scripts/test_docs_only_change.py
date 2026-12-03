@@ -224,6 +224,81 @@ def main() -> int:
          {"Daqifi.Avalonia.Tests/Daqifi.Avalonia.Tests.csproj":
           "<Project><Target Name=\"T\" Condition=\"$([System.Text.RegularExpressions"
           ".Regex]::IsMatch('$(N)', '^[a-z]*$'))\" /></Project>\n"})
+    # Review round 3 on #765: a file name that comes from a property.
+    def props_proj(props: str, body: str, xmlns: str = "") -> dict[str, str]:
+        return {"Daqifi.Avalonia.Tests/Daqifi.Avalonia.Tests.csproj":
+                f"<Project{xmlns}><PropertyGroup>{props}</PropertyGroup>"
+                f"<ItemGroup>{body}</ItemGroup></Project>\n"}
+    guide = '<Content Include="../docs/$(GuideName)" CopyToOutputDirectory="PreserveNewest" />'
+    case("../docs/$(GuideName) builds the file the property names", False, edit_updates,
+         props_proj("<GuideName>RUNBOOK-updates.md</GuideName>", guide))
+    case("../docs/$(GuideName) leaves other docs skippable", True, edit_runbook,
+         props_proj("<GuideName>RUNBOOK-updates.md</GuideName>", guide))
+    case("../docs/$(GuideName) with no definition builds any docs edit", False, edit_readme,
+         proj(guide))
+    case("../docs/$(GuideName) with two definitions builds any docs edit", False, edit_readme,
+         props_proj("<GuideName>A.md</GuideName><GuideName Condition=\"'$(X)'=='1'\">"
+                    "B.md</GuideName>", guide))
+    case("a property holding the directory is followed", False, edit_runbook,
+         props_proj("<DocDir>../docs/</DocDir>", '<None Include="$(DocDir)RUNBOOK.md" />'))
+    case("a whole-entry property naming no file extension builds", False, edit_readme,
+         proj('<None Include="$(Payload)" />'))
+    case("an item reference in an Include builds", False, edit_readme,
+         proj('<None Include="@(Docs)" />'))
+    case("an old-style namespaced project is expanded too", False, edit_updates,
+         props_proj("<GuideName>RUNBOOK-updates.md</GuideName>", guide,
+                    ' xmlns="http://schemas.microsoft.com/developer/msbuild/2003"'))
+    case("a namespaced project's property still makes other docs skippable", True,
+         edit_runbook,
+         props_proj("<GuideName>RUNBOOK-updates.md</GuideName>", guide,
+                    ' xmlns="http://schemas.microsoft.com/developer/msbuild/2003"'))
+    case("a namespaced PackageReference is not a file path", True, edit_readme,
+         {"Daqifi.Avalonia.Tests/Daqifi.Avalonia.Tests.csproj":
+          '<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003"><ItemGroup>'
+          '<PackageReference Include="Foo.$(Suffix)" /></ItemGroup></Project>\n'})
+    case("a property holding a ;-list is not substituted", False, edit_updates,
+         props_proj("<GuideName>RUNBOOK-updates.md;RUNBOOK.md</GuideName>", guide))
+    case("a property defined with $(MSBuildThisFileDirectory) elsewhere is not substituted",
+         False, edit_runbook,
+         {"Directory.Build.props": "<Project><PropertyGroup><GuideName>"
+          "$(MSBuildThisFileDirectory)docs/RUNBOOK.md</GuideName></PropertyGroup></Project>\n"}
+         | proj('<Content Include="$(GuideName)" />'))
+    case("a PackageReference with a property is not a file path", True, edit_readme,
+         proj('<PackageReference Include="Foo.$(Suffix)" Version="1.0.0" />'))
+    app_path = ("<AppPath>$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)', '..', "
+                "'App.axaml'))</AppPath>")
+    exists = lambda arg: (  # noqa: E731
+        f"<Project><PropertyGroup>{app_path}</PropertyGroup>"
+        f"<Target Name=\"T\"><Error Condition=\"!Exists('{arg}')\" Text=\"x\" /></Target>"
+        "</Project>\n")
+    case("Exists($(P)) where P names a non-markdown file stays skippable", True, edit_readme,
+         {"Daqifi.Avalonia.Desktop/Bundle.targets": exists("$(AppPath)"),
+          "Daqifi.Avalonia.Desktop/Daqifi.Avalonia.Desktop.csproj": "<Project />\n"})
+    case("Exists($(Undefined)) builds any docs edit", False, edit_readme,
+         {"Daqifi.Avalonia.Tests/Checks.targets": exists("$(Undefined)")})
+    case("Exists(../docs/$(GuideName)) builds the file it names", False, edit_updates,
+         props_proj("<GuideName>RUNBOOK-updates.md</GuideName>", "")
+         | {"Daqifi.Avalonia.Tests/Checks.targets":
+            exists("$(MSBuildThisFileDirectory)../docs/$(GuideName)")})
+
+    for definition, expect in [
+            ("Daqifi.Avalonia/App.axaml", True),
+            ("$([MSBuild]::NormalizePath('$(X)', '..', 'App.axaml'))", True),
+            ("$([MSBuild]::NormalizePath('$(X)', 'GUIDE.md'))", False),
+            ("$(Dir)$(Name)", False), ("$(Dir)/App.axaml", True),
+            ("docs/*.png", False), ("a.png;b.png", False), ("", False),
+            ("$([System.IO.Path]::Combine($(A), $(B)))", False),
+            ("$([System.IO.Path]::Combine($(A), 'App.axaml'))", True),
+            ("$([MSBuild]::NormalizePath('$(X)', 'App.axaml').Replace('axaml', 'md'))", False),
+            ("$([MSBuild]::NormalizePath('$(X)', 'App.axaml').ToLower())", False),
+            ("$([System.IO.Path]::GetFileName('x.png'))", False),
+            ("$(Name.Replace('a', 'b'))", False),
+            ("$([System.String]::Concat('docs/GUIDE', '.md'))", False),
+            ("$([MSBuild]::NormalizePath('$(X)', $(Name)))", False),
+            ("$([MSBuild]::NormalizePath('$(X)', 'docs/*.png'))", False)]:
+        check(f"_names_non_md_file({definition!r}) is {expect}",
+              doc._names_non_md_file(definition) is expect)
+
     case("an MSBuild file that is not XML builds", False, edit_readme,
          {"Directory.Build.targets": "<Project>\n"})
     case("an item outside the repository is ignored", True, edit_runbook,

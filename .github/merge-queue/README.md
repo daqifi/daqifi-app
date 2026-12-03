@@ -112,9 +112,11 @@ only markdown. The required checks still report, for the same reason as above.
   resolves each path entry (expanding `$(MSBuildThisFileDirectory)` and
   `$(MSBuildProjectDirectory)` before normalizing `..`), and builds when a changed file
   matches one by MSBuild's own glob rules. Those rules were checked against
-  `dotnet msbuild -getItem` on 12 patterns. An entry it
-  cannot resolve (`$(SomeRoot)/**`, or a `..` path in a `.props`) makes every markdown file
-  a possible input, and the run builds. Today the scan finds one such name: OxyPlot's
+  `dotnet msbuild -getItem` on 15 patterns. A property defined once in the repo as plain
+  text is substituted, so `../docs/$(GuideName)` resolves. In an item include or an
+  `Exists()` target, an entry it cannot resolve (`$(SomeRoot)/**`, `../docs/$(Undefined)`,
+  or a `..` path in a `.props`) makes every markdown file a possible input, and the run
+  builds. The script's docstring names what it does not follow and why. Today the scan finds one such name: OxyPlot's
   pack-only `third_party/README.md`.
 - **Why it is safe:** the shortcut runs **only when the base is `main`**: the test merge's
   first parent on a `pull_request` whose base ref is `main`, and `merge_group.base_sha` on
