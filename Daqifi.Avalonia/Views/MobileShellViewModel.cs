@@ -87,7 +87,7 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
     public MobileShellViewModel()
     {
         // Static, so this subscription outlives the view-model unless Dispose runs — which it
-        // does, from MobileShellView's DetachedFromVisualTree handler.
+        // does when MobileShellView is detached (ViewAttachmentLifetime, #763).
         MobileUsbConnector.AvailabilityChanged += OnUsbAvailabilityChanged;
     }
 

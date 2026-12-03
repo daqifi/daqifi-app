@@ -1,4 +1,5 @@
 using System;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Threading;
 using Daqifi.Desktop.Common;
@@ -20,14 +21,19 @@ public partial class MobileShellView : UserControl
     /// </summary>
     private const int PollsPerRedraw = 2;
 
-    private readonly MobileShellViewModel _viewModel = new();
     private readonly DispatcherTimer _renderTimer;
+    private readonly ViewAttachmentLifetime<MobileShellViewModel> _lifetime;
     private int _pollsSinceRedraw;
+
+    /// <summary>
+    /// The current view model. Not a fixed field: Android can detach this view and attach it to a
+    /// new activity, and each attach after a detach gets a new view model (#763).
+    /// </summary>
+    private MobileShellViewModel ViewModel => _lifetime.Current;
 
     public MobileShellView()
     {
         InitializeComponent();
-        DataContext = _viewModel;
         // Resolved by AppVersion, which is also what the Sentry release is now built from (#126),
         // so the version a user reads off this screen and the version a crash report is tagged
         // with cannot disagree.
@@ -45,7 +51,6 @@ public partial class MobileShellView : UserControl
 
         // Poll the device at ~20 Hz while streaming — decoupled from the 100 Hz sample rate so
         // the UI thread isn't flooded — and redraw the strip-chart on every second poll (~10 fps).
-        Plot.Series = _viewModel.Series;
         _renderTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50) };
         // NOTE (#113): this timer keeps firing at its full rate while the Android activity is
         // stopped — measured on a Galaxy A16 / Android 16, ticks exactly 1.000 s apart with no gap
@@ -53,26 +58,60 @@ public partial class MobileShellView : UserControl
         // watchdog in MobileShellViewModel depends on knowing this.
         _renderTimer.Tick += (_, _) =>
         {
-            if (!_viewModel.IsStreaming) { return; }
-            _viewModel.PollActiveSamples();
+            var viewModel = ViewModel;
+            if (!viewModel.IsStreaming) { return; }
+            viewModel.PollActiveSamples();
             _pollsSinceRedraw++;
             if (_pollsSinceRedraw < PollsPerRedraw) { return; }
             _pollsSinceRedraw = 0;
-            Plot.SampleCount = _viewModel.TotalSamples;
+            Plot.SampleCount = viewModel.TotalSamples;
             Plot.InvalidateVisual();
         };
-        _renderTimer.Start();
 
-        DetachedFromVisualTree += (_, _) =>
-        {
-            _renderTimer.Stop();
-            _viewModel.Dispose();
-        };
+        // Back on Android's main screen destroys the activity but not the process, and Avalonia
+        // attaches this same view to the next activity (#763). The timer runs only while the view is
+        // attached; a detach releases the device, and the next attach binds a new view model.
+        _lifetime = new ViewAttachmentLifetime<MobileShellViewModel>(
+            create: static () => new MobileShellViewModel(),
+            bind: Bind,
+            startPolling: _renderTimer.Start,
+            stopPolling: _renderTimer.Stop);
+    }
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        _lifetime.Attached();
+    }
+
+    /// <remarks>
+    /// The activity is gone, so the stream stops and the device is released, as it did before
+    /// #763. The foreground service keeps a stream alive across HOME and the app switcher, where
+    /// the activity is only stopped and this view stays attached; it was never meant to hold a
+    /// device for a screen that no longer exists.
+    /// </remarks>
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        _lifetime.Detached();
+        base.OnDetachedFromVisualTree(e);
+    }
+
+    /// <summary>
+    /// Points the view at <paramref name="viewModel"/>: the bindings, and the plot's series and
+    /// sample count, which the plot reads directly rather than through a binding.
+    /// </summary>
+    private void Bind(MobileShellViewModel viewModel)
+    {
+        DataContext = viewModel;
+        Plot.Series = viewModel.Series;
+        Plot.SampleCount = viewModel.TotalSamples;
+        _pollsSinceRedraw = 0;
+        Plot.InvalidateVisual();
     }
 
     /// <summary>
     /// The app went to the background. Called by <see cref="MobileMainView"/>, which already
     /// listens for it; ends a running discovery sweep (#591).
     /// </summary>
-    internal void OnAppDeactivated() => _viewModel.StopScanForBackground();
+    internal void OnAppDeactivated() => ViewModel.StopScanForBackground();
 }
