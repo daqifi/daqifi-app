@@ -39,7 +39,14 @@ namespace Daqifi.Avalonia.Tests.Views;
 /// capture renders this view on the desktop head, where the connector is null by design and the
 /// button is correctly absent from baseline and capture alike.
 /// </para>
+/// <para>
+/// In the <c>ConnectionManager</c> singleton collection for a different process-wide static:
+/// <see cref="MobileUsbConnector.Current"/>. <c>MobileShellDisconnectTests</c> replaces it too, to
+/// drive a USB connect (review of PR #764), and xUnit can serialise two classes only by putting them
+/// in one collection.
+/// </para>
 /// </summary>
+[Collection(ConnectionManagerSingletonCollection.Name)]
 public sealed class MobileUsbAvailabilityTests : IDisposable
 {
     private readonly IMobileUsbConnector? _registeredBefore = MobileUsbConnector.Current;

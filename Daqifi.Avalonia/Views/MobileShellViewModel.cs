@@ -84,6 +84,12 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
     /// </summary>
     internal Action<Action> PostToUiThread = static action => Dispatcher.UIThread.Post(action);
 
+    /// <summary>
+    /// Set at the start of <see cref="Dispose"/>. Volatile because a connect's continuation reads it,
+    /// and in the tests that continuation runs on a pool thread.
+    /// </summary>
+    private volatile bool _disposed;
+
     public MobileShellViewModel()
     {
         // Static, so this subscription outlives the view-model unless Dispose runs — which it
@@ -522,6 +528,8 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
         Status = "Connecting via USB…";
         AppLogger.Instance.AddBreadcrumb("ui", "Tapped Connect via USB");
         await WaitForPendingReleaseAsync(UsbEndpoint);
+        // The view went away during the wait (#763): open nothing for a shell nobody can see.
+        if (_disposed) { return; }
         var result = await MobileUsbConnector.ConnectAsync();
         if (result.Device != null)
         {
@@ -547,6 +555,8 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
         Status = $"Connecting to {label}…";
         AppLogger.Instance.AddBreadcrumb("ui", $"Tapped Connect — {label}");
         await WaitForPendingReleaseAsync(endpoint);
+        // The view went away during the wait (#763): open nothing for a shell nobody can see.
+        if (_disposed) { return; }
         try
         {
             // Do NOT tear down the current connection before the new one succeeds:
@@ -627,6 +637,19 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
     /// </summary>
     private void AdoptConnectedDevice(AbstractStreamingDevice device)
     {
+        // A connect that completed after Dispose (review of PR #764). Back destroys the activity
+        // while a WiFi or USB connect is still open; the shell that started it is gone, and a newer
+        // shell has no handle on the device. Adopting it would leave the device registered and its
+        // transport open, holding the board's one client slot with nothing on screen to free it.
+        // Every connect route lands here, so this one check covers them all.
+        if (_disposed)
+        {
+            AppLogger.Instance.AddBreadcrumb(
+                "device", $"Connect completed after the shell closed; releasing {device.Name}");
+            ReleaseDevice(device);
+            return;
+        }
+
         // A connect that got this far succeeded, and there is nothing left to discover: the
         // user has chosen a device. The sweep used to keep running for the rest of the session
         // (#359), and on Android it holds a WifiManager MulticastLock for as long as it does —
@@ -1232,6 +1255,9 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
 
     public void Dispose()
     {
+        // First, so a connect that completes during or after this teardown is released, not adopted
+        // (see AdoptConnectedDevice).
+        _disposed = true;
         MobileUsbConnector.AvailabilityChanged -= OnUsbAvailabilityChanged;
         if (IsScanning) { StopScan(); }
         if (IsStreaming) { StopStream(); }
@@ -1302,7 +1328,8 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
     /// Each close starts at once and on its own. A slow close of board A must not hold up the close
     /// of board B: B's single TCP slot would stay taken while the screen says B is disconnected.
     /// The close is kept per endpoint (<see cref="EndpointKey"/>), so a reconnect waits only for the
-    /// socket to the SAME board.
+    /// socket to the SAME board. It is kept for the process, so a reconnect from a newer shell waits
+    /// too (<see cref="PendingDeviceReleases"/>).
     /// </para>
     /// </remarks>
     private void ReleaseDevice(AbstractStreamingDevice device)
@@ -1315,30 +1342,18 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
         {
             try { device.Disconnect(); } catch { /* best-effort */ }
         });
-        lock (_pendingReleases)
-        {
-            // Two closes to one endpoint (a reconnect that outlived its wait, then let go again)
-            // must both finish before that board's slot is free.
-            _pendingReleases[key] = _pendingReleases.TryGetValue(key, out var earlier) && !earlier.IsCompleted
-                ? Task.WhenAll(earlier, close)
-                : close;
-        }
+        PendingDeviceReleases.Process.Add(key, close);
     }
-
-    /// <summary>The close still running for each endpoint the shell let go of. Guarded by itself.</summary>
-    private readonly Dictionary<string, Task> _pendingReleases = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// The close of the connection to <paramref name="endpoint"/>, or a completed task when there
     /// is none. Internal so a test can wait for one board's teardown.
     /// </summary>
-    internal Task PendingRelease(string endpoint)
-    {
-        lock (_pendingReleases)
-        {
-            return _pendingReleases.TryGetValue(endpoint, out var task) ? task : Task.CompletedTask;
-        }
-    }
+    /// <remarks>
+    /// Process-wide, not this shell's own: a shell that replaces this one after Back must wait for
+    /// the closes this one started (review of PR #764). See <see cref="PendingDeviceReleases"/>.
+    /// </remarks>
+    internal Task PendingRelease(string endpoint) => PendingDeviceReleases.Process.For(endpoint);
 
     /// <summary>
     /// Which board a connection holds a slot on: the IP address for WiFi, and one shared key for
@@ -1359,7 +1374,7 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
     internal TimeSpan ReleaseWaitLimit = TimeSpan.FromSeconds(5);
 
     /// <summary>
-    /// Waits, for <see cref="ReleaseWaitLimit"/> at most, until the shell's last connection to
+    /// Waits, for <see cref="ReleaseWaitLimit"/> at most, until the last connection to
     /// <paramref name="endpoint"/> has closed. The Nyquist accepts one TCP client, so a reconnect
     /// that starts while the old socket is still open is refused. A close to a different board is
     /// not waited for.
