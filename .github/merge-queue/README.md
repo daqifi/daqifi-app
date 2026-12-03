@@ -108,8 +108,11 @@ only markdown. The required checks still report, for the same reason as above.
   Inside a project, a glob can make any file a build or test input: the test project
   copies `Fixtures/**` to its output, for example. Outside every project, a file reaches a
   build only through an MSBuild file that names it, explicitly or by a glob such as
-  `../docs/**/*`. So `.github/scripts/docs_only_change.py` reads every MSBuild file and
-  builds when a changed file is one that any attribute or property could name. An entry it
+  `../docs/**/*`. So `.github/scripts/docs_only_change.py` reads every MSBuild file,
+  resolves each path entry (expanding `$(MSBuildThisFileDirectory)` and
+  `$(MSBuildProjectDirectory)` before normalizing `..`), and builds when a changed file
+  matches one by MSBuild's own glob rules. Those rules were checked against
+  `dotnet msbuild -getItem` on 12 patterns. An entry it
   cannot resolve (`$(SomeRoot)/**`, or a `..` path in a `.props`) makes every markdown file
   a possible input, and the run builds. Today the scan finds one such name: OxyPlot's
   pack-only `third_party/README.md`.

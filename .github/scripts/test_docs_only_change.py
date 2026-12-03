@@ -188,6 +188,42 @@ def main() -> int:
     case("a $(PublishDir) glob stays inside the project", True, edit_runbook,
          {"Daqifi.Avalonia/Bundle.targets":
           '<Project><ItemGroup><P Include="$(PublishDir)**/*" /></ItemGroup></Project>\n'})
+    # Review round 2 on #765: both were measured with `dotnet msbuild -getItem`.
+    edit_updates = lambda r: r.write("docs/RUNBOOK-updates.md", "edited\n")  # noqa: E731
+    case("a glob with a fixed name prefix builds a file it matches", False, edit_updates,
+         proj('<Content Include="../docs/RUNBOOK-*.md" CopyToOutputDirectory="Always" />'))
+    case("a glob with a fixed name prefix leaves other docs skippable", True, edit_runbook,
+         proj('<Content Include="../docs/RUNBOOK-*.md" />'))
+    case("a ? wildcard that can match .md builds", False, edit_runbook,
+         proj('<None Include="../docs/RUNBOOK.m?" />'))
+    case("a **/name glob builds a nested match", False,
+         lambda r: r.write("docs/sub/deep/GUIDE.md", "new\n"),
+         proj('<None Include="../docs/**/GUIDE.md" />'))
+    case("an include differing only in case builds (Windows and macOS)", False, edit_runbook,
+         proj('<None Include="../DOCS/runbook.MD" />'))
+    case("a glob differing only in case builds (Windows and macOS)", False, edit_updates,
+         proj('<None Include="../DOCS/runbook-*.MD" />'))
+    case("$(MSBuildProjectDirectory)/.. is resolved, not assumed inside", False, edit_updates,
+         proj('<Content Include="$(MSBuildProjectDirectory)/../docs/RUNBOOK-updates.md" />'))
+    case("$(ProjectDir).. is resolved, not assumed inside", False, edit_runbook,
+         proj(r'<None Include="$(ProjectDir)..\docs\*.md" />'))
+    case("$(MSBuildProjectDirectory) without .. stays inside the project", True, edit_runbook,
+         proj('<None Include="$(MSBuildProjectDirectory)/Fixtures/**" />'))
+    case("$(MSBuildProjectDirectory)/.. in a .props builds any docs edit", False, edit_readme,
+         {"Directory.Build.props": '<Project><ItemGroup><None Include='
+          '"$(MSBuildProjectDirectory)/../docs/**" /></ItemGroup></Project>\n'})
+    case("$(PublishDir) with .. builds any docs edit", False, edit_readme,
+         proj('<None Include="$(PublishDir)../../docs/*" />'))
+    case("a project-dir property followed by another property builds", False, edit_readme,
+         proj('<None Include="$(MSBuildProjectDirectory)/$(Docs)/*.md" />'))
+    case("Exists() on a markdown file in a Condition builds", False, edit_runbook,
+         {"Daqifi.Avalonia.Tests/Daqifi.Avalonia.Tests.csproj":
+          "<Project><PropertyGroup Condition=\"Exists('../docs/RUNBOOK.md')\">"
+          "<X>1</X></PropertyGroup></Project>\n"})
+    case("a regex with * in a Condition is not read as a glob", True, edit_runbook,
+         {"Daqifi.Avalonia.Tests/Daqifi.Avalonia.Tests.csproj":
+          "<Project><Target Name=\"T\" Condition=\"$([System.Text.RegularExpressions"
+          ".Regex]::IsMatch('$(N)', '^[a-z]*$'))\" /></Project>\n"})
     case("an MSBuild file that is not XML builds", False, edit_readme,
          {"Directory.Build.targets": "<Project>\n"})
     case("an item outside the repository is ignored", True, edit_runbook,
@@ -222,11 +258,11 @@ def main() -> int:
                               capture_output=True, text=True).stdout
 
     dirs = doc.project_dirs(real_git, "HEAD")
-    inputs = doc.md_inputs(real_git, "HEAD", dirs)
+    inputs = doc.md_inputs(real_git, "HEAD")
     check("every MSBuild entry in this repo that could name markdown resolves",
           not inputs.unknown, f"— until it does, no change can skip: {inputs.unknown}")
     check("the scan finds OxyPlot's pack-only README include",
-          "third_party/README.md" in inputs.files, f"files={sorted(inputs.files)}")
+          inputs.covering("third_party/README.md") is not None, f"files={sorted(inputs.files)}")
     for path in ("docs/RUNBOOK-release.md", "README.md", "store/listing-copy.md"):
         ok, reason = doc.classify([path], dirs, inputs)
         check(f"a change to {path} alone can skip in this repo", ok, reason)

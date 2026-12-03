@@ -11,10 +11,13 @@ OUTSIDE every MSBuild project directory. Inside a project directory the default 
 globs, and explicit ones such as `<None Update="Fixtures\\**" CopyToOutputDirectory=...>`
 in the test project, can make any file a build or test input, so a `.md` there gives a
 full build. Outside every project directory a file only reaches a build through an
-MSBuild file that names it, explicitly or by a glob such as `../docs/**/*`. So the
-script reads every MSBuild file at the head revision (equal to the base's whenever the
-diff is markdown only) and builds when a changed file is one that some attribute or
-property could name. An entry it cannot resolve, such as `$(SomeRoot)/**`, makes every
+MSBuild file that names it, explicitly or by a glob such as `../docs/**/*` or
+`../docs/RUNBOOK-*.md`. So the script reads every MSBuild file at the head revision
+(equal to the base's whenever the diff is markdown only), resolves each path entry to
+the repo, expanding `$(MSBuildThisFileDirectory)` and, in a project file,
+`$(MSBuildProjectDirectory)` before normalizing `..`, and builds when a changed file
+matches one, using MSBuild's own `*`, `?` and `**` rules, case-insensitively. An entry
+it cannot resolve, such as `$(SomeRoot)/**` or a `..` path in a .props, makes every
 markdown file a possible input, and the run builds.
 
 What it never does: say "docs only" on doubt. An empty diff, a missing base, a git
@@ -35,7 +38,6 @@ and `reason=...` to $GITHUB_OUTPUT when that is set, and always prints them.
 from __future__ import annotations
 
 import argparse
-import fnmatch
 import os
 import posixpath
 import re
@@ -50,14 +52,18 @@ PROJECT_SUFFIXES = (".csproj", ".fsproj", ".vbproj", ".shproj", ".projitems", ".
 
 MSBUILD_SUFFIXES = PROJECT_SUFFIXES + (".props", ".targets")
 
-# An entry starting with one of these is under the evaluating project's own directory
-# (its sources or its build output), which the project-directory rule already covers.
-# `$(PublishDir)**/*` in MacAppBundle.targets is the case in this repo.
-INSIDE_PROJECT_PREFIXES = (
-    "$(MSBuildProjectDirectory)", "$(ProjectDir)", "$(PublishDir)", "$(OutDir)",
-    "$(OutputPath)", "$(TargetDir)", "$(IntermediateOutputPath)",
-    "$(BaseIntermediateOutputPath)", "$(BaseOutputPath)",
-)
+# Properties that expand to the evaluating project's own directory. In a project file
+# that is the file's directory; in an imported .props/.targets it is the importer's.
+PROJECT_DIR_PROPS = ("$(MSBuildProjectDirectory)", "$(ProjectDir)")
+THIS_FILE_DIR = "$(MSBuildThisFileDirectory)"
+# Properties that expand to a build-output directory, which by default is under the
+# project directory and holds no source a PR changes. `$(PublishDir)**/*` in
+# MacAppBundle.targets is the case in this repo. With `..` after one, the target
+# depends on where the output went, so it cannot be resolved here.
+OUTPUT_DIR_PROPS = ("$(PublishDir)", "$(OutDir)", "$(OutputPath)", "$(TargetDir)",
+                    "$(IntermediateOutputPath)", "$(BaseIntermediateOutputPath)",
+                    "$(BaseOutputPath)")
+UNEXPANDED = re.compile(r"[$@%]\(")
 
 Git = Callable[[list[str]], str]
 
@@ -84,79 +90,102 @@ def in_project(path: str, dirs: Iterable[str]) -> str | None:
     return None
 
 
+def glob_regex(pattern: str) -> re.Pattern[str]:
+    """An MSBuild item glob as a regex over repo-relative posix paths: `**` is any number
+    of directories, `*` any run of characters within one name, `?` one character.
+    Case-insensitive, because Windows and macOS file systems are."""
+    segs = pattern.split("/")
+    out = ""
+    for i, seg in enumerate(segs):
+        last = i == len(segs) - 1
+        if seg == "**":
+            out += "(?:[^/]+/)*" + ("[^/]+" if last else "")
+            continue
+        piece = "".join("[^/]*" if c == "*" else "[^/]" if c == "?" else re.escape(c)
+                        for c in seg)
+        out += piece + ("" if last else "/")
+    return re.compile(out, re.IGNORECASE)
+
+
 @dataclass
 class MdInputs:
-    """Markdown outside every project directory that an MSBuild file could read."""
-    files: set[str] = field(default_factory=set)      # explicit paths
-    roots: set[str] = field(default_factory=set)      # glob roots ('' is the whole repo)
-    unknown: list[str] = field(default_factory=list)  # entries it cannot resolve
-    origin: dict[str, str] = field(default_factory=dict)  # path or root -> where named
+    """What MSBuild files name outside the repo's project directories."""
+    files: dict[str, str] = field(default_factory=dict)  # lower-cased path -> origin
+    globs: list[tuple[re.Pattern[str], str]] = field(default_factory=list)
+    unknown: list[str] = field(default_factory=list)     # entries it cannot resolve
 
     def covering(self, path: str) -> str | None:
         """Where `path` is named, or None if no MSBuild file can read it."""
-        if path in self.files:
-            return self.origin[path]
-        for root in self.roots:
-            if root == "" or path.startswith(root + "/"):
-                return self.origin[root]
+        if path.lower() in self.files:
+            return self.files[path.lower()]
+        for regex, origin in self.globs:
+            if regex.fullmatch(path):
+                return origin
         return None
 
 
 def _could_name_md(entry: str) -> bool:
-    last = entry.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1].lower()
-    if any(c in last for c in "*?"):
-        return fnmatch.fnmatchcase("a.md", last)
-    return last.endswith(".md")
+    """A cheap filter: an entry that could name a .md file. Any wildcard in the last
+    name keeps it; the changed paths are matched against the full glob later."""
+    last = entry.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
+    return any(c in last for c in "*?") or last.lower().endswith(".md")
 
 
-def _static_prefix(path: str) -> str:
-    """The directory part of a glob before its first wildcard segment."""
-    parts = []
-    for seg in path.split("/"):
-        if any(c in seg for c in "*?"):
-            break
-        parts.append(seg)
-    return "/".join(parts)
-
-
-def _resolve(entry: str, msbuild_file: str, inputs: MdInputs, dirs: set[str]) -> None:
+def _resolve(entry: str, msbuild_file: str, inputs: MdInputs) -> None:
     where = f"{msbuild_file}: {entry}"
     e = entry.replace("\\", "/")
-    if e.startswith(INSIDE_PROJECT_PREFIXES):
+    is_project = msbuild_file.endswith(PROJECT_SUFFIXES)
+    file_dir = posixpath.dirname(msbuild_file)
+    # base: the directory `e` is relative to, or None for "the importing project".
+    if e.startswith(THIS_FILE_DIR):
+        e, base = e[len(THIS_FILE_DIR):], file_dir
+    elif e.startswith(PROJECT_DIR_PROPS):
+        prop = next(p for p in PROJECT_DIR_PROPS if e.startswith(p))
+        e, base = e[len(prop):], (file_dir if is_project else None)
+    elif e.startswith(OUTPUT_DIR_PROPS):
+        prop = next(p for p in OUTPUT_DIR_PROPS if e.startswith(p))
+        rest = e[len(prop):]
+        if ".." in rest.split("/") or UNEXPANDED.search(rest):
+            inputs.unknown.append(where)
         return
-    if e.startswith("$(MSBuildThisFileDirectory)"):
-        rel, base = e[len("$(MSBuildThisFileDirectory)"):].lstrip("/"), posixpath.dirname(msbuild_file)
-    elif re.search(r"[$@%]\(", e) or e.startswith("/") or re.match(r"[A-Za-z]:", e):
+    elif e.startswith("/") or re.match(r"[A-Za-z]:", e):
+        inputs.unknown.append(where)  # absolute
+        return
+    else:
+        base = file_dir if is_project else None
+    e = e.lstrip("/")
+    if UNEXPANDED.search(e):
         inputs.unknown.append(where)
         return
-    elif msbuild_file.endswith(PROJECT_SUFFIXES):
-        rel, base = e, posixpath.dirname(msbuild_file)
-    else:
-        # A relative item path in an imported .props/.targets is relative to whichever
-        # project imports it. Without `..` that stays inside that project; with it, the
-        # target depends on the importer, so it cannot be resolved here.
+    if base is None:
+        # Relative to whichever project imports this file. Without `..` that stays
+        # inside that project; with it, the target depends on the importer.
         if ".." in e.split("/"):
             inputs.unknown.append(where)
         return
-    target = posixpath.normpath(posixpath.join(base, rel))
-    if target == ".":
-        target = ""
+    target = posixpath.normpath(posixpath.join(base, e))
     if target == ".." or target.startswith("../"):
         return  # outside the repository, so it names no file a PR can change
-    is_glob = any(c in target for c in "*?")
-    anchor = _static_prefix(target) if is_glob else target
-    if in_project(anchor, dirs) is not None:
-        return  # everything it can match is inside that project
-    if is_glob:
-        inputs.roots.add(anchor)
+    if target == ".":
+        target = ""
+    if any(c in target for c in "*?"):
+        inputs.globs.append((glob_regex(target), where))
     else:
-        inputs.files.add(target)
-    inputs.origin.setdefault(anchor, where)
+        inputs.files.setdefault(target.lower(), where)
 
 
-def md_inputs(git: Git, rev: str, dirs: set[str]) -> MdInputs:
+def _scan_list(value: str, msbuild_file: str, inputs: MdInputs) -> None:
+    for entry in value.split(";"):
+        entry = entry.strip()
+        if entry and _could_name_md(entry):
+            _resolve(entry, msbuild_file, inputs)
+
+
+def md_inputs(git: Git, rev: str) -> MdInputs:
     """Scan every MSBuild file at `rev`: every attribute value and element text, one
-    `;`-separated entry at a time, for anything that could name a markdown file."""
+    `;`-separated entry at a time, for anything that could name a markdown file. Paths
+    inside a project directory are collected too; they never decide anything, because
+    a changed file there builds anyway."""
     inputs = MdInputs()
     paths = split_z(git(["ls-tree", "-r", "-z", "--name-only", rev]))
     for path in sorted(p for p in paths if p.endswith(MSBUILD_SUFFIXES)):
@@ -166,11 +195,17 @@ def md_inputs(git: Git, rev: str, dirs: set[str]) -> MdInputs:
             inputs.unknown.append(f"{path}: not XML ({e})")
             continue
         for el in root.iter():
-            for value in [*el.attrib.values(), el.text or ""]:
-                for entry in value.split(";"):
-                    entry = entry.strip()
-                    if entry and _could_name_md(entry):
-                        _resolve(entry, path, inputs, dirs)
+            for key, value in el.attrib.items():
+                if key == "Condition":
+                    # A boolean expression, not a path list: it can hold a regex with
+                    # `*`. A condition reads a file only as Exists('...'), which takes
+                    # no glob, so only a quoted name ending in .md matters.
+                    for quoted in re.findall(r"'([^']*)'", value):
+                        if quoted.strip().lower().endswith(".md"):
+                            _resolve(quoted.strip(), path, inputs)
+                    continue
+                _scan_list(value, path, inputs)
+            _scan_list(el.text or "", path, inputs)
     return inputs
 
 
@@ -203,7 +238,7 @@ def decide(base: str, head: str, git: Git = run_git) -> tuple[bool, str]:
         changed = split_z(git(["diff", "--name-only", "--no-renames", "-z",
                                base, head, "--"]))
         dirs = project_dirs(git, base) | project_dirs(git, head)
-        inputs = md_inputs(git, head, dirs)
+        inputs = md_inputs(git, head)
     except (subprocess.CalledProcessError, OSError) as e:
         detail = getattr(e, "stderr", "") or str(e)
         return False, f"git failed: {detail.strip()}"
