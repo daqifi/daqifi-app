@@ -620,6 +620,12 @@ runs agreed on, on macOS 26.7.2 (25G332), arm64, runner image `macos26/20261123.
 `179897eb`. No pixel diff was made for this change; the portrait stream capture was looked at and
 shows `v4.0.1`.
 
+The same four screens were re-recorded 2026-12-04 for the version change from 4.0.1 to 4.0.2
+(#766): the settings drawer now reads `4.0.2 (capture)`. The other thirty-six hashes did not move.
+The new hashes are the bytes that five CI `--determinism` runs agreed on, on runner image
+`macos-26-arm64/20261130.0538.1`, at the #766 head `815b28fa`. No pixel diff was made for this
+change; the desktop settings drawer capture was looked at and shows `4.0.2 (capture)`.
+
 `dialog-connect-usb-idle` and `dialog-connect-usb-error` were re-recorded 2026-11-29 (macOS
 26.5, Apple silicon, .NET SDK 10.0.303) for the Avalonia 12.1.6 -> 12.2.0 bump. The device name
 on the USB tile is `FontFamily="Consolas" FontWeight="Medium"`. macOS has no Consolas, so the
