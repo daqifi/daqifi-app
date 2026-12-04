@@ -30,8 +30,8 @@
 		     initialisation fix and every Qodo-found defect landed. That build must not be
 		     promoted to production; see the release note in tools/play/README.md.
 		     4 is 3.3.0 from 6ff2e26 (internal track, 2026-08-20). 5 is the first 4.0.0 build (3b68c5aa).
-		     6 is the first 4.0.1 build, uploaded to the production draft but never sent for review.
-		     7 is 4.0.2, which replaces it with the Android Back-button fix (#763). -->
+		     6 was built for 4.0.1 but never uploaded: it has the Android Back-button bug (#763).
+		     7 is 4.0.2 with the fix, the first build sent for production review. -->
 		<ApplicationVersion>7</ApplicationVersion>
 		<!-- android:versionName. From Directory.Build.props, the single place the app's version
 		     is declared, so the store version and the version a crash is tagged with in Sentry
