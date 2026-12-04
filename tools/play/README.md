@@ -117,3 +117,5 @@ question this file exists because of.
 | 3 | `adc2749` | internal | 2026-08-17. Fixes the crash-on-launch a second activity instance caused (DAQIFI-DESKTOP-1Y), present in 1 and 2. |
 | 4 | `6ff2e26` | internal | 2026-08-20. The DAQiFi brand app icon, identical on every platform (#129). No runtime change, so 3 stays the fallback if 4 regresses. |
 | 5 | `3b68c5aa` | internal | 2026-12-01. Version 4.0.0. Built on macOS (see "Building the signed bundle") and uploaded by hand in Play Console. Play reported two warnings: no deobfuscation file and no native debug symbols. |
+| 6 | — | — | 2026-12-03. Version 4.0.1 (the number was set in #760, `9fb7a15d`). Built and signed, never uploaded: a bench test found that Back and reopen left the live graph empty (#763). Play skips the number. |
+| 7 | `c64eff86` | production | 2026-12-04. Version 4.0.2, with the Back-button fix (#764). Built on macOS and uploaded by hand. Sent for review with the new description and the six 1080x1920 screenshots. The same two warnings as 5. |
