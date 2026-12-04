@@ -17,6 +17,9 @@ Apple asks for an ICP filing number where it applies. Apple makes the first two 
 regulated features. Nobody has reviewed which of the three apply to this app (it has no feature
 that is known to need the AI declaration). Do that review before China mainland is added back.
 
+Russia and Belarus were removed from availability on 2026-12-04, to match the Google Play
+listing, which does not include them. The app is now available in 172 countries or regions.
+
 ## Submit only a build with the multicast entitlement
 
 Device discovery on a real iPhone needs `com.apple.developer.networking.multicast`
