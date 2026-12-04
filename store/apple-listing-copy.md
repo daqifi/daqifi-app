@@ -17,7 +17,7 @@ Apple asks for an ICP filing number where it applies. Apple makes the first two 
 regulated features. Nobody has reviewed which of the three apply to this app (it has no feature
 that is known to need the AI declaration). Do that review before China mainland is added back.
 
-## Do not submit before the multicast entitlement
+## Submit only a build with the multicast entitlement
 
 Device discovery on a real iPhone needs `com.apple.developer.networking.multicast`
 (`apple-multicast-entitlement-request.md`, daqifi-app#104). **Apple granted it (seen
