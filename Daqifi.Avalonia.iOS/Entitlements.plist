@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Device discovery sends UDP broadcasts (port 30303). On a real iPhone, iOS
+	     drops broadcast and multicast traffic from an app without this entitlement.
+	     Apple granted it to com.daqifi.app on request (#104). The
+	     "DAQiFi App Store" provisioning profile must also carry it; a profile made
+	     before 2026-12-04 does not, and codesign then refuses the build. -->
+	<key>com.apple.developer.networking.multicast</key>
+	<true/>
+</dict>
+</plist>

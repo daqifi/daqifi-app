@@ -55,6 +55,18 @@
 		     only when the RID is the device one, keeps restore (which runs with
 		     no RID) on the full list, so packages.lock.json does not change. -->
 		<RuntimeIdentifiers Condition="'$(RuntimeIdentifier)' == 'ios-arm64'">ios-arm64</RuntimeIdentifiers>
+		<!-- The multicast entitlement (#104), for device builds only. It is signed
+		     into the app only together with a provisioning profile that carries it
+		     ("DAQiFi App Store", regenerated 2026-12-04). A simulator build has no
+		     such profile and does not need the entitlement, so it is built without
+		     it, and the CI simulator build does not change.
+		     The condition alone is not enough: the iOS SDK selects a file named
+		     Entitlements.plist in the project folder by itself, for every RID. Then
+		     the simulator build tries to sign and fails in CI with "No valid iOS
+		     code signing keys found in keychain". EnableDefaultCodesignEntitlements
+		     turns that off, so only the line below selects the file. -->
+		<EnableDefaultCodesignEntitlements>false</EnableDefaultCodesignEntitlements>
+		<CodesignEntitlements Condition="'$(RuntimeIdentifier)' == 'ios-arm64'">Entitlements.plist</CodesignEntitlements>
 		<!-- Interpret EF CORE ONLY, not the whole app (#102). This replaces
 		     <UseInterpreter>true</UseInterpreter>, which was the same knob set to
 		     "all". Still REQUIRED, still not a tuning knob: iOS is aot-only, EF Core

@@ -668,6 +668,7 @@ the csproj in the PR that ships the build. Record each upload here:
 | Version | Build | Commit | Uploaded | Notes |
 |---|---|---|---|---|
 | 4.0.0 | 1 | `626818b4` | 2026-12-01 | First upload accepted. TestFlight, internal group. |
+| 4.0.2 | 1 | `c64eff86` + the multicast entitlement (#768) | 2026-12-03 | First build with `com.apple.developer.networking.multicast` (#104). Accepted with one warning, ITMS-90725 (iOS 27 SDK from April 2027). |
 
 To upload, the person who owns the Apple ID runs this in their own terminal. It
 uses an app-specific password (account.apple.com → Sign-In and Security →

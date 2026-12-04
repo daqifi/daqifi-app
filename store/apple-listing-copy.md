@@ -17,13 +17,18 @@ Apple asks for an ICP filing number where it applies. Apple makes the first two 
 regulated features. Nobody has reviewed which of the three apply to this app (it has no feature
 that is known to need the AI declaration). Do that review before China mainland is added back.
 
-## Do not submit before the multicast entitlement
+Russia and Belarus were removed from availability on 2026-12-04, to match the Google Play
+listing, which does not include them. The app is now available in 172 countries or regions.
+
+## Submit only a build with the multicast entitlement
 
 Device discovery on a real iPhone needs `com.apple.developer.networking.multicast`
-(`apple-multicast-entitlement-request.md`, daqifi-app#104). Until Apple approves it, only
-"connect by IP address" works on a device. The description below says devices are found
-automatically. Do not submit it for review until the entitlement is approved and the build carries
-it. TestFlight builds before that are fine: testers can connect by IP address.
+(`apple-multicast-entitlement-request.md`, daqifi-app#104). **Apple granted it (seen
+2026-12-04).** `Daqifi.Avalonia.iOS/Entitlements.plist` carries it for device builds. Version
+4.0.0 build 1 (2026-12-01) was built without it, so only "connect by IP address" works in that
+build. The description below says devices are found automatically. Submit only a build that
+carries the entitlement (4.0.2 or later), and check on a real iPhone that discovery finds a
+device before you send it for review.
 
 ## App information
 
@@ -221,9 +226,12 @@ Done 2026-11-29 by an Admin, without the Account Holder:
   `WUV9V62U6W`, expires 2027-11-29. Its private key was made on the build Mac and is in
   `~/.daqifi-signing/` and the login keychain. Back up `apple-distribution.p12` (password in
   `apple-distribution.p12.pw`) to the DAQiFi TrueNAS share next to the Android upload key.
-- **App Store provisioning profile** "DAQiFi App Store", UUID
-  `25106182-c6b1-4dd3-ae70-d0bbbf312f4e`, for `com.daqifi.app`, expires 2027-11-29. Installed in
-  `~/Library/MobileDevice/Provisioning Profiles/`. When the multicast entitlement is approved, the
-  profile must be regenerated so that it includes it.
+- **App Store provisioning profile** "DAQiFi App Store", for `com.daqifi.app`, expires
+  2027-11-29. Installed in `~/Library/MobileDevice/Provisioning Profiles/` (a copy is in
+  `~/.daqifi-signing/`). Apple granted the multicast entitlement before 2026-12-04, and on that
+  day Multicast Networking was turned on for the App ID and the profile was regenerated with it
+  (new UUID `cbbef4e5-2624-40f5-b924-e1fc3e3f511e`). The first profile, UUID
+  `25106182-c6b1-4dd3-ae70-d0bbbf312f4e`, does not carry the entitlement and Apple now marks it
+  Invalid.
 - The team also has an older "iOS Distribution" certificate made by the Account Holder (expires
   2027-04-15). Its key is not on the build Mac.
