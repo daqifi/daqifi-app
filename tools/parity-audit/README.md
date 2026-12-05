@@ -563,6 +563,18 @@ captures once and verifies against the one for the current host, failing on a ch
 screen, a missing one, and one the baseline does not list (`shasum -c` only checks the
 names it was given, so the extra-file direction is checked separately).
 
+Thirteen screens were re-recorded 2026-12-05 (macOS 26.5, Apple silicon, .NET SDK 10.0.303) for
+the first connection on desktop (#772). With no device, the Live Graph now says
+`NO DEVICE CONNECTED` and shows a `CONNECT A DEVICE` button: `desktop-1-livegraph`, and
+`desktop-6` to `desktop-9`, which show the Live Graph behind their drawer, at both sizes. In the
+connect dialog, Connect is disabled while nothing is selected (`dialog-connect-wifi-scanning`),
+and the one USB device is selected (`dialog-connect-usb-idle`, `dialog-connect-usb-error`; the
+harness now seeds that selection, because its seed bypasses the discovery path that makes it).
+`main` at `b10be73` reproduced the manifest on all forty on the same host. A pixel diff against
+that capture changes only the empty-state block, the Connect button, and the USB tile. The other
+twenty-seven hashes did not move. Five `--determinism` runs agreed on all forty, and the hashes
+are from determinism run 1.
+
 `mobile-portrait-1-stream`, `mobile-landscape-1-stream` and `mobile-portrait-5-settings` were
 re-recorded 2026-11-29 for the Live Graph tablet layout (#742). The phone stream screen's column
 now stretches to the window width (it was centred and only as wide as its widest text), and the

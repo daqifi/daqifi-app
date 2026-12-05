@@ -358,7 +358,11 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
         // constructed on the UI thread, same assumption as upstream).
         _dispatcher = Dispatcher.UIThread;
 
-        Devices.CollectionChanged += (_, _) => OnPropertyChanged(nameof(ConnectedDevicesText));
+        // Not after Dispose: its own Clear must not announce to a view that is leaving.
+        Devices.CollectionChanged += (_, _) =>
+        {
+            if (!_disposed) { OnPropertyChanged(nameof(ConnectedDevicesText)); }
+        };
 
         OpenSettingsCommand = new RelayCommand<DeviceTileViewModel>(OpenSettings);
         CloseSettingsCommand = new RelayCommand(CloseSettings);
