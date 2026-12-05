@@ -1087,9 +1087,10 @@ public class SdCardSessionImporter : ISdCardSessionImporter
             // WPF Brush.ToString(culture) → ISolidColorBrush.Color.ToString(), the
             // recorded #AARRGGBB dialect shared with DataSample.
             var brush = ChannelColorManager.Instance.NewColor();
+            // A blank colour is one the readers already replace with a fallback (#231).
             color = brush is ISolidColorBrush solid
                 ? solid.Color.ToString()
-                : brush.ToString();
+                : brush.ToString() ?? string.Empty;
             channelColors[channelName] = color;
         }
 

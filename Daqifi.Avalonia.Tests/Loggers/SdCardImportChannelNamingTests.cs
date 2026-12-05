@@ -122,8 +122,11 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
         var result = await Importer().ImportSessionAsync(
             session, null, CancellationToken.None, new SdCardLogChannels([2, 7], []));
 
-        Assert.All(ValuesOf(result.Session.ID, "AI2"), v => Assert.Equal(0.0, v % 1.0, precision: 9)); // value index 0
-        Assert.All(ValuesOf(result.Session.ID, "AI7"), v => Assert.Equal(0.25, v % 1.0, precision: 9)); // value index 1
+        Assert.Equal(["AI2", "AI7"], ChannelsOf(result.Session.ID));
+
+        // Value 0 of entry i is i, value 1 is i + 0.25 (see Session).
+        Assert.Equal(Enumerable.Range(0, TimePoints).Select(i => (double)i), ValuesOf(result.Session.ID, "AI2"));
+        Assert.Equal(Enumerable.Range(0, TimePoints).Select(i => i + 0.25), ValuesOf(result.Session.ID, "AI7"));
     }
 
     #endregion
