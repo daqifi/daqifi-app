@@ -263,7 +263,8 @@ public sealed class SdCardImportAtomicityTests : IDisposable
 
         Assert.NotEqual(first.Session.ID, second.Session.ID);
         Assert.Equal(first.Session.Name, second.Session.Name);
-        Assert.Equal(string.Empty, second.OutcomeGuidance);
+        // Only #777's note that nothing names the channels of a log with no record and no device.
+        Assert.Equal(SdCardSessionImporter.AnalogNamesByPosition, second.OutcomeGuidance);
 
         Assert.Equal([first.Session.ID, second.Session.ID], AllSessions().Select(s => s.ID));
         Assert.Equal(4, SampleCountFor(first.Session.ID));

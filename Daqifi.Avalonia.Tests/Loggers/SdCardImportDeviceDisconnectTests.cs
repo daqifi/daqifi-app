@@ -45,6 +45,12 @@ public sealed class SdCardImportDeviceDisconnectTests : IDisposable
     private const int AnalogCount = 2;
     private const int DigitalCount = 16;
 
+    /// <summary>
+    /// The digital lines the log sets: 0x05 is DI0 and DI2. With no record of the log's channels,
+    /// only the lines that are set somewhere get rows (#777), so these two of the sixteen.
+    /// </summary>
+    private static readonly int[] DigitalLinesSet = [0, 2];
+
     /// <summary>Half of a 12-bit range: 5.0 V on a 10 V port, with unit calibration.</summary>
     private const int RawCount = 2048;
     private const uint Resolution = 4096;
@@ -92,12 +98,12 @@ public sealed class SdCardImportDeviceDisconnectTests : IDisposable
         var imported = await Importer().ImportFromDeviceAsync(device, FileName);
 
         Assert.True(imported.SessionPersisted);
-        Assert.Equal(SampleCount * (AnalogCount + DigitalCount), imported.SamplesImported);
+        Assert.Equal(SampleCount * (AnalogCount + DigitalLinesSet.Length), imported.SamplesImported);
 
         var samples = SamplesFor(imported.Session.ID);
 
         var expectedChannels = Enumerable.Range(0, AnalogCount).Select(i => $"AI{i}")
-            .Concat(Enumerable.Range(0, DigitalCount).Select(i => $"DI{i}"))
+            .Concat(DigitalLinesSet.Select(i => $"DI{i}"))
             .OrderBy(n => n, StringComparer.Ordinal);
         Assert.Equal(expectedChannels, samples.Select(s => s.ChannelName).Distinct().OrderBy(n => n, StringComparer.Ordinal));
 
@@ -126,7 +132,7 @@ public sealed class SdCardImportDeviceDisconnectTests : IDisposable
         var imported = await Importer().ImportFromDeviceAsync(device, FileName);
 
         Assert.True(imported.SessionPersisted);
-        Assert.Equal(SampleCount * (AnalogCount + DigitalCount), imported.SamplesImported);
+        Assert.Equal(SampleCount * (AnalogCount + DigitalLinesSet.Length), imported.SamplesImported);
         var samples = SamplesFor(imported.Session.ID);
         Assert.All(
             samples.Where(s => s.ChannelName.StartsWith("AI", StringComparison.Ordinal)),
