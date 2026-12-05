@@ -861,10 +861,12 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             // changes when a connected device is reporting SD-card logging without
             // the local toggle ever having been flipped — e.g. on reconnect to a
             // device that's still logging from a previous desktop session.
+            // No dialog (issue #773): the drawer disables its FREQUENCY control and says why while
+            // logging, so this guard is a safety net, not the user's answer. A refused write is
+            // announced so a control that sent it moves back to the rate the device holds.
             if (IsLogging)
             {
-                var errorDialogViewModel = new ErrorDialogViewModel("Cannot change sampling frequency while logging.");
-                _ = _dialogService.ShowDialogAsync<ErrorDialog>(this, errorDialogViewModel);
+                OnPropertyChanged();
                 return;
             }
 
