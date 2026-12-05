@@ -38,6 +38,30 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
         new(ReferenceComparer<IChannel>.Instance);
 
     /// <summary>
+    /// The connected devices <see cref="Rebuild"/> subscribed to, so a new
+    /// <see cref="Daqifi.Desktop.Device.IStreamingDevice.ShortLabel"/> (a rename in the device
+    /// drawer) reaches the header, the chips and the tiles without a reconnect (issue #816).
+    /// </summary>
+    private readonly List<INotifyPropertyChanged> _labelSources = [];
+
+    /// <summary>
+    /// Runs a rebuild on the UI thread: at once when the caller is on it, else posted. A field so a
+    /// test can run it inline, because the test project pumps no dispatcher (the same seam as
+    /// <c>ConnectionDialogViewModel._marshalToUiThread</c>).
+    /// </summary>
+    private Action<Action> _marshalToUiThread = static action =>
+    {
+        if (Dispatcher.UIThread.CheckAccess())
+        {
+            action();
+        }
+        else
+        {
+            Dispatcher.UIThread.Post(action);
+        }
+    };
+
+    /// <summary>
     /// Fires at the refresh cadence so tiles can re-read their live value
     /// without each tile owning its own timer.
     /// </summary>
@@ -187,15 +211,31 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
             // thread. Matches OnLoggingManagerPropertyChanged and the Devices/DeviceLogs
             // handlers; on desktop (already UI-thread) CheckAccess short-circuits so
             // there's no behavior change (adversarial audit hardening).
-            if (Dispatcher.UIThread.CheckAccess())
-            {
-                Rebuild();
-            }
-            else
-            {
-                Dispatcher.UIThread.Post(Rebuild);
-            }
+            _marshalToUiThread(Rebuild);
         }
+    }
+
+    /// <summary>
+    /// Rebuilds when a connected device's short label changes, because the header, the chips and
+    /// every tile show it (issue #816). The change can arrive on Core's receive thread (a status
+    /// frame carries the friendly name), so the rebuild is marshalled like the one above.
+    /// </summary>
+    private void OnDeviceLabelChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(Daqifi.Desktop.Device.IStreamingDevice.ShortLabel))
+        {
+            _marshalToUiThread(Rebuild);
+        }
+    }
+
+    /// <summary>Detaches every <see cref="OnDeviceLabelChanged"/> subscription.</summary>
+    private void UnwatchLabels()
+    {
+        foreach (var source in _labelSources)
+        {
+            source.PropertyChanged -= OnDeviceLabelChanged;
+        }
+        _labelSources.Clear();
     }
 
     /// <summary>
@@ -253,20 +293,28 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
         DisposeTiles(DigitalOutputs);
         ConnectedDeviceNames.Clear();
         _channelOwners.Clear();
+        UnwatchLabels();
 
+        // The short label: the name the Devices tile, the legend and the Device Logs picker show
+        // (issue #816). Upstream shows Name: the part number over USB, the host name over WiFi.
         var devices = ConnectionManager.Instance.ConnectedDevices.ToList();
         HasConnectedDevice = devices.Count > 0;
         HasMultipleDevices = devices.Count > 1;
-        DeviceName = devices.FirstOrDefault()?.Name ?? "";
+        DeviceName = devices.FirstOrDefault()?.ShortLabel ?? "";
 
         foreach (var device in devices)
         {
-            ConnectedDeviceNames.Add(device.Name);
+            ConnectedDeviceNames.Add(device.ShortLabel);
+            if (device is INotifyPropertyChanged labelSource)
+            {
+                labelSource.PropertyChanged += OnDeviceLabelChanged;
+                _labelSources.Add(labelSource);
+            }
 
             foreach (var channel in device.DataChannels.OrderBy(c => c.Name, ChannelNameComparer.Default))
             {
                 _channelOwners[channel] = device;
-                var tile = new ChannelTileViewModel(channel, this, device.Name, HasMultipleDevices);
+                var tile = new ChannelTileViewModel(channel, this, device.ShortLabel, HasMultipleDevices);
                 if (channel.IsAnalog && channel.Direction == ChannelDirection.Input)
                 {
                     AnalogInputs.Add(tile);
@@ -450,6 +498,7 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
         _valueRefreshTimer.Tick -= OnValueRefreshTick;
         ConnectionManager.Instance.PropertyChanged -= OnConnectionManagerPropertyChanged;
         LoggingManager.Instance.PropertyChanged -= OnLoggingManagerPropertyChanged;
+        UnwatchLabels();
 
         DisposeTiles(AnalogInputs);
         DisposeTiles(DigitalInputs);

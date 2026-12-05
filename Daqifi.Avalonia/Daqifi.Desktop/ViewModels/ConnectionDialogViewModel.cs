@@ -1188,7 +1188,9 @@ public partial class ConnectionDialogViewModel : ObservableObject
                     deviceInfo.SerialNumber,
                     deviceInfo.FirmwareVersion)
                 {
-                    LocationKey = deviceInfo.LocationKey
+                    LocationKey = deviceInfo.LocationKey,
+                    // For the label the row shows (issue #816); the connect sets it again from Core.
+                    DeviceType = deviceInfo.Type
                 };
                 AvailableSerialDevices.Add(serialDevice);
                 AfterDeviceListsChanged();
@@ -1219,6 +1221,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
             : portName;
         serialDevice.DeviceSerialNo = deviceInfo.SerialNumber;
         serialDevice.DeviceVersion = deviceInfo.FirmwareVersion;
+        serialDevice.DeviceType = deviceInfo.Type;
 
         // Only overwrite with a resolved value: a refresh pass that couldn't resolve a location
         // (deviceInfo.LocationKey null) must not erase a previously-captured one, or an auto-update

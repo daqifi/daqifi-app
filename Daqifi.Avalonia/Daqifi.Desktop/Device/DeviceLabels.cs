@@ -5,8 +5,8 @@ using DeviceType = Daqifi.Core.Device.DeviceType;
 namespace Daqifi.Desktop.Device;
 
 /// <summary>
-/// The short name a device is shown by where space is small: the Live Graph legend and the Device
-/// Logs picker (issue #776).
+/// The short name a device is shown by: the Live Graph legend and the Device Logs picker (issue
+/// #776), the Devices tile, the device drawer title and the Channels pane (issue #816).
 /// </summary>
 /// <remarks>
 /// The rule is the friendly name when the owner set one, otherwise the device type and the last four
@@ -41,6 +41,20 @@ public static class DeviceLabels
             device.FriendlyName, TypeName(device.DeviceType) ?? device.DevicePartNumber, device.DeviceSerialNo);
         return label.Length > 0 ? label : device.DeviceDisplayName;
     }
+
+    /// <summary>
+    /// The label the connect dialog lists a found device by (issue #816): <see cref="For"/> when it
+    /// can give the full rule's answer (a friendly name, or a known type and a serial), so the row
+    /// shows the name the device has everywhere after it connects. Otherwise the name discovery
+    /// reported, as before: the part number over USB, the host name over WiFi. Discovery gives no
+    /// part number, so a type it did not recognize would make "Device E898", which tells the user
+    /// less than the reported name.
+    /// </summary>
+    public static string ForDiscovery(IStreamingDevice device) =>
+        !string.IsNullOrWhiteSpace(device.FriendlyName)
+        || (TypeName(device.DeviceType) is not null && !string.IsNullOrWhiteSpace(device.DeviceSerialNo))
+            ? For(device)
+            : device.Name;
 
     /// <summary>
     /// The short label and the connection, as the Device Logs picker shows it: "Nyquist 1 E898 · USB".
