@@ -1021,6 +1021,8 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
             .Select(s => new LoggingSession
             {
                 ID = s.ID,
+                // The CSV header names the unit from it: raw counts must not export as volts (#801).
+                AnalogValuesAreRawCounts = s.AnalogValuesAreRawCounts,
                 // The absolute-time header takes its UTC offset at the session start. Without it
                 // the offset was the one at year 1, so a summer session got the winter offset (#830).
                 SessionStart = s.SessionStart
