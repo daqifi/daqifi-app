@@ -107,8 +107,11 @@ public sealed class MobileShellChannelIdentityTests : IDisposable
 
         var series = Assert.Single(_shell.Series);
         var points = new double[series.Capacity];
-        Assert.Equal(2, series.CopyTo(points));
+        var times = new double[series.Capacity];
+        Assert.Equal(2, series.CopyTo(points, times));
         Assert.Equal([1.0, 2.0], points.Take(2));
+        // Each point carries its time since the stream started, for the time axis (#796).
+        Assert.InRange(times[0], 0.0, times[1]);
     }
 
     private IChannel Analog(int index) =>

@@ -79,6 +79,16 @@ public partial class MobileShellView : UserControl
             stopPolling: _renderTimer.Stop);
     }
 
+    /// <summary>
+    /// Sets the "wide" class in landscape, the same test <see cref="MobileMainView"/> uses for its
+    /// side rail. The styles in the view put the stream button beside the device bar then (#796).
+    /// </summary>
+    protected override void OnSizeChanged(SizeChangedEventArgs e)
+    {
+        base.OnSizeChanged(e);
+        Classes.Set("wide", e.NewSize.Width > e.NewSize.Height);
+    }
+
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);

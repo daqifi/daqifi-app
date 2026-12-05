@@ -5,17 +5,46 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Daqifi.Avalonia.Services;
+using Daqifi.Desktop.Helpers;
 
 namespace Daqifi.Avalonia.Views;
 
 /// <summary>
-/// Minimal live strip-chart: overlays each channel's rolling buffer as an
-/// auto-scaled polyline with a colored legend showing the latest value.
-/// Driven by a render timer (see <c>MobileShellView</c>) so the redraw rate
-/// is decoupled from the sample rate.
+/// Minimal live strip-chart: overlays each channel's rolling buffer as an auto-scaled polyline, with
+/// a value axis in volts, a time axis in seconds since the stream started, and a legend strip that
+/// shows each channel's latest value. Driven by a render timer (see <c>MobileShellView</c>) so the
+/// redraw rate is decoupled from the sample rate.
 /// </summary>
 public sealed class LivePlot : Control
 {
+    /// <summary>The unit of every value on the plot: the mobile shell streams analog inputs only.</summary>
+    private const string VoltsUnit = "V";
+
+    /// <summary>The share of the data's span added above and below it (#796).</summary>
+    private const double RangePadding = 0.05;
+
+    private const double Inset = 6;
+    private const double LegendTop = 5;
+    private const double LegendLineHeight = 18;
+    private const double LegendColumnGap = 16;
+    private const double LegendTextSize = 13;
+    private const double AxisTextSize = 11;
+    /// <summary>The row between the legend and the plot that holds the value axis's unit.</summary>
+    private const double UnitRowHeight = 16;
+    private const double TimeLabelHeight = 16;
+    /// <summary>The bottom strip: the sample count, and the view's REC badge at the right.</summary>
+    private const double CaptionHeight = 26;
+    private const double MinimumGutter = 28;
+    private const double ValueTickSpacing = 32;
+    private const double TimeTickSpacing = 64;
+    private const int MaximumTicks = 100;
+    /// <summary>The fewest legend columns that a long channel name can force (see LegendColumnWidth).</summary>
+    private const int MinimumLegendColumns = 3;
+    /// <summary>The widest a channel name is drawn in the legend before it ends in an ellipsis.</summary>
+    private const double MaximumLegendNameWidth = 90;
+
+    private static readonly double[] ClockSteps = [10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600];
+
     // Render runs off the view's render timer while streaming, so anything constructed inside it
     // is allocated ~10x/second — and with 16 channels the per-series brush and pen made that
     // hundreds of allocations/second of pure churn. These are immutable and shared instead.
@@ -23,8 +52,9 @@ public sealed class LivePlot : Control
     // The per-colour caches are plain Dictionaries with no lock: Render is only ever invoked on
     // the UI thread, so there is no second writer to race with.
     private static readonly IBrush PlotFill = new SolidColorBrush(Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF));
-    private static readonly IBrush Plate = new SolidColorBrush(Color.FromArgb(0xE0, 0x0E, 0x16, 0x1C));
-    private static readonly IBrush HeaderText = new SolidColorBrush(Color.FromArgb(0xCC, 0xC9, 0xDA, 0xE8));
+    private static readonly IBrush PlotAreaFill = new SolidColorBrush(Color.FromArgb(0x55, 0x0E, 0x16, 0x1C));
+    private static readonly IBrush AxisText = new SolidColorBrush(Color.FromArgb(0xCC, 0xC9, 0xDA, 0xE8));
+    private static readonly Pen GridPen = new(new SolidColorBrush(Color.FromArgb(0x1F, 0xFF, 0xFF, 0xFF)), 1);
     private static readonly Dictionary<uint, IBrush> SeriesBrushes = [];
     private static readonly Dictionary<uint, Pen> SeriesPens = [];
 
@@ -48,13 +78,20 @@ public sealed class LivePlot : Control
         return pen;
     }
 
-    // One reusable destination per series for ChannelSeries.CopyTo, plus how many samples each
-    // holds. Render used to take a freshly allocated array per series per redraw — 16 x 600
-    // doubles, ~77 KB a frame, which at 20 redraws a second made this control the app's largest
-    // allocator (#122). Same reasoning as the brush and pen caches above: Render only ever runs
-    // on the UI thread, so these need no synchronisation of their own.
+    // One reusable destination per series for ChannelSeries.CopyTo (values and times), plus how
+    // many samples each holds. Render used to take a freshly allocated array per series per redraw
+    // — 16 x 600 doubles, ~77 KB a frame, which at 20 redraws a second made this control the app's
+    // largest allocator (#122). Same reasoning as the brush and pen caches above: Render only ever
+    // runs on the UI thread, so these need no synchronisation of their own.
     private double[][] _samples = [];
+    private double[][] _times = [];
     private int[] _sampleCounts = [];
+
+    // The legend's column width, which only grows while one series list is shown (see DrawLegend).
+    private IReadOnlyList<ChannelSeries>? _legendSeries;
+    private int _legendSeriesCount;
+    private double _legendColumnWidth;
+    private double _legendValueWidth;
 
     public IReadOnlyList<ChannelSeries>? Series { get; set; }
 
@@ -88,112 +125,322 @@ public sealed class LivePlot : Control
 
         var series = Series;
         if (series == null || series.Count == 0) { return; }
+        if (!ReferenceEquals(series, _legendSeries) || series.Count != _legendSeriesCount)
+        {
+            _legendSeries = series;
+            _legendSeriesCount = series.Count;
+            _legendColumnWidth = 0;
+            _legendValueWidth = 0;
+        }
 
-        // Shared Y auto-scale across every series so overlaid traces are
-        // comparable; copy once per render into the reusable buffers.
+        // Shared Y auto-scale across every series so overlaid traces are comparable, and one time
+        // window across every series; copy once per render into the reusable buffers.
         if (_samples.Length < series.Count)
         {
             Array.Resize(ref _samples, series.Count);
+            Array.Resize(ref _times, series.Count);
             Array.Resize(ref _sampleCounts, series.Count);
         }
         var min = double.MaxValue;
         var max = double.MinValue;
+        var tMin = double.MaxValue;
+        var tMax = double.MinValue;
         for (var si = 0; si < series.Count; si++)
         {
             var s = series[si];
             var d = _samples[si];
-            if (d == null || d.Length < s.Capacity)
+            var t = _times[si];
+            if (d == null || t == null || d.Length < s.Capacity)
             {
                 d = new double[s.Capacity];
+                t = new double[s.Capacity];
                 _samples[si] = d;
+                _times[si] = t;
             }
-            var n = s.CopyTo(d);
+            var n = s.CopyTo(d, t);
             _sampleCounts[si] = n;
+            if (n == 0) { continue; }
+            tMin = Math.Min(tMin, t[0]);
+            tMax = Math.Max(tMax, t[n - 1]);
             for (var i = 0; i < n; i++)
             {
+                // A non-finite sample would make the range infinite, and the tick loops below
+                // would never end. It is left out of the range and the trace.
                 var v = d[i];
+                if (!double.IsFinite(v)) { continue; }
                 if (v < min) { min = v; }
                 if (v > max) { max = v; }
             }
         }
 
-        // Traces (only when there is data; the legend below always draws so
-        // the channel set is visible immediately, even before the first
-        // sample arrives).
-        var hasData = min <= max;
-        if (hasData)
+        // Nothing is drawn over the traces (#796). The legend is a strip along the top, the value
+        // axis is a gutter at the left, and the time axis and the sample count are strips along
+        // the bottom. The readouts this replaces sat on the plot on opaque plates (#117), and at
+        // 16 channels the legend's plate covered most of it.
+        var culture = CultureInfo.CurrentCulture;
+        var legendBottom = DrawLegend(ctx, series, w);
+        var plotTop = legendBottom + UnitRowHeight;
+        var plotBottom = Math.Max(plotTop, h - CaptionHeight - TimeLabelHeight);
+        var plotHeight = plotBottom - plotTop;
+
+        // Samples acquired — every sample the device has delivered, not the subset this control
+        // drew (see the SampleCount remarks, and #120). "acquired" is spelled out because the trace
+        // is still decimated, and a bare "samples" over a decimated plot is what made the old
+        // figure so easy to misread.
+        var caption = Text($"{SampleCount:N0} samples acquired", AxisTextSize, AxisText);
+        ctx.DrawText(caption, new Point(Inset, h - CaptionHeight + (CaptionHeight - caption.Height) / 2));
+
+        if (min > max || plotHeight < 1)
         {
-            if (max - min < 1e-9) { max = min + 1; min -= 1; }  // flat line
+            return;   // no sample yet, or no room: the legend already shows the channel set
+        }
+
+        // Value axis: 5 % headroom above and below the data, so a peak is never drawn on the
+        // plot's edge and cut in half (#796); ticks about every 32 px, labelled by the analog axis
+        // formatter from #785 so that close ticks never share a label.
+        (min, max) = PaddedRange(min, max);
+        var valueStep = NiceStep((max - min) / Math.Max(1, Math.Floor(plotHeight / ValueTickSpacing)));
+        var valueTicks = new List<(double Y, FormattedText Label)>();
+        var gutter = MinimumGutter;
+        foreach (var value in Ticks(min, max, valueStep))
+        {
+            var label = Text(AnalogAxis.Format(value, valueStep, culture), AxisTextSize, AxisText);
+            gutter = Math.Max(gutter, label.Width + 2 * Inset);
+            valueTicks.Add((plotTop + plotHeight * (1 - (value - min) / (max - min)), label));
+        }
+        var unit = Text(VoltsUnit, AxisTextSize, AxisText);
+
+        var plotLeft = gutter;
+        var plotWidth = Math.Max(1, w - plotLeft - Inset);
+        var plotArea = new Rect(plotLeft, plotTop, plotWidth, plotHeight);
+        ctx.FillRectangle(PlotAreaFill, plotArea);
+
+        ctx.DrawText(unit, new Point(plotLeft - Inset - unit.Width, legendBottom + (UnitRowHeight - unit.Height) / 2));
+        foreach (var (y, label) in valueTicks)
+        {
+            ctx.DrawLine(GridPen, new Point(plotLeft, y), new Point(plotLeft + plotWidth, y));
+            ctx.DrawText(label, new Point(plotLeft - Inset - label.Width, y - label.Height / 2));
+        }
+
+        // Time axis: seconds since the stream started, ticks about every 64 px.
+        var span = tMax - tMin;
+        if (span > 0)
+        {
+            var timeStep = NiceTimeStep(span / Math.Max(1, Math.Floor(plotWidth / TimeTickSpacing)));
+            foreach (var t in Ticks(tMin, tMax, timeStep))
+            {
+                var x = plotLeft + plotWidth * (t - tMin) / span;
+                ctx.DrawLine(GridPen, new Point(x, plotTop), new Point(x, plotBottom));
+                var label = Text(FormatElapsed(t, timeStep, tMax, culture), AxisTextSize, AxisText);
+                var labelX = Math.Clamp(x - label.Width / 2, plotLeft, Math.Max(plotLeft, w - Inset - label.Width));
+                ctx.DrawText(label, new Point(labelX, plotBottom + 2));
+            }
+        }
+
+        using (ctx.PushClip(plotArea))
+        {
             for (var si = 0; si < series.Count; si++)
             {
                 var d = _samples[si];
+                var times = _times[si];
                 var n = _sampleCounts[si];
                 if (n < 2) { continue; }
                 var pen = PenFor(series[si].ColorArgb);
                 var geo = new StreamGeometry();
                 using (var g = geo.Open())
                 {
-                    for (var i = 0; i < n; i++)
+                    // One figure per run of finite samples: a gap of non-finite samples stays a gap,
+                    // and no line is drawn across a time that has no valid reading (#797 review).
+                    foreach (var (start, end) in FiniteRuns(d, n))
                     {
-                        var x = w * i / (n - 1);
-                        var y = h * (1 - (d[i] - min) / (max - min));
-                        var pt = new Point(x, y);
-                        if (i == 0) { g.BeginFigure(pt, false); }
-                        else { g.LineTo(pt); }
+                        for (var i = start; i < end; i++)
+                        {
+                            var x = span > 0
+                                ? plotLeft + plotWidth * (times[i] - tMin) / span
+                                : plotLeft + plotWidth * i / (n - 1);
+                            var y = plotTop + plotHeight * (1 - (d[i] - min) / (max - min));
+                            var pt = new Point(x, y);
+                            if (i == start) { g.BeginFigure(pt, false); }
+                            else { g.LineTo(pt); }
+                        }
                     }
                 }
                 ctx.DrawGeometry(null, pen, geo);
             }
         }
+    }
 
-        // Both readouts below sit ON TOP of the traces, so each gets an opaque plate first.
-        // Without one the text is drawn straight over the waveforms and is unreadable wherever a
-        // trace crosses it — at 16 channels that is most of the time (#117). The plate is darker
-        // than the plot fill and nearly opaque so any trace colour still reads against it.
-
-        // Header: samples acquired — every sample the device has delivered, not the subset this
-        // control drew (see the SampleCount remarks, and #120). "acquired" is spelled out because
-        // the trace beneath it is still decimated, and a bare "samples" over a decimated plot is
-        // what made the old figure so easy to misread.
-        var header = new FormattedText(
-            $"{SampleCount:N0} samples acquired", CultureInfo.CurrentCulture,
-            FlowDirection.LeftToRight, Typeface.Default, 13,
-            HeaderText);
-        // Clamp to the control. Both plates are sized from measured text, so a long enough label
-        // — and "samples acquired" is the longest this header has carried — would paint past the
-        // right edge on a narrow layout. Nothing local sets ClipToBounds, so it would escape the
-        // plot region rather than being cut off.
-        ctx.FillRectangle(
-            Plate, new Rect(4, h - 25, Math.Min(header.Width + 10, Math.Max(0, w - 8)), header.Height + 6), 5);
-        ctx.DrawText(header, new Point(8, h - 22));
-
-        // Legend: channel name + latest value, in the trace's color. Measured in full before
-        // anything is drawn, so the plate can be sized to the widest label rather than guessed at.
-        var labels = new List<FormattedText>(series.Count);
-        var widest = 0.0;
+    /// <summary>
+    /// Draws the legend strip — each channel's name and latest value with its unit, in the trace's
+    /// colour, in as many columns as fit — and returns the strip's bottom edge.
+    /// </summary>
+    /// <remarks>
+    /// The widest label sets the column width, which only grows while one series list is shown, so
+    /// a value that gains a digit does not change the number of columns, and with it the height of
+    /// the plot, from one redraw to the next. <see cref="LegendColumnWidth"/> limits it, so that one
+    /// long channel name cannot take the plot's height.
+    /// </remarks>
+    private double DrawLegend(DrawingContext ctx, IReadOnlyList<ChannelSeries> series, double width)
+    {
+        var available = Math.Max(1, width - 2 * Inset);
+        var names = new List<FormattedText>(series.Count);
+        var values = new List<FormattedText>(series.Count);
         foreach (var s in series)
         {
-            var label = s.HasData
-                ? $"{s.Name}: {s.Latest:0.###}"
-                : $"{s.Name}: waiting…";
-            var text = new FormattedText(
-                label, CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
-                Typeface.Default, 13, BrushFor(s.ColorArgb));
-            if (text.Width > widest) { widest = text.Width; }
-            labels.Add(text);
+            var brush = BrushFor(s.ColorArgb);
+            var name = Text(s.Name, LegendTextSize, brush);
+            var value = Text(
+                s.HasData ? $" {s.Latest.ToString("F3", CultureInfo.CurrentCulture)} {VoltsUnit}" : " waiting…",
+                LegendTextSize, brush);
+            _legendColumnWidth = Math.Max(_legendColumnWidth, name.Width + value.Width + LegendColumnGap);
+            _legendValueWidth = Math.Max(_legendValueWidth, value.Width);
+            names.Add(name);
+            values.Add(value);
         }
 
-        const double lineHeight = 18.0;
-        ctx.FillRectangle(
-            Plate,
-            new Rect(4, 2, Math.Min(widest + 10, Math.Max(0, w - 8)), labels.Count * lineHeight + 8),
-            5);
-
-        var y0 = 6.0;
-        foreach (var text in labels)
+        var columnWidth = LegendColumnWidth(_legendColumnWidth, _legendValueWidth, available, series.Count);
+        var columns = Math.Max(1, (int)(available / columnWidth));
+        for (var i = 0; i < names.Count; i++)
         {
-            ctx.DrawText(text, new Point(8, y0));
-            y0 += lineHeight;
+            var x = Inset + i % columns * columnWidth;
+            var y = LegendTop + i / columns * LegendLineHeight;
+            // A name too long for its column ends in an ellipsis; the value and the unit always show.
+            var name = names[i];
+            name.MaxTextWidth = Math.Max(1, columnWidth - LegendColumnGap - values[i].Width);
+            name.MaxLineCount = 1;
+            name.Trimming = TextTrimming.CharacterEllipsis;
+            ctx.DrawText(name, new Point(x, y));
+            ctx.DrawText(values[i], new Point(x + name.Width, y));
         }
+
+        var rows = (names.Count + columns - 1) / columns;
+        return LegendTop + rows * LegendLineHeight;
+    }
+
+    /// <summary>
+    /// The width of one legend column: the widest label, but with room for a name of at most
+    /// <see cref="MaximumLegendNameWidth"/>, and never so wide that fewer than
+    /// <see cref="MinimumLegendColumns"/> columns fit (or fewer than <paramref name="count"/>, when
+    /// there are fewer channels than that). One long channel name used to widen every column, so 16
+    /// channels took 16 rows and left the traces almost no height (#797 review). A longer name now
+    /// ends in an ellipsis.
+    /// </summary>
+    /// <param name="widest">The widest label, with the gap after it.</param>
+    /// <param name="widestValue">The widest value text (" 1.234 V").</param>
+    /// <param name="available">The width of the strip.</param>
+    /// <param name="count">The number of channels.</param>
+    public static double LegendColumnWidth(double widest, double widestValue, double available, int count) =>
+        Math.Min(
+            Math.Min(widest, widestValue + MaximumLegendNameWidth + LegendColumnGap),
+            available / Math.Clamp(count, 1, MinimumLegendColumns));
+
+    /// <summary>
+    /// The runs of finite values in the first <paramref name="count"/> items of
+    /// <paramref name="values"/>, as a start index (inclusive) and an end index (exclusive).
+    /// </summary>
+    public static IEnumerable<(int Start, int End)> FiniteRuns(double[] values, int count)
+    {
+        var start = -1;
+        for (var i = 0; i < count; i++)
+        {
+            if (double.IsFinite(values[i]))
+            {
+                if (start < 0) { start = i; }
+            }
+            else if (start >= 0)
+            {
+                yield return (start, i);
+                start = -1;
+            }
+        }
+        if (start >= 0) { yield return (start, count); }
+    }
+
+    private static FormattedText Text(string text, double size, IBrush brush) =>
+        new(text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, Typeface.Default, size, brush);
+
+    /// <summary>
+    /// The value range the plot shows for data from <paramref name="min"/> to <paramref name="max"/>:
+    /// 5 % of the data's span added above and below, so no peak touches the edge (#796). A flat
+    /// signal gets ±1 around its value, as before, so it draws as a line across the middle.
+    /// </summary>
+    public static (double Min, double Max) PaddedRange(double min, double max)
+    {
+        if (max - min < 1e-9)
+        {
+            return (min - 1, max + 1);
+        }
+
+        var pad = (max - min) * RangePadding;
+        return (min - pad, max + pad);
+    }
+
+    /// <summary>
+    /// The multiples of <paramref name="step"/> from <paramref name="min"/> to <paramref name="max"/>,
+    /// at most <see cref="MaximumTicks"/> of them, so a range that is too large for its step can never
+    /// keep the render in a loop.
+    /// </summary>
+    public static IEnumerable<double> Ticks(double min, double max, double step)
+    {
+        if (!double.IsFinite(min) || !double.IsFinite(max) || !(step > 0)) { yield break; }
+        var first = Math.Ceiling(min / step - 1e-9);
+        for (var i = 0; i < MaximumTicks; i++)
+        {
+            var value = (first + i) * step;
+            if (value > max + step * 1e-9) { yield break; }
+            yield return value;
+        }
+    }
+
+    /// <summary>
+    /// The smallest step of the form 1, 2 or 5 × 10ⁿ that is at least <paramref name="rough"/>.
+    /// </summary>
+    public static double NiceStep(double rough)
+    {
+        if (!double.IsFinite(rough) || rough <= 0) { return 1; }
+        var decade = Math.Pow(10, Math.Floor(Math.Log10(rough)));
+        // A relative tolerance, so a rough step of exactly 0.2 is not pushed up to 0.5 by binary noise.
+        if (decade >= rough * (1 - 1e-9)) { return decade; }
+        if (2 * decade >= rough * (1 - 1e-9)) { return 2 * decade; }
+        if (5 * decade >= rough * (1 - 1e-9)) { return 5 * decade; }
+        return 10 * decade;
+    }
+
+    /// <summary>
+    /// A time-axis step of at least <paramref name="rough"/> seconds that a person reads easily: 1, 2
+    /// or 5 × 10ⁿ up to 5 s, then 10, 15 and 30 s, then 1, 2, 5, 10, 15, 30 and 60 minutes.
+    /// </summary>
+    public static double NiceTimeStep(double rough)
+    {
+        if (rough <= 5) { return NiceStep(rough); }
+        foreach (var step in ClockSteps)
+        {
+            if (step >= rough) { return step; }
+        }
+        return Math.Ceiling(rough / 3600) * 3600;
+    }
+
+    /// <summary>
+    /// The label of the time tick at <paramref name="seconds"/> after the stream started: "2.5 s" or
+    /// "20 s" while the window ends inside the first minute, "1:20" (m:ss) after that, so all labels
+    /// on the axis have the same form.
+    /// </summary>
+    /// <param name="seconds">The tick's time.</param>
+    /// <param name="step">The space between ticks, which sets the decimals below one second.</param>
+    /// <param name="windowEnd">The newest time on the axis.</param>
+    /// <param name="culture">The culture for the decimal separator.</param>
+    public static string FormatElapsed(double seconds, double step, double windowEnd, IFormatProvider culture)
+    {
+        if (windowEnd < 60)
+        {
+            return step < 1
+                ? $"{AnalogAxis.Format(seconds, step, culture)} s"
+                : $"{Math.Round(seconds).ToString("0", culture)} s";
+        }
+
+        var time = TimeSpan.FromSeconds(Math.Round(seconds));
+        return time.TotalHours >= 1
+            ? time.ToString(@"h\:mm\:ss", CultureInfo.InvariantCulture)
+            : time.ToString(@"m\:ss", CultureInfo.InvariantCulture);
     }
 }

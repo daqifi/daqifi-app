@@ -53,6 +53,9 @@
 		     colour comes from these two styles rather than a local value, which a style cannot
 		     override: accent to stream, record-red when the tap records and while it records. -->
 		<Style Selector="Button.streamToggle">
+			<Setter Property="Grid.Row" Value="1"/>
+			<Setter Property="Grid.ColumnSpan" Value="2"/>
+			<Setter Property="Margin" Value="0,0,0,10"/>
 			<Setter Property="Background" Value="{DynamicResource Accent}"/>
 			<Setter Property="Transitions">
 				<Transitions>
@@ -64,12 +67,59 @@
 			<Setter Property="Background" Value="{DynamicResource StatusRed}"/>
 		</Style>
 
+		<!-- Connected, the space above the device bar shrinks (#796): the logo row that it made
+		     room for is hidden, and the plot takes the height. -->
+		<Style Selector="Border.shellRoot">
+			<Setter Property="Padding" Value="20,48,20,24"/>
+		</Style>
+		<Style Selector="Border.shellRoot.connected">
+			<Setter Property="Padding" Value="20,0,20,24"/>
+		</Style>
+		<Style Selector="Border.deviceBar">
+			<Setter Property="Grid.ColumnSpan" Value="2"/>
+			<Setter Property="Margin" Value="0,20,0,10"/>
+		</Style>
+		<!-- On a wide screen (phone landscape) the stream button sits beside the device bar, so
+		     the plot starts one row higher. In landscape the screen is short, and the two stacked
+		     rows left the plot mostly below the fold (#796). The code-behind sets "wide". -->
+		<Style Selector="views|MobileShellView.wide Border.deviceBar">
+			<Setter Property="Grid.ColumnSpan" Value="1"/>
+			<Setter Property="Margin" Value="0,20,10,10"/>
+		</Style>
+		<Style Selector="views|MobileShellView.wide Button.streamToggle">
+			<Setter Property="Grid.Row" Value="0"/>
+			<Setter Property="Grid.Column" Value="1"/>
+			<Setter Property="Grid.ColumnSpan" Value="1"/>
+			<Setter Property="Margin" Value="0,20,0,10"/>
+			<Setter Property="MinWidth" Value="240"/>
+			<Setter Property="VerticalAlignment" Value="Stretch"/>
+		</Style>
 		<!-- The plot area holds a plot only once a device is connected. Before that it is an empty
 		     card, and its 360 px floor pushed the connect-by-IP row below the tab bar on a phone
 		     (#783). With no device it takes only its own height, plus whatever height the other
 		     rows leave, so the scan button, the IP row and the status always fit first. -->
 		<Style Selector="Panel.plotArea">
 			<Setter Property="MinHeight" Value="360"/>
+		</Style>
+		<!-- Streaming in landscape, the plot fills the screen under the device row (#797 review).
+		     A phone in landscape is about 320 px high under the top bar, so the 360 px floor put
+		     the time axis below the fold. The status and the connect-by-IP row go, the margins
+		     shrink, and the * row gives the plot all the height that is left. The scroll position
+		     does not change, so the Stop button and the whole plot show together. -->
+		<Style Selector="views|MobileShellView.wide Border.shellRoot.streaming">
+			<Setter Property="Padding" Value="20,0,20,8"/>
+		</Style>
+		<Style Selector="views|MobileShellView.wide Border.shellRoot.streaming StackPanel.belowPlot">
+			<Setter Property="IsVisible" Value="False"/>
+		</Style>
+		<Style Selector="views|MobileShellView.wide Border.shellRoot.streaming Border.deviceBar">
+			<Setter Property="Margin" Value="0,8,10,8"/>
+		</Style>
+		<Style Selector="views|MobileShellView.wide Border.shellRoot.streaming Button.streamToggle">
+			<Setter Property="Margin" Value="0,8,0,8"/>
+		</Style>
+		<Style Selector="views|MobileShellView.wide Border.shellRoot.streaming Panel.plotArea">
+			<Setter Property="MinHeight" Value="120"/>
 		</Style>
 		<Style Selector="Panel.plotArea.noDevice">
 			<Setter Property="MinHeight" Value="0"/>
@@ -111,7 +161,8 @@
 		</Style>
 	</UserControl.Styles>
 
-	<Border Background="{DynamicResource Surface}" Padding="20,48,20,24">
+	<Border Classes="shellRoot" Classes.connected="{Binding IsConnected}" Classes.streaming="{Binding IsStreaming}"
+	        Background="{DynamicResource Surface}">
 		<!-- Scroll so the bottom-docked connect actions (IP row + USB-OTG button) stay
 		     reachable when the viewport is short — e.g. phone landscape, where an
 		     un-scrolled DockPanel clipped them below the fold (#15). -->
@@ -134,7 +185,9 @@
 		     the page scrolls, which is what the phone did before. -->
 		<Grid MaxWidth="1100" RowDefinitions="Auto,*,Auto,Auto">
 			<StackPanel Grid.Row="0">
-				<StackPanel Spacing="6">
+				<!-- The logo and version only while no device is connected (#796). Connected, the
+				     device bar names what the phone holds, and the plot takes this height. -->
+				<StackPanel Spacing="6" IsVisible="{Binding !IsConnected}">
 					<TextBlock Text="DAQiFi"
 					           FontSize="{DynamicResource FontSizeDisplay}" FontWeight="Bold"
 					           Foreground="{DynamicResource TextPrimary}" HorizontalAlignment="Center" />
@@ -169,8 +222,9 @@
 				     slot and top margin as the scan button it replaces, so the screen does not jump, and
 				     shown while streaming too: DISCONNECT stops the stream first. The red pill is the
 				     DISCONNECT the desktop device drawer shows (DangerPillButton). -->
-				<Border IsVisible="{Binding IsConnected}"
-				        Margin="0,20,0,10" Padding="16,10,10,10"
+				<Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto">
+				<Border Classes="deviceBar" IsVisible="{Binding IsConnected}"
+				        Padding="16,10,10,10"
 				        Background="{DynamicResource SurfaceRaised}"
 				        BorderBrush="{DynamicResource BorderDim}" BorderThickness="1"
 				        CornerRadius="12">
@@ -196,7 +250,8 @@
 					</Grid>
 				</Border>
 
-				<!-- Stream toggle appears once a device is connected -->
+				<!-- Stream toggle appears once a device is connected. Under the device bar, or beside
+				     it on a wide screen (see the "wide" styles). -->
 				<Button Classes="streamToggle"
 				        Classes.streaming="{Binding IsStreaming}"
 				        Classes.record="{Binding ShowRecordStyle}"
@@ -205,7 +260,7 @@
 				        IsVisible="{Binding IsConnected}"
 				        HorizontalAlignment="Stretch"
 				        HorizontalContentAlignment="Center"
-				        Margin="0,0,0,10" Padding="0,14"
+				        Padding="0,14"
 				        FontSize="{DynamicResource FontSizeSubtitle}" FontWeight="SemiBold"
 				        Foreground="White"
 				        CornerRadius="10">
@@ -215,6 +270,7 @@
 						<TextBlock Text="{Binding StreamButtonText}" VerticalAlignment="Center" />
 					</StackPanel>
 				</Button>
+				</Grid>
 
 				<!-- What the last recording produced (#597): the saved session and where to find it,
 				     or why nothing was kept. Stays until the next stream starts, and through a
@@ -316,10 +372,10 @@
 			<Panel Grid.Row="1" Classes="plotArea" Classes.noDevice="{Binding !IsConnected}"
 			       Margin="0,0,0,10">
 				<views:LivePlot x:Name="Plot" IsVisible="{Binding IsStreaming}" />
-				<!-- REC badge (#597), in the plot's free top-right corner: the legend owns the
-				     top-left and the sample count the bottom-left. -->
+				<!-- REC badge (#597), at the right of the plot's bottom strip, beside the sample
+				     count. The legend strip is along the top, and nothing covers the traces (#796). -->
 				<Border IsVisible="{Binding IsRecording}"
-				        HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,6,8,0"
+				        HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,4,1"
 				        Background="{DynamicResource Surface}"
 				        BorderBrush="{DynamicResource StatusRed}" BorderThickness="1"
 				        CornerRadius="10" Padding="9,3">
@@ -377,7 +433,7 @@
 				</ItemsControl>
 			</ScrollViewer>
 
-			<StackPanel Grid.Row="3" Spacing="8" Margin="0,12,0,0">
+			<StackPanel Grid.Row="3" Classes="belowPlot" Spacing="8" Margin="0,12,0,0">
 				<!-- Manual IP: AP client-isolation drops broadcast discovery
 				     on many networks; connect directly like the desktop app. -->
 				<TextBlock Text="Or connect by IP (data port 9760):"

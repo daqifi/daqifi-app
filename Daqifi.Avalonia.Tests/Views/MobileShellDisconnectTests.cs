@@ -8,6 +8,7 @@ using Daqifi.Desktop;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 using CoreStreamingDevice = Daqifi.Core.Device.DaqifiStreamingDevice;
+using DeviceType = Daqifi.Core.Device.DeviceType;
 
 namespace Daqifi.Avalonia.Tests.Views;
 
@@ -27,6 +28,8 @@ public sealed class MobileShellDisconnectTests : IDisposable
     private const int AnalogPorts = 16;
     private static readonly TimeSpan ReleaseTimeout = TimeSpan.FromSeconds(10);
     private const string Endpoint = "192.168.4.1";
+    /// <summary>A Nyquist 1 serial whose display form ends in E898 (as in DeviceLabelsTests).</summary>
+    private const string Serial = "9090539562006014104";
 
     private readonly CapturingTransport _transport = new();
     private readonly CoreStreamingDevice _core;
@@ -50,6 +53,8 @@ public sealed class MobileShellDisconnectTests : IDisposable
         // After the sync, which writes the metadata the Core device reports (none, here).
         _device.IpAddress = Endpoint;
         _device.DeviceVersion = "3.9.0";
+        _device.DeviceSerialNo = Serial;
+        _device.DeviceType = DeviceType.Nyquist1;
     }
 
     public void Dispose()
@@ -77,13 +82,62 @@ public sealed class MobileShellDisconnectTests : IDisposable
     {
         _device.AdoptInto(_shell);
 
-        Assert.Equal("DAQiFi-TEST", _shell.ConnectedDeviceName);
+        Assert.Equal("Nyquist 1 E898", _shell.ConnectedDeviceName);
         Assert.Equal("192.168.4.1  •  FW 3.9.0", _shell.ConnectedDeviceDetail);
 
         _shell.DisconnectCommand.Execute(null);
 
         Assert.Equal("", _shell.ConnectedDeviceName);
         Assert.Equal("", _shell.ConnectedDeviceDetail);
+    }
+
+    /// <summary>
+    /// Issue #796: a connect by IP names the device "DAQiFi @ &lt;IP&gt;", and the bar showed that
+    /// name over the IP, so the IP showed twice and the device's own name never showed.
+    /// </summary>
+    [Fact]
+    public void A_device_connected_by_IP_is_named_by_its_type_and_serial_not_its_address()
+    {
+        var board = new ShellTestDevice("DAQiFi @ 192.168.4.50")
+        {
+            IpAddress = "192.168.4.50", DeviceVersion = "3.9.1", DeviceSerialNo = Serial, DeviceType = DeviceType.Nyquist1
+        };
+
+        board.AdoptInto(_shell);
+
+        Assert.Equal("Nyquist 1 E898", _shell.ConnectedDeviceName);
+        Assert.Equal("192.168.4.50  •  FW 3.9.1", _shell.ConnectedDeviceDetail);
+        Assert.StartsWith("Connected: Nyquist 1 E898  •", _shell.Status, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A device that has reported no name and no serial is shown by its address, and the address is
+    /// then not repeated on the line under it (#796).
+    /// </summary>
+    [Fact]
+    public void A_device_with_no_name_or_serial_shows_its_address_once()
+    {
+        var board = new ShellTestDevice("DAQiFi @ 192.168.4.50") { IpAddress = "192.168.4.50", DeviceVersion = "3.9.1" };
+
+        board.AdoptInto(_shell);
+
+        Assert.Equal("192.168.4.50", _shell.ConnectedDeviceName);
+        Assert.Equal("FW 3.9.1", _shell.ConnectedDeviceDetail);
+    }
+
+    /// <summary>
+    /// The friendly name arrives with a status frame, which can come after the connect. The bar
+    /// follows it without a reconnect (#796).
+    /// </summary>
+    [Fact]
+    public void A_friendly_name_that_arrives_after_the_connect_reaches_the_device_bar()
+    {
+        _device.AdoptInto(_shell);
+
+        _device.FriendlyName = "Kiln";
+
+        Assert.Equal("Kiln", _shell.ConnectedDeviceName);
+        Assert.Equal("192.168.4.1  •  FW 3.9.0", _shell.ConnectedDeviceDetail);
     }
 
     [Fact]
@@ -98,7 +152,7 @@ public sealed class MobileShellDisconnectTests : IDisposable
         Assert.True(_shell.ShowDeviceList, "After a disconnect the device list must show again.");
         Assert.False(_shell.ShowChannelSelector);
         Assert.DoesNotContain(_device, ConnectionManager.Instance.ConnectedDevices);
-        Assert.Equal("Disconnected from DAQiFi-TEST. Tap Scan to find devices.", _shell.Status);
+        Assert.Equal("Disconnected from Nyquist 1 E898. Tap Scan to find devices.", _shell.Status);
 
         await _shell.PendingRelease(Endpoint).WaitAsync(ReleaseTimeout);
         Assert.Equal(1, _device.DisconnectCalls);
@@ -344,7 +398,7 @@ public sealed class MobileShellDisconnectTests : IDisposable
     public void A_USB_device_bar_says_USB_instead_of_an_address() =>
         Assert.Equal(
             "USB  •  FW 3.9.0",
-            MobileShellViewModel.DescribeConnection(new UsbShellDevice { DeviceVersion = "3.9.0" }));
+            MobileShellViewModel.DescribeConnection(new UsbShellDevice { DeviceVersion = "3.9.0", DeviceSerialNo = Serial }));
 
     [Fact]
     public void A_device_that_reported_nothing_still_reads_as_connected() =>
