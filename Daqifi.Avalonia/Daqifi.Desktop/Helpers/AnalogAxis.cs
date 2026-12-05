@@ -20,8 +20,44 @@ public sealed class AnalogAxis : LinearAxis
     /// <summary>The format used when there is no valid tick spacing yet (before the first layout).</summary>
     private const string FALLBACK_FORMAT = "0.####";
 
+    /// <summary>The fewest major ticks that must stay visible for the axis to show a scale.</summary>
+    public const int MIN_VISIBLE_TICKS = 2;
+
+    /// <summary>
+    /// The tick spacing the axis prefers not to go below (the Live Graph's "Y-axis decimals" sets it
+    /// to <c>10^-decimals</c>), or 0 for none. It gives way to the automatic spacing when it would
+    /// leave fewer than <see cref="MIN_VISIBLE_TICKS"/> ticks in view, so a zoom between two of its
+    /// multiples still shows a scale. See <see cref="ChooseStep"/>.
+    /// </summary>
+    public double PreferredMinimumStep { get; set; }
+
+    /// <inheritdoc />
+    protected override double CalculateActualInterval(
+        double availableSize, double maxIntervalSize, double minIntervalCount, double maxIntervalCount) =>
+        ChooseStep(
+            base.CalculateActualInterval(availableSize, maxIntervalSize, minIntervalCount, maxIntervalCount),
+            PreferredMinimumStep, ActualMinimum, ActualMaximum);
+
     /// <inheritdoc />
     protected override string FormatValueOverride(double x) => Format(x, ActualMajorStep, ActualCulture);
+
+    /// <summary>
+    /// The major step for the visible range <paramref name="minimum"/> to <paramref name="maximum"/>:
+    /// <paramref name="preferredMinimumStep"/> when it is coarser than <paramref name="automaticStep"/>
+    /// and still puts at least <see cref="MIN_VISIBLE_TICKS"/> ticks in view, else the automatic step.
+    /// </summary>
+    public static double ChooseStep(double automaticStep, double preferredMinimumStep, double minimum, double maximum)
+    {
+        if (!(preferredMinimumStep > automaticStep))
+        {
+            return automaticStep;
+        }
+
+        // The multiples of the step inside the range, with a little slack for binary noise at the ends.
+        var first = Math.Ceiling(minimum / preferredMinimumStep - 1e-9);
+        var last = Math.Floor(maximum / preferredMinimumStep + 1e-9);
+        return last - first + 1 >= MIN_VISIBLE_TICKS ? preferredMinimumStep : automaticStep;
+    }
 
     /// <summary>
     /// The fewest decimals that write every multiple of <paramref name="step"/> exactly: 1 for 0.5,

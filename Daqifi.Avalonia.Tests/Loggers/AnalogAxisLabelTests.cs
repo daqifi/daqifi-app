@@ -78,24 +78,48 @@ public partial class AnalogAxisLabelTests
     }
 
     /// <summary>
-    /// "Y-axis decimals" stays a limit on the label width: with 2, the axis spaces its ticks at least
-    /// 0.01 apart rather than rounding ticks 0.0005 apart to the same two-decimal label.
+    /// "Y-axis decimals" stays a preference on the label width: with 2, a signal that spans two
+    /// multiples of 0.01 gets ticks 0.01 apart, rather than ticks 0.002 apart rounded to two decimals.
     /// </summary>
     [Fact]
     public void The_live_graph_decimals_setting_widens_the_tick_spacing_instead_of_merging_labels()
     {
-        var plotter = StreamSmallSignal(new PlotLogger { Precision = 2 });
+        var plotter = StreamSignal(new PlotLogger { Precision = 2 }, low: 0.005, high: 0.025);
 
         var labels = RenderedAnalogLabels(plotter.PlotModel, out var axis);
 
-        Assert.True(axis.ActualMajorStep >= 0.01, $"step {axis.ActualMajorStep}");
+        Assert.Equal(0.01, axis.ActualMajorStep, 12);
         AssertDistinctWithEqualDecimals(labels);
-        Assert.All(labels, l => Assert.True(Decimals(l) <= 2, l));
+        Assert.Equal(new[] { "0.01", "0.02" }, labels);
     }
 
-    private static double SmallSignal(int i) => Low + (High - Low) * (0.5 + 0.5 * Math.Sin(i / 50.0));
+    /// <summary>
+    /// Review on #785: zoomed to 0.011-0.013 V with "Y-axis decimals" at 2, a 0.01 V step leaves no
+    /// tick in view and the operator loses the scale. The axis falls back to the automatic step and
+    /// the decimals it needs.
+    /// </summary>
+    [Fact]
+    public void A_zoom_between_two_multiples_of_the_decimals_step_still_shows_a_scale()
+    {
+        var plotter = StreamSignal(new PlotLogger { Precision = 2 }, Low, High);
+        var analog = plotter.PlotModel.Axes.Single(a => a.Key == PlotModelFactory.ANALOG_AXIS_KEY);
+        analog.Zoom(0.011, 0.013);
 
-    private static PlotLogger StreamSmallSignal(PlotLogger plotter)
+        var labels = RenderedAnalogLabels(plotter.PlotModel, out var axis);
+
+        Assert.True(axis.ActualMajorStep < 0.01, $"step {axis.ActualMajorStep}");
+        Assert.True(labels.Count >= AnalogAxis.MIN_VISIBLE_TICKS, $"labels: {string.Join(", ", labels)}");
+        AssertDistinctWithEqualDecimals(labels);
+        Assert.Contains("0.0120", labels);
+    }
+
+    private static double SmallSignal(int i) => Signal(i, Low, High);
+
+    private static double Signal(int i, double low, double high) => low + (high - low) * (0.5 + 0.5 * Math.Sin(i / 50.0));
+
+    private static PlotLogger StreamSmallSignal(PlotLogger plotter) => StreamSignal(plotter, Low, High);
+
+    private static PlotLogger StreamSignal(PlotLogger plotter, double low, double high)
     {
         for (var i = 0; i <= 1000; i++)
         {
@@ -106,7 +130,7 @@ public partial class AnalogAxisLabelTests
                 DeviceSerialNo = "SN-1",
                 Type = ChannelType.Analog,
                 Color = "#FFD32F2F",
-                Value = SmallSignal(i),
+                Value = Signal(i, low, high),
                 TimestampTicks = T0 + i * 100_000L
             });
         }

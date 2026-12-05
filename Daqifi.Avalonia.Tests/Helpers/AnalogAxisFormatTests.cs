@@ -78,6 +78,23 @@ public class AnalogAxisFormatTests
         Assert.Equal("0,0115", AnalogAxis.Format(0.0115, 0.0005, CultureInfo.GetCultureInfo("de-DE")));
     }
 
+    /// <summary>
+    /// The preferred step (from "Y-axis decimals") wins only when it is coarser and still leaves two
+    /// ticks in view; the review on #785 found 0.011-0.013 with a 0.01 preference left none.
+    /// </summary>
+    [Theory]
+    [InlineData(0.0005, 0.01, 0.003, 0.027, 0.01)]
+    [InlineData(0.0005, 0.01, 0.010, 0.020, 0.01)]
+    [InlineData(0.0005, 0.01, 0.011, 0.013, 0.0005)]
+    [InlineData(0.0005, 0.01, 0.00975, 0.01275, 0.0005)]
+    [InlineData(0.05, 0.01, 0, 1, 0.05)]
+    [InlineData(0.0005, 0, 0.011, 0.013, 0.0005)]
+    public void The_preferred_step_gives_way_when_it_would_leave_fewer_than_two_ticks(
+        double automatic, double preferred, double minimum, double maximum, double expected)
+    {
+        Assert.Equal(expected, AnalogAxis.ChooseStep(automatic, preferred, minimum, maximum));
+    }
+
     [Theory]
     [InlineData(double.NaN)]
     [InlineData(0)]
