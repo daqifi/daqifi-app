@@ -594,6 +594,11 @@ runs of the branch (merged with `main` at `895bc088`) agreed on all forty, and t
 run 1. The mobile phase also runs `ip-row-holds-still`, which saves no screen: it fails the run
 when the IP box moves between the idle, scanning, no-device and connect-error status texts.
 
+The mobile phase ends with `devicelogs-no-device-connect` (#819), which also saves no screen. It
+opens Logged Data → DEVICE LOGS with no device, and fails the run when the device picker shows or
+the "Connect a device" button does not, or when that button does not show Live Graph. It runs
+after the last mobile capture because it leaves the Storage pane on DEVICE LOGS.
+
 `mobile-portrait-1-stream`, `mobile-landscape-1-stream` and `mobile-portrait-5-settings` were
 re-recorded 2026-11-29 for the Live Graph tablet layout (#742). The phone stream screen's column
 now stretches to the window width (it was centred and only as wide as its widest text), and the
