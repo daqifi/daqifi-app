@@ -262,11 +262,16 @@ public sealed class SdCardImportAtomicityTests : IDisposable
             Log("log_good.bin", Entries(7)), progress: null, ct: CancellationToken.None);
 
         Assert.NotEqual(first.Session.ID, second.Session.ID);
-        Assert.Equal(first.Session.Name, second.Session.Name);
         // Only #777's note that nothing names the channels of a log with no record and no device.
         Assert.Equal(SdCardSessionImporter.AnalogNamesByPosition, second.OutcomeGuidance);
 
-        Assert.Equal([first.Session.ID, second.Session.ID], AllSessions().Select(s => s.ID));
+        // The names are read from the saved rows, not from the in-memory sessions: the importer
+        // updates those through a dispatcher post, which this host may or may not have run yet
+        // (review of PR #792). Both rows carry the same name, with #777's mark.
+        var saved = AllSessions();
+        Assert.Equal([first.Session.ID, second.Session.ID], saved.Select(s => s.ID));
+        Assert.All(saved, s => Assert.Equal(
+            "SD Import - log_good" + SdCardSessionImporter.NamesByPositionSuffix, s.Name));
         Assert.Equal(4, SampleCountFor(first.Session.ID));
         Assert.Equal(7, SampleCountFor(second.Session.ID));
         Assert.Equal(11, TotalSampleRows());
