@@ -610,9 +610,13 @@ public class SdCardSessionImporter : ISdCardSessionImporter
     }
 
     /// <summary>The analog channel numbers <paramref name="device"/> has enabled now, ascending.</summary>
+    /// <remarks>
+    /// Copied with <c>ToArray</c> before it is filtered: the import runs off the UI thread, and a
+    /// LINQ walk of the live list would throw if a disconnect changed it during the walk.
+    /// </remarks>
     private static IReadOnlyList<int> EnabledAnalogChannels(IStreamingDevice device) =>
-        device.DataChannels
-            .Where(channel => channel.Type == ChannelType.Analog && channel.IsActive)
+        device.DataChannels.ToArray()
+            .Where(channel => channel is { Type: ChannelType.Analog, IsActive: true })
             .Select(channel => channel.Index)
             .Distinct()
             .Order()
