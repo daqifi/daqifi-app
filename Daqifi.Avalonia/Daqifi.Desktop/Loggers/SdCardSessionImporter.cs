@@ -151,11 +151,6 @@ public class SdCardSessionImporter : ISdCardSessionImporter
                 $"'{fileName}' cannot be converted to volts. The import was not started.");
         }
 
-        // Which channels the log holds: the record this app kept when it started the log (#777).
-        // The channels enabled on the device now are NOT used: they can have changed since the
-        // log, and a wrong guess would rename a channel and change its calibration.
-        var recordedChannels = _channelStore.Find(device.DeviceSerialNo, fileName);
-
         // Download to temp file, bounded by a stall watchdog. Core exposes no timeout on either
         // public DownloadSdCardFileAsync overload, so the desktop has to impose the bound itself or
         // a silent device leaves the import hanging forever (issue #754).
@@ -225,18 +220,38 @@ public class SdCardSessionImporter : ISdCardSessionImporter
             var logSession = await SdCardLogFile.ParseAsync(
                 fileStream, downloadResult.FileName, parseOptions, ct);
 
+            // Which channels the log holds: the record this app kept when it started the log
+            // (#777), for the board that WROTE the log. A card can move between boards, so that is
+            // the serial the file states (the firmware's sd_metadata header has device_sn), and the
+            // reading board's only when the file states none. The channels enabled on the device
+            // now are NOT used: they can have changed since the log, and a wrong guess would rename
+            // a channel and change its calibration.
+            var recorderSerial = logSession.DeviceConfig?.DeviceSerialNumber;
+            if (string.IsNullOrWhiteSpace(recorderSerial))
+            {
+                recorderSerial = device.DeviceSerialNo;
+            }
+            else if (!string.Equals(recorderSerial, device.DeviceSerialNo, StringComparison.Ordinal))
+            {
+                _logger.Information(
+                    $"SD card file '{fileName}' was written by device {recorderSerial} and is read " +
+                    $"through device {device.DeviceSerialNo}; its channels are looked up for {recorderSerial}.");
+            }
+
+            var recordedChannels = _channelStore.Find(recorderSerial, fileName);
+
             // Core 2.0 scales a .bin value with the coefficients of the channel at its POSITION
             // (daqifi-core#1088): the one value of an AI5 log gets AI0's. So when the record names
             // other channels than the positions, parse again with a configuration whose position i
             // holds the coefficients of recorded channel i. Core then scales each raw count with
             // its own channel's coefficients, and passes a float value through as before. Only when
-            // the log's width (which Core measures while it reads the configuration) matches the
-            // record, and only for .bin: Core scales CSV by its header's channel numbers (#849).
+            // the log's width matches the record, and only for .bin: Core scales CSV by its
+            // header's channel numbers (#849).
             SdCardDeviceConfiguration? scaledWith = null;
             if (recordedChannels != null
                 && !IsIdentity(recordedChannels.Analog)
                 && IsProtobuf(downloadResult.FileName)
-                && logSession.ObservedAnalogValueCount == recordedChannels.Analog.Count)
+                && await AnalogWidthAsync(logSession, ct) == recordedChannels.Analog.Count)
             {
                 scaledWith = ForChannels(deviceConfig, recordedChannels.Analog);
                 fileStream.Position = 0;
@@ -668,6 +683,44 @@ public class SdCardSessionImporter : ISdCardSessionImporter
 
     private static bool IsProtobuf(string fileName) =>
         SdCardLogFile.TryDetectFormat(fileName, out var format) && format == SdCardLogFormat.Protobuf;
+
+    /// <summary>
+    /// How many analog values an entry of <paramref name="logSession"/> holds, or <c>0</c> when no
+    /// entry holds any or the log cannot be read that far.
+    /// </summary>
+    /// <remarks>
+    /// Core measures the width while it scans for the configuration, but it stops that scan as
+    /// soon as the configuration is complete — and firmware 3.9.1 opens a log with an sd_metadata
+    /// frame that completes it before the first sample, so Core reports 0 for a real log. Then the
+    /// width is read from the first entry that holds analog values. The samples are re-read from
+    /// the start on each enumeration, so this costs only the read up to that entry. A file that
+    /// fails to parse here is reported as width 0; the import that follows meets the same failure
+    /// and handles it.
+    /// </remarks>
+    private static async Task<int> AnalogWidthAsync(SdCardLogSession logSession, CancellationToken ct)
+    {
+        if (logSession.ObservedAnalogValueCount > 0)
+        {
+            return logSession.ObservedAnalogValueCount;
+        }
+
+        try
+        {
+            await foreach (var entry in logSession.Samples.WithCancellation(ct))
+            {
+                if (entry.AnalogValues.Count > 0)
+                {
+                    return entry.AnalogValues.Count;
+                }
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // See remarks: the import's own read reports it.
+        }
+
+        return 0;
+    }
 
     /// <summary>
     /// The channel number of each analog value in an entry of <paramref name="valueCount"/> values,
