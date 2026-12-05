@@ -118,8 +118,102 @@ public class SdCardSessionImporter : ISdCardSessionImporter
         var recordedChannels = string.IsNullOrWhiteSpace(fileSerial)
             ? null
             : _channelStore.Find(fileSerial, Path.GetFileName(filePath));
+        // No device, so a .bin whose file states no full-scale count keeps Core's raw values (#801).
+        // Whether those are raw counts or float volts is read from the file itself (see
+        // ProtobufHoldsRawCountsAsync), because Core 2.0 marks both as raw counts (daqifi-core#1089).
+        bool? rawCounts = logSession.DeviceConfig is not { FullScaleCount: > 0 } && IsProtobuf(filePath)
+            ? await ProtobufHoldsRawCountsAsync(filePath, logSession, ct)
+            : null;
+
         return await ImportSessionAsync(
-            logSession, progress, ct, HintsFor(logSession, recordedChannels, scaledWith: null, deviceAnalogPortCount: 0));
+            logSession, progress, ct,
+            HintsFor(logSession, recordedChannels, scaledWith: null, deviceAnalogPortCount: 0)
+                with { AnalogValuesAreRawCounts = rawCounts });
+    }
+
+    /// <summary>
+    /// Whether the analog values of a .bin that Core parsed with no full-scale count are raw ADC
+    /// counts (<c>true</c>) or float volts (<c>false</c>), or <c>null</c> when the log holds no
+    /// analog value or cannot be read that far (#801).
+    /// </summary>
+    /// <param name="filePath">The .bin file.</param>
+    /// <param name="parsed">The file as Core parsed it with no configuration override.</param>
+    /// <param name="ct">Cancels the reads.</param>
+    /// <remarks>
+    /// <para>Core 2.0 scales a raw count (<c>analog_in_data</c>) with the configuration and passes a
+    /// float (<c>analog_in_data_float</c>, already volts) through unchanged, but marks both as
+    /// <see cref="SdCardAnalogValueUnit.RawAdcCodes"/> (daqifi-core#1089). Core's frame reader is
+    /// internal, and a copy of it would have to repeat its noise recovery and end-of-file marker
+    /// handling. So the file is parsed again with probe configurations, and the first analog entry
+    /// of each parse is compared with the one before: any value changed means raw counts, all
+    /// unchanged means floats. Each parse reads only up to the first analog entry.</para>
+    /// <para>The first probe gives every channel full scale 1, slope 1 and offset 1, so a raw count
+    /// <c>r</c> becomes <c>r + 1</c>: it changes for every value, so no first reading can hide it
+    /// (review of #812: a single-offset probe left code 2 unchanged). That holds for every log a
+    /// firmware writes, because none states coefficients without a resolution. If a file did, its
+    /// coefficients would win over the probe's, so the second probe also halves the full scale: a
+    /// count changes between the two unless its scaled value is 0. A whole-number float (a constant
+    /// 2.0 V) stays a float. Remove this when Core reports the unit of a float value.</para>
+    /// </remarks>
+    internal static async Task<bool?> ProtobufHoldsRawCountsAsync(
+        string filePath, SdCardLogSession parsed, CancellationToken ct)
+    {
+        try
+        {
+            if (await FirstAnalogValuesAsync(parsed, ct) is not { } previous)
+            {
+                return null;
+            }
+
+            var offsets = Enumerable.Repeat((1.0, 1.0), previous.Count).ToArray();
+            foreach (var fullScale in new uint[] { 1, 2 })
+            {
+                var probe = new SdCardDeviceConfiguration
+                {
+                    AnalogPortCount = 0,
+                    DigitalPortCount = 0,
+                    TimestampFrequencyHz = 0,
+                    DeviceSerialNumber = null,
+                    DevicePartNumber = null,
+                    FirmwareVersion = null,
+                    CalibrationValues = offsets,
+                    FullScaleCount = fullScale,
+                };
+                var probed = await SdCardLogFile.ParseFileAsync(
+                    filePath, new SdCardParseOptions { ConfigurationOverride = probe }, ct);
+                if (await FirstAnalogValuesAsync(probed, ct) is not { } scaled)
+                {
+                    return null;
+                }
+
+                if (!scaled.SequenceEqual(previous))
+                {
+                    return true;
+                }
+
+                previous = scaled;
+            }
+
+            return false;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // The import's own read meets the same failure and reports it.
+            return null;
+        }
+
+        static async Task<IReadOnlyList<double>?> FirstAnalogValuesAsync(SdCardLogSession session, CancellationToken ct)
+        {
+            await foreach (var entry in session.Samples.WithCancellation(ct))
+            {
+                if (entry.AnalogValues.Count > 0)
+                {
+                    return entry.AnalogValues;
+                }
+            }
+
+            return null;
+        }
     }
 
     /// <inheritdoc />
@@ -456,7 +550,7 @@ public class SdCardSessionImporter : ISdCardSessionImporter
                 "factor.");
         }
 
-        var (samplesProcessed, readingsDropped, channelCount, analogSource) = await WriteSamplesAsync(
+        var (samplesProcessed, readingsDropped, channelCount, analogSource, rawCounts) = await WriteSamplesAsync(
             logSession, session, timestampQuality, hints, progress, ct);
 
         _logger.Information($"Imported {samplesProcessed} samples for session '{session.Name}' (ID={session.ID})");
@@ -513,7 +607,7 @@ public class SdCardSessionImporter : ISdCardSessionImporter
             // back to the lazy backfill on the next reload — we already have the exact count
             // locally — and, in the same write, retire the Importing marker.
             sessionPersisted = FinalizeSession(
-                session, samplesProcessed, SessionStatus.Complete, SessionNameFor(session, analogSource));
+                session, samplesProcessed, SessionStatus.Complete, SessionNameFor(session, analogSource), rawCounts);
 
             if (sessionPersisted)
             {
@@ -548,6 +642,17 @@ public class SdCardSessionImporter : ISdCardSessionImporter
                     ? $"{AnalogNamesByPosition} {outcomeGuidance}"
                     : AnalogNamesByPosition;
             }
+
+            // Counts must never read as volts (#801). The plot axis and the CSV header say so too.
+            if (rawCounts)
+            {
+                _logger.Warning(
+                    $"SD card file '{logSession.FileName}' states no calibration and no connected device " +
+                    "supplied one, so its analog values were stored as raw ADC counts, not volts.");
+                outcomeGuidance = outcomeGuidance.Length > 0
+                    ? $"{CalibrationUnknownRawCounts} {outcomeGuidance}"
+                    : CalibrationUnknownRawCounts;
+            }
         }
 
         return new SdCardImportResult
@@ -565,6 +670,11 @@ public class SdCardSessionImporter : ISdCardSessionImporter
     private const string NaNReadingsLeftOut =
         "Some readings in the log were NaN (they had no numeric value) and were left out; "
         + "every other reading was imported.";
+
+    /// <summary>What the user is told when the analog values could not be scaled to volts (#801).</summary>
+    internal const string CalibrationUnknownRawCounts =
+        "Calibration unknown: values are raw counts, not volts. To get volts, import the log "
+        + "through the device that recorded it.";
 
     /// <summary>What the user is told when nothing says which channel each analog value is.</summary>
     internal const string AnalogNamesByPosition =
@@ -597,10 +707,15 @@ public class SdCardSessionImporter : ISdCardSessionImporter
     /// <param name="DeviceAnalogPortCount">
     /// How many analog channels the connected device has, or <c>0</c> without a device.
     /// </param>
+    /// <param name="AnalogValuesAreRawCounts">
+    /// What the file says about the unit of values Core could not scale (#801, see
+    /// <see cref="ProtobufHoldsRawCountsAsync"/>), or <c>null</c> to decide from the entries.
+    /// </param>
     internal sealed record ImportChannelHints(
         IReadOnlyList<int>? Analog = null,
         IReadOnlyList<int>? Digital = null,
-        int DeviceAnalogPortCount = 0);
+        int DeviceAnalogPortCount = 0,
+        bool? AnalogValuesAreRawCounts = null);
 
     /// <summary>
     /// The hints for <paramref name="logSession"/>, keeping the recorded analog channels only when
@@ -756,8 +871,8 @@ public class SdCardSessionImporter : ISdCardSessionImporter
     /// <summary>
     /// Parses <paramref name="logSession"/> and bulk-inserts its samples against
     /// <paramref name="session"/>, returning how many were committed, how many NaN readings were
-    /// left out because the database cannot store them, how many channels got samples, and where
-    /// the analog channel numbers came from.
+    /// left out because the database cannot store them, how many channels got samples, where
+    /// the analog channel numbers came from, and whether the analog values are raw counts.
     /// </summary>
     /// <remarks>
     /// <para>Extracted from <see cref="ImportSessionAsync"/> so the whole parse can sit inside one
@@ -775,8 +890,10 @@ public class SdCardSessionImporter : ISdCardSessionImporter
     /// runs only when there is such a bit. Before, every port of the device got a row per entry,
     /// which added 16 channels of 0 to a log with no digital channel and made the count 17 times
     /// too high.</para>
+    /// <para>Time points (#800). In a log with analog values, an entry with no analog values gets no
+    /// digital row either, so every channel has one row per analog time point.</para>
     /// </remarks>
-    private async Task<(long Written, long NaNDropped, int Channels, AnalogChannelSource AnalogSource)> WriteSamplesAsync(
+    private async Task<(long Written, long NaNDropped, int Channels, AnalogChannelSource AnalogSource, bool RawCounts)> WriteSamplesAsync(
         SdCardLogSession logSession,
         LoggingSession session,
         ImportTimestampQuality timestampQuality,
@@ -798,6 +915,30 @@ public class SdCardSessionImporter : ISdCardSessionImporter
         IReadOnlyList<int>? digitalChannels = hints.Digital?.Where(bit => bit is >= 0 and < 32).ToList();
         var digitalPortMask = DigitalPortMask(config?.DigitalPortCount ?? 0);
         uint digitalBitsSeen = 0;
+
+        // An entry with digital data and no analog values gets no digital rows when the log has
+        // analog values elsewhere (#800): it is not a time point of the analog channels, and its
+        // digital row gave each digital channel one row more than each analog channel. A log with
+        // no analog values at all is a digital-only log, and every entry is a time point. The width
+        // reads only up to the first analog entry, so it costs a full read of a digital-only log.
+        // Set inside the try below, so a cancel during that read is handled like any other.
+        var logHasAnalog = false;
+        bool WritesDigital(SdCardLogEntry entry) => !logHasAnalog || entry.AnalogValues.Count > 0;
+        long digitalOnlyEntries = 0;
+        DateTime? firstDigitalOnlyEntry = null;
+
+        // Whether the analog values are raw ADC counts (#801). Core scales a raw count only when it
+        // has a full-scale count, from the file or the connected device; without one it gives the
+        // count unchanged. For a .bin file the hint says which it is, read from the file (Core 2.0
+        // marks a float, already volts, as a raw count too: daqifi-core#1089). Otherwise the
+        // entries decide: a CSV value Core reports in volts or millivolts is not a count (Core reads
+        // that from the text), and a value with a fraction cannot be a count. That fraction test is
+        // all there is for a JSON log, whose parser reports every value as a raw count.
+        var calibrationUnknown = config is not { FullScaleCount: > 0 };
+        var allValuesCouldBeCounts = true;
+        bool RawCounts() => calibrationUnknown
+                            && analogChannels != null
+                            && (hints.AnalogValuesAreRawCounts ?? allValuesCouldBeCounts);
 
         // A colour per channel that gets a sample, given on first use, so no colour goes to a
         // channel that is not in the session.
@@ -845,6 +986,8 @@ public class SdCardSessionImporter : ISdCardSessionImporter
 
         try
         {
+            logHasAnalog = await AnalogWidthAsync(logSession, ct) > 0;
+
             await foreach (var entry in logSession.Samples.WithCancellation(ct))
             {
                 // Log first and second sample for diagnostics (to verify timestamps are spaced correctly)
@@ -863,6 +1006,12 @@ public class SdCardSessionImporter : ISdCardSessionImporter
                     (analogChannels, analogSource) = ResolveAnalogChannels(
                         entry.AnalogValues.Count, hints.Analog, hints.DeviceAnalogPortCount);
                     LogAnalogChannels(logSession.FileName, entry.AnalogValues.Count, analogChannels, analogSource, hints.Analog);
+                }
+
+                if (entry.AnalogValues.Count > 0 && allValuesCouldBeCounts)
+                {
+                    allValuesCouldBeCounts = entry.SourceAnalogValueUnit == SdCardAnalogValueUnit.RawAdcCodes
+                                             && entry.AnalogValues.All(v => !double.IsFinite(v) || v == Math.Floor(v));
                 }
 
                 // Create analog samples
@@ -888,7 +1037,12 @@ public class SdCardSessionImporter : ISdCardSessionImporter
                     AddSample($"AI{channel}", ChannelType.Analog, entry.AnalogValues[i], entry);
                 }
 
-                if (digitalChannels != null)
+                if (!WritesDigital(entry))
+                {
+                    digitalOnlyEntries++;
+                    firstDigitalOnlyEntry ??= entry.Timestamp;
+                }
+                else if (digitalChannels != null)
                 {
                     AddDigitalSamples(entry, digitalChannels);
                 }
@@ -898,6 +1052,15 @@ public class SdCardSessionImporter : ISdCardSessionImporter
                 }
 
                 await FlushAsync(onlyIfFull: true);
+            }
+
+            if (digitalOnlyEntries > 0)
+            {
+                _logger.Information(
+                    $"SD card file '{logSession.FileName}': {digitalOnlyEntries:N0} " +
+                    $"entr{(digitalOnlyEntries == 1 ? "y" : "ies")} held digital data " +
+                    $"and no analog values (first at {firstDigitalOnlyEntry:O}); they got no digital rows, " +
+                    "so every channel has one row per analog time point.");
             }
 
             if (digitalChannels == null && digitalBitsSeen != 0)
@@ -912,8 +1075,11 @@ public class SdCardSessionImporter : ISdCardSessionImporter
 
                 await foreach (var entry in logSession.Samples.WithCancellation(ct))
                 {
-                    AddDigitalSamples(entry, bitsSet);
-                    await FlushAsync(onlyIfFull: true);
+                    if (WritesDigital(entry))
+                    {
+                        AddDigitalSamples(entry, bitsSet);
+                        await FlushAsync(onlyIfFull: true);
+                    }
                 }
             }
 
@@ -949,14 +1115,14 @@ public class SdCardSessionImporter : ISdCardSessionImporter
                     $"SD card import of '{logSession.FileName}' failed after {samplesProcessed} samples; " +
                     $"session {session.ID} keeps them and is flagged as an incomplete import");
                 FinalizeSession(
-                    session, samplesProcessed, SessionStatus.ImportFailed, SessionNameFor(session, analogSource));
+                    session, samplesProcessed, SessionStatus.ImportFailed, SessionNameFor(session, analogSource), RawCounts());
             }
 
             throw;
         }
 
         // Every channel with a colour got at least one sample: a colour is given on first use.
-        return (samplesProcessed, readingsDropped, channelColors.Count, analogSource);
+        return (samplesProcessed, readingsDropped, channelColors.Count, analogSource, RawCounts());
     }
 
     /// <summary>
@@ -1078,6 +1244,8 @@ public class SdCardSessionImporter : ISdCardSessionImporter
     /// <see cref="SessionStatus.Complete"/> when the parse ran to the end of the file,
     /// <see cref="SessionStatus.ImportFailed"/> when it did not.
     /// </param>
+    /// <param name="name">The name the session keeps.</param>
+    /// <param name="rawCounts">Whether its analog values are raw ADC counts, not volts (#801).</param>
     /// <returns>
     /// <c>true</c> when the row was found and updated. <c>false</c> means the write did not land —
     /// the row was gone, or the database refused it — and the caller must not report a finished
@@ -1090,7 +1258,8 @@ public class SdCardSessionImporter : ISdCardSessionImporter
     /// concurrent writer between the read and the save, and the row count answers the "did it
     /// actually happen" question the return value reports.
     /// </remarks>
-    private bool FinalizeSession(LoggingSession session, long samplesProcessed, SessionStatus status, string name)
+    private bool FinalizeSession(
+        LoggingSession session, long samplesProcessed, SessionStatus status, string name, bool rawCounts)
     {
         var recorded = false;
 
@@ -1102,7 +1271,8 @@ public class SdCardSessionImporter : ISdCardSessionImporter
                 .ExecuteUpdate(setters => setters
                     .SetProperty(s => s.SampleCount, samplesProcessed)
                     .SetProperty(s => s.Status, status)
-                    .SetProperty(s => s.Name, name)) > 0;
+                    .SetProperty(s => s.Name, name)
+                    .SetProperty(s => s.AnalogValuesAreRawCounts, rawCounts)) > 0;
 
             if (!recorded)
             {
@@ -1136,11 +1306,11 @@ public class SdCardSessionImporter : ISdCardSessionImporter
         {
             if (!Dispatcher.UIThread.CheckAccess())
             {
-                Dispatcher.UIThread.Post(() => ApplyToSession(session, samplesProcessed, status, name));
+                Dispatcher.UIThread.Post(() => ApplyToSession(session, samplesProcessed, status, name, rawCounts));
             }
             else
             {
-                ApplyToSession(session, samplesProcessed, status, name);
+                ApplyToSession(session, samplesProcessed, status, name, rawCounts);
             }
         }
         catch (Exception ex)
@@ -1153,11 +1323,13 @@ public class SdCardSessionImporter : ISdCardSessionImporter
         return true;
     }
 
-    private static void ApplyToSession(LoggingSession session, long samplesProcessed, SessionStatus status, string name)
+    private static void ApplyToSession(
+        LoggingSession session, long samplesProcessed, SessionStatus status, string name, bool rawCounts)
     {
         session.SampleCount = samplesProcessed;
         session.Status = status;
         session.Name = name;
+        session.AnalogValuesAreRawCounts = rawCounts;
     }
 
     /// <summary>Appended to the session name when the analog names are positions.</summary>

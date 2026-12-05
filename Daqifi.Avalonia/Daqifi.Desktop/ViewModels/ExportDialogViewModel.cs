@@ -1013,7 +1013,9 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
             .Where(s => s.ID == sessionId)
             .Select(s => new LoggingSession
             {
-                ID = s.ID
+                ID = s.ID,
+                // The CSV header names the unit from it: raw counts must not export as volts (#801).
+                AnalogValuesAreRawCounts = s.AnalogValuesAreRawCounts
             }).FirstOrDefaultAsync();
         return loggingSession;
     }

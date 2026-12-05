@@ -66,10 +66,14 @@ public sealed class LoggingSessionSampleSource : ISampleSource
     public IReadOnlyList<ChannelDescriptor> Channels => LoadChannels();
 
     /// <summary>
-    /// The unit of every value this source yields. A session can mix analog volts with digital
-    /// levels, so there is no single unit to name, and Core writes no unit row for <c>null</c>.
+    /// The unit of the analog values, which Core writes after each analog column's name. "raw
+    /// counts" for a session whose analog values are raw ADC counts (#801), so a count never reads
+    /// as a volt. <c>null</c> otherwise: the headers stay as they were.
     /// </summary>
-    public string? ValueUnit => null;
+    public string? ValueUnit => _session.AnalogValuesAreRawCounts ? RAW_COUNTS_UNIT : null;
+
+    /// <summary>The unit <see cref="ValueUnit"/> names for raw ADC counts.</summary>
+    public const string RAW_COUNTS_UNIT = "raw counts";
 
     private IReadOnlyList<ChannelDescriptor> LoadChannels()
     {
