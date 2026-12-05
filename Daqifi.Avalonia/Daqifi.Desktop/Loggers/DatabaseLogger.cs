@@ -199,10 +199,24 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
         IsLegendPanelVisible = !IsLegendPanelVisible;
     }
 
+    /// <summary>True once the person has opened or closed the statistics card themselves.</summary>
+    private bool _statsPanelChosen;
+
     [RelayCommand]
     private void ToggleStatsPanel()
     {
+        _statsPanelChosen = true;
         IsStatsPanelVisible = !IsStatsPanelVisible;
+    }
+
+    /// <summary>
+    /// Opens the statistics card by default, or closes it when the plot area is short (#771), so a
+    /// small window keeps its height for the plot. The card's toggle stays on screen either way.
+    /// Once the person has opened or closed the card, their choice stays and this does nothing.
+    /// </summary>
+    internal void FitStatsPanelToPlotArea(bool plotAreaIsShort)
+    {
+        if (!_statsPanelChosen) { IsStatsPanelVisible = !plotAreaIsShort; }
     }
     #endregion
 

@@ -34,6 +34,10 @@ public partial class LoggedDataPanePrototype : UserControl
     /// knows that the text did not come from the user.</summary>
     private bool _showingSessionName;
 
+    /// <summary>The plot area height at or below which it counts as short. Matches the
+    /// <c>max-height:300</c> ContainerQuery in the AXAML, which hides the overview.</summary>
+    internal const double PlotAreaShortHeight = 300;
+
     public LoggedDataPanePrototype()
     {
         InitializeComponent();
@@ -48,6 +52,15 @@ public partial class LoggedDataPanePrototype : UserControl
         // The search box tunnels too: the TextBox uses Escape and Down itself.
         SessionList.AddHandler(KeyDownEvent, OnSessionListKeyDown, RoutingStrategies.Tunnel);
         SessionSearchBox.AddHandler(KeyDownEvent, OnSessionSearchKeyDown, RoutingStrategies.Tunnel);
+
+        // #771: a short plot area starts with the VISIBLE RANGE card closed.
+        PlotArea.SizeChanged += (_, e) =>
+        {
+            if (e.NewSize.Height > 0 && DataContext is DaqifiViewModel { DbLogger: { } logger })
+            {
+                logger.FitStatsPanelToPlotArea(e.NewSize.Height <= PlotAreaShortHeight);
+            }
+        };
 
         Loaded += (_, _) => FollowNameBoxHost(DataContext as DaqifiViewModel);
         DataContextChanged += (_, _) =>
