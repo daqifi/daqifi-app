@@ -63,7 +63,7 @@ public sealed class PlotModelFactory
     {
         var plotModel = new PlotModel();
 
-        var analogAxis = new LinearAxis
+        var analogAxis = new AnalogAxis
         {
             Position = AxisPosition.Left,
             TickStyle = TickStyle.None,
@@ -73,7 +73,6 @@ public sealed class PlotModelFactory
             TitleFontWeight = FontWeights.Bold,
             MinimumPadding = 0.1,
             MaximumPadding = 0.1,
-            StringFormat = "0.###",
             AxisDistance = 5,
             Key = ANALOG_AXIS_KEY,
             Title = "Analog (V)"
