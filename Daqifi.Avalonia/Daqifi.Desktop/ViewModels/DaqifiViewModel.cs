@@ -495,6 +495,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
                 var stop = LoggingFleet.Stop(ConnectedDevices, _appLogger);
 
+                // A DEVICE LOGS list the device refused while it streamed can be listed now (#780).
+                DeviceLogsViewModel?.NotifyStreamingStopped();
+
                 // The local session has ended regardless — see LoggingFleet.Stop. A device that
                 // would not stop is reported, not obeyed: refusing to end the session over it
                 // would leave the user with a toggle that cannot be turned off.

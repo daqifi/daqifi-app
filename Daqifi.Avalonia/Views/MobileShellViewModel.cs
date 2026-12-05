@@ -876,8 +876,19 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
     /// </remarks>
     partial void OnIsStreamingChanged(bool value)
     {
-        if (!value) { EndRecording(); }
+        if (!value)
+        {
+            EndRecording();
+            StreamingStopped?.Invoke();
+        }
     }
+
+    /// <summary>
+    /// Raised when a stream ends, on any path. The Storage pane forwards it to DEVICE LOGS, so a
+    /// list the device refused while it streamed is listed again on its own (#780). Static for the
+    /// reason given on <see cref="RecordingCommitted"/>; subscribers must unsubscribe.
+    /// </summary>
+    internal static event Action? StreamingStopped;
 
     /// <summary>
     /// Closes the recording session, if one is open, and says what it produced. Idempotent.

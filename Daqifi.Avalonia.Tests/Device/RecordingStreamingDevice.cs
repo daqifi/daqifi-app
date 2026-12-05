@@ -111,6 +111,11 @@ internal sealed class RecordingStreamingDevice : IStreamingDevice
         }
     }
 
+    /// <summary>Raises <see cref="PropertyChanged"/> for <paramref name="propertyName"/>, the way the
+    /// real device announces a change the test has no command for (a mode switch, say).</summary>
+    internal void Announce(string propertyName) =>
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+
     public string DeviceDisplayName => DeviceSerialNo;
     public string ShortLabel => DeviceLabels.For(this);
     public string PickerLabel => DeviceLabels.WithConnection(this);
@@ -125,8 +130,8 @@ internal sealed class RecordingStreamingDevice : IStreamingDevice
     public event EventHandler<CoreSendFailedEventArgs>? SendFailed;
 #pragma warning restore CS0067
 
-    /// <summary>Raised only for <see cref="IsLoggingToSdCard"/>, and only when
-    /// <see cref="AnnouncesSdCardLogging"/> is set.</summary>
+    /// <summary>Raised for <see cref="IsLoggingToSdCard"/> when <see cref="AnnouncesSdCardLogging"/>
+    /// is set, and by <see cref="Announce"/>.</summary>
     public event PropertyChangedEventHandler? PropertyChanged;
 
     public int Id { get; set; }
@@ -201,7 +206,18 @@ internal sealed class RecordingStreamingDevice : IStreamingDevice
 
     private int _sdCardListings;
 
-    public void RefreshSdCardFiles() => Interlocked.Increment(ref _sdCardListings);
+    /// <summary>When set, <see cref="RefreshSdCardFiles"/> counts the listing and then throws this —
+    /// what the real device does when it refuses a listing while it streams.</summary>
+    internal Exception? SdListingRefusal { get; set; }
+
+    public void RefreshSdCardFiles()
+    {
+        Interlocked.Increment(ref _sdCardListings);
+        if (SdListingRefusal is { } refusal)
+        {
+            throw refusal;
+        }
+    }
 
     public void UpdateSdCardFiles(List<SdCardFile> files) { }
 

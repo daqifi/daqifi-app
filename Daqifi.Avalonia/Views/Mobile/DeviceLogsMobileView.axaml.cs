@@ -5,6 +5,7 @@
 // apply loop from the mobile dialect brief.
 using Avalonia.Controls;
 using Avalonia.Markup.Xaml;
+using Daqifi.Desktop.View;
 
 namespace Daqifi.Avalonia.Views.Mobile;
 
@@ -13,5 +14,7 @@ public partial class DeviceLogsMobileView : UserControl
     public DeviceLogsMobileView()
     {
         InitializeComponent();
+        // Refreshes a list that went stale while hidden when it comes back into view (#780).
+        DeviceLogsVisibility.Track(this);
     }
 }
