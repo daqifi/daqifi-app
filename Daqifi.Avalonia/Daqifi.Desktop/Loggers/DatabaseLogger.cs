@@ -410,6 +410,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             CurrentSessionSampleCount = 0;
             PlotModel.Series.Clear();
             PlotModelFactory.ShowDigitalAxisOnlyWhenUsed(PlotModel);
+            PlotModelFactory.LabelAnalogAxis(PlotModel, rawCounts: false);
             LegendItems.Clear();
             DeviceLegendGroups.Clear();
             PlotModel.Title = string.Empty;
@@ -480,6 +481,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
                     PlotModel.Title = string.Empty;
                     // The load finished; the session IS open, it just has nothing to draw.
                     CurrentSession = session;
+                    PlotModelFactory.LabelAnalogAxis(PlotModel, session.AnalogValuesAreRawCounts);
                     CurrentSessionSampleCount = 0;
                     HasSessionData = false;
                     PlotModel.InvalidatePlot(true);
@@ -513,6 +515,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
                 PlotModel.Title = string.Empty;
                 // The load finished, so the header strip has a session to name.
                 CurrentSession = session;
+                PlotModelFactory.LabelAnalogAxis(PlotModel, session.AnalogValuesAreRawCounts);
                 PlotModel.Subtitle = totalSamplesCount > SessionDataRepository.INITIAL_LOAD_POINTS
                     ? "\nLoading full dataset..."
                     : string.Empty;

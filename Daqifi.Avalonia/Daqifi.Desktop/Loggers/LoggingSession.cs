@@ -97,6 +97,14 @@ public class LoggingSession : ObservableObject
     public Guid? RecordingId { get; set; }
 
     /// <summary>
+    /// True when the analog values of this session are raw ADC counts, not volts: an SD log imported
+    /// with no calibration to scale it with, for example a .bin file imported with no device
+    /// connected (#801). The Logged Data plot and the CSV export label the values as counts on this.
+    /// False for every other session. Downstream addition.
+    /// </summary>
+    public bool AnalogValuesAreRawCounts { get; set; }
+
+    /// <summary>
     /// True when this row came from an import that did not finish, so what it holds is a prefix of
     /// the log rather than the whole of it. Downstream addition: the session-list rows on both
     /// heads show a chip on this, which is the difference between "your import failed" and "your

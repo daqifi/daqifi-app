@@ -183,7 +183,10 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
             session, null, CancellationToken.None, new SdCardSessionImporter.ImportChannelHints(Analog: [5, 6], Digital: []));
 
         Assert.Equal(["AI0"], ChannelsOf(result.Session.ID));
-        Assert.Equal(SdCardSessionImporter.AnalogNamesByPosition, result.OutcomeGuidance);
+        // This log states no full-scale count and its values are whole numbers: raw counts (#801).
+        Assert.Equal(
+            $"{SdCardSessionImporter.CalibrationUnknownRawCounts} {SdCardSessionImporter.AnalogNamesByPosition}",
+            result.OutcomeGuidance);
         Assert.Contains(_log.Warnings, w => w.Contains("does not name them", StringComparison.Ordinal));
     }
 
@@ -267,7 +270,10 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
         var result = await Importer().ImportFromFileAsync(path);
 
         Assert.Equal(["AI0"], ChannelsOf(result.Session.ID));
-        Assert.Equal(SdCardSessionImporter.AnalogNamesByPosition, result.OutcomeGuidance);
+        // No device and no calibration in the file: the values are raw counts as well (#801).
+        Assert.Equal(
+            $"{SdCardSessionImporter.CalibrationUnknownRawCounts} {SdCardSessionImporter.AnalogNamesByPosition}",
+            result.OutcomeGuidance);
     }
 
     /// <summary>The control: the same file, recorded by the board it states, takes that record.</summary>
@@ -280,7 +286,8 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
         var result = await Importer().ImportFromFileAsync(path);
 
         Assert.Equal(["AI5"], ChannelsOf(result.Session.ID));
-        Assert.Equal(string.Empty, result.OutcomeGuidance);
+        // No device and no calibration in the file: the only note is that the values are raw counts.
+        Assert.Equal(SdCardSessionImporter.CalibrationUnknownRawCounts, result.OutcomeGuidance);
     }
 
     /// <summary>
@@ -431,6 +438,134 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
 
     #endregion
 
+    #region One row per time point (#800)
+
+    /// <summary>
+    /// Issue #800: an AI0 + AI1 + DIO0 import gave DI0 one row more than each analog channel. One
+    /// entry held digital data and no analog values, and it got a digital row anyway. Such an entry
+    /// is not an analog time point, so it gets no digital row: with a record of the digital
+    /// channels and without one (the second pass), and wherever the entry is in the log.
+    /// </summary>
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(TimePoints / 2, true)]
+    [InlineData(TimePoints, true)]
+    [InlineData(0, false)]
+    [InlineData(TimePoints, false)]
+    public async Task An_entry_with_no_analog_values_gets_no_digital_row(int position, bool recorded)
+    {
+        var entries = Enumerable.Repeat((Analog: 2, Digital: 1u), TimePoints).ToList();
+        entries.Insert(position, (Analog: 0, Digital: 1u));
+        var session = new SdCardLogSession(FileName, SampleBase, DigitalPorts(16), Entries(entries));
+        var hints = recorded
+            ? new SdCardSessionImporter.ImportChannelHints(Analog: [0, 1], Digital: [0])
+            : new SdCardSessionImporter.ImportChannelHints();
+
+        var result = await Importer().ImportSessionAsync(session, null, CancellationToken.None, hints);
+
+        Assert.Equal(["AI0", "AI1", "DI0"], ChannelsOf(result.Session.ID));
+        Assert.All(["AI0", "AI1", "DI0"], channel => Assert.Equal(TimePoints, ValuesOf(result.Session.ID, channel).Count));
+        Assert.Equal(TimePoints * 3, result.SamplesImported);
+        Assert.Contains(_log.Informations, line => line.Contains("1 entry held digital data", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// A digital-only log has no analog values in any entry, so every entry is a time point and
+    /// gets its digital row, with a record and without one.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Every_entry_of_a_digital_only_log_gets_a_digital_row(bool recorded)
+    {
+        var entries = Enumerable.Range(0, TimePoints).Select(i => (Analog: 0, Digital: (uint)(i % 2))).ToList();
+        var session = new SdCardLogSession(FileName, SampleBase, DigitalPorts(16), Entries(entries));
+        var hints = recorded
+            ? new SdCardSessionImporter.ImportChannelHints(Analog: [], Digital: [0])
+            : new SdCardSessionImporter.ImportChannelHints();
+
+        var result = await Importer().ImportSessionAsync(session, null, CancellationToken.None, hints);
+
+        Assert.Equal(["DI0"], ChannelsOf(result.Session.ID));
+        Assert.Equal(Enumerable.Range(0, TimePoints).Select(i => (double)(i % 2)), ValuesOf(result.Session.ID, "DI0"));
+        Assert.False(StoredSession(result.Session.ID).AnalogValuesAreRawCounts);
+    }
+
+    #endregion
+
+    #region Raw counts with no calibration (#801)
+
+    /// <summary>
+    /// Issue #801: a raw .bin imported from a file with no device connected. Firmware 3.9.1's
+    /// header states no calibration, so Core gives the raw counts (2048) unchanged. They must be
+    /// stored and labelled as raw counts, never as volts: the session says so, the CSV header says
+    /// so, and the user is told.
+    /// </summary>
+    [Fact]
+    public async Task A_raw_bin_imported_with_no_device_is_stored_and_labelled_as_raw_counts()
+    {
+        var path = WriteLogStatingSerial(Path.Combine(_directory, FileName), serial: 777);
+
+        var result = await Importer().ImportFromFileAsync(path);
+
+        Assert.All(ValuesOf(result.Session.ID, "AI0"), v => Assert.Equal(2048.0, v));
+        var saved = StoredSession(result.Session.ID);
+        Assert.True(saved.AnalogValuesAreRawCounts);
+        Assert.StartsWith(SdCardSessionImporter.CalibrationUnknownRawCounts, result.OutcomeGuidance, StringComparison.Ordinal);
+        Assert.Contains(":AI0 (raw counts)", await CsvHeaderOf(saved), StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A .bin that states its calibration (resolution, port range, coefficients) is scaled by Core
+    /// with no device: half scale on a 10 V port is 5.0 V. Those values are volts, so nothing says
+    /// raw counts.
+    /// </summary>
+    [Fact]
+    public async Task A_bin_that_states_its_calibration_is_scaled_to_volts_with_no_device()
+    {
+        var path = WriteLog(Path.Combine(_directory, FileName), headerSerial: SerialNumber, calibrated: true);
+
+        var result = await Importer().ImportFromFileAsync(path);
+
+        Assert.All(ValuesOf(result.Session.ID, "AI0"), v => Assert.Equal(5.0, v, precision: 9));
+        var saved = StoredSession(result.Session.ID);
+        Assert.False(saved.AnalogValuesAreRawCounts);
+        Assert.DoesNotContain(SdCardSessionImporter.CalibrationUnknownRawCounts, result.OutcomeGuidance, StringComparison.Ordinal);
+        Assert.DoesNotContain("(raw counts)", await CsvHeaderOf(saved), StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A float value in a .bin is already volts, and Core passes it through, but Core 2.0 marks it
+    /// as a raw count too (daqifi-core#1089). A count is a whole number, so a value with a fraction
+    /// is not one: the session stays in volts.
+    /// </summary>
+    [Fact]
+    public async Task A_float_bin_imported_with_no_device_is_not_labelled_raw_counts()
+    {
+        var path = WriteLog(Path.Combine(_directory, FileName), headerSerial: SerialNumber, floatVolts: 2.5f);
+
+        var result = await Importer().ImportFromFileAsync(path);
+
+        Assert.All(ValuesOf(result.Session.ID, "AI0"), v => Assert.Equal(2.5, v, precision: 6));
+        Assert.False(StoredSession(result.Session.ID).AnalogValuesAreRawCounts);
+        Assert.DoesNotContain(SdCardSessionImporter.CalibrationUnknownRawCounts, result.OutcomeGuidance, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The control: the same raw log downloaded from the device that recorded it is scaled with the
+    /// device's calibration, so it is volts.
+    /// </summary>
+    [Fact]
+    public async Task A_raw_bin_imported_from_its_device_is_volts()
+    {
+        var result = await Importer().ImportFromDeviceAsync(Nyquist(enabledAnalog: [0]), FileName);
+
+        Assert.All(ValuesOf(result.Session.ID, "AI0"), v => Assert.Equal(5.0, v, precision: 9));
+        Assert.False(StoredSession(result.Session.ID).AnalogValuesAreRawCounts);
+    }
+
+    #endregion
+
     #region The record
 
     /// <summary>
@@ -574,14 +709,16 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
     /// opens with firmware 3.9.1's sd_metadata frame (the six fields of <c>fields_sd_metadata</c>,
     /// stating that serial), then <see cref="TimePoints"/> entries of ONE analog value and no
     /// digital port: the raw half-scale code 2048, or <paramref name="floatVolts"/> as a float.
+    /// With <paramref name="calibrated"/>, the header also states a calibration, as a status
+    /// message does: 4096 full scale, a 10 V range, unit slope, no offset, unit internal scale.
     /// </summary>
-    private static string WriteLog(string path, ulong? headerSerial, float? floatVolts = null)
+    private static string WriteLog(string path, ulong? headerSerial, float? floatVolts = null, bool calibrated = false)
     {
         using (var stream = File.Create(path))
         {
             if (headerSerial is { } serial)
             {
-                new DaqifiOutMessage
+                var header = new DaqifiOutMessage
                 {
                     TimestampFreq = 42_000_000,
                     AnalogInPortNum = 16,
@@ -589,7 +726,17 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
                     DeviceSn = serial,
                     DevicePn = "Nq1",
                     DeviceFwRev = "3.9.1",
-                }.WriteDelimitedTo(stream);
+                };
+                if (calibrated)
+                {
+                    header.AnalogInRes = 4096;
+                    header.AnalogInPortRange.Add(Enumerable.Repeat(10f, 16));
+                    header.AnalogInCalM.Add(Enumerable.Repeat(1f, 16));
+                    header.AnalogInCalB.Add(Enumerable.Repeat(0f, 16));
+                    header.AnalogInIntScaleM.Add(Enumerable.Repeat(1f, 16));
+                }
+
+                header.WriteDelimitedTo(stream);
             }
 
             for (var i = 0; i < TimePoints; i++)
@@ -660,6 +807,35 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
         return new SdCardLogSession(FileName, SampleBase, config, Entries(count, analogPerEntry, digital));
     }
 
+    /// <summary>A configuration that states only a digital port of <paramref name="ports"/> lines.</summary>
+    private static SdCardDeviceConfiguration DigitalPorts(int ports) => new()
+    {
+        AnalogPortCount = 0,
+        DigitalPortCount = ports,
+        TimestampFrequencyHz = 0,
+        DeviceSerialNumber = Serial,
+        DevicePartNumber = "Nq1",
+        FirmwareVersion = null,
+        CalibrationValues = null,
+    };
+
+    /// <summary>
+    /// One entry per item, 10 ms apart: <c>Analog</c> values (value <c>k</c> is <c>i + 0.25 k</c>)
+    /// and the digital port <c>Digital</c>.
+    /// </summary>
+    private static async IAsyncEnumerable<SdCardLogEntry> Entries(
+        IReadOnlyList<(int Analog, uint Digital)> entries,
+        [EnumeratorCancellation] CancellationToken ct = default)
+    {
+        for (var i = 0; i < entries.Count; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+            var values = Enumerable.Range(0, entries[i].Analog).Select(k => i + 0.25 * k).ToArray();
+            yield return new SdCardLogEntry { Timestamp = SampleBase.AddMilliseconds(i * 10), AnalogValues = values, DigitalData = entries[i].Digital, AnalogTimestamps = null };
+            await Task.Yield();
+        }
+    }
+
     private static async IAsyncEnumerable<SdCardLogEntry> Entries(
         int count,
         int analogPerEntry,
@@ -695,6 +871,25 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
             .OrderBy(s => s.TimestampTicks)
             .Select(s => s.Value)
             .ToList();
+    }
+
+    private LoggingSession StoredSession(int sessionId)
+    {
+        using var context = Factory().CreateDbContext();
+        return context.Sessions.AsNoTracking().Single(s => s.ID == sessionId);
+    }
+
+    /// <summary>The header line of the CSV the app exports for <paramref name="session"/>.</summary>
+    private async Task<string> CsvHeaderOf(LoggingSession session)
+    {
+        await using var writer = new StringWriter();
+        await new Daqifi.Core.Export.CsvExporter().ExportAsync(
+            new Daqifi.Desktop.Exporter.LoggingSessionSampleSource(session, Factory()),
+            writer,
+            new Daqifi.Core.Export.CsvExportOptions { Delimiter = ',' },
+            null,
+            CancellationToken.None);
+        return writer.ToString().Split('\n')[0];
     }
 
     private SdCardSessionImporter Importer() =>
