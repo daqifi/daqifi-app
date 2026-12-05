@@ -588,6 +588,12 @@ that capture changes only the empty-state block, the Connect button, and the USB
 twenty-seven hashes did not move. Five `--determinism` runs agreed on all forty, and the hashes
 are from determinism run 1.
 
+`devicelogs-2-no-files` to `devicelogs-5-sd-card-error` were re-recorded again 2026-12-05 (macOS
+26.5, Apple silicon, .NET SDK 10.0.303) for #815. IMPORT ALL is now disabled unless the card lists
+at least one file, so it is dimmed in all four. In the no-card, busy and error states the status
+line now says only `USB Connected`, without "SD Card Access Available". The other thirty-six hashes
+did not move. Three local `--determinism` runs agreed on all forty, and the hashes are from run 1.
+
 `devicelogs-2-no-files` to `devicelogs-5-sd-card-error` were re-recorded 2026-12-05 (macOS 26.5,
 Apple silicon, .NET SDK 10.0.303) for the DEVICE picker text (#776). The picker showed the posed
 device's full serial `0000000000000400`; it now shows its short name and connection,
