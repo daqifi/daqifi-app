@@ -91,12 +91,72 @@ public class LivePlotAxesTests
     {
         double[] values = [1, 2, double.NaN, double.PositiveInfinity, 3, 4, 5, 99];
 
-        Assert.Equal(new[] { (0, 2), (4, 7) }, LivePlot.FiniteRuns(values, 7));
+        Assert.Equal(new[] { (0, 2), (4, 7) }, LivePlot.Runs(values, PollTimes(8), 7, double.PositiveInfinity));
     }
 
     [Fact]
     public void A_trace_with_no_finite_sample_has_no_run() =>
-        Assert.Empty(LivePlot.FiniteRuns([double.NaN, double.NaN], 2));
+        Assert.Empty(LivePlot.Runs([double.NaN, double.NaN], PollTimes(2), 2, double.PositiveInfinity));
+
+    /// <summary>
+    /// Issue #799: the phone rotates during a 100 Hz stream, the UI thread stops for about a second,
+    /// and no point is plotted in that time. The points on each side of the pause must not be joined
+    /// by a straight line.
+    /// </summary>
+    [Fact]
+    public void A_one_second_pause_at_100_Hz_splits_the_trace_into_two_runs()
+    {
+        var times = PollTimes(40);
+        for (var i = 20; i < times.Length; i++) { times[i] += 1.0; }
+
+        var runs = LivePlot.Runs(new double[40], times, 40, MaxGapAt100Hz);
+
+        Assert.Equal(new[] { (0, 20), (20, 40) }, runs);
+    }
+
+    /// <summary>
+    /// The poll adds at most one point per 50 ms, so at 100 Hz the points are five sample periods
+    /// apart in the normal case. A rule of "five sample periods" from the device rate alone would
+    /// break the trace at every point.
+    /// </summary>
+    [Fact]
+    public void A_steady_100_Hz_stream_is_one_run() =>
+        Assert.Equal(new[] { (0, 40) }, LivePlot.Runs(new double[40], PollTimes(40), 40, MaxGapAt100Hz));
+
+    /// <summary>A late poll (the timer slips on a busy phone) is not a pause in the data.</summary>
+    [Fact]
+    public void A_poll_that_is_late_by_three_periods_does_not_split_the_trace()
+    {
+        var times = PollTimes(10);
+        for (var i = 5; i < times.Length; i++) { times[i] += 0.15; }
+
+        Assert.Equal(new[] { (0, 10) }, LivePlot.Runs(new double[10], times, 10, MaxGapAt100Hz));
+    }
+
+    [Fact]
+    public void A_pause_and_a_non_finite_gap_each_end_a_run()
+    {
+        double[] values = [1, 2, 3, double.NaN, 5, 6, 7, 8];
+        var times = PollTimes(8);
+        for (var i = 6; i < times.Length; i++) { times[i] += 2.0; }
+
+        Assert.Equal(new[] { (0, 3), (4, 6), (6, 8) }, LivePlot.Runs(values, times, 8, MaxGapAt100Hz));
+    }
+
+    [Theory]
+    [InlineData(100, 0.05)]
+    [InlineData(1000, 0.05)]
+    [InlineData(10, 0.1)]
+    [InlineData(0, 1.0)]
+    public void The_point_period_is_the_poll_or_the_sample_period_when_that_is_longer(int rate, double expected) =>
+        Assert.Equal(expected, LivePlot.PointPeriodFor(rate, 0.05), 12);
+
+    /// <summary>The gap the plot allows at 100 Hz with the shell's 50 ms poll: five point periods.</summary>
+    private static double MaxGapAt100Hz => 5 * LivePlot.PointPeriodFor(100, 0.05);
+
+    /// <summary>The times of <paramref name="count"/> points taken by the 50 ms poll.</summary>
+    private static double[] PollTimes(int count) =>
+        Enumerable.Range(0, count).Select(i => i * 0.05).ToArray();
 
     /// <summary>
     /// One long channel name must not widen every column: 16 channels on a 340 px phone strip keep

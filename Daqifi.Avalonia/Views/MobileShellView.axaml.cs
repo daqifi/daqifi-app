@@ -66,6 +66,7 @@ public partial class MobileShellView : UserControl
             if (_pollsSinceRedraw < PollsPerRedraw) { return; }
             _pollsSinceRedraw = 0;
             Plot.SampleCount = viewModel.TotalSamples;
+            Plot.PointPeriod = LivePlot.PointPeriodFor(viewModel.SampleRate, _renderTimer.Interval.TotalSeconds);
             Plot.InvalidateVisual();
         };
 

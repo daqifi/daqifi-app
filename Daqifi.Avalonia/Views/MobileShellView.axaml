@@ -435,35 +435,40 @@
 
 			<StackPanel Grid.Row="3" Classes="belowPlot" Spacing="8" Margin="0,12,0,0">
 				<!-- Manual IP: AP client-isolation drops broadcast discovery
-				     on many networks; connect directly like the desktop app. -->
-				<TextBlock Text="Or connect by IP (data port 9760):"
-				           FontSize="{DynamicResource FontSizeSmall}"
-				           Foreground="{DynamicResource TextTertiary}" />
-				<!-- The address column stretches to the column's width but stops at 380, so the
-				     box is as wide on a tablet as it needs to be and no wider. It was a * column in
-				     a left-aligned grid, which sizes to its content, so the box grew with every
-				     digit typed (#783). Both widths are fixed now; only the screen sets them. -->
-				<Grid ColumnSpacing="8">
-					<Grid.ColumnDefinitions>
-						<ColumnDefinition Width="*" MaxWidth="380" />
-						<ColumnDefinition Width="90" />
-						<ColumnDefinition Width="Auto" />
-					</Grid.ColumnDefinitions>
-					<!-- Number pad for the address and the port (#589): Number is the pad that has the dot.
-					     Enter (the keyboard's Go key, where it has one) connects and closes the keyboard. -->
-					<TextBox x:Name="ManualIpBox" Grid.Column="0" Text="{Binding ManualIp}"
-					         TextInputOptions.ContentType="Number"
-					         TextInputOptions.ReturnKeyType="Go"
-					         KeyDown="OnManualEntryKeyDown"
-					         PlaceholderText="192.168.1.234" FontSize="{DynamicResource FontSizeBody}" />
-					<TextBox Grid.Column="1" Text="{Binding ManualPort}"
-					         TextInputOptions.ContentType="Digits"
-					         TextInputOptions.ReturnKeyType="Go"
-					         KeyDown="OnManualEntryKeyDown"
-					         FontSize="{DynamicResource FontSizeBody}" />
-					<Button Grid.Column="2" Content="Connect" Theme="{StaticResource AccentPillButton}"
-					        Command="{Binding ManualConnectCommand}" />
-				</Grid>
+				     on many networks; connect directly like the desktop app.
+				     Only while no device is connected (#799): the phone holds one device (#761), so
+				     a second connect has no use, and in portrait the row took about 230 px from the
+				     plot. -->
+				<StackPanel x:Name="ManualConnectRow" Spacing="8" IsVisible="{Binding !IsConnected}">
+					<TextBlock Text="Or connect by IP (data port 9760):"
+					           FontSize="{DynamicResource FontSizeSmall}"
+					           Foreground="{DynamicResource TextTertiary}" />
+					<!-- The address column stretches to the column's width but stops at 380, so the
+					     box is as wide on a tablet as it needs to be and no wider. It was a * column in
+					     a left-aligned grid, which sizes to its content, so the box grew with every
+					     digit typed (#783). Both widths are fixed now; only the screen sets them. -->
+					<Grid ColumnSpacing="8">
+						<Grid.ColumnDefinitions>
+							<ColumnDefinition Width="*" MaxWidth="380" />
+							<ColumnDefinition Width="90" />
+							<ColumnDefinition Width="Auto" />
+						</Grid.ColumnDefinitions>
+						<!-- Number pad for the address and the port (#589): Number is the pad that has the dot.
+						     Enter (the keyboard's Go key, where it has one) connects and closes the keyboard. -->
+						<TextBox x:Name="ManualIpBox" Grid.Column="0" Text="{Binding ManualIp}"
+						         TextInputOptions.ContentType="Number"
+						         TextInputOptions.ReturnKeyType="Go"
+						         KeyDown="OnManualEntryKeyDown"
+						         PlaceholderText="192.168.1.234" FontSize="{DynamicResource FontSizeBody}" />
+						<TextBox Grid.Column="1" Text="{Binding ManualPort}"
+						         TextInputOptions.ContentType="Digits"
+						         TextInputOptions.ReturnKeyType="Go"
+						         KeyDown="OnManualEntryKeyDown"
+						         FontSize="{DynamicResource FontSizeBody}" />
+						<Button Grid.Column="2" Content="Connect" Theme="{StaticResource AccentPillButton}"
+						        Command="{Binding ManualConnectCommand}" />
+					</Grid>
+				</StackPanel>
 
 				<!-- Under the IP row, not above it (#783). The status grows to three lines when a scan
 				     or a connect fails, and above the row it pushed Connect under the tab bar, or
@@ -479,16 +484,21 @@
 				     USB-host connector is registered). Connects the attached DAQiFi
 				     over USB-CDC and registers it, lighting up SD offload in the
 				     Storage tab. StatusAmber signals the experimental path.
-				     See docs/mobile-usb-feasibility.md. -->
-				<Button Content="Connect via USB (OTG)"
-				        Command="{Binding ConnectUsbCommand}"
-				        IsVisible="{Binding IsUsbAvailable}"
-				        HorizontalAlignment="Stretch"
-				        HorizontalContentAlignment="Center"
-				        Margin="0,2,0,0" Padding="0,12"
-				        FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold"
-				        Foreground="{DynamicResource Surface}"
-				        Background="{DynamicResource StatusAmber}" CornerRadius="8" />
+				     See docs/mobile-usb-feasibility.md. Hidden while a device is connected,
+				     for the same reason as the IP row (#799). The USB gate is on the outer panel:
+				     a visible panel adds the stack's 8 px spacing even when it is empty, and on a
+				     head with no USB connector the disconnected layout must not change. -->
+				<Panel IsVisible="{Binding IsUsbAvailable}">
+					<Button x:Name="UsbConnectButton" Content="Connect via USB (OTG)"
+					        Command="{Binding ConnectUsbCommand}"
+					        IsVisible="{Binding !IsConnected}"
+					        HorizontalAlignment="Stretch"
+					        HorizontalContentAlignment="Center"
+					        Margin="0,2,0,0" Padding="0,12"
+					        FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold"
+					        Foreground="{DynamicResource Surface}"
+					        Background="{DynamicResource StatusAmber}" CornerRadius="8" />
+				</Panel>
 			</StackPanel>
 		</Grid>
 		</ScrollViewer>
