@@ -261,9 +261,10 @@ public sealed class MobileRememberedSampleRateTests : IDisposable
         _device.AdoptInto(_shell);
         ActivateProfileAt(250);
 
-        // Nothing here applies a profile during the reconnect, so the request is the remembered
-        // rate that the connect puts on the device. A profile that applies when the device is
-        // listed comes after it: see the next test.
+        // The drop unlists the device. Nothing here applies a profile during the reconnect, so
+        // the request is the remembered rate that the connect puts on the device. A profile that
+        // applies when the device is listed comes after it: see the next tests.
+        ConnectionManager.Instance.UnregisterConnectedDevice(_device);
         _device.AdoptInto(_shell);
 
         Assert.Equal(500, _shell.SampleRate);
@@ -279,28 +280,75 @@ public sealed class MobileRememberedSampleRateTests : IDisposable
     public void A_profile_that_applies_when_the_device_is_listed_wins_over_the_remembered_rate()
     {
         _memory.RememberStreamingFrequency(Serial, 500);
+
+        WithProfileAppliedOnListing(250, () => _device.AdoptInto(_shell));
+
+        Assert.Equal(250, _device.StreamingFrequency);
+        Assert.Equal(250, RateAfterStart());
+        Assert.Equal(500, _memory.RememberedStreamingFrequency(Serial));
+    }
+
+    /// <summary>
+    /// The Android USB connector lists the device before the shell adopts it. It puts the
+    /// remembered rate on first, so a profile that applies at the listing still wins, the same as
+    /// the WiFi path above.
+    /// </summary>
+    [Fact]
+    public void A_profile_that_applies_when_the_usb_connector_lists_the_device_wins_at_the_start()
+    {
+        _memory.RememberStreamingFrequency(Serial, 500);
+
+        WithProfileAppliedOnListing(10, ListAsTheUsbConnectorDoes);
+        _device.AdoptInto(_shell);
+
+        Assert.Equal(10, _shell.SampleRate);
+        Assert.Equal(10, RateAfterStart());
+        Assert.Equal(500, _memory.RememberedStreamingFrequency(Serial));
+    }
+
+    [Fact]
+    public void A_device_the_usb_connector_listed_with_no_profile_starts_at_the_remembered_rate()
+    {
+        _memory.RememberStreamingFrequency(Serial, 500);
+
+        ListAsTheUsbConnectorDoes();
+        _device.AdoptInto(_shell);
+
+        Assert.Equal(500, _shell.SampleRate);
+        Assert.Equal(500, RateAfterStart());
+    }
+
+    /// <summary>What <c>UsbDeviceConnector.BuildConnectedDeviceAsync</c> does after the connect.</summary>
+    private void ListAsTheUsbConnectorDoes()
+    {
+        ConnectionManager.ApplyRememberedStreamingFrequency(_device, _memory);
+        ConnectionManager.Instance.RegisterConnectedDevice(_device);
+    }
+
+    /// <summary>
+    /// Runs <paramref name="connect"/> while a profile at <paramref name="hz"/> applies to the
+    /// device the moment it is listed, as an active profile that is applied again does.
+    /// </summary>
+    private void WithProfileAppliedOnListing(int hz, Action connect)
+    {
         void ApplyProfileOnListing(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
         {
             if (e.PropertyName == nameof(ConnectionManager.ConnectedDevices)
                 && ConnectionManager.Instance.ConnectedDevices.Contains(_device))
             {
-                ActivateProfileAt(250);
+                ActivateProfileAt(hz);
             }
         }
 
         ConnectionManager.Instance.PropertyChanged += ApplyProfileOnListing;
         try
         {
-            _device.AdoptInto(_shell);
+            connect();
         }
         finally
         {
             ConnectionManager.Instance.PropertyChanged -= ApplyProfileOnListing;
         }
-
-        Assert.Equal(250, _device.StreamingFrequency);
-        Assert.Equal(250, RateAfterStart());
-        Assert.Equal(500, _memory.RememberedStreamingFrequency(Serial));
     }
 
     [Fact]

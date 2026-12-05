@@ -403,27 +403,45 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
-    /// Starts a connection at the rate the user last chose for <paramref name="device"/> (or else
-    /// for any device), on the picker and on the device (#770). With none remembered, the picker's
-    /// current rate is used.
+    /// Puts the rate the user last chose for <paramref name="device"/> (or else for any device) on
+    /// the device before it is listed (#770). The order on every transport, and on the desktop, is
+    /// the remembered rate, then the listing, then a profile that applies when the device is
+    /// listed. The Android USB connector lists the device itself, so it puts the remembered rate on
+    /// first, through the same <see cref="ConnectionManager.ApplyRememberedStreamingFrequency"/>,
+    /// and a device that arrives here already listed is left as it is.
     /// </summary>
-    private void ApplyRememberedSampleRate(AbstractStreamingDevice device)
+    private void ApplyRememberedRateBeforeListing(AbstractStreamingDevice device)
     {
-        if (StreamingFrequencyMemory.RememberedStreamingFrequency(device.DeviceSerialNo) is { } remembered)
-        {
-            _applyingRememberedRate = true;
-            try
-            {
-                SampleRate = PickerRateFor(remembered, device.MaxStreamingFrequency, AvailableRates);
-            }
-            finally
-            {
-                _applyingRememberedRate = false;
-            }
-        }
+        if (ConnectionManager.Instance.ConnectedDevices.Contains(device)) { return; }
 
-        _requestedRate = SampleRate;
-        WriteDeviceRate(device, _requestedRate);
+        _shellWritesDeviceRate = true;
+        try
+        {
+            ConnectionManager.ApplyRememberedStreamingFrequency(device, StreamingFrequencyMemory);
+        }
+        finally
+        {
+            _shellWritesDeviceRate = false;
+        }
+    }
+
+    /// <summary>
+    /// After the listing, the device holds the rate this connection starts at: the remembered rate,
+    /// or a profile that applied when the device was listed, or else the default. It becomes the
+    /// requested rate, and the picker shows it, or the nearest lower rate it offers.
+    /// </summary>
+    private void TakeRequestedRateFromDevice(AbstractStreamingDevice device)
+    {
+        _requestedRate = device.StreamingFrequency;
+        _applyingRememberedRate = true;
+        try
+        {
+            SampleRate = PickerRateFor(device.StreamingFrequency, device.MaxStreamingFrequency, AvailableRates);
+        }
+        finally
+        {
+            _applyingRememberedRate = false;
+        }
     }
 
     /// <summary>
@@ -822,12 +840,13 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
         device.PropertyChanged += OnConnectedDevicePropertyChanged;
         // The remembered rate goes on before the device is listed, as on the desktop: listing it
         // is what lets a profile apply to it, and a profile comes after the remembered rate
-        // (#770). The subscription above is what sees a profile's rate.
-        ApplyRememberedSampleRate(device);
+        // (#770).
+        ApplyRememberedRateBeforeListing(device);
         // Publish into the shared registry so the projected panes (Storage / Channels)
         // observe this device. Best-effort + idempotent (a USB device the connector
         // already registered is a no-op here).
         try { ConnectionManager.Instance.RegisterConnectedDevice(device); } catch { /* best-effort */ }
+        TakeRequestedRateFromDevice(device);
 
         // Populate the per-channel selection list (all on by default) before flipping
         // IsConnected so the selector shows with data.

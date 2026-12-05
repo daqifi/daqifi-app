@@ -519,7 +519,7 @@ public partial class ConnectionManager : ObservableObject
     /// <param name="device">The device that has just connected.</param>
     /// <param name="settings">Where the user's choices are remembered; <c>null</c> for none.</param>
     // Downstream-only: no upstream counterpart.
-    internal static void ApplyRememberedStreamingFrequency(IStreamingDevice device, DaqifiSettings? settings)
+    public static void ApplyRememberedStreamingFrequency(IStreamingDevice device, DaqifiSettings? settings)
     {
         try
         {
