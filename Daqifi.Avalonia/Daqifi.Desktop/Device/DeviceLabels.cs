@@ -51,10 +51,20 @@ public static class DeviceLabels
     /// less than the reported name.
     /// </summary>
     public static string ForDiscovery(IStreamingDevice device) =>
-        !string.IsNullOrWhiteSpace(device.FriendlyName)
-        || (TypeName(device.DeviceType) is not null && !string.IsNullOrWhiteSpace(device.DeviceSerialNo))
-            ? For(device)
-            : device.Name;
+        ForDiscovery(device.FriendlyName, device.DeviceType, device.DeviceSerialNo, device.Name);
+
+    /// <summary>
+    /// <see cref="ForDiscovery(IStreamingDevice)"/> from its parts, for a list that holds Core's
+    /// discovery result rather than a device (the mobile connect list). Core's discovery result
+    /// has no friendly name yet (daqifi-core#1092), so that caller passes null.
+    /// </summary>
+    public static string ForDiscovery(string? friendlyName, DeviceType type, string? serial, string reportedName)
+    {
+        var typeName = TypeName(type);
+        return !string.IsNullOrWhiteSpace(friendlyName) || (typeName is not null && !string.IsNullOrWhiteSpace(serial))
+            ? Compose(friendlyName, typeName, serial)
+            : reportedName;
+    }
 
     /// <summary>
     /// The short label and the connection, as the Device Logs picker shows it: "Nyquist 1 E898 · USB".

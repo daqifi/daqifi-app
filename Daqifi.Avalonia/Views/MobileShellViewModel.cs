@@ -1474,9 +1474,20 @@ public partial class MobileDeviceItem : ObservableObject
     /// </summary>
     public IDeviceInfo Device { get; }
     public string Key { get; }
-    public string Name => string.IsNullOrWhiteSpace(Device.Name) ? "DAQiFi Device" : Device.Name;
+    /// <summary>
+    /// The row title: the label the device keeps after it connects ("Nyquist 1 E898"), when the
+    /// reply gives a known type and a serial, else the host name it reported (issue #816). The same
+    /// rule as the desktop connect dialog (<see cref="DeviceLabels.ForDiscovery(string?, Daqifi.Core.Device.DeviceType, string?, string)"/>).
+    /// </summary>
+    public string Name => DeviceLabels.ForDiscovery(null, Device.Type, Device.SerialNumber, HostName);
+
     public string Ip => Device.IpAddress?.ToString() ?? "";
-    public string Detail => $"{Ip}:{Device.Port}  •  tap to connect";
+
+    /// <summary>The grey line: the host name when the title no longer shows it, then the address.</summary>
+    public string Detail => $"{(Name == HostName ? "" : HostName + " · ")}{Ip}:{Device.Port}  •  tap to connect";
+
+    /// <summary>The host name from the discovery reply, or a placeholder when it sent none.</summary>
+    private string HostName => string.IsNullOrWhiteSpace(Device.Name) ? "DAQiFi Device" : Device.Name;
 
     [RelayCommand]
     private Task Connect() => _owner.ConnectAsync(this);
