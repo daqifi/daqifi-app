@@ -688,7 +688,7 @@ public class FirmwareUpdateCoordinator
             }
 
             var confirmed = await _host.ConfirmFirmwareUpdateAsync(
-                FirmwareUpdateConfirmTitle,
+                ConfirmTitleFor(device, release),
                 DescribeFirmwareUpdate(device, release?.Version.ToString(), manualFirmwarePath),
                 preparation.Token);
 
@@ -723,6 +723,24 @@ public class FirmwareUpdateCoordinator
 
     /// <summary>The title of the prompt <see cref="UploadFirmwareAsync"/> shows before a write.</summary>
     internal const string FirmwareUpdateConfirmTitle = "Update firmware?";
+
+    /// <summary>
+    /// The title of the same prompt when the release is the version the device already has
+    /// (issue #774): the drawer's REINSTALL button leads here.
+    /// </summary>
+    internal const string FirmwareReinstallConfirmTitle = "Reinstall firmware?";
+
+    /// <summary>
+    /// <see cref="FirmwareReinstallConfirmTitle"/> when <paramref name="release"/> is the installed
+    /// version, otherwise <see cref="FirmwareUpdateConfirmTitle"/>. A file is never a reinstall:
+    /// the app cannot read its version.
+    /// </summary>
+    internal static string ConfirmTitleFor(IStreamingDevice device, FirmwareReleaseInfo? release) =>
+        release != null
+        && FirmwareVersion.TryParse(device.DeviceVersion, out var installed)
+        && installed.CompareTo(release.Version) == 0
+            ? FirmwareReinstallConfirmTitle
+            : FirmwareUpdateConfirmTitle;
 
     /// <summary>
     /// The body of the prompt <see cref="UploadFirmwareAsync"/> shows before a write (issue #564):
@@ -762,7 +780,8 @@ public class FirmwareUpdateCoordinator
                serialLine +
                $"Installed version: {installed}\n" +
                $"New version: {target}\n\n" +
-               "The update takes approximately 1 minute. Do not disconnect the USB cable during the update.\n\n" +
+               "The update takes approximately 1 minute. The device restarts during the update. " +
+               "Do not disconnect the USB cable during the update.\n\n" +
                "The update can erase the WiFi settings and the calibration of the device. " +
                "After the update, set the WiFi settings again.";
     }
