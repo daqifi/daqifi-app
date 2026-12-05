@@ -259,9 +259,10 @@
 
             <Button Grid.Column="3"
                     Theme="{StaticResource AccentPillButton}"
+                    AutomationProperties.AutomationId="ImportAllSdCardFilesButton"
                     Command="{Binding ImportAllFilesCommand}"
                     ToolTip.Tip="Import all files to application"
-                    IsEnabled="{Binding CanAccessSdCard}">
+                    IsEnabled="{Binding HasFiles}">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <i:Icon Value="mdi-import" FontSize="11" Margin="0,0,5,0" VerticalAlignment="Center"/>
                     <TextBlock Text="IMPORT ALL"/>
@@ -338,6 +339,39 @@
                            Margin="0,0,0,6"/>
                 <TextBlock Text="Connect a device over USB or Wi-Fi to browse its SD card."
                            Classes="emptyBody"/>
+            </StackPanel>
+
+            <!-- Empty state: WiFi device, card not listed yet (#815). Over WiFi the app does not
+                 list the card on its own, because SD commands over a stalled WiFi link can make
+                 the board's WiFi go mute. -->
+            <StackPanel VerticalAlignment="Center"
+                        HorizontalAlignment="Center"
+                        IsVisible="{Binding HasWifiRefreshPrompt}">
+                <i:Icon Value="mdi-wifi"
+                        FontSize="40"
+                        Foreground="{StaticResource TextTertiary}"
+                        Opacity="0.5"
+                        HorizontalAlignment="Center"
+                        Margin="0,0,0,12"/>
+                <TextBlock Text="SD CARD NOT READ"
+                           AutomationProperties.AutomationId="DeviceLogsWifiRefreshTitle"
+                           Classes="emptyTitle"
+                           Margin="0,0,0,6"/>
+                <TextBlock Text="Click Refresh to read the SD card over WiFi."
+                           Classes="emptyBody"
+                           Margin="0,0,0,16"/>
+                <Button Theme="{StaticResource PillButton}"
+                        Command="{Binding RefreshFilesCommand}"
+                        HorizontalAlignment="Center"
+                        Margin="0">
+                    <StackPanel Orientation="Horizontal">
+                        <i:Icon Value="mdi-refresh"
+                                FontSize="10"
+                                Margin="0,0,5,0"
+                                VerticalAlignment="Center"/>
+                        <TextBlock Text="REFRESH"/>
+                    </StackPanel>
+                </Button>
             </StackPanel>
 
             <!-- Empty state: SD card not installed -->

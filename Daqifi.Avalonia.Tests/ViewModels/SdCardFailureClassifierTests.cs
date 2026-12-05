@@ -233,12 +233,25 @@ public class SdCardFailureClassifierTests
 
     #region The arms this port carries that upstream does not
 
+    /// <summary>
+    /// #815: over WiFi the listing failed every time while the same link streamed without a gap, and
+    /// the pane said "The connection to the device was lost. Reconnect and try again." The device
+    /// was connected, so neither sentence may claim a disconnect.
+    /// </summary>
     [Fact]
-    public void An_unfinished_file_listing_is_still_a_transport_problem()
+    public void An_unfinished_file_listing_does_not_claim_the_connection_was_lost()
     {
         var failure = SdCardFailureClassifier.Classify(new SdCardListIncompleteException([]));
 
-        Assert.Equal(SdCardFailureClassifier.TRANSPORT_GONE_GUIDANCE, failure.Guidance);
+        Assert.Equal(SdCardFailureClassifier.LIST_INCOMPLETE_GUIDANCE, failure.Guidance);
+        Assert.NotEqual(SdCardFailureClassifier.TRANSPORT_GONE_GUIDANCE, failure.Guidance);
+        foreach (var text in new[] { failure.StatusMessage, failure.Guidance })
+        {
+            Assert.DoesNotContain("lost", text, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("reconnect", text, StringComparison.OrdinalIgnoreCase);
+        }
+        Assert.Contains("Refresh", failure.Guidance, StringComparison.Ordinal);
+        Assert.Equal(SdCardState.Error, failure.State);
         Assert.True(failure.IsExpectedDeviceCondition);
         Assert.True(failure.IsCardUnavailable);
     }

@@ -84,7 +84,7 @@
                   IsEnabled="{Binding CanAccessSdCard}" MinHeight="40" />
           <Button Content="Import all" Theme="{StaticResource PillButton}"
                   Command="{Binding ImportAllFilesCommand}"
-                  IsEnabled="{Binding CanAccessSdCard}" MinHeight="40" />
+                  IsEnabled="{Binding HasFiles}" MinHeight="40" />
         </StackPanel>
 
         <!-- Import outcome (issue #521).
@@ -178,6 +178,16 @@
                   Click="OnConnectDevice" />
         </StackPanel>
 
+        <!-- WiFi device, card not listed yet (#815): the app lists the card over WiFi only when
+             the user asks, because SD commands over a stalled WiFi link can make the board's WiFi
+             go mute. -->
+        <Border IsVisible="{Binding HasWifiRefreshPrompt}"
+                Background="{DynamicResource SurfaceRaised}" CornerRadius="8" Padding="16,14">
+          <TextBlock Text="Tap Refresh to read the SD card over WiFi."
+                     TextWrapping="Wrap" FontSize="{DynamicResource FontSizeLabel}"
+                     Foreground="{DynamicResource TextSecondary}" />
+        </Border>
+
         <!-- SD present but empty -->
         <Border IsVisible="{Binding HasNoFiles}"
                 Background="{DynamicResource SurfaceRaised}" CornerRadius="8" Padding="16,14">
@@ -223,6 +233,10 @@
             <TextBlock Text="{Binding SdCardErrorMessage}" TextWrapping="Wrap"
                        IsVisible="{Binding SdCardErrorMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
                        FontSize="{DynamicResource FontSizeCaption}" Foreground="{DynamicResource TextSecondary}" />
+            <!-- What to do about it, as the desktop panel shows: without it a phone user read only
+                 the terse message and no next step (#815). -->
+            <TextBlock Text="{Binding SdCardErrorGuidance}" TextWrapping="Wrap"
+                       FontSize="{DynamicResource FontSizeCaption}" Foreground="{DynamicResource TextPrimary}" />
             <Button Content="Copy diagnostics" Theme="{StaticResource PillButton}"
                     Command="{Binding CopyDiagnosticInfoCommand}"
                     HorizontalAlignment="Left" MinHeight="40" />

@@ -181,6 +181,16 @@ public static class SdCardFailureClassifier
         "This device's firmware is too old for SD card access over WiFi. Update the firmware, " +
         "or connect the device by USB to read its SD card.";
 
+    /// <summary>
+    /// Guidance for a file listing that did not finish (#815). The device was still answering, so
+    /// this must not say that the connection was lost: over WiFi the listing failed while the same
+    /// link streamed without a gap, and "reconnect" sent the user to a reconnect that cannot help.
+    /// USB is the fallback that the user can act on now.
+    /// </summary>
+    internal const string LIST_INCOMPLETE_GUIDANCE =
+        "Refresh to try again. If the listing keeps failing over WiFi, connect the device by USB " +
+        "to read its SD card.";
+
     /// <summary>Guidance when the link died out from under an in-flight SD operation.</summary>
     internal const string TRANSPORT_GONE_GUIDANCE =
         "The connection to the device was lost. Reconnect and try again.";
@@ -321,13 +331,17 @@ public static class SdCardFailureClassifier
             // the base arm would hand a connection problem the "card may be corrupt, try
             // reformatting" guidance.
             //
-            // Card-wide, like the other transport-loss arms: an unfinished listing is a statement
-            // about the link or the device, not about any one file, so a batch import stops instead
-            // of re-failing every remaining file through the same dead link.
+            // Not the transport-lost text (#815). Over WiFi the listing failed every time while the
+            // same link streamed 4 900 samples without a gap, so "the connection was lost" was false.
+            // A link that really dropped throws TransportNotConnectedException or
+            // DeviceNotConnectedException, and those arms keep the reconnect advice.
+            //
+            // Card-wide: an unfinished listing is a statement about the link or the device, not
+            // about any one file, so a batch import stops instead of re-failing every remaining file.
             SdCardListIncompleteException => new SdCardFailure(
                 State: SdCardState.Error,
                 StatusMessage: "The device did not finish listing the SD card.",
-                Guidance: TRANSPORT_GONE_GUIDANCE,
+                Guidance: LIST_INCOMPLETE_GUIDANCE,
                 IsExpectedDeviceCondition: true,
                 IsCardUnavailable: true),
 
