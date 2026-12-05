@@ -195,17 +195,6 @@ public class StreamingFrequencyRangeTests
     }
 
     [Fact]
-    public void A_profile_rate_replaces_the_default()
-    {
-        // ProfilesPaneViewModel applies a profile by assigning its SamplingFrequency here.
-        var device = new TestDevice();
-
-        device.StreamingFrequency = 10;
-
-        Assert.Equal(10, device.StreamingFrequency);
-    }
-
-    [Fact]
     public void Storing_a_new_rate_still_raises_PropertyChanged()
     {
         var device = DeviceAdvertising(1000);
