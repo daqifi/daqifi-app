@@ -1,0 +1,74 @@
+// Avalonia-only: no upstream counterpart, so no @port marker.
+
+using DeviceType = Daqifi.Core.Device.DeviceType;
+
+namespace Daqifi.Desktop.Device;
+
+/// <summary>
+/// The short name a device is shown by where space is small: the Live Graph legend and the Device
+/// Logs picker (issue #776).
+/// </summary>
+/// <remarks>
+/// The rule is the friendly name when the owner set one, otherwise the device type and the last four
+/// characters of the serial ("Nyquist 1 E898"). The full serial stays available in a tooltip; it is
+/// 16 characters, and repeating it in each row was noise. The serial text comes from
+/// <see cref="DeviceSerials.ToDisplay"/>, so this changes no serial format.
+/// </remarks>
+public static class DeviceLabels
+{
+    /// <summary>The number of trailing serial characters a label keeps.</summary>
+    private const int SerialTailLength = 4;
+
+    /// <summary>
+    /// The family name of a recognized device type ("Nyquist 1"), or null for
+    /// <see cref="DeviceType.Unknown"/> and any type this app does not name.
+    /// </summary>
+    public static string? TypeName(DeviceType type) => type switch
+    {
+        DeviceType.Nyquist1 => "Nyquist 1",
+        DeviceType.Nyquist2 => "Nyquist 2",
+        DeviceType.Nyquist3 => "Nyquist 3",
+        _ => null
+    };
+
+    /// <summary>
+    /// The short label of a connected device. A device that has no friendly name, type or serial yet
+    /// falls back to <see cref="IStreamingDevice.DeviceDisplayName"/> (its port or IP address).
+    /// </summary>
+    public static string For(IStreamingDevice device)
+    {
+        var label = Compose(
+            device.FriendlyName, TypeName(device.DeviceType) ?? device.DevicePartNumber, device.DeviceSerialNo);
+        return label.Length > 0 ? label : device.DeviceDisplayName;
+    }
+
+    /// <summary>
+    /// The short label and the connection, as the Device Logs picker shows it: "Nyquist 1 E898 · USB".
+    /// </summary>
+    public static string WithConnection(IStreamingDevice device) =>
+        $"{For(device)} · {(device.ConnectionType == ConnectionType.Usb ? "USB" : "WiFi")}";
+
+    /// <summary>
+    /// The label from its parts: <paramref name="friendlyName"/> when it is set, otherwise
+    /// <paramref name="typeName"/> and the last four characters of the serial's display form. With no
+    /// type name the word "Device" stands in, so a bare "0400" never shows; with no serial the type
+    /// name is the whole label, and with neither the label is empty.
+    /// </summary>
+    public static string Compose(string? friendlyName, string? typeName, string? serial)
+    {
+        if (!string.IsNullOrWhiteSpace(friendlyName))
+        {
+            return friendlyName;
+        }
+
+        var hasType = !string.IsNullOrWhiteSpace(typeName);
+        var display = DeviceSerials.ToDisplay(serial).Trim();
+        if (display.Length == 0)
+        {
+            return hasType ? typeName! : string.Empty;
+        }
+
+        var tail = display.Length > SerialTailLength ? display[^SerialTailLength..] : display;
+        return $"{(hasType ? typeName : "Device")} {tail}";
+    }
+}

@@ -252,21 +252,23 @@ public class DeviceLogsViewBindingTests
         Assert.Equal(binding, ElementWithAutomationId(Root(), automationId).Attribute(attribute)?.Value);
 
     /// <summary>
-    /// The device list's per-item binding, which has no element of its own to be keyed by: it is a
-    /// binding assigned to a <i>property</i> of the <c>ComboBox</c>, which is why no <c>x:DataType</c>
-    /// could cover it and why its scope has to be inferred.
+    /// The device list's item template, whose scope is inferred from <c>ConnectedDevices</c>: each row
+    /// shows the short name and connection, and the full serial is its tooltip (issue #776).
     /// </summary>
     [Fact]
-    public void The_device_combo_renders_its_items_by_display_name()
+    public void The_device_combo_renders_its_items_by_short_name_and_connection()
     {
         var combo = Root().Descendants()
-            .SingleOrDefault(element => element.Attribute("DisplayMemberBinding") is not null);
-        Assert.True(combo is not null, $"{View}: nothing sets DisplayMemberBinding.");
+            .SingleOrDefault(element => element.Attribute("ItemsSource")?.Value == "{Binding ConnectedDevices}");
+        Assert.True(combo is not null, $"{View}: nothing is handed ConnectedDevices.");
+        Assert.Null(combo!.Attribute("DisplayMemberBinding"));
 
-        Assert.Equal("{Binding ConnectedDevices}", combo!.Attribute("ItemsSource")?.Value);
+        var text = Assert.Single(
+            combo.Descendants(), element => element.Name.LocalName == "TextBlock");
+        Assert.Equal("{Binding PickerLabel}", text.Attribute("Text")?.Value);
         Assert.Equal(
-            $"{{Binding {nameof(IStreamingDevice.DeviceDisplayName)}}}",
-            combo.Attribute("DisplayMemberBinding")?.Value);
+            "{Binding DeviceSerialNo, Converter={StaticResource SerialDisplay}}",
+            text.Attribute("ToolTip.Tip")?.Value);
     }
 
     /// <summary>
@@ -292,22 +294,28 @@ public class DeviceLogsViewBindingTests
     /// <see cref="The_inferred_item_scopes_are_the_element_types_of_the_collections_beside_them"/>
     /// pins.
     /// </para>
+    ///
+    /// <para>
+    /// 37 since issue #776 replaced the device list's one <c>DisplayMemberBinding</c> with an item
+    /// template that binds the label and the serial tooltip. Both land in the device list's inferred
+    /// item scope, <c>IStreamingDevice</c>.
+    /// </para>
     /// </summary>
     [Fact]
-    public void All_thirty_six_bindings_are_compile_checked()
+    public void All_thirty_seven_bindings_are_compile_checked()
     {
         var bindings = Root().DescendantsAndSelf()
             .SelectMany(element => element.Attributes())
             .Count(attribute => attribute.Value.TrimStart().StartsWith("{Binding", StringComparison.Ordinal));
 
-        Assert.Equal(36, bindings);
+        Assert.Equal(37, bindings);
     }
 
     /// <summary>
     /// The hole the two tests above leave between them, found by Qodo on this PR and confirmed by
     /// measurement: <c>x:CompileBindings</c> is <b>inherited and overridable per subtree</b>, and
     /// neither guard looks below the root. <see cref="The_view_declares_its_data_type"/> reads the
-    /// root attribute only, and <see cref="All_thirty_six_bindings_are_compile_checked"/> counts
+    /// root attribute only, and <see cref="All_thirty_seven_bindings_are_compile_checked"/> counts
     /// binding text, which an opted-out binding still contributes to.
     ///
     /// <para>

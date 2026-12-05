@@ -115,6 +115,12 @@ public sealed class BootloaderHoldService : IBootloaderHoldService, IDisposable
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            // Dispose can run while this call waits for the gate. Do not open a disposed transport.
+            if (_disposed)
+            {
+                return;
+            }
+
             if (_holding)
             {
                 // Already holding with a live keep-alive loop — nothing to do.
@@ -346,7 +352,11 @@ public sealed class BootloaderHoldService : IBootloaderHoldService, IDisposable
 
         _keepAliveCts?.Dispose();
         _keepAliveCts = null;
-        _gate.Dispose();
+
+        // Do not dispose _gate. Dispose does not take it, so a BeginHoldAsync on another thread can
+        // still be about to release it: a HoldDropped handler that disposes this hold can run before
+        // BeginHoldAsync reaches its finally block (#794). A SemaphoreSlim that never created its
+        // AvailableWaitHandle holds no unmanaged resource.
     }
     #endregion
 }

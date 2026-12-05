@@ -536,6 +536,30 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         !string.IsNullOrWhiteSpace(FriendlyName) ? FriendlyName :
         !string.IsNullOrWhiteSpace(DeviceSerialNo) ? DeviceSerials.ToDisplay(DeviceSerialNo) : DisplayIdentifier;
 
+    /// <inheritdoc />
+    // Downstream-only: no upstream counterpart.
+    public string ShortLabel => DeviceLabels.For(this);
+
+    /// <inheritdoc />
+    // Downstream-only: no upstream counterpart.
+    public string PickerLabel => DeviceLabels.WithConnection(this);
+
+    /// <summary>
+    /// Raises <see cref="ShortLabel"/> and <see cref="PickerLabel"/> with any property they are
+    /// made from, so a rename reaches the legend and the Device Logs picker without a reconnect
+    /// (issue #776). One place, so a new path that changes a part cannot forget the labels.
+    /// </summary>
+    protected override void OnPropertyChanged(System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        base.OnPropertyChanged(e);
+        if (e.PropertyName is nameof(FriendlyName) or nameof(DeviceType) or nameof(DevicePartNumber)
+            or nameof(DeviceSerialNo) or nameof(DisplayIdentifier) or nameof(DeviceDisplayName))
+        {
+            base.OnPropertyChanged(new System.ComponentModel.PropertyChangedEventArgs(nameof(ShortLabel)));
+            base.OnPropertyChanged(new System.ComponentModel.PropertyChangedEventArgs(nameof(PickerLabel)));
+        }
+    }
+
     /// <summary>
     /// Gets the COM port identifier for USB devices. Override in derived classes.
     /// </summary>
