@@ -123,6 +123,49 @@ public sealed class LiveDigitalOnlyTimePointTests : IDisposable
     }
 
     /// <summary>
+    /// A gap in front of a digital-only time point still breaks the line (review of PR #823). The
+    /// time point publishes no sample, so the next published frame carries the gap mark, and each
+    /// series breaks once, in front of that frame.
+    /// </summary>
+    /// <remarks>
+    /// Full frames at periods 0 to 3, then periods 4 and 5 are lost, then a digital-only frame at
+    /// period 6 (the gap frame) and full frames at periods 7 and 8.
+    /// </remarks>
+    [Fact]
+    public async Task A_gap_in_front_of_a_digital_only_time_point_breaks_each_line_once()
+    {
+        var ai0 = _harness.EnableAnalog(0);
+        var di0 = _harness.EnableDigital(0);
+        var gapsCoreRaised = 0;
+        _harness.Core.GapDetected += (_, _) => gapsCoreRaised++;
+        _harness.Device.InitializeStreaming();
+
+        var session = await Record([ai0, di0], () =>
+        {
+            for (uint period = 0; period <= 3; period++)
+            {
+                Feed(period, 1f);
+            }
+
+            Feed(6);
+            Feed(7, 1f);
+            Feed(8, 1f);
+        });
+
+        // The premise: Core found one gap, at the digital-only frame.
+        Assert.Equal(1, gapsCoreRaised);
+        Assert.Equal(new Dictionary<string, int> { ["AI0"] = 6, ["DIO0"] = 6 }, RowCounts(session));
+
+        _plot.DrainPendingSamples();
+        Assert.Equal(2, _plot.LoggedPoints.Count);
+        Assert.All(_plot.LoggedPoints.Values, points =>
+        {
+            Assert.Equal(7, points.Count);
+            Assert.Equal(new[] { 4 }, Enumerable.Range(0, points.Count).Where(i => double.IsNaN(points[i].X)));
+        });
+    }
+
+    /// <summary>
     /// A session with no analog channel is a digital-only session: every frame is a time point and
     /// keeps its digital rows, as before.
     /// </summary>

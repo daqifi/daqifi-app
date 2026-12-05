@@ -406,6 +406,12 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     // two events that clear _gapFrameTimestamp, and read on Core's consumer thread.
     private uint? _digitalOnlyFrameCounter;
 
+    // True when Core found a gap on a digital-only time point, whose samples are not published
+    // (issue #817, review of PR #823). The first sample published after it moves the gap mark to
+    // its own frame, so the plot still breaks the line. Not set before the first raw frame of the
+    // session: the warm-up frames come before it, and no line is drawn yet that a break could split.
+    private bool _gapMarkCarried;
+
     // The device counter on the last stream frame of this session, for DeviceMessage.Rollover.
     private bool _hasSeenStreamFrameCounter;
     private uint _lastStreamFrameCounter;
@@ -1216,6 +1222,11 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     {
         // First: a subscriber to the notice below that throws must not cost the plot its line break.
         _gapFrameTimestamp = e.Timestamp;
+        if (_hasSeenStreamFrameCounter && e.DeviceTimestamp == _digitalOnlyFrameCounter)
+        {
+            _gapMarkCarried = true;
+        }
+
         ReportStreamGap(e);
     }
 
@@ -1998,6 +2009,14 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             return;
         }
 
+        if (_gapMarkCarried)
+        {
+            // The gap frame published nothing (issue #817), so its mark moves to this frame. The
+            // other samples of this frame have the same timestamp and get the mark too.
+            _gapFrameTimestamp = coreSample.Timestamp;
+            _gapMarkCarried = false;
+        }
+
         channel.ActiveSample = new DataSample(this, channel, coreSample.Timestamp, value)
         {
             FollowsGap = _gapFrameTimestamp == coreSample.Timestamp
@@ -2408,6 +2427,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         // per-frame bookkeeping kept here starts afresh too, before Core can decode a frame.
         _gapFrameTimestamp = null;
         _digitalOnlyFrameCounter = null;
+        _gapMarkCarried = false;
         _hasSeenStreamFrameCounter = false;
         _frameInProgress = null;
         // Interlocked, because a 64-bit assignment is not guaranteed atomic on a 32-bit
