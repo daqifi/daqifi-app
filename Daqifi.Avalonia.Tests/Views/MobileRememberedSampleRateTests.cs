@@ -91,6 +91,68 @@ public sealed class MobileRememberedSampleRateTests : IDisposable
         Assert.Equal(50, _memory.RememberedStreamingFrequency("SN-NEW"));
     }
 
+    /// <summary>What <c>ProfilesPaneViewModel.ApplyProfileToDevices</c> does to the device rate.</summary>
+    private void ActivateProfileAt(int hz) => _device.StreamingFrequency = hz;
+
+    private int RateAfterStart()
+    {
+        _shell.StreamToggleCommand.Execute(null);
+        Assert.True(_shell.IsStreaming, $"Streaming did not start ({_shell.Status}).");
+        return _device.StreamingFrequency;
+    }
+
+    [Fact]
+    public void A_profile_activated_after_connect_wins_at_the_start_and_is_not_remembered()
+    {
+        _memory.RememberStreamingFrequency(Serial, 500);
+        _device.AdoptInto(_shell);
+        Assert.Equal(500, _shell.SampleRate);
+
+        ActivateProfileAt(10);
+
+        Assert.Equal(10, _shell.SampleRate); // the picker offers 10 Hz, so it shows it
+        Assert.Equal(10, RateAfterStart());
+        Assert.Equal(500, _memory.RememberedStreamingFrequency(Serial));
+    }
+
+    [Fact]
+    public void A_profile_rate_the_picker_does_not_offer_still_wins_at_the_start()
+    {
+        _memory.RememberStreamingFrequency(Serial, 500);
+        _device.AdoptInto(_shell);
+
+        ActivateProfileAt(250);
+
+        Assert.Equal(250, RateAfterStart());
+        Assert.Equal(500, _memory.RememberedStreamingFrequency(Serial));
+    }
+
+    [Fact]
+    public void A_pick_after_the_profile_is_the_newer_choice_and_wins_at_the_start()
+    {
+        _device.AdoptInto(_shell);
+        ActivateProfileAt(250);
+
+        _shell.SampleRate = 200;
+
+        Assert.Equal(200, RateAfterStart());
+        Assert.Equal(200, _memory.RememberedStreamingFrequency(Serial));
+    }
+
+    [Fact]
+    public void A_reconnect_after_a_profile_starts_at_the_remembered_rate()
+    {
+        _memory.RememberStreamingFrequency(Serial, 500);
+        _device.AdoptInto(_shell);
+        ActivateProfileAt(250);
+
+        // A reconnect does not apply the profile again (its channels are not applied again either).
+        _device.AdoptInto(_shell);
+
+        Assert.Equal(500, _shell.SampleRate);
+        Assert.Equal(500, RateAfterStart());
+    }
+
     [Fact]
     public void A_rate_the_user_picks_is_remembered_for_the_connected_device()
     {

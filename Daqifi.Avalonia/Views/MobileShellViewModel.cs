@@ -311,8 +311,25 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private int _sampleRate = AbstractStreamingDevice.DefaultStreamingFrequency;
 
-    /// <summary>Set while a connect puts the remembered rate on the picker, which is not a choice.</summary>
+    /// <summary>
+    /// Set while the shell itself puts a rate on the picker (the remembered rate on connect, or a
+    /// rate a profile put on the device), which is not a choice.
+    /// </summary>
     private bool _applyingRememberedRate;
+
+    /// <summary>
+    /// Set when something other than the picker, a profile activation, changed the device rate
+    /// after the last connect or pick. The start then keeps the device rate instead of writing the
+    /// picker rate over it: the order is the default, then the remembered rate, then a profile
+    /// (#770). A pick clears it, because a pick after the profile is the newer choice.
+    /// </summary>
+    private bool _deviceRateSetElsewhere;
+
+    /// <summary>
+    /// Set while a start is arming the device. The start lowers the rate to the cap of the enabled
+    /// channel set, and that is not a profile: the next start must ask for the picker rate again.
+    /// </summary>
+    private bool _startingStream;
 
     private DaqifiSettings? _streamingFrequencyMemory;
 
@@ -332,7 +349,31 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
     partial void OnSampleRateChanged(int value)
     {
         if (_applyingRememberedRate) { return; }
+        _deviceRateSetElsewhere = false;
         StreamingFrequencyMemory.RememberStreamingFrequency(_connected?.DeviceSerialNo, value);
+    }
+
+    /// <summary>
+    /// Follows a rate that something other than the picker put on the connected device while no
+    /// stream runs: a profile activated in the Profiles pane. The start keeps that rate, and the
+    /// picker shows it when it offers it. It is not remembered as the user's choice.
+    /// </summary>
+    private void OnDeviceRateChangedElsewhere(AbstractStreamingDevice device)
+    {
+        if (_startingStream || IsStreaming || device.StreamingFrequency == SampleRate) { return; }
+
+        _deviceRateSetElsewhere = true;
+        if (!AvailableRates.Contains(device.StreamingFrequency)) { return; }
+
+        _applyingRememberedRate = true;
+        try
+        {
+            SampleRate = device.StreamingFrequency;
+        }
+        finally
+        {
+            _applyingRememberedRate = false;
+        }
     }
 
     /// <summary>
@@ -767,6 +808,7 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
         }
         IsStreaming = false;
         ShowDeviceIdentity(device);
+        _deviceRateSetElsewhere = false;
         ApplyRememberedSampleRate(device);
         IsConnected = true;
         Status = $"Connected: {device.ShortLabel}  •  SN {(device.Metadata.SerialNumber is null ? "?" : DeviceSerials.ToDisplay(device.Metadata.SerialNumber))}"
@@ -803,8 +845,10 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
             return;
         }
 
+        // The picker rate, unless a profile set the device rate after the last connect or pick.
+        var rate = _deviceRateSetElsewhere ? device.StreamingFrequency : SampleRate;
         AppLogger.Instance.AddBreadcrumb(
-            "ui", $"Tapped Start streaming — {analog.Count} channel(s) at {SampleRate} Hz");
+            "ui", $"Tapped Start streaming — {analog.Count} channel(s) at {rate} Hz");
 
         // Power the acquisition subsystem before streaming — the documented DAQiFi handshake
         // (power on + channel enable + start). Our Core connect uses InitializeDevice=false,
@@ -827,6 +871,7 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
         // enumeration below SNAPSHOTS DataChannels — Core's SyncChannelsFromCore replaces that
         // list in place with Clear() + AddRange() from its own thread, and enumerating it live
         // throws InvalidOperationException.
+        _startingStream = true;
         try
         {
             // Deselecting a channel between two streams did not actually turn it off. Stopping
@@ -865,7 +910,8 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
                 CountSamplesFrom(channel);
             }
 
-            device.StreamingFrequency = SampleRate;
+            device.StreamingFrequency = rate;
+            _deviceRateSetElsewhere = false;
 
             // Open the recording session AFTER the rate is set (the session stores it as device
             // metadata) and BEFORE the device streams, so the first sample is recorded too. This is
@@ -903,6 +949,10 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
             EndRecording();
             return;
         }
+        finally
+        {
+            _startingStream = false;
+        }
         IsStreaming = device.IsStreaming;
         if (!IsStreaming)
         {
@@ -925,7 +975,7 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
                 ConnectionManager.ActiveChannelCount(device));
         }
         Status = IsStreaming
-            ? $"{(IsRecording ? "Recording" : "Streaming")} {analog.Count} channel(s) @ {SampleRate} Hz"
+            ? $"{(IsRecording ? "Recording" : "Streaming")} {analog.Count} channel(s) @ {device.StreamingFrequency} Hz"
             : "Device did not enter streaming.";
     }
 
@@ -1293,6 +1343,13 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
                 if (IsConnected && _connected is { IsConnected: false })
                 {
                     HandleConnectionLost();
+                }
+                break;
+
+            case nameof(AbstractStreamingDevice.StreamingFrequency):
+                if (IsConnected && _connected is { } rateDevice)
+                {
+                    OnDeviceRateChangedElsewhere(rateDevice);
                 }
                 break;
 
