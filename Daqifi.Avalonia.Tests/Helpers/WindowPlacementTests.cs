@@ -280,4 +280,71 @@ public sealed class WindowPlacementTests : IDisposable
     }
 
     #endregion
+
+    #region FirstStart
+
+    // The window's declared minimum (MainWindow.axaml MinWidth/MinHeight).
+    private static readonly Size Minimum = new(720, 480);
+
+    [Fact]
+    public void FirstStart_NoScreens_ReturnsNull()
+    {
+        Assert.Null(WindowPlacement.FirstStart([], Minimum));
+    }
+
+    [Fact]
+    public void FirstStart_LargeScreen_Opens1280x800CentredOnIt()
+    {
+        // 80% of 1920x1040 is 1536x832, which is more than 1280x800: the preferred size wins.
+        var first = WindowPlacement.FirstStart([Primary], Minimum);
+
+        Assert.Equal((new PixelPoint((1920 - 1280) / 2, (1040 - 800 - TitleBar) / 2), new Size(1280, 800)), first);
+    }
+
+    [Fact]
+    public void FirstStart_LaptopScreen_TakesEightyPercentOfTheWorkingArea()
+    {
+        // A 1366x768 laptop with a 40 px taskbar: 1280x800 does not fit, so 80% of 1366x728.
+        var laptop = new ScreenArea(new PixelRect(0, 0, 1366, 728), 1, IsPrimary: true);
+
+        var first = WindowPlacement.FirstStart([laptop], Minimum);
+
+        Assert.Equal(new Size(1366 * 0.8, 728 * 0.8), first?.Size);
+    }
+
+    [Fact]
+    public void FirstStart_HighDpiScreen_MeasuresTheWorkingAreaInDeviceIndependentUnits()
+    {
+        // A 13-inch laptop at 200%: 2560x1600 px less the menu bar and dock is 1280x750 DIP.
+        // The height is capped at 80% of 750; the width is 80% of 1280.
+        var retina = new ScreenArea(new PixelRect(0, 50, 2560, 1500), 2, IsPrimary: true);
+
+        var first = WindowPlacement.FirstStart([retina], Minimum);
+
+        Assert.Equal(new Size(1024, 600), first?.Size);
+        Assert.Equal(new PixelPoint((2560 - 2048) / 2, 50 + (1500 - 1200 - 2 * TitleBar) / 2), first?.Position);
+    }
+
+    [Fact]
+    public void FirstStart_TinyScreen_NeverGoesBelowTheMinimum()
+    {
+        var tiny = new ScreenArea(new PixelRect(0, 0, 800, 560), 1, IsPrimary: true);
+
+        var first = WindowPlacement.FirstStart([tiny], Minimum);
+
+        Assert.Equal(Minimum, first?.Size);
+    }
+
+    [Fact]
+    public void FirstStart_UsesThePrimaryScreen()
+    {
+        var secondary = new ScreenArea(new PixelRect(-1366, 0, 1366, 728), 1, IsPrimary: false);
+
+        var first = WindowPlacement.FirstStart([secondary, Primary], Minimum);
+
+        Assert.Equal(new Size(1280, 800), first?.Size);
+        Assert.Equal(320, first?.Position.X);
+    }
+
+    #endregion
 }

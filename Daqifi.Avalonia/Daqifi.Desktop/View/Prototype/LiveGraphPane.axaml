@@ -181,6 +181,17 @@
             <Setter Property="TextDecorations" Value="Strikethrough"/>
         </Style>
 
+        <!-- A narrow header (#771): the session status chips move to their own row under the
+             toolbar. In one row they need about 1000 px with the toolbar in its paused (widest)
+             form, and below that they ran under the toolbar, so ELAPSED read "ELAP". -->
+        <ContainerQuery Name="liveGraphHeader" Query="max-width:1000">
+            <Style Selector="StackPanel#SessionStatusChips">
+                <Setter Property="(Grid.Row)" Value="1"/>
+                <Setter Property="(Grid.ColumnSpan)" Value="3"/>
+                <Setter Property="Margin" Value="0,0,0,10"/>
+            </Style>
+        </ContainerQuery>
+
     </UserControl.Styles>
 
     <!-- Rows: header bar (session status + logging toggle) / main content (plot + channel sidebar) -->
@@ -191,13 +202,17 @@
                 Background="{DynamicResource Surface}"
                 BorderBrush="{DynamicResource BorderDim}"
                 BorderThickness="0,0,0,1"
-                Padding="20,0">
+                Padding="20,0"
+                Container.Name="liveGraphHeader"
+                Container.Sizing="Width">
             <!-- Columns: status chips (grow when present, empty when not logging) /
-                 plot toolbar pill / logging toggle -->
-            <Grid MinHeight="48" ColumnDefinitions="*,Auto,Auto">
+                 plot toolbar pill / logging toggle. Row 1 holds the chips when the header is
+                 narrow (see the ContainerQuery style). -->
+            <Grid MinHeight="48" ColumnDefinitions="*,Auto,Auto" RowDefinitions="*,Auto">
 
                 <!-- Session status chips — only visible while logging -->
-                <StackPanel Grid.Column="0"
+                <StackPanel x:Name="SessionStatusChips"
+                            Grid.Column="0"
                             Orientation="Horizontal"
                             VerticalAlignment="Center"
                             IsVisible="{Binding IsLogging}">

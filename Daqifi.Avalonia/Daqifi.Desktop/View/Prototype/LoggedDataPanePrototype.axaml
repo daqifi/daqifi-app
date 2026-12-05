@@ -301,6 +301,29 @@
             <Setter Property="VerticalAlignment" Value="Center"/>
         </Style>
 
+        <!-- Short windows (#771). The plot area is the container, so these follow the height the
+             plot area actually gets. When it is short, the overview and the statistics give up
+             height first, so the main plot keeps room to draw. At 800x600 the plot area is about
+             350 px high: the overview is 40 px and the statistics show two rows and scroll. At the
+             minimum window size it is about 240 px: both are hidden. The thresholds sit between
+             those sizes and the 1280x800 the window opens at, where nothing changes. -->
+        <Style Selector="ScrollViewer#StatsScroll">
+            <Setter Property="MaxHeight" Value="110"/>
+        </Style>
+        <ContainerQuery Name="loggedPlotArea" Query="max-height:420">
+            <Style Selector="oxy|PlotView#OverviewPlot">
+                <Setter Property="MaxHeight" Value="40"/>
+            </Style>
+            <Style Selector="ScrollViewer#StatsScroll">
+                <Setter Property="MaxHeight" Value="40"/>
+            </Style>
+        </ContainerQuery>
+        <ContainerQuery Name="loggedPlotArea" Query="max-height:300">
+            <Style Selector="StackPanel#PlotFooter">
+                <Setter Property="IsVisible" Value="False"/>
+            </Style>
+        </ContainerQuery>
+
     </UserControl.Styles>
 
     <Grid Background="{DynamicResource Surface}">
@@ -343,12 +366,13 @@
             <Grid Grid.Row="1"
                   IsVisible="{Binding IsChecked, ElementName=AppLogsTab}">
                 <Grid.RowDefinitions>
-                    <!-- Plot area (main data view) -->
-                    <RowDefinition Height="2*"/>
+                    <!-- Plot area (main data view). 3 to 1, not 2 to 1: on a short window the list
+                         keeps its minimum and the plot gets the rest (#771). -->
+                    <RowDefinition Height="3*"/>
                     <!-- Separator -->
                     <RowDefinition Height="1"/>
                     <!-- Session list -->
-                    <RowDefinition Height="*" MinHeight="120"/>
+                    <RowDefinition Height="*" MinHeight="110"/>
                     <!-- Status bar -->
                     <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
@@ -356,9 +380,11 @@
                 <!-- ── Plot area ── (with no sessions at all, the pane-wide empty state below
                      replaces it, the separator and the list) -->
                 <Grid Grid.Row="0" ColumnDefinitions="*,Auto"
+                      Container.Name="loggedPlotArea"
+                      Container.Sizing="Height"
                       IsVisible="{Binding HasLoggingSessions}">
 
-                    <Grid Grid.Column="0" RowDefinitions="Auto,*,Auto,Auto,Auto">
+                    <Grid Grid.Column="0" RowDefinitions="Auto,*,Auto,Auto">
 
                         <!-- Session header strip: shown while a session is OPEN, which is not the
                              same question as whether it had anything to plot (#262). Keyed on
@@ -600,121 +626,124 @@
                                      Foreground="{DynamicResource Accent}"
                                      BorderThickness="0"/>
 
-                        <!-- Overview minimap -->
-                        <oxy:PlotView Grid.Row="3"
-                                      Model="{Binding DbLogger.MinimapPlotModel}"
-                                      Background="{DynamicResource Surface}"
-                                      Margin="16,0,16,8"
-                                      Height="80"
-                                      IsVisible="{Binding DbLogger.HasSessionData}"/>
+                        <!-- Overview minimap and visible-range statistics. One panel, so a short plot
+                             area can hide both at once (see the ContainerQuery styles). -->
+                        <StackPanel Grid.Row="3" x:Name="PlotFooter">
+                            <!-- Overview minimap -->
+                            <oxy:PlotView x:Name="OverviewPlot"
+                                          Model="{Binding DbLogger.MinimapPlotModel}"
+                                          Background="{DynamicResource Surface}"
+                                          Margin="16,0,16,8"
+                                          Height="80"
+                                          IsVisible="{Binding DbLogger.HasSessionData}"/>
 
-                        <!-- Visible-range statistics: min / max / mean / peak-to-peak of each shown
-                             channel over the time range on screen, recomputed by DatabaseLogger after
-                             each pan or zoom settles. A strip rather than the legend, because the
-                             legend's two-column chips have no room for four numbers. No unit is
-                             written: a logged value is post-scaling and the session does not record
-                             the unit. "≈" marks values estimated from the plotted points of a session
-                             too long to hold in full; the row tooltip says which. -->
-                        <Border Grid.Row="4"
-                                Margin="16,0,16,10"
-                                Padding="10,4,10,6"
-                                Background="{DynamicResource SurfaceRaised}"
-                                BorderBrush="{DynamicResource BorderDim}"
-                                BorderThickness="1"
-                                CornerRadius="6"
-                                IsVisible="{Binding DbLogger.HasSessionData}">
-                            <StackPanel Grid.IsSharedSizeScope="True">
-                                <Button Theme="{StaticResource TransparentHitButton}"
-                                        Command="{Binding DbLogger.ToggleStatsPanelCommand}"
-                                        AutomationProperties.Name="Toggle visible range statistics"
-                                        ToolTip.Tip="Show or hide statistics for the visible time range"
-                                        Cursor="Hand">
-                                    <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,2">
-                                        <i:Icon Grid.Column="0"
-                                                Value="mdi-sigma"
-                                                FontSize="11"
-                                                Margin="0,0,6,0"
-                                                Foreground="{DynamicResource TextTertiary}"
-                                                VerticalAlignment="Center"/>
-                                        <TextBlock Grid.Column="1"
-                                                   Text="VISIBLE RANGE"
-                                                   FontSize="9"
-                                                   FontWeight="SemiBold"
-                                                   Foreground="{DynamicResource TextTertiary}"
-                                                   VerticalAlignment="Center"/>
-                                        <Panel Grid.Column="2">
-                                            <i:Icon Value="mdi-chevron-up" FontSize="12"
-                                                    Foreground="{DynamicResource TextSecondary}"
-                                                    IsVisible="{Binding DbLogger.IsStatsPanelVisible}"/>
-                                            <i:Icon Value="mdi-chevron-down" FontSize="12"
-                                                    Foreground="{DynamicResource TextSecondary}"
-                                                    IsVisible="{Binding !DbLogger.IsStatsPanelVisible}"/>
-                                        </Panel>
-                                    </Grid>
-                                </Button>
+                            <!-- Visible-range statistics: min / max / mean / peak-to-peak of each shown
+                                 channel over the time range on screen, recomputed by DatabaseLogger after
+                                 each pan or zoom settles. A strip rather than the legend, because the
+                                 legend's two-column chips have no room for four numbers. No unit is
+                                 written: a logged value is post-scaling and the session does not record
+                                 the unit. "≈" marks values estimated from the plotted points of a session
+                                 too long to hold in full; the row tooltip says which. -->
+                            <Border Margin="16,0,16,10"
+                                    Padding="10,4,10,6"
+                                    Background="{DynamicResource SurfaceRaised}"
+                                    BorderBrush="{DynamicResource BorderDim}"
+                                    BorderThickness="1"
+                                    CornerRadius="6"
+                                    IsVisible="{Binding DbLogger.HasSessionData}">
+                                <StackPanel Grid.IsSharedSizeScope="True">
+                                    <Button Theme="{StaticResource TransparentHitButton}"
+                                            Command="{Binding DbLogger.ToggleStatsPanelCommand}"
+                                            AutomationProperties.Name="Toggle visible range statistics"
+                                            ToolTip.Tip="Show or hide statistics for the visible time range"
+                                            Cursor="Hand">
+                                        <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,2">
+                                            <i:Icon Grid.Column="0"
+                                                    Value="mdi-sigma"
+                                                    FontSize="11"
+                                                    Margin="0,0,6,0"
+                                                    Foreground="{DynamicResource TextTertiary}"
+                                                    VerticalAlignment="Center"/>
+                                            <TextBlock Grid.Column="1"
+                                                       Text="VISIBLE RANGE"
+                                                       FontSize="9"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource TextTertiary}"
+                                                       VerticalAlignment="Center"/>
+                                            <Panel Grid.Column="2">
+                                                <i:Icon Value="mdi-chevron-up" FontSize="12"
+                                                        Foreground="{DynamicResource TextSecondary}"
+                                                        IsVisible="{Binding DbLogger.IsStatsPanelVisible}"/>
+                                                <i:Icon Value="mdi-chevron-down" FontSize="12"
+                                                        Foreground="{DynamicResource TextSecondary}"
+                                                        IsVisible="{Binding !DbLogger.IsStatsPanelVisible}"/>
+                                            </Panel>
+                                        </Grid>
+                                    </Button>
 
-                                <StackPanel IsVisible="{Binding DbLogger.IsStatsPanelVisible}">
-                                    <Grid Margin="0,4,0,2">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto" SharedSizeGroup="StatsChannel" MinWidth="96"/>
-                                            <ColumnDefinition Width="96"/>
-                                            <ColumnDefinition Width="96"/>
-                                            <ColumnDefinition Width="96"/>
-                                            <ColumnDefinition Width="96"/>
-                                            <ColumnDefinition Width="*"/>
-                                        </Grid.ColumnDefinitions>
-                                        <TextBlock Grid.Column="1" Text="MIN" Classes="statCaption"/>
-                                        <TextBlock Grid.Column="2" Text="MAX" Classes="statCaption"/>
-                                        <TextBlock Grid.Column="3" Text="MEAN" Classes="statCaption"/>
-                                        <TextBlock Grid.Column="4" Text="PEAK-TO-PEAK" Classes="statCaption"/>
-                                    </Grid>
-                                    <ScrollViewer MaxHeight="110"
-                                                  VerticalScrollBarVisibility="Auto"
-                                                  HorizontalScrollBarVisibility="Disabled">
-                                        <ItemsControl ItemsSource="{Binding DbLogger.LegendItems}">
-                                            <ItemsControl.ItemTemplate>
-                                                <DataTemplate DataType="{x:Type logger:LoggedSeriesLegendItem}">
-                                                    <!-- A hidden channel's row is hidden with it. -->
-                                                    <Grid IsVisible="{Binding IsVisible}"
-                                                          Background="Transparent"
-                                                          Margin="0,1"
-                                                          ToolTip.Tip="{Binding VisibleStats.SourceDescription}">
-                                                        <Grid.ColumnDefinitions>
-                                                            <ColumnDefinition Width="Auto" SharedSizeGroup="StatsChannel" MinWidth="96"/>
-                                                            <ColumnDefinition Width="96"/>
-                                                            <ColumnDefinition Width="96"/>
-                                                            <ColumnDefinition Width="96"/>
-                                                            <ColumnDefinition Width="96"/>
-                                                            <ColumnDefinition Width="*"/>
-                                                        </Grid.ColumnDefinitions>
-                                                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                                                            <Rectangle Width="8" Height="8"
-                                                                       RadiusX="2" RadiusY="2"
-                                                                       Margin="0,0,6,0"
-                                                                       VerticalAlignment="Center"
-                                                                       Fill="{Binding SeriesColor, Converter={StaticResource OxyColorToBrushConverter}}"/>
-                                                            <TextBlock Text="{Binding ChannelName}"
-                                                                       FontSize="11"
-                                                                       Foreground="{DynamicResource TextSecondary}"
-                                                                       VerticalAlignment="Center"/>
-                                                            <TextBlock Text="{Binding TruncatedSerialNo}"
-                                                                       FontSize="9"
-                                                                       Margin="5,0,0,0"
-                                                                       Foreground="{DynamicResource TextTertiary}"
-                                                                       VerticalAlignment="Center"/>
-                                                        </StackPanel>
-                                                        <TextBlock Grid.Column="1" Text="{Binding VisibleStats.MinText}" Classes="statValue"/>
-                                                        <TextBlock Grid.Column="2" Text="{Binding VisibleStats.MaxText}" Classes="statValue"/>
-                                                        <TextBlock Grid.Column="3" Text="{Binding VisibleStats.MeanText}" Classes="statValue"/>
-                                                        <TextBlock Grid.Column="4" Text="{Binding VisibleStats.PeakToPeakText}" Classes="statValue"/>
-                                                    </Grid>
-                                                </DataTemplate>
-                                            </ItemsControl.ItemTemplate>
-                                        </ItemsControl>
-                                    </ScrollViewer>
+                                    <StackPanel IsVisible="{Binding DbLogger.IsStatsPanelVisible}">
+                                        <Grid Margin="0,4,0,2">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" SharedSizeGroup="StatsChannel" MinWidth="96"/>
+                                                <ColumnDefinition Width="80"/>
+                                                <ColumnDefinition Width="80"/>
+                                                <ColumnDefinition Width="80"/>
+                                                <ColumnDefinition Width="80"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Grid.Column="1" Text="MIN" Classes="statCaption"/>
+                                            <TextBlock Grid.Column="2" Text="MAX" Classes="statCaption"/>
+                                            <TextBlock Grid.Column="3" Text="MEAN" Classes="statCaption"/>
+                                            <TextBlock Grid.Column="4" Text="PEAK-TO-PEAK" Classes="statCaption"/>
+                                        </Grid>
+                                        <ScrollViewer x:Name="StatsScroll"
+                                                      VerticalScrollBarVisibility="Auto"
+                                                      HorizontalScrollBarVisibility="Disabled">
+                                            <ItemsControl ItemsSource="{Binding DbLogger.LegendItems}">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate DataType="{x:Type logger:LoggedSeriesLegendItem}">
+                                                        <!-- A hidden channel's row is hidden with it. -->
+                                                        <Grid IsVisible="{Binding IsVisible}"
+                                                              Background="Transparent"
+                                                              Margin="0,1"
+                                                              ToolTip.Tip="{Binding VisibleStats.SourceDescription}">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="Auto" SharedSizeGroup="StatsChannel" MinWidth="96"/>
+                                                                <ColumnDefinition Width="80"/>
+                                                                <ColumnDefinition Width="80"/>
+                                                                <ColumnDefinition Width="80"/>
+                                                                <ColumnDefinition Width="80"/>
+                                                                <ColumnDefinition Width="*"/>
+                                                            </Grid.ColumnDefinitions>
+                                                            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                                                <Rectangle Width="8" Height="8"
+                                                                           RadiusX="2" RadiusY="2"
+                                                                           Margin="0,0,6,0"
+                                                                           VerticalAlignment="Center"
+                                                                           Fill="{Binding SeriesColor, Converter={StaticResource OxyColorToBrushConverter}}"/>
+                                                                <TextBlock Text="{Binding ChannelName}"
+                                                                           FontSize="11"
+                                                                           Foreground="{DynamicResource TextSecondary}"
+                                                                           VerticalAlignment="Center"/>
+                                                                <TextBlock Text="{Binding TruncatedSerialNo}"
+                                                                           FontSize="9"
+                                                                           Margin="5,0,0,0"
+                                                                           Foreground="{DynamicResource TextTertiary}"
+                                                                           VerticalAlignment="Center"/>
+                                                            </StackPanel>
+                                                            <TextBlock Grid.Column="1" Text="{Binding VisibleStats.MinText}" Classes="statValue"/>
+                                                            <TextBlock Grid.Column="2" Text="{Binding VisibleStats.MaxText}" Classes="statValue"/>
+                                                            <TextBlock Grid.Column="3" Text="{Binding VisibleStats.MeanText}" Classes="statValue"/>
+                                                            <TextBlock Grid.Column="4" Text="{Binding VisibleStats.PeakToPeakText}" Classes="statValue"/>
+                                                        </Grid>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </ScrollViewer>
+                                    </StackPanel>
                                 </StackPanel>
-                            </StackPanel>
-                        </Border>
+                            </Border>
+                        </StackPanel>
                     </Grid>
 
                     <!-- Legend panel (collapsible, right side) -->
