@@ -561,18 +561,31 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     public string PickerLabel => DeviceLabels.WithConnection(this);
 
     /// <summary>
-    /// Raises <see cref="ShortLabel"/> and <see cref="PickerLabel"/> with any property they are
-    /// made from, so a rename reaches the legend and the Device Logs picker without a reconnect
-    /// (issue #776). One place, so a new path that changes a part cannot forget the labels.
+    /// The name the connect dialog lists this device by while it is a discovery result
+    /// (<see cref="DeviceLabels.ForDiscovery"/>, issue #816).
     /// </summary>
+    // Downstream-only: no upstream counterpart.
+    public string DiscoveryLabel => DeviceLabels.ForDiscovery(this);
+
+    /// <summary>
+    /// Raises <see cref="ShortLabel"/>, <see cref="PickerLabel"/> and <see cref="DiscoveryLabel"/>
+    /// with any property they are made from, so a rename reaches the legend and the Device Logs
+    /// picker without a reconnect (issue #776). One place, so a new path that changes a part cannot
+    /// forget the labels.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="DiscoveryLabel"/> goes through this virtual method, so a derived class can react
+    /// to it (the WiFi row's secondary line does).
+    /// </remarks>
     protected override void OnPropertyChanged(System.ComponentModel.PropertyChangedEventArgs e)
     {
         base.OnPropertyChanged(e);
         if (e.PropertyName is nameof(FriendlyName) or nameof(DeviceType) or nameof(DevicePartNumber)
-            or nameof(DeviceSerialNo) or nameof(DisplayIdentifier) or nameof(DeviceDisplayName))
+            or nameof(DeviceSerialNo) or nameof(DisplayIdentifier) or nameof(DeviceDisplayName) or nameof(Name))
         {
             base.OnPropertyChanged(new System.ComponentModel.PropertyChangedEventArgs(nameof(ShortLabel)));
             base.OnPropertyChanged(new System.ComponentModel.PropertyChangedEventArgs(nameof(PickerLabel)));
+            OnPropertyChanged(nameof(DiscoveryLabel));
         }
     }
 

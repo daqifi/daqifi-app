@@ -245,10 +245,10 @@
                                         <Rectangle Grid.Column="0" Fill="{StaticResource StripeWifi}"/>
                                         <Grid Grid.Column="1" Margin="14,10,14,10" ColumnDefinitions="*,Auto">
                                             <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                                                <TextBlock Text="{Binding Name}"
+                                                <TextBlock Text="{Binding DiscoveryLabel}"
                                                            FontFamily="Consolas" FontSize="15" FontWeight="Medium"
                                                            Foreground="{StaticResource TextPrimary}"/>
-                                                <TextBlock Text="{Binding IpAddress}"
+                                                <TextBlock Text="{Binding DiscoveryDetail}"
                                                            FontSize="10" Foreground="{StaticResource TextSecondary}"
                                                            Margin="0,3,0,0"/>
                                                 <TextBlock Text="{Binding DeviceSerialNo, Converter={StaticResource SerialDisplay}}"
@@ -376,7 +376,7 @@
                                         <Rectangle Grid.Column="0" Fill="{StaticResource StripeUsb}"/>
                                         <Grid Grid.Column="1" Margin="14,10,14,10" ColumnDefinitions="*,Auto">
                                             <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                                                <TextBlock Text="{Binding Name}"
+                                                <TextBlock Text="{Binding DiscoveryLabel}"
                                                            FontFamily="Consolas" FontSize="15" FontWeight="Medium"
                                                            Foreground="{StaticResource TextPrimary}"/>
                                                 <TextBlock Text="{Binding PortName}"

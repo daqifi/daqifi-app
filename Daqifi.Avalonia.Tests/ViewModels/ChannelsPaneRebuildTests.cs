@@ -82,7 +82,7 @@ public sealed class ChannelsPaneRebuildTests : IDisposable
 
         var pane = OpenPane();
 
-        Assert.Equal(new[] { "AAAA0001", "BBBB0002", "CCCC0003" }, pane.ConnectedDeviceNames);
+        Assert.Equal(new[] { "Device 0001", "Device 0002", "Device 0003" }, pane.ConnectedDeviceNames);
     }
 
     /// <summary>With nothing connected the pane is empty rather than stale.</summary>
@@ -114,7 +114,7 @@ public sealed class ChannelsPaneRebuildTests : IDisposable
 
         Assert.True(pane.HasConnectedDevice);
         Assert.False(pane.HasMultipleDevices);
-        Assert.Equal("AAAA0001", pane.DeviceName);
+        Assert.Equal("Device 0001", pane.DeviceName);
     }
 
     [Fact]
@@ -127,7 +127,7 @@ public sealed class ChannelsPaneRebuildTests : IDisposable
 
         Assert.True(pane.HasConnectedDevice);
         Assert.True(pane.HasMultipleDevices);
-        Assert.Equal("AAAA0001", pane.DeviceName);
+        Assert.Equal("Device 0001", pane.DeviceName);
     }
 
     #endregion
@@ -207,8 +207,8 @@ public sealed class ChannelsPaneRebuildTests : IDisposable
         Assert.Equal(
             new[]
             {
-                "AAAA0001/AI0", "AAAA0001/AI2", "AAAA0001/AI10",
-                "BBBB0002/AI0", "BBBB0002/AI2", "BBBB0002/AI10",
+                "Device 0001/AI0", "Device 0001/AI2", "Device 0001/AI10",
+                "Device 0002/AI0", "Device 0002/AI2", "Device 0002/AI10",
             },
             pane.AnalogInputs.Select(t => $"{t.DeviceName}/{t.Name}"));
     }
@@ -231,8 +231,8 @@ public sealed class ChannelsPaneRebuildTests : IDisposable
         var tiles = pane.AnalogInputs.Concat(pane.DigitalInputs).Concat(pane.DigitalOutputs).ToList();
         Assert.Equal(6, tiles.Count);
         Assert.All(tiles, t => Assert.True(t.ShowDeviceLabel));
-        Assert.Equal(3, tiles.Count(t => t.DeviceName == "AAAA0001"));
-        Assert.Equal(3, tiles.Count(t => t.DeviceName == "BBBB0002"));
+        Assert.Equal(3, tiles.Count(t => t.DeviceName == "Device 0001"));
+        Assert.Equal(3, tiles.Count(t => t.DeviceName == "Device 0002"));
     }
 
     /// <summary>The other half of the same rule: one device, no labels.</summary>
@@ -246,7 +246,7 @@ public sealed class ChannelsPaneRebuildTests : IDisposable
         var tiles = pane.AnalogInputs.Concat(pane.DigitalInputs).ToList();
         Assert.Equal(2, tiles.Count);
         Assert.All(tiles, t => Assert.False(t.ShowDeviceLabel));
-        Assert.All(tiles, t => Assert.Equal("AAAA0001", t.DeviceName));
+        Assert.All(tiles, t => Assert.Equal("Device 0001", t.DeviceName));
     }
 
     #endregion
@@ -266,7 +266,7 @@ public sealed class ChannelsPaneRebuildTests : IDisposable
         var b = Connect("BBBB0002", Analog("AI0"));
 
         var pane = OpenPane();
-        var tileOnB = pane.AnalogInputs.Single(t => t.DeviceName == "BBBB0002");
+        var tileOnB = pane.AnalogInputs.Single(t => t.DeviceName == "Device 0002");
 
         pane.OpenSettingsCommand.Execute(tileOnB);
 

@@ -31,9 +31,14 @@ public sealed class DeviceTileViewModel : ObservableObject, IDisposable
     // @port: Daqifi.Desktop.ViewModels.DeviceTileViewModel.FriendlyName (removed, unread)
     // @port: Daqifi.Desktop.ViewModels.DeviceTileViewModel.IsWifiFirmwareOutdated (removed, unread)
 
-    /// <summary>Primary display name — the device's part number.</summary>
+    /// <summary>
+    /// Primary display name, on the tile and as the drawer title: the device's
+    /// <see cref="IStreamingDevice.ShortLabel"/> ("Nyquist 1 E898", or the friendly name), the name
+    /// the legend, the Device Logs picker and the Channels pane use too (issue #816). Upstream shows
+    /// the part number ("Nq1"), which is the same for every board of one model.
+    /// </summary>
     // @port: Daqifi.Desktop.ViewModels.DeviceTileViewModel.Name
-    public string Name => Device.DevicePartNumber;
+    public string Name => Device.ShortLabel;
 
     /// <summary>Serial number as shown on the tile.</summary>
     // @port: Daqifi.Desktop.ViewModels.DeviceTileViewModel.SerialNumber
@@ -152,6 +157,9 @@ public sealed class DeviceTileViewModel : ObservableObject, IDisposable
 
         switch (e.PropertyName)
         {
+            case nameof(IStreamingDevice.ShortLabel):
+                OnPropertyChanged(nameof(Name));
+                break;
             case nameof(IStreamingDevice.IsConnected):
                 OnPropertyChanged(nameof(IsConnected));
                 OnPropertyChanged(nameof(TileBorderBrush));
