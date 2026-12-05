@@ -168,6 +168,44 @@ public class ConnectionDialogSerialListTests
     }
 
     /// <summary>
+    /// A row is titled with the label the device keeps after it connects ("Nyquist 1 E898"), not
+    /// the part number ("Nq1"), once discovery has given a type and a serial (issue #816). The port
+    /// stays the grey line under it. The first report has no recognized type, so it also pins that a
+    /// later report refreshes the title of the row it already added.
+    /// </summary>
+    [Fact]
+    public void A_discovered_board_is_titled_by_its_label_once_its_type_is_known()
+    {
+        using var viewModel = CreateViewModel();
+        InvokePrivate(viewModel.Value, "StartSerialDiscovery");
+        var currentFinder = GetPrivateField(viewModel.Value, "_serialFinder");
+
+        RaiseDiscovery(viewModel.Value, currentFinder, Nq1OnPort("COM-NQ1", Daqifi.Core.Device.DeviceType.Unknown));
+        var row = Assert.Single(viewModel.Value.AvailableSerialDevices);
+        Assert.Equal("Nq1", row.DiscoveryLabel);
+
+        var raised = new List<string?>();
+        row.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+        RaiseDiscovery(viewModel.Value, currentFinder, Nq1OnPort("COM-NQ1", Daqifi.Core.Device.DeviceType.Nyquist1));
+
+        Assert.Same(row, Assert.Single(viewModel.Value.AvailableSerialDevices));
+        Assert.Equal("Nyquist 1 E898", row.DiscoveryLabel);
+        Assert.Contains(nameof(SerialStreamingDevice.DiscoveryLabel), raised);
+        Assert.Equal("COM-NQ1", row.PortName);
+    }
+
+    /// <summary>What the serial finder reports for the bench Nq1 (serial display form ends E898).</summary>
+    private static DeviceInfo Nq1OnPort(string portName, Daqifi.Core.Device.DeviceType type) => new()
+    {
+        Name = "Nq1",
+        SerialNumber = "9090539562006014104",
+        FirmwareVersion = "3.9.1",
+        PortName = portName,
+        Type = type,
+        ConnectionType = Daqifi.Core.Device.Discovery.ConnectionType.Serial
+    };
+
+    /// <summary>
     /// A board that stops answering leaves the list. New behaviour: the hand-rolled loop never
     /// removed anything, so a board unplugged with the dialog open kept its tile until the dialog was
     /// closed and reopened, and pressing Connect on it failed against a port that was no longer there.
@@ -276,20 +314,21 @@ public class ConnectionDialogSerialListTests
     private static void RaiseDiscovery(
         ConnectionDialogViewModel viewModel,
         object? finder,
-        string portName)
-    {
-        var handler = typeof(ConnectionDialogViewModel).GetMethod(
-            "HandleCoreSerialDeviceDiscovered", BindingFlags.Instance | BindingFlags.NonPublic);
-        Assert.NotNull(handler);
-
-        var deviceInfo = new DeviceInfo
+        string portName) =>
+        RaiseDiscovery(viewModel, finder, new DeviceInfo
         {
             Name = portName,
             SerialNumber = "SN-" + portName,
             FirmwareVersion = "1.0.1.24",
             PortName = portName,
             ConnectionType = Daqifi.Core.Device.Discovery.ConnectionType.Serial
-        };
+        });
+
+    private static void RaiseDiscovery(ConnectionDialogViewModel viewModel, object? finder, DeviceInfo deviceInfo)
+    {
+        var handler = typeof(ConnectionDialogViewModel).GetMethod(
+            "HandleCoreSerialDeviceDiscovered", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(handler);
 
         handler.Invoke(viewModel, [finder, new DeviceDiscoveredEventArgs(deviceInfo)]);
     }
