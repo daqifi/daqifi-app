@@ -264,6 +264,23 @@ public interface IStreamingDevice : IDevice
     Task UpdateNetworkConfiguration();
 
     /// <summary>
+    /// What the device's WiFi is doing now, as last read by <see cref="RefreshWifiLinkStateAsync"/>,
+    /// or <c>null</c> when that is not known (issue #775).
+    /// </summary>
+    /// <remarks>
+    /// The default is for test doubles and the bench rig, which have no WiFi to read.
+    /// </remarks>
+    // Downstream-only: no upstream counterpart.
+    WifiLinkState? WifiLinkState => null;
+
+    /// <summary>
+    /// Reads <see cref="WifiLinkState"/> from the device again. It never throws for a device that
+    /// cannot answer; the state then becomes <c>null</c>.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    Task RefreshWifiLinkStateAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+    /// <summary>
     /// Downloads a file from the device's SD card over USB to a temporary file.
     /// </summary>
     // @port: Daqifi.Desktop.Device.IStreamingDevice.DownloadSdCardFileAsync

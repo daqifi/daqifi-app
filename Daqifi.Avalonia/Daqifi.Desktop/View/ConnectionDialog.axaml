@@ -280,6 +280,15 @@
                                        Foreground="{StaticResource TextSecondary}"
                                        FontSize="11" Margin="0,10,0,0"
                                        HorizontalAlignment="Center"/>
+                            <!-- After one full pass found nothing (#775). -->
+                            <TextBlock Text="No device found yet. This computer and the device must be on the same network. To see the WiFi state of a device on USB, open its settings on the Devices tab and look under NETWORK."
+                                       AutomationProperties.AutomationId="WiFiScanHelp"
+                                       IsVisible="{Binding WiFiScanFoundNothing}"
+                                       Foreground="{StaticResource TextSecondary}"
+                                       FontSize="11" Margin="0,10,0,0"
+                                       MaxWidth="320" TextWrapping="Wrap"
+                                       TextAlignment="Center"
+                                       HorizontalAlignment="Center"/>
                         </StackPanel>
                     </Grid>
 

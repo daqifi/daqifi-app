@@ -23,6 +23,7 @@ using CoreStreamingDevice = Daqifi.Core.Device.DaqifiStreamingDevice;
 using Daqifi.Core.Device.SdCard;
 using Daqifi.Core.Device.Capabilities;
 using CoreSdCardFileInfo = Daqifi.Core.Device.SdCard.SdCardFileInfo;
+using CoreWifiLinkState = Daqifi.Core.Device.Network.WifiLinkState;
 using Avalonia.Threading; // Added for marshalling IsConnected notifications to the UI thread (issue #3)
 
 namespace Daqifi.Desktop.Device;
@@ -560,6 +561,81 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.NetworkConfiguration
     [ObservableProperty]
     private NetworkConfiguration _networkConfiguration = new();
+
+    /// <inheritdoc cref="IStreamingDevice.WifiLinkState"/>
+    // Downstream-only: no upstream counterpart.
+    [ObservableProperty]
+    private WifiLinkState? _wifiLinkState;
+
+    /// <summary>
+    /// Reads <see cref="WifiLinkState"/> from the device again (issue #775). When the device has an
+    /// address on the network, this also reads the device's status again, so that
+    /// <see cref="IpAddress"/> is the address it has now and not the one it had at connect.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Only a device on USB is asked. Over WiFi the answer would travel on the link it describes,
+    /// so the connection itself is the answer. A device that streams or logs to its SD card is not
+    /// asked either: each query is a text exchange, which pauses the stream decoding.
+    /// </para>
+    /// <para>
+    /// A device that cannot answer gets <c>null</c>, which hides the status line: firmware older
+    /// than 3.9.0, a refused or unanswered query, or a disconnect during the query. This is a
+    /// status read, so it must not stop the drawer or the apply command that started it.
+    /// </para>
+    /// </remarks>
+    // Downstream-only: no upstream counterpart.
+    public async Task RefreshWifiLinkStateAsync(CancellationToken cancellationToken = default)
+    {
+        if (ConnectionType != ConnectionType.Usb || IsStreaming || IsLoggingToSdCard)
+        {
+            WifiLinkState = null;
+            return;
+        }
+
+        try
+        {
+            WifiLinkState = await ReadWifiLinkStateAsync(cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Warning(ex, $"Could not read the WiFi state of device {DeviceDisplayName}.");
+            WifiLinkState = null;
+        }
+    }
+
+    /// <summary>
+    /// Asks the Core device for its live WiFi link state and, when the device has an address on the
+    /// network, for a new status message, which carries that address.
+    /// </summary>
+    /// <remarks>
+    /// Virtual only so that tests can supply the answer without a transport. The new status comes
+    /// back through <c>ChannelsPopulated</c> and <see cref="SyncFromCoreDevice"/>, which is the
+    /// path that sets <see cref="IpAddress"/> at connect. Daqifi.Core 2.0.0 has no typed query for
+    /// the active address alone (<c>SYSTem:COMMunicate:LAN:ADDRess?</c>), so the full status is the
+    /// only typed source of it.
+    /// </remarks>
+    // Downstream-only: no upstream counterpart.
+    protected virtual async Task<WifiLinkState?> ReadWifiLinkStateAsync(CancellationToken cancellationToken)
+    {
+        var coreDevice = CoreDevice;
+        if (coreDevice is not { IsConnected: true } || !coreDevice.Supports(DeviceFeature.WifiLinkStatus))
+        {
+            return null;
+        }
+
+        var state = await coreDevice.GetWifiLinkStateAsync(cancellationToken);
+        if (state is CoreWifiLinkState.Connected or CoreWifiLinkState.AccessPointIdle)
+        {
+            await coreDevice.RefreshDeviceStatusAsync(cancellationToken: cancellationToken);
+        }
+
+        return state;
+    }
 
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.DataChannels
     public List<IChannel> DataChannels { get; set; } = [];

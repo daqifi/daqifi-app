@@ -8,6 +8,7 @@ using System.ComponentModel;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Daqifi.Core.Device.Network;
 using Daqifi.Core.Firmware;
 using Daqifi.Desktop.Device;
 
@@ -52,6 +53,7 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
     [NotifyPropertyChangedFor(nameof(SelectedDeviceFirmwareIsCurrent))]
     [NotifyPropertyChangedFor(nameof(FirmwareStatusText))]
     [NotifyPropertyChangedFor(nameof(UpdateFirmwareButtonText))]
+    [NotifyPropertyChangedFor(nameof(WifiStatusText))]
     private DeviceTileViewModel? _selectedTile;
 
     private DeviceDrawerSection? _sectionScrollPending;
@@ -172,6 +174,95 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
     {
         _deviceInfoCopiedCount++;
         DeviceInfoCopied = false;
+    }
+    #endregion
+
+    #region WiFi status
+    /// <summary>
+    /// How long the drawer reads the WiFi state again after APPLY NETWORK SETTINGS, while the
+    /// device joins or starts the network (issue #775).
+    /// </summary>
+    internal TimeSpan WifiStatusPollDuration { get; set; } = TimeSpan.FromSeconds(60);
+
+    /// <summary>The time between two reads of that poll.</summary>
+    internal TimeSpan WifiStatusPollInterval { get; set; } = TimeSpan.FromSeconds(3);
+
+    private CancellationTokenSource? _wifiStatusPoll;
+
+    /// <summary>
+    /// The line under NETWORK in the drawer that tells what the device's WiFi is doing now, or null
+    /// to hide the line (issue #775).
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    public string? WifiStatusText => DescribeWifiStatus(SelectedDevice);
+
+    /// <summary>The text of <see cref="WifiStatusText"/> for <paramref name="device"/>.</summary>
+    /// <remarks>
+    /// A device on WiFi is on the network: the app speaks to it at its address. A device on USB has
+    /// its state read from it (<see cref="IStreamingDevice.RefreshWifiLinkStateAsync"/>). The
+    /// address is shown only when the device has one; firmware reports <c>0.0.0.0</c> when the
+    /// link is down.
+    /// </remarks>
+    internal static string? DescribeWifiStatus(IStreamingDevice? device)
+    {
+        if (device is null) return null;
+
+        var address = string.IsNullOrWhiteSpace(device.IpAddress) || device.IpAddress == "0.0.0.0"
+            ? null
+            : device.IpAddress;
+        var withAddress = address is null ? string.Empty : $" · {address}";
+
+        if (device.ConnectionType == ConnectionType.Wifi) return $"Connected{withAddress}";
+
+        return device.WifiLinkState switch
+        {
+            WifiLinkState.Connected => $"Connected{withAddress}",
+            WifiLinkState.AccessPointIdle => $"Own network on, nobody joined{withAddress}",
+            WifiLinkState.NoLink => "Not connected to WiFi",
+            WifiLinkState.Initializing => "WiFi is starting",
+            WifiLinkState.InitializationFault => "WiFi module fault: it does not start",
+            WifiLinkState.Unavailable => "WiFi is off",
+            _ => null,
+        };
+    }
+
+    /// <summary>
+    /// Reads the WiFi state of <paramref name="device"/> again: once, or until the device has a
+    /// link and at most for <see cref="WifiStatusPollDuration"/>. A new call stops the previous one.
+    /// </summary>
+    private void RefreshWifiStatus(IStreamingDevice? device, bool untilLinked)
+    {
+        _wifiStatusPoll?.Cancel();
+        _wifiStatusPoll?.Dispose();
+        _wifiStatusPoll = null;
+        if (device is null || _disposed) return;
+
+        _wifiStatusPoll = new CancellationTokenSource();
+        _ = PollWifiStatusAsync(device, untilLinked, _wifiStatusPoll.Token);
+    }
+
+    private async Task PollWifiStatusAsync(IStreamingDevice device, bool untilLinked, CancellationToken token)
+    {
+        var deadline = DateTime.UtcNow + WifiStatusPollDuration;
+        try
+        {
+            while (true)
+            {
+                await device.RefreshWifiLinkStateAsync(token);
+                if (!untilLinked
+                    || device.WifiLinkState is WifiLinkState.Connected or WifiLinkState.AccessPointIdle
+                    || DateTime.UtcNow >= deadline)
+                {
+                    return;
+                }
+
+                await Task.Delay(WifiStatusPollInterval, token);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // The drawer moved to another device, closed, or a new read started.
+        }
     }
     #endregion
 
@@ -305,6 +396,10 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
                 break;
             case nameof(DaqifiViewModel.FirmwareFilePath):
                 OnPropertyChanged(nameof(UpdateFirmwareButtonText));
+                break;
+            case nameof(DaqifiViewModel.NetworkSettingsApplied) when _shell?.NetworkSettingsApplied == true:
+                // The device restarts its WiFi with the new settings, so follow it until it has a link.
+                RefreshWifiStatus(SelectedDevice, untilLinked: true);
                 break;
         }
     }
@@ -464,7 +559,11 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
 
         // "Copied" was about the old device. A rebuild re-selects a fresh tile over the same device,
         // which keeps it.
-        if (!ReferenceEquals(oldValue?.Device, newValue?.Device)) ClearDeviceInfoCopied();
+        if (!ReferenceEquals(oldValue?.Device, newValue?.Device))
+        {
+            ClearDeviceInfoCopied();
+            RefreshWifiStatus(newValue?.Device, untilLinked: false);
+        }
 
         RaiseDeviceActionsChanged();
     }
@@ -506,6 +605,10 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
         else if (e.PropertyName == nameof(IStreamingDevice.DeviceVersion))
         {
             RaiseFirmwareAvailabilityChanged();
+        }
+        else if (e.PropertyName is nameof(IStreamingDevice.WifiLinkState) or nameof(IStreamingDevice.IpAddress))
+        {
+            OnPropertyChanged(nameof(WifiStatusText));
         }
     }
 
@@ -650,6 +753,7 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
         ConnectionManager.Instance.PropertyChanged -= OnConnectionManagerPropertyChanged;
         ConnectionManager.Instance.FirmwareUpdateInProgressChanged -= OnFirmwareUpdateInProgressChanged;
         Unfollow(SelectedDevice);
+        RefreshWifiStatus(null, untilLinked: false);
         if (_shell != null)
         {
             _shell.PropertyChanged -= OnShellPropertyChanged;
