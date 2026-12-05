@@ -74,7 +74,7 @@ internal static class CsvColumnHeaders
         var headers = new List<string>(channels.Count);
         foreach (var channel in channels)
         {
-            var record = recorded.TryGetValue(channel.DeviceSerialNumber ?? string.Empty, out var list)
+            var record = recorded.TryGetValue(channel.DeviceSerialNumber, out var list)
                 ? list.FirstOrDefault(r => string.Equals(r.Name, channel.ChannelName, StringComparison.Ordinal))
                 : null;
             deviceLabels.TryGetValue((channel.DeviceName, channel.DeviceSerialNumber), out var device);
