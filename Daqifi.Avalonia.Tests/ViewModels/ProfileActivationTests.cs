@@ -178,6 +178,39 @@ public sealed class ProfileActivationTests : IDisposable
     }
 
     /// <summary>
+    /// Issue #770: the order is the default, then the rate the user last chose, then a profile. A
+    /// device connects at the remembered rate, and a profile activated on it assigns its own rate
+    /// over that. Activation is not the user choosing a rate, so the remembered rate stays.
+    /// </summary>
+    [Fact]
+    public async Task An_activated_profile_wins_over_the_remembered_rate_and_does_not_replace_it()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "daqifi-avalonia-tests", "profile-rate-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var memory = new DaqifiSettings(Path.Combine(directory, "DAQifiConfiguration.xml"));
+            var device = Connect("PROFILE-RATE-770");
+            Enable(device, "AI0");
+            device.StreamingFrequency = 10;
+            var profile = CaptureCurrentSettings("Ten hertz");
+
+            memory.RememberStreamingFrequency("PROFILE-RATE-770", 500);
+            ConnectionManager.ApplyRememberedStreamingFrequency(device, memory); // what a connect does
+            Assert.Equal(500, device.StreamingFrequency);
+
+            await Activate(profile);
+
+            Assert.True(profile.IsProfileActive);
+            Assert.Equal(10, device.StreamingFrequency);
+            Assert.Equal(500, memory.RememberedStreamingFrequency("PROFILE-RATE-770"));
+        }
+        finally
+        {
+            try { Directory.Delete(directory, recursive: true); } catch { /* best-effort cleanup */ }
+        }
+    }
+
+    /// <summary>
     /// A channel switched on while a profile is active is not the profile's, but turning the
     /// profile off (or switching away from it) still switches it off. Otherwise it stays
     /// subscribed with the board no longer sending it (#529 audit).
