@@ -1,5 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Daqifi.Desktop.ViewModels;
 
 namespace Daqifi.Desktop.View;
@@ -14,20 +16,44 @@ namespace Daqifi.Desktop.View;
 /// the selected tab) and by setting <c>IsVisible</c> on it or on an ancestor (the DEVICE LOGS
 /// segment on desktop, the Storage pivot and the shell's pane switch on mobile). So "visible" is
 /// attached AND effectively visible.
+/// <para>
+/// Avalonia raises no public event when <c>IsEffectivelyVisible</c> changes, so while the view is
+/// attached this watches <c>IsVisible</c> on the view and its ancestors, and reads the effective
+/// value once that change has settled (posted, so the visual tree has updated it first).
+/// </para>
 /// </remarks>
 internal sealed class DeviceLogsVisibility
 {
     private readonly Control _view;
     private bool _attached;
+    private IDisposable? _visibilityWatch;
     private DeviceLogsViewModel? _reportedTo;
 
     private DeviceLogsVisibility(Control view)
     {
         _view = view;
-        view.AttachedToVisualTree += (_, _) => { _attached = true; Report(); };
-        view.DetachedFromVisualTree += (_, _) => { _attached = false; Report(); };
-        view.IsEffectivelyVisibleChanged += (_, _) => Report();
+        view.AttachedToVisualTree += (_, _) =>
+        {
+            _attached = true;
+            _visibilityWatch ??= Visual.IsVisibleProperty.Changed.AddClassHandler<Visual>(OnIsVisibleChanged);
+            Report();
+        };
+        view.DetachedFromVisualTree += (_, _) =>
+        {
+            _attached = false;
+            _visibilityWatch?.Dispose();
+            _visibilityWatch = null;
+            Report();
+        };
         view.DataContextChanged += (_, _) => Report();
+    }
+
+    private void OnIsVisibleChanged(Visual visual, AvaloniaPropertyChangedEventArgs e)
+    {
+        if (ReferenceEquals(visual, _view) || visual.IsVisualAncestorOf(_view))
+        {
+            Dispatcher.UIThread.Post(Report);
+        }
     }
 
     /// <summary>Starts reporting <paramref name="view"/>'s visibility to its data context.</summary>
