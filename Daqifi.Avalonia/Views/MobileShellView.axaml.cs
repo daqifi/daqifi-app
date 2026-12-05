@@ -1,6 +1,7 @@
 using System;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Threading;
 using Daqifi.Desktop.Common;
 
@@ -107,6 +108,19 @@ public partial class MobileShellView : UserControl
         Plot.SampleCount = viewModel.TotalSamples;
         _pollsSinceRedraw = 0;
         Plot.InvalidateVisual();
+    }
+
+    /// <summary>
+    /// Enter in the address or the port box connects, as a tap on <b>Connect</b> does, and closes
+    /// the keyboard (#783). On a phone it is the keyboard's Go key, where the keyboard has one.
+    /// </summary>
+    private void OnManualEntryKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter) { return; }
+        e.Handled = true;
+        // No text box has the focus after this, so the phone closes its keyboard.
+        TopLevel.GetTopLevel(this)?.FocusManager?.Focus(null);
+        if (ViewModel.ManualConnectCommand.CanExecute(null)) { ViewModel.ManualConnectCommand.Execute(null); }
     }
 
     /// <summary>

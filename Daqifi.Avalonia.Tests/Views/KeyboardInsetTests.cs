@@ -1,3 +1,4 @@
+using System.Xml.Linq;
 using Avalonia;
 using Daqifi.Avalonia.Views.Mobile;
 using Xunit;
@@ -20,6 +21,7 @@ public sealed class KeyboardInsetTests
 {
     private const string MainView = "Daqifi.Avalonia/Views/MobileMainView.axaml.cs";
     private const string ShellView = "Daqifi.Avalonia/Views/MobileShellView.axaml";
+    private const string ShellCode = "Daqifi.Avalonia/Views/MobileShellView.axaml.cs";
 
     /// <summary>
     /// Portrait on the phone: the content area ends at 728.9 dp (above the bottom nav) and the
@@ -75,4 +77,93 @@ public sealed class KeyboardInsetTests
         Assert.Matches(@"Text=""\{Binding ManualIp\}""\s+TextInputOptions\.ContentType=""Number""", view);
         Assert.Matches(@"Text=""\{Binding ManualPort\}""\s+TextInputOptions\.ContentType=""Digits""", view);
     }
+
+    // ---- #783: the IP row stays in reach, and the keyboard can be closed ----------------------
+
+    /// <summary>
+    /// The number pads have no Done key on iOS, so a tap outside the focused box must close the
+    /// keyboard. Handled taps too, because a button handles its own tap.
+    /// </summary>
+    [Fact]
+    public void A_tap_outside_the_focused_box_closes_the_keyboard()
+    {
+        var code = BindingFacts.CodeOnly(BindingFacts.Source(MainView));
+        Assert.Contains(
+            "AddHandler(TappedEvent, OnTapped, RoutingStrategies.Bubble, handledEventsToo: true)",
+            code, StringComparison.Ordinal);
+        Assert.Contains("FindAncestorOfType<TextBox>(includeSelf: true)", code, StringComparison.Ordinal);
+        Assert.Contains("focus.Focus(null)", code, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Enter (the Go key) in the address or the port box connects and closes the keyboard.
+    /// </summary>
+    [Fact]
+    public void Go_in_the_address_or_the_port_box_connects()
+    {
+        var boxes = ShellElements().Where(e => e.Name.LocalName == "TextBox"
+            && ((string?)e.Attribute("Text") is "{Binding ManualIp}" or "{Binding ManualPort}")).ToList();
+        Assert.Equal(2, boxes.Count);
+        foreach (var box in boxes)
+        {
+            Assert.Equal("Go", (string?)box.Attribute("TextInputOptions.ReturnKeyType"));
+            Assert.Equal("OnManualEntryKeyDown", (string?)box.Attribute("KeyDown"));
+        }
+
+        var code = BindingFacts.CodeOnly(BindingFacts.Source(ShellCode));
+        Assert.Contains("ManualConnectCommand.Execute(null)", code, StringComparison.Ordinal);
+        Assert.Contains("FocusManager?.Focus(null)", code, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The status grows to three lines when a scan or a connect fails. Above the IP row it pushed
+    /// Connect under the tab bar, or under the keyboard. It must come after the row.
+    /// </summary>
+    [Fact]
+    public void The_status_comes_after_the_IP_row()
+    {
+        var elements = ShellElements().ToList();
+        var ipBox = elements.FindIndex(e => (string?)e.Attribute("Text") == "{Binding ManualIp}");
+        var status = elements.FindIndex(e => (string?)e.Attribute("Text") == "{Binding Status}");
+        Assert.True(ipBox >= 0 && status >= 0, "The IP box or the status line is gone.");
+        Assert.True(ipBox < status, "The status line is above the IP row again.");
+    }
+
+    /// <summary>
+    /// With no device, the empty plot card must have no height floor of its own, so the scan
+    /// button, the IP row and the status fit on a phone. A local MinHeight would beat the style.
+    /// </summary>
+    [Fact]
+    public void Without_a_device_the_empty_plot_card_has_no_height_floor()
+    {
+        var plotArea = Assert.Single(ShellElements(), e => e.Name.LocalName == "Panel"
+            && ((string?)e.Attribute("Classes"))?.Split(' ').Contains("plotArea") == true);
+        Assert.Null(plotArea.Attribute("MinHeight"));
+        Assert.Equal("{Binding !IsConnected}", (string?)plotArea.Attribute("Classes.noDevice"));
+
+        var style = Assert.Single(ShellElements(), e => e.Name.LocalName == "Style"
+            && (string?)e.Attribute("Selector") == "Panel.plotArea.noDevice");
+        var setter = Assert.Single(style.Elements(), e => (string?)e.Attribute("Property") == "MinHeight");
+        Assert.Equal("0", (string?)setter.Attribute("Value"));
+    }
+
+    /// <summary>
+    /// The address box must not grow with its text. A * column in a left-aligned grid sizes to
+    /// its content, so the grid must stretch and the column must have a fixed cap.
+    /// </summary>
+    [Fact]
+    public void The_address_box_does_not_grow_with_its_text()
+    {
+        var ipBox = Assert.Single(ShellElements(), e => (string?)e.Attribute("Text") == "{Binding ManualIp}");
+        var grid = ipBox.Parent!;
+        Assert.Equal("Grid", grid.Name.LocalName);
+        Assert.Null(grid.Attribute("HorizontalAlignment"));
+        var address = grid.Descendants().First(e => e.Name.LocalName == "ColumnDefinition");
+        Assert.Equal("*", (string?)address.Attribute("Width"));
+        Assert.Equal("380", (string?)address.Attribute("MaxWidth"));
+    }
+
+    private static IEnumerable<XElement> ShellElements() =>
+        (XDocument.Parse(BindingFacts.Source(ShellView)).Root
+         ?? throw new InvalidOperationException($"{ShellView} has no root element.")).Descendants();
 }
