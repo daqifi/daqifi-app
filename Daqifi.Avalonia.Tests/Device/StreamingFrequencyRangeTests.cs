@@ -158,10 +158,40 @@ public class StreamingFrequencyRangeTests
         Assert.Equal(1, device.StreamingFrequency);
     }
 
+    // ---- The rate a new device starts at (#770) --------------------------------------------
+
     [Fact]
-    public void The_default_rate_is_one()
+    public void A_new_device_starts_at_a_lively_default_not_one_hertz()
     {
-        Assert.Equal(1, new TestDevice().StreamingFrequency);
+        // At 1 Hz a new user's first live graph drew one point a second and looked frozen.
+        Assert.Equal(100, AbstractStreamingDevice.DefaultStreamingFrequency);
+        Assert.Equal(AbstractStreamingDevice.DefaultStreamingFrequency, new TestDevice().StreamingFrequency);
+    }
+
+    [Fact]
+    public void The_default_fits_the_ceiling_a_device_has_before_it_describes_itself()
+    {
+        // The field is initialized, not assigned through the clamp, so it must already fit the
+        // board-table ceiling Core seeds a fresh device with, or Core would reject it at the start.
+        var device = new TestDevice();
+
+        Assert.InRange(device.StreamingFrequency, 1, device.MaxStreamingFrequency);
+
+        var core = new TestCoreDevice("core");
+        core.SampleRateHz = device.StreamingFrequency;
+        Assert.Equal(AbstractStreamingDevice.DefaultStreamingFrequency, core.SampleRateHz);
+    }
+
+    [Fact]
+    public void The_default_is_lowered_for_a_device_that_advertises_less()
+    {
+        var device = new TestDevice();
+        var core = new TestCoreDevice("core");
+        core.Metadata = core.Metadata with { Capabilities = new DeviceCapabilities { MaximumSampleRateHz = 50 } };
+
+        device.Sync(core);
+
+        Assert.Equal(50, device.StreamingFrequency);
     }
 
     [Fact]

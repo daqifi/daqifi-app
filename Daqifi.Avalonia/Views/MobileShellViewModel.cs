@@ -303,11 +303,12 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
     public ObservableCollection<ChannelToggle> Channels { get; } = [];
 
     // Shared sample rate (Hz) for every enabled channel; DAQiFi streams all
-    // enabled channels at one rate. 100 Hz is the desktop default.
+    // enabled channels at one rate. Starts at the desktop default (#770), which
+    // must stay one of AvailableRates or the picker shows no selection.
     public int[] AvailableRates { get; } = [10, 50, 100, 200, 500, 1000];
 
     [ObservableProperty]
-    private int _sampleRate = 100;
+    private int _sampleRate = AbstractStreamingDevice.DefaultStreamingFrequency;
 
     [RelayCommand]
     private void SelectAllChannels()
