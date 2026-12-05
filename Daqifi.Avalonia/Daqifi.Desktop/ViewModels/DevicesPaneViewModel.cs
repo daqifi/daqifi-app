@@ -40,6 +40,10 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
 
     [ObservableProperty] private bool _hasConnectedDevice;
 
+    /// <summary>The status bar's count: "1 DEVICE CONNECTED", "2 DEVICES CONNECTED" (issue #772).</summary>
+    public string ConnectedDevicesText =>
+        Devices.Count == 1 ? "1 DEVICE CONNECTED" : $"{Devices.Count} DEVICES CONNECTED";
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(SelectedDevice))]
     [NotifyPropertyChangedFor(nameof(SelectedDeviceSupportsFirmwareUpdate))]
@@ -353,6 +357,12 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
         // WPF Dispatcher.CurrentDispatcher → the ONE Avalonia UI dispatcher (VMs are
         // constructed on the UI thread, same assumption as upstream).
         _dispatcher = Dispatcher.UIThread;
+
+        // Not after Dispose: its own Clear must not announce to a view that is leaving.
+        Devices.CollectionChanged += (_, _) =>
+        {
+            if (!_disposed) { OnPropertyChanged(nameof(ConnectedDevicesText)); }
+        };
 
         OpenSettingsCommand = new RelayCommand<DeviceTileViewModel>(OpenSettings);
         CloseSettingsCommand = new RelayCommand(CloseSettings);

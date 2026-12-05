@@ -473,7 +473,8 @@
                      SD card (that state has its own panel below). The app-wide
                      emptyBadge / emptyTitle / emptyBody design from Resources/Components.axaml,
                      the same as Devices, Channels and Profiles (#616). The body says what to do
-                     next: `!Count` is true only when no input channel is on. -->
+                     next: with no device connected, connect one (the button opens the connection
+                     dialog, #772); with a device, `!Count` is true only when no input channel is on. -->
                 <StackPanel HorizontalAlignment="Center"
                             VerticalAlignment="Center"
                             MaxWidth="420">
@@ -490,19 +491,34 @@
                                 HorizontalAlignment="Center"
                                 VerticalAlignment="Center"/>
                     </Border>
-                    <TextBlock Text="NO CHANNELS STREAMING"
-                               Classes="emptyTitle"
-                               Margin="0,0,0,10"/>
-                    <TextBlock Text="Enable channels in the Channels tab to see live data."
-                               Classes="emptyBody"
-                               IsVisible="{Binding !ActiveInputChannels.Count}"/>
-                    <StackPanel IsVisible="{Binding !!ActiveInputChannels.Count}">
-                        <TextBlock Text="Turn on logging to see live data."
+                    <StackPanel IsVisible="{Binding !ConnectedDevices.Count}">
+                        <TextBlock Text="NO DEVICE CONNECTED"
+                                   Classes="emptyTitle"
+                                   Margin="0,0,0,10"/>
+                        <TextBlock Text="Connect a DAQiFi device over USB or WiFi to see live data."
                                    Classes="emptyBody"
-                                   IsVisible="{Binding !IsLogging}"/>
-                        <TextBlock Text="Waiting for the first sample from the device."
+                                   Margin="0,0,0,20"/>
+                        <Button Theme="{StaticResource AccentPillButton}"
+                                AutomationProperties.AutomationId="ConnectDeviceButtonLiveGraph"
+                                Content="CONNECT A DEVICE"
+                                HorizontalAlignment="Center"
+                                Command="{Binding ShowConnectionDialogCommand}"/>
+                    </StackPanel>
+                    <StackPanel IsVisible="{Binding !!ConnectedDevices.Count}">
+                        <TextBlock Text="NO CHANNELS STREAMING"
+                                   Classes="emptyTitle"
+                                   Margin="0,0,0,10"/>
+                        <TextBlock Text="Enable channels in the Channels tab to see live data."
                                    Classes="emptyBody"
-                                   IsVisible="{Binding IsLogging}"/>
+                                   IsVisible="{Binding !ActiveInputChannels.Count}"/>
+                        <StackPanel IsVisible="{Binding !!ActiveInputChannels.Count}">
+                            <TextBlock Text="Turn on logging to see live data."
+                                       Classes="emptyBody"
+                                       IsVisible="{Binding !IsLogging}"/>
+                            <TextBlock Text="Waiting for the first sample from the device."
+                                       Classes="emptyBody"
+                                       IsVisible="{Binding IsLogging}"/>
+                        </StackPanel>
                     </StackPanel>
                 </StackPanel>
 

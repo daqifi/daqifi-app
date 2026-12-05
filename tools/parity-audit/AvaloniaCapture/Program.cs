@@ -1011,7 +1011,11 @@ internal static class AvaloniaCapture
         // A listed device also hides the "Scanning for USB devices…" overlay — see
         // SettleIndeterminateProgress. This is the state a user is in whenever a device has been
         // found, so it is the honest way to get a still frame here rather than a workaround.
-        vm.AvailableSerialDevices.Add(SeedSerialDevice());
+        var device = SeedSerialDevice();
+        vm.AvailableSerialDevices.Add(device);
+        // Selected, as discovery leaves a list of one device (issue #772; the view model's unit tests
+        // pin that). Seeded here because this Add bypasses the discovery path that selects it.
+        vm.SelectedSerialDevices.Add(device);
         vm.SerialConnectError = serialConnectError;
         return new ConnectionDialog { DataContext = vm };
     }
