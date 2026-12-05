@@ -67,6 +67,26 @@ public class LivePlotAxesTests
         Assert.Equal(expected, LivePlot.FormatElapsed(seconds, step, windowEnd, CultureInfo.InvariantCulture));
 
     [Fact]
+    public void Ticks_are_the_multiples_of_the_step_inside_the_range()
+    {
+        Assert.Equal(new[] { -0.5, 0.0, 0.5, 1.0, 1.5, 2.0 }, LivePlot.Ticks(-0.6, 2.1, 0.5).Select(v => Math.Round(v, 9)));
+    }
+
+    [Theory]
+    [InlineData(0.0, double.PositiveInfinity, 1.0)]
+    [InlineData(double.NaN, 1.0, 1.0)]
+    [InlineData(0.0, 1.0, 0.0)]
+    public void Ticks_of_a_range_that_is_not_finite_or_a_step_that_is_not_positive_are_none(
+        double min, double max, double step) =>
+        Assert.Empty(LivePlot.Ticks(min, max, step));
+
+    [Fact]
+    public void Ticks_stop_at_one_hundred_however_large_the_range()
+    {
+        Assert.Equal(100, LivePlot.Ticks(0, 1e12, 1e-3).Count());
+    }
+
+    [Fact]
     public void Each_point_keeps_its_time_oldest_first_across_the_ring_wrap()
     {
         var series = new ChannelSeries("AI0", 0xFF00FF00, 3);

@@ -37,6 +37,7 @@ public sealed class LivePlot : Control
     private const double MinimumGutter = 28;
     private const double ValueTickSpacing = 32;
     private const double TimeTickSpacing = 64;
+    private const int MaximumTicks = 100;
 
     private static readonly double[] ClockSteps = [10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600];
 
@@ -84,6 +85,7 @@ public sealed class LivePlot : Control
 
     // The legend's column width, which only grows while one series list is shown (see DrawLegend).
     private IReadOnlyList<ChannelSeries>? _legendSeries;
+    private int _legendSeriesCount;
     private double _legendColumnWidth;
 
     public IReadOnlyList<ChannelSeries>? Series { get; set; }
@@ -118,9 +120,10 @@ public sealed class LivePlot : Control
 
         var series = Series;
         if (series == null || series.Count == 0) { return; }
-        if (!ReferenceEquals(series, _legendSeries))
+        if (!ReferenceEquals(series, _legendSeries) || series.Count != _legendSeriesCount)
         {
             _legendSeries = series;
+            _legendSeriesCount = series.Count;
             _legendColumnWidth = 0;
         }
 
@@ -155,7 +158,10 @@ public sealed class LivePlot : Control
             tMax = Math.Max(tMax, t[n - 1]);
             for (var i = 0; i < n; i++)
             {
+                // A non-finite sample would make the range infinite, and the tick loops below
+                // would never end. It is left out of the range and the trace.
                 var v = d[i];
+                if (!double.IsFinite(v)) { continue; }
                 if (v < min) { min = v; }
                 if (v > max) { max = v; }
             }
@@ -190,9 +196,8 @@ public sealed class LivePlot : Control
         var valueStep = NiceStep((max - min) / Math.Max(1, Math.Floor(plotHeight / ValueTickSpacing)));
         var valueTicks = new List<(double Y, FormattedText Label)>();
         var gutter = MinimumGutter;
-        for (var k = Math.Ceiling(min / valueStep - 1e-9); k * valueStep <= max + valueStep * 1e-9; k++)
+        foreach (var value in Ticks(min, max, valueStep))
         {
-            var value = k * valueStep;
             var label = Text(AnalogAxis.Format(value, valueStep, culture), AxisTextSize, AxisText);
             gutter = Math.Max(gutter, label.Width + 2 * Inset);
             valueTicks.Add((plotTop + plotHeight * (1 - (value - min) / (max - min)), label));
@@ -216,9 +221,8 @@ public sealed class LivePlot : Control
         if (span > 0)
         {
             var timeStep = NiceTimeStep(span / Math.Max(1, Math.Floor(plotWidth / TimeTickSpacing)));
-            for (var k = Math.Ceiling(tMin / timeStep - 1e-9); k * timeStep <= tMax + timeStep * 1e-9; k++)
+            foreach (var t in Ticks(tMin, tMax, timeStep))
             {
-                var t = k * timeStep;
                 var x = plotLeft + plotWidth * (t - tMin) / span;
                 ctx.DrawLine(GridPen, new Point(x, plotTop), new Point(x, plotBottom));
                 var label = Text(FormatElapsed(t, timeStep, tMax, culture), AxisTextSize, AxisText);
@@ -239,14 +243,16 @@ public sealed class LivePlot : Control
                 var geo = new StreamGeometry();
                 using (var g = geo.Open())
                 {
+                    var started = false;
                     for (var i = 0; i < n; i++)
                     {
+                        if (!double.IsFinite(d[i])) { continue; }
                         var x = span > 0
                             ? plotLeft + plotWidth * (times[i] - tMin) / span
                             : plotLeft + plotWidth * i / (n - 1);
                         var y = plotTop + plotHeight * (1 - (d[i] - min) / (max - min));
                         var pt = new Point(x, y);
-                        if (i == 0) { g.BeginFigure(pt, false); }
+                        if (!started) { g.BeginFigure(pt, false); started = true; }
                         else { g.LineTo(pt); }
                     }
                 }
@@ -306,6 +312,23 @@ public sealed class LivePlot : Control
 
         var pad = (max - min) * RangePadding;
         return (min - pad, max + pad);
+    }
+
+    /// <summary>
+    /// The multiples of <paramref name="step"/> from <paramref name="min"/> to <paramref name="max"/>,
+    /// at most <see cref="MaximumTicks"/> of them, so a range that is too large for its step can never
+    /// keep the render in a loop.
+    /// </summary>
+    public static IEnumerable<double> Ticks(double min, double max, double step)
+    {
+        if (!double.IsFinite(min) || !double.IsFinite(max) || !(step > 0)) { yield break; }
+        var first = Math.Ceiling(min / step - 1e-9);
+        for (var i = 0; i < MaximumTicks; i++)
+        {
+            var value = (first + i) * step;
+            if (value > max + step * 1e-9) { yield break; }
+            yield return value;
+        }
     }
 
     /// <summary>
