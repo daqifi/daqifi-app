@@ -171,3 +171,18 @@ public sealed class SdCardLogChannelStore(string path)
         return true;
     }
 }
+
+/// <summary>
+/// Thrown when an SD card log is imported through a device other than the one that recorded it
+/// (#777, review of PR #792). The import does not start: the reading device's calibration is not
+/// the recording device's, so it cannot give the log's voltages, and the log cannot be labelled
+/// as raw counts either, because the parser does not tell a float value from a raw count.
+/// </summary>
+public sealed class SdCardLogFromAnotherDeviceException(string fileName, string recorderSerial, string readerSerial)
+    : Exception(
+        $"'{fileName}' was recorded by device {recorderSerial}, not by device {readerSerial} that it was " +
+        "read through, so its values cannot be converted with this device's calibration. The import was not started.")
+{
+    /// <summary>The serial of the device that recorded the log.</summary>
+    public string RecorderSerial { get; } = recorderSerial;
+}

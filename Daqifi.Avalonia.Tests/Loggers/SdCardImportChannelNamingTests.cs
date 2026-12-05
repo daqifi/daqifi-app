@@ -6,6 +6,7 @@ using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Loggers;
+using Daqifi.Desktop.ViewModels;
 using Google.Protobuf;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
@@ -370,68 +371,35 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
     }
 
     /// <summary>
-    /// Third review of PR #792: a card moved to another board. The file states it was written by
-    /// board 456 and is read through board 777, which has a record of the same file name with AI5
-    /// and DI3. That record is not the log's, so it must not add DI3 rows or rename the value.
+    /// Reviews of PR #792: a card moved to another board. The file states it was written by board
+    /// 456 and is read through board 777, which has a same-name record with AI5 and DI3. Neither the
+    /// reader's record nor its calibration belongs to the log, and the log cannot be labelled raw
+    /// counts either (Core marks a float value as a raw count too). So the import stops before a
+    /// session exists, for a raw and for a float log alike, and says where to import it.
     /// </summary>
-    [Fact]
-    public async Task A_card_read_through_another_board_does_not_take_the_readers_record()
+    [Theory]
+    [InlineData(null)]
+    [InlineData(2.0f)]
+    public async Task A_card_read_through_another_board_is_refused_before_a_session_exists(float? floatVolts)
     {
         _store.Record(Serial, FileName, new SdCardLogChannels([5], [3]));
-        var device = Nyquist(enabledAnalog: [5]);
-        device.OnDownload = (name, _) => Task.FromResult(WriteOneChannelLog(name, headerSerial: 456));
-
-        var result = await Importer().ImportFromDeviceAsync(device, FileName);
-
-        Assert.Equal(["AI0"], ChannelsOf(result.Session.ID));
-        Assert.Contains(SdCardSessionImporter.AnalogNamesByPosition, result.OutcomeGuidance, StringComparison.Ordinal);
-    }
-
-    /// <summary>
-    /// Fourth review of PR #792: a moved card must not take a voltage from the board it is read
-    /// through. The same 3.9.1 log of AI5 (board 456, recorded) is read through two boards with
-    /// different calibrations: both keep the raw count 2048 on AI5, both say it is raw counts, and
-    /// the saved session name says so too. Neither gives a reader-dependent voltage.
-    /// </summary>
-    [Fact]
-    public async Task A_card_read_through_another_board_keeps_raw_counts_whatever_the_readers_calibration()
-    {
         _store.Record("456", FileName, new SdCardLogChannels([5], []));
-        var readers = new[]
-        {
-            Nyquist(enabledAnalog: [5]),
-            Nyquist(enabledAnalog: [5], configure: DifferentAi0AndAi5),
-        };
+        var device = Nyquist(enabledAnalog: [5], configure: DifferentAi0AndAi5);
+        device.OnDownload = (name, _) => Task.FromResult(WriteOneChannelLog(name, floatVolts, headerSerial: 456));
 
-        foreach (var reader in readers)
-        {
-            reader.OnDownload = (name, _) => Task.FromResult(WriteOneChannelLog(name, headerSerial: 456));
+        var refusal = await Assert.ThrowsAsync<SdCardLogFromAnotherDeviceException>(
+            () => Importer().ImportFromDeviceAsync(device, FileName));
 
-            var result = await Importer().ImportFromDeviceAsync(reader, FileName);
+        Assert.Equal("456", refusal.RecorderSerial);
+        using var context = Factory().CreateDbContext();
+        Assert.Empty(context.Sessions.AsNoTracking().ToList());
+        Assert.Empty(context.Samples.AsNoTracking().ToList());
 
-            Assert.Equal(["AI5"], ChannelsOf(result.Session.ID));
-            Assert.All(ValuesOf(result.Session.ID, "AI5"), v => Assert.Equal(2048.0, v));
-            Assert.Equal(SdCardSessionImporter.RawCountsFromAnotherDevice, result.OutcomeGuidance);
-
-            using var context = Factory().CreateDbContext();
-            Assert.Equal(
-                "SD Import - log_20261205_101500" + SdCardSessionImporter.RawCountsSuffix,
-                context.Sessions.AsNoTracking().Single(s => s.ID == result.Session.ID).Name);
-        }
-    }
-
-    /// <summary>The control: the record of the board the file states is used, through any reader.</summary>
-    [Fact]
-    public async Task A_card_read_through_another_board_takes_the_record_of_the_board_that_wrote_it()
-    {
-        _store.Record("456", FileName, new SdCardLogChannels([5], []));
-        _store.Record(Serial, FileName, new SdCardLogChannels([7], [3]));
-        var device = Nyquist(enabledAnalog: [7]);
-        device.OnDownload = (name, _) => Task.FromResult(WriteOneChannelLog(name, headerSerial: 456));
-
-        var result = await Importer().ImportFromDeviceAsync(device, FileName);
-
-        Assert.Equal(["AI5"], ChannelsOf(result.Session.ID));
+        // What the user is told: an expected condition, per file, with the one remedy.
+        var failure = SdCardFailureClassifier.Classify(refusal);
+        Assert.True(failure.IsExpectedDeviceCondition);
+        Assert.False(failure.IsCardUnavailable);
+        Assert.Equal(SdCardFailureClassifier.OTHER_DEVICE_LOG_GUIDANCE, failure.Guidance);
     }
 
     /// <summary>
