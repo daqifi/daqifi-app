@@ -4,6 +4,7 @@
 // the correspondence map.
 
 using System.ComponentModel;
+using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Daqifi.Desktop.Channel;
 using Avalonia.Media;
@@ -37,6 +38,25 @@ public sealed class ChannelTileViewModel : ObservableObject, IDisposable
     public string TypeLabel => Channel.IsAnalog
         ? "ANALOG IN"
         : IsDigitalOutput ? "DIGITAL OUT" : "DIGITAL IN";
+
+    /// <summary>
+    /// The physical channel: the name the device gives the pin ("AI5", "DIO3"). It is the
+    /// channel's name until the user renames it.
+    /// </summary>
+    // Downstream-only (issue #779): upstream shows only the name, so a renamed tile loses its pin.
+    public string PhysicalLabel => string.Create(
+        CultureInfo.InvariantCulture, $"{(Channel.IsDigital ? "DIO" : "AI")}{Channel.Index}");
+
+    /// <summary>Whether the user gave the channel a name other than its physical label.</summary>
+    // Downstream-only (issue #779).
+    public bool HasCustomName => !string.Equals(Name, PhysicalLabel, StringComparison.Ordinal);
+
+    /// <summary>
+    /// The tile's footer: the type label, after the physical label when the name no longer
+    /// shows it ("AI5 · ANALOG IN").
+    /// </summary>
+    // Downstream-only (issue #779).
+    public string FooterLabel => HasCustomName ? $"{PhysicalLabel} · {TypeLabel}" : TypeLabel;
 
     /// <summary>Whether the channel is currently streaming samples.</summary>
     // @port: Daqifi.Desktop.ViewModels.ChannelTileViewModel.IsActive
@@ -152,6 +172,8 @@ public sealed class ChannelTileViewModel : ObservableObject, IDisposable
         else if (e.PropertyName == nameof(IChannel.Name))
         {
             OnPropertyChanged(nameof(Name));
+            OnPropertyChanged(nameof(HasCustomName));
+            OnPropertyChanged(nameof(FooterLabel));
         }
         else if (e.PropertyName == nameof(IChannel.IsDigitalOn) ||
                  e.PropertyName == nameof(IChannel.PwmDutyCyclePercent))
@@ -163,6 +185,7 @@ public sealed class ChannelTileViewModel : ObservableObject, IDisposable
                  e.PropertyName == nameof(IChannel.IsPwmEnabled))
         {
             OnPropertyChanged(nameof(TypeLabel));
+            OnPropertyChanged(nameof(FooterLabel));
             OnPropertyChanged(nameof(StripeBrush));
             OnPropertyChanged(nameof(IsPwmActive));
             OnPropertyChanged(nameof(IsDigitalOutput));

@@ -111,31 +111,39 @@
                   Command="{Binding $parent[ItemsControl].((vm:ChannelsPaneViewModel)DataContext).ToggleChannelCommand}"
                   CommandParameter="{Binding}">
             <StackPanel Spacing="3">
-              <StackPanel Orientation="Horizontal" Spacing="8">
-                <TextBlock Text="{Binding Name}"
-                           Classes="mono"
-                           FontSize="{DynamicResource FontSizeSubtitle}"
-                           FontWeight="Medium"
-                           Foreground="{DynamicResource TextPrimary}"
-                           VerticalAlignment="Center" />
-                <Border IsVisible="{Binding IsActive}"
+              <!-- The pill docks first, so the name gets only the width that is left and ends in
+                   an ellipsis instead of pushing the ACTIVE pill off the tile (issue #779). One
+                   line, not two: the tiles share one row height (UniformGrid), so one wrapped name
+                   would make every tile in the section taller. The drawer shows the full name. -->
+              <DockPanel>
+                <Border DockPanel.Dock="Right"
+                        IsVisible="{Binding IsActive}"
                         Background="{DynamicResource SurfaceActive}"
                         CornerRadius="8"
                         Padding="7,1"
+                        Margin="8,0,0,0"
                         VerticalAlignment="Center">
                   <TextBlock Text="ACTIVE"
                              FontSize="{DynamicResource FontSizeSmall}"
                              FontWeight="SemiBold"
                              Foreground="{DynamicResource StatusGreen}" />
                 </Border>
-              </StackPanel>
+                <TextBlock Text="{Binding Name}"
+                           Classes="mono"
+                           FontSize="{DynamicResource FontSizeSubtitle}"
+                           FontWeight="Medium"
+                           Foreground="{DynamicResource TextPrimary}"
+                           TextTrimming="CharacterEllipsis"
+                           VerticalAlignment="Center" />
+              </DockPanel>
               <TextBlock Text="{Binding Value}"
                          IsVisible="{Binding ShowValue}"
                          Classes="mono"
                          FontSize="{DynamicResource FontSizeLabel}"
                          Foreground="{Binding Channel.ChannelColorBrush}" />
               <StackPanel Orientation="Horizontal" Spacing="8">
-                <TextBlock Text="{Binding TypeLabel}"
+                <!-- "AI5 · ANALOG IN" once the name no longer shows the pin (issue #779). -->
+                <TextBlock Text="{Binding FooterLabel}"
                            FontSize="{DynamicResource FontSizeSmall}"
                            FontWeight="SemiBold"
                            Foreground="{DynamicResource TextTertiary}" />
