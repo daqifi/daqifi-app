@@ -460,10 +460,14 @@
                  template), so it never took
                  effect — the Fluent theme's Auto default is what has actually been shipping.
                  Switching to the native property without also changing the value would have
-                 ACTIVATED an intent nobody ever validated: these columns are fixed and sum to
-                 740px, against MainWindow MinWidth=720 (less again after chrome and margins), so
-                 Disabled makes the rightmost action column unreachable at small window sizes.
-                 Auto preserves the behaviour that has always shipped. -->
+                 ACTIVATED an intent nobody ever validated: the columns were fixed then and summed
+                 to 740px, against MainWindow MinWidth=720 (less again after chrome and margins),
+                 so Disabled makes the rightmost action column unreachable at small window sizes.
+                 Auto preserves the behaviour that has always shipped.
+                 #771: the fixed widths (850px once SIZE came) cut off FORMAT and IMPORT at 800px.
+                 NAME now takes the width that is left and the other columns are as wide as their
+                 content, so every column and the IMPORT button fit down to the 720px minimum. The
+                 scroll bar stays Auto for the case where NAME is at its minimum and still short. -->
             <DataGrid Name="DeviceFilesList"
                       AutomationProperties.AutomationId="SdCardFileList"
                       ItemsSource="{Binding DeviceFiles}"
@@ -482,7 +486,7 @@
                       CanUserSortColumns="False"
                       HorizontalScrollBarVisibility="Auto">
                 <DataGrid.Columns>
-                    <DataGridTemplateColumn Header="NAME" Width="320">
+                    <DataGridTemplateColumn Header="NAME" Width="*" MinWidth="160">
                         <DataGridTemplateColumn.CellTemplate>
                             <DataTemplate>
                                 <TextBlock Text="{Binding FileName}"
@@ -495,7 +499,7 @@
                             </DataTemplate>
                         </DataGridTemplateColumn.CellTemplate>
                     </DataGridTemplateColumn>
-                    <DataGridTemplateColumn Header="CREATED" Width="200">
+                    <DataGridTemplateColumn Header="CREATED" Width="Auto">
                         <DataGridTemplateColumn.CellTemplate>
                             <DataTemplate>
                                 <TextBlock Text="{Binding CreatedDateDisplay}"
@@ -512,7 +516,7 @@
                          of which one that was. Added on this head too, and not only on the mobile
                          one the issue was filed against, because the size now rides on the shared
                          SdCardFile and a head that drops it is how the two listings drift. -->
-                    <DataGridTemplateColumn Header="SIZE" Width="110">
+                    <DataGridTemplateColumn Header="SIZE" Width="Auto">
                         <DataGridTemplateColumn.CellTemplate>
                             <DataTemplate>
                                 <TextBlock Text="{Binding SizeDisplay}"
@@ -524,7 +528,7 @@
                             </DataTemplate>
                         </DataGridTemplateColumn.CellTemplate>
                     </DataGridTemplateColumn>
-                    <DataGridTemplateColumn Header="FORMAT" Width="100">
+                    <DataGridTemplateColumn Header="FORMAT" Width="Auto">
                         <DataGridTemplateColumn.CellTemplate>
                             <DataTemplate>
                                 <Border Background="{StaticResource SurfaceRaised}"
@@ -543,7 +547,7 @@
                             </DataTemplate>
                         </DataGridTemplateColumn.CellTemplate>
                     </DataGridTemplateColumn>
-                    <DataGridTemplateColumn Header="" Width="120">
+                    <DataGridTemplateColumn Header="" Width="Auto">
                         <DataGridTemplateColumn.CellTemplate>
                             <DataTemplate>
                                 <Button Theme="{StaticResource PillButton}"

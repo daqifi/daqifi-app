@@ -115,10 +115,7 @@ internal sealed record WindowPlacement(int X, int Y, double Width, double Height
         var titleBarHeight = (int)Math.Ceiling(TitleBarHeight * target.Scaling);
         var outerHeight = pixels.Height + titleBarHeight;
 
-        if (best is null)
-        {
-            return (new PixelPoint(work.X + (work.Width - pixels.Width) / 2, work.Y + Math.Max(work.Height - outerHeight, 0) / 2), size);
-        }
+        if (best is null) { return (CentreOn(target, size), size); }
 
         var visibleTitleBarWidth = Math.Min(X + pixels.Width, work.Right) - Math.Max(X, work.X);
         var shrunk = size.Width < Width || size.Height < Height;
@@ -133,6 +130,41 @@ internal sealed record WindowPlacement(int X, int Y, double Width, double Height
         return (new PixelPoint(
             Math.Max(work.X, Math.Min(X, work.Right - pixels.Width)),
             Math.Max(work.Y, Math.Min(Y, work.Bottom - outerHeight))), size);
+    }
+
+    /// <summary>The client size the window opens at when no placement is saved: this, or less on a small screen.</summary>
+    internal static readonly Size PreferredFirstSize = new(1280, 800);
+
+    /// <summary>The part of the working area the window can take at most when no placement is saved.</summary>
+    internal const double FirstSizeWorkAreaFraction = 0.8;
+
+    /// <summary>
+    /// Where the window opens when no placement is saved (#771): centred on the primary screen, at
+    /// <see cref="PreferredFirstSize"/> or <see cref="FirstSizeWorkAreaFraction"/> of the working
+    /// area, whichever is smaller, but never smaller than <paramref name="minimum"/>. Returns
+    /// <c>null</c> when no screen is known.
+    /// </summary>
+    /// <remarks>The old fixed 800x600 was too small for the Logged Data, Device Logs and Live
+    /// Graph panes, and a person who never resized the window saw them break.</remarks>
+    internal static (PixelPoint Position, Size Size)? FirstStart(IReadOnlyList<ScreenArea> screens, Size minimum)
+    {
+        if (screens.Count == 0) { return null; }
+
+        var target = Primary(screens);
+        var work = target.WorkingArea;
+        var size = new Size(
+            Math.Max(minimum.Width, Math.Min(PreferredFirstSize.Width, work.Width / target.Scaling * FirstSizeWorkAreaFraction)),
+            Math.Max(minimum.Height, Math.Min(PreferredFirstSize.Height, work.Height / target.Scaling * FirstSizeWorkAreaFraction)));
+        return (CentreOn(target, size), size);
+    }
+
+    /// <summary>The top-left, title bar included, that centres a window of client <paramref name="size"/> on the screen's working area.</summary>
+    private static PixelPoint CentreOn(ScreenArea screen, Size size)
+    {
+        var work = screen.WorkingArea;
+        var pixels = PixelSize.FromSize(size, screen.Scaling);
+        var outerHeight = pixels.Height + (int)Math.Ceiling(TitleBarHeight * screen.Scaling);
+        return new PixelPoint(work.X + Math.Max(work.Width - pixels.Width, 0) / 2, work.Y + Math.Max(work.Height - outerHeight, 0) / 2);
     }
 
     private static ScreenArea Primary(IReadOnlyList<ScreenArea> screens)
