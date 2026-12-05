@@ -474,10 +474,8 @@
                         <TextBlock FontSize="10"
                                    FontWeight="SemiBold"
                                    Foreground="{DynamicResource TextSecondary}"
-                                   VerticalAlignment="Center">
-                            <Run Text="{Binding Devices.Count, Mode=OneWay}"/>
-                            <Run Text=" DEVICES CONNECTED"/>
-                        </TextBlock>
+                                   VerticalAlignment="Center"
+                                   Text="{Binding ConnectedDevicesText}"/>
                     </StackPanel>
                     <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                         <Button Theme="{StaticResource AccentPillButton}"

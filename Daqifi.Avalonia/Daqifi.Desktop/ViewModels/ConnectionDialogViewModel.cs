@@ -167,6 +167,39 @@ public partial class ConnectionDialogViewModel : ObservableObject
     public ObservableCollection<SerialStreamingDevice> AvailableSerialDevices { get; } = [];
 
     /// <summary>
+    /// The rows picked in the WiFi tab's list, bound two-way to the list's <c>SelectedItems</c> and
+    /// handed to <see cref="ConnectCommand"/>, which is disabled while this is empty. When the list
+    /// holds exactly one device it is picked here without a click (issue #772).
+    /// </summary>
+    public ObservableCollection<DaqifiStreamingDevice> SelectedWiFiDevices { get; } = [];
+
+    /// <summary>The USB tab's counterpart of <see cref="SelectedWiFiDevices"/>, for <see cref="ConnectSerialCommand"/>.</summary>
+    public ObservableCollection<SerialStreamingDevice> SelectedSerialDevices { get; } = [];
+
+    /// <summary>Position of the WiFi tab in <c>ConnectionDialog.axaml</c>, the tab the dialog opens on.</summary>
+    public const int WiFiTabIndex = 0;
+
+    /// <summary>Position of the USB tab in <c>ConnectionDialog.axaml</c>.</summary>
+    public const int UsbTabIndex = 2;
+
+    /// <summary>
+    /// The tab that shows, bound two-way to the dialog's <c>TabControl</c>. The dialog opens on WiFi
+    /// and moves itself to USB when a USB device is found and no WiFi device is, until the user (or
+    /// that move) has left the WiFi tab once (issue #772).
+    /// </summary>
+    [ObservableProperty]
+    private int _selectedTabIndex = WiFiTabIndex;
+
+    /// <summary>True once the WiFi tab stopped showing; after that the dialog never picks a tab itself.</summary>
+    private bool _leftWiFiTab;
+
+    partial void OnSelectedTabIndexChanged(int value)
+    {
+        // Only a real tab counts: a TabControl can report -1 while its items are being built.
+        if (value > WiFiTabIndex) { _leftWiFiTab = true; }
+    }
+
+    /// <summary>
     /// The sitting HID bootloaders the app-global watcher is holding, bound to the Firmware tab. The user
     /// picks one to flash. Falls back to an empty collection when no watcher is present (unit tests).
     /// </summary>
@@ -289,10 +322,14 @@ public partial class ConnectionDialogViewModel : ObservableObject
         ManualIpAddress = _manualConnectionMemory.IpAddress;
         ManualPortName = _manualConnectionMemory.PortName;
 
-        ConnectCommand = new AsyncRelayCommand<object>(ConnectAsync);
-        ConnectSerialCommand = new AsyncRelayCommand<object>(ConnectSerialAsync);
+        // A list's Connect is disabled until a row is picked: it used to be enabled and do nothing
+        // at all, with no message, until the user found out a row had to be clicked first (#772).
+        ConnectCommand = new AsyncRelayCommand<object>(ConnectAsync, HasAnyDevice);
+        ConnectSerialCommand = new AsyncRelayCommand<object>(ConnectSerialAsync, HasAnyDevice);
         ConnectManualSerialCommand = new AsyncRelayCommand(ConnectManualSerialAsync);
         ConnectManualWifiCommand = new AsyncRelayCommand(ConnectManualWifiAsync);
+        SelectedWiFiDevices.CollectionChanged += (_, _) => ConnectCommand.NotifyCanExecuteChanged();
+        SelectedSerialDevices.CollectionChanged += (_, _) => ConnectSerialCommand.NotifyCanExecuteChanged();
 
         // Each tab's "Scanning…" overlay is computed from its list, so the list changing is what re-raises it.
         AvailableWiFiDevices.CollectionChanged += (_, _) => OnPropertyChanged(nameof(IsWiFiDiscoveryScanning));
@@ -440,6 +477,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
         _marshalToUiThread(() =>
         {
             AvailableWiFiDevices.Clear();
+            AfterDeviceListsChanged();
             // Discovery is live again, so retire whatever the previous run gave up with (issue #290).
             WiFiDiscoveryError = null;
         });
@@ -541,7 +579,11 @@ public partial class ConnectionDialogViewModel : ObservableObject
         _marshalToUiThread(() =>
         {
             SerialDiscoveryError = null;
-            if (clearDiscoveredDevices) { AvailableSerialDevices.Clear(); }
+            if (clearDiscoveredDevices)
+            {
+                AvailableSerialDevices.Clear();
+                AfterDeviceListsChanged();
+            }
         });
 
         _serialConsecutiveFaults = 0;
@@ -891,6 +933,47 @@ public partial class ConnectionDialogViewModel : ObservableObject
         return enumerable.Cast<IStreamingDevice>().ToList();
     }
 
+    /// <summary>The list Connect commands' <c>CanExecute</c>: something to connect to was handed over.</summary>
+    private static bool HasAnyDevice(object? selectedItems) =>
+        selectedItems is IEnumerable enumerable && enumerable.Cast<object>().Any();
+
+    /// <summary>
+    /// Runs after the dialog itself adds, removes or clears discovered devices (issue #772): a device
+    /// that left a list leaves its selection, a list of exactly one device has that device picked so
+    /// one click on Connect connects it, and a USB find with nothing on WiFi moves the dialog to the
+    /// USB tab if it is still on the WiFi tab it opened on.
+    /// </summary>
+    /// <remarks>
+    /// Called after the change rather than from the lists' <c>CollectionChanged</c>. The bound
+    /// <c>ListBox</c> subscribes to the same event after this view model does, so picking a row from
+    /// inside it would select an item its selection model has not been told about yet.
+    /// </remarks>
+    private void AfterDeviceListsChanged()
+    {
+        KeepSelectionInList(AvailableWiFiDevices, SelectedWiFiDevices);
+        KeepSelectionInList(AvailableSerialDevices, SelectedSerialDevices);
+
+        if (!_leftWiFiTab
+            && SelectedTabIndex == WiFiTabIndex
+            && AvailableSerialDevices.Count > 0
+            && AvailableWiFiDevices.Count == 0)
+        {
+            SelectedTabIndex = UsbTabIndex;
+        }
+    }
+
+    private static void KeepSelectionInList<T>(ObservableCollection<T> available, ObservableCollection<T> selected)
+        where T : class
+    {
+        for (var i = selected.Count - 1; i >= 0; i--)
+        {
+            var item = selected[i];
+            if (!available.Any(device => ReferenceEquals(device, item))) { selected.RemoveAt(i); }
+        }
+
+        if (available.Count == 1 && selected.Count == 0) { selected.Add(available[0]); }
+    }
+
     // @port: Daqifi.Desktop.ViewModels.ConnectionDialogViewModel.RaiseCloseRequested
     private void RaiseCloseRequested()
     {
@@ -1016,6 +1099,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
                 if (listed == null) { return; }
 
                 AvailableSerialDevices.Remove(listed);
+                AfterDeviceListsChanged();
                 Common.Loggers.AppLogger.Instance.Information(
                     $"Removed DAQiFi device on {portName}: no longer answering discovery.");
             });
@@ -1042,6 +1126,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
                 if (listed == null) { return; }
 
                 AvailableWiFiDevices.Remove(listed);
+                AfterDeviceListsChanged();
             });
         }
         catch (Exception ex)
@@ -1092,6 +1177,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
                     LocationKey = deviceInfo.LocationKey
                 };
                 AvailableSerialDevices.Add(serialDevice);
+                AfterDeviceListsChanged();
                 Common.Loggers.AppLogger.Instance.Information(
                     $"Added DAQiFi device on {portName}: {serialDevice.Name} (S/N: {serialDevice.DeviceSerialNo})");
                 return;
@@ -1174,6 +1260,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
             // (issue #621)
             if (AvailableWiFiDevices.Any(d => d.MacAddress == wifiDevice.MacAddress)) return;
             AvailableWiFiDevices.Add(wifiDevice);
+            AfterDeviceListsChanged();
         });
     }
 
