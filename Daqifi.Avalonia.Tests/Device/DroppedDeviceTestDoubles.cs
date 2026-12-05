@@ -61,6 +61,10 @@ internal sealed class DroppableTestDevice : AbstractStreamingDevice
     /// <summary>The commands sent while <see cref="RecordSentMessages"/> is set.</summary>
     public List<IOutboundMessage<string>> SentMessages { get; } = [];
 
+    /// <summary>Raises <c>PropertyChanged</c> for <paramref name="propertyName"/> from the real
+    /// device's own notification path.</summary>
+    public void Announce(string propertyName) => OnPropertyChanged(propertyName);
+
     /// <summary>How many times <see cref="Disconnect"/> ran — each call disposes the connection.</summary>
     public int DisconnectCalls { get; private set; }
 

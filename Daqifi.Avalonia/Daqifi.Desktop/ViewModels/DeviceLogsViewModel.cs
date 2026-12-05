@@ -82,6 +82,9 @@ public partial class DeviceLogsViewModel : ObservableObject
 
         IsBusy = false;
         BusyMessage = string.Empty;
+
+        // A session that ended during an import left the list stale; list it now (#780).
+        RefreshIfStale();
     }
 
     [ObservableProperty]
@@ -477,8 +480,13 @@ public partial class DeviceLogsViewModel : ObservableObject
     /// </remarks>
     private void OnSelectedDeviceConnectivityChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (!string.IsNullOrEmpty(e.PropertyName) &&
-            e.PropertyName != nameof(IStreamingDevice.IsConnected))
+        var everything = string.IsNullOrEmpty(e.PropertyName);
+        var connectivity = everything || e.PropertyName == nameof(IStreamingDevice.IsConnected);
+        // An SD session starting or stopping, or the mode leaving Log to Device, changes what is on
+        // the card, so the list on screen is no longer the card's (#780).
+        var sdActivity = everything ||
+                         e.PropertyName is nameof(IStreamingDevice.IsLoggingToSdCard) or nameof(IStreamingDevice.Mode);
+        if (!connectivity && !sdActivity)
         {
             return;
         }
@@ -489,9 +497,21 @@ public partial class DeviceLogsViewModel : ObservableObject
             return;
         }
 
+        void Apply()
+        {
+            if (connectivity) { RaiseSdGateChanged(); }
+            if (sdActivity) { MarkFilesStale(); }
+        }
+
+        if (_marshalToUiThread != null)
+        {
+            _marshalToUiThread(Apply);
+            return;
+        }
+
         if (Dispatcher.UIThread.CheckAccess())
         {
-            RaiseSdGateChanged();
+            Apply();
             return;
         }
 
@@ -501,12 +521,73 @@ public partial class DeviceLogsViewModel : ObservableObject
         // dispatcher goes away. An escape here would propagate into Core's callback.
         try
         {
-            Dispatcher.UIThread.Post(RaiseSdGateChanged);
+            Dispatcher.UIThread.Post(Apply);
         }
         catch (Exception)
         {
             // Dispatcher unavailable / shutting down — drop the gate refresh; nothing is bound.
         }
+    }
+
+    /// <summary>Whether a view showing this list is on screen. Set by <c>DeviceLogsVisibility</c>.</summary>
+    private bool _isViewVisible;
+
+    /// <summary>
+    /// Set when the card may hold files the list does not show: an SD session started or stopped,
+    /// or the mode changed. Cleared by the next listing (#780).
+    /// </summary>
+    private bool _filesStale;
+
+    /// <summary>
+    /// The last refresh started because the list was stale. Exposed so a test can await it;
+    /// production code fires it and forgets it.
+    /// </summary>
+    internal Task? StaleRefreshTask { get; private set; }
+
+    /// <summary>
+    /// Tells this view model whether a view showing the list is on screen. A stale list is
+    /// refreshed when it becomes visible, so the user never opens DEVICE LOGS to a list that is
+    /// missing the file the last session wrote (#780).
+    /// </summary>
+    /// <param name="visible">True when the list is on screen.</param>
+    internal void SetViewVisible(bool visible)
+    {
+        if (_isViewVisible == visible) { return; }
+
+        _isViewVisible = visible;
+        RefreshIfStale();
+    }
+
+    private void MarkFilesStale()
+    {
+        _filesStale = true;
+        RefreshIfStale();
+    }
+
+    /// <summary>
+    /// Refreshes the list if it is stale, on screen, and the device can list its card now.
+    /// </summary>
+    /// <remarks>
+    /// Never while the device logs or streams: the SD card and the stream share the device's SPI
+    /// bus, and the device refuses a listing then anyway (<c>EnsureSdOperationsQuiesced</c>). The
+    /// stop that ends the session marks the list stale again, so the refresh comes then. Not while
+    /// another operation runs either — an import is a transfer on the same card; <see cref="EndBusy"/>
+    /// tries again when it ends.
+    /// </remarks>
+    private void RefreshIfStale()
+    {
+        if (!_filesStale || !_isViewVisible || IsBusy || !CanAccessSdCard)
+        {
+            return;
+        }
+
+        // IsStreaming is not on IStreamingDevice; an SD session sets it as well as IsLoggingToSdCard.
+        if (SelectedDevice is { IsLoggingToSdCard: true } or AbstractStreamingDevice { IsStreaming: true })
+        {
+            return;
+        }
+
+        StaleRefreshTask = RefreshFilesAsync();
     }
 
     private void RaiseSdGateChanged()
@@ -546,6 +627,9 @@ public partial class DeviceLogsViewModel : ObservableObject
             return;
         }
 
+        // This listing is the card as it is now, whatever made the list stale (#780).
+        _filesStale = false;
+
         try
         {
             BeginBusy();
@@ -568,7 +652,7 @@ public partial class DeviceLogsViewModel : ObservableObject
                 return;
             }
 
-            foreach (var file in device.SdCardFiles)
+            foreach (var file in SortNewestFirst(device.SdCardFiles))
             {
                 DeviceFiles.Add(file);
             }
@@ -605,6 +689,17 @@ public partial class DeviceLogsViewModel : ObservableObject
             EndBusy();
         }
     }
+
+    /// <summary>
+    /// Orders a listing newest first, so the file the last session wrote is the first row rather
+    /// than the last of however many the card holds (#780). The device lists in its own order.
+    /// </summary>
+    /// <remarks>
+    /// A file with no date reads <see cref="DateTime.MinValue"/> (<c>MapSdCardFiles</c>), so it
+    /// sorts last. The sort is stable: files with the same date keep the device's order.
+    /// </remarks>
+    internal static IEnumerable<SdCardFile> SortNewestFirst(IEnumerable<SdCardFile> files) =>
+        files.OrderByDescending(file => file.CreatedDate);
 
     [RelayCommand]
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.CopyDiagnosticInfo
