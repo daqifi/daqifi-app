@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using Avalonia.Controls;
 using Avalonia.Input;
 using Daqifi.Avalonia.Services;
 using Daqifi.Avalonia.Tests.ViewModels;
@@ -18,12 +17,22 @@ namespace Daqifi.Avalonia.Tests.Services;
 /// menu contains and which view-model commands it calls.
 /// </summary>
 /// <remarks>
+/// <para>
+/// The rows read <see cref="MacApplicationMenu.MenuBarLayout"/>, not the <c>NativeMenu</c> objects.
+/// Making an Avalonia object here would create the first Avalonia dispatcher on a test thread, and
+/// that dispatcher becomes the UI thread for the whole run: a later view-model test that posts to
+/// the UI thread then waits forever (measured: the full suite hung).
+/// </para>
+/// <para>
 /// In <see cref="ConnectionManagerSingletonCollection"/> because one row builds a
 /// <see cref="DaqifiViewModel"/>, as <c>MainWindowKeyBindingTests</c> does.
+/// </para>
 /// </remarks>
 [Collection(ConnectionManagerSingletonCollection.Name)]
 public sealed class MacApplicationMenuTests : IDisposable
 {
+    private const KeyModifiers Cmd = KeyModifiers.Meta;
+
     // Before anything can touch LoggingManager.Instance (Dispose does).
     public MacApplicationMenuTests() => Daqifi.Desktop.App.InitializeMobile();
 
@@ -32,14 +41,12 @@ public sealed class MacApplicationMenuTests : IDisposable
         try { LoggingManager.Instance.Active = false; } catch { /* best-effort cleanup */ }
     }
 
-    private static NativeMenuItem TopMenu(NativeMenu bar, string header) =>
-        bar.Items.OfType<NativeMenuItem>().Single(i => i.Header == header);
+    private static MacApplicationMenu.MenuEntry?[] Menu(DaqifiViewModel? viewModel, string header) =>
+        MacApplicationMenu.MenuBarLayout("DAQiFi", window: null, viewModel).Single(m => m.Header == header).Entries;
 
-    private const KeyModifiers Cmd = KeyModifiers.Meta;
-
-    /// <summary>Each item of a menu as its header and gesture, with "-" for a separator.</summary>
-    private static List<(string Header, KeyGesture? Gesture)> Rows(NativeMenuItem menu) =>
-        menu.Menu!.Items.Select(i => i is NativeMenuItem item ? (item.Header!, item.Gesture) : ("-", null)).ToList();
+    /// <summary>Each entry of a menu as its header and gesture, with "-" for a separator.</summary>
+    private static List<(string Header, KeyGesture? Gesture)> Rows(string header) =>
+        Menu(null, header).Select(e => e is null ? ("-", (KeyGesture?)null) : (e.Header, e.Gesture)).ToList();
 
     private static (string, KeyGesture?) Row(string header, Key? key = null, KeyModifiers modifiers = Cmd) =>
         (header, key is { } k ? new KeyGesture(k, modifiers) : null);
@@ -47,17 +54,14 @@ public sealed class MacApplicationMenuTests : IDisposable
     [Fact]
     public void MenuBar_HasFileEditWindowAndHelp_InTheMacOrder()
     {
-        var bar = MacApplicationMenu.BuildMenuBar("DAQiFi", window: null, viewModel: null);
+        var layout = MacApplicationMenu.MenuBarLayout("DAQiFi", window: null, viewModel: null);
 
-        Assert.Equal(new[] { "File", "Edit", "Window", "Help" },
-            bar.Items.OfType<NativeMenuItem>().Select(i => i.Header));
+        Assert.Equal(new[] { "File", "Edit", "Window", "Help" }, layout.Select(m => m.Header));
     }
 
     [Fact]
     public void EditMenu_HasTheStandardItems_OnTheMacTextBoxShortcuts()
     {
-        var bar = MacApplicationMenu.BuildMenuBar("DAQiFi", window: null, viewModel: null);
-
         // Cmd is Meta. These are the gestures Avalonia's macOS text box matches, so the press
         // that each item raises is one that the text box handles.
         Assert.Equal(new[]
@@ -69,16 +73,22 @@ public sealed class MacApplicationMenuTests : IDisposable
             Row("Copy", Key.C),
             Row("Paste", Key.V),
             Row("Select All", Key.A),
-        }, Rows(TopMenu(bar, "Edit")));
+        }, Rows("Edit"));
     }
 
     [Fact]
     public void WindowMenu_HasMinimizeOnCmdM_ZoomAndBringAllToFront()
     {
-        var bar = MacApplicationMenu.BuildMenuBar("DAQiFi", window: null, viewModel: null);
-
         Assert.Equal(new[] { Row("Minimize", Key.M), Row("Zoom"), Row("-"), Row("Bring All to Front") },
-            Rows(TopMenu(bar, "Window")));
+            Rows("Window"));
+    }
+
+    [Fact]
+    public void EditAndWindowItems_AllHaveAnAction()
+    {
+        var items = Menu(null, "Edit").Concat(Menu(null, "Window")).OfType<MacApplicationMenu.MenuEntry>();
+
+        Assert.All(items, item => Assert.NotNull(item.Click));
     }
 
     [Fact]
@@ -86,15 +96,13 @@ public sealed class MacApplicationMenuTests : IDisposable
     {
         var viewModel = new DaqifiViewModel(new NullDialogService());
 
-        var bar = MacApplicationMenu.BuildMenuBar("DAQiFi", window: null, viewModel);
+        var file = Menu(viewModel, "File");
+        Assert.Equal(new[] { "Import SD Log…", "Export All Sessions…" }, file.Select(i => i!.Header));
+        Assert.Same(viewModel.ImportSdCardLogFileCommand, file[0]!.Command);
+        Assert.Same(viewModel.ExportAllLoggingSessionCommand, file[1]!.Command);
 
-        var file = TopMenu(bar, "File").Menu!.Items.Cast<NativeMenuItem>().ToList();
-        Assert.Equal(new[] { "Import SD Log…", "Export All Sessions…" }, file.Select(i => i.Header));
-        Assert.Same(viewModel.ImportSdCardLogFileCommand, file[0].Command);
-        Assert.Same(viewModel.ExportAllLoggingSessionCommand, file[1].Command);
-
-        var help = Assert.Single(TopMenu(bar, "Help").Menu!.Items.Cast<NativeMenuItem>());
-        Assert.Equal("DAQiFi Help", help.Header);
+        var help = Assert.Single(Menu(viewModel, "Help"));
+        Assert.Equal("DAQiFi Help", help!.Header);
         Assert.Same(viewModel.OpenHelpCommand, help.Command);
     }
 }

@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Windows.Input;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
@@ -108,68 +110,86 @@ internal static class MacApplicationMenu
         if (!OperatingSystem.IsMacOS()) { return; }
 
         var appName = string.IsNullOrWhiteSpace(application.Name) ? "DAQiFi" : application.Name;
-        NativeMenu.SetMenu(window, BuildMenuBar(appName, window, window.DataContext as DaqifiViewModel));
+        var bar = new NativeMenu();
+        foreach (var (header, entries) in MenuBarLayout(appName, window, window.DataContext as DaqifiViewModel))
+        {
+            var menu = new NativeMenu();
+            foreach (var entry in entries) { menu.Items.Add(ToNativeItem(entry)); }
+            bar.Items.Add(new NativeMenuItem(header) { Menu = menu });
+        }
+
+        NativeMenu.SetMenu(window, bar);
     }
+
+    /// <summary>One item of a menu-bar menu. A null entry in a menu is a separator.</summary>
+    internal sealed record MenuEntry(string Header, KeyGesture? Gesture = null, Action? Click = null, ICommand? Command = null);
 
     /// <summary>
-    /// The menus <see cref="InstallMenuBar"/> attaches. Separate so a test can read them without a
-    /// window: <paramref name="window"/> and <paramref name="viewModel"/> are only used when an item
-    /// is chosen, and an item does nothing when they are null.
+    /// The menus <see cref="InstallMenuBar"/> attaches, in order. Plain data, so a test can read it:
+    /// a test that made the <see cref="NativeMenu"/> objects would create an Avalonia dispatcher on
+    /// its own thread, and the first dispatcher becomes the UI thread for the whole test run.
+    /// <paramref name="window"/> and <paramref name="viewModel"/> are only used when an item is
+    /// chosen, and an item does nothing when they are null.
     /// </summary>
-    internal static NativeMenu BuildMenuBar(string appName, Window? window, DaqifiViewModel? viewModel) => NewMenu(
-        Menu("File",
-            new NativeMenuItem("Import SD Log\u2026") { Command = viewModel?.ImportSdCardLogFileCommand },
-            new NativeMenuItem("Export All Sessions\u2026") { Command = viewModel?.ExportAllLoggingSessionCommand }),
+    internal static IReadOnlyList<(string Header, MenuEntry?[] Entries)> MenuBarLayout(
+        string appName, Window? window, DaqifiViewModel? viewModel) =>
+    [
+        ("File",
+        [
+            new("Import SD Log\u2026", Command: viewModel?.ImportSdCardLogFileCommand),
+            new("Export All Sessions\u2026", Command: viewModel?.ExportAllLoggingSessionCommand),
+        ]),
 
-        // The macOS menu takes a Command-key press before the window sees it, so these items
-        // must hand the press on. Each one raises its own key press on the focused control, as
-        // if the menu were not there: a text box cuts, copies, pastes, selects and undoes with
-        // its own handling, and a list or data grid keeps its own Select All and Copy. The
-        // gestures are the ones Avalonia's macOS text box matches (Cmd, and Cmd+Shift+Z for Redo).
-        Menu("Edit",
-            ReplayItem("Undo", new KeyGesture(Key.Z, KeyModifiers.Meta), window),
-            ReplayItem("Redo", new KeyGesture(Key.Z, KeyModifiers.Meta | KeyModifiers.Shift), window),
-            new NativeMenuItemSeparator(),
-            ReplayItem("Cut", new KeyGesture(Key.X, KeyModifiers.Meta), window),
-            ReplayItem("Copy", new KeyGesture(Key.C, KeyModifiers.Meta), window),
-            ReplayItem("Paste", new KeyGesture(Key.V, KeyModifiers.Meta), window),
-            ReplayItem("Select All", new KeyGesture(Key.A, KeyModifiers.Meta), window)),
+        // The macOS menu takes a Command-key press before the window sees it (Avalonia's view
+        // does not handle key equivalents), so these items must hand the press on. Each one
+        // raises its own key press on the focused control, as if the menu were not there: a text
+        // box cuts, copies, pastes, selects and undoes with its own handling, and a list or data
+        // grid keeps its own Select All and Copy. The gestures are the ones Avalonia's macOS text
+        // box matches (Cmd, and Cmd+Shift+Z for Redo).
+        ("Edit",
+        [
+            ReplayEntry("Undo", new KeyGesture(Key.Z, KeyModifiers.Meta), window),
+            ReplayEntry("Redo", new KeyGesture(Key.Z, KeyModifiers.Meta | KeyModifiers.Shift), window),
+            null,
+            ReplayEntry("Cut", new KeyGesture(Key.X, KeyModifiers.Meta), window),
+            ReplayEntry("Copy", new KeyGesture(Key.C, KeyModifiers.Meta), window),
+            ReplayEntry("Paste", new KeyGesture(Key.V, KeyModifiers.Meta), window),
+            ReplayEntry("Select All", new KeyGesture(Key.A, KeyModifiers.Meta), window),
+        ]),
 
-        Menu("Window",
-            ActionItem("Minimize", new KeyGesture(Key.M, KeyModifiers.Meta),
+        ("Window",
+        [
+            new("Minimize", new KeyGesture(Key.M, KeyModifiers.Meta),
                 () => window?.SetCurrentValue(Window.WindowStateProperty, WindowState.Minimized)),
-            ActionItem("Zoom", null, () => Zoom(window)),
-            new NativeMenuItemSeparator(),
-            ActionItem("Bring All to Front", null, () => BringAllToFront(window))),
+            new("Zoom", Click: () => Zoom(window)),
+            null,
+            new("Bring All to Front", Click: () => BringAllToFront(window)),
+        ]),
 
         // The same action as the HELP button and F1.
-        Menu("Help",
-            new NativeMenuItem($"{appName} Help") { Command = viewModel?.OpenHelpCommand }));
+        ("Help", [new($"{appName} Help", Command: viewModel?.OpenHelpCommand)]),
+    ];
 
-    private static NativeMenuItem Menu(string header, params NativeMenuItemBase[] items) =>
-        new(header) { Menu = NewMenu(items) };
-
-    private static NativeMenu NewMenu(params NativeMenuItemBase[] items)
+    private static NativeMenuItemBase ToNativeItem(MenuEntry? entry)
     {
-        var menu = new NativeMenu();
-        foreach (var item in items) { menu.Items.Add(item); }
-        return menu;
-    }
+        if (entry is null) { return new NativeMenuItemSeparator(); }
 
-    private static NativeMenuItem ActionItem(string header, KeyGesture? gesture, Action action)
-    {
-        var item = new NativeMenuItem(header) { Gesture = gesture };
-        item.Click += (_, _) =>
+        var item = new NativeMenuItem(entry.Header) { Gesture = entry.Gesture, Command = entry.Command };
+        if (entry.Click is { } click)
         {
-            // A throwing menu handler takes the process down on this backend.
-            try { action(); }
-            catch (Exception ex) { AppLogger.Instance.Error(ex, $"Error in the {header} menu item"); }
-        };
+            item.Click += (_, _) =>
+            {
+                // A throwing menu handler takes the process down on this backend.
+                try { click(); }
+                catch (Exception ex) { AppLogger.Instance.Error(ex, $"Error in the {entry.Header} menu item"); }
+            };
+        }
+
         return item;
     }
 
-    private static NativeMenuItem ReplayItem(string header, KeyGesture gesture, Window? window) =>
-        ActionItem(header, gesture, () => Replay(window, gesture));
+    private static MenuEntry ReplayEntry(string header, KeyGesture gesture, Window? window) =>
+        new(header, gesture, () => Replay(window, gesture));
 
     /// <summary>
     /// Raises <paramref name="gesture"/> as a key press on the window's focused control (the
