@@ -1,8 +1,6 @@
-using System.Globalization;
 using System.Net;
 using System.Xml.Linq;
 using Daqifi.Avalonia.Tests.Device;
-using Daqifi.Desktop.Converters;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Device.SerialDevice;
 using Daqifi.Desktop.Device.UsbDevice;
@@ -26,7 +24,7 @@ namespace Daqifi.Avalonia.Tests.Views;
 /// <para>
 /// Which is why this asserts the rendered text rather than the markup.
 /// <see cref="WhatTheComboRenders"/> finds the view's own device ComboBox and resolves a row the
-/// way Avalonia does — through the item template's converter when the view sets one,
+/// way Avalonia does — through the item template's bound label when the view sets one,
 /// <c>ToString()</c> when it sets nothing — so the guard fails against the old markup instead of
 /// merely describing the new. A binding-text assertion alone is satisfied by a device type whose
 /// label comes back blank, or still a type name, which is the half that matters for the next
@@ -53,8 +51,9 @@ public class DeviceSelectorDisplayNameTests
     /// <summary>The connected-device list both views bind, and how the ComboBox is found.</summary>
     private const string DeviceList = "{Binding ConnectedDevices}";
 
-    /// <summary>The item template's label binding: the whole device, through the picker converter.</summary>
-    private const string LabelBinding = "{Binding Converter={StaticResource DevicePickerLabel}}";
+    /// <summary>The item template's label binding: the device's own picker label, which it raises
+    /// when its name changes (#776 review).</summary>
+    private const string LabelBinding = "{Binding PickerLabel}";
 
     /// <summary>The item template's tooltip binding: the full serial, in its display form.</summary>
     private const string SerialTooltipBinding = "{Binding DeviceSerialNo, Converter={StaticResource SerialDisplay}}";
@@ -204,7 +203,11 @@ public class DeviceSelectorDisplayNameTests
         }
 
         Assert.Equal(LabelBinding, ItemTemplateText(view).Attribute("Text")?.Value);
-        return (string)new DevicePickerLabelConverter().Convert(device, typeof(string), null, CultureInfo.InvariantCulture);
+        // Read the bound member by reflection, as the binding does, so a type that does not expose it
+        // fails here rather than rendering a blank row.
+        var property = device.GetType().GetProperty(nameof(IStreamingDevice.PickerLabel));
+        Assert.True(property?.CanRead == true, $"{device.GetType().Name} exposes no readable PickerLabel.");
+        return property!.GetValue(device)?.ToString() ?? string.Empty;
     }
 
     /// <summary>The ComboBox's ItemTemplate property element, or null when the view sets none.</summary>

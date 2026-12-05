@@ -2967,6 +2967,11 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             case "SubscribedChannels":
                 ActiveChannels.Clear();
                 ActiveInputChannels.Clear();
+                // A row that names its device follows the device's name; stop that before dropping it.
+                foreach (var row in LegendChannels)
+                {
+                    row.Dispose();
+                }
                 LegendChannels.Clear();
 
                 // Sort channels naturally by name before adding to collections

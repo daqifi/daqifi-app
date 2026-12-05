@@ -59,6 +59,41 @@ public class DeviceLabelsTests
     }
 
     /// <summary>
+    /// A rename reaches the picker and the legend without a reconnect: the device raises both labels
+    /// with the friendly name (#776 review). Before, the picker bound the device object through a
+    /// converter, which no rename re-ran.
+    /// </summary>
+    [Fact]
+    public void A_rename_raises_both_labels_with_the_new_name()
+    {
+        var device = new SerialStreamingDevice("COM9") { DeviceSerialNo = BenchSerial };
+        var raised = new List<string?>();
+        device.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+
+        device.FriendlyName = "Kiln";
+
+        Assert.Contains(nameof(IStreamingDevice.ShortLabel), raised);
+        Assert.Contains(nameof(IStreamingDevice.PickerLabel), raised);
+        Assert.Equal("Kiln", device.ShortLabel);
+        Assert.Equal("Kiln · USB", device.PickerLabel);
+    }
+
+    /// <summary>The serial and type arrive after connect; the labels follow them too.</summary>
+    [Fact]
+    public void A_serial_change_raises_both_labels()
+    {
+        var device = new SerialStreamingDevice("COM9");
+        var raised = new List<string?>();
+        device.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+
+        device.DeviceSerialNo = BenchSerial;
+
+        Assert.Contains(nameof(IStreamingDevice.ShortLabel), raised);
+        Assert.Contains(nameof(IStreamingDevice.PickerLabel), raised);
+        Assert.EndsWith("E898 · USB", device.PickerLabel);
+    }
+
+    /// <summary>
     /// A device that has reported nothing yet still gets a name: its port or IP address, through
     /// <see cref="IStreamingDevice.DeviceDisplayName"/>, never an empty row.
     /// </summary>

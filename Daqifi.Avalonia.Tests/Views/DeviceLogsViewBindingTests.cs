@@ -265,7 +265,7 @@ public class DeviceLogsViewBindingTests
 
         var text = Assert.Single(
             combo.Descendants(), element => element.Name.LocalName == "TextBlock");
-        Assert.Equal("{Binding Converter={StaticResource DevicePickerLabel}}", text.Attribute("Text")?.Value);
+        Assert.Equal("{Binding PickerLabel}", text.Attribute("Text")?.Value);
         Assert.Equal(
             "{Binding DeviceSerialNo, Converter={StaticResource SerialDisplay}}",
             text.Attribute("ToolTip.Tip")?.Value);

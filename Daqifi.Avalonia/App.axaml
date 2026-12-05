@@ -73,8 +73,6 @@
             <!-- Stored serials stay decimal (session key, profile identity); every serial
                  binding shows the *IDN? hex form through this (#493). -->
             <converters:SerialDisplayConverter x:Key="SerialDisplay"/>
-            <!-- A device in a picker: short name and connection, "Nyquist 1 E898 · USB" (#776). -->
-            <converters:DevicePickerLabelConverter x:Key="DevicePickerLabel"/>
         </ResourceDictionary>
     </Application.Resources>
 </Application>

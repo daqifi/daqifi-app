@@ -256,8 +256,14 @@ internal sealed class ScriptedDevice : IStreamingDevice
             _friendlyName = value;
             OnPropertyChanged();
             OnPropertyChanged(nameof(DeviceDisplayName));
+            OnPropertyChanged(nameof(ShortLabel));
+            OnPropertyChanged(nameof(PickerLabel));
         }
     }
+
+    public string ShortLabel => DeviceLabels.For(this);
+
+    public string PickerLabel => DeviceLabels.WithConnection(this);
 
     private string _friendlyName = string.Empty;
 

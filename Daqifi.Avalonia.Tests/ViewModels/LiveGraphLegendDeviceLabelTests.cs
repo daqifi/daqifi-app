@@ -54,6 +54,31 @@ public class LiveGraphLegendDeviceLabelTests
     }
 
     /// <summary>
+    /// A rename reaches an existing row without a channel change (#776 review), and a disposed row
+    /// (one the legend replaced) no longer follows the device.
+    /// </summary>
+    [Fact]
+    public void A_rename_updates_the_row_until_the_row_is_disposed()
+    {
+        var bench = new SerialStreamingDevice("COM9") { DeviceSerialNo = FirstSerial };
+        var other = new SerialStreamingDevice("COM10") { DeviceSerialNo = SecondSerial };
+        var rows = LegendChannelViewModel.CreateRows(
+            [Channel("AI0", FirstSerial, 0), Channel("AI0", SecondSerial, 0)], [bench, other]);
+        var raised = new List<string?>();
+        rows[0].PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+
+        bench.FriendlyName = "Kiln";
+
+        Assert.Equal("Kiln", rows[0].DeviceLabel);
+        Assert.Equal(new string?[] { nameof(LegendChannelViewModel.DeviceLabel) }, raised);
+
+        rows[0].Dispose();
+        bench.FriendlyName = "Oven";
+
+        Assert.Equal("Kiln", rows[0].DeviceLabel);
+    }
+
+    /// <summary>
     /// A channel whose device is not in the connected list (it is leaving) still gets a short name,
     /// from the part number and serial the channel holds.
     /// </summary>

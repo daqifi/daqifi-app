@@ -239,7 +239,7 @@
                      tooltip (issue #776). The template is also the selection box's. -->
                 <ComboBox.ItemTemplate>
                     <DataTemplate>
-                        <TextBlock Text="{Binding Converter={StaticResource DevicePickerLabel}}"
+                        <TextBlock Text="{Binding PickerLabel}"
                                    ToolTip.Tip="{Binding DeviceSerialNo, Converter={StaticResource SerialDisplay}}"/>
                     </DataTemplate>
                 </ComboBox.ItemTemplate>
