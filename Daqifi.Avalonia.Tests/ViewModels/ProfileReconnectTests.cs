@@ -60,15 +60,18 @@ public sealed class ProfileReconnectTests : IDisposable
     /// Connects a device. <paramref name="startRate"/> stands for a rate the connect puts on the
     /// device before it is listed, such as the remembered rate of PR #809.
     /// </summary>
-    private BenchDevice Connect(string serial, int startRate = 100)
+    private BenchDevice Connect(string serial, int startRate = 100, params string[] names) =>
+        Connect(serial, 4, startRate, names);
+
+    private BenchDevice Connect(string serial, int inputs, int startRate, params string[] names)
     {
-        var device = new BenchDevice(4) { Name = serial, DeviceSerialNo = serial, MacAddress = "" };
+        var device = new BenchDevice(inputs) { Name = serial, DeviceSerialNo = serial, MacAddress = "" };
         _created.Add(device);
         device.Metadata = device.Metadata with { Capabilities = new DeviceCapabilities { MaximumSampleRateHz = 1000 } };
         device.Metadata = device.Metadata with { PartNumber = "Nq1" };
-        for (var i = 0; i < 4; i++)
+        for (var i = 0; i < inputs; i++)
         {
-            device.AddAnalogInput(i, $"AI{i}");
+            device.AddAnalogInput(i, names.Length > i ? names[i] : $"AI{i}");
         }
         device.StreamingFrequency = startRate;
         ConnectionManager.Instance.RegisterConnectedDevice(device);
@@ -97,15 +100,20 @@ public sealed class ProfileReconnectTests : IDisposable
         }
     }
 
-    /// <summary>A profile captured from <paramref name="device"/> at 10 Hz with AI1 and AI3 on, then activated.</summary>
-    private async Task<Profile> ActivateTenHertzProfile(BenchDevice device, string name)
+    /// <summary>
+    /// A profile captured from <paramref name="device"/> at 10 Hz with <paramref name="channels"/>
+    /// on (AI1 and AI3 when none are named), changed by <paramref name="edit"/>, then activated.
+    /// </summary>
+    private async Task<Profile> ActivateTenHertzProfile(
+        BenchDevice device, string name, Action<Profile>? edit = null, params string[] channels)
     {
-        Enable(device, "AI1", "AI3");
+        Enable(device, channels.Length > 0 ? channels : ["AI1", "AI3"]);
         device.StreamingFrequency = 10;
         var before = LoggingManager.Instance.SubscribedProfiles.ToList();
         _pane.NewProfileName = name;
         _pane.SaveCurrentSettingsCommand.Execute(null);
         var profile = LoggingManager.Instance.SubscribedProfiles.Except(before).Single();
+        edit?.Invoke(profile);
 
         // Something else on the device first, so the activation has to change it.
         foreach (var channel in device.DataChannels.ToList()) LoggingManager.Instance.Unsubscribe(channel);
@@ -141,7 +149,7 @@ public sealed class ProfileReconnectTests : IDisposable
         Assert.Equal(["AI1", "AI3"], ActiveNames(again));
         Assert.Equal(["AI1", "AI3"], SubscribedNames(again));
         Assert.Equal("10", again.LastAdcMask()); // AI1 | AI3 reached the board
-        Assert.Same(again, Assert.Single(profile.ActivatedDevices));
+        Assert.Same(again, Assert.Single(profile.ActivatedDevices).Device);
     }
 
     [Fact]
@@ -176,12 +184,79 @@ public sealed class ProfileReconnectTests : IDisposable
         Disconnect(away);
         await _pane.ActivateProfileCommand.ExecuteAsync(profile);
         Assert.True(profile.IsProfileActive);
-        Assert.Same(present, Assert.Single(profile.ActivatedDevices));
+        Assert.Same(present, Assert.Single(profile.ActivatedDevices).Device);
 
         var later = Connect("RECONNECT-829-AWAY", startRate: 500);
 
         Assert.Equal(500, later.StreamingFrequency);
         Assert.Empty(ActiveNames(later));
+    }
+
+    /// <summary>
+    /// Review of PR #831: a profile entry with no serial number or MAC address found its board by
+    /// model at the activation. Once a second board of that model is connected, matching the entry
+    /// again finds neither, so the board that connected again must get what the activation gave it.
+    /// </summary>
+    [Fact]
+    public async Task A_board_matched_by_model_at_the_activation_gets_the_profile_again_beside_a_second_board()
+    {
+        var first = Connect("RECONNECT-829-M");
+        var profile = await ActivateTenHertzProfile(first, "Reconnect model only", p =>
+        {
+            var entry = Assert.Single(p.Devices);
+            entry.DeviceSerialNo = "";
+            entry.MacAddress = "";
+        });
+        var second = Connect("RECONNECT-829-M2", startRate: 200);
+
+        Disconnect(first);
+        var again = Connect("RECONNECT-829-M", startRate: 500);
+
+        Assert.Equal(10, again.StreamingFrequency);
+        Assert.Equal(["AI1", "AI3"], ActiveNames(again));
+        Assert.Equal(200, second.StreamingFrequency);
+        Assert.Empty(ActiveNames(second));
+        Assert.True(profile.IsProfileActive);
+    }
+
+    /// <summary>
+    /// Review of PR #831: an older profile (no input numbers) names AI1 by its label "Temp". When the
+    /// board comes back with AI0 also labelled "Temp", the input the activation turned on is turned
+    /// on again, not the first channel of that label.
+    /// </summary>
+    [Fact]
+    public async Task The_input_turned_on_at_the_activation_is_turned_on_again_when_a_label_is_now_shared()
+    {
+        var first = Connect("RECONNECT-829-T", 100, "AI0", "Temp", "AI2", "AI3");
+        await ActivateTenHertzProfile(first, "Reconnect older profile", p =>
+        {
+            foreach (var channel in p.Devices.SelectMany(d => d.Channels)) channel.Index = null;
+        }, "Temp");
+        Assert.Equal([1], first.DataChannels.Where(c => c.IsActive).Select(c => c.Index).ToArray());
+
+        Disconnect(first);
+        var again = Connect("RECONNECT-829-T", 500, "Temp", "Temp", "AI2", "AI3");
+
+        Assert.Equal([1], again.DataChannels.Where(c => c.IsActive).Select(c => c.Index).ToArray());
+        Assert.Equal("2", again.LastAdcMask()); // AI1 only reached the board
+        Assert.Equal(10, again.StreamingFrequency);
+    }
+
+    /// <summary>
+    /// A board that comes back without an input the activation turned on is left as it connected,
+    /// rather than cleared and given only part of the profile.
+    /// </summary>
+    [Fact]
+    public async Task A_board_that_comes_back_without_an_input_of_the_profile_is_not_changed()
+    {
+        var first = Connect("RECONNECT-829-I");
+        await ActivateTenHertzProfile(first, "Reconnect missing input"); // AI1 and AI3
+
+        Disconnect(first);
+        var again = Connect("RECONNECT-829-I", inputs: 2, startRate: 500);
+
+        Assert.Equal(500, again.StreamingFrequency);
+        Assert.Empty(ActiveNames(again));
     }
 
     [Fact]

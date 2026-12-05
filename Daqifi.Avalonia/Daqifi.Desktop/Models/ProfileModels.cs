@@ -23,15 +23,31 @@ public partial class Profile : ObservableObject
     private ObservableCollection<ProfileDevice> devices;
 
     /// <summary>
-    /// The connected devices that the last activation configured, or empty while the profile is
-    /// off. Not saved. Turning the profile off clears these devices, not the devices it would match
+    /// The connected devices that the last activation configured, each with the rate and the
+    /// inputs it was given, or empty while the profile is off. Not saved. Turning the profile off clears these devices, not the devices it would match
     /// now: a board with no serial number and no MAC address cannot be found again by matching once
     /// a second such board is connected or the first is replaced (PR #678 review). It is kept here,
     /// not in the pane, because the phone makes a new pane each time its Profiles view opens.
     /// </summary>
+    /// <remarks>
+    /// A board that connects again gets back the same rate and inputs (#829). Not the profile
+    /// entry matched again: an entry with no serial number or MAC address cannot find its board
+    /// once a second board of the model is connected, and an older entry that names a channel only
+    /// by its label can turn on a different input when two channels now share that label.
+    /// </remarks>
     // Downstream-only: no upstream counterpart.
-    internal List<Daqifi.Desktop.Device.IStreamingDevice> ActivatedDevices { get; } = [];
+    internal List<ActivatedDevice> ActivatedDevices { get; } = [];
 }
+
+/// <summary>A device that a profile activation configured, and the rate and inputs it gave the device.</summary>
+/// <param name="Device">The device object the activation configured.</param>
+/// <param name="SamplingFrequency">The rate it set.</param>
+/// <param name="Inputs">The channels it turned on, by channel type and input number.</param>
+// Downstream-only: no upstream counterpart.
+internal sealed record ActivatedDevice(
+    Daqifi.Desktop.Device.IStreamingDevice Device,
+    int SamplingFrequency,
+    IReadOnlyList<(string Type, int Index)> Inputs);
 
 // @port: Daqifi.Desktop.Models.ProfileDevice
 public partial class ProfileDevice : ObservableObject
