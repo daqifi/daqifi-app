@@ -1,0 +1,254 @@
+using Daqifi.Core.Device;
+using Daqifi.Core.Device.Network;
+using Daqifi.Avalonia.Tests.Device;
+using Daqifi.Desktop.Device;
+using Daqifi.Desktop.Device.SerialDevice;
+using Daqifi.Desktop.ViewModels;
+using Xunit;
+using ConnectionType = Daqifi.Desktop.Device.ConnectionType;
+
+namespace Daqifi.Avalonia.Tests.ViewModels;
+
+/// <summary>
+/// Issue #775: the NETWORK section of the device drawer showed the stored WiFi settings and
+/// nothing about what the WiFi does now. A board with a stored network that had not joined it
+/// looked the same as a board on the network.
+/// </summary>
+/// <remarks>
+/// <para>
+/// The state comes from Daqifi.Core's <c>GetWifiLinkStateAsync</c> (firmware 3.9.0 and later).
+/// These tests replace only that query (<see cref="ScriptedWifiDevice"/>), so the device's own
+/// gates, its error handling and the drawer's reads run as they do in the app.
+/// </para>
+/// <para>
+/// In <see cref="ConnectionManagerSingletonCollection"/> because <see cref="DevicesPaneViewModel"/>
+/// rebuilds its tiles when <c>ConnectionManager.Instance</c> changes, and a rebuild closes a drawer
+/// whose device is not connected.
+/// </para>
+/// </remarks>
+[Collection(ConnectionManagerSingletonCollection.Name)]
+public class DrawerWifiStatusTests
+{
+    private const string Address = "192.168.1.50";
+
+    /// <summary>A deadlock guard for the poll tests, not a timing assertion.</summary>
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(30);
+
+    #region The text for each state
+    [Theory]
+    [InlineData(WifiLinkState.Connected, "Connected · " + Address)]
+    [InlineData(WifiLinkState.AccessPointIdle, "Own network on, nobody joined · " + Address)]
+    [InlineData(WifiLinkState.NoLink, "Not connected to WiFi")]
+    [InlineData(WifiLinkState.Initializing, "WiFi is starting")]
+    [InlineData(WifiLinkState.InitializationFault, "WiFi module fault: it does not start")]
+    [InlineData(WifiLinkState.Unavailable, "WiFi is off")]
+    public async Task Each_state_the_device_reports_has_its_own_line(WifiLinkState state, string expected)
+    {
+        var device = new ScriptedWifiDevice(state) { IpAddress = Address };
+
+        await device.RefreshWifiLinkStateAsync();
+
+        Assert.Equal(expected, DevicesPaneViewModel.DescribeWifiStatus(device));
+    }
+
+    /// <summary>
+    /// Firmware writes <c>0.0.0.0</c> when the link goes down. That is no address, so the line
+    /// must not show it as one.
+    /// </summary>
+    [Theory]
+    [InlineData("0.0.0.0")]
+    [InlineData("")]
+    public async Task A_link_with_no_address_shows_no_address(string reported)
+    {
+        var device = new ScriptedWifiDevice(WifiLinkState.Connected) { IpAddress = reported };
+
+        await device.RefreshWifiLinkStateAsync();
+
+        Assert.Equal("Connected", DevicesPaneViewModel.DescribeWifiStatus(device));
+    }
+
+    [Fact]
+    public void A_device_on_wifi_is_connected_at_the_address_the_app_uses()
+    {
+        var device = new RecordingStreamingDevice(connectionType: ConnectionType.Wifi) { IpAddress = Address };
+
+        Assert.Equal("Connected · " + Address, DevicesPaneViewModel.DescribeWifiStatus(device));
+    }
+
+    [Fact]
+    public void A_state_that_is_not_known_hides_the_line()
+    {
+        var device = new ScriptedWifiDevice(WifiLinkState.Connected) { IpAddress = Address };
+
+        // Not read yet.
+        Assert.Null(DevicesPaneViewModel.DescribeWifiStatus(device));
+        Assert.Null(DevicesPaneViewModel.DescribeWifiStatus(null));
+    }
+    #endregion
+
+    #region What the device asks, and what it does with a refusal
+    /// <summary>
+    /// Older firmware, a refused query or no answer: the line goes away. The read must not throw,
+    /// because the drawer and the apply command start it and neither can do anything with a fault.
+    /// </summary>
+    [Fact]
+    public async Task A_refused_query_clears_the_state_and_does_not_throw()
+    {
+        var device = new ScriptedWifiDevice(WifiLinkState.NoLink);
+        await device.RefreshWifiLinkStateAsync();
+        Assert.Equal(WifiLinkState.NoLink, device.WifiLinkState);
+
+        device.Refusal = new DeviceCommandFailedException("SYSTem:COMMunicate:LAN:CONnected?", "no answer");
+        await device.RefreshWifiLinkStateAsync();
+
+        Assert.Null(device.WifiLinkState);
+    }
+
+    /// <summary>
+    /// Each query is a text exchange, which pauses the decoding of a stream. A streaming device is
+    /// therefore not asked, and the state it had is no longer known.
+    /// </summary>
+    [Fact]
+    public async Task A_streaming_device_is_not_asked()
+    {
+        var device = new ScriptedWifiDevice(WifiLinkState.NoLink);
+        await device.RefreshWifiLinkStateAsync();
+
+        device.IsStreaming = true;
+        await device.RefreshWifiLinkStateAsync();
+
+        Assert.Equal(1, device.Reads);
+        Assert.Null(device.WifiLinkState);
+    }
+    #endregion
+
+    #region The drawer
+    [Fact]
+    public void Opening_the_drawer_reads_the_state_and_shows_it()
+    {
+        var device = new ScriptedWifiDevice(WifiLinkState.NoLink);
+        using var pane = new DevicesPaneViewModel(shell: null);
+
+        pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(device));
+
+        Assert.Equal(1, device.Reads);
+        Assert.Equal("Not connected to WiFi", pane.WifiStatusText);
+    }
+
+    /// <summary>
+    /// The line is a binding. A value that changes with no notification is a line that never
+    /// changes on the screen.
+    /// </summary>
+    [Fact]
+    public async Task A_new_state_tells_the_drawer()
+    {
+        var device = new ScriptedWifiDevice(WifiLinkState.NoLink) { IpAddress = Address };
+        using var pane = new DevicesPaneViewModel(shell: null);
+        pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(device));
+        var raised = new List<string?>();
+        pane.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+
+        device.Script.Enqueue(WifiLinkState.Connected);
+        await device.RefreshWifiLinkStateAsync();
+
+        Assert.Contains(nameof(DevicesPaneViewModel.WifiStatusText), raised);
+        Assert.Equal("Connected · " + Address, pane.WifiStatusText);
+    }
+
+    /// <summary>
+    /// After APPLY NETWORK SETTINGS the device restarts its WiFi and needs some seconds to join.
+    /// The drawer reads the state again until the device has a link, so the line ends on the result
+    /// and not on the state from before the apply.
+    /// </summary>
+    [Fact]
+    public async Task After_apply_the_drawer_reads_again_until_the_device_has_a_link()
+    {
+        var shell = new DaqifiViewModel(new NullDialogService());
+        var device = new ScriptedWifiDevice(WifiLinkState.NoLink) { IpAddress = Address };
+        using var pane = new DevicesPaneViewModel(shell)
+        {
+            WifiStatusPollInterval = TimeSpan.FromMilliseconds(1),
+        };
+        pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(device));
+        Assert.Equal(1, device.Reads);
+
+        device.Script.Enqueue(WifiLinkState.Initializing);
+        device.Script.Enqueue(WifiLinkState.NoLink);
+        device.Script.Enqueue(WifiLinkState.Connected);
+        shell.NetworkSettingsApplied = true;
+
+        await WaitFor(() => device.WifiLinkState == WifiLinkState.Connected, "The poll must reach the link.");
+        Assert.Equal("Connected · " + Address, pane.WifiStatusText);
+
+        // And it stops there: the script holds Connected, so a poll that went on would read again.
+        await Task.Delay(TimeSpan.FromMilliseconds(100));
+        Assert.Equal(4, device.Reads);
+    }
+
+    [Fact]
+    public async Task Closing_the_drawer_stops_the_poll()
+    {
+        var shell = new DaqifiViewModel(new NullDialogService());
+        var device = new ScriptedWifiDevice(WifiLinkState.NoLink);
+        using var pane = new DevicesPaneViewModel(shell)
+        {
+            WifiStatusPollInterval = TimeSpan.FromMilliseconds(1),
+        };
+        pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(device));
+        shell.NetworkSettingsApplied = true;
+        await WaitFor(() => device.Reads > 3, "The poll must start.");
+
+        pane.CloseSettingsCommand.Execute(null);
+        var readsAtClose = device.Reads;
+        await Task.Delay(TimeSpan.FromMilliseconds(200));
+
+        // One read may already be in flight when the drawer closes.
+        Assert.InRange(device.Reads, readsAtClose, readsAtClose + 1);
+    }
+    #endregion
+
+    private static async Task WaitFor(Func<bool> reached, string because)
+    {
+        var deadline = DateTime.UtcNow + Patience;
+        while (DateTime.UtcNow < deadline)
+        {
+            if (reached()) return;
+            await Task.Delay(TimeSpan.FromMilliseconds(5));
+        }
+
+        Assert.Fail(because);
+    }
+
+    /// <summary>
+    /// A USB device whose WiFi query answers from a script instead of a transport. The last
+    /// state in the script stays the answer.
+    /// </summary>
+    private sealed class ScriptedWifiDevice : SerialStreamingDevice
+    {
+        private WifiLinkState _last;
+        private int _reads;
+
+        public ScriptedWifiDevice(WifiLinkState first) : base("COM-TEST-775")
+        {
+            _last = first;
+        }
+
+        public Queue<WifiLinkState> Script { get; } = new();
+
+        public Exception? Refusal { get; set; }
+
+        public int Reads => Volatile.Read(ref _reads);
+
+        protected override Task<WifiLinkState?> ReadWifiLinkStateAsync(CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref _reads);
+            if (Refusal is not null) throw Refusal;
+            lock (Script)
+            {
+                if (Script.Count > 0) _last = Script.Dequeue();
+            }
+
+            return Task.FromResult<WifiLinkState?>(_last);
+        }
+    }
+}
