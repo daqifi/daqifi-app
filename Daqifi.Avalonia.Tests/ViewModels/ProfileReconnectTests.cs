@@ -159,6 +159,31 @@ public sealed class ProfileReconnectTests : IDisposable
         Assert.Empty(SubscribedNames(other));
     }
 
+    /// <summary>
+    /// Only a board that the activation configured is configured again. A board the profile names
+    /// but that was away at the activation (#530) is not changed when it connects later; the user
+    /// activates the profile again for it.
+    /// </summary>
+    [Fact]
+    public async Task A_board_that_was_away_at_the_activation_does_not_get_the_profile_when_it_connects()
+    {
+        var present = Connect("RECONNECT-829-P");
+        var away = Connect("RECONNECT-829-AWAY");
+        Enable(away, "AI2");
+        var profile = await ActivateTenHertzProfile(present, "Reconnect away board");
+        Assert.Equal(2, profile.Devices.Count);
+        await _pane.ActivateProfileCommand.ExecuteAsync(profile); // off, to activate without the second board
+        Disconnect(away);
+        await _pane.ActivateProfileCommand.ExecuteAsync(profile);
+        Assert.True(profile.IsProfileActive);
+        Assert.Same(present, Assert.Single(profile.ActivatedDevices));
+
+        var later = Connect("RECONNECT-829-AWAY", startRate: 500);
+
+        Assert.Equal(500, later.StreamingFrequency);
+        Assert.Empty(ActiveNames(later));
+    }
+
     [Fact]
     public async Task A_deactivated_profile_is_not_applied_when_its_board_connects_again()
     {
