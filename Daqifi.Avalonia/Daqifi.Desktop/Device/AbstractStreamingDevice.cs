@@ -399,6 +399,19 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     // with neither event.
     private DateTime? _gapFrameTimestamp;
 
+    // The device counter of the frame Core is decoding, when that frame is a digital-only time
+    // point in a session with analog channels (issue #817); otherwise null. The digital samples
+    // of such a frame are not published, so every channel has one sample per analog time point.
+    // This is the rule the SD import applies (#800). Set at the start of each frame, by the same
+    // two events that clear _gapFrameTimestamp, and read on Core's consumer thread.
+    private uint? _digitalOnlyFrameCounter;
+
+    // True when Core found a gap on a digital-only time point, whose samples are not published
+    // (issue #817, review of PR #823). The first sample published after it moves the gap mark to
+    // its own frame, so the plot still breaks the line. Not set before the first raw frame of the
+    // session: the warm-up frames come before it, and no line is drawn yet that a break could split.
+    private bool _gapMarkCarried;
+
     // The device counter on the last stream frame of this session, for DeviceMessage.Rollover.
     private bool _hasSeenStreamFrameCounter;
     private uint _lastStreamFrameCounter;
@@ -1209,6 +1222,11 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     {
         // First: a subscriber to the notice below that throws must not cost the plot its line break.
         _gapFrameTimestamp = e.Timestamp;
+        if (_hasSeenStreamFrameCounter && e.DeviceTimestamp == _digitalOnlyFrameCounter)
+        {
+            _gapMarkCarried = true;
+        }
+
         ReportStreamGap(e);
     }
 
@@ -1303,7 +1321,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
     /// <summary>
     /// Ends the gap mark of the frame before, when Core holds back a frame (second review of PR
-    /// #651).
+    /// #651), and marks a warm-up frame as a time point with no analog sample (issue #817).
     /// </summary>
     /// <remarks>
     /// For the firmware's short warm-up frame (issue #351), Core raises this event in place of the
@@ -1316,6 +1334,12 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     private void OnCoreStreamFrameDiscarded(object? sender, StreamFrameDiscardedEventArgs e)
     {
         _gapFrameTimestamp = null;
+
+        // Core withholds the warm-up frame's analog values only when analog channels are enabled,
+        // and then decodes its digital values: a digital-only time point (issue #817).
+        _digitalOnlyFrameCounter = e.Reason == StreamFrameDiscardReason.PartialAnalogFrame
+            ? e.DeviceTimestamp
+            : null;
     }
 
     /// <summary>
@@ -1590,6 +1614,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         // the same timestamp as the gap frame. For a frame that Core holds back,
         // OnCoreStreamFrameDiscarded does this.
         _gapFrameTimestamp = null;
+        _digitalOnlyFrameCounter = IsDigitalOnlyTimePoint(message) ? message.MsgTimeStamp : null;
 
         if (!IsStreaming || Mode != DeviceMode.StreamToApp)
         {
@@ -1721,6 +1746,33 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         }
 
         return Math.Min(analogValues, enabledAnalog) + digitalInputs;
+    }
+
+    /// <summary>
+    /// Whether a raw frame is a digital-only time point in a session with analog channels
+    /// (issue #817): it carries digital data and no analog values, and an analog channel is
+    /// enabled. Its digital samples are not published.
+    /// </summary>
+    /// <remarks>
+    /// A session with no enabled analog channel is a digital-only session, and every frame is a
+    /// time point. The channel list is read only for a frame with no analog values, so a
+    /// frame with analog values costs nothing more.
+    /// </remarks>
+    /// <param name="message">The frame that just arrived.</param>
+    private bool IsDigitalOnlyTimePoint(DaqifiOutMessage message)
+    {
+        if (message.DigitalData.Length == 0
+            || message.AnalogInData.Count > 0
+            || message.AnalogInDataFloat.Count > 0)
+        {
+            return false;
+        }
+
+        lock (_coreSampleSubscriptions)
+        {
+            return _coreSampleSubscriptions.Any(
+                subscription => subscription.Channel.IsEnabled && subscription.Channel.Type == ChannelType.Analog);
+        }
     }
 
     /// <summary>
@@ -1874,7 +1926,9 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// (issue #295), because Core passes NaN and infinity through. It publishes a digital sample
     /// only on an input-direction channel, because an output channel shows the commanded state;
     /// Core 1.9.1 already skips output channels, and Core 1.10.0 stops doing so. And it wraps the
-    /// value with the device and channel identity the loggers key on.
+    /// value with the device and channel identity the loggers key on. It also publishes no digital
+    /// sample of a time point that has no analog sample, in a session with analog channels
+    /// (issue #817; see <see cref="IsDigitalOnlyTimePoint"/>).
     /// </para>
     /// </remarks>
     /// <param name="channel">The app channel that wraps the Core channel the sample came from.</param>
@@ -1910,7 +1964,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     }
 
     /// <summary>
-    /// The body of <see cref="PublishCoreSample"/>: the app's three rules, then the publish.
+    /// The body of <see cref="PublishCoreSample"/>: the app's rules, then the publish.
     /// </summary>
     private void PublishToChannel(IChannel channel, Daqifi.Core.Channel.IDataSample coreSample, bool isAnalog)
     {
@@ -1946,6 +2000,21 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         {
             // Output-direction channels display the commanded state, not streamed data.
             return;
+        }
+        else if (coreSample.DeviceTimestamp == _digitalOnlyFrameCounter)
+        {
+            // A time point with no analog sample (issue #817). In a session with analog channels
+            // it gave each digital channel one row more than each analog channel, and the CSV a
+            // first row with empty analog cells. The SD import applies the same rule (#800).
+            return;
+        }
+
+        if (_gapMarkCarried)
+        {
+            // The gap frame published nothing (issue #817), so its mark moves to this frame. The
+            // other samples of this frame have the same timestamp and get the mark too.
+            _gapFrameTimestamp = coreSample.Timestamp;
+            _gapMarkCarried = false;
         }
 
         channel.ActiveSample = new DataSample(this, channel, coreSample.Timestamp, value)
@@ -2357,6 +2426,8 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         // leftover-frame gate and first-frame hold before it sends the start (issue #440). The
         // per-frame bookkeeping kept here starts afresh too, before Core can decode a frame.
         _gapFrameTimestamp = null;
+        _digitalOnlyFrameCounter = null;
+        _gapMarkCarried = false;
         _hasSeenStreamFrameCounter = false;
         _frameInProgress = null;
         // Interlocked, because a 64-bit assignment is not guaranteed atomic on a 32-bit
