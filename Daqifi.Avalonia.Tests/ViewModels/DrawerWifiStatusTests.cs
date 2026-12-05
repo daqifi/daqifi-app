@@ -1,3 +1,4 @@
+using System.Net;
 using Daqifi.Core.Device;
 using Daqifi.Core.Device.Network;
 using Daqifi.Avalonia.Tests.Device;
@@ -163,7 +164,7 @@ public class DrawerWifiStatusTests
     public void Opening_the_drawer_reads_the_state_and_shows_it()
     {
         var device = new ScriptedWifiDevice(WifiLinkState.NoLink);
-        using var pane = new DevicesPaneViewModel(shell: null);
+        using var pane = new DevicesPaneViewModel(shell: null) { ProbeReachableAsync = NoAnswer };
 
         pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(device));
 
@@ -179,7 +180,7 @@ public class DrawerWifiStatusTests
     public void No_read_occurs_during_a_firmware_update()
     {
         var device = new ScriptedWifiDevice(WifiLinkState.NoLink);
-        using var pane = new DevicesPaneViewModel(shell: null);
+        using var pane = new DevicesPaneViewModel(shell: null) { ProbeReachableAsync = NoAnswer };
         ConnectionManager.Instance.DeviceBeingUpdated = device;
         try
         {
@@ -201,7 +202,7 @@ public class DrawerWifiStatusTests
     public async Task A_new_state_tells_the_drawer()
     {
         var device = new ScriptedWifiDevice(WifiLinkState.NoLink) { IpAddress = Address };
-        using var pane = new DevicesPaneViewModel(shell: null);
+        using var pane = new DevicesPaneViewModel(shell: null) { ProbeReachableAsync = NoAnswer };
         pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(device));
         var raised = new List<string?>();
         pane.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
@@ -225,6 +226,7 @@ public class DrawerWifiStatusTests
         var device = new ScriptedWifiDevice(WifiLinkState.NoLink) { IpAddress = Address };
         using var pane = new DevicesPaneViewModel(shell)
         {
+            ProbeReachableAsync = NoAnswer,
             WifiStatusPollInterval = TimeSpan.FromMilliseconds(1),
         };
         pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(device));
@@ -255,6 +257,7 @@ public class DrawerWifiStatusTests
         var device = new ScriptedWifiDevice(WifiLinkState.NoLink);
         using var pane = new DevicesPaneViewModel(shell)
         {
+            ProbeReachableAsync = NoAnswer,
             WifiStatusPollInterval = TimeSpan.FromMilliseconds(1),
         };
         pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(device));
@@ -282,6 +285,7 @@ public class DrawerWifiStatusTests
         var device = new ScriptedWifiDevice(WifiLinkState.Initializing);
         using var pane = new DevicesPaneViewModel(shell)
         {
+            ProbeReachableAsync = NoAnswer,
             WifiStatusPollInterval = TimeSpan.FromMilliseconds(1),
             WifiStatusPollDuration = TimeSpan.FromMilliseconds(200),
         };
@@ -302,6 +306,7 @@ public class DrawerWifiStatusTests
         var device = new ScriptedWifiDevice(WifiLinkState.NoLink);
         using var pane = new DevicesPaneViewModel(shell)
         {
+            ProbeReachableAsync = NoAnswer,
             WifiStatusPollInterval = TimeSpan.FromMilliseconds(1),
         };
         pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(device));
@@ -316,6 +321,107 @@ public class DrawerWifiStatusTests
         Assert.InRange(device.Reads, readsAtClose, readsAtClose + 1);
     }
     #endregion
+
+    #region Reachability from this computer (real-device check of PR #786)
+    [Fact]
+    public async Task A_joined_device_that_answers_the_probe_is_reachable()
+    {
+        var device = new ScriptedWifiDevice(WifiLinkState.Connected) { IpAddress = Address };
+        var probed = new List<IPAddress>();
+        using var pane = new DevicesPaneViewModel(shell: null)
+        {
+            ProbeReachableAsync = (ip, _) => { probed.Add(ip); return Task.FromResult(true); },
+        };
+
+        pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(device));
+        await WaitFor(() => probed.Count == 1, "A joined device must be probed.");
+
+        Assert.Equal(IPAddress.Parse(Address), probed[0]);
+        Assert.Equal("Joined WiFi · " + Address + " · Reachable from this computer", pane.WifiStatusText);
+    }
+
+    /// <summary>
+    /// The bench board: it reports a joined network and an address, and answers nothing from this
+    /// computer. The line must say so, which is the case issue #775 is about.
+    /// </summary>
+    [Fact]
+    public async Task A_joined_device_that_does_not_answer_is_not_reachable()
+    {
+        var device = new ScriptedWifiDevice(WifiLinkState.Connected) { IpAddress = Address };
+        using var pane = new DevicesPaneViewModel(shell: null)
+        {
+            ProbeReachableAsync = (_, _) => Task.FromResult(false),
+        };
+        var raised = new List<string?>();
+        pane.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+
+        pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(device));
+        await WaitFor(
+            () => pane.WifiStatusText?.EndsWith("Not reachable from this computer") == true,
+            "A failed probe must show on the line.");
+
+        Assert.Equal(Joined + " · Not reachable from this computer", pane.WifiStatusText);
+        Assert.Contains(nameof(DevicesPaneViewModel.WifiStatusText), raised);
+    }
+
+    /// <summary>A probe that faults is no answer: the line stays as the device reports it.</summary>
+    [Fact]
+    public async Task A_probe_that_faults_leaves_the_reported_state()
+    {
+        var device = new ScriptedWifiDevice(WifiLinkState.Connected) { IpAddress = Address };
+        var calls = 0;
+        using var pane = new DevicesPaneViewModel(shell: null)
+        {
+            ProbeReachableAsync = (_, _) => { calls++; return Task.FromException<bool>(new System.Net.Sockets.SocketException()); },
+        };
+
+        pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(device));
+        await WaitFor(() => calls == 1, "The probe must run.");
+
+        Assert.Equal(Joined, pane.WifiStatusText);
+    }
+
+    /// <summary>
+    /// Only a device that reports a joined network is probed. Its own access point is reachable
+    /// only from a computer on that network, and the other states have no address to ask.
+    /// </summary>
+    [Theory]
+    [InlineData(WifiLinkState.AccessPointIdle)]
+    [InlineData(WifiLinkState.NoLink)]
+    [InlineData(WifiLinkState.Unavailable)]
+    public void A_device_that_is_not_joined_is_not_probed(WifiLinkState state)
+    {
+        var device = new ScriptedWifiDevice(state) { IpAddress = Address };
+        var calls = 0;
+        using var pane = new DevicesPaneViewModel(shell: null)
+        {
+            ProbeReachableAsync = (_, _) => { calls++; return Task.FromResult(true); },
+        };
+
+        pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(device));
+
+        Assert.Equal(0, calls);
+    }
+
+    [Fact]
+    public async Task Each_probe_answer_has_its_own_line()
+    {
+        var device = new ScriptedWifiDevice(WifiLinkState.Connected) { IpAddress = Address };
+        await device.RefreshWifiLinkStateAsync();
+
+        Assert.Equal(Joined, DevicesPaneViewModel.DescribeWifiStatus(device, reachable: null));
+        Assert.Equal(
+            "Joined WiFi · " + Address + " · Reachable from this computer",
+            DevicesPaneViewModel.DescribeWifiStatus(device, reachable: true));
+        Assert.Equal(
+            Joined + " · Not reachable from this computer",
+            DevicesPaneViewModel.DescribeWifiStatus(device, reachable: false));
+    }
+    #endregion
+
+    /// <summary>A probe that never answers, so the tests above send no packet.</summary>
+    private static Task<bool> NoAnswer(IPAddress address, CancellationToken token) =>
+        Task.FromException<bool>(new InvalidOperationException("No network in unit tests."));
 
     private static async Task WaitFor(Func<bool> reached, string because)
     {

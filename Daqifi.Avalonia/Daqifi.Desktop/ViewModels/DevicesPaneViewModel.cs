@@ -5,9 +5,11 @@
 
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Net;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using WifiDeviceFinder = Daqifi.Core.Device.Discovery.WifiDeviceFinder;
 using Daqifi.Core.Device.Network;
 using Daqifi.Core.Firmware;
 using Daqifi.Desktop.Device;
@@ -189,12 +191,40 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
 
     private CancellationTokenSource? _wifiStatusPoll;
 
+    /// <summary>How long the reachability probe waits for the device to answer.</summary>
+    private static readonly TimeSpan ReachabilityProbeTimeout = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    /// Asks the address a USB device reports whether it answers this computer. The default sends
+    /// one unicast UDP discovery query (Daqifi.Core <c>WifiDeviceFinder.ProbeTcpDataPortAsync</c>,
+    /// port 30303) and waits for the reply. It does not open TCP 9760: the device accepts one TCP
+    /// client only. Settable so tests send no packet.
+    /// </summary>
+    internal Func<IPAddress, CancellationToken, Task<bool>> ProbeReachableAsync { get; set; } =
+        static async (address, token) =>
+            await WifiDeviceFinder.ProbeTcpDataPortAsync(address, ReachabilityProbeTimeout, token) is not null;
+
+    /// <summary>The answer of the last reachability probe, for one device and one address.</summary>
+    private (IStreamingDevice Device, string Address, bool Reachable)? _reachability;
+
     /// <summary>
     /// The line under NETWORK in the drawer that tells what the device's WiFi is doing now, or null
     /// to hide the line (issue #775).
     /// </summary>
     // Downstream-only: no upstream counterpart.
-    public string? WifiStatusText => DescribeWifiStatus(SelectedDevice);
+    public string? WifiStatusText => DescribeWifiStatus(SelectedDevice, ReachabilityOf(SelectedDevice));
+
+    /// <summary>
+    /// The probe answer for <paramref name="device"/> at the address it reports now, or null when
+    /// no probe answered for that address.
+    /// </summary>
+    private bool? ReachabilityOf(IStreamingDevice? device) =>
+        device is not null
+        && _reachability is { } probe
+        && ReferenceEquals(probe.Device, device)
+        && probe.Address == UsableAddress(device)
+            ? probe.Reachable
+            : null;
 
     /// <summary>The text of <see cref="WifiStatusText"/> for <paramref name="device"/>.</summary>
     /// <remarks>
@@ -210,8 +240,13 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
     /// The address is shown only when the device has one; firmware reports <c>0.0.0.0</c> when the
     /// link is down.
     /// </para>
+    /// <para>
+    /// <paramref name="reachable"/> is the answer of the reachability probe for a joined device:
+    /// true when the address answered this computer, false when it did not, null when no probe
+    /// answered yet.
+    /// </para>
     /// </remarks>
-    internal static string? DescribeWifiStatus(IStreamingDevice? device)
+    internal static string? DescribeWifiStatus(IStreamingDevice? device, bool? reachable = null)
     {
         if (device is null) return null;
 
@@ -225,7 +260,12 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
 
         return device.WifiLinkState switch
         {
-            WifiLinkState.Connected => $"Joined WiFi{reported}",
+            WifiLinkState.Connected => (address, reachable) switch
+            {
+                (not null, true) => $"Joined WiFi · {address} · Reachable from this computer",
+                (not null, false) => $"Joined WiFi{reported} · Not reachable from this computer",
+                _ => $"Joined WiFi{reported}",
+            },
             WifiLinkState.AccessPointIdle => $"Own network on, nobody joined{reported}",
             WifiLinkState.NoLink => "Not connected to WiFi",
             WifiLinkState.Initializing => "WiFi is starting",
@@ -262,6 +302,7 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
         _wifiStatusPoll?.Cancel();
         _wifiStatusPoll?.Dispose();
         _wifiStatusPoll = null;
+        _reachability = null;
         if (device is null || _disposed) return;
 
         _wifiStatusPoll = new CancellationTokenSource();
@@ -277,21 +318,59 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
             while (DeviceCommandAvailability.IsAvailable(device))
             {
                 await device.RefreshWifiLinkStateAsync(token);
-                if (!untilLinked || DateTime.UtcNow >= deadline) return;
+                if (!untilLinked || DateTime.UtcNow >= deadline) break;
 
                 var address = device.WifiLinkState is WifiLinkState.Connected or WifiLinkState.AccessPointIdle
                     ? UsableAddress(device)
                     : null;
-                if (address is not null && address == linkedAddress) return;
+                if (address is not null && address == linkedAddress) break;
                 linkedAddress = address;
 
                 await Task.Delay(WifiStatusPollInterval, token);
             }
+
+            await ProbeReachabilityAsync(device, token);
         }
         catch (OperationCanceledException)
         {
             // The drawer moved to another device, closed, or a new read started.
         }
+    }
+
+    /// <summary>
+    /// For a USB device that reports a joined network and an address, asks that address whether it
+    /// answers this computer, and shows the answer (real-device check of PR #786).
+    /// </summary>
+    /// <remarks>
+    /// Only <see cref="WifiLinkState.Connected"/> is probed. A device that hosts its own network
+    /// (<see cref="WifiLinkState.AccessPointIdle"/>) is reachable only from a computer that joined
+    /// that network, so a failed probe would say nothing useful. A probe that faults (for example,
+    /// this computer has no network) gives no answer, and the line stays as the device reports it.
+    /// </remarks>
+    private async Task ProbeReachabilityAsync(IStreamingDevice device, CancellationToken token)
+    {
+        if (device.ConnectionType != ConnectionType.Usb
+            || device.WifiLinkState != WifiLinkState.Connected
+            || !DeviceCommandAvailability.IsAvailable(device)
+            || UsableAddress(device) is not { } address
+            || !IPAddress.TryParse(address, out var ip))
+        {
+            return;
+        }
+
+        bool reachable;
+        try
+        {
+            reachable = await ProbeReachableAsync(ip, token);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return;
+        }
+
+        token.ThrowIfCancellationRequested();
+        _reachability = (device, address, reachable);
+        OnPropertyChanged(nameof(WifiStatusText));
     }
     #endregion
 
