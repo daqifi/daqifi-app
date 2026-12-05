@@ -1208,6 +1208,7 @@
                             <Border Classes="drawerTextField">
                                 <TextBox x:Name="SessionNameTextBox"
                                          Theme="{StaticResource DrawerTextBox}"
+                                         AutomationProperties.Name="Session name"
                                          TextChanging="OnSessionNameChanged"
                                          LostFocus="OnSessionNameLostFocus"
                                          KeyDown="OnSessionNameKeyDown"/>
