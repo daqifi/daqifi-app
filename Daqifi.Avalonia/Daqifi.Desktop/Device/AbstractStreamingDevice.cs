@@ -5,6 +5,7 @@
 
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Device.Firmware;
+using Daqifi.Desktop.Loggers; // SdCardLogChannelStore (#777)
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Core.Communication;
 using Daqifi.Core.Device.Network;
@@ -1961,15 +1962,18 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             // step can refuse the start (#547), and a refused start must not change the device.
             // The firmware's current cap counts analog channels only, so the DIO state does not
             // change the cap read above.
-            var hasDigitalChannels = coreDevice.GetChannelsSnapshot()
-                .Any(channel => channel.Type == ChannelType.Digital && channel.IsEnabled);
-            SendMessage(hasDigitalChannels
+            var logChannels = EnabledLogChannels(coreDevice.GetChannelsSnapshot());
+            SendMessage(logChannels.Digital.Count > 0
                 ? ScpiMessageProducer.EnableDioPorts
                 : ScpiMessageProducer.DisableDioPorts);
 
             // The Core package resumes StartSdCardLoggingAsync continuations on the caller's
             // synchronization context. Running it on the thread pool prevents UI deadlocks.
-            Task.Run(() => coreDevice.StartSdCardLoggingAsync(format: SdCardLogFormat)).GetAwaiter().GetResult();
+            var recording = Task.Run(() => coreDevice.StartSdCardLoggingAsync(format: SdCardLogFormat)).GetAwaiter().GetResult();
+
+            // The log does not say which channels it holds, so the import reads them back from
+            // here by the file name the device gave the log (#777).
+            SdCardLogChannelStore.Default.Record(DeviceSerialNo, recording.FileName, logChannels);
 
             IsLoggingToSdCard = coreDevice.IsLoggingToSdCard;
             IsStreaming = true; // We're streaming to SD card
@@ -2010,6 +2014,23 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         {
             throw new DeviceBusyException(CapabilityRefreshTimeout, ex);
         }
+    }
+
+    /// <summary>
+    /// The channels an SD card log started now will hold: the enabled analog channels, whose values
+    /// the device writes in ascending channel order, and the enabled digital channels (#777).
+    /// </summary>
+    /// <param name="channels">Core's channel snapshot, after the parked commands have settled.</param>
+    internal static SdCardLogChannels EnabledLogChannels(IReadOnlyList<Daqifi.Core.Channel.IChannel> channels)
+    {
+        List<int> Enabled(ChannelType type) => channels
+            .Where(channel => channel.Type == type && channel.IsEnabled)
+            .Select(channel => channel.ChannelNumber)
+            .Distinct()
+            .Order()
+            .ToList();
+
+        return new SdCardLogChannels(Enabled(ChannelType.Analog), Enabled(ChannelType.Digital));
     }
 
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.StopSdCardLogging

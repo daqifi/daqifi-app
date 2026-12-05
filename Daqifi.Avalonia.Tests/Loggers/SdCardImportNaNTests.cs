@@ -107,7 +107,9 @@ public sealed class SdCardImportNaNTests : IDisposable
         var result = await Importer().ImportSessionAsync(
             Log(Entries(12)), progress: null, ct: CancellationToken.None);
 
-        Assert.Equal(string.Empty, result.OutcomeGuidance);
+        // Nothing about left-out readings. The one sentence it does carry is #777's: this
+        // fixture has no record of its channels and no device, so they are named by position.
+        Assert.Equal(SdCardSessionImporter.AnalogNamesByPosition, result.OutcomeGuidance);
         Assert.DoesNotContain(_log.Warnings, w => w.Contains("NaN"));
     }
 
@@ -205,7 +207,10 @@ public sealed class SdCardImportNaNTests : IDisposable
 
         Assert.True(result.SessionPersisted);
         Assert.Equal(6, result.SamplesImported);
-        Assert.Equal(string.Empty, result.OutcomeGuidance);
+
+        // No NaN sentence; only #777's note that nothing names the channels of a file with no
+        // record and no device.
+        Assert.Equal(SdCardSessionImporter.AnalogNamesByPosition, result.OutcomeGuidance);
 
         var stored = StoredValues(result.Session.ID);
         Assert.Contains(double.PositiveInfinity, stored);

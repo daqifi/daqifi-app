@@ -1,0 +1,188 @@
+using System.Globalization;
+using System.IO;
+using Daqifi.Desktop.Common;
+using Daqifi.Desktop.Common.Loggers;
+
+namespace Daqifi.Desktop.Loggers;
+
+/// <summary>
+/// The channels a device had enabled when it started an SD card log: analog channel numbers in
+/// the order the device writes their values, and digital channel numbers, which are bit positions
+/// in the logged digital port. Downstream addition (#777).
+/// </summary>
+/// <remarks>
+/// The log itself does not say which channels it holds. A protobuf log carries only the values
+/// of the enabled analog channels, so a log of AI5 alone has one value per entry and nothing that
+/// names it; it carries the digital port only when a digital channel was enabled. The app knows
+/// the set when it starts the log, so it keeps it here, keyed by the file name the device gave the
+/// log, for the import to read back.
+/// </remarks>
+/// <param name="Analog">Enabled analog channel numbers, ascending.</param>
+/// <param name="Digital">Enabled digital channel numbers, ascending.</param>
+public sealed record SdCardLogChannels(IReadOnlyList<int> Analog, IReadOnlyList<int> Digital);
+
+/// <summary>
+/// Keeps the <see cref="SdCardLogChannels"/> of each SD card log this app started, in a small text
+/// file in the app data directory, which follows <c>DAQIFI_DATA_DIR</c>. Downstream addition
+/// (#777).
+/// </summary>
+/// <remarks>
+/// One line per log: serial, file name, analog channels, digital channels, separated by tabs.
+/// Only the newest <see cref="MAX_ENTRIES"/> are kept. A missing or unreadable file, or a bad line,
+/// is no record; a failed write is logged and never stops a log from starting.
+/// </remarks>
+public sealed class SdCardLogChannelStore(string path)
+{
+    public const string FILE_NAME = "SdCardLogChannels.txt";
+
+    /// <summary>How many logs the file remembers. Older lines are dropped on the next write.</summary>
+    internal const int MAX_ENTRIES = 500;
+
+    private static readonly Lazy<SdCardLogChannelStore> DefaultStore =
+        new(() => new SdCardLogChannelStore(Path.Combine(AppDataPaths.DataDirectory, FILE_NAME)));
+
+    /// <summary>The store the app uses: <see cref="FILE_NAME"/> in <see cref="AppDataPaths.DataDirectory"/>.</summary>
+    public static SdCardLogChannelStore Default => DefaultStore.Value;
+
+    private readonly object _gate = new();
+
+    /// <summary>
+    /// Remembers that <paramref name="serial"/> started the log <paramref name="fileName"/> with
+    /// <paramref name="channels"/> enabled. A later record of the same log replaces this one.
+    /// </summary>
+    public void Record(string serial, string fileName, SdCardLogChannels channels)
+    {
+        if (!IsStorable(serial) || !IsStorable(fileName))
+        {
+            return;
+        }
+
+        var line = string.Join('\t', serial, fileName, Join(channels.Analog), Join(channels.Digital));
+        lock (_gate)
+        {
+            try
+            {
+                var kept = ReadLines()
+                    .Where(l => !SameLog(l, serial, fileName))
+                    .Append(line)
+                    .TakeLast(MAX_ENTRIES)
+                    .ToList();
+
+                // Write aside and move into place, so a crash mid-write never leaves half a file.
+                var temp = path + ".tmp";
+                File.WriteAllLines(temp, kept);
+                File.Move(temp, path, overwrite: true);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                AppLogger.Instance.Warning(ex,
+                    $"Could not record the channels of SD card log '{fileName}' in '{path}'. An import " +
+                    "of that log will name its channels from the device or by position.");
+            }
+        }
+    }
+
+    /// <summary>
+    /// The channels recorded for the log <paramref name="fileName"/>, or <c>null</c> when this app
+    /// did not record it.
+    /// </summary>
+    /// <param name="serial">
+    /// The device the log is on. Required: two boards can give two logs the same file name, so a
+    /// file name alone never identifies a log.
+    /// </param>
+    /// <param name="fileName">
+    /// The log's file name. A directory part is ignored, and a split part of a recorded log
+    /// (<c>log_..._0001.bin</c> of <c>log_....bin</c>) matches that log.
+    /// </param>
+    public SdCardLogChannels? Find(string serial, string fileName)
+    {
+        var stem = Path.GetFileNameWithoutExtension(fileName);
+        if (string.IsNullOrEmpty(stem))
+        {
+            return null;
+        }
+
+        string[] lines;
+        lock (_gate)
+        {
+            try
+            {
+                lines = ReadLines();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                AppLogger.Instance.Warning(ex, $"Could not read the SD card log channels from '{path}'.");
+                return null;
+            }
+        }
+
+        // Newest first: a reused file name belongs to the latest log.
+        for (var i = lines.Length - 1; i >= 0; i--)
+        {
+            var fields = lines[i].Split('\t');
+            if (fields.Length != 4
+                || !string.Equals(fields[0], serial, StringComparison.Ordinal)
+                || !IsLogOrPart(stem, Path.GetFileNameWithoutExtension(fields[1]))
+                || !TryParse(fields[2], out var analog)
+                || !TryParse(fields[3], out var digital))
+            {
+                continue;
+            }
+
+            return new SdCardLogChannels(analog, digital);
+        }
+
+        return null;
+    }
+
+    private string[] ReadLines() => File.Exists(path) ? File.ReadAllLines(path) : [];
+
+    private static bool SameLog(string line, string serial, string fileName) =>
+        line.Split('\t') is [var s, var f, ..]
+        && string.Equals(s, serial, StringComparison.Ordinal)
+        && string.Equals(f, fileName, StringComparison.Ordinal);
+
+    private static bool IsLogOrPart(string stem, string recordedStem) =>
+        recordedStem.Length > 0
+        && (string.Equals(stem, recordedStem, StringComparison.OrdinalIgnoreCase)
+            || stem.StartsWith(recordedStem + "_", StringComparison.OrdinalIgnoreCase));
+
+    private static bool IsStorable(string value) =>
+        !string.IsNullOrWhiteSpace(value) && value.IndexOfAny(['\t', '\r', '\n']) < 0;
+
+    private static string Join(IReadOnlyList<int> numbers) =>
+        string.Join(',', numbers.Select(n => n.ToString(CultureInfo.InvariantCulture)));
+
+    private static bool TryParse(string field, out IReadOnlyList<int> numbers)
+    {
+        var parsed = new List<int>();
+        foreach (var part in field.Split(',', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (!int.TryParse(part, NumberStyles.None, CultureInfo.InvariantCulture, out var n))
+            {
+                numbers = [];
+                return false;
+            }
+
+            parsed.Add(n);
+        }
+
+        numbers = parsed;
+        return true;
+    }
+}
+
+/// <summary>
+/// Thrown when an SD card log is imported through a device other than the one that recorded it
+/// (#777, review of PR #792). The import does not start: the reading device's calibration is not
+/// the recording device's, so it cannot give the log's voltages, and the log cannot be labelled
+/// as raw counts either, because the parser does not tell a float value from a raw count.
+/// </summary>
+public sealed class SdCardLogFromAnotherDeviceException(string fileName, string recorderSerial, string readerSerial)
+    : Exception(
+        $"'{fileName}' was recorded by device {recorderSerial}, not by device {readerSerial} that it was " +
+        "read through, so its values cannot be converted with this device's calibration. The import was not started.")
+{
+    /// <summary>The serial of the device that recorded the log.</summary>
+    public string RecorderSerial { get; } = recorderSerial;
+}

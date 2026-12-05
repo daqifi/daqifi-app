@@ -1116,7 +1116,12 @@ public partial class DeviceLogsViewModel : ObservableObject
             // and on mobile this sentence is the ONLY confirmation an import ever produced
             // (issue #521) — the desktop head at least writes a row to its session list in view.
             message = $"Imported {fileName} — {result.SamplesImported:N0} " +
-                      $"{(result.SamplesImported == 1 ? "sample" : "samples")}.";
+                      $"{(result.SamplesImported == 1 ? "sample" : "samples")}";
+
+            // Says what the count counts: one sample per channel per time point (#777).
+            message += result.ChannelCount > 0
+                ? $" from {result.ChannelCount} {(result.ChannelCount == 1 ? "channel" : "channels")}."
+                : ".";
 
             // A persisted session can still owe the user a word — readings that were NaN
             // and had to be left out of an otherwise good import (#412).

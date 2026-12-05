@@ -127,6 +127,13 @@ public static class SdCardFailureClassifier
     internal const string TRANSPORT_CLOSED_GUIDANCE =
         "The connection to the device was lost during the transfer. Reconnect the device and try again.";
 
+    /// <summary>
+    /// Guidance for a log that another device recorded (#777). Nothing is wrong with the card or
+    /// the file; only the recording device can give its values correctly.
+    /// </summary>
+    internal const string OTHER_DEVICE_LOG_GUIDANCE =
+        "Put the SD card back in the device that recorded this log, connect that device, and import the log from there.";
+
     /// <summary>Guidance for a device with no card in the slot.</summary>
     internal const string NO_CARD_GUIDANCE =
         "No SD card is installed in the device. Insert a card and refresh.";
@@ -475,6 +482,15 @@ public static class SdCardFailureClassifier
             // recognise a type under SdCardOperationException, that arm would win and this one
             // would go dead. It recognises System.IO parse exceptions only, which no SD type
             // derives from.
+            // A card moved to another device (#777): an ordinary, expected condition with one
+            // remedy, and per-file, so Import All goes on with the rest of the card.
+            SdCardLogFromAnotherDeviceException => new SdCardFailure(
+                State: SdCardState.Error,
+                StatusMessage: ex.Message,
+                Guidance: OTHER_DEVICE_LOG_GUIDANCE,
+                IsExpectedDeviceCondition: true,
+                IsCardUnavailable: false),
+
             _ when SdCardLogParseFailureClassifier.Classify(ex) is { } parseFailure => new SdCardFailure(
                 State: SdCardState.Error,
                 StatusMessage: parseFailure.Explanation,

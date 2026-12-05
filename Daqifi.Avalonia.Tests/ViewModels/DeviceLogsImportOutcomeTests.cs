@@ -168,6 +168,30 @@ public sealed class DeviceLogsImportOutcomeTests : IDisposable
     }
 
     /// <summary>
+    /// Issue #777: the count is one sample per channel per time point, and the sentence says how
+    /// many channels it covers, so "1,157 samples" from one channel is not read as a count of time
+    /// points across several.
+    /// </summary>
+    [Theory]
+    [InlineData(1157, 1, "1,157 samples from 1 channel.")]
+    [InlineData(2314, 2, "2,314 samples from 2 channels.")]
+    public void A_persisted_import_says_how_many_channels_the_count_covers(long samples, int channels, string expected)
+    {
+        var result = Persisted(samples);
+        var outcome = DeviceLogsViewModel.DescribeImport(TheFile, new SdCardImportResult
+        {
+            Session = result.Session,
+            SamplesImported = result.SamplesImported,
+            ChannelCount = channels,
+            SessionPersisted = true,
+            OutcomeGuidance = string.Empty,
+            TimestampQuality = result.TimestampQuality,
+        });
+
+        Assert.Contains(expected, outcome.Message);
+    }
+
+    /// <summary>
     /// A good import that still owes the user a word — readings that were NaN and were left out
     /// (#412) — keeps saying both things.
     /// </summary>
