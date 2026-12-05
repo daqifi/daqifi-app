@@ -585,8 +585,9 @@
                                                                    Margin="10,0,0,0"/>
                                                     </StackPanel>
 
-                                                    <!-- Frequency -->
-                                                    <Grid Margin="0,0,0,12" ColumnDefinitions="Auto,*,Auto">
+                                                    <!-- Frequency (issue #798): the slider moves through stops (1, 2, 5 ...
+                                                         then MaxSamplingFrequency); the box takes any exact rate. -->
+                                                    <Grid Margin="0,0,0,12" ColumnDefinitions="Auto,*,Auto,Auto">
                                                         <TextBlock Grid.Column="0"
                                                                    Text="FREQ"
                                                                    Classes="sectionLabel"
@@ -594,19 +595,25 @@
                                                                    Margin="0,0,10,0"/>
                                                         <Slider AutomationProperties.Name="Sampling frequency" Grid.Column="1"
                                                                 Classes="dark"
-                                                                Minimum="1" Maximum="{Binding MaxSamplingFrequency}"
+                                                                Minimum="0" Maximum="{Binding SamplingFrequencySliderMaximum}"
                                                                 IsSnapToTickEnabled="True"
                                                                 TickFrequency="1"
-                                                                Value="{Binding SamplingFrequency, Delay=200}"/>
-                                                        <TextBlock Grid.Column="2"
-                                                                   Foreground="{DynamicResource TextPrimary}"
+                                                                Value="{Binding SamplingFrequencySliderPosition, Delay=200}"/>
+                                                        <TextBox Grid.Column="2"
+                                                                 Theme="{StaticResource DrawerTextBox}"
+                                                                 AutomationProperties.Name="Sampling frequency in hertz"
+                                                                 Text="{Binding SamplingFrequencyInput}"
+                                                                 Width="72"
+                                                                 FontSize="12"
+                                                                 TextAlignment="Right"
+                                                                 Margin="10,0,0,0"/>
+                                                        <TextBlock Grid.Column="3"
+                                                                   Text="Hz"
+                                                                   Foreground="{DynamicResource TextTertiary}"
                                                                    FontFamily="Consolas"
                                                                    FontSize="12"
                                                                    VerticalAlignment="Center"
-                                                                   Margin="10,0,0,0">
-                                                            <Run Text="{Binding SamplingFrequency, Mode=OneWay}"/>
-                                                            <Run Text=" Hz" Foreground="{DynamicResource TextTertiary}"/>
-                                                        </TextBlock>
+                                                                   Margin="6,0,0,0"/>
                                                     </Grid>
 
                                                     <!-- Channels -->
@@ -784,22 +791,30 @@
                                 <TextBlock Text="SAMPLING FREQUENCY"
                                            Classes="sectionLabel"
                                            Margin="0,16,0,10"/>
-                                <Grid ColumnDefinitions="*,Auto">
+                                <!-- Issue #798: stops up to the connected devices' maximum; the box takes any exact rate. -->
+                                <Grid ColumnDefinitions="*,Auto,Auto">
                                     <Slider AutomationProperties.Name="Sampling frequency" Grid.Column="0"
                                             Classes="dark"
-                                            Minimum="1" Maximum="1000"
+                                            Minimum="0" Maximum="{Binding NewProfileFrequencySliderMaximum}"
                                             IsSnapToTickEnabled="True"
                                             TickFrequency="1"
-                                            Value="{Binding NewProfileFrequency, Delay=100}"/>
-                                    <TextBlock Grid.Column="1"
-                                               Foreground="{DynamicResource TextPrimary}"
+                                            Value="{Binding NewProfileFrequencySliderPosition, Delay=100}"/>
+                                    <TextBox Grid.Column="1"
+                                             Theme="{StaticResource DrawerTextBox}"
+                                             AutomationProperties.Name="Sampling frequency in hertz"
+                                             AutomationProperties.AutomationId="NewProfileFrequencyInput"
+                                             Text="{Binding NewProfileFrequency}"
+                                             Width="72"
+                                             FontSize="12"
+                                             TextAlignment="Right"
+                                             Margin="12,0,0,0"/>
+                                    <TextBlock Grid.Column="2"
+                                               Text="Hz"
+                                               Foreground="{DynamicResource TextTertiary}"
                                                FontFamily="Consolas"
                                                FontSize="12"
                                                VerticalAlignment="Center"
-                                               Margin="12,0,0,0">
-                                        <Run Text="{Binding NewProfileFrequency, Mode=OneWay}"/>
-                                        <Run Text=" Hz" Foreground="{DynamicResource TextTertiary}"/>
-                                    </TextBlock>
+                                               Margin="6,0,0,0"/>
                                 </Grid>
 
                                 <!-- SAVE -->
