@@ -558,6 +558,27 @@ public partial class DeviceLogsViewModel : ObservableObject
         RefreshIfStale();
     }
 
+    /// <summary>
+    /// Tells this view model that the app stopped streaming. A list the device refused while it
+    /// streamed (the "device busy" panel) is marked stale, and a stale list that waited for the
+    /// stream to end is listed now, so neither needs a REFRESH click.
+    /// </summary>
+    /// <remarks>
+    /// Called by the head that owns the stream: <c>DaqifiViewModel</c> on desktop and
+    /// <c>StorageMobileView</c> on mobile. The device announces no change when stream-to-app starts
+    /// or stops, so this cannot come from <see cref="OnSelectedDeviceConnectivityChanged"/>, and
+    /// without it a list that went stale before the stream started would wait for the next visit.
+    /// </remarks>
+    internal void NotifyStreamingStopped()
+    {
+        if (SdCardState == SdCardState.Busy)
+        {
+            _filesStale = true;
+        }
+
+        RefreshIfStale();
+    }
+
     private void MarkFilesStale()
     {
         _filesStale = true;

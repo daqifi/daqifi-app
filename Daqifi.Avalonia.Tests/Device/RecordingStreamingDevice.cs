@@ -204,7 +204,18 @@ internal sealed class RecordingStreamingDevice : IStreamingDevice
 
     private int _sdCardListings;
 
-    public void RefreshSdCardFiles() => Interlocked.Increment(ref _sdCardListings);
+    /// <summary>When set, <see cref="RefreshSdCardFiles"/> counts the listing and then throws this —
+    /// what the real device does when it refuses a listing while it streams.</summary>
+    internal Exception? SdListingRefusal { get; set; }
+
+    public void RefreshSdCardFiles()
+    {
+        Interlocked.Increment(ref _sdCardListings);
+        if (SdListingRefusal is { } refusal)
+        {
+            throw refusal;
+        }
+    }
 
     public void UpdateSdCardFiles(List<SdCardFile> files) { }
 

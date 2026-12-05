@@ -182,10 +182,15 @@ public sealed class DeviceLogsStaleListTests : IDisposable
     /// <summary>
     /// A device that streams to the app must not be sent a listing either. <c>IsStreaming</c> is
     /// not on <see cref="IStreamingDevice"/>, so this needs a real <see cref="AbstractStreamingDevice"/>.
-    /// The second half is the control: the same event on the same device, idle, does refresh.
     /// </summary>
+    /// <remarks>
+    /// The review case on PR #789: the list went stale (here, a mode change), then the app started
+    /// streaming, so the listing waited. A stream stopping changes neither <c>Mode</c> nor
+    /// <c>IsLoggingToSdCard</c>, so the device says nothing. The app's own stop is the signal, and
+    /// the waiting listing goes out then — without any device event.
+    /// </remarks>
     [Fact]
-    public async Task A_streaming_device_is_not_sent_a_listing_until_it_is_idle()
+    public async Task A_listing_that_waited_for_the_apps_stream_goes_out_when_the_stream_stops()
     {
         var device = new DroppableTestDevice("DDDD0004", ConnectionType.Usb) { PretendConnectSucceeds = true };
         device.Connect();
@@ -199,8 +204,8 @@ public sealed class DeviceLogsStaleListTests : IDisposable
         device.Announce(nameof(IStreamingDevice.Mode));
         Assert.Null(vm.StaleRefreshTask);
 
-        device.IsStreaming = false;
-        device.Announce(nameof(IStreamingDevice.Mode));
+        device.IsStreaming = false;   // the app stopped its stream; the device announces nothing
+        vm.NotifyStreamingStopped();
         Assert.NotNull(vm.StaleRefreshTask);
         await vm.StaleRefreshTask!;
     }
@@ -220,6 +225,68 @@ public sealed class DeviceLogsStaleListTests : IDisposable
 
         Assert.Null(vm.StaleRefreshTask);
         Assert.Equal(0, other.SdCardListings);
+    }
+    #endregion
+
+    #region The app's own stream stopping reloads a "device busy" list
+    /// <summary>
+    /// The device refused the listing because the app was streaming, so the pane shows the "device
+    /// busy" panel. The device announces no change when the stream stops; the app does, and the
+    /// list is then listed again with no REFRESH click.
+    /// </summary>
+    [Fact]
+    public async Task A_list_refused_while_streaming_is_listed_again_when_the_app_stops_streaming()
+    {
+        var device = new RecordingStreamingDevice("AAAA0001")
+        {
+            SdCardFiles = [Old, New],
+            SdListingRefusal = new SdOperationBlockedException(SdOperationBlockedReason.Streaming),
+        };
+        Register(device);
+        var vm = OpenPane();
+        await vm.InitialRefreshTask!;
+        Assert.Equal(SdCardState.Busy, vm.SdCardState);
+        vm.SetViewVisible(true);
+        var before = device.SdCardListings;
+
+        device.SdListingRefusal = null;   // the stream stopped
+        vm.NotifyStreamingStopped();
+        await vm.StaleRefreshTask!;
+
+        Assert.Equal(before + 1, device.SdCardListings);
+        Assert.Equal(SdCardState.Ok, vm.SdCardState);
+        Assert.Same(New, vm.DeviceFiles[0]);
+    }
+
+    /// <summary>A list the device did serve is current; a stream stopping does not list it again.</summary>
+    [Fact]
+    public async Task A_stream_stopping_does_not_relist_a_list_that_loaded()
+    {
+        var (vm, device) = await PaneOnDevice();
+        vm.SetViewVisible(true);
+        var before = device.SdCardListings;
+
+        vm.NotifyStreamingStopped();
+
+        Assert.Null(vm.StaleRefreshTask);
+        Assert.Equal(before, device.SdCardListings);
+    }
+
+    /// <summary>
+    /// The production half of the wiring: each head tells the pane when its own stream stops. Read
+    /// off the source, because this project constructs neither the desktop shell nor the Storage
+    /// pane. <c>MobileShellRecordTests</c> pins that the mobile shell raises the event.
+    /// </summary>
+    [Fact]
+    public void Both_heads_tell_the_pane_when_their_stream_stops()
+    {
+        var desktop = BindingFacts.CodeOnly(BindingFacts.Source("Daqifi.Avalonia/Daqifi.Desktop/ViewModels/DaqifiViewModel.cs"));
+        var storage = BindingFacts.CodeOnly(BindingFacts.Source("Daqifi.Avalonia/Views/Mobile/StorageMobileView.axaml.cs"));
+
+        Assert.Contains("DeviceLogsViewModel?.NotifyStreamingStopped();", desktop, StringComparison.Ordinal);
+        Assert.Contains("MobileShellViewModel.StreamingStopped += OnStreamingStopped;", storage, StringComparison.Ordinal);
+        Assert.Contains("MobileShellViewModel.StreamingStopped -= OnStreamingStopped;", storage, StringComparison.Ordinal);
+        Assert.Contains("vm.NotifyStreamingStopped();", storage, StringComparison.Ordinal);
     }
     #endregion
 

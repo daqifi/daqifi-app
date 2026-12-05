@@ -49,17 +49,25 @@ public partial class StorageMobileView : UserControl
     {
         base.OnAttachedToVisualTree(e);
         MobileShellViewModel.RecordingCommitted += OnRecordingCommitted;
+        MobileShellViewModel.StreamingStopped += OnStreamingStopped;
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         MobileShellViewModel.RecordingCommitted -= OnRecordingCommitted;
+        MobileShellViewModel.StreamingStopped -= OnStreamingStopped;
         base.OnDetachedFromVisualTree(e);
     }
 
     private void OnRecordingCommitted()
     {
         if (AppLogsHost.DataContext is LoggedSessionsMobileViewModel vm) { vm.RefreshSessions(); }
+    }
+
+    /// <summary>A DEVICE LOGS list the device refused while it streamed can be listed now (#780).</summary>
+    private void OnStreamingStopped()
+    {
+        if (DeviceLogsHost.Content is Control { DataContext: DeviceLogsViewModel vm }) { vm.NotifyStreamingStopped(); }
     }
 
     /// <summary>
