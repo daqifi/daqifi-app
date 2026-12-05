@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Runtime.CompilerServices;
@@ -222,6 +223,9 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
     // Channels pane at any time, and give two channels one name (#668, #670).
     private readonly Dictionary<int, ChannelSeries> _seriesByIndex = [];
     private readonly Dictionary<int, long> _lastTicksByIndex = [];
+    // When the current stream started (Stopwatch ticks). Each plotted point carries its time since
+    // then, for the live plot's time axis (#796).
+    private long _streamStartTimestamp;
 
     // Channels whose samples are being counted. REFERENCE identity, not AbstractChannel.Equals
     // — that compares the input, so a replacement instance for the same channel would look like
@@ -697,10 +701,9 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
             Channels.Add(new ChannelToggle(ch.Name, ch.Index));
         }
         IsStreaming = false;
-        ConnectedDeviceName = device.Name;
-        ConnectedDeviceDetail = DescribeConnection(device);
+        ShowDeviceIdentity(device);
         IsConnected = true;
-        Status = $"Connected: {device.Name}  •  SN {(device.Metadata.SerialNumber is null ? "?" : DeviceSerials.ToDisplay(device.Metadata.SerialNumber))}"
+        Status = $"Connected: {device.ShortLabel}  •  SN {(device.Metadata.SerialNumber is null ? "?" : DeviceSerials.ToDisplay(device.Metadata.SerialNumber))}"
                + $"  •  FW {device.Metadata.FirmwareVersion ?? "?"}"
                + $"  •  {analog.Count} analog ch — pick channels + rate, then stream";
     }
@@ -748,6 +751,7 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
         Series.Clear();
         _seriesByIndex.Clear();
         _lastTicksByIndex.Clear();
+        _streamStartTimestamp = Stopwatch.GetTimestamp();
         StopCountingSamples();
         Interlocked.Exchange(ref _totalSamples, 0);
         BeginCountingSamples();
@@ -973,6 +977,7 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
     {
         var device = _connected;
         if (device == null || !IsStreaming) { return; }
+        var seconds = Stopwatch.GetElapsedTime(_streamStartTimestamp).TotalSeconds;
         var monitored = 0;
         foreach (var channel in device.DataChannels)
         {
@@ -995,7 +1000,7 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
                 continue;   // same frame as last poll — don't plot it twice
             }
             _lastTicksByIndex[channel.Index] = ticks;
-            series.Append(sample.Value);
+            series.Append(sample.Value, seconds);
         }
 
         // Judge silence on EVERY poll, including ones that found no active channel (#358). This
@@ -1213,7 +1218,32 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
                     HandleConnectionLost();
                 }
                 break;
+
+            // The friendly name arrives with the first status frame, which can come after the
+            // connect; the device bar follows it.
+            case nameof(AbstractStreamingDevice.ShortLabel):
+            case nameof(AbstractStreamingDevice.DeviceVersion):
+                if (IsConnected && _connected is { } device)
+                {
+                    ShowDeviceIdentity(device);
+                }
+                break;
         }
+    }
+
+    /// <summary>
+    /// Fills the device bar from the device: its short label (friendly name, else "Nyquist 1" and the
+    /// last four characters of the serial), and the address and firmware under it.
+    /// </summary>
+    /// <remarks>
+    /// Issue #796: the bar showed <see cref="AbstractStreamingDevice.Name"/>, which a connect by IP
+    /// sets to the placeholder "DAQiFi @ &lt;IP&gt;", so the IP showed twice and the device's real
+    /// name never showed. The label is the one the desktop legend uses (#776).
+    /// </remarks>
+    private void ShowDeviceIdentity(AbstractStreamingDevice device)
+    {
+        ConnectedDeviceName = device.ShortLabel;
+        ConnectedDeviceDetail = DescribeConnection(device);
     }
 
     /// <summary>
@@ -1240,7 +1270,7 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
     private void HandleConnectionLost()
     {
         var lost = _connected;
-        var name = lost?.Name ?? "device";
+        var name = lost?.ShortLabel ?? "device";
 
         StopCountingSamples();
         IsStreaming = false;
@@ -1289,7 +1319,7 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
     {
         var device = _connected;
         if (device == null) { return; }
-        var name = device.Name;
+        var name = device.ShortLabel;
         AppLogger.Instance.AddBreadcrumb("ui", $"Tapped Disconnect — {name}");
 
         if (IsStreaming) { StopStream(); }
@@ -1394,13 +1424,15 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
 
     /// <summary>
     /// The second line of the connected device bar: the address (IP for WiFi, "USB" for OTG) and
-    /// the firmware version, as far as the device has reported them.
+    /// the firmware version, as far as the device has reported them. The address is left out when
+    /// the bar's first line already is the address (a device that has not reported a name or a
+    /// serial), so it shows once (#796).
     /// </summary>
     internal static string DescribeConnection(AbstractStreamingDevice device)
     {
         var parts = new List<string>(2);
         var address = device.ConnectionType == ConnectionType.Usb ? "USB" : device.IpAddress;
-        if (!string.IsNullOrWhiteSpace(address)) { parts.Add(address); }
+        if (!string.IsNullOrWhiteSpace(address) && address != device.ShortLabel) { parts.Add(address); }
         var firmware = device.Metadata.FirmwareVersion;
         if (!string.IsNullOrWhiteSpace(firmware)) { parts.Add($"FW {firmware}"); }
         return parts.Count == 0 ? "Connected" : string.Join("  •  ", parts);

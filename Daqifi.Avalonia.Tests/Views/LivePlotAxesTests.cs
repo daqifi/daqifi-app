@@ -1,0 +1,86 @@
+using System.Globalization;
+using Daqifi.Avalonia.Services;
+using Daqifi.Avalonia.Views;
+using Xunit;
+
+namespace Daqifi.Avalonia.Tests.Views;
+
+/// <summary>
+/// Issue #796: the phone's live plot had no value axis, no time axis and no headroom, so a peak was
+/// drawn on the top edge and cut off. These pin the range, the tick steps and the time labels that
+/// the plot now draws, and the per-point times the time axis is built from.
+/// </summary>
+public class LivePlotAxesTests
+{
+    [Fact]
+    public void The_range_has_five_percent_headroom_above_and_below_the_data()
+    {
+        var (min, max) = LivePlot.PaddedRange(0.0, 2.0);
+
+        Assert.Equal(-0.1, min, 12);
+        Assert.Equal(2.1, max, 12);
+    }
+
+    [Fact]
+    public void A_flat_signal_gets_one_volt_each_side()
+    {
+        var (min, max) = LivePlot.PaddedRange(3.3, 3.3);
+
+        Assert.Equal(2.3, min, 12);
+        Assert.Equal(4.3, max, 12);
+    }
+
+    [Theory]
+    [InlineData(0.3, 0.5)]
+    [InlineData(0.2, 0.2)]
+    [InlineData(0.21, 0.5)]
+    [InlineData(1.0, 1.0)]
+    [InlineData(1.5, 2.0)]
+    [InlineData(6.0, 10.0)]
+    [InlineData(0.00042, 0.0005)]
+    [InlineData(0.0, 1.0)]
+    [InlineData(double.NaN, 1.0)]
+    public void A_value_step_is_one_two_or_five_times_a_power_of_ten(double rough, double expected) =>
+        Assert.Equal(expected, LivePlot.NiceStep(rough), 12);
+
+    [Theory]
+    [InlineData(0.04, 0.05)]
+    [InlineData(3.0, 5.0)]
+    [InlineData(5.5, 10.0)]
+    [InlineData(12.0, 15.0)]
+    [InlineData(40.0, 60.0)]
+    [InlineData(200.0, 300.0)]
+    [InlineData(4000.0, 7200.0)]
+    public void A_time_step_is_a_round_number_of_seconds_or_minutes(double rough, double expected) =>
+        Assert.Equal(expected, LivePlot.NiceTimeStep(rough), 12);
+
+    [Theory]
+    [InlineData(20.0, 5.0, 28.0, "20 s")]
+    [InlineData(0.0, 5.0, 28.0, "0 s")]
+    [InlineData(2.5, 0.5, 3.1, "2.5 s")]
+    [InlineData(2.0, 0.5, 3.1, "2.0 s")]
+    [InlineData(80.0, 10.0, 95.0, "1:20")]
+    [InlineData(60.0, 10.0, 95.0, "1:00")]
+    [InlineData(3725.0, 300.0, 3800.0, "1:02:05")]
+    public void A_time_label_is_seconds_in_the_first_minute_then_minutes_and_seconds(
+        double seconds, double step, double windowEnd, string expected) =>
+        Assert.Equal(expected, LivePlot.FormatElapsed(seconds, step, windowEnd, CultureInfo.InvariantCulture));
+
+    [Fact]
+    public void Each_point_keeps_its_time_oldest_first_across_the_ring_wrap()
+    {
+        var series = new ChannelSeries("AI0", 0xFF00FF00, 3);
+        for (var i = 0; i < 5; i++)
+        {
+            series.Append(10 + i, i * 0.05);
+        }
+
+        var values = new double[3];
+        var times = new double[3];
+        var count = series.CopyTo(values, times);
+
+        Assert.Equal(3, count);
+        Assert.Equal(new[] { 12.0, 13.0, 14.0 }, values);
+        Assert.Equal(new[] { 0.10, 0.15, 0.20 }, times.Select(t => Math.Round(t, 9)));
+    }
+}
