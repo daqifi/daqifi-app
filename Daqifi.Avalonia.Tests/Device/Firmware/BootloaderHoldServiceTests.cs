@@ -309,6 +309,72 @@ public class BootloaderHoldServiceTests
         Assert.Equal(1, _transport.DisposeCount);
     }
 
+    /// <summary>
+    /// Issue #794: the drop handler can dispose the hold before <c>BeginHoldAsync</c> has released its
+    /// gate. The keep-alive task starts first, so a read that fails at once raises the drop while
+    /// <c>BeginHoldAsync</c> is still finishing. This test makes that order certain: it stops
+    /// <c>BeginHoldAsync</c> at its last log line, after the keep-alive starts and before the gate is
+    /// released, until the handler has disposed the hold. <c>BeginHoldAsync</c> must then finish without
+    /// an exception.
+    /// </summary>
+    [Fact]
+    public async Task A_handler_that_disposes_the_hold_before_begin_returns_does_not_fail_begin()
+    {
+        _transport.FailReadNumber = 1;
+        var service = CreateService();
+        // Not disposed: the handler thread can still be inside Set() when the test ends.
+        var disposed = new ManualResetEventSlim();
+        service.HoldDropped += (_, _) =>
+        {
+            service.Dispose();
+            disposed.Set();
+        };
+        _logger.OnInformation = message =>
+        {
+            if (message.StartsWith("Holding the HID bootloader handle", StringComparison.Ordinal))
+            {
+                Assert.True(disposed.Wait(TimeSpan.FromSeconds(5)), "The drop handler did not dispose the hold.");
+            }
+        };
+
+        await service.BeginHoldAsync();
+
+        Assert.Equal(1, _transport.DisposeCount);
+    }
+
+    /// <summary>
+    /// The other half of #794: <c>Dispose</c> does not take the gate, so it can run while a second
+    /// <c>BeginHoldAsync</c> waits for the gate. When that call gets the gate, it must see the disposal
+    /// and do nothing. If it continues, it opens the disposed transport again and starts a keep-alive
+    /// loop that nothing will stop.
+    /// </summary>
+    [Fact]
+    public async Task A_begin_that_waits_for_the_gate_while_the_hold_is_disposed_does_not_reconnect()
+    {
+        var service = CreateService();
+        using var firstBeginIsInside = new ManualResetEventSlim();
+        using var letFirstBeginFinish = new ManualResetEventSlim();
+        _logger.OnInformation = message =>
+        {
+            if (message.StartsWith("Holding the HID bootloader handle", StringComparison.Ordinal))
+            {
+                firstBeginIsInside.Set();
+                Assert.True(letFirstBeginFinish.Wait(TimeSpan.FromSeconds(5)), "The test did not release the first begin.");
+            }
+        };
+        var firstBegin = Task.Run(() => service.BeginHoldAsync());
+        Assert.True(firstBeginIsInside.Wait(TimeSpan.FromSeconds(5)), "The first begin did not reach the gate.");
+        var secondBegin = service.BeginHoldAsync();
+
+        service.Dispose();
+        letFirstBeginFinish.Set();
+        await firstBegin.WaitAsync(TimeSpan.FromSeconds(5));
+        await secondBegin.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal([DevicePath], _transport.ConnectByPathCalls);
+        Assert.Equal(0, _transport.DisconnectCount);
+    }
+
     #endregion
 
     #region Identity and teardown
