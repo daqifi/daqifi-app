@@ -3,10 +3,12 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Controls.Platform;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Daqifi.Avalonia.Views.Mobile;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Common.Loggers;
@@ -65,6 +67,8 @@ public partial class MobileMainView : UserControl
         ShowStream();
         SizeChanged += (_, _) => UpdateOrientation();
         UpdateOrientation();
+        // Handled taps too: a tap on a button or a list row must close the keyboard as well.
+        AddHandler(TappedEvent, OnTapped, RoutingStrategies.Bubble, handledEventsToo: true);
     }
 
     /// <summary>
@@ -142,6 +146,24 @@ public partial class MobileMainView : UserControl
         Dispatcher.UIThread.Post(
             () => (top.FocusManager?.GetFocusedElement() as Control)?.BringIntoView(),
             DispatcherPriority.Background);
+    }
+
+    /// <summary>
+    /// A tap outside the text box that has the focus closes the on-screen keyboard (#783).
+    /// </summary>
+    /// <remarks>
+    /// The number pads that the IP and port boxes open have no Done key on iOS, so before this the
+    /// keyboard stayed open over the Connect button until the app was closed. A tap is a press and
+    /// release that did not move, so a drag that scrolls the page keeps the keyboard open. A tap on
+    /// a button closes it too: the button may not take the focus.
+    /// </remarks>
+    private void OnTapped(object? sender, TappedEventArgs e)
+    {
+        var focus = TopLevel.GetTopLevel(this)?.FocusManager;
+        if (focus?.GetFocusedElement() is not TextBox) { return; }
+        if (e.Source is Visual tapped && tapped.FindAncestorOfType<TextBox>(includeSelf: true) is not null) { return; }
+        // No text box has the focus after this, so the phone closes its keyboard.
+        focus.Focus(null);
     }
 
     /// <summary>The app went to the background: HOME, the app switcher, a call (#560).</summary>

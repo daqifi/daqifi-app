@@ -64,6 +64,25 @@
 			<Setter Property="Background" Value="{DynamicResource StatusRed}"/>
 		</Style>
 
+		<!-- The plot area holds a plot only once a device is connected. Before that it is an empty
+		     card, and its 360 px floor pushed the connect-by-IP row below the tab bar on a phone
+		     (#783). With no device it takes only its own height, plus whatever height the other
+		     rows leave, so the scan button, the IP row and the status always fit first. -->
+		<Style Selector="Panel.plotArea">
+			<Setter Property="MinHeight" Value="360"/>
+		</Style>
+		<Style Selector="Panel.plotArea.noDevice">
+			<Setter Property="MinHeight" Value="0"/>
+		</Style>
+		<!-- With no device, the status keeps the height of three lines (3 x LineHeight). The plot
+		     card above takes the height that is left, so a status of one, two or three lines
+		     moved the IP row up and down, and a tap aimed at the IP box hit the label or the
+		     status (#783, seen on the Galaxy A16). Three lines hold the longest scan and connect
+		     messages on a 360 dp phone. -->
+		<Style Selector="TextBlock.status.noDevice">
+			<Setter Property="MinHeight" Value="54"/>
+		</Style>
+
 		<!-- Recording outcome banner: neutral while the samples are being committed, green once
 		     they are confirmed in SQLite, amber when nothing is confirmed saved. -->
 		<Style Selector="Border.recordOutcome">
@@ -294,7 +313,8 @@
 			     skeleton (like the desktop "No channels streaming" card). The connect actions
 			     below coexist with it — connect never replaces the plot, and the plot never
 			     hides connect. -->
-			<Panel Grid.Row="1" MinHeight="360" Margin="0,0,0,10">
+			<Panel Grid.Row="1" Classes="plotArea" Classes.noDevice="{Binding !IsConnected}"
+			       Margin="0,0,0,10">
 				<views:LivePlot x:Name="Plot" IsVisible="{Binding IsStreaming}" />
 				<!-- REC badge (#597), in the plot's free top-right corner: the legend owns the
 				     top-left and the sample count the bottom-left. -->
@@ -358,30 +378,46 @@
 			</ScrollViewer>
 
 			<StackPanel Grid.Row="3" Spacing="8" Margin="0,12,0,0">
-				<TextBlock Text="{Binding Status}"
-				           TextWrapping="Wrap"
-				           FontSize="{DynamicResource FontSizeLabel}"
-				           Foreground="{DynamicResource TextSecondary}" />
 				<!-- Manual IP: AP client-isolation drops broadcast discovery
 				     on many networks; connect directly like the desktop app. -->
 				<TextBlock Text="Or connect by IP (data port 9760):"
 				           FontSize="{DynamicResource FontSizeSmall}"
 				           Foreground="{DynamicResource TextTertiary}" />
-				<!-- Capped and left-aligned: now that the column is the full tablet width, an
-				     uncapped * column made the address box about 800 px wide for 15 characters.
-				     A phone is narrower than the cap, so nothing changes there. -->
-				<Grid ColumnDefinitions="*,90,Auto" ColumnSpacing="8"
-				      MaxWidth="560" HorizontalAlignment="Left">
-					<!-- Number pad for the address and the port (#589): Number is the pad that has the dot. -->
-					<TextBox Grid.Column="0" Text="{Binding ManualIp}"
+				<!-- The address column stretches to the column's width but stops at 380, so the
+				     box is as wide on a tablet as it needs to be and no wider. It was a * column in
+				     a left-aligned grid, which sizes to its content, so the box grew with every
+				     digit typed (#783). Both widths are fixed now; only the screen sets them. -->
+				<Grid ColumnSpacing="8">
+					<Grid.ColumnDefinitions>
+						<ColumnDefinition Width="*" MaxWidth="380" />
+						<ColumnDefinition Width="90" />
+						<ColumnDefinition Width="Auto" />
+					</Grid.ColumnDefinitions>
+					<!-- Number pad for the address and the port (#589): Number is the pad that has the dot.
+					     Enter (the keyboard's Go key, where it has one) connects and closes the keyboard. -->
+					<TextBox x:Name="ManualIpBox" Grid.Column="0" Text="{Binding ManualIp}"
 					         TextInputOptions.ContentType="Number"
+					         TextInputOptions.ReturnKeyType="Go"
+					         KeyDown="OnManualEntryKeyDown"
 					         PlaceholderText="192.168.1.234" FontSize="{DynamicResource FontSizeBody}" />
 					<TextBox Grid.Column="1" Text="{Binding ManualPort}"
 					         TextInputOptions.ContentType="Digits"
+					         TextInputOptions.ReturnKeyType="Go"
+					         KeyDown="OnManualEntryKeyDown"
 					         FontSize="{DynamicResource FontSizeBody}" />
 					<Button Grid.Column="2" Content="Connect" Theme="{StaticResource AccentPillButton}"
 					        Command="{Binding ManualConnectCommand}" />
 				</Grid>
+
+				<!-- Under the IP row, not above it (#783). The status grows to three lines when a scan
+				     or a connect fails, and above the row it pushed Connect under the tab bar, or
+				     under the keyboard while the address was being typed. Here it moves nothing the
+				     user is about to tap, and a connect error shows next to the button that caused it. -->
+				<TextBlock Text="{Binding Status}"
+				           Classes="status" Classes.noDevice="{Binding !IsConnected}"
+				           TextWrapping="Wrap" LineHeight="18"
+				           FontSize="{DynamicResource FontSizeLabel}"
+				           Foreground="{DynamicResource TextSecondary}" />
 
 				<!-- Experimental USB (OTG) connect — shown only on Android (a
 				     USB-host connector is registered). Connects the attached DAQiFi
