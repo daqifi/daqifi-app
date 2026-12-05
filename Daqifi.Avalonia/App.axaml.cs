@@ -37,6 +37,13 @@ public partial class App : Application
             // migration, exception hooks, and MainWindow creation (upstream WPF OnStartup);
             // this bootstrap only hands it the desktop lifetime.
             Daqifi.Desktop.App.Initialize(desktop);
+
+            // macOS: File, Edit, Window and Help after the application menu (#804). The main
+            // window exists now: Initialize creates and shows it before it returns.
+            if (desktop.MainWindow is { } mainWindow)
+            {
+                Services.MacApplicationMenu.InstallMenuBar(this, mainWindow);
+            }
             desktop.Exit += (_, _) => Daqifi.Desktop.App.OnExit();
         }
         else if (ApplicationLifetime is ISingleViewApplicationLifetime singleView)

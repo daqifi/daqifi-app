@@ -1,14 +1,19 @@
 using System;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using Daqifi.Desktop.Common;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Services;
+using Daqifi.Desktop.ViewModels;
 
 namespace Daqifi.Avalonia.Services;
 
 /// <summary>
-/// Makes the first item of the macOS application menu name DAQiFi instead of the UI framework.
+/// The macOS menu bar: the application menu names DAQiFi instead of the UI framework, and the
+/// main window adds the standard File, Edit, Window and Help menus (#804).
 /// </summary>
 /// <remarks>
 /// <para>
@@ -87,6 +92,130 @@ internal static class MacApplicationMenu
         {
             menu.Items.Insert(0, about);
         }
+    }
+
+    /// <summary>
+    /// Gives the main window the standard macOS menus after the application menu: File, Edit,
+    /// Window and Help. A no-op off macOS, so Windows and Linux keep a window with no menu bar.
+    /// </summary>
+    /// <remarks>
+    /// macOS shows a window's <see cref="NativeMenu"/> only while that window is the key window.
+    /// A dialog window shows the application menu alone, so its key presses go to its own
+    /// controls, and the Edit items here never act on a dialog.
+    /// </remarks>
+    public static void InstallMenuBar(Application application, Window window)
+    {
+        if (!OperatingSystem.IsMacOS()) { return; }
+
+        var appName = string.IsNullOrWhiteSpace(application.Name) ? "DAQiFi" : application.Name;
+        NativeMenu.SetMenu(window, BuildMenuBar(appName, window, window.DataContext as DaqifiViewModel));
+    }
+
+    /// <summary>
+    /// The menus <see cref="InstallMenuBar"/> attaches. Separate so a test can read them without a
+    /// window: <paramref name="window"/> and <paramref name="viewModel"/> are only used when an item
+    /// is chosen, and an item does nothing when they are null.
+    /// </summary>
+    internal static NativeMenu BuildMenuBar(string appName, Window? window, DaqifiViewModel? viewModel) => NewMenu(
+        Menu("File",
+            new NativeMenuItem("Import SD Log\u2026") { Command = viewModel?.ImportSdCardLogFileCommand },
+            new NativeMenuItem("Export All Sessions\u2026") { Command = viewModel?.ExportAllLoggingSessionCommand }),
+
+        // The macOS menu takes a Command-key press before the window sees it, so these items
+        // must hand the press on. Each one raises its own key press on the focused control, as
+        // if the menu were not there: a text box cuts, copies, pastes, selects and undoes with
+        // its own handling, and a list or data grid keeps its own Select All and Copy. The
+        // gestures are the ones Avalonia's macOS text box matches (Cmd, and Cmd+Shift+Z for Redo).
+        Menu("Edit",
+            ReplayItem("Undo", new KeyGesture(Key.Z, KeyModifiers.Meta), window),
+            ReplayItem("Redo", new KeyGesture(Key.Z, KeyModifiers.Meta | KeyModifiers.Shift), window),
+            new NativeMenuItemSeparator(),
+            ReplayItem("Cut", new KeyGesture(Key.X, KeyModifiers.Meta), window),
+            ReplayItem("Copy", new KeyGesture(Key.C, KeyModifiers.Meta), window),
+            ReplayItem("Paste", new KeyGesture(Key.V, KeyModifiers.Meta), window),
+            ReplayItem("Select All", new KeyGesture(Key.A, KeyModifiers.Meta), window)),
+
+        Menu("Window",
+            ActionItem("Minimize", new KeyGesture(Key.M, KeyModifiers.Meta),
+                () => window?.SetCurrentValue(Window.WindowStateProperty, WindowState.Minimized)),
+            ActionItem("Zoom", null, () => Zoom(window)),
+            new NativeMenuItemSeparator(),
+            ActionItem("Bring All to Front", null, () => BringAllToFront(window))),
+
+        // The same action as the HELP button and F1.
+        Menu("Help",
+            new NativeMenuItem($"{appName} Help") { Command = viewModel?.OpenHelpCommand }));
+
+    private static NativeMenuItem Menu(string header, params NativeMenuItemBase[] items) =>
+        new(header) { Menu = NewMenu(items) };
+
+    private static NativeMenu NewMenu(params NativeMenuItemBase[] items)
+    {
+        var menu = new NativeMenu();
+        foreach (var item in items) { menu.Items.Add(item); }
+        return menu;
+    }
+
+    private static NativeMenuItem ActionItem(string header, KeyGesture? gesture, Action action)
+    {
+        var item = new NativeMenuItem(header) { Gesture = gesture };
+        item.Click += (_, _) =>
+        {
+            // A throwing menu handler takes the process down on this backend.
+            try { action(); }
+            catch (Exception ex) { AppLogger.Instance.Error(ex, $"Error in the {header} menu item"); }
+        };
+        return item;
+    }
+
+    private static NativeMenuItem ReplayItem(string header, KeyGesture gesture, Window? window) =>
+        ActionItem(header, gesture, () => Replay(window, gesture));
+
+    /// <summary>
+    /// Raises <paramref name="gesture"/> as a key press on the window's focused control (the
+    /// window itself when nothing has focus). It bubbles like a real press, so the window's own
+    /// key bindings still see it.
+    /// </summary>
+    private static void Replay(Window? window, KeyGesture gesture)
+    {
+        if (window is null) { return; }
+
+        var target = window.FocusManager?.GetFocusedElement() as Interactive ?? window;
+        target.RaiseEvent(new KeyEventArgs
+        {
+            RoutedEvent = InputElement.KeyDownEvent,
+            Key = gesture.Key,
+            KeyModifiers = gesture.KeyModifiers,
+        });
+    }
+
+    /// <summary>macOS Zoom: fill the screen, or go back to the normal size.</summary>
+    private static void Zoom(Window? window)
+    {
+        if (window is null || window.WindowState == WindowState.FullScreen) { return; }
+
+        // SetCurrentValue keeps the WindowState binding to the view model, as MainWindow does.
+        window.SetCurrentValue(Window.WindowStateProperty,
+            window.WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized);
+    }
+
+    /// <summary>Brings every open, not minimized window forward, with this one on top.</summary>
+    private static void BringAllToFront(Window? window)
+    {
+        if (window is null) { return; }
+
+        if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+        {
+            foreach (var other in desktop.Windows)
+            {
+                if (other != window && other.IsVisible && other.WindowState != WindowState.Minimized)
+                {
+                    other.Activate();
+                }
+            }
+        }
+
+        window.Activate();
     }
 
     private static async Task ShowAboutAsync(string appName)
