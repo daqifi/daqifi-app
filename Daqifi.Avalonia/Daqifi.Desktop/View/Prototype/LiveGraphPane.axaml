@@ -687,7 +687,7 @@
                                             CommandParameter="{Binding Channel}"
                                             Padding="14,9"
                                             Theme="{StaticResource LegendItemButton}"
-                                            ToolTip.Tip="Click to show/hide channel">
+                                            ToolTip.Tip="{Binding ToolTipText}">
                                         <Grid ColumnDefinitions="Auto,*,Auto">
 
                                             <!-- Color stripe (dims via channelHidden class
@@ -703,7 +703,9 @@
                                                     Classes.channelHidden="{Binding !Channel.IsVisible}"/>
 
                                             <!-- Channel name, and the short device name only when
-                                                 more than one device streams (issue #776) -->
+                                                 more than one device streams (issue #776). Both end
+                                                 in an ellipsis when long; the row's tooltip shows
+                                                 them in full (issue #803). -->
                                             <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                                 <TextBlock Text="{Binding Channel.Name}"
                                                            FontSize="12"
