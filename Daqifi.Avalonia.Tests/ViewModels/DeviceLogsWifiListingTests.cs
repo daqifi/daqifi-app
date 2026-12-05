@@ -59,6 +59,12 @@ public sealed class DeviceLogsWifiListingTests : IDisposable
         Assert.True(vm.HasWifiRefreshPrompt);
         Assert.False(vm.HasSdCardError);
         Assert.Empty(vm.DeviceFiles);
+
+        // While an operation runs, the busy overlay says what happens, not the prompt.
+        vm.BeginBusy();
+        Assert.False(vm.HasWifiRefreshPrompt);
+        vm.EndBusy();
+        Assert.True(vm.HasWifiRefreshPrompt);
     }
 
     /// <summary>The control: the same connect over USB still lists the card on its own.</summary>
@@ -69,11 +75,18 @@ public sealed class DeviceLogsWifiListingTests : IDisposable
         Register(device);
         var vm = OpenPane();
 
+        Assert.NotNull(vm.InitialRefreshTask);
         await vm.InitialRefreshTask!;
 
-        Assert.Equal(1, device.SdCardListings);
-        Assert.False(vm.HasWifiRefreshPrompt);
+        // At least one, not exactly one: a pane another test class left on the process-wide
+        // ConnectionManager lists a USB device too. Over WiFi none of them may, which is what makes
+        // the zero in the WiFi test above a statement about every pane in the process.
+        Assert.True(device.SdCardListings >= 1);
         Assert.Same(Log, Assert.Single(vm.DeviceFiles));
+
+        // The prompt is for WiFi only: a USB card in the not-yet-read state does not ask for it.
+        vm.SdCardState = SdCardState.Unknown;
+        Assert.False(vm.HasWifiRefreshPrompt);
     }
 
     /// <summary>REFRESH still lists the card over WiFi, and the prompt goes away.</summary>
