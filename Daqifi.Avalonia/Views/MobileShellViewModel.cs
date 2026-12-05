@@ -820,6 +820,10 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
         // because IsStreaming/Status below are set once and never revisited (#99).
         device.PropertyChanged -= OnConnectedDevicePropertyChanged;
         device.PropertyChanged += OnConnectedDevicePropertyChanged;
+        // The remembered rate goes on before the device is listed, as on the desktop: listing it
+        // is what lets a profile apply to it, and a profile comes after the remembered rate
+        // (#770). The subscription above is what sees a profile's rate.
+        ApplyRememberedSampleRate(device);
         // Publish into the shared registry so the projected panes (Storage / Channels)
         // observe this device. Best-effort + idempotent (a USB device the connector
         // already registered is a no-op here).
@@ -838,7 +842,6 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
         }
         IsStreaming = false;
         ShowDeviceIdentity(device);
-        ApplyRememberedSampleRate(device);
         IsConnected = true;
         Status = $"Connected: {device.ShortLabel}  •  SN {(device.Metadata.SerialNumber is null ? "?" : DeviceSerials.ToDisplay(device.Metadata.SerialNumber))}"
                + $"  •  FW {device.Metadata.FirmwareVersion ?? "?"}"
@@ -1388,8 +1391,10 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
                 }
                 break;
 
+            // Not gated on IsConnected: a profile can apply while the device is being listed,
+            // before the connect flips IsConnected.
             case nameof(AbstractStreamingDevice.StreamingFrequency):
-                if (IsConnected && _connected is { } rateDevice)
+                if (_connected is { } rateDevice)
                 {
                     OnDeviceRateChangedElsewhere(rateDevice);
                 }

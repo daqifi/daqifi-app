@@ -2,6 +2,7 @@ using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Avalonia.Views;
 using Daqifi.Core.Communication.Messages;
 using Daqifi.Core.Device;
+using Daqifi.Desktop;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Models;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -254,17 +255,52 @@ public sealed class MobileRememberedSampleRateTests : IDisposable
     }
 
     [Fact]
-    public void A_reconnect_after_a_profile_starts_at_the_remembered_rate()
+    public void A_reconnect_that_no_profile_applies_to_starts_at_the_remembered_rate()
     {
         _memory.RememberStreamingFrequency(Serial, 500);
         _device.AdoptInto(_shell);
         ActivateProfileAt(250);
 
-        // A reconnect does not apply the profile again (its channels are not applied again either).
+        // Nothing here applies a profile during the reconnect, so the request is the remembered
+        // rate that the connect puts on the device. A profile that applies when the device is
+        // listed comes after it: see the next test.
         _device.AdoptInto(_shell);
 
         Assert.Equal(500, _shell.SampleRate);
         Assert.Equal(500, RateAfterStart());
+    }
+
+    /// <summary>
+    /// The order on a connect is the default, then the remembered rate, then a profile, as on the
+    /// desktop. The remembered rate goes on before the device is listed, so a profile that applies
+    /// when the device is listed (a re-applied active profile) is the rate the start asks for.
+    /// </summary>
+    [Fact]
+    public void A_profile_that_applies_when_the_device_is_listed_wins_over_the_remembered_rate()
+    {
+        _memory.RememberStreamingFrequency(Serial, 500);
+        void ApplyProfileOnListing(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName == nameof(ConnectionManager.ConnectedDevices)
+                && ConnectionManager.Instance.ConnectedDevices.Contains(_device))
+            {
+                ActivateProfileAt(250);
+            }
+        }
+
+        ConnectionManager.Instance.PropertyChanged += ApplyProfileOnListing;
+        try
+        {
+            _device.AdoptInto(_shell);
+        }
+        finally
+        {
+            ConnectionManager.Instance.PropertyChanged -= ApplyProfileOnListing;
+        }
+
+        Assert.Equal(250, _device.StreamingFrequency);
+        Assert.Equal(250, RateAfterStart());
+        Assert.Equal(500, _memory.RememberedStreamingFrequency(Serial));
     }
 
     [Fact]
