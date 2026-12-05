@@ -7,6 +7,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using OxyPlot;
 using OxyPlot.Series;
 using Avalonia.Threading;
+using Daqifi.Desktop.ViewModels;
 
 namespace Daqifi.Desktop.Logger;
 
@@ -25,7 +26,15 @@ public partial class LoggedSeriesLegendItem : ObservableObject
     private string _displayName;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ToolTipText))]
     private string _channelName;
+
+    /// <summary>
+    /// The legend chip's tooltip: the full channel name, which a narrow chip cuts off, then the
+    /// click hint (#803). The device group's header names the device, so the tooltip does not.
+    /// </summary>
+    // Downstream-only (issue #803).
+    public string ToolTipText => LegendChannelViewModel.ToolTipFor(ChannelName, null);
 
     [ObservableProperty]
     private string _deviceSerialNo;

@@ -3,6 +3,9 @@
 // DO NOT manually delete the `// @port:` markers — they link symbols back to
 // the correspondence map.
 
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
 namespace Daqifi.Desktop.Logger;
 
 /// <summary>
@@ -46,9 +49,56 @@ public class SessionDeviceMetadata
     public int SamplingFrequencyHz { get; set; }
 
     /// <summary>
+    /// The channels this device recorded, as JSON written by <see cref="SerializeChannels"/>: each
+    /// channel's recorded name, its input ("AI5") and whether a scale expression was on when the
+    /// session started. Null for a session recorded before this column existed, and for an import.
+    /// </summary>
+    /// <remarks>
+    /// Downstream addition (issue #805), no upstream counterpart. The samples store only the
+    /// channel's name, so after a rename ("Light sensor") the CSV export could not say which input
+    /// the column came from, or whether its values are volts.
+    /// </remarks>
+    public string? Channels { get; set; }
+
+    /// <summary>
+    /// Reads <see cref="Channels"/>. Empty when it is null or cannot be read: the export then labels
+    /// the columns by name only, as it does for an older session.
+    /// </summary>
+    public IReadOnlyList<RecordedChannel> ReadChannels()
+    {
+        if (string.IsNullOrEmpty(Channels))
+        {
+            return [];
+        }
+
+        try
+        {
+            return JsonSerializer.Deserialize(Channels, RecordedChannelJson.Default.ListRecordedChannel) ?? [];
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+    }
+
+    /// <summary>The text <see cref="Channels"/> stores for <paramref name="channels"/>.</summary>
+    public static string SerializeChannels(IEnumerable<RecordedChannel> channels) =>
+        JsonSerializer.Serialize(channels.ToList(), RecordedChannelJson.Default.ListRecordedChannel);
+
+    /// <summary>
     /// Navigation property to the parent session.
     /// </summary>
     // @port: Daqifi.Desktop.Logger.SessionDeviceMetadata.LoggingSession
     public LoggingSession LoggingSession { get; set; }
     #endregion
 }
+
+/// <summary>One channel as a session recorded it; see <see cref="SessionDeviceMetadata.Channels"/>.</summary>
+/// <param name="Name">The name the samples carry (<see cref="Daqifi.Desktop.Channel.IChannel.RecordedName"/>).</param>
+/// <param name="Input">The input the channel reads, "AI5" or "DIO0".</param>
+/// <param name="Scaled">True when a scale expression was on at the start, so the values are not volts.</param>
+public sealed record RecordedChannel(string Name, string Input, bool Scaled);
+
+/// <summary>Source-generated JSON for <see cref="SessionDeviceMetadata.Channels"/>, so the iOS head's trimmer has nothing to warn about.</summary>
+[JsonSerializable(typeof(List<RecordedChannel>))]
+internal sealed partial class RecordedChannelJson : JsonSerializerContext;
