@@ -118,8 +118,82 @@ public class SdCardSessionImporter : ISdCardSessionImporter
         var recordedChannels = string.IsNullOrWhiteSpace(fileSerial)
             ? null
             : _channelStore.Find(fileSerial, Path.GetFileName(filePath));
+        // No device, so a .bin whose file states no full-scale count keeps Core's raw values (#801).
+        // Whether those are raw counts or float volts is read from the file itself (see
+        // ProtobufHoldsRawCountsAsync), because Core 2.0 marks both as raw counts (daqifi-core#1089).
+        bool? rawCounts = logSession.DeviceConfig is not { FullScaleCount: > 0 } && IsProtobuf(filePath)
+            ? await ProtobufHoldsRawCountsAsync(filePath, logSession, ct)
+            : null;
+
         return await ImportSessionAsync(
-            logSession, progress, ct, HintsFor(logSession, recordedChannels, scaledWith: null, deviceAnalogPortCount: 0));
+            logSession, progress, ct,
+            HintsFor(logSession, recordedChannels, scaledWith: null, deviceAnalogPortCount: 0)
+                with { AnalogValuesAreRawCounts = rawCounts });
+    }
+
+    /// <summary>
+    /// Whether the analog values of a .bin that Core parsed with no full-scale count are raw ADC
+    /// counts (<c>true</c>) or float volts (<c>false</c>), or <c>null</c> when the log holds no
+    /// analog value or cannot be read that far (#801).
+    /// </summary>
+    /// <param name="filePath">The .bin file.</param>
+    /// <param name="parsed">The file as Core parsed it with no configuration override.</param>
+    /// <param name="ct">Cancels the reads.</param>
+    /// <remarks>
+    /// Core 2.0 scales a raw count (<c>analog_in_data</c>) with the configuration and passes a float
+    /// (<c>analog_in_data_float</c>, already volts) through unchanged, but marks both as
+    /// <see cref="SdCardAnalogValueUnit.RawAdcCodes"/> (daqifi-core#1089). So the file is parsed a
+    /// second time with a probe configuration that changes every raw count: a full scale of 2 halves
+    /// it, and the first channel also gets an offset of 1, in case the file states coefficients of
+    /// its own (they win over the probe's). The first analog entry of each parse is compared: any
+    /// value changed means raw counts, all unchanged means floats. A whole-number float (a constant
+    /// 2.0 V) stays a float. Each parse reads only up to the first analog entry. Remove this when
+    /// Core reports the unit of a float value.
+    /// </remarks>
+    internal static async Task<bool?> ProtobufHoldsRawCountsAsync(
+        string filePath, SdCardLogSession parsed, CancellationToken ct)
+    {
+        var probe = new SdCardDeviceConfiguration
+        {
+            AnalogPortCount = 0,
+            DigitalPortCount = 0,
+            TimestampFrequencyHz = 0,
+            DeviceSerialNumber = null,
+            DevicePartNumber = null,
+            FirmwareVersion = null,
+            CalibrationValues = [(1.0, 1.0)],
+            FullScaleCount = 2,
+        };
+
+        try
+        {
+            if (await FirstAnalogValuesAsync(parsed, ct) is not { } asParsed)
+            {
+                return null;
+            }
+
+            var probed = await SdCardLogFile.ParseFileAsync(
+                filePath, new SdCardParseOptions { ConfigurationOverride = probe }, ct);
+            return await FirstAnalogValuesAsync(probed, ct) is { } scaled ? !scaled.SequenceEqual(asParsed) : null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // The import's own read meets the same failure and reports it.
+            return null;
+        }
+
+        static async Task<IReadOnlyList<double>?> FirstAnalogValuesAsync(SdCardLogSession session, CancellationToken ct)
+        {
+            await foreach (var entry in session.Samples.WithCancellation(ct))
+            {
+                if (entry.AnalogValues.Count > 0)
+                {
+                    return entry.AnalogValues;
+                }
+            }
+
+            return null;
+        }
     }
 
     /// <inheritdoc />
@@ -613,10 +687,15 @@ public class SdCardSessionImporter : ISdCardSessionImporter
     /// <param name="DeviceAnalogPortCount">
     /// How many analog channels the connected device has, or <c>0</c> without a device.
     /// </param>
+    /// <param name="AnalogValuesAreRawCounts">
+    /// What the file says about the unit of values Core could not scale (#801, see
+    /// <see cref="ProtobufHoldsRawCountsAsync"/>), or <c>null</c> to decide from the entries.
+    /// </param>
     internal sealed record ImportChannelHints(
         IReadOnlyList<int>? Analog = null,
         IReadOnlyList<int>? Digital = null,
-        int DeviceAnalogPortCount = 0);
+        int DeviceAnalogPortCount = 0,
+        bool? AnalogValuesAreRawCounts = null);
 
     /// <summary>
     /// The hints for <paramref name="logSession"/>, keeping the recorded analog channels only when
@@ -830,12 +909,16 @@ public class SdCardSessionImporter : ISdCardSessionImporter
 
         // Whether the analog values are raw ADC counts (#801). Core scales a raw count only when it
         // has a full-scale count, from the file or the connected device; without one it gives the
-        // count unchanged. Core 2.0 marks a .bin float value (already volts) as a raw count too
-        // (daqifi-core#1089), but a count is a whole number, so a value with a fraction is a float
-        // and the log is volts. A value Core reports in volts or millivolts (CSV) is not a count.
+        // count unchanged. For a .bin file the hint says which it is, read from the file (Core 2.0
+        // marks a float, already volts, as a raw count too: daqifi-core#1089). Otherwise the
+        // entries decide: a CSV value Core reports in volts or millivolts is not a count (Core reads
+        // that from the text), and a value with a fraction cannot be a count. That fraction test is
+        // all there is for a JSON log, whose parser reports every value as a raw count.
         var calibrationUnknown = config is not { FullScaleCount: > 0 };
         var allValuesCouldBeCounts = true;
-        bool RawCounts() => calibrationUnknown && allValuesCouldBeCounts && analogChannels != null;
+        bool RawCounts() => calibrationUnknown
+                            && analogChannels != null
+                            && (hints.AnalogValuesAreRawCounts ?? allValuesCouldBeCounts);
 
         // A colour per channel that gets a sample, given on first use, so no colour goes to a
         // channel that is not in the session.

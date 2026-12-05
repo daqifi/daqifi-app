@@ -4,6 +4,7 @@ using Daqifi.Core.Communication.Messages;
 using Daqifi.Core.Device.SdCard;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Device;
+using Daqifi.Desktop.Exporter;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Loggers;
 using Daqifi.Desktop.ViewModels;
@@ -512,7 +513,9 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
         var saved = StoredSession(result.Session.ID);
         Assert.True(saved.AnalogValuesAreRawCounts);
         Assert.StartsWith(SdCardSessionImporter.CalibrationUnknownRawCounts, result.OutcomeGuidance, StringComparison.Ordinal);
-        Assert.Contains(":AI0 (raw counts)", await CsvHeaderOf(saved), StringComparison.Ordinal);
+        var header = CsvHeaderOf(saved);
+        Assert.Contains($"AI0 ({LoggingSessionSampleSource.RAW_COUNTS_UNIT})", header, StringComparison.Ordinal);
+        Assert.DoesNotContain("(V)", header, StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -531,22 +534,26 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
         var saved = StoredSession(result.Session.ID);
         Assert.False(saved.AnalogValuesAreRawCounts);
         Assert.DoesNotContain(SdCardSessionImporter.CalibrationUnknownRawCounts, result.OutcomeGuidance, StringComparison.Ordinal);
-        Assert.DoesNotContain("(raw counts)", await CsvHeaderOf(saved), StringComparison.Ordinal);
+        Assert.DoesNotContain(LoggingSessionSampleSource.RAW_COUNTS_UNIT, CsvHeaderOf(saved), StringComparison.Ordinal);
     }
 
     /// <summary>
     /// A float value in a .bin is already volts, and Core passes it through, but Core 2.0 marks it
-    /// as a raw count too (daqifi-core#1089). A count is a whole number, so a value with a fraction
-    /// is not one: the session stays in volts.
+    /// as a raw count too (daqifi-core#1089). The session stays in volts, also when every float is
+    /// a whole number (a constant 2.0 V or 0.0 V, review of #812): a whole number is no proof of a
+    /// count.
     /// </summary>
-    [Fact]
-    public async Task A_float_bin_imported_with_no_device_is_not_labelled_raw_counts()
+    [Theory]
+    [InlineData(2.5f)]
+    [InlineData(2.0f)]
+    [InlineData(0.0f)]
+    public async Task A_float_bin_imported_with_no_device_is_not_labelled_raw_counts(float volts)
     {
-        var path = WriteLog(Path.Combine(_directory, FileName), headerSerial: SerialNumber, floatVolts: 2.5f);
+        var path = WriteLog(Path.Combine(_directory, FileName), headerSerial: SerialNumber, floatVolts: volts);
 
         var result = await Importer().ImportFromFileAsync(path);
 
-        Assert.All(ValuesOf(result.Session.ID, "AI0"), v => Assert.Equal(2.5, v, precision: 6));
+        Assert.All(ValuesOf(result.Session.ID, "AI0"), v => Assert.Equal(volts, v, precision: 6));
         Assert.False(StoredSession(result.Session.ID).AnalogValuesAreRawCounts);
         Assert.DoesNotContain(SdCardSessionImporter.CalibrationUnknownRawCounts, result.OutcomeGuidance, StringComparison.Ordinal);
     }
@@ -879,17 +886,16 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
         return context.Sessions.AsNoTracking().Single(s => s.ID == sessionId);
     }
 
-    /// <summary>The header line of the CSV the app exports for <paramref name="session"/>.</summary>
-    private async Task<string> CsvHeaderOf(LoggingSession session)
+    /// <summary>
+    /// The header line of the CSV file the app's own exporter writes for <paramref name="session"/>
+    /// (the entry point Export uses, review of #812).
+    /// </summary>
+    private string CsvHeaderOf(LoggingSession session)
     {
-        await using var writer = new StringWriter();
-        await new Daqifi.Core.Export.CsvExporter().ExportAsync(
-            new Daqifi.Desktop.Exporter.LoggingSessionSampleSource(session, Factory()),
-            writer,
-            new Daqifi.Core.Export.CsvExportOptions { Delimiter = ',' },
-            null,
-            CancellationToken.None);
-        return writer.ToString().Split('\n')[0];
+        var path = Path.Combine(_directory, $"export-{session.ID}-{Guid.NewGuid():N}.csv");
+        Assert.True(new OptimizedLoggingSessionExporter(Factory()).ExportLoggingSession(
+            session, path, exportRelativeTime: false, new Progress<int>(), CancellationToken.None, 0, 1));
+        return File.ReadLines(path).First();
     }
 
     private SdCardSessionImporter Importer() =>
