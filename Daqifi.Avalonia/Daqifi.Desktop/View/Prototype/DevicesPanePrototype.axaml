@@ -923,6 +923,16 @@
                                             Content="{Binding UpdateFirmwareButtonText}"
                                             AutomationProperties.AutomationId="UpdateFirmwareButton"
                                             Margin="8,0,0,0"
+                                            IsVisible="{Binding ShowsFirmwareUpdateButton}"
+                                            Command="{Binding Shell.UploadFirmwareCommand}"/>
+                                    <!-- Issue #774: an up-to-date device gets no primary button. The same
+                                         command, so the confirmation prompt still comes first. -->
+                                    <Button Grid.Column="1"
+                                            Theme="{StaticResource PillButton}"
+                                            Content="{Binding ReinstallFirmwareButtonText}"
+                                            AutomationProperties.AutomationId="ReinstallFirmwareButton"
+                                            Margin="8,0,0,0"
+                                            IsVisible="{Binding !ShowsFirmwareUpdateButton}"
                                             Command="{Binding Shell.UploadFirmwareCommand}"/>
                                 </Grid>
 

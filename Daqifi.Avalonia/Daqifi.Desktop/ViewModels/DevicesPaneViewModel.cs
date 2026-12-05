@@ -52,6 +52,8 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
     [NotifyPropertyChangedFor(nameof(SelectedDeviceFirmwareIsCurrent))]
     [NotifyPropertyChangedFor(nameof(FirmwareStatusText))]
     [NotifyPropertyChangedFor(nameof(UpdateFirmwareButtonText))]
+    [NotifyPropertyChangedFor(nameof(ShowsFirmwareUpdateButton))]
+    [NotifyPropertyChangedFor(nameof(ReinstallFirmwareButtonText))]
     private DeviceTileViewModel? _selectedTile;
 
     private DeviceDrawerSection? _sectionScrollPending;
@@ -230,20 +232,43 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
     /// <remarks>
     /// <c>FirmwareUpdateCoordinator.UploadFirmwareAsync</c> flashes the file when
     /// <c>FirmwareFilePath</c> is set and downloads the newest release when it is empty, so the
-    /// label follows the same test. When the device already has the newest version the button
-    /// installs it again, and "INSTALL" is true of that and of a device on a newer build.
+    /// label follows the same test.
     /// </remarks>
     // Downstream-only: no upstream counterpart.
     public string UpdateFirmwareButtonText
     {
         get
         {
-            if (!string.IsNullOrWhiteSpace(_shell?.FirmwareFilePath)) return "UPDATE FROM FILE";
+            if (HasFirmwareFile) return "UPDATE FROM FILE";
             if (SelectedDeviceHasFirmwareUpdate) return $"UPDATE TO {LatestFirmwareVersion}";
-            if (SelectedDeviceFirmwareIsCurrent) return $"INSTALL {LatestFirmwareVersion}";
             return "UPDATE";
         }
     }
+
+    /// <summary>
+    /// Whether the drawer shows the primary update button (issue #774). Not for a device that
+    /// already has the newest version: a write takes about a minute and can erase the WiFi
+    /// settings, so the brightest control on the screen must not offer it. A chosen file is a
+    /// deliberate choice, so the button is back for it.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    public bool ShowsFirmwareUpdateButton => !SelectedDeviceFirmwareIsCurrent || HasFirmwareFile;
+
+    /// <summary>
+    /// The label of the small secondary button that takes the place of the update button when the
+    /// device already has the newest version (issue #774). It runs the same command, so the write
+    /// still waits for the confirmation prompt. "REINSTALL" only when the installed version is the
+    /// newest one: a device on a newer build would get an older version.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    public string ReinstallFirmwareButtonText =>
+        FirmwareVersion.TryParse(SelectedDevice?.DeviceVersion, out var installed)
+        && FirmwareVersion.TryParse(LatestFirmwareVersion, out var latest)
+        && installed.CompareTo(latest) == 0
+            ? $"REINSTALL {LatestFirmwareVersion}"
+            : $"INSTALL {LatestFirmwareVersion}";
+
+    private bool HasFirmwareFile => !string.IsNullOrWhiteSpace(_shell?.FirmwareFilePath);
 
     /// <summary>The release-notes page of the newest version, or <c>null</c> when it is not known.</summary>
     // Downstream-only: no upstream counterpart.
@@ -305,6 +330,7 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
                 break;
             case nameof(DaqifiViewModel.FirmwareFilePath):
                 OnPropertyChanged(nameof(UpdateFirmwareButtonText));
+                OnPropertyChanged(nameof(ShowsFirmwareUpdateButton));
                 break;
         }
     }
@@ -315,6 +341,8 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(SelectedDeviceFirmwareIsCurrent));
         OnPropertyChanged(nameof(FirmwareStatusText));
         OnPropertyChanged(nameof(UpdateFirmwareButtonText));
+        OnPropertyChanged(nameof(ShowsFirmwareUpdateButton));
+        OnPropertyChanged(nameof(ReinstallFirmwareButtonText));
     }
     #endregion
 
