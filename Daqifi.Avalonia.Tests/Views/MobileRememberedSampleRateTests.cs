@@ -127,6 +127,52 @@ public sealed class MobileRememberedSampleRateTests : IDisposable
         Assert.Equal(500, _memory.RememberedStreamingFrequency(Serial));
     }
 
+    private void Stop()
+    {
+        _shell.StreamToggleCommand.Execute(null);
+        Assert.False(_shell.IsStreaming);
+    }
+
+    [Fact]
+    public void A_profile_rate_holds_for_every_start_of_the_connection()
+    {
+        _memory.RememberStreamingFrequency(Serial, 500);
+        _device.AdoptInto(_shell);
+        ActivateProfileAt(250);
+
+        Assert.Equal(250, RateAfterStart());
+        Stop();
+        Assert.Equal(250, RateAfterStart());
+    }
+
+    [Fact]
+    public void The_cap_of_one_start_does_not_become_the_rate_of_the_next()
+    {
+        _device.AdoptInto(_shell);
+        ActivateProfileAt(250);
+        Assert.Equal(250, RateAfterStart());
+
+        // What HoldRateToCurrentConfigurationCap does during a start: it lowers the device only.
+        // Here it arrives after the start, while streaming, which is ignored the same way.
+        _device.StreamingFrequency = 200;
+        Stop();
+
+        Assert.Equal(250, RateAfterStart());
+    }
+
+    [Fact]
+    public void Another_profile_replaces_the_profile_rate()
+    {
+        _device.AdoptInto(_shell);
+        ActivateProfileAt(250);
+        Assert.Equal(250, RateAfterStart());
+        Stop();
+
+        ActivateProfileAt(750);
+
+        Assert.Equal(750, RateAfterStart());
+    }
+
     [Fact]
     public void A_pick_after_the_profile_is_the_newer_choice_and_wins_at_the_start()
     {
