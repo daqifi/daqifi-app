@@ -251,6 +251,15 @@ public partial class ConnectionDialogViewModel : ObservableObject
     /// <summary>The WiFi counterpart of <see cref="IsSerialDiscoveryScanning"/>.</summary>
     public bool IsWiFiDiscoveryScanning => AvailableWiFiDevices.Count == 0 && WiFiDiscoveryError is null;
 
+    /// <summary>
+    /// True after one full WiFi scan pass found no device. The WiFi tab then tells the user what to
+    /// check under its "Scanning…" text, which otherwise runs on with no hint (issue #775). Cleared
+    /// when discovery starts again.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    [ObservableProperty]
+    private bool _wiFiScanFoundNothing;
+
     [ObservableProperty]
     private string? _manualPortName;
 
@@ -480,6 +489,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
             AfterDeviceListsChanged();
             // Discovery is live again, so retire whatever the previous run gave up with (issue #290).
             WiFiDiscoveryError = null;
+            WiFiScanFoundNothing = false;
         });
 
         _wifiConsecutiveFaults = 0;
@@ -512,6 +522,10 @@ public partial class ConnectionDialogViewModel : ObservableObject
                     if (report.Outcome == DiscoveryPassOutcome.Completed && ReferenceEquals(finder, _wifiFinder))
                     {
                         _wifiConsecutiveFaults = 0;
+                        if (report.LiveDeviceCount == 0)
+                        {
+                            _marshalToUiThread(() => WiFiScanFoundNothing = true);
+                        }
                     }
                 }),
             });

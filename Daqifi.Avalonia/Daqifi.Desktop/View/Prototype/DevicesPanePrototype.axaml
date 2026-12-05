@@ -793,6 +793,15 @@
                                        Text="NETWORK"
                                        Classes="sectionLabel drawerSectionLabel"/>
 
+                            <!-- What the WiFi does now, not the stored settings below (issue #775). -->
+                            <TextBlock Text="{Binding WifiStatusText}"
+                                       AutomationProperties.AutomationId="WifiStatusText"
+                                       IsVisible="{Binding WifiStatusText, Converter={x:Static ObjectConverters.IsNotNull}}"
+                                       Foreground="{DynamicResource TextPrimary}"
+                                       FontSize="12"
+                                       TextWrapping="Wrap"
+                                       Margin="0,0,0,12"/>
+
                             <TextBlock Text="MODE" Classes="infoLabel" Margin="0,0,0,6"/>
                             <!-- divergence: ObjectDataProvider Enum.GetValues → inline enum items -->
                             <ComboBox AutomationProperties.Name="Wi-Fi mode" Theme="{StaticResource DrawerComboBox}"
