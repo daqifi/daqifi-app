@@ -245,6 +245,115 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
 
     #endregion
 
+    #region Review of PR #792
+
+    /// <summary>
+    /// A file copied to this computer whose name matches a log ANOTHER board recorded must not
+    /// take that board's channels: two boards can give two logs the same name. The file states the
+    /// serial of the board that wrote it, and only a record of that serial names its channels.
+    /// </summary>
+    [Fact]
+    public async Task A_copied_file_does_not_take_the_channels_another_board_recorded_under_its_name()
+    {
+        _store.Record("123", FileName, new SdCardLogChannels([5], []));
+        var path = WriteLogStatingSerial(Path.Combine(_directory, FileName), serial: 777);
+
+        var result = await Importer().ImportFromFileAsync(path);
+
+        Assert.Equal(["AI0"], ChannelsOf(result.Session.ID));
+        Assert.Equal(SdCardSessionImporter.AnalogNamesByPosition, result.OutcomeGuidance);
+    }
+
+    /// <summary>The control: the same file, recorded by the board it states, takes that record.</summary>
+    [Fact]
+    public async Task A_file_takes_the_record_of_the_board_it_states()
+    {
+        _store.Record("777", FileName, new SdCardLogChannels([5], []));
+        var path = WriteLogStatingSerial(Path.Combine(_directory, FileName), serial: 777);
+
+        var result = await Importer().ImportFromFileAsync(path);
+
+        Assert.Equal(["AI5"], ChannelsOf(result.Session.ID));
+        Assert.Equal(string.Empty, result.OutcomeGuidance);
+    }
+
+    /// <summary>
+    /// The doubt about a name must stay with the session after the import result is closed: the
+    /// saved session name says how its channel numbers were found, and says nothing when the
+    /// record found them.
+    /// </summary>
+    [Theory]
+    [InlineData(new[] { 5 }, null, "")]
+    [InlineData(null, new[] { 5 }, SdCardSessionImporter.NamesFromDeviceSuffix)]
+    [InlineData(null, new[] { 3, 4 }, SdCardSessionImporter.NamesByPositionSuffix)]
+    public async Task The_saved_session_name_says_when_the_channel_numbers_are_not_certain(
+        int[]? recorded, int[]? enabledOnDevice, string expectedSuffix)
+    {
+        if (recorded != null)
+        {
+            _store.Record(Serial, FileName, new SdCardLogChannels(recorded, []));
+        }
+
+        var result = await Importer().ImportFromDeviceAsync(Nyquist(enabledAnalog: enabledOnDevice ?? [0]), FileName);
+
+        using var context = Factory().CreateDbContext();
+        var saved = context.Sessions.AsNoTracking().Single(s => s.ID == result.Session.ID);
+        Assert.Equal("SD Import - log_20261205_101500" + expectedSuffix, saved.Name);
+    }
+
+    /// <summary>
+    /// Core 2.0 scales a .bin value with the coefficients of the channel at its position, so the
+    /// one value of an AI5 log got AI0's (daqifi-core#1088). With the channel known, the value must
+    /// carry AI5's: here AI0 is a 10 V port with no offset, AI5 a 5 V port with a 0.1 V offset, so
+    /// half scale is 2.6 V on AI5 and would be 5.0 V with AI0's coefficients.
+    /// </summary>
+    [Fact]
+    public async Task An_AI5_value_is_scaled_with_AI5s_coefficients_not_AI0s()
+    {
+        _store.Record(Serial, FileName, new SdCardLogChannels([5], []));
+        var device = Nyquist(enabledAnalog: [5], configure: DifferentAi0AndAi5);
+
+        var result = await Importer().ImportFromDeviceAsync(device, FileName);
+
+        Assert.All(ValuesOf(result.Session.ID, "AI5"), v => Assert.Equal(2.6, v, precision: 9));
+    }
+
+    /// <summary>
+    /// A CSV log names each column's channel, and Core already scales it by that channel
+    /// (daqifi-core#849), so the importer must not scale it a second time.
+    /// </summary>
+    [Fact]
+    public async Task A_CSV_value_that_Core_scaled_by_its_channel_is_not_scaled_again()
+    {
+        const string csvName = "log_20261205_101500.csv";
+        _store.Record(Serial, csvName, new SdCardLogChannels([5], []));
+        var device = Nyquist(enabledAnalog: [5], configure: DifferentAi0AndAi5);
+        device.OnDownload = (name, _) => Task.FromResult(WriteAi5Csv(name));
+
+        var result = await Importer().ImportFromDeviceAsync(device, csvName);
+
+        Assert.Equal(["AI5"], ChannelsOf(result.Session.ID));
+        Assert.All(ValuesOf(result.Session.ID, "AI5"), v => Assert.Equal(2.6, v, precision: 9));
+    }
+
+    /// <summary>The re-scaling is exact for any pair of channels, and refuses a zero gain.</summary>
+    [Fact]
+    public void Rescaling_recovers_the_raw_count_and_refuses_a_zero_gain()
+    {
+        var config = DifferentAi0AndAi5(Nyquist(enabledAnalog: []).SdCardConfiguration!);
+        var value = 1024 / 4096.0 * 10.0; // raw 1024 with AI0's coefficients
+
+        Assert.True(SdCardSessionImporter.TryRescaleToChannel(ref value, 0, 5, config));
+        Assert.Equal(1024 / 4096.0 * 5.0 + 0.1, value, precision: 12);
+
+        var zeroGain = config with { PortRange = [0.0, .. config.PortRange!.Skip(1)] };
+        var unchanged = 3.0;
+        Assert.False(SdCardSessionImporter.TryRescaleToChannel(ref unchanged, 0, 5, zeroGain));
+        Assert.Equal(3.0, unchanged);
+    }
+
+    #endregion
+
     #region The record
 
     /// <summary>
@@ -287,7 +396,6 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
         Assert.Equal([1, 2], found.Digital);
         Assert.Null(reopened.Find("SN-OTHER", FileName));
         Assert.Null(reopened.Find(Serial, "log_20261205_101501.bin"));
-        Assert.NotNull(reopened.Find(null, FileName));
     }
 
     /// <summary>A split part of a recorded log, and a path to it, find the log's record.</summary>
@@ -342,11 +450,13 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
     /// <see cref="TimePoints"/> entries with ONE analog value and no digital port — what the
     /// firmware writes for AI5 alone.
     /// </summary>
-    private static RecordingStreamingDevice Nyquist(int[] enabledAnalog)
+    private static RecordingStreamingDevice Nyquist(
+        int[] enabledAnalog,
+        Func<SdCardDeviceConfiguration, SdCardDeviceConfiguration>? configure = null)
     {
         var device = new RecordingStreamingDevice(Serial)
         {
-            SdCardConfiguration = new SdCardDeviceConfiguration
+            SdCardConfiguration = (configure ?? (c => c))(new SdCardDeviceConfiguration
             {
                 AnalogPortCount = 16,
                 DigitalPortCount = 16,
@@ -358,7 +468,7 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
                 FullScaleCount = 4096,
                 PortRange = Enumerable.Repeat(10.0, 16).ToArray(),
                 InternalScaleM = Enumerable.Repeat(1.0, 16).ToArray(),
-            },
+            }),
             OnDownload = (name, _) => Task.FromResult(WriteOneChannelLog(name))
         };
 
@@ -370,6 +480,58 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
         }
 
         return device;
+    }
+
+    /// <summary>AI0 a 10 V port with no offset (as the base config), AI5 a 5 V port with a 0.1 V offset.</summary>
+    private static SdCardDeviceConfiguration DifferentAi0AndAi5(SdCardDeviceConfiguration config)
+    {
+        var portRange = config.PortRange!.ToArray();
+        var calibration = config.CalibrationValues!.ToArray();
+        portRange[5] = 5.0;
+        calibration[5] = (1.0, 0.1);
+        return config with { PortRange = portRange, CalibrationValues = calibration };
+    }
+
+    /// <summary>
+    /// A protobuf log whose first message is the firmware's sd_metadata header, stating the board's
+    /// serial, then <see cref="TimePoints"/> entries of one raw analog value.
+    /// </summary>
+    private static string WriteLogStatingSerial(string path, ulong serial)
+    {
+        using (var stream = File.Create(path))
+        {
+            new DaqifiOutMessage
+            {
+                TimestampFreq = 42_000_000,
+                AnalogInPortNum = 16,
+                DigitalPortNum = 16,
+                DeviceSn = serial,
+                DevicePn = "Nq1",
+            }.WriteDelimitedTo(stream);
+
+            for (var i = 0; i < TimePoints; i++)
+            {
+                var message = new DaqifiOutMessage { MsgTimeStamp = (uint)((i + 1) * 420_000) };
+                message.AnalogInData.Add(2048);
+                message.WriteDelimitedTo(stream);
+            }
+        }
+
+        return path;
+    }
+
+    /// <summary>A firmware CSV log of AI5 alone: raw half-scale counts in the ain5 column.</summary>
+    private static SdCardDownloadResult WriteAi5Csv(string name)
+    {
+        var path = Path.Combine(Path.GetTempPath(), "daqifi-777-" + Guid.NewGuid().ToString("N") + ".csv");
+        var csv = new System.Text.StringBuilder("# Device: Nyquist 1\n# Timestamp Tick Rate: 42000000 Hz\nain5_ts,ain5_val\n");
+        for (var i = 0; i < TimePoints; i++)
+        {
+            csv.Append((i + 1) * 420_000).Append(",2048\n");
+        }
+
+        File.WriteAllText(path, csv.ToString());
+        return new SdCardDownloadResult { FileName = name, SizeInBytes = new FileInfo(path).Length, Duration = TimeSpan.Zero, FilePath = path };
     }
 
     private static SdCardDownloadResult WriteOneChannelLog(string name)

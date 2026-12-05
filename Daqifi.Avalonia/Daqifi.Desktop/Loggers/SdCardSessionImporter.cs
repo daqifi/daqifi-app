@@ -110,8 +110,14 @@ public class SdCardSessionImporter : ISdCardSessionImporter
         var logSession = await SdCardLogFile.ParseFileAsync(filePath, null, ct);
 
         // No device here, so the only source of the channel numbers is the record this app kept
-        // when it started the log (#777). Any device: a file copied off a card names none.
-        var recordedChannels = _channelStore.Find(null, Path.GetFileName(filePath));
+        // when it started the log (#777). Two boards can give two logs the same name, so the
+        // record is used only when the file states the serial of the board that wrote it (the
+        // firmware's sd_metadata header does) and that serial matches. A file that states none
+        // has no record, and its channel numbers are unknown.
+        var fileSerial = logSession.DeviceConfig?.DeviceSerialNumber;
+        var recordedChannels = string.IsNullOrWhiteSpace(fileSerial)
+            ? null
+            : _channelStore.Find(fileSerial, Path.GetFileName(filePath));
         return await ImportSessionAsync(logSession, progress, ct, recordedChannels);
     }
 
@@ -477,7 +483,8 @@ public class SdCardSessionImporter : ISdCardSessionImporter
             // Record the sample count on the session so the list view can show it without falling
             // back to the lazy backfill on the next reload — we already have the exact count
             // locally — and, in the same write, retire the Importing marker.
-            sessionPersisted = FinalizeSession(session, samplesProcessed, SessionStatus.Complete);
+            sessionPersisted = FinalizeSession(
+                session, samplesProcessed, SessionStatus.Complete, SessionNameFor(session, analogSource));
 
             if (sessionPersisted)
             {
@@ -663,6 +670,13 @@ public class SdCardSessionImporter : ISdCardSessionImporter
         IReadOnlyList<int>? analogChannels = null;
         var analogSource = AnalogChannelSource.None;
 
+        // Core 2.0 scales a .bin or JSON value with the coefficients of the channel at its
+        // POSITION (daqifi-core#1088): the one value of an AI5 log gets AI0's calibration, port
+        // range and internal scale. Once the channel number is known, the value is scaled again
+        // with its own channel's coefficients. See TryRescaleToChannel.
+        var rescalesToChannel = false;
+        long readingsNotRescaled = 0;
+
         // The recorded digital channels, or null until the first pass has found the set bits. The
         // entry holds the port in 32 bits, so a channel number past that has no bit to read.
         IReadOnlyList<int>? digitalChannels = recordedChannels?.Digital.Where(bit => bit is >= 0 and < 32).ToList();
@@ -733,6 +747,9 @@ public class SdCardSessionImporter : ISdCardSessionImporter
                     (analogChannels, analogSource) = ResolveAnalogChannels(
                         entry.AnalogValues.Count, recordedChannels?.Analog, deviceChannels);
                     LogAnalogChannels(logSession.FileName, entry.AnalogValues.Count, analogChannels, analogSource, recordedChannels);
+                    rescalesToChannel = analogSource is AnalogChannelSource.Recorded or AnalogChannelSource.Device
+                                        && config is { FullScaleCount: > 0 }
+                                        && ScalesByPosition(logSession.FileName);
                 }
 
                 // Create analog samples
@@ -755,7 +772,16 @@ public class SdCardSessionImporter : ISdCardSessionImporter
                     // position rather than being dropped. Firmware writes every enabled channel in
                     // each analog entry, so this does not occur in a device log.
                     var channel = i < analogChannels!.Count ? analogChannels[i] : i;
-                    AddSample($"AI{channel}", ChannelType.Analog, entry.AnalogValues[i], entry);
+                    var value = entry.AnalogValues[i];
+                    if (channel != i
+                        && rescalesToChannel
+                        && entry.SourceAnalogValueUnit == SdCardAnalogValueUnit.RawAdcCodes
+                        && !TryRescaleToChannel(ref value, i, channel, config!))
+                    {
+                        readingsNotRescaled++;
+                    }
+
+                    AddSample($"AI{channel}", ChannelType.Analog, value, entry);
                 }
 
                 if (digitalChannels != null)
@@ -818,10 +844,19 @@ public class SdCardSessionImporter : ISdCardSessionImporter
                 LogImportFailure(ex, parseFailure,
                     $"SD card import of '{logSession.FileName}' failed after {samplesProcessed} samples; " +
                     $"session {session.ID} keeps them and is flagged as an incomplete import");
-                FinalizeSession(session, samplesProcessed, SessionStatus.ImportFailed);
+                FinalizeSession(
+                    session, samplesProcessed, SessionStatus.ImportFailed, SessionNameFor(session, analogSource));
             }
 
             throw;
+        }
+
+        if (readingsNotRescaled > 0)
+        {
+            _logger.Warning(
+                $"SD card file '{logSession.FileName}': {readingsNotRescaled:N0} analog reading(s) keep the " +
+                "scaling of the channel at their position, because that channel's gain is zero and the raw " +
+                "value cannot be recovered (daqifi-core#1088).");
         }
 
         // Every channel with a colour got at least one sample: a colour is given on first use.
@@ -848,6 +883,51 @@ public class SdCardSessionImporter : ISdCardSessionImporter
             _logger.Warning(
                 $"SD card file '{fileName}' was recorded with {recordedChannels.Analog.Count} analog " +
                 $"channel(s), but its entries hold {valueCount} value(s), so the record does not name them.");
+        }
+    }
+
+    /// <summary>
+    /// Whether Core 2.0 scales the analog values of <paramref name="fileName"/> by position. True
+    /// for a <c>.bin</c> and a JSON log. False for a CSV log, whose header names each column's
+    /// channel and which Core already scales by that channel (daqifi-core#849).
+    /// </summary>
+    private static bool ScalesByPosition(string fileName) =>
+        !(SdCardLogFile.TryDetectFormat(fileName, out var format) && format == SdCardLogFormat.Csv);
+
+    /// <summary>
+    /// Scales <paramref name="value"/> again with channel <paramref name="channel"/>'s coefficients,
+    /// in place of those of channel <paramref name="position"/> that Core 2.0 used (daqifi-core#1088).
+    /// </summary>
+    /// <returns>
+    /// <c>false</c>, and <paramref name="value"/> unchanged, when the position's gain is zero: then
+    /// Core's value does not depend on the raw count, so the raw count cannot be recovered.
+    /// </returns>
+    /// <remarks>
+    /// Core's scaling is linear: <c>value = raw / fullScale * portRange * slope * internalScale + offset</c>
+    /// (<c>AnalogScaling.Scale</c>), and a channel the configuration does not describe gets a range,
+    /// slope and scale of 1 and an offset of 0 (<c>SdCardAnalogScaling.ScaleChannel</c>). So the raw
+    /// count comes back exactly from the position's coefficients, and goes forward with the
+    /// channel's. <paramref name="config"/> must be the session's configuration, which is the one
+    /// Core scaled with. Remove this when Core scales by channel number.
+    /// </remarks>
+    internal static bool TryRescaleToChannel(ref double value, int position, int channel, SdCardDeviceConfiguration config)
+    {
+        var (fromGain, fromOffset) = Coefficients(position);
+        if (fromGain == 0 || double.IsNaN(fromGain) || double.IsInfinity(fromGain))
+        {
+            return false;
+        }
+
+        var (toGain, toOffset) = Coefficients(channel);
+        value = (value - fromOffset) / fromGain * toGain + toOffset;
+        return true;
+
+        (double Gain, double Offset) Coefficients(int index)
+        {
+            var calibration = config.CalibrationValues is { } c && index < c.Count ? c[index] : (Slope: 1.0, Offset: 0.0);
+            var portRange = config.PortRange is { } r && index < r.Count ? r[index] : 1.0;
+            var internalScale = config.InternalScaleM is { } m && index < m.Count ? m[index] : 1.0;
+            return (portRange * calibration.Slope * internalScale / config.FullScaleCount, calibration.Offset);
         }
     }
 
@@ -951,7 +1031,7 @@ public class SdCardSessionImporter : ISdCardSessionImporter
     /// concurrent writer between the read and the save, and the row count answers the "did it
     /// actually happen" question the return value reports.
     /// </remarks>
-    private bool FinalizeSession(LoggingSession session, long samplesProcessed, SessionStatus status)
+    private bool FinalizeSession(LoggingSession session, long samplesProcessed, SessionStatus status, string name)
     {
         var recorded = false;
 
@@ -962,7 +1042,8 @@ public class SdCardSessionImporter : ISdCardSessionImporter
                 .Where(s => s.ID == session.ID)
                 .ExecuteUpdate(setters => setters
                     .SetProperty(s => s.SampleCount, samplesProcessed)
-                    .SetProperty(s => s.Status, status)) > 0;
+                    .SetProperty(s => s.Status, status)
+                    .SetProperty(s => s.Name, name)) > 0;
 
             if (!recorded)
             {
@@ -996,11 +1077,11 @@ public class SdCardSessionImporter : ISdCardSessionImporter
         {
             if (!Dispatcher.UIThread.CheckAccess())
             {
-                Dispatcher.UIThread.Post(() => ApplyToSession(session, samplesProcessed, status));
+                Dispatcher.UIThread.Post(() => ApplyToSession(session, samplesProcessed, status, name));
             }
             else
             {
-                ApplyToSession(session, samplesProcessed, status);
+                ApplyToSession(session, samplesProcessed, status, name);
             }
         }
         catch (Exception ex)
@@ -1013,11 +1094,30 @@ public class SdCardSessionImporter : ISdCardSessionImporter
         return true;
     }
 
-    private static void ApplyToSession(LoggingSession session, long samplesProcessed, SessionStatus status)
+    private static void ApplyToSession(LoggingSession session, long samplesProcessed, SessionStatus status, string name)
     {
         session.SampleCount = samplesProcessed;
         session.Status = status;
+        session.Name = name;
     }
+
+    /// <summary>Appended to the session name when the analog names come from the device's current channels.</summary>
+    internal const string NamesFromDeviceSuffix = " (channel numbers from device settings)";
+
+    /// <summary>Appended to the session name when the analog names are positions.</summary>
+    internal const string NamesByPositionSuffix = " (channel numbers unknown)";
+
+    /// <summary>
+    /// The name an imported session keeps (#777). When its analog names are not known to be the
+    /// channel numbers, the name says so, so the doubt stays with the session after the import
+    /// result is closed: in the session list, when it is reopened, and in an export.
+    /// </summary>
+    private static string SessionNameFor(LoggingSession session, AnalogChannelSource source) => source switch
+    {
+        AnalogChannelSource.Device => session.Name + NamesFromDeviceSuffix,
+        AnalogChannelSource.Position => session.Name + NamesByPositionSuffix,
+        _ => session.Name
+    };
 
     /// <summary>
     /// Deletes the session row this import created, for an import that ends with nothing in it.

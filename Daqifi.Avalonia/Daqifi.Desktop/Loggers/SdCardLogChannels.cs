@@ -86,12 +86,15 @@ public sealed class SdCardLogChannelStore(string path)
     /// The channels recorded for the log <paramref name="fileName"/>, or <c>null</c> when this app
     /// did not record it.
     /// </summary>
-    /// <param name="serial">The device the log is on, or <c>null</c> to match any device.</param>
+    /// <param name="serial">
+    /// The device the log is on. Required: two boards can give two logs the same file name, so a
+    /// file name alone never identifies a log.
+    /// </param>
     /// <param name="fileName">
     /// The log's file name. A directory part is ignored, and a split part of a recorded log
     /// (<c>log_..._0001.bin</c> of <c>log_....bin</c>) matches that log.
     /// </param>
-    public SdCardLogChannels? Find(string? serial, string fileName)
+    public SdCardLogChannels? Find(string serial, string fileName)
     {
         var stem = Path.GetFileNameWithoutExtension(fileName);
         if (string.IsNullOrEmpty(stem))
@@ -118,7 +121,7 @@ public sealed class SdCardLogChannelStore(string path)
         {
             var fields = lines[i].Split('\t');
             if (fields.Length != 4
-                || (serial != null && !string.Equals(fields[0], serial, StringComparison.Ordinal))
+                || !string.Equals(fields[0], serial, StringComparison.Ordinal)
                 || !IsLogOrPart(stem, Path.GetFileNameWithoutExtension(fields[1]))
                 || !TryParse(fields[2], out var analog)
                 || !TryParse(fields[3], out var digital))
