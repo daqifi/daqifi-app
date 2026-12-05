@@ -1,6 +1,7 @@
 using Daqifi.Core.Device;
 using Daqifi.Core.Device.Network;
 using Daqifi.Avalonia.Tests.Device;
+using Daqifi.Desktop;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Device.SerialDevice;
 using Daqifi.Desktop.ViewModels;
@@ -133,6 +134,28 @@ public class DrawerWifiStatusTests
 
         Assert.Equal(1, device.Reads);
         Assert.Equal("Not connected to WiFi", pane.WifiStatusText);
+    }
+
+    /// <summary>
+    /// During a firmware update the update owns the device's connection, as for every other drawer
+    /// command (issue #643). A WiFi query then must not reach the device.
+    /// </summary>
+    [Fact]
+    public void No_read_occurs_during_a_firmware_update()
+    {
+        var device = new ScriptedWifiDevice(WifiLinkState.NoLink);
+        using var pane = new DevicesPaneViewModel(shell: null);
+        ConnectionManager.Instance.DeviceBeingUpdated = device;
+        try
+        {
+            pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(device));
+
+            Assert.Equal(0, device.Reads);
+        }
+        finally
+        {
+            ConnectionManager.Instance.DeviceBeingUpdated = null;
+        }
     }
 
     /// <summary>

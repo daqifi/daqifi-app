@@ -230,6 +230,10 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
     /// Reads the WiFi state of <paramref name="device"/> again: once, or until the device has a
     /// link and at most for <see cref="WifiStatusPollDuration"/>. A new call stops the previous one.
     /// </summary>
+    /// <remarks>
+    /// No read occurs during a firmware update (<see cref="DeviceCommandAvailability"/>): the
+    /// update owns the device's connection, as for every other drawer command.
+    /// </remarks>
     private void RefreshWifiStatus(IStreamingDevice? device, bool untilLinked)
     {
         _wifiStatusPoll?.Cancel();
@@ -246,7 +250,7 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
         var deadline = DateTime.UtcNow + WifiStatusPollDuration;
         try
         {
-            while (true)
+            while (DeviceCommandAvailability.IsAvailable(device))
             {
                 await device.RefreshWifiLinkStateAsync(token);
                 if (!untilLinked
