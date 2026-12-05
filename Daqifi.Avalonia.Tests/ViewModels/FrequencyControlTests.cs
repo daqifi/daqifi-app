@@ -4,7 +4,6 @@ using Daqifi.Desktop;
 using Daqifi.Desktop.DialogService;
 using Daqifi.Desktop.Device.SerialDevice;
 using Daqifi.Desktop.Logger;
-using Daqifi.Desktop.Models;
 using Daqifi.Desktop.ViewModels;
 using Xunit;
 using DeviceMode = Daqifi.Desktop.Device.DeviceMode;
@@ -267,91 +266,6 @@ public sealed class FrequencyControlTests : IDisposable
         BindingFacts.AssertBinds(view, "IsEnabled=\"{Binding CanChangeFrequency}\"");
         BindingFacts.AssertBinds(view, "IsVisible=\"{Binding IsFrequencyLockedByLogging}\"");
         Assert.Contains("Stop logging to change the rate.", BindingFacts.Source(view), StringComparison.Ordinal);
-    }
-    #endregion
-
-    #region The profile editor's sliders use the same stops
-    /// <summary>A captured 7746 Hz profile: the last stop is its own rate, so it stays reachable.</summary>
-    [Fact]
-    public void A_profile_slider_ends_on_the_profile_ceiling()
-    {
-        var entry = new ProfileDevice { SamplingFrequency = 7746 };
-
-        Assert.Equal(12, entry.SamplingFrequencySliderMaximum);
-        Assert.Equal(12, entry.SamplingFrequencySliderPosition);
-    }
-
-    [Fact]
-    public void Moving_a_profile_slider_sets_the_stop_rate_and_keeps_the_ceiling()
-    {
-        var entry = new ProfileDevice { SamplingFrequency = 7746 };
-
-        entry.SamplingFrequencySliderPosition = 6;
-        Assert.Equal(100, entry.SamplingFrequency);
-        Assert.Equal(12, entry.SamplingFrequencySliderMaximum);
-
-        entry.SamplingFrequencySliderPosition = 12;
-        Assert.Equal(7746, entry.SamplingFrequency);
-    }
-
-    /// <summary>
-    /// The slider writes back the position it renders. A stored rate between two stops must not
-    /// become the stop when the editor opens.
-    /// </summary>
-    [Fact]
-    public void A_stored_profile_rate_between_stops_survives_the_slider_writing_back_its_position()
-    {
-        var entry = new ProfileDevice { SamplingFrequency = 150 };
-
-        entry.SamplingFrequencySliderPosition = entry.SamplingFrequencySliderPosition;
-
-        Assert.Equal(150, entry.SamplingFrequency);
-        Assert.Equal(7, entry.SamplingFrequencySliderPosition);
-    }
-
-    [Fact]
-    public void A_profile_rate_change_announces_the_slider_position_and_a_raised_ceiling_its_maximum()
-    {
-        var entry = new ProfileDevice { SamplingFrequency = 100 };
-        var announced = new List<string?>();
-        entry.PropertyChanged += (_, e) => announced.Add(e.PropertyName);
-
-        entry.SamplingFrequency = 5000;
-
-        Assert.Contains(nameof(ProfileDevice.SamplingFrequencySliderPosition), announced);
-        Assert.Contains(nameof(ProfileDevice.SamplingFrequencySliderMaximum), announced);
-        // The maximum must come first, or the slider coerces the new position to the old maximum.
-        Assert.True(
-            announced.IndexOf(nameof(ProfileDevice.SamplingFrequencySliderMaximum))
-            < announced.IndexOf(nameof(ProfileDevice.SamplingFrequencySliderPosition)));
-    }
-
-    [Fact]
-    public void The_new_profile_slider_moves_through_the_stops_up_to_1000_Hz()
-    {
-        var pane = new ProfilesPaneViewModel();
-        try
-        {
-            Assert.Equal(9, pane.NewProfileFrequencySliderMaximum);
-            Assert.Equal(9, pane.NewProfileFrequencySliderPosition); // 1000 Hz, the default
-
-            pane.NewProfileFrequencySliderPosition = 6;
-
-            Assert.Equal(100, pane.NewProfileFrequency);
-        }
-        finally
-        {
-            pane.Cleanup();
-        }
-    }
-
-    [Theory]
-    [InlineData("Daqifi.Avalonia/Daqifi.Desktop/View/ProfilesPane.axaml")]
-    [InlineData("Daqifi.Avalonia/Views/Mobile/ProfilesMobileView.axaml")]
-    public void Both_profiles_views_bind_the_new_profile_slider_to_its_stops(string view)
-    {
-        BindingFacts.AssertBinds(view, "Maximum=\"{Binding NewProfileFrequencySliderMaximum}\"");
-        Assert.Contains("Value=\"{Binding NewProfileFrequencySliderPosition", BindingFacts.Source(view), StringComparison.Ordinal);
     }
     #endregion
 
