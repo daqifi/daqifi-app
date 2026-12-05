@@ -278,23 +278,32 @@
                                      FontSize="{DynamicResource FontSizeSmall}"
                                      VerticalAlignment="Center"/>
                         </StackPanel>
-                        <Grid ColumnDefinitions="Auto,*,Auto">
+                        <!-- Issue #798: the slider moves through stops up to MaxSamplingFrequency;
+                             the box takes any exact rate. The card is narrow on a phone, so the
+                             slider has its own row. -->
+                        <Grid ColumnDefinitions="Auto,*,Auto,Auto" RowDefinitions="Auto,Auto">
                           <TextBlock Grid.Column="0" Classes="sectionLabel" Text="FREQ"
                                      FontSize="{DynamicResource FontSizeSmall}" VerticalAlignment="Center"
                                      Margin="0,0,10,0"/>
-                          <Slider Grid.Column="1"
-                                  Minimum="1" Maximum="{Binding MaxSamplingFrequency}"
+                          <Slider Grid.Row="1" Grid.ColumnSpan="4"
+                                  Minimum="0" Maximum="{Binding SamplingFrequencySliderMaximum}"
                                   IsSnapToTickEnabled="True"
                                   TickFrequency="1"
-                                  Value="{Binding SamplingFrequency}"/>
-                          <TextBlock Grid.Column="2"
-                                     Foreground="{DynamicResource TextPrimary}"
+                                  Value="{Binding SamplingFrequencySliderPosition}"/>
+                          <TextBox Grid.Column="2"
+                                   Classes="touch"
+                                   AutomationProperties.Name="Sampling frequency in hertz"
+                                   TextInputOptions.ContentType="Digits"
+                                   Text="{Binding SamplingFrequencyInput}"
+                                   Width="88"
+                                   TextAlignment="Right"
+                                   VerticalContentAlignment="Center"/>
+                          <TextBlock Grid.Column="3"
+                                     Text="Hz"
+                                     Foreground="{DynamicResource TextTertiary}"
                                      FontSize="{DynamicResource FontSizeSmall}"
                                      VerticalAlignment="Center"
-                                     Margin="10,0,0,0">
-                            <Run Text="{Binding SamplingFrequency}"/>
-                            <Run Text=" Hz" Foreground="{DynamicResource TextTertiary}"/>
-                          </TextBlock>
+                                     Margin="6,0,0,0"/>
                         </Grid>
                         <TextBlock Text="CHANNELS"
                                    FontSize="{DynamicResource FontSizeSmall}" FontWeight="SemiBold"
@@ -449,22 +458,30 @@
               </ItemsControl>
 
               <TextBlock Classes="sectionLabel" Text="SAMPLING FREQUENCY" Margin="0,6,0,0"/>
-              <Grid ColumnDefinitions="*,Auto">
-                <!-- desktop: Slider.Value (NewProfileFrequency) — sampling freq in Hz -->
+              <Grid ColumnDefinitions="*,Auto,Auto">
+                <!-- desktop: Slider.Value (NewProfileFrequencySliderPosition) — a stop index (issue #798) -->
                 <Slider Grid.Column="0"
-                        Minimum="1" Maximum="1000"
+                        Minimum="0" Maximum="{Binding NewProfileFrequencySliderMaximum}"
                         IsSnapToTickEnabled="True"
                         TickFrequency="1"
-                        Value="{Binding NewProfileFrequency}"/>
-                <!-- desktop: Run.Text (NewProfileFrequency) -->
-                <TextBlock Grid.Column="1"
-                           Foreground="{DynamicResource TextPrimary}"
+                        Value="{Binding NewProfileFrequencySliderPosition}"/>
+                <!-- desktop: TextBox.Text (NewProfileFrequency) — any exact rate in Hz -->
+                <TextBox Grid.Column="1"
+                         Classes="touch"
+                         AutomationProperties.Name="Sampling frequency in hertz"
+                         AutomationProperties.AutomationId="NewProfileFrequencyInput"
+                         TextInputOptions.ContentType="Digits"
+                         Text="{Binding NewProfileFrequency}"
+                         Width="88"
+                         TextAlignment="Right"
+                         VerticalContentAlignment="Center"
+                         Margin="12,0,0,0"/>
+                <TextBlock Grid.Column="2"
+                           Text="Hz"
+                           Foreground="{DynamicResource TextTertiary}"
                            FontSize="{DynamicResource FontSizeCaption}"
                            VerticalAlignment="Center"
-                           Margin="12,0,0,0">
-                  <Run Text="{Binding NewProfileFrequency}"/>
-                  <Run Text=" Hz" Foreground="{DynamicResource TextTertiary}"/>
-                </TextBlock>
+                           Margin="6,0,0,0"/>
               </Grid>
 
               <!-- desktop: Button.Command (SaveNewProfileCommand) — primary → AccentPillButton -->
