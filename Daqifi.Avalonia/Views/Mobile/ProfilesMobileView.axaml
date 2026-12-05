@@ -283,10 +283,10 @@
                                      FontSize="{DynamicResource FontSizeSmall}" VerticalAlignment="Center"
                                      Margin="0,0,10,0"/>
                           <Slider Grid.Column="1"
-                                  Minimum="1" Maximum="{Binding MaxSamplingFrequency}"
+                                  Minimum="0" Maximum="{Binding SamplingFrequencySliderMaximum}"
                                   IsSnapToTickEnabled="True"
                                   TickFrequency="1"
-                                  Value="{Binding SamplingFrequency}"/>
+                                  Value="{Binding SamplingFrequencySliderPosition}"/>
                           <TextBlock Grid.Column="2"
                                      Foreground="{DynamicResource TextPrimary}"
                                      FontSize="{DynamicResource FontSizeSmall}"
@@ -450,12 +450,12 @@
 
               <TextBlock Classes="sectionLabel" Text="SAMPLING FREQUENCY" Margin="0,6,0,0"/>
               <Grid ColumnDefinitions="*,Auto">
-                <!-- desktop: Slider.Value (NewProfileFrequency) — sampling freq in Hz -->
+                <!-- desktop: Slider.Value (NewProfileFrequencySliderPosition) — a stop index; the Hz readout is beside it -->
                 <Slider Grid.Column="0"
-                        Minimum="1" Maximum="1000"
+                        Minimum="0" Maximum="{Binding NewProfileFrequencySliderMaximum}"
                         IsSnapToTickEnabled="True"
                         TickFrequency="1"
-                        Value="{Binding NewProfileFrequency}"/>
+                        Value="{Binding NewProfileFrequencySliderPosition}"/>
                 <!-- desktop: Run.Text (NewProfileFrequency) -->
                 <TextBlock Grid.Column="1"
                            Foreground="{DynamicResource TextPrimary}"

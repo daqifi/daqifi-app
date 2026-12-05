@@ -594,10 +594,10 @@
                                                                    Margin="0,0,10,0"/>
                                                         <Slider AutomationProperties.Name="Sampling frequency" Grid.Column="1"
                                                                 Classes="dark"
-                                                                Minimum="1" Maximum="{Binding MaxSamplingFrequency}"
+                                                                Minimum="0" Maximum="{Binding SamplingFrequencySliderMaximum}"
                                                                 IsSnapToTickEnabled="True"
                                                                 TickFrequency="1"
-                                                                Value="{Binding SamplingFrequency, Delay=200}"/>
+                                                                Value="{Binding SamplingFrequencySliderPosition, Delay=200}"/>
                                                         <TextBlock Grid.Column="2"
                                                                    Foreground="{DynamicResource TextPrimary}"
                                                                    FontFamily="Consolas"
@@ -787,10 +787,10 @@
                                 <Grid ColumnDefinitions="*,Auto">
                                     <Slider AutomationProperties.Name="Sampling frequency" Grid.Column="0"
                                             Classes="dark"
-                                            Minimum="1" Maximum="1000"
+                                            Minimum="0" Maximum="{Binding NewProfileFrequencySliderMaximum}"
                                             IsSnapToTickEnabled="True"
                                             TickFrequency="1"
-                                            Value="{Binding NewProfileFrequency, Delay=100}"/>
+                                            Value="{Binding NewProfileFrequencySliderPosition, Delay=100}"/>
                                     <TextBlock Grid.Column="1"
                                                Foreground="{DynamicResource TextPrimary}"
                                                FontFamily="Consolas"

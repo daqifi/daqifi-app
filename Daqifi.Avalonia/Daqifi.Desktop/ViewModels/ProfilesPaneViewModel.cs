@@ -99,7 +99,32 @@ public partial class ProfilesPaneViewModel : ObservableObject
     [ObservableProperty] private string _newProfileName = string.Empty;
 
     /// <summary>Sampling frequency (Hz) bound to the new-profile form. Capped at 1000Hz in the UI.</summary>
-    [ObservableProperty] private int _newProfileFrequency = 1000;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(NewProfileFrequencySliderPosition))]
+    private int _newProfileFrequency = 1000;
+
+    /// <summary>The new-profile slider's stops: 1, 2, 5 ... 500, 1000 Hz (issue #773).</summary>
+    private static readonly int[] NewProfileFrequencyStops =
+        FrequencySliderStops.For(ProfileDevice.DefaultMaxSamplingFrequency);
+
+    /// <summary>
+    /// The new-profile form's FREQ slider position: the index of a stop in
+    /// <see cref="NewProfileFrequencyStops"/>, so 10, 100 and 1000 Hz are each one step (issue #773).
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    public int NewProfileFrequencySliderPosition
+    {
+        get => FrequencySliderStops.PositionOf(NewProfileFrequency, NewProfileFrequencyStops);
+        set
+        {
+            if (value == NewProfileFrequencySliderPosition) return;
+            NewProfileFrequency = FrequencySliderStops.RateAt(value, NewProfileFrequencyStops);
+        }
+    }
+
+    /// <summary>The last new-profile slider position: 1000 Hz.</summary>
+    // Downstream-only: no upstream counterpart.
+    public int NewProfileFrequencySliderMaximum => NewProfileFrequencyStops.Length - 1;
     #endregion
 
     #region Public Properties

@@ -159,17 +159,18 @@ public sealed class ProfileRateCeilingTests : IDisposable
     [InlineData(MobileProfilesView)]
     public void Both_profiles_views_take_the_entry_ceiling_from_the_profile(string viewPath)
     {
-        BindingFacts.AssertBinds(viewPath, "Maximum=\"{Binding MaxSamplingFrequency}\"");
+        // Issue #773: the slider moves through stops, and its last stop is MaxSamplingFrequency.
+        BindingFacts.AssertBinds(viewPath, "Maximum=\"{Binding SamplingFrequencySliderMaximum}\"");
 
+        BindingFacts.AssertExposes(typeof(ProfileDevice), "SamplingFrequencySliderMaximum");
         BindingFacts.AssertExposes(typeof(ProfileDevice), "MaxSamplingFrequency");
     }
 
     /// <summary>
-    /// Stated structurally rather than as a whole-file search for <c>Maximum="1000"</c>, because
-    /// one literal in each of these views is correct and stays: the new-profile form's slider
-    /// writes a fresh <c>NewProfileFrequency</c> and has no saved rate it could destroy. What must
+    /// Stated structurally rather than as a whole-file search for <c>Maximum="1000"</c>. What must
     /// never come back is the pairing — a slider that edits a profile's stored
-    /// <c>SamplingFrequency</c> while writing down its own upper bound.
+    /// <c>SamplingFrequency</c> (through its stop position since issue #773) while writing down
+    /// its own upper bound.
     /// </summary>
     [Theory]
     [InlineData(DesktopProfilesView)]
@@ -177,7 +178,7 @@ public sealed class ProfileRateCeilingTests : IDisposable
     public void No_slider_that_edits_a_saved_rate_writes_down_its_own_ceiling(string viewPath)
     {
         var editors = Sliders(BindingFacts.Source(viewPath))
-            .Where(slider => slider.Contains("Value=\"{Binding SamplingFrequency", StringComparison.Ordinal))
+            .Where(slider => slider.Contains("Value=\"{Binding SamplingFrequencySliderPosition", StringComparison.Ordinal))
             .ToList();
 
         // Without this the test passes loudly for the wrong reason: rename the bound member and
@@ -186,7 +187,7 @@ public sealed class ProfileRateCeilingTests : IDisposable
         Assert.All(editors, slider =>
         {
             Assert.DoesNotContain("Maximum=\"1000\"", slider, StringComparison.Ordinal);
-            Assert.Contains("Maximum=\"{Binding MaxSamplingFrequency}\"", slider, StringComparison.Ordinal);
+            Assert.Contains("Maximum=\"{Binding SamplingFrequencySliderMaximum}\"", slider, StringComparison.Ordinal);
         });
     }
     #endregion
