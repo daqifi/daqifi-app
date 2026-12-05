@@ -87,6 +87,46 @@ public class LivePlotAxesTests
     }
 
     [Fact]
+    public void A_gap_of_non_finite_samples_splits_the_trace_into_two_runs()
+    {
+        double[] values = [1, 2, double.NaN, double.PositiveInfinity, 3, 4, 5, 99];
+
+        Assert.Equal(new[] { (0, 2), (4, 7) }, LivePlot.FiniteRuns(values, 7));
+    }
+
+    [Fact]
+    public void A_trace_with_no_finite_sample_has_no_run() =>
+        Assert.Empty(LivePlot.FiniteRuns([double.NaN, double.NaN], 2));
+
+    /// <summary>
+    /// One long channel name must not widen every column: 16 channels on a 340 px phone strip keep
+    /// at least three columns, so six rows, not sixteen (#797 review).
+    /// </summary>
+    [Fact]
+    public void A_long_channel_name_cannot_force_fewer_than_three_legend_columns()
+    {
+        var width = LivePlot.LegendColumnWidth(widest: 300, widestValue: 60, available: 340, count: 16);
+
+        Assert.True((int)(340 / width) >= 3, $"column width {width}");
+    }
+
+    /// <summary>
+    /// On a wide strip (phone landscape) a long name must not halve the columns either: the column
+    /// keeps room for a 90 px name, and a longer name ends in an ellipsis.
+    /// </summary>
+    [Fact]
+    public void A_long_channel_name_takes_no_more_than_ninety_pixels_on_a_wide_strip() =>
+        Assert.Equal(60 + 90 + 16, LivePlot.LegendColumnWidth(widest: 300, widestValue: 60, available: 680, count: 16));
+
+    [Fact]
+    public void Short_labels_keep_their_own_width() =>
+        Assert.Equal(110, LivePlot.LegendColumnWidth(widest: 110, widestValue: 60, available: 340, count: 16));
+
+    [Fact]
+    public void Two_channels_may_take_half_the_strip_each() =>
+        Assert.Equal(170, LivePlot.LegendColumnWidth(widest: 300, widestValue: 160, available: 340, count: 2));
+
+    [Fact]
     public void Each_point_keeps_its_time_oldest_first_across_the_ring_wrap()
     {
         var series = new ChannelSeries("AI0", 0xFF00FF00, 3);

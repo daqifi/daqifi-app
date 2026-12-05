@@ -101,6 +101,26 @@
 		<Style Selector="Panel.plotArea">
 			<Setter Property="MinHeight" Value="360"/>
 		</Style>
+		<!-- Streaming in landscape, the plot fills the screen under the device row (#797 review).
+		     A phone in landscape is about 320 px high under the top bar, so the 360 px floor put
+		     the time axis below the fold. The status and the connect-by-IP row go, the margins
+		     shrink, and the * row gives the plot all the height that is left. The scroll position
+		     does not change, so the Stop button and the whole plot show together. -->
+		<Style Selector="views|MobileShellView.wide Border.shellRoot.streaming">
+			<Setter Property="Padding" Value="20,0,20,8"/>
+		</Style>
+		<Style Selector="views|MobileShellView.wide Border.shellRoot.streaming StackPanel.belowPlot">
+			<Setter Property="IsVisible" Value="False"/>
+		</Style>
+		<Style Selector="views|MobileShellView.wide Border.shellRoot.streaming Border.deviceBar">
+			<Setter Property="Margin" Value="0,8,10,8"/>
+		</Style>
+		<Style Selector="views|MobileShellView.wide Border.shellRoot.streaming Button.streamToggle">
+			<Setter Property="Margin" Value="0,8,0,8"/>
+		</Style>
+		<Style Selector="views|MobileShellView.wide Border.shellRoot.streaming Panel.plotArea">
+			<Setter Property="MinHeight" Value="120"/>
+		</Style>
 		<Style Selector="Panel.plotArea.noDevice">
 			<Setter Property="MinHeight" Value="0"/>
 		</Style>
@@ -141,7 +161,7 @@
 		</Style>
 	</UserControl.Styles>
 
-	<Border Classes="shellRoot" Classes.connected="{Binding IsConnected}"
+	<Border Classes="shellRoot" Classes.connected="{Binding IsConnected}" Classes.streaming="{Binding IsStreaming}"
 	        Background="{DynamicResource Surface}">
 		<!-- Scroll so the bottom-docked connect actions (IP row + USB-OTG button) stay
 		     reachable when the viewport is short — e.g. phone landscape, where an
@@ -413,7 +433,7 @@
 				</ItemsControl>
 			</ScrollViewer>
 
-			<StackPanel Grid.Row="3" Spacing="8" Margin="0,12,0,0">
+			<StackPanel Grid.Row="3" Classes="belowPlot" Spacing="8" Margin="0,12,0,0">
 				<!-- Manual IP: AP client-isolation drops broadcast discovery
 				     on many networks; connect directly like the desktop app. -->
 				<TextBlock Text="Or connect by IP (data port 9760):"

@@ -38,6 +38,10 @@ public sealed class LivePlot : Control
     private const double ValueTickSpacing = 32;
     private const double TimeTickSpacing = 64;
     private const int MaximumTicks = 100;
+    /// <summary>The fewest legend columns that a long channel name can force (see LegendColumnWidth).</summary>
+    private const int MinimumLegendColumns = 3;
+    /// <summary>The widest a channel name is drawn in the legend before it ends in an ellipsis.</summary>
+    private const double MaximumLegendNameWidth = 90;
 
     private static readonly double[] ClockSteps = [10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600];
 
@@ -87,6 +91,7 @@ public sealed class LivePlot : Control
     private IReadOnlyList<ChannelSeries>? _legendSeries;
     private int _legendSeriesCount;
     private double _legendColumnWidth;
+    private double _legendValueWidth;
 
     public IReadOnlyList<ChannelSeries>? Series { get; set; }
 
@@ -125,6 +130,7 @@ public sealed class LivePlot : Control
             _legendSeries = series;
             _legendSeriesCount = series.Count;
             _legendColumnWidth = 0;
+            _legendValueWidth = 0;
         }
 
         // Shared Y auto-scale across every series so overlaid traces are comparable, and one time
@@ -243,17 +249,20 @@ public sealed class LivePlot : Control
                 var geo = new StreamGeometry();
                 using (var g = geo.Open())
                 {
-                    var started = false;
-                    for (var i = 0; i < n; i++)
+                    // One figure per run of finite samples: a gap of non-finite samples stays a gap,
+                    // and no line is drawn across a time that has no valid reading (#797 review).
+                    foreach (var (start, end) in FiniteRuns(d, n))
                     {
-                        if (!double.IsFinite(d[i])) { continue; }
-                        var x = span > 0
-                            ? plotLeft + plotWidth * (times[i] - tMin) / span
-                            : plotLeft + plotWidth * i / (n - 1);
-                        var y = plotTop + plotHeight * (1 - (d[i] - min) / (max - min));
-                        var pt = new Point(x, y);
-                        if (!started) { g.BeginFigure(pt, false); started = true; }
-                        else { g.LineTo(pt); }
+                        for (var i = start; i < end; i++)
+                        {
+                            var x = span > 0
+                                ? plotLeft + plotWidth * (times[i] - tMin) / span
+                                : plotLeft + plotWidth * i / (n - 1);
+                            var y = plotTop + plotHeight * (1 - (d[i] - min) / (max - min));
+                            var pt = new Point(x, y);
+                            if (i == start) { g.BeginFigure(pt, false); }
+                            else { g.LineTo(pt); }
+                        }
                     }
                 }
                 ctx.DrawGeometry(null, pen, geo);
@@ -266,33 +275,85 @@ public sealed class LivePlot : Control
     /// colour, in as many columns as fit — and returns the strip's bottom edge.
     /// </summary>
     /// <remarks>
-    /// The column width only grows while one series list is shown, so a value that gains a digit
-    /// does not change the number of columns, and with it the height of the plot, from one redraw
-    /// to the next.
+    /// The widest label sets the column width, which only grows while one series list is shown, so
+    /// a value that gains a digit does not change the number of columns, and with it the height of
+    /// the plot, from one redraw to the next. <see cref="LegendColumnWidth"/> limits it, so that one
+    /// long channel name cannot take the plot's height.
     /// </remarks>
     private double DrawLegend(DrawingContext ctx, IReadOnlyList<ChannelSeries> series, double width)
     {
-        var labels = new List<FormattedText>(series.Count);
+        var available = Math.Max(1, width - 2 * Inset);
+        var names = new List<FormattedText>(series.Count);
+        var values = new List<FormattedText>(series.Count);
         foreach (var s in series)
         {
-            var label = s.HasData
-                ? $"{s.Name} {s.Latest.ToString("F3", CultureInfo.CurrentCulture)} {VoltsUnit}"
-                : $"{s.Name} waiting…";
-            var text = Text(label, LegendTextSize, BrushFor(s.ColorArgb));
-            _legendColumnWidth = Math.Max(_legendColumnWidth, text.Width + LegendColumnGap);
-            labels.Add(text);
+            var brush = BrushFor(s.ColorArgb);
+            var name = Text(s.Name, LegendTextSize, brush);
+            var value = Text(
+                s.HasData ? $" {s.Latest.ToString("F3", CultureInfo.CurrentCulture)} {VoltsUnit}" : " waiting…",
+                LegendTextSize, brush);
+            _legendColumnWidth = Math.Max(_legendColumnWidth, name.Width + value.Width + LegendColumnGap);
+            _legendValueWidth = Math.Max(_legendValueWidth, value.Width);
+            names.Add(name);
+            values.Add(value);
         }
 
-        var columns = Math.Max(1, (int)((width - 2 * Inset) / _legendColumnWidth));
-        for (var i = 0; i < labels.Count; i++)
+        var columnWidth = LegendColumnWidth(_legendColumnWidth, _legendValueWidth, available, series.Count);
+        var columns = Math.Max(1, (int)(available / columnWidth));
+        for (var i = 0; i < names.Count; i++)
         {
-            ctx.DrawText(labels[i], new Point(
-                Inset + i % columns * _legendColumnWidth,
-                LegendTop + i / columns * LegendLineHeight));
+            var x = Inset + i % columns * columnWidth;
+            var y = LegendTop + i / columns * LegendLineHeight;
+            // A name too long for its column ends in an ellipsis; the value and the unit always show.
+            var name = names[i];
+            name.MaxTextWidth = Math.Max(1, columnWidth - LegendColumnGap - values[i].Width);
+            name.MaxLineCount = 1;
+            name.Trimming = TextTrimming.CharacterEllipsis;
+            ctx.DrawText(name, new Point(x, y));
+            ctx.DrawText(values[i], new Point(x + name.Width, y));
         }
 
-        var rows = (labels.Count + columns - 1) / columns;
+        var rows = (names.Count + columns - 1) / columns;
         return LegendTop + rows * LegendLineHeight;
+    }
+
+    /// <summary>
+    /// The width of one legend column: the widest label, but with room for a name of at most
+    /// <see cref="MaximumLegendNameWidth"/>, and never so wide that fewer than
+    /// <see cref="MinimumLegendColumns"/> columns fit (or fewer than <paramref name="count"/>, when
+    /// there are fewer channels than that). One long channel name used to widen every column, so 16
+    /// channels took 16 rows and left the traces almost no height (#797 review). A longer name now
+    /// ends in an ellipsis.
+    /// </summary>
+    /// <param name="widest">The widest label, with the gap after it.</param>
+    /// <param name="widestValue">The widest value text (" 1.234 V").</param>
+    /// <param name="available">The width of the strip.</param>
+    /// <param name="count">The number of channels.</param>
+    public static double LegendColumnWidth(double widest, double widestValue, double available, int count) =>
+        Math.Min(
+            Math.Min(widest, widestValue + MaximumLegendNameWidth + LegendColumnGap),
+            available / Math.Clamp(count, 1, MinimumLegendColumns));
+
+    /// <summary>
+    /// The runs of finite values in the first <paramref name="count"/> items of
+    /// <paramref name="values"/>, as a start index (inclusive) and an end index (exclusive).
+    /// </summary>
+    public static IEnumerable<(int Start, int End)> FiniteRuns(double[] values, int count)
+    {
+        var start = -1;
+        for (var i = 0; i < count; i++)
+        {
+            if (double.IsFinite(values[i]))
+            {
+                if (start < 0) { start = i; }
+            }
+            else if (start >= 0)
+            {
+                yield return (start, i);
+                start = -1;
+            }
+        }
+        if (start >= 0) { yield return (start, count); }
     }
 
     private static FormattedText Text(string text, double size, IBrush brush) =>
