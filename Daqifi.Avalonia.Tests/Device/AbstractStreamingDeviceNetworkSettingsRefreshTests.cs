@@ -204,6 +204,52 @@ public class AbstractStreamingDeviceNetworkSettingsRefreshTests
     }
     #endregion
 
+    #region A status read only for the WiFi address (issue #775, review of PR #786)
+    /// <summary>
+    /// The drawer's WiFi status line asks the device for a new status to get its address. The
+    /// user can be typing in the NETWORK fields while that reply is outstanding. The reply must
+    /// update the address and must not put the device's stored SSID back over the edit: the next
+    /// APPLY would otherwise send the old network name with the new password.
+    /// </summary>
+    [Fact]
+    public async Task A_status_read_for_the_address_keeps_an_edit_made_while_the_reply_is_outstanding()
+    {
+        var device = DeviceOnSiteNetwork();
+        var reply = new TaskCompletionSource();
+        var read = device.ReadStatusForAddress(() => reply.Task);
+
+        // The user types while the reply is outstanding.
+        device.NetworkConfiguration.Ssid = "TypedNotApplied";
+        device.NetworkConfiguration.Password = "typed-password";
+
+        // The reply arrives: Core applies it, and ChannelsPopulated re-hydrates the wrapper.
+        var core = CoreDeviceReporting(WifiMode.ExistingNetwork, WifiSecurityType.WpaPskPhrase, SiteSsid);
+        core.Metadata = core.Metadata with { IpAddress = "192.168.1.50" };
+        device.Sync(core);
+        reply.SetResult();
+        await read;
+
+        Assert.Equal("192.168.1.50", device.IpAddress);
+        Assert.Equal("TypedNotApplied", device.NetworkConfiguration.Ssid);
+        Assert.Equal("typed-password", device.NetworkConfiguration.Password);
+    }
+
+    /// <summary>
+    /// And only while it is outstanding: an ordinary status after it still refreshes the drawer, so
+    /// the firmware-update case of #565 is unchanged.
+    /// </summary>
+    [Fact]
+    public async Task After_the_address_read_an_ordinary_status_refreshes_the_drawer_again()
+    {
+        var device = DeviceOnSiteNetwork();
+        await device.ReadStatusForAddress(() => Task.CompletedTask);
+
+        device.Sync(CoreDeviceReporting(WifiMode.SelfHosted, WifiSecurityType.None, AccessPointSsid));
+
+        Assert.Equal(AccessPointSsid, device.NetworkConfiguration.Ssid);
+    }
+    #endregion
+
     /// <summary>A device whose first metadata read put it on the site's WiFi network.</summary>
     private static TestDevice DeviceOnSiteNetwork()
     {
@@ -250,6 +296,8 @@ public class AbstractStreamingDeviceNetworkSettingsRefreshTests
         /// reaches it the way the real subclasses do rather than through reflection.
         /// </summary>
         public void Sync(DaqifiDevice coreDevice) => SyncFromCoreDevice(coreDevice);
+
+        public Task ReadStatusForAddress(Func<Task> statusRequest) => ReadStatusForAddressAsync(statusRequest);
 
         protected override void SendMessage(IOutboundMessage<string> message) =>
             throw new NotSupportedException();

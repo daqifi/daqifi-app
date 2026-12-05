@@ -180,11 +180,11 @@ public class DrawerWifiStatusTests
 
     /// <summary>
     /// After APPLY NETWORK SETTINGS the device restarts its WiFi and needs some seconds to join.
-    /// The drawer reads the state again until the device has a link, so the line ends on the result
-    /// and not on the state from before the apply.
+    /// The drawer reads the state again until the link has settled (two reads in a row with the
+    /// same address), so the line ends on the result and not on the state from before the apply.
     /// </summary>
     [Fact]
-    public async Task After_apply_the_drawer_reads_again_until_the_device_has_a_link()
+    public async Task After_apply_the_drawer_reads_again_until_the_link_settles()
     {
         var shell = new DaqifiViewModel(new NullDialogService());
         var device = new ScriptedWifiDevice(WifiLinkState.NoLink) { IpAddress = Address };
@@ -203,9 +203,61 @@ public class DrawerWifiStatusTests
         await WaitFor(() => device.WifiLinkState == WifiLinkState.Connected, "The poll must reach the link.");
         Assert.Equal("Connected · " + Address, pane.WifiStatusText);
 
-        // And it stops there: the script holds Connected, so a poll that went on would read again.
+        // It stops on the second Connected read with the same address. The script holds
+        // Connected, so a poll that went on would read again.
         await Task.Delay(TimeSpan.FromMilliseconds(100));
-        Assert.Equal(4, device.Reads);
+        Assert.Equal(5, device.Reads);
+    }
+
+    /// <summary>
+    /// Review of PR #786: a link with no address yet is not the result. The phone needs the
+    /// address, so the poll goes on until the address arrives.
+    /// </summary>
+    [Fact]
+    public async Task After_apply_a_link_with_no_address_does_not_stop_the_poll()
+    {
+        var shell = new DaqifiViewModel(new NullDialogService());
+        var device = new ScriptedWifiDevice(WifiLinkState.NoLink);
+        using var pane = new DevicesPaneViewModel(shell)
+        {
+            WifiStatusPollInterval = TimeSpan.FromMilliseconds(1),
+        };
+        pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(device));
+
+        device.Enqueue(WifiLinkState.Connected, "0.0.0.0");
+        device.Enqueue(WifiLinkState.Connected, "0.0.0.0");
+        device.Enqueue(WifiLinkState.Connected, Address);
+        shell.NetworkSettingsApplied = true;
+
+        await WaitFor(() => device.IpAddress == Address, "The poll must go on until the address arrives.");
+        Assert.Equal("Connected · " + Address, pane.WifiStatusText);
+        await Task.Delay(TimeSpan.FromMilliseconds(100));
+        Assert.Equal(5, device.Reads);
+    }
+
+    /// <summary>
+    /// Review of PR #786: the firmware latches Connected and can report it for the old link while
+    /// the new one is not up (daqifi-nyquist-firmware#1060). One Connected read must not end the
+    /// poll on a success that the next read takes back.
+    /// </summary>
+    [Fact]
+    public async Task After_apply_a_stale_connected_followed_by_no_link_ends_on_no_link()
+    {
+        var shell = new DaqifiViewModel(new NullDialogService());
+        var device = new ScriptedWifiDevice(WifiLinkState.Initializing);
+        using var pane = new DevicesPaneViewModel(shell)
+        {
+            WifiStatusPollInterval = TimeSpan.FromMilliseconds(1),
+            WifiStatusPollDuration = TimeSpan.FromMilliseconds(200),
+        };
+        pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(device));
+
+        device.Enqueue(WifiLinkState.Connected, Address);
+        device.Enqueue(WifiLinkState.NoLink, "0.0.0.0");
+        shell.NetworkSettingsApplied = true;
+
+        await WaitFor(() => device.WifiLinkState == WifiLinkState.NoLink, "The poll must not stop on the first Connected.");
+        Assert.Equal("Not connected to WiFi", pane.WifiStatusText);
     }
 
     [Fact]
@@ -258,6 +310,18 @@ public class DrawerWifiStatusTests
 
         public Queue<WifiLinkState> Script { get; } = new();
 
+        /// <summary>Addresses that the reads report, one per read, in step with <see cref="Script"/>.</summary>
+        private readonly Queue<string> _addresses = new();
+
+        public void Enqueue(WifiLinkState state, string address)
+        {
+            lock (Script)
+            {
+                Script.Enqueue(state);
+                _addresses.Enqueue(address);
+            }
+        }
+
         public Exception? Refusal { get; set; }
 
         public int Reads => Volatile.Read(ref _reads);
@@ -269,6 +333,7 @@ public class DrawerWifiStatusTests
             lock (Script)
             {
                 if (Script.Count > 0) _last = Script.Dequeue();
+                if (_addresses.Count > 0) IpAddress = _addresses.Dequeue();
             }
 
             return Task.FromResult<WifiLinkState?>(_last);

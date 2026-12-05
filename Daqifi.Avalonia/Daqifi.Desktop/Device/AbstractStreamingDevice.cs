@@ -631,10 +631,49 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         var state = await coreDevice.GetWifiLinkStateAsync(cancellationToken);
         if (state is CoreWifiLinkState.Connected or CoreWifiLinkState.AccessPointIdle)
         {
-            await coreDevice.RefreshDeviceStatusAsync(cancellationToken: cancellationToken);
+            await ReadStatusForAddressAsync(
+                () => coreDevice.RefreshDeviceStatusAsync(cancellationToken: cancellationToken));
         }
 
         return state;
+    }
+
+    /// <summary>
+    /// True while <see cref="ReadStatusForAddressAsync"/> waits for a status reply. Volatile because
+    /// the reply is applied on Core's consumer thread.
+    /// </summary>
+    private volatile bool _readingStatusForAddress;
+
+    /// <summary>
+    /// Runs <paramref name="statusRequest"/>, a request for a new status message, so that its reply
+    /// updates <see cref="IpAddress"/> and the other metadata but not the drawer's WiFi fields.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The reply comes back through <see cref="SyncFromCoreDevice"/>, and
+    /// <see cref="HydrateDeviceMetadata"/> normally writes the device's stored SSID, mode and
+    /// security into <see cref="NetworkConfiguration"/>. The user can be typing in those fields
+    /// while this read runs, and a refresh that replaced them would revert the edit. The next APPLY
+    /// would then send the old network name with the new password (review of PR #786).
+    /// </para>
+    /// <para>
+    /// Core applies the reply before the request completes (its refresh waiter runs after
+    /// <c>ChannelsPopulated</c>), so the flag is still set when the reply is applied. A reply that
+    /// arrives after a timeout is applied as an ordinary status.
+    /// </para>
+    /// </remarks>
+    // Downstream-only: no upstream counterpart.
+    protected async Task ReadStatusForAddressAsync(Func<Task> statusRequest)
+    {
+        _readingStatusForAddress = true;
+        try
+        {
+            await statusRequest();
+        }
+        finally
+        {
+            _readingStatusForAddress = false;
+        }
     }
 
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.DataChannels
@@ -3349,32 +3388,37 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         // just have moved.
         ClampRateToAdvertisedCeiling();
 
-        // Put the device's network settings into a NEW instance and assign it, so the drawer reads
-        // them again (#565). Writing into the bound instance changed the values but told no
-        // binding, and a firmware update — which erases the WiFi settings — then left the drawer
-        // showing settings the device no longer had. Clone() keeps every field the device does not
-        // report: a password the user typed but has not applied, and the static IP fields.
-        var networkConfiguration = NetworkConfiguration.Clone();
-
-        if (!string.IsNullOrWhiteSpace(Metadata.Ssid))
+        // A status read only for the WiFi address leaves the drawer's WiFi fields as the user has
+        // them (see ReadStatusForAddressAsync).
+        if (!_readingStatusForAddress)
         {
-            networkConfiguration.Ssid = Metadata.Ssid;
-        }
+            // Put the device's network settings into a NEW instance and assign it, so the drawer reads
+            // them again (#565). Writing into the bound instance changed the values but told no
+            // binding, and a firmware update — which erases the WiFi settings — then left the drawer
+            // showing settings the device no longer had. Clone() keeps every field the device does not
+            // report: a password the user typed but has not applied, and the static IP fields.
+            var networkConfiguration = NetworkConfiguration.Clone();
 
-        // Core 2.0 reports "not reported" as null and an open network as WifiSecurityType.None,
-        // where 1.x gave 0 for both. Only a reported value replaces what the drawer holds; an
-        // open network is reported, so it is applied.
-        if (Metadata.WifiSecurityMode is { } securityType)
-        {
-            networkConfiguration.SecurityType = securityType;
-        }
+            if (!string.IsNullOrWhiteSpace(Metadata.Ssid))
+            {
+                networkConfiguration.Ssid = Metadata.Ssid;
+            }
 
-        if (Metadata.WifiInfrastructureMode is { } mode)
-        {
-            networkConfiguration.Mode = mode;
-        }
+            // Core 2.0 reports "not reported" as null and an open network as WifiSecurityType.None,
+            // where 1.x gave 0 for both. Only a reported value replaces what the drawer holds; an
+            // open network is reported, so it is applied.
+            if (Metadata.WifiSecurityMode is { } securityType)
+            {
+                networkConfiguration.SecurityType = securityType;
+            }
 
-        NetworkConfiguration = networkConfiguration;
+            if (Metadata.WifiInfrastructureMode is { } mode)
+            {
+                networkConfiguration.Mode = mode;
+            }
+
+            NetworkConfiguration = networkConfiguration;
+        }
 
         AppLogger.Information($"Detected device type: {DeviceType} from part number: {Metadata.PartNumber}");
     }

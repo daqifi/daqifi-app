@@ -207,9 +207,7 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
     {
         if (device is null) return null;
 
-        var address = string.IsNullOrWhiteSpace(device.IpAddress) || device.IpAddress == "0.0.0.0"
-            ? null
-            : device.IpAddress;
+        var address = UsableAddress(device);
         var withAddress = address is null ? string.Empty : $" · {address}";
 
         if (device.ConnectionType == ConnectionType.Wifi) return $"Connected{withAddress}";
@@ -226,13 +224,27 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
         };
     }
 
+    /// <summary>The device's address, or null when it has none (firmware reports <c>0.0.0.0</c>).</summary>
+    private static string? UsableAddress(IStreamingDevice device) =>
+        string.IsNullOrWhiteSpace(device.IpAddress) || device.IpAddress == "0.0.0.0" ? null : device.IpAddress;
+
     /// <summary>
-    /// Reads the WiFi state of <paramref name="device"/> again: once, or until the device has a
-    /// link and at most for <see cref="WifiStatusPollDuration"/>. A new call stops the previous one.
+    /// Reads the WiFi state of <paramref name="device"/> again: once, or until the new link has
+    /// settled and at most for <see cref="WifiStatusPollDuration"/>. A new call stops the previous
+    /// one.
     /// </summary>
     /// <remarks>
+    /// <para>
+    /// After an apply, one "Connected" is not enough to stop (review of PR #786). The firmware
+    /// latches Connected from an association event, and it can report it for the old link while
+    /// the new one is not up yet (daqifi-nyquist-firmware#1060). The address can also still be
+    /// <c>0.0.0.0</c>. So the poll stops only when two reads in a row report a link with the same
+    /// address. Otherwise it goes on to the end of the window, and the line ends on the last state.
+    /// </para>
+    /// <para>
     /// No read occurs during a firmware update (<see cref="DeviceCommandAvailability"/>): the
     /// update owns the device's connection, as for every other drawer command.
+    /// </para>
     /// </remarks>
     private void RefreshWifiStatus(IStreamingDevice? device, bool untilLinked)
     {
@@ -248,17 +260,19 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
     private async Task PollWifiStatusAsync(IStreamingDevice device, bool untilLinked, CancellationToken token)
     {
         var deadline = DateTime.UtcNow + WifiStatusPollDuration;
+        string? linkedAddress = null;
         try
         {
             while (DeviceCommandAvailability.IsAvailable(device))
             {
                 await device.RefreshWifiLinkStateAsync(token);
-                if (!untilLinked
-                    || device.WifiLinkState is WifiLinkState.Connected or WifiLinkState.AccessPointIdle
-                    || DateTime.UtcNow >= deadline)
-                {
-                    return;
-                }
+                if (!untilLinked || DateTime.UtcNow >= deadline) return;
+
+                var address = device.WifiLinkState is WifiLinkState.Connected or WifiLinkState.AccessPointIdle
+                    ? UsableAddress(device)
+                    : null;
+                if (address is not null && address == linkedAddress) return;
+                linkedAddress = address;
 
                 await Task.Delay(WifiStatusPollInterval, token);
             }
