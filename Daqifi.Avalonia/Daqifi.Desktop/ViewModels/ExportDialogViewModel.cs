@@ -180,6 +180,13 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     #region Constructor
 
     private readonly IDbContextFactory<LoggingContext> _loggingContext;
+
+    /// <summary>
+    /// The time zone of the absolute-time header; see <see cref="OptimizedLoggingSessionExporter.LocalZone"/>.
+    /// Only a test sets it.
+    /// </summary>
+    internal TimeZoneInfo LocalZone { get; init; } = TimeZoneInfo.Local;
+
     public ExportDialogViewModel(int sessionId)
     {
         _loggingContext = App.ServiceProvider.GetRequiredService<IDbContextFactory<LoggingContext>>();
@@ -776,7 +783,7 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     // @port: Daqifi.Desktop.ViewModels.ExportDialogViewModel.ExportAllSamples
     private bool ExportAllSamples(LoggingSession session, string filepath, IProgress<int> progress, CancellationToken cancellationToken, int sessionIndex, int totalSessions)
     {
-        var loggingSessionExporter = new OptimizedLoggingSessionExporter(_loggingContext);
+        var loggingSessionExporter = new OptimizedLoggingSessionExporter(_loggingContext) { LocalZone = LocalZone };
         return loggingSessionExporter.ExportLoggingSession(session, filepath, ExportRelativeTime, progress, cancellationToken, sessionIndex, totalSessions,
             replaceExisting: ReplaceConfirmed(filepath));
     }
@@ -785,7 +792,7 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     // @port: Daqifi.Desktop.ViewModels.ExportDialogViewModel.ExportAverageSamples
     private bool ExportAverageSamples(LoggingSession session, string filepath, IProgress<int> progress, CancellationToken cancellationToken, int sessionIndex, int totalSessions)
     {
-        var loggingSessionExporter = new OptimizedLoggingSessionExporter(_loggingContext);
+        var loggingSessionExporter = new OptimizedLoggingSessionExporter(_loggingContext) { LocalZone = LocalZone };
         return loggingSessionExporter.ExportAverageSamples(session, filepath, AverageWindow, ExportRelativeTime, progress, cancellationToken, sessionIndex, totalSessions,
             replaceExisting: ReplaceConfirmed(filepath));
     }
@@ -1013,7 +1020,10 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
             .Where(s => s.ID == sessionId)
             .Select(s => new LoggingSession
             {
-                ID = s.ID
+                ID = s.ID,
+                // The absolute-time header takes its UTC offset at the session start. Without it
+                // the offset was the one at year 1, so a summer session got the winter offset (#830).
+                SessionStart = s.SessionStart
             }).FirstOrDefaultAsync();
         return loggingSession;
     }

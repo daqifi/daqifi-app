@@ -60,6 +60,15 @@ public class OptimizedLoggingSessionExporter
     private readonly IDbContextFactory<LoggingContext>? _loggingContext;
     #endregion
 
+    #region Properties
+    /// <summary>
+    /// The time zone the absolute-time header takes its UTC offset from (<see cref="CsvColumnHeaders.Time"/>).
+    /// The machine's zone in the app. A test sets a fixed zone, so its result does not depend on the
+    /// zone of the machine that runs it.
+    /// </summary>
+    internal TimeZoneInfo LocalZone { get; init; } = TimeZoneInfo.Local;
+    #endregion
+
     #region Constructors
     /// <summary>
     /// Creates an exporter that resolves its <see cref="LoggingContext"/> factory from
@@ -219,7 +228,7 @@ public class OptimizedLoggingSessionExporter
         }
 
         var headerRow = CsvColumnHeaders.Row(source.Channels, source.LoadDeviceMetadata(), source.ValueUnit, options.UseRelativeTime,
-            session.SessionStart, TimeZoneInfo.Local, options.Delimiter);
+            session.SessionStart, LocalZone, options.Delimiter);
         RunExport(source, headerRow, filepath, options, progress, cancellationToken, sessionIndex, totalSessions, replaceExisting);
         return true;
     }
