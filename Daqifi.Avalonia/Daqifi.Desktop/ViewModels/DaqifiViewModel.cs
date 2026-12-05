@@ -2967,6 +2967,11 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             case "SubscribedChannels":
                 ActiveChannels.Clear();
                 ActiveInputChannels.Clear();
+                // A row that names its device follows the device's name; stop that before dropping it.
+                foreach (var row in LegendChannels)
+                {
+                    row.Dispose();
+                }
                 LegendChannels.Clear();
 
                 // Sort channels naturally by name before adding to collections
@@ -2978,9 +2983,15 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                     if (!channel.IsOutput) // Condition changed to remove IsVisible filter
                     {
                         ActiveInputChannels.Add(channel);
-                        LegendChannels.Add(new LegendChannelViewModel(channel));
                     }
                     ActiveChannels.Add(channel);
+                }
+
+                // A legend row names its device only when more than one device streams (#776).
+                foreach (var row in LegendChannelViewModel.CreateRows(
+                    ActiveInputChannels, ConnectionManager.Instance.ConnectedDevices))
+                {
+                    LegendChannels.Add(row);
                 }
                 break;
             case nameof(LoggingManager.Active):

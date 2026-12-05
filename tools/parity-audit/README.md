@@ -563,6 +563,13 @@ captures once and verifies against the one for the current host, failing on a ch
 screen, a missing one, and one the baseline does not list (`shasum -c` only checks the
 names it was given, so the extra-file direction is checked separately).
 
+`devicelogs-2-no-files` to `devicelogs-5-sd-card-error` were re-recorded 2026-12-05 (macOS 26.5,
+Apple silicon, .NET SDK 10.0.303) for the DEVICE picker text (#776). The picker showed the posed
+device's full serial `0000000000000400`; it now shows its short name and connection,
+`Device 0400 · USB` (the posed device reports no type, so "Device" stands in for "Nyquist 1"). The
+other thirty-six hashes did not move. Three local `--determinism` runs agreed on all forty, and the
+hashes are from run 1.
+
 `mobile-portrait-1-stream`, `mobile-landscape-1-stream` and `mobile-portrait-5-settings` were
 re-recorded 2026-12-05 (macOS 26.5, Apple silicon, .NET SDK 10.0.303) for the phone connect row
 (#783). With no device, the empty plot card has no 360 px floor, so in portrait it no longer

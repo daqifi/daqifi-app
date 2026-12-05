@@ -25,7 +25,17 @@ internal sealed class RecordingAppLogger : IAppLogger
 
     internal IReadOnlyList<Exception> ErrorExceptions => Snapshot(_errorExceptions);
 
-    public void Information(string message) => Record(_informations, message);
+    /// <summary>
+    /// Runs on the logging thread after each Information call is recorded. A test can block here to
+    /// hold the code under test at a known point.
+    /// </summary>
+    internal Action<string>? OnInformation { get; set; }
+
+    public void Information(string message)
+    {
+        Record(_informations, message);
+        OnInformation?.Invoke(message);
+    }
 
     public void Warning(string message) => Record(_warnings, message);
 

@@ -1,6 +1,4 @@
 using System.Net;
-using System.Reflection;
-using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Desktop.Device;
@@ -26,11 +24,17 @@ namespace Daqifi.Avalonia.Tests.Views;
 /// <para>
 /// Which is why this asserts the rendered text rather than the markup.
 /// <see cref="WhatTheComboRenders"/> finds the view's own device ComboBox and resolves a row the
-/// way Avalonia does — the display-member path when the view sets one, <c>ToString()</c> when it
-/// sets nothing — so the guard fails against the old markup instead of merely describing the new.
-/// A binding-text assertion ("DisplayMemberBinding is present and reads DeviceDisplayName") is
-/// satisfied by a device type whose display name comes back blank, or still a type name, which is
-/// the half that matters for the next transport to reach this control.
+/// way Avalonia does — through the item template's bound label when the view sets one,
+/// <c>ToString()</c> when it sets nothing — so the guard fails against the old markup instead of
+/// merely describing the new. A binding-text assertion alone is satisfied by a device type whose
+/// label comes back blank, or still a type name, which is the half that matters for the next
+/// transport to reach this control.
+/// </para>
+///
+/// <para>
+/// Since #776 a row reads "&lt;short name&gt; · USB" (or WiFi), where the short name is the friendly
+/// name, or the device type and the last four characters of the hex serial. The full serial is the
+/// row's tooltip.
 /// </para>
 ///
 /// <para>
@@ -47,12 +51,12 @@ public class DeviceSelectorDisplayNameTests
     /// <summary>The connected-device list both views bind, and how the ComboBox is found.</summary>
     private const string DeviceList = "{Binding ConnectedDevices}";
 
-    /// <summary>
-    /// A whole-path binding with nothing else in it — no converter, no compound path. Anything
-    /// richer is not resolvable by reflection alone, so this test says so rather than guessing.
-    /// </summary>
-    private static readonly Regex WholePathBinding =
-        new(@"^\{Binding\s+(?<member>[A-Za-z_][A-Za-z0-9_]*)\}$", RegexOptions.CultureInvariant);
+    /// <summary>The item template's label binding: the device's own picker label, which it raises
+    /// when its name changes (#776 review).</summary>
+    private const string LabelBinding = "{Binding PickerLabel}";
+
+    /// <summary>The item template's tooltip binding: the full serial, in its display form.</summary>
+    private const string SerialTooltipBinding = "{Binding DeviceSerialNo, Converter={StaticResource SerialDisplay}}";
 
     /// <summary>
     /// Every view that shows the dropdown, against every device type that can appear in it — one
@@ -94,21 +98,32 @@ public class DeviceSelectorDisplayNameTests
     }
 
     /// <summary>
-    /// Issue #493, review thread on <c>DeviceLogsViewModel.cs</c>: a board with no friendly name is
-    /// listed by its serial, and that serial is shown in the hex form <c>*IDN?</c> reports — the
-    /// bench Nq1 reads <c>7E2815916200E898</c> here as it does on every other screen, not the
-    /// stored decimal <c>9090539562006014104</c>.
+    /// A board with no friendly name is listed by the last four characters of its serial in the hex
+    /// form <c>*IDN?</c> reports (#493), and its connection (#776) — the bench Nq1 ends in
+    /// <c>E898</c>, not in the stored decimal's <c>4104</c>. The full 16 characters are not in the row.
     /// </summary>
     [Theory]
     [MemberData(nameof(EveryViewAndDevice))]
-    public void A_board_with_no_friendly_name_is_listed_by_its_hex_serial(string view, string deviceType)
+    public void A_board_with_no_friendly_name_is_listed_by_its_serial_tail_and_connection(string view, string deviceType)
     {
         var device = EveryConcreteDevice().Single(candidate => candidate.GetType().FullName == deviceType);
         device.DeviceSerialNo = "9090539562006014104";
 
-        Assert.Equal("7E2815916200E898", WhatTheComboRenders(view, device));
+        var rendered = WhatTheComboRenders(view, device);
+
+        Assert.EndsWith($"E898 · {ConnectionText(device)}", rendered);
+        Assert.DoesNotContain("7E2815916200E898", rendered);
         Assert.Equal("9090539562006014104", device.DeviceSerialNo);
     }
+
+    /// <summary>
+    /// The full serial is still one hover away: each row's tooltip is the hex serial (#776).
+    /// </summary>
+    [Theory]
+    [InlineData(MobileView)]
+    [InlineData(DesktopView)]
+    public void The_full_serial_is_the_row_tooltip(string view) =>
+        Assert.Equal(SerialTooltipBinding, ItemTemplateText(view).Attribute("ToolTip.Tip")?.Value);
 
     /// <summary>
     /// The other half of the same thread: a friendly name is shown exactly as the owner typed it,
@@ -127,7 +142,7 @@ public class DeviceSelectorDisplayNameTests
             FriendlyName = friendlyName
         };
 
-        Assert.Equal(friendlyName, WhatTheComboRenders(view, device));
+        Assert.Equal($"{friendlyName} · USB", WhatTheComboRenders(view, device));
     }
 
     /// <summary>
@@ -170,41 +185,46 @@ public class DeviceSelectorDisplayNameTests
 
     /// <summary>
     /// The text Avalonia will put in a dropdown row for <paramref name="device"/>, derived from the
-    /// view's markup instead of assumed: the display-member path when the ComboBox declares one,
-    /// and <c>ToString()</c> — Avalonia's own fallback, and the whole of this bug — when it does not.
+    /// view's markup instead of assumed: the item template's label when the ComboBox declares one,
+    /// and <c>ToString()</c> — Avalonia's own fallback, and the whole of #462 — when it does not.
     /// </summary>
     private static string WhatTheComboRenders(string view, IStreamingDevice device)
     {
         var combo = DeviceCombo(view);
 
         Assert.True(
-            combo.Attribute("ItemTemplate") is null
-            && combo.Elements().All(child => child.Name.LocalName != $"{combo.Name.LocalName}.ItemTemplate"),
-            $"{view}: the device ComboBox declares an ItemTemplate, which takes precedence over "
-            + "DisplayMemberBinding. This test no longer models what a row renders — teach it the "
-            + "template, or keep the display-member binding.");
+            combo.Attribute("DisplayMemberBinding") is null,
+            $"{view}: the device ComboBox sets DisplayMemberBinding, which this test no longer models. "
+            + "The row text comes from its ItemTemplate.");
 
-        if (combo.Attribute("DisplayMemberBinding")?.Value is not { } binding)
+        if (ItemTemplate(combo) is null)
         {
             return device.ToString() ?? string.Empty;
         }
 
-        var match = WholePathBinding.Match(binding);
-        Assert.True(
-            match.Success,
-            $"{view}: the device ComboBox's DisplayMemberBinding is '{binding}', which this test "
-            + "cannot resolve by reflection. Only a whole-path binding is modelled here.");
-
-        var member = match.Groups["member"].Value;
-        var property = device.GetType().GetProperty(member, BindingFlags.Public | BindingFlags.Instance);
-
-        Assert.True(
-            property?.CanRead == true,
-            $"{view}: DisplayMemberBinding reads '{member}', which {device.GetType().Name} does not "
-            + "expose as a readable public property — the row renders blank at runtime.");
-
+        Assert.Equal(LabelBinding, ItemTemplateText(view).Attribute("Text")?.Value);
+        // Read the bound member by reflection, as the binding does, so a type that does not expose it
+        // fails here rather than rendering a blank row.
+        var property = device.GetType().GetProperty(nameof(IStreamingDevice.PickerLabel));
+        Assert.True(property?.CanRead == true, $"{device.GetType().Name} exposes no readable PickerLabel.");
         return property!.GetValue(device)?.ToString() ?? string.Empty;
     }
+
+    /// <summary>The ComboBox's ItemTemplate property element, or null when the view sets none.</summary>
+    private static XElement? ItemTemplate(XElement combo) =>
+        combo.Elements().SingleOrDefault(child => child.Name.LocalName == $"{combo.Name.LocalName}.ItemTemplate");
+
+    /// <summary>The one TextBlock in the device ComboBox's item template.</summary>
+    private static XElement ItemTemplateText(string view)
+    {
+        var template = ItemTemplate(DeviceCombo(view));
+        Assert.True(template is not null, $"{view}: the device ComboBox declares no ItemTemplate.");
+        return Assert.Single(template!.Descendants(), element => element.Name.LocalName == "TextBlock");
+    }
+
+    /// <summary>The connection word a row ends with.</summary>
+    private static string ConnectionText(IStreamingDevice device) =>
+        device.ConnectionType == ConnectionType.Usb ? "USB" : "WiFi";
 
     /// <summary>The one ComboBox in a view that is handed the connected-device list.</summary>
     private static XElement DeviceCombo(string view)
