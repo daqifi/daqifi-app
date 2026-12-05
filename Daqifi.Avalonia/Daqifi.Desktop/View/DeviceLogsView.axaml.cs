@@ -14,5 +14,7 @@ public partial class DeviceLogsView : UserControl
     public DeviceLogsView()
     {
         InitializeComponent();
+        // Refreshes a list that went stale while hidden when it comes back into view (#780).
+        DeviceLogsVisibility.Track(this);
     }
 }

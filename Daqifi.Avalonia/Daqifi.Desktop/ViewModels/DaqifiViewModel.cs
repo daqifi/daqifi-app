@@ -495,6 +495,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
                 var stop = LoggingFleet.Stop(ConnectedDevices, _appLogger);
 
+                // A DEVICE LOGS list the device refused while it streamed can be listed now (#780).
+                DeviceLogsViewModel?.NotifyStreamingStopped();
+
                 // The local session has ended regardless — see LoggingFleet.Stop. A device that
                 // would not stop is reported, not obeyed: refusing to end the session over it
                 // would leave the user with a toggle that cannot be turned off.
@@ -858,10 +861,12 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             // changes when a connected device is reporting SD-card logging without
             // the local toggle ever having been flipped — e.g. on reconnect to a
             // device that's still logging from a previous desktop session.
+            // No dialog (issue #773): the drawer disables its FREQUENCY control and says why while
+            // logging, so this guard is a safety net, not the user's answer. A refused write is
+            // announced so a control that sent it moves back to the rate the device holds.
             if (IsLogging)
             {
-                var errorDialogViewModel = new ErrorDialogViewModel("Cannot change sampling frequency while logging.");
-                _ = _dialogService.ShowDialogAsync<ErrorDialog>(this, errorDialogViewModel);
+                OnPropertyChanged();
                 return;
             }
 

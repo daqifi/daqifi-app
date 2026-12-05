@@ -181,6 +181,17 @@
             <Setter Property="TextDecorations" Value="Strikethrough"/>
         </Style>
 
+        <!-- A narrow header (#771): the session status chips move to their own row under the
+             toolbar. In one row they need about 1000 px with the toolbar in its paused (widest)
+             form, and below that they ran under the toolbar, so ELAPSED read "ELAP". -->
+        <ContainerQuery Name="liveGraphHeader" Query="max-width:1000">
+            <Style Selector="StackPanel#SessionStatusChips">
+                <Setter Property="(Grid.Row)" Value="1"/>
+                <Setter Property="(Grid.ColumnSpan)" Value="3"/>
+                <Setter Property="Margin" Value="0,0,0,10"/>
+            </Style>
+        </ContainerQuery>
+
     </UserControl.Styles>
 
     <!-- Rows: header bar (session status + logging toggle) / main content (plot + channel sidebar) -->
@@ -191,13 +202,17 @@
                 Background="{DynamicResource Surface}"
                 BorderBrush="{DynamicResource BorderDim}"
                 BorderThickness="0,0,0,1"
-                Padding="20,0">
+                Padding="20,0"
+                Container.Name="liveGraphHeader"
+                Container.Sizing="Width">
             <!-- Columns: status chips (grow when present, empty when not logging) /
-                 plot toolbar pill / logging toggle -->
-            <Grid MinHeight="48" ColumnDefinitions="*,Auto,Auto">
+                 plot toolbar pill / logging toggle. Row 1 holds the chips when the header is
+                 narrow (see the ContainerQuery style). -->
+            <Grid MinHeight="48" ColumnDefinitions="*,Auto,Auto" RowDefinitions="*,Auto">
 
                 <!-- Session status chips — only visible while logging -->
-                <StackPanel Grid.Column="0"
+                <StackPanel x:Name="SessionStatusChips"
+                            Grid.Column="0"
                             Orientation="Horizontal"
                             VerticalAlignment="Center"
                             IsVisible="{Binding IsLogging}">
@@ -473,7 +488,8 @@
                      SD card (that state has its own panel below). The app-wide
                      emptyBadge / emptyTitle / emptyBody design from Resources/Components.axaml,
                      the same as Devices, Channels and Profiles (#616). The body says what to do
-                     next: `!Count` is true only when no input channel is on. -->
+                     next: with no device connected, connect one (the button opens the connection
+                     dialog, #772); with a device, `!Count` is true only when no input channel is on. -->
                 <StackPanel HorizontalAlignment="Center"
                             VerticalAlignment="Center"
                             MaxWidth="420">
@@ -490,19 +506,34 @@
                                 HorizontalAlignment="Center"
                                 VerticalAlignment="Center"/>
                     </Border>
-                    <TextBlock Text="NO CHANNELS STREAMING"
-                               Classes="emptyTitle"
-                               Margin="0,0,0,10"/>
-                    <TextBlock Text="Enable channels in the Channels tab to see live data."
-                               Classes="emptyBody"
-                               IsVisible="{Binding !ActiveInputChannels.Count}"/>
-                    <StackPanel IsVisible="{Binding !!ActiveInputChannels.Count}">
-                        <TextBlock Text="Turn on logging to see live data."
+                    <StackPanel IsVisible="{Binding !ConnectedDevices.Count}">
+                        <TextBlock Text="NO DEVICE CONNECTED"
+                                   Classes="emptyTitle"
+                                   Margin="0,0,0,10"/>
+                        <TextBlock Text="Connect a DAQiFi device over USB or WiFi to see live data."
                                    Classes="emptyBody"
-                                   IsVisible="{Binding !IsLogging}"/>
-                        <TextBlock Text="Waiting for the first sample from the device."
+                                   Margin="0,0,0,20"/>
+                        <Button Theme="{StaticResource AccentPillButton}"
+                                AutomationProperties.AutomationId="ConnectDeviceButtonLiveGraph"
+                                Content="CONNECT A DEVICE"
+                                HorizontalAlignment="Center"
+                                Command="{Binding ShowConnectionDialogCommand}"/>
+                    </StackPanel>
+                    <StackPanel IsVisible="{Binding !!ConnectedDevices.Count}">
+                        <TextBlock Text="NO CHANNELS STREAMING"
+                                   Classes="emptyTitle"
+                                   Margin="0,0,0,10"/>
+                        <TextBlock Text="Enable channels in the Channels tab to see live data."
                                    Classes="emptyBody"
-                                   IsVisible="{Binding IsLogging}"/>
+                                   IsVisible="{Binding !ActiveInputChannels.Count}"/>
+                        <StackPanel IsVisible="{Binding !!ActiveInputChannels.Count}">
+                            <TextBlock Text="Turn on logging to see live data."
+                                       Classes="emptyBody"
+                                       IsVisible="{Binding !IsLogging}"/>
+                            <TextBlock Text="Waiting for the first sample from the device."
+                                       Classes="emptyBody"
+                                       IsVisible="{Binding IsLogging}"/>
+                        </StackPanel>
                     </StackPanel>
                 </StackPanel>
 

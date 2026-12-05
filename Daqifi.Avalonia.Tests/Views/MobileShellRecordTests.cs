@@ -192,6 +192,33 @@ public sealed class MobileShellRecordTests : IDisposable
     }
 
     /// <summary>
+    /// Issue #780: the device announces no change when a stream stops, so the shell does. The
+    /// Storage pane forwards it to DEVICE LOGS, which lists again a card it could not read while
+    /// the stream ran. Raised once per stop, not on the start.
+    /// </summary>
+    [Fact]
+    public void Stopping_a_stream_raises_StreamingStopped_once()
+    {
+        var stops = 0;
+        Action count = () => stops++;
+        MobileShellViewModel.StreamingStopped += count;
+        try
+        {
+            StartStream();
+            Assert.Equal(0, stops);
+
+            _shell.StreamToggleCommand.Execute(null);
+
+            Assert.False(_shell.IsStreaming);
+            Assert.Equal(1, stops);
+        }
+        finally
+        {
+            MobileShellViewModel.StreamingStopped -= count;
+        }
+    }
+
+    /// <summary>
     /// Review of PR #609: the user stops a recording and opens Logged Data while the banner says
     /// "Saving the recording…". That visit reads its APP LOGS snapshot before the writer commits, so
     /// the list did not show the recording until a manual Refresh or another visit. When the save is

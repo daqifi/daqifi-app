@@ -273,13 +273,19 @@ public class DeviceLoweredRateReadoutTests
         BindingFacts.AssertExposes(typeof(DaqifiViewModel), "SelectedStreamingFrequency");
     }
 
-    /// <summary>The same pair for the drawer's FREQUENCY slider.</summary>
+    /// <summary>
+    /// The same pair for the drawer's FREQUENCY box and slider. The box shows the rate itself; the
+    /// slider shows it at its nearest stop (issue #773), and both read the device through
+    /// <c>FrequencyHz</c>.
+    /// </summary>
     [Fact]
     public void The_devices_drawer_binds_the_panes_rate_readout()
     {
-        BindingFacts.AssertBinds(DesktopDevicesView, "Value=\"{Binding FrequencyHz, Delay=500}\"");
+        BindingFacts.AssertBinds(DesktopDevicesView, "Text=\"{Binding FrequencyHz, Delay=500}\"");
+        BindingFacts.AssertBinds(DesktopDevicesView, "Value=\"{Binding FrequencySliderPosition, Delay=500}\"");
 
         BindingFacts.AssertExposes(typeof(DevicesPaneViewModel), "FrequencyHz");
+        BindingFacts.AssertExposes(typeof(DevicesPaneViewModel), "FrequencySliderPosition");
     }
     #endregion
 

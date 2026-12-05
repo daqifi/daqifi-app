@@ -100,6 +100,12 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private string _status = "Tap Scan to find DAQiFi devices on this WiFi network.";
 
+    /// <summary>
+    /// The status line while a sweep runs. It was "Scanning (UDP 30303)…", which is network jargon
+    /// to a new user (#783); the port stays in the breadcrumb.
+    /// </summary>
+    internal const string ScanningStatus = "Looking for DAQiFi devices on this WiFi network…";
+
     // Manual entry: many consumer APs isolate wireless clients and drop the
     // UDP broadcast discovery uses — the desktop app has the same escape
     // hatch. The port Core connects on by default, not a local literal (#429).
@@ -323,9 +329,9 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
             return;
         }
         Devices.Clear();
-        Status = "Scanning (UDP 30303)…";
+        Status = ScanningStatus;
         IsScanning = true;
-        AppLogger.Instance.AddBreadcrumb("ui", "Tapped Scan — discovery started");
+        AppLogger.Instance.AddBreadcrumb("ui", "Tapped Scan — discovery started (UDP 30303)");
 
         var cts = new CancellationTokenSource();
         _cts = cts;
@@ -870,8 +876,19 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
     /// </remarks>
     partial void OnIsStreamingChanged(bool value)
     {
-        if (!value) { EndRecording(); }
+        if (!value)
+        {
+            EndRecording();
+            StreamingStopped?.Invoke();
+        }
     }
+
+    /// <summary>
+    /// Raised when a stream ends, on any path. The Storage pane forwards it to DEVICE LOGS, so a
+    /// list the device refused while it streamed is listed again on its own (#780). Static for the
+    /// reason given on <see cref="RecordingCommitted"/>; subscribers must unsubscribe.
+    /// </summary>
+    internal static event Action? StreamingStopped;
 
     /// <summary>
     /// Closes the recording session, if one is open, and says what it produced. Idempotent.

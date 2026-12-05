@@ -198,6 +198,27 @@ public sealed class MobileShellWiFiDiscoveryTests : IDisposable
     }
 
     /// <summary>
+    /// The status line while a sweep runs speaks to the user, not in port numbers (#783). It read
+    /// "Scanning (UDP 30303)…".
+    /// </summary>
+    [Fact]
+    public void The_scanning_status_names_no_protocol_or_port()
+    {
+        var finder = new ScriptedFinder(_ => null);
+        _shell.CreateWifiFinder = () => finder;
+
+        _shell.ScanCommand.Execute(null);
+
+        lock (_uiGate)
+        {
+            Assert.True(_shell.IsScanning);
+            Assert.Equal("Looking for DAQiFi devices on this WiFi network…", _shell.Status);
+            Assert.DoesNotContain("UDP", _shell.Status, StringComparison.Ordinal);
+            Assert.DoesNotContain("30303", _shell.Status, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>
     /// A finder that faults ends the sweep and says so, rather than leaving the button offering to
     /// stop a sweep that is no longer running (#359).
     /// </summary>

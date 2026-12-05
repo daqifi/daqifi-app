@@ -219,7 +219,9 @@
     </Window.Styles>
 
     <Grid Background="{StaticResource Surface}">
-        <TabControl Theme="{StaticResource DarkTabControl}">
+        <!-- SelectedIndex: the view model moves to the USB tab when only USB finds a device (#772). -->
+        <TabControl Theme="{StaticResource DarkTabControl}"
+                    SelectedIndex="{Binding SelectedTabIndex, Mode=TwoWay}">
 
             <!-- ──────────────────────────────────────────────────── WiFi -->
             <TabItem Header="WiFi" Theme="{StaticResource SegmentTab}"
@@ -231,6 +233,7 @@
                         <ListBox x:Name="DeviceList"
                                  AutomationProperties.AutomationId="DiscoveredDeviceList"
                                  ItemsSource="{Binding AvailableWiFiDevices}"
+                                 SelectedItems="{Binding SelectedWiFiDevices, Mode=OneWay}"
                                  SelectionMode="Multiple"
                                  DoubleTapped="DeviceList_DoubleTapped"
                                  Classes="tileList"
@@ -309,7 +312,7 @@
                         <Button HorizontalAlignment="Right"
                                 AutomationProperties.AutomationId="ConnectButton_Wifi"
                                 Theme="{StaticResource AccentPillButton}"
-                                CommandParameter="{Binding ElementName=DeviceList, Path=SelectedItems}"
+                                CommandParameter="{Binding SelectedWiFiDevices}"
                                 Command="{Binding ConnectCommand}"
                                 Content="Connect"/>
                     </Border>
@@ -361,6 +364,7 @@
                         <ListBox x:Name="SerialList"
                                  AutomationProperties.AutomationId="SerialPortList"
                                  ItemsSource="{Binding AvailableSerialDevices}"
+                                 SelectedItems="{Binding SelectedSerialDevices, Mode=OneWay}"
                                  SelectionMode="Multiple"
                                  DoubleTapped="DeviceList_DoubleTapped"
                                  Classes="tileList"
@@ -435,7 +439,7 @@
                         <Button HorizontalAlignment="Right"
                                 AutomationProperties.AutomationId="ConnectButton_Serial"
                                 Theme="{StaticResource AccentPillButton}"
-                                CommandParameter="{Binding ElementName=SerialList, Path=SelectedItems}"
+                                CommandParameter="{Binding SelectedSerialDevices}"
                                 Command="{Binding ConnectSerialCommand}"
                                 Content="Connect"/>
                     </Border>

@@ -74,8 +74,9 @@ public partial class MainWindow : Window
 
     /// <summary>
     /// Opens the window where it was when it last closed: the same size and position (moved onto a
-    /// screen that is still connected), maximized if it was, on the same tab. Then starts saving any
-    /// change, one second after the last one, so a crash loses at most that second.
+    /// screen that is still connected), maximized if it was, on the same tab. With nothing saved, it
+    /// opens centred at a size that fits the screen. Then starts saving any change, one second after
+    /// the last one, so a crash loses at most that second.
     /// </summary>
     // Downstream-only: upstream always opened at 800x600 on the first tab.
     private void RestorePlacement()
@@ -87,19 +88,25 @@ public partial class MainWindow : Window
 
             if (DataContext is not DaqifiViewModel viewModel) { return; }
 
-            if (WindowPlacement.Load(_placementPath) is { } saved)
+            var screens = Screens.All.Select(s => new ScreenArea(s.WorkingArea, s.Scaling, s.IsPrimary)).ToList();
+            var saved = WindowPlacement.Load(_placementPath);
+            // No saved placement: the first start, or a damaged file. Open at a size that fits the
+            // screen instead of the view model's 800x600 (#771).
+            var bounds = saved is null
+                ? WindowPlacement.FirstStart(screens, new Size(MinWidth, MinHeight))
+                : saved.FitTo(screens);
+            if (bounds is { } fitted)
             {
-                var screens = Screens.All.Select(s => new ScreenArea(s.WorkingArea, s.Scaling, s.IsPrimary)).ToList();
-                if (saved.FitTo(screens) is { } fitted)
-                {
-                    WindowStartupLocation = WindowStartupLocation.Manual;
-                    Position = _normalPosition = fitted.Position;
-                    _normalSize = fitted.Size;
-                    // Width and Height are bound to these.
-                    viewModel.Width = (int)Math.Round(fitted.Size.Width);
-                    viewModel.Height = (int)Math.Round(fitted.Size.Height);
-                }
+                WindowStartupLocation = WindowStartupLocation.Manual;
+                Position = _normalPosition = fitted.Position;
+                _normalSize = fitted.Size;
+                // Width and Height are bound to these.
+                viewModel.Width = (int)Math.Round(fitted.Size.Width);
+                viewModel.Height = (int)Math.Round(fitted.Size.Height);
+            }
 
+            if (saved is not null)
+            {
                 if (saved.SelectedTab < MainTabs.ItemCount)
                 {
                     viewModel.SelectedIndex = saved.SelectedTab;
