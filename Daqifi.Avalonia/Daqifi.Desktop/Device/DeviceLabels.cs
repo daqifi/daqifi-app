@@ -50,8 +50,9 @@ public static class DeviceLabels
 
     /// <summary>
     /// The label from its parts: <paramref name="friendlyName"/> when it is set, otherwise
-    /// <paramref name="typeName"/> and the last four characters of the serial's display form. A part
-    /// that is blank is left out.
+    /// <paramref name="typeName"/> and the last four characters of the serial's display form. With no
+    /// type name the word "Device" stands in, so a bare "0400" never shows; with no serial the type
+    /// name is the whole label, and with neither the label is empty.
     /// </summary>
     public static string Compose(string? friendlyName, string? typeName, string? serial)
     {
@@ -60,8 +61,14 @@ public static class DeviceLabels
             return friendlyName;
         }
 
-        var display = DeviceSerials.ToDisplay(serial);
+        var hasType = !string.IsNullOrWhiteSpace(typeName);
+        var display = DeviceSerials.ToDisplay(serial).Trim();
+        if (display.Length == 0)
+        {
+            return hasType ? typeName! : string.Empty;
+        }
+
         var tail = display.Length > SerialTailLength ? display[^SerialTailLength..] : display;
-        return string.Join(" ", new[] { typeName, tail }.Where(part => !string.IsNullOrWhiteSpace(part)));
+        return $"{(hasType ? typeName : "Device")} {tail}";
     }
 }
