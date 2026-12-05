@@ -198,24 +198,35 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
 
     /// <summary>The text of <see cref="WifiStatusText"/> for <paramref name="device"/>.</summary>
     /// <remarks>
-    /// A device on WiFi is on the network: the app speaks to it at its address. A device on USB has
-    /// its state read from it (<see cref="IStreamingDevice.RefreshWifiLinkStateAsync"/>). The
-    /// address is shown only when the device has one; firmware reports <c>0.0.0.0</c> when the
+    /// <para>
+    /// A device on WiFi is connected: the app speaks to it at its address now. A device on USB
+    /// reports its own state (<see cref="IStreamingDevice.RefreshWifiLinkStateAsync"/>), and the
+    /// text says only that. A board that reports a joined network and an address can still be
+    /// unreachable from this computer: on the bench it answered no UDP discovery and no TCP on
+    /// port 9760 while it reported 192.168.1.30 (real-device check of PR #786). So a self-report
+    /// never reads "Connected", and the address is marked as reported by the device.
+    /// </para>
+    /// <para>
+    /// The address is shown only when the device has one; firmware reports <c>0.0.0.0</c> when the
     /// link is down.
+    /// </para>
     /// </remarks>
     internal static string? DescribeWifiStatus(IStreamingDevice? device)
     {
         if (device is null) return null;
 
         var address = UsableAddress(device);
-        var withAddress = address is null ? string.Empty : $" · {address}";
+        if (device.ConnectionType == ConnectionType.Wifi)
+        {
+            return address is null ? "Connected over WiFi" : $"Connected over WiFi · {address}";
+        }
 
-        if (device.ConnectionType == ConnectionType.Wifi) return $"Connected{withAddress}";
+        var reported = address is null ? string.Empty : $" · {address} (reported by the device)";
 
         return device.WifiLinkState switch
         {
-            WifiLinkState.Connected => $"Connected{withAddress}",
-            WifiLinkState.AccessPointIdle => $"Own network on, nobody joined{withAddress}",
+            WifiLinkState.Connected => $"Joined WiFi{reported}",
+            WifiLinkState.AccessPointIdle => $"Own network on, nobody joined{reported}",
             WifiLinkState.NoLink => "Not connected to WiFi",
             WifiLinkState.Initializing => "WiFi is starting",
             WifiLinkState.InitializationFault => "WiFi module fault: it does not start",

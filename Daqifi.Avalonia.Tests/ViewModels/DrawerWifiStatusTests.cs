@@ -32,13 +32,20 @@ public class DrawerWifiStatusTests
 {
     private const string Address = "192.168.1.50";
 
+    /// <summary>
+    /// What a USB device that reports a joined network shows. Not "Connected": the bench board
+    /// reported an address and joined state while it answered nothing from the Mac on the same
+    /// subnet (real-device check of PR #786).
+    /// </summary>
+    private const string Joined = "Joined WiFi · " + Address + " (reported by the device)";
+
     /// <summary>A deadlock guard for the poll tests, not a timing assertion.</summary>
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(30);
 
     #region The text for each state
     [Theory]
-    [InlineData(WifiLinkState.Connected, "Connected · " + Address)]
-    [InlineData(WifiLinkState.AccessPointIdle, "Own network on, nobody joined · " + Address)]
+    [InlineData(WifiLinkState.Connected, Joined)]
+    [InlineData(WifiLinkState.AccessPointIdle, "Own network on, nobody joined · " + Address + " (reported by the device)")]
     [InlineData(WifiLinkState.NoLink, "Not connected to WiFi")]
     [InlineData(WifiLinkState.Initializing, "WiFi is starting")]
     [InlineData(WifiLinkState.InitializationFault, "WiFi module fault: it does not start")]
@@ -65,7 +72,7 @@ public class DrawerWifiStatusTests
 
         await device.RefreshWifiLinkStateAsync();
 
-        Assert.Equal("Connected", DevicesPaneViewModel.DescribeWifiStatus(device));
+        Assert.Equal("Joined WiFi", DevicesPaneViewModel.DescribeWifiStatus(device));
     }
 
     [Fact]
@@ -73,7 +80,35 @@ public class DrawerWifiStatusTests
     {
         var device = new RecordingStreamingDevice(connectionType: ConnectionType.Wifi) { IpAddress = Address };
 
-        Assert.Equal("Connected · " + Address, DevicesPaneViewModel.DescribeWifiStatus(device));
+        Assert.Equal("Connected over WiFi · " + Address, DevicesPaneViewModel.DescribeWifiStatus(device));
+    }
+
+    [Fact]
+    public void A_device_on_wifi_with_no_address_known_is_still_connected()
+    {
+        var device = new RecordingStreamingDevice(connectionType: ConnectionType.Wifi) { IpAddress = "" };
+
+        Assert.Equal("Connected over WiFi", DevicesPaneViewModel.DescribeWifiStatus(device));
+    }
+
+    /// <summary>
+    /// A self-report is not reachability. No state that a USB device reports may read as
+    /// "Connected", which the user takes to mean "the app can reach it over WiFi".
+    /// </summary>
+    [Theory]
+    [InlineData(WifiLinkState.Connected)]
+    [InlineData(WifiLinkState.AccessPointIdle)]
+    [InlineData(WifiLinkState.NoLink)]
+    [InlineData(WifiLinkState.Initializing)]
+    [InlineData(WifiLinkState.InitializationFault)]
+    [InlineData(WifiLinkState.Unavailable)]
+    public async Task No_state_a_usb_device_reports_reads_as_connected(WifiLinkState state)
+    {
+        var device = new ScriptedWifiDevice(state) { IpAddress = Address };
+
+        await device.RefreshWifiLinkStateAsync();
+
+        Assert.DoesNotContain("Connected", DevicesPaneViewModel.DescribeWifiStatus(device));
     }
 
     [Fact]
@@ -175,7 +210,7 @@ public class DrawerWifiStatusTests
         await device.RefreshWifiLinkStateAsync();
 
         Assert.Contains(nameof(DevicesPaneViewModel.WifiStatusText), raised);
-        Assert.Equal("Connected · " + Address, pane.WifiStatusText);
+        Assert.Equal(Joined, pane.WifiStatusText);
     }
 
     /// <summary>
@@ -201,7 +236,7 @@ public class DrawerWifiStatusTests
         shell.NetworkSettingsApplied = true;
 
         await WaitFor(() => device.WifiLinkState == WifiLinkState.Connected, "The poll must reach the link.");
-        Assert.Equal("Connected · " + Address, pane.WifiStatusText);
+        Assert.Equal(Joined, pane.WifiStatusText);
 
         // It stops on the second Connected read with the same address. The script holds
         // Connected, so a poll that went on would read again.
@@ -230,7 +265,7 @@ public class DrawerWifiStatusTests
         shell.NetworkSettingsApplied = true;
 
         await WaitFor(() => device.IpAddress == Address, "The poll must go on until the address arrives.");
-        Assert.Equal("Connected · " + Address, pane.WifiStatusText);
+        Assert.Equal(Joined, pane.WifiStatusText);
         await Task.Delay(TimeSpan.FromMilliseconds(100));
         Assert.Equal(5, device.Reads);
     }
