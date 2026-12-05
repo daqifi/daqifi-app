@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Xml.Linq;
 using Avalonia;
 using Daqifi.Avalonia.Views.Mobile;
@@ -145,6 +146,27 @@ public sealed class KeyboardInsetTests
             && (string?)e.Attribute("Selector") == "Panel.plotArea.noDevice");
         var setter = Assert.Single(style.Elements(), e => (string?)e.Attribute("Property") == "MinHeight");
         Assert.Equal("0", (string?)setter.Attribute("Value"));
+    }
+
+    /// <summary>
+    /// With no device, the status must keep the height of three lines. The plot card takes the
+    /// height that is left, so a status that changed between one and three lines moved the IP row,
+    /// and a tap aimed at the box missed it. The capture harness measures the row itself
+    /// (<c>ip-row-holds-still</c>); this guards the markup that makes it hold.
+    /// </summary>
+    [Fact]
+    public void Without_a_device_the_status_keeps_a_three_line_height()
+    {
+        var status = Assert.Single(ShellElements(), e => (string?)e.Attribute("Text") == "{Binding Status}");
+        Assert.Contains("status", ((string?)status.Attribute("Classes"))?.Split(' ') ?? []);
+        Assert.Equal("{Binding !IsConnected}", (string?)status.Attribute("Classes.noDevice"));
+        Assert.Null(status.Attribute("MinHeight"));
+        var lineHeight = double.Parse((string?)status.Attribute("LineHeight") ?? "NaN", CultureInfo.InvariantCulture);
+
+        var style = Assert.Single(ShellElements(), e => e.Name.LocalName == "Style"
+            && (string?)e.Attribute("Selector") == "TextBlock.status.noDevice");
+        var setter = Assert.Single(style.Elements(), e => (string?)e.Attribute("Property") == "MinHeight");
+        Assert.Equal(3 * lineHeight, double.Parse((string?)setter.Attribute("Value") ?? "NaN", CultureInfo.InvariantCulture));
     }
 
     /// <summary>

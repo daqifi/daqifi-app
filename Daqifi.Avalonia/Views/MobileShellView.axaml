@@ -74,6 +74,14 @@
 		<Style Selector="Panel.plotArea.noDevice">
 			<Setter Property="MinHeight" Value="0"/>
 		</Style>
+		<!-- With no device, the status keeps the height of three lines (3 x LineHeight). The plot
+		     card above takes the height that is left, so a status of one, two or three lines
+		     moved the IP row up and down, and a tap aimed at the IP box hit the label or the
+		     status (#783, seen on the Galaxy A16). Three lines hold the longest scan and connect
+		     messages on a 360 dp phone. -->
+		<Style Selector="TextBlock.status.noDevice">
+			<Setter Property="MinHeight" Value="54"/>
+		</Style>
 
 		<!-- Recording outcome banner: neutral while the samples are being committed, green once
 		     they are confirmed in SQLite, amber when nothing is confirmed saved. -->
@@ -387,7 +395,7 @@
 					</Grid.ColumnDefinitions>
 					<!-- Number pad for the address and the port (#589): Number is the pad that has the dot.
 					     Enter (the keyboard's Go key, where it has one) connects and closes the keyboard. -->
-					<TextBox Grid.Column="0" Text="{Binding ManualIp}"
+					<TextBox x:Name="ManualIpBox" Grid.Column="0" Text="{Binding ManualIp}"
 					         TextInputOptions.ContentType="Number"
 					         TextInputOptions.ReturnKeyType="Go"
 					         KeyDown="OnManualEntryKeyDown"
@@ -406,7 +414,8 @@
 				     under the keyboard while the address was being typed. Here it moves nothing the
 				     user is about to tap, and a connect error shows next to the button that caused it. -->
 				<TextBlock Text="{Binding Status}"
-				           TextWrapping="Wrap"
+				           Classes="status" Classes.noDevice="{Binding !IsConnected}"
+				           TextWrapping="Wrap" LineHeight="18"
 				           FontSize="{DynamicResource FontSizeLabel}"
 				           Foreground="{DynamicResource TextSecondary}" />
 
