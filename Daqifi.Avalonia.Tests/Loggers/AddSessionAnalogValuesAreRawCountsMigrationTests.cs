@@ -9,14 +9,16 @@ using Xunit;
 namespace Daqifi.Avalonia.Tests.Loggers;
 
 /// <summary>
-/// <c>Sessions.AnalogValuesAreRawCounts</c> (issue #801): a new database and a database migrated by
-/// the build before it both end with this column and with <c>SessionDeviceMetadata.Channels</c>
-/// (#805), an existing session reads as volts, and the flag reads back as written.
+/// <c>Sessions.AnalogValuesAreRawCounts</c> (issue #801). Its migration, <c>20261205120000</c>, sorts
+/// before #805's <c>20261205200000</c>, which reached main first. EF applies every migration a
+/// database has not applied, in ID order, so each database this build can meet ends with both
+/// columns and keeps its sessions: a new one, one from main (it has the later migration and not
+/// this one), and one from the field-test build of this PR (it has this migration, with or without
+/// the later one). The ID stays as it is, because a field-test database records it (review of #812).
 /// </summary>
 public sealed class AddSessionAnalogValuesAreRawCountsMigrationTests : IDisposable
 {
-    /// <summary>The last migration before this one: what a database of the build before has.</summary>
-    private const string BeforeTheColumn = "20261205200000_AddSessionDeviceChannels";
+    private const string ThisMigration = "20261205120000_AddSessionAnalogValuesAreRawCounts";
 
     private readonly string _directory =
         Path.Combine(Path.GetTempPath(), "daqifi-avalonia-tests", "rawcounts-" + Guid.NewGuid().ToString("N"));
@@ -33,43 +35,70 @@ public sealed class AddSessionAnalogValuesAreRawCountsMigrationTests : IDisposab
     [Fact]
     public void A_new_database_has_both_columns()
     {
-        DatabaseMigrator.ApplyMigrations(TestDatabase.Contexts(DatabasePath), DatabasePath);
+        Migrate();
 
-        Assert.Contains("AnalogValuesAreRawCounts", Columns("Sessions"));
-        Assert.Contains("Channels", Columns("SessionDeviceMetadata"));
+        AssertBothColumns();
     }
 
+    /// <summary>
+    /// A database of main before this PR: #805's migration applied, this one not. Made by migrating
+    /// fully and then taking this migration out again (its column and its history row).
+    /// </summary>
     [Fact]
-    public void An_upgraded_database_has_both_columns_and_an_existing_session_reads_as_volts()
+    public void A_database_from_main_gets_the_column_and_its_session_reads_as_volts()
     {
-        using (var context = CreateContext())
+        Migrate();
+        Execute(
+            "ALTER TABLE Sessions DROP COLUMN AnalogValuesAreRawCounts; " +
+            $"DELETE FROM __EFMigrationsHistory WHERE MigrationId = '{ThisMigration}'; " +
+            "INSERT INTO Sessions (ID, SessionStart, Name, Status) VALUES (1, '2026-01-01 00:00:00', 'S', 0);");
+        Assert.DoesNotContain("AnalogValuesAreRawCounts", Columns("Sessions"));
+
+        Migrate();
+
+        AssertBothColumns();
+        using var context = CreateContext();
+        Assert.False(context.Sessions.AsNoTracking().Single().AnalogValuesAreRawCounts);
+    }
+
+    /// <summary>
+    /// A database of the field-test build of this PR: this migration applied, with #805's migration
+    /// (the combined QA build) or without it. A raw-counts session keeps its flag.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_database_from_the_field_test_build_migrates_and_keeps_its_sessions(bool withTheLaterMigration)
+    {
+        if (withTheLaterMigration)
         {
-            context.GetInfrastructure().GetRequiredService<IMigrator>().Migrate(BeforeTheColumn);
+            Migrate();
+        }
+        else
+        {
+            using var context = CreateContext();
+            context.GetInfrastructure().GetRequiredService<IMigrator>().Migrate(ThisMigration);
         }
 
-        Execute("INSERT INTO Sessions (ID, SessionStart, Name, Status) VALUES (1, '2026-01-01 00:00:00', 'S', 0);");
+        Execute(
+            "INSERT INTO Sessions (ID, SessionStart, Name, Status, AnalogValuesAreRawCounts) " +
+            "VALUES (1, '2026-01-01 00:00:00', 'S', 0, 1);");
 
-        DatabaseMigrator.ApplyMigrations(TestDatabase.Contexts(DatabasePath), DatabasePath);
+        Migrate();
 
-        Assert.Contains("AnalogValuesAreRawCounts", Columns("Sessions"));
-        Assert.Contains("Channels", Columns("SessionDeviceMetadata"));
+        AssertBothColumns();
         using var after = CreateContext();
-        Assert.Empty(after.Database.GetPendingMigrations());
-        Assert.False(after.Sessions.AsNoTracking().Single().AnalogValuesAreRawCounts);
+        Assert.True(after.Sessions.AsNoTracking().Single().AnalogValuesAreRawCounts);
     }
 
-    [Fact]
-    public void The_flag_reads_back_as_written()
-    {
-        using (var context = CreateContext())
-        {
-            context.Database.Migrate();
-            context.Sessions.Add(new LoggingSession { ID = 1, Name = "S", AnalogValuesAreRawCounts = true });
-            context.SaveChanges();
-        }
+    private void Migrate() => DatabaseMigrator.ApplyMigrations(TestDatabase.Contexts(DatabasePath), DatabasePath);
 
-        using var reread = CreateContext();
-        Assert.True(reread.Sessions.AsNoTracking().Single().AnalogValuesAreRawCounts);
+    private void AssertBothColumns()
+    {
+        Assert.Contains("AnalogValuesAreRawCounts", Columns("Sessions"));
+        Assert.Contains("Channels", Columns("SessionDeviceMetadata"));
+        using var context = CreateContext();
+        Assert.Empty(context.Database.GetPendingMigrations());
     }
 
     private List<string> Columns(string table)

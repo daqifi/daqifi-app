@@ -519,9 +519,10 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
         var saved = StoredSession(result.Session.ID);
         Assert.True(saved.AnalogValuesAreRawCounts);
         Assert.StartsWith(SdCardSessionImporter.CalibrationUnknownRawCounts, result.OutcomeGuidance, StringComparison.Ordinal);
-        var header = CsvHeaderOf(saved);
-        Assert.Contains($"AI0 ({LoggingSessionSampleSource.RAW_COUNTS_UNIT})", header, StringComparison.Ordinal);
-        Assert.DoesNotContain("(V)", header, StringComparison.Ordinal);
+        var csv = await ExportThroughTheDialog(saved.ID);
+        Assert.Contains($"AI0 ({LoggingSessionSampleSource.RAW_COUNTS_UNIT})", csv[0], StringComparison.Ordinal);
+        Assert.DoesNotContain("(V)", csv[0], StringComparison.Ordinal);
+        Assert.Equal([firstCode.ToString(), "2048"], csv.Skip(1).Take(2).Select(line => line.Split(',')[^1]));
     }
 
     /// <summary>
@@ -540,7 +541,9 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
         var saved = StoredSession(result.Session.ID);
         Assert.False(saved.AnalogValuesAreRawCounts);
         Assert.DoesNotContain(SdCardSessionImporter.CalibrationUnknownRawCounts, result.OutcomeGuidance, StringComparison.Ordinal);
-        Assert.DoesNotContain(LoggingSessionSampleSource.RAW_COUNTS_UNIT, CsvHeaderOf(saved), StringComparison.Ordinal);
+        var header = (await ExportThroughTheDialog(saved.ID))[0];
+        Assert.DoesNotContain(LoggingSessionSampleSource.RAW_COUNTS_UNIT, header, StringComparison.Ordinal);
+        Assert.Contains("AI0 (V)", header, StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -895,15 +898,19 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
     }
 
     /// <summary>
-    /// The header line of the CSV file the app's own exporter writes for <paramref name="session"/>
-    /// (the entry point Export uses, review of #812).
+    /// The lines of the CSV file the Export dialog writes for the saved session
+    /// <paramref name="sessionId"/>: the dialog loads the session itself, as it does in the app
+    /// (reviews of #812).
     /// </summary>
-    private string CsvHeaderOf(LoggingSession session)
+    private async Task<List<string>> ExportThroughTheDialog(int sessionId)
     {
-        var path = Path.Combine(_directory, $"export-{session.ID}-{Guid.NewGuid():N}.csv");
-        Assert.True(new OptimizedLoggingSessionExporter(Factory()).ExportLoggingSession(
-            session, path, exportRelativeTime: false, new Progress<int>(), CancellationToken.None, 0, 1));
-        return File.ReadLines(path).First();
+        var path = Path.Combine(_directory, $"export-{sessionId}-{Guid.NewGuid():N}.csv");
+        var dialog = new ExportDialogViewModel(Factory(), sessionId) { ExportFilePath = path };
+
+        await dialog.ExportLoggingSessionsCommand.ExecuteAsync(null);
+
+        Assert.True(dialog.ExportSucceeded, dialog.ExportResultMessage);
+        return File.ReadLines(path).Where(line => line.Length > 0).ToList();
     }
 
     private SdCardSessionImporter Importer() =>
