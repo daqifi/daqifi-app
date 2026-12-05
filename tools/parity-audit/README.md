@@ -563,6 +563,19 @@ captures once and verifies against the one for the current host, failing on a ch
 screen, a missing one, and one the baseline does not list (`shasum -c` only checks the
 names it was given, so the extra-file direction is checked separately).
 
+`mobile-portrait-3-storage` and `mobile-landscape-3-storage` were re-recorded 2026-12-05 (macOS
+26.5, Apple silicon, .NET SDK 10.0.303) for the shared `paneContent` column (#820, #827). The
+column now stretches to the pane width up to its 880 px cap; it was centred and only as wide as its
+widest child. With no sessions, the Refresh / Export all / Delete all row now starts at the 16 px
+gutter under the pivot strip: by 2 px in portrait, and in landscape from the middle of the pane. The
+mobile Profiles screens use the same column, but with no profiles it is empty (the empty state is
+in its own centred panel), so their hashes did not move. The mobile DEVICE LOGS pivot also uses the
+column, but the sweep does not capture it (the `devicelogs-*` screens are the desktop pane). A
+scratch capture of it at 820 px moved only its right edge, by 1 px. The other thirty-eight
+hashes did not move. On the same host, the branch with only the Profiles view stretched reproduced
+the old manifest on all forty, three `--determinism` runs of the branch (merged with `main` at
+`24c08c10`) agreed on all forty, and the hashes are from run 1.
+
 Thirteen screens were re-recorded 2026-12-05 (macOS 26.5, Apple silicon, .NET SDK 10.0.303) for
 the first connection on desktop (#772). With no device, the Live Graph now says
 `NO DEVICE CONNECTED` and shows a `CONNECT A DEVICE` button: `desktop-1-livegraph`, and
@@ -599,6 +612,11 @@ stream screen behind its drawer. The other thirty-seven hashes did not move. On 
 runs of the branch (merged with `main` at `895bc088`) agreed on all forty, and the hashes are from
 run 1. The mobile phase also runs `ip-row-holds-still`, which saves no screen: it fails the run
 when the IP box moves between the idle, scanning, no-device and connect-error status texts.
+
+The mobile phase ends with `devicelogs-no-device-connect` (#819), which also saves no screen. It
+opens Logged Data → DEVICE LOGS with no device, and fails the run when the device picker shows or
+the "Connect a device" button does not, or when that button does not show Live Graph. It runs
+after the last mobile capture because it leaves the Storage pane on DEVICE LOGS.
 
 `mobile-portrait-1-stream`, `mobile-landscape-1-stream` and `mobile-portrait-5-settings` were
 re-recorded 2026-11-29 for the Live Graph tablet layout (#742). The phone stream screen's column

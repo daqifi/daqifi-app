@@ -208,9 +208,11 @@ public sealed class SdCardImportNaNTests : IDisposable
         Assert.True(result.SessionPersisted);
         Assert.Equal(6, result.SamplesImported);
 
-        // No NaN sentence; only #777's note that nothing names the channels of a file with no
-        // record and no device.
-        Assert.Equal(SdCardSessionImporter.AnalogNamesByPosition, result.OutcomeGuidance);
+        // No NaN sentence; only the notes for a file with no record and no device: its values are
+        // raw counts (#801), and nothing names its channels (#777).
+        Assert.Equal(
+            $"{SdCardSessionImporter.CalibrationUnknownRawCounts} {SdCardSessionImporter.AnalogNamesByPosition}",
+            result.OutcomeGuidance);
 
         var stored = StoredValues(result.Session.ID);
         Assert.Contains(double.PositiveInfinity, stored);

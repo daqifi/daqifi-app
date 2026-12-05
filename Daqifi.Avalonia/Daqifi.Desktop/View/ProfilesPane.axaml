@@ -4,6 +4,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:i="https://github.com/projektanker/icons.avalonia"
              xmlns:vm="using:Daqifi.Desktop.ViewModels"
+             xmlns:conv="using:Daqifi.Desktop.Converters"
              x:DataType="vm:ProfilesPaneViewModel"
              x:CompileBindings="True">
 
@@ -300,19 +301,17 @@
                                                                VerticalAlignment="Center"/>
                                                 </StackPanel>
 
-                                                <!-- Date -->
-                                                <TextBlock Text="{Binding CreatedOn}"
+                                                <!-- Date: short date and time, no seconds (#827) -->
+                                                <TextBlock Text="{Binding CreatedOn, Converter={x:Static conv:ProfileRowConverters.CreatedOn}}"
                                                            Foreground="{DynamicResource TextSecondary}"
                                                            FontSize="11"
                                                            Margin="14,0,0,3"/>
 
-                                                <!-- Device summary -->
-                                                <TextBlock Foreground="{DynamicResource TextTertiary}"
+                                                <!-- Device summary: "1 DEVICE" / "2 DEVICES" (#827) -->
+                                                <TextBlock Text="{Binding Devices.Count, Converter={x:Static conv:ProfileRowConverters.DeviceCount}}"
+                                                           Foreground="{DynamicResource TextTertiary}"
                                                            FontSize="9" FontWeight="SemiBold"
-                                                           Margin="14,0,0,0">
-                                                    <Run Text="{Binding Devices.Count, Mode=OneWay}"/>
-                                                    <Run Text=" DEVICE(S)"/>
-                                                </TextBlock>
+                                                           Margin="14,0,0,0"/>
                                             </StackPanel>
 
                                             <!-- Gear button (opens drawer in edit mode) -->
@@ -546,6 +545,7 @@
                                            Classes="sectionLabel"
                                            Margin="0,8,0,8"/>
                                 <TextBox Theme="{StaticResource DrawerTextBox}"
+                                         AutomationProperties.Name="Profile name"
                                          Text="{Binding SelectedProfile.Name}"/>
 
                                 <!-- DEVICES -->
@@ -687,6 +687,7 @@
                                            Margin="0,8,0,8"/>
                                 <TextBox Theme="{StaticResource DrawerTextBox}"
                                          AutomationProperties.AutomationId="NewProfileNameInput"
+                                         AutomationProperties.Name="Profile name"
                                          Text="{Binding NewProfileName}"/>
 
                                 <!-- CAPTURE shortcut -->

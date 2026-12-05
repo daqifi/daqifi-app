@@ -245,9 +245,7 @@ public partial class LoggingManager : ObservableObject
             var taken = new HashSet<string>(StringComparer.Ordinal);
             foreach (var channel in device.OrderBy(c => c.Type).ThenBy(c => c.Index))
             {
-                var label = string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"{(channel.Type == ChannelType.Digital ? "DIO" : "AI")}{channel.Index}");
+                var label = InputLabel(channel);
                 var name = string.IsNullOrWhiteSpace(channel.Name) ? label : channel.Name;
                 var unique = name;
                 if (!taken.Add(unique))
@@ -264,6 +262,11 @@ public partial class LoggingManager : ObservableObject
             }
         }
     }
+
+    /// <summary>The label of the input <paramref name="channel"/> reads: "AI5", or "DIO0" for a digital one.</summary>
+    internal static string InputLabel(IChannel channel) => string.Create(
+        CultureInfo.InvariantCulture,
+        $"{(channel.Type == ChannelType.Digital ? "DIO" : "AI")}{channel.Index}");
 
     /// <summary>
     /// Creates this run's <see cref="LoggingSession"/> row (and its device metadata) and reports
@@ -1040,7 +1043,12 @@ public partial class LoggingManager : ObservableObject
                 LoggingSessionID = sessionId,
                 DeviceSerialNo = device.DeviceSerialNo,
                 DeviceName = device.Name ?? string.Empty,
-                SamplingFrequencyHz = device.StreamingFrequency
+                SamplingFrequencyHz = device.StreamingFrequency,
+                // After FixRecordedNames, so each name is the one this device's samples will carry.
+                Channels = SessionDeviceMetadata.SerializeChannels(subscribedChannelsSnapshot
+                    .Where(c => string.Equals(c.DeviceSerialNo, device.DeviceSerialNo, StringComparison.Ordinal))
+                    .Select(c => new RecordedChannel(
+                        c.RecordedName, InputLabel(c), c.IsScalingActive && !string.IsNullOrWhiteSpace(c.ScaleExpression))))
             });
         }
 

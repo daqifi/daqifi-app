@@ -47,6 +47,12 @@ public sealed class PlotModelFactory
 
     /// <summary>Key of the minimap's value Y axis.</summary>
     public const string MINIMAP_Y_AXIS_KEY = "MinimapY";
+
+    /// <summary>Title of the analog axis for a session in volts.</summary>
+    public const string ANALOG_AXIS_TITLE = "Analog (V)";
+
+    /// <summary>Title of the analog axis for a session of raw ADC counts (#801).</summary>
+    public const string RAW_COUNTS_AXIS_TITLE = "Analog (raw counts)";
     #endregion
 
     #region Main Plot
@@ -75,7 +81,7 @@ public sealed class PlotModelFactory
             MaximumPadding = 0.1,
             AxisDistance = 5,
             Key = ANALOG_AXIS_KEY,
-            Title = "Analog (V)"
+            Title = ANALOG_AXIS_TITLE
         };
 
         var digitalAxis = new LinearAxis
@@ -144,6 +150,18 @@ public sealed class PlotModelFactory
         digitalAxis.IsAxisVisible = plotModel.Series
             .OfType<XYAxisSeries>()
             .Any(series => series.YAxisKey == DIGITAL_AXIS_KEY);
+    }
+
+    /// <summary>
+    /// Names the unit of the analog axis: volts, or raw counts for a session whose analog values
+    /// could not be scaled (#801). The tracker reads the axis title, so it follows.
+    /// </summary>
+    public static void LabelAnalogAxis(PlotModel plotModel, bool rawCounts)
+    {
+        if (plotModel.Axes.FirstOrDefault(axis => axis.Key == ANALOG_AXIS_KEY) is { } analogAxis)
+        {
+            analogAxis.Title = rawCounts ? RAW_COUNTS_AXIS_TITLE : ANALOG_AXIS_TITLE;
+        }
     }
 
     /// <summary>

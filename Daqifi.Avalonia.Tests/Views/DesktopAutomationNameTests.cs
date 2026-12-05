@@ -50,12 +50,17 @@ public class DesktopAutomationNameTests
         "MenuItem", "TabItem", "InvokableTabItem", "ListBoxItem", "Slider", "NumericUpDown", "ComboBox",
         // The app's own ToggleButton under each Channels tile (ChannelsPanePrototype.axaml.cs).
         "ChannelTileToggle",
+        // A text field: VoiceOver read an unnamed one as "text field" only (#824: the two profile
+        // NAME boxes, the session NAME box, and the device NAME, SSID, password and firmware boxes).
+        "TextBox",
     ];
 
     /// <summary>Controls whose peer does not derive a name from content: only the attribute names them.</summary>
     private static readonly HashSet<string> NamedOnlyByAttribute =
     [
         "TabItem", "InvokableTabItem", "Slider", "NumericUpDown", "ComboBox", "ToggleSwitch",
+        // Its peer does not read the label above it, and a placeholder is not a name.
+        "TextBox",
     ];
 
     /// <summary>Elements whose text the runtime takes as the name.</summary>

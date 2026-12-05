@@ -34,13 +34,16 @@
         Search the .axaml files for a glyph before you give it a second meaning.
     -->
 
-    <!-- Pane content column: caps width + centers so a wide landscape / tablet
-         window shows a readable centered column (like the desktop content area)
-         instead of edge-to-edge-stretched fields and full-width buttons. In
-         portrait the cap exceeds the screen width, so it fills as before. -->
+    <!-- Pane content column: fills the pane up to 880 px, so a wide landscape /
+         tablet window shows a readable centered column (like the desktop content
+         area) instead of edge-to-edge-stretched fields and full-width buttons.
+         Stretch, not Center: Avalonia centres a Stretch element that its MaxWidth
+         caps, so the wide case is unchanged, and a narrower pane is filled. Center
+         sized the column to its widest child, which left a short Profiles list
+         half-width in the middle of the phone (#820, #827). -->
     <Style Selector="StackPanel.paneContent">
         <Setter Property="MaxWidth" Value="880"/>
-        <Setter Property="HorizontalAlignment" Value="Center"/>
+        <Setter Property="HorizontalAlignment" Value="Stretch"/>
     </Style>
 
     <!-- Chip: SAMPLES 81 / 1 Hz — small rounded rect, muted, label + value. -->

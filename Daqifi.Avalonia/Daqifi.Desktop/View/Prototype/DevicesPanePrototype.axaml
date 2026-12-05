@@ -637,6 +637,7 @@
                             <TextBlock Text="NAME" Classes="infoLabel" Margin="0,16,0,6"/>
                             <Border Classes="drawerTextField">
                                 <TextBox Classes="drawerTextBox"
+                                         AutomationProperties.Name="Device name"
                                          MaxLength="{x:Static device:FriendlyNameRule.MaxLength}"
                                          Text="{Binding Shell.PendingFriendlyName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
                             </Border>
@@ -831,12 +832,14 @@
                             <TextBlock Text="SSID" Classes="infoLabel" Margin="0,14,0,6"/>
                             <Border Classes="drawerTextField">
                                 <TextBox Classes="drawerTextBox"
+                                         AutomationProperties.Name="WiFi network name (SSID)"
                                          Text="{Binding SelectedDevice.NetworkConfiguration.Ssid, Mode=TwoWay}"/>
                             </Border>
 
                             <TextBlock Text="PASSWORD" Classes="infoLabel" Margin="0,14,0,6"/>
                             <Border Classes="drawerTextField">
                                 <TextBox Classes="drawerTextBox"
+                                         AutomationProperties.Name="WiFi password"
                                          Text="{Binding SelectedDevice.NetworkConfiguration.Password, Mode=TwoWay}"/>
                             </Border>
 
@@ -963,6 +966,7 @@
                                       ToolTip.ShowOnDisabled="True">
                                     <Border Grid.Column="0" Classes="drawerTextField" Margin="0,0,8,0">
                                         <TextBox Classes="drawerTextBox"
+                                                 AutomationProperties.Name="Firmware file"
                                                  PlaceholderText="Leave empty for the newest release"
                                                  Text="{Binding Shell.FirmwareFilePath, Mode=TwoWay}"/>
                                     </Border>

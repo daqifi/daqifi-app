@@ -138,7 +138,9 @@ public sealed class SdCardImportAtomicityTests : IDisposable
 
         await importer.ImportSessionAsync(Log("log_watched.bin", Watched()), progress: null, ct: CancellationToken.None);
 
-        Assert.Equal([false, false, false], reclaimableDuringImport);
+        // Every read during the import, including the one that measures the log's width (#800).
+        Assert.NotEmpty(reclaimableDuringImport);
+        Assert.All(reclaimableDuringImport, Assert.False);
         using var after = ImportLease.TryReclaim(DatabasePath);
         Assert.NotNull(after);
     }

@@ -70,7 +70,9 @@ public class LiveGraphLegendDeviceLabelTests
         bench.FriendlyName = "Kiln";
 
         Assert.Equal("Kiln", rows[0].DeviceLabel);
-        Assert.Equal(new string?[] { nameof(LegendChannelViewModel.DeviceLabel) }, raised);
+        Assert.Equal(
+            new string?[] { nameof(LegendChannelViewModel.DeviceLabel), nameof(LegendChannelViewModel.ToolTipText) },
+            raised);
 
         rows[0].Dispose();
         bench.FriendlyName = "Oven";

@@ -38,6 +38,12 @@ public partial class LoggedDataPanePrototype : UserControl
     /// <c>max-height:300</c> ContainerQuery in the AXAML, which hides the overview.</summary>
     internal const double PlotAreaShortHeight = 300;
 
+    /// <summary>The height of the plot area's row in the APP LOGS grid (#806). With a session open
+    /// the plot gets 3/4 of the height and the list 1/4 (#771). With none open the row is only as
+    /// high as the empty state, so the list fills the pane.</summary>
+    internal static GridLength PlotRowHeight(bool sessionOpen) =>
+        sessionOpen ? new GridLength(3, GridUnitType.Star) : GridLength.Auto;
+
     public LoggedDataPanePrototype()
     {
         InitializeComponent();
@@ -53,12 +59,29 @@ public partial class LoggedDataPanePrototype : UserControl
         SessionList.AddHandler(KeyDownEvent, OnSessionListKeyDown, RoutingStrategies.Tunnel);
         SessionSearchBox.AddHandler(KeyDownEvent, OnSessionSearchKeyDown, RoutingStrategies.Tunnel);
 
-        // #771: a short plot area starts with the VISIBLE RANGE card closed.
+        // #771: a short plot area starts with the VISIBLE RANGE card closed. Not while no session
+        // is open: the plot area is then only the empty state's height (#806), which says nothing
+        // about the room a plot will get.
         PlotArea.SizeChanged += (_, e) =>
         {
-            if (e.NewSize.Height > 0 && DataContext is DaqifiViewModel { DbLogger: { } logger })
+            if (e.NewSize.Height > 0 && !NoSessionOpenState.IsVisible
+                && DataContext is DaqifiViewModel { DbLogger: { } logger })
             {
                 logger.FitStatsPanelToPlotArea(e.NewSize.Height <= PlotAreaShortHeight);
+            }
+        };
+
+        // #806: with no session open, the plot area holds one line of text and the list gets the
+        // rest of the height. With a session open, the plot gets 3/4 again (#771). Set once here
+        // too: the panel starts visible, so a pane that opens with no session sees no change.
+        void FitPlotRow() =>
+            AppLogsContent.RowDefinitions[0].Height = PlotRowHeight(sessionOpen: !NoSessionOpenState.IsVisible);
+        FitPlotRow();
+        NoSessionOpenState.PropertyChanged += (_, e) =>
+        {
+            if (e.Property == IsVisibleProperty)
+            {
+                FitPlotRow();
             }
         };
 
