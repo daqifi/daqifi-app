@@ -124,10 +124,7 @@
     </StackPanel>
 
     <ScrollViewer Grid.Row="1">
-      <!-- Stretch, not the class's Center (#820): centred, the column was only as wide as its widest
-           row, so the profile list sat half-width in the middle of the phone. The class's MaxWidth
-           still caps it, and Avalonia centres a capped Stretch, so a tablet still gets a centred column. -->
-      <StackPanel Classes="paneContent" HorizontalAlignment="Stretch" Spacing="12" Margin="16">
+      <StackPanel Classes="paneContent" Spacing="12" Margin="16">
 
         <!-- ========== PROFILE LIST ========== -->
         <!-- desktop: Grid.IsVisible (HasProfiles) -->

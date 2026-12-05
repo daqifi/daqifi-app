@@ -6,11 +6,13 @@ using Xunit;
 namespace Daqifi.Avalonia.Tests.Views;
 
 /// <summary>
-/// The phone's saved-profile row: its date has no seconds and its device count is grammatical (#820).
+/// The saved-profile row on the phone (#820) and on the desktop (#827): its date has no seconds and its
+/// device count is grammatical.
 /// </summary>
 public class ProfileRowTextTests
 {
-    private const string View = "Daqifi.Avalonia/Views/Mobile/ProfilesMobileView.axaml";
+    private const string MobileView = "Daqifi.Avalonia/Views/Mobile/ProfilesMobileView.axaml";
+    private const string DesktopView = "Daqifi.Avalonia/Daqifi.Desktop/View/ProfilesPane.axaml";
 
     [Theory]
     [InlineData(0, "0 DEVICES")]
@@ -40,11 +42,13 @@ public class ProfileRowTextTests
     /// pass on a comment after the binding itself went back to the raw values.
     /// </summary>
     [Theory]
-    [InlineData("{Binding CreatedOn, Converter={x:Static conv:ProfileRowConverters.CreatedOn}}")]
-    [InlineData("{Binding Devices.Count, Converter={x:Static conv:ProfileRowConverters.DeviceCount}}")]
-    public void The_row_binds_through_the_converters(string binding)
+    [InlineData(MobileView, "{Binding CreatedOn, Converter={x:Static conv:ProfileRowConverters.CreatedOn}}")]
+    [InlineData(MobileView, "{Binding Devices.Count, Converter={x:Static conv:ProfileRowConverters.DeviceCount}}")]
+    [InlineData(DesktopView, "{Binding CreatedOn, Converter={x:Static conv:ProfileRowConverters.CreatedOn}}")]
+    [InlineData(DesktopView, "{Binding Devices.Count, Converter={x:Static conv:ProfileRowConverters.DeviceCount}}")]
+    public void The_row_binds_through_the_converters(string view, string binding)
     {
-        var textValues = XDocument.Parse(BindingFacts.Source(View))
+        var textValues = XDocument.Parse(BindingFacts.Source(view))
             .Descendants()
             .Where(e => e.Name.LocalName is "TextBlock" or "Run")
             .Select(e => (string?)e.Attribute("Text"))
