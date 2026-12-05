@@ -565,6 +565,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             legend.Add(new ViewerChannel(channel.ChannelName, channel.Color));
         }
 
+        PlotModelFactory.ShowDigitalAxisOnlyWhenUsed(model);
         return model.Series.Count == 0 ? null : (model, legend);
     }
 

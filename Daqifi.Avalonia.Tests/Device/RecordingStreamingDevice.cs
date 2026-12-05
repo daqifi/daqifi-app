@@ -112,6 +112,8 @@ internal sealed class RecordingStreamingDevice : IStreamingDevice
     }
 
     public string DeviceDisplayName => DeviceSerialNo;
+    public string ShortLabel => DeviceLabels.For(this);
+    public string PickerLabel => DeviceLabels.WithConnection(this);
     #endregion
 
     #region The rest of the interface, which no test here touches

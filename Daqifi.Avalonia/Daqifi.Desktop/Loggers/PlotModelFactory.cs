@@ -97,7 +97,9 @@ public sealed class PlotModelFactory
             MaximumPadding = 0.1,
             AxisDistance = 5,
             Key = DIGITAL_AXIS_KEY,
-            Title = "Digital"
+            Title = "Digital",
+            // Hidden until a digital series is plotted (issue #776): see ShowDigitalAxisOnlyWhenUsed.
+            IsAxisVisible = false
         };
 
         // Elapsed time as a clock (m:ss / h:mm:ss), not raw milliseconds: issue #585.
@@ -117,6 +119,31 @@ public sealed class PlotModelFactory
         plotModel.IsLegendVisible = false; // Disable the built-in legend
 
         return plotModel;
+    }
+
+    /// <summary>
+    /// Shows the <see cref="DIGITAL_AXIS_KEY"/> axis only while a series is plotted on it (issue #776).
+    /// </summary>
+    /// <remarks>
+    /// An empty 0 to 1 "Digital" axis beside an all-analog plot is noise, and it takes plot width. A
+    /// hidden OxyPlot axis is left out of the plot margins but still transforms its series, so a
+    /// digital series added later draws correctly once this shows the axis again. The live plot
+    /// (<see cref="PlotLogger"/>) and both Logged Data plots call this after each change to their
+    /// series. It is the one method here that changes a live model; the caller must hold the model's
+    /// lock where the model is shared and invalidate the plot itself.
+    /// </remarks>
+    /// <param name="plotModel">A model whose digital axis has the key <see cref="DIGITAL_AXIS_KEY"/>.</param>
+    public static void ShowDigitalAxisOnlyWhenUsed(PlotModel plotModel)
+    {
+        var digitalAxis = plotModel.Axes.FirstOrDefault(axis => axis.Key == DIGITAL_AXIS_KEY);
+        if (digitalAxis == null)
+        {
+            return;
+        }
+
+        digitalAxis.IsAxisVisible = plotModel.Series
+            .OfType<XYAxisSeries>()
+            .Any(series => series.YAxisKey == DIGITAL_AXIS_KEY);
     }
 
     /// <summary>
