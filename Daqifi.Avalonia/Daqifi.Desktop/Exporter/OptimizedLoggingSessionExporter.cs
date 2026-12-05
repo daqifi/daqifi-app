@@ -218,7 +218,7 @@ public class OptimizedLoggingSessionExporter
             return false;
         }
 
-        var headerRow = CsvColumnHeaders.Row(source.Channels, source.LoadDeviceMetadata(), options.UseRelativeTime,
+        var headerRow = CsvColumnHeaders.Row(source.Channels, source.LoadDeviceMetadata(), source.ValueUnit, options.UseRelativeTime,
             session.SessionStart, TimeZoneInfo.Local, options.Delimiter);
         RunExport(source, headerRow, filepath, options, progress, cancellationToken, sessionIndex, totalSessions, replaceExisting);
         return true;

@@ -26,17 +26,22 @@ internal static class CsvColumnHeaders
     /// <summary>Between the device label and the channel, as the Device Logs picker writes it.</summary>
     private const string DeviceSeparator = " · ";
 
+    /// <summary>The analog unit when the source states none: the app records analog values in volts.</summary>
+    private const string Volts = "V";
+
     /// <summary>
     /// The whole header row, escaped for <paramref name="delimiter"/>, without the line break.
+    /// <paramref name="analogUnit"/> is the source's <see cref="ISampleSource.ValueUnit"/>.
     /// </summary>
     public static string Row(
         IReadOnlyList<ChannelDescriptor> channels,
         IEnumerable<SessionDeviceMetadata> metadata,
+        string? analogUnit,
         bool relativeTime,
         DateTime sessionStart,
         TimeZoneInfo zone,
         char delimiter) =>
-        string.Join(delimiter, Channels(channels, metadata)
+        string.Join(delimiter, Channels(channels, metadata, analogUnit)
             .Prepend(Time(relativeTime, sessionStart, zone))
             .Select(header => Escape(header, delimiter)));
 
@@ -64,7 +69,7 @@ internal static class CsvColumnHeaders
     /// only when the channels come from two or more devices.
     /// </summary>
     public static List<string> Channels(
-        IReadOnlyList<ChannelDescriptor> channels, IEnumerable<SessionDeviceMetadata> metadata)
+        IReadOnlyList<ChannelDescriptor> channels, IEnumerable<SessionDeviceMetadata> metadata, string? analogUnit)
     {
         var recorded = metadata
             .GroupBy(m => m.DeviceSerialNo ?? string.Empty, StringComparer.Ordinal)
@@ -78,7 +83,7 @@ internal static class CsvColumnHeaders
                 ? list.FirstOrDefault(r => string.Equals(r.Name, channel.ChannelName, StringComparison.Ordinal))
                 : null;
             deviceLabels.TryGetValue((channel.DeviceName, channel.DeviceSerialNumber), out var device);
-            headers.Add(Channel(channel, record, device));
+            headers.Add(Channel(channel, record, device, analogUnit));
         }
 
         return headers;
@@ -89,13 +94,16 @@ internal static class CsvColumnHeaders
     /// unit, and <paramref name="deviceLabel"/> in front when there is one.
     /// </summary>
     /// <remarks>
-    /// The unit is <c>V</c> for analog and <c>0/1</c> for digital. An analog channel whose scale
+    /// The unit is <paramref name="analogUnit"/> for analog, or <c>V</c> when that is null, and
+    /// <c>0/1</c> for digital. The source names a unit when its analog values are not volts: raw ADC
+    /// counts from an uncalibrated SD import, for one, must never read as volts. An analog channel whose scale
     /// expression was on gets no unit: the expression can make anything of volts (°C, psi, %), and
     /// the app does not know what. With no <paramref name="record"/> (an older session, or an
     /// import), the input is not known and the values are taken as volts, as the Logged Data plot
     /// takes them.
     /// </remarks>
-    public static string Channel(ChannelDescriptor channel, RecordedChannel? record, string? deviceLabel)
+    public static string Channel(
+        ChannelDescriptor channel, RecordedChannel? record, string? deviceLabel, string? analogUnit)
     {
         var name = channel.ChannelName;
         var input = record?.Input;
@@ -109,7 +117,8 @@ internal static class CsvColumnHeaders
         var unit = channel.ChannelType switch
         {
             ChannelType.Digital => "0/1",
-            ChannelType.Analog when record?.Scaled != true => "V",
+            ChannelType.Analog when record?.Scaled != true =>
+                string.IsNullOrWhiteSpace(analogUnit) ? Volts : analogUnit,
             _ => null
         };
         if (unit != null)

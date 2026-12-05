@@ -40,7 +40,7 @@ public sealed class CsvColumnHeadersTests : IDisposable
     public void A_single_device_session_is_headed_by_channel_and_unit_with_no_device()
     {
         var headers = CsvColumnHeaders.Channels(
-            [Analog("Nq1", SerialE898, "AI0"), Analog("Nq1", SerialE898, "AI1")], []);
+            [Analog("Nq1", SerialE898, "AI0"), Analog("Nq1", SerialE898, "AI1")], [], analogUnit: null);
 
         Assert.Equal(["AI0 (V)", "AI1 (V)"], headers);
     }
@@ -49,7 +49,7 @@ public sealed class CsvColumnHeadersTests : IDisposable
     public void A_two_device_session_puts_the_short_device_label_in_front()
     {
         var headers = CsvColumnHeaders.Channels(
-            [Analog("Nq1", SerialE898, "AI0"), Analog("Nq2", Serial1234, "AI0")], []);
+            [Analog("Nq1", SerialE898, "AI0"), Analog("Nq2", Serial1234, "AI0")], [], analogUnit: null);
 
         Assert.Equal(["Nyquist 1 E898 · AI0 (V)", "Nyquist 2 1234 · AI0 (V)"], headers);
     }
@@ -59,7 +59,7 @@ public sealed class CsvColumnHeadersTests : IDisposable
     {
         // 0x1E898 and 0xE898 share the last four hex characters.
         var headers = CsvColumnHeaders.Channels(
-            [Analog("Nq1", "125080", "AI0"), Analog("Nq1", SerialE898, "AI0")], []);
+            [Analog("Nq1", "125080", "AI0"), Analog("Nq1", SerialE898, "AI0")], [], analogUnit: null);
 
         Assert.Equal(
             ["Nyquist 1 E898 (000000000001E898) · AI0 (V)", "Nyquist 1 E898 (000000000000E898) · AI0 (V)"],
@@ -71,7 +71,7 @@ public sealed class CsvColumnHeadersTests : IDisposable
     {
         var headers = CsvColumnHeaders.Channels(
             [Analog("Nq1", SerialE898, "AI0"), Analog("Nq1", SerialE898, "Light sensor")],
-            [Metadata(SerialE898, new("AI0", "AI0", false), new("Light sensor", "AI5", false))]);
+            [Metadata(SerialE898, new("AI0", "AI0", false), new("Light sensor", "AI5", false))], analogUnit: null);
 
         Assert.Equal(["AI0 (V)", "Light sensor [AI5] (V)"], headers);
     }
@@ -80,9 +80,25 @@ public sealed class CsvColumnHeadersTests : IDisposable
     public void A_renamed_channel_of_an_older_session_shows_its_name_only()
     {
         // No metadata: recorded before the input was stored, or imported.
-        var headers = CsvColumnHeaders.Channels([Analog("Nq1", SerialE898, "Light sensor")], []);
+        var headers = CsvColumnHeaders.Channels([Analog("Nq1", SerialE898, "Light sensor")], [], analogUnit: null);
 
         Assert.Equal(["Light sensor (V)"], headers);
+    }
+
+    /// <summary>
+    /// A source that states its analog unit (raw ADC counts from an uncalibrated SD import, #801)
+    /// keeps it: a count must never be headed as a volt. Digital and user-scaled columns do not take it.
+    /// </summary>
+    [Fact]
+    public void The_source_analog_unit_replaces_volts()
+    {
+        var headers = CsvColumnHeaders.Channels(
+            [Analog("Nq1", SerialE898, "AI0"), Analog("Nq1", SerialE898, "Temp"),
+             new ChannelDescriptor("Nq1", SerialE898, "DIO0", ChannelType.Digital)],
+            [Metadata(SerialE898, new RecordedChannel("Temp", "AI3", Scaled: true))],
+            analogUnit: "raw counts");
+
+        Assert.Equal(["AI0 (raw counts)", "Temp [AI3]", "DIO0 (0/1)"], headers);
     }
 
     [Fact]
@@ -90,7 +106,7 @@ public sealed class CsvColumnHeadersTests : IDisposable
     {
         var headers = CsvColumnHeaders.Channels(
             [new ChannelDescriptor("Nq1", SerialE898, "DIO0", ChannelType.Digital)],
-            [Metadata(SerialE898, new RecordedChannel("DIO0", "DIO0", false))]);
+            [Metadata(SerialE898, new RecordedChannel("DIO0", "DIO0", false))], analogUnit: null);
 
         Assert.Equal(["DIO0 (0/1)"], headers);
     }
@@ -100,7 +116,7 @@ public sealed class CsvColumnHeadersTests : IDisposable
     {
         var headers = CsvColumnHeaders.Channels(
             [Analog("Nq1", SerialE898, "Temp")],
-            [Metadata(SerialE898, new RecordedChannel("Temp", "AI3", Scaled: true))]);
+            [Metadata(SerialE898, new RecordedChannel("Temp", "AI3", Scaled: true))], analogUnit: null);
 
         Assert.Equal(["Temp [AI3]"], headers);
     }
@@ -110,7 +126,7 @@ public sealed class CsvColumnHeadersTests : IDisposable
     {
         var headers = CsvColumnHeaders.Channels(
             [Analog("Nq1", SerialE898, "Temp (AI3)")],
-            [Metadata(SerialE898, new RecordedChannel("Temp (AI3)", "AI3", false))]);
+            [Metadata(SerialE898, new RecordedChannel("Temp (AI3)", "AI3", false))], analogUnit: null);
 
         Assert.Equal(["Temp (AI3) (V)"], headers);
     }
@@ -120,7 +136,7 @@ public sealed class CsvColumnHeadersTests : IDisposable
     {
         var headers = CsvColumnHeaders.Channels(
             [Analog("Nq1", SerialE898, "Light sensor")],
-            [Metadata(Serial1234, new RecordedChannel("Light sensor", "AI5", true))]);
+            [Metadata(Serial1234, new RecordedChannel("Light sensor", "AI5", true))], analogUnit: null);
 
         Assert.Equal(["Light sensor (V)"], headers);
     }
