@@ -43,6 +43,12 @@ public sealed class LivePlot : Control
     /// <summary>The widest a channel name is drawn in the legend before it ends in an ellipsis.</summary>
     private const double MaximumLegendNameWidth = 90;
 
+    /// <summary>
+    /// The longest time between two plotted points, in <see cref="PointPeriod"/>s, that is still
+    /// drawn as a line (#799).
+    /// </summary>
+    private const double GapPeriods = 5;
+
     private static readonly double[] ClockSteps = [10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600];
 
     // Render runs off the view's render timer while streaming, so anything constructed inside it
@@ -116,6 +122,25 @@ public sealed class LivePlot : Control
     /// </para>
     /// </remarks>
     public long SampleCount { get; set; }
+
+    /// <summary>
+    /// The usual time between two plotted points, in seconds; 0 (the default) turns the time-gap
+    /// rule off. Two points more than 5 of these apart are not joined by a line (#799).
+    /// </summary>
+    /// <remarks>
+    /// When the UI thread stops for a moment (the phone rotates, and the screen is laid out again),
+    /// the poll that adds the points stops too. The first point after the pause was joined to the
+    /// last point before it, so the plot showed one straight diagonal line for a time with no data.
+    /// </remarks>
+    public double PointPeriod { get; set; }
+
+    /// <summary>
+    /// The usual time between two plotted points: one poll (<paramref name="pollSeconds"/>), or one
+    /// sample period when the device streams slower than the poll. The poll adds at most one point
+    /// per channel, so at 100 Hz and a 50 ms poll the points are 50 ms apart, not 10 ms.
+    /// </summary>
+    public static double PointPeriodFor(int sampleRateHz, double pollSeconds) =>
+        Math.Max(pollSeconds, 1.0 / Math.Max(1, sampleRateHz));
 
     public override void Render(DrawingContext ctx)
     {
@@ -237,6 +262,7 @@ public sealed class LivePlot : Control
             }
         }
 
+        var maxGap = PointPeriod > 0 ? GapPeriods * PointPeriod : double.PositiveInfinity;
         using (ctx.PushClip(plotArea))
         {
             for (var si = 0; si < series.Count; si++)
@@ -249,9 +275,10 @@ public sealed class LivePlot : Control
                 var geo = new StreamGeometry();
                 using (var g = geo.Open())
                 {
-                    // One figure per run of finite samples: a gap of non-finite samples stays a gap,
-                    // and no line is drawn across a time that has no valid reading (#797 review).
-                    foreach (var (start, end) in FiniteRuns(d, n))
+                    // One figure per run of finite samples with no pause between them: a gap of
+                    // non-finite samples (#797 review) or of time (#799) stays a gap, and no line is
+                    // drawn across a time that has no valid reading.
+                    foreach (var (start, end) in Runs(d, times, n, maxGap))
                     {
                         for (var i = start; i < end; i++)
                         {
@@ -336,21 +363,28 @@ public sealed class LivePlot : Control
 
     /// <summary>
     /// The runs of finite values in the first <paramref name="count"/> items of
-    /// <paramref name="values"/>, as a start index (inclusive) and an end index (exclusive).
+    /// <paramref name="values"/>, as a start index (inclusive) and an end index (exclusive). A run
+    /// also ends where the next point's time is more than <paramref name="maxGap"/> seconds after
+    /// the point before it.
     /// </summary>
-    public static IEnumerable<(int Start, int End)> FiniteRuns(double[] values, int count)
+    public static IEnumerable<(int Start, int End)> Runs(double[] values, double[] times, int count, double maxGap)
     {
         var start = -1;
         for (var i = 0; i < count; i++)
         {
-            if (double.IsFinite(values[i]))
+            if (!double.IsFinite(values[i]))
             {
-                if (start < 0) { start = i; }
+                if (start >= 0) { yield return (start, i); }
+                start = -1;
             }
-            else if (start >= 0)
+            else if (start < 0)
+            {
+                start = i;
+            }
+            else if (times[i] - times[i - 1] > maxGap)
             {
                 yield return (start, i);
-                start = -1;
+                start = i;
             }
         }
         if (start >= 0) { yield return (start, count); }
