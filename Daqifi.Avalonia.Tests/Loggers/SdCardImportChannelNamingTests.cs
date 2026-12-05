@@ -97,7 +97,7 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
     public async Task Only_the_recorded_channels_get_rows()
     {
         var session = Session(TimePoints, analogPerEntry: 2, digital: i => i % 2 == 0 ? 0b1001u : 0u);
-        var recorded = new SdCardLogChannels([0, 1], [3]);
+        var recorded = new SdCardSessionImporter.ImportChannelHints(Analog: [0, 1], Digital: [3]);
 
         var result = await Importer().ImportSessionAsync(session, null, CancellationToken.None, recorded);
 
@@ -120,7 +120,7 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
         var session = Session(TimePoints, analogPerEntry: 2, digital: _ => 0u);
 
         var result = await Importer().ImportSessionAsync(
-            session, null, CancellationToken.None, new SdCardLogChannels([2, 7], []));
+            session, null, CancellationToken.None, new SdCardSessionImporter.ImportChannelHints(Analog: [2, 7], Digital: []));
 
         Assert.Equal(["AI2", "AI7"], ChannelsOf(result.Session.ID));
 
@@ -134,18 +134,21 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
     #region No record
 
     /// <summary>
-    /// No record, from a connected device whose enabled channels match the log's width: the names
-    /// come from the device, and the user is told they are only as good as the device's settings.
+    /// Review of PR #792: the channels enabled on the device NOW are not evidence of what a log
+    /// recorded. Record AI0, switch the device to AI5, import with no record: the value must stay
+    /// AI0's, at AI0's calibration (5.0 V at half scale on its 10 V port), named by position and
+    /// marked — not renamed to AI5 and rescaled to 2.6 V from the current settings.
     /// </summary>
     [Fact]
-    public async Task Without_a_record_the_devices_channels_name_the_values_and_the_user_is_told()
+    public async Task Without_a_record_the_devices_current_channels_neither_rename_nor_rescale()
     {
-        var device = Nyquist(enabledAnalog: [5]);
+        var device = Nyquist(enabledAnalog: [5], configure: DifferentAi0AndAi5);
 
         var result = await Importer().ImportFromDeviceAsync(device, FileName);
 
-        Assert.Equal(["AI5"], ChannelsOf(result.Session.ID));
-        Assert.Equal(SdCardSessionImporter.AnalogNamesFromDevice, result.OutcomeGuidance);
+        Assert.Equal(["AI0"], ChannelsOf(result.Session.ID));
+        Assert.All(ValuesOf(result.Session.ID, "AI0"), v => Assert.Equal(5.0, v, precision: 9));
+        Assert.Equal(SdCardSessionImporter.AnalogNamesByPosition, result.OutcomeGuidance);
     }
 
     /// <summary>
@@ -174,7 +177,7 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
         var session = Session(TimePoints, analogPerEntry: 1, digital: _ => 0u);
 
         var result = await Importer().ImportSessionAsync(
-            session, null, CancellationToken.None, new SdCardLogChannels([5, 6], []));
+            session, null, CancellationToken.None, new SdCardSessionImporter.ImportChannelHints(Analog: [5, 6], Digital: []));
 
         Assert.Equal(["AI0"], ChannelsOf(result.Session.ID));
         Assert.Equal(SdCardSessionImporter.AnalogNamesByPosition, result.OutcomeGuidance);
@@ -189,9 +192,9 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
     public async Task A_log_of_every_channel_needs_no_record()
     {
         var session = Session(TimePoints, analogPerEntry: 4, digital: _ => 0u);
-        var device = new SdCardSessionImporter.DeviceChannelHint(EnabledAnalog: [1], AnalogPortCount: 4);
+        var device = new SdCardSessionImporter.ImportChannelHints(DeviceAnalogPortCount: 4);
 
-        var result = await Importer().ImportSessionAsync(session, null, CancellationToken.None, deviceChannels: device);
+        var result = await Importer().ImportSessionAsync(session, null, CancellationToken.None, device);
 
         Assert.Equal(["AI0", "AI1", "AI2", "AI3"], ChannelsOf(result.Session.ID));
         Assert.Equal(string.Empty, result.OutcomeGuidance);
@@ -284,7 +287,7 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
     /// </summary>
     [Theory]
     [InlineData(new[] { 5 }, null, "")]
-    [InlineData(null, new[] { 5 }, SdCardSessionImporter.NamesFromDeviceSuffix)]
+    [InlineData(null, new[] { 5 }, SdCardSessionImporter.NamesByPositionSuffix)]
     [InlineData(null, new[] { 3, 4 }, SdCardSessionImporter.NamesByPositionSuffix)]
     public async Task The_saved_session_name_says_when_the_channel_numbers_are_not_certain(
         int[]? recorded, int[]? enabledOnDevice, string expectedSuffix)
@@ -315,6 +318,7 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
 
         var result = await Importer().ImportFromDeviceAsync(device, FileName);
 
+        Assert.Equal(["AI5"], ChannelsOf(result.Session.ID));
         Assert.All(ValuesOf(result.Session.ID, "AI5"), v => Assert.Equal(2.6, v, precision: 9));
     }
 
@@ -336,20 +340,49 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
         Assert.All(ValuesOf(result.Session.ID, "AI5"), v => Assert.Equal(2.6, v, precision: 9));
     }
 
-    /// <summary>The re-scaling is exact for any pair of channels, and refuses a zero gain.</summary>
+    /// <summary>
+    /// Review of PR #792: a float value in a .bin log is already in volts, and Core passes it
+    /// through without scaling. The per-channel parse must leave it at 2.0 V on AI5 — the app-side
+    /// re-scaling this replaced turned it into 1.1 V.
+    /// </summary>
     [Fact]
-    public void Rescaling_recovers_the_raw_count_and_refuses_a_zero_gain()
+    public async Task A_float_value_is_kept_as_logged()
     {
-        var config = DifferentAi0AndAi5(Nyquist(enabledAnalog: []).SdCardConfiguration!);
-        var value = 1024 / 4096.0 * 10.0; // raw 1024 with AI0's coefficients
+        _store.Record(Serial, FileName, new SdCardLogChannels([5], []));
+        var device = Nyquist(enabledAnalog: [5], configure: DifferentAi0AndAi5);
+        device.OnDownload = (name, _) => Task.FromResult(WriteOneChannelLog(name, floatVolts: 2.0f));
 
-        Assert.True(SdCardSessionImporter.TryRescaleToChannel(ref value, 0, 5, config));
-        Assert.Equal(1024 / 4096.0 * 5.0 + 0.1, value, precision: 12);
+        var result = await Importer().ImportFromDeviceAsync(device, FileName);
 
-        var zeroGain = config with { PortRange = [0.0, .. config.PortRange!.Skip(1)] };
-        var unchanged = 3.0;
-        Assert.False(SdCardSessionImporter.TryRescaleToChannel(ref unchanged, 0, 5, zeroGain));
-        Assert.Equal(3.0, unchanged);
+        Assert.Equal(["AI5"], ChannelsOf(result.Session.ID));
+        Assert.All(ValuesOf(result.Session.ID, "AI5"), v => Assert.Equal(2.0, v, precision: 6));
+    }
+
+    /// <summary>
+    /// A name and a calibration must never disagree. When a .bin log's values carry the coefficients
+    /// of their positions — it was not parsed with the per-channel configuration — the record is not
+    /// used for the analog names; the digital record still is. When it was, the record is used.
+    /// </summary>
+    [Fact]
+    public void A_record_names_the_values_only_when_their_calibration_is_that_of_the_recorded_channels()
+    {
+        var deviceConfig = DifferentAi0AndAi5(Nyquist(enabledAnalog: []).SdCardConfiguration!);
+        var recorded = new SdCardLogChannels([5], [2]);
+        var perChannel = SdCardSessionImporter.ForChannels(deviceConfig, recorded.Analog);
+
+        var byPosition = Importer().HintsFor(Parsed(deviceConfig), recorded, scaledWith: null, deviceAnalogPortCount: 16);
+        var byChannel = Importer().HintsFor(Parsed(perChannel), recorded, scaledWith: perChannel, deviceAnalogPortCount: 16);
+
+        Assert.Null(byPosition.Analog);
+        Assert.Equal([2], byPosition.Digital);
+        Assert.Equal([5], byChannel.Analog);
+
+        // The per-channel configuration puts AI5's coefficients at position 0.
+        Assert.Equal((1.0, 0.1), Assert.Single(perChannel.CalibrationValues!));
+        Assert.Equal(5.0, Assert.Single(perChannel.PortRange!));
+
+        static SdCardLogSession Parsed(SdCardDeviceConfiguration config) =>
+            new(FileName, SampleBase, config, Entries(0, 1, _ => 0u));
     }
 
     #endregion
@@ -534,7 +567,11 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
         return new SdCardDownloadResult { FileName = name, SizeInBytes = new FileInfo(path).Length, Duration = TimeSpan.Zero, FilePath = path };
     }
 
-    private static SdCardDownloadResult WriteOneChannelLog(string name)
+    /// <summary>
+    /// A protobuf log of <see cref="TimePoints"/> entries of ONE analog value and no digital port:
+    /// the raw half-scale code 2048, or <paramref name="floatVolts"/> as a float value when given.
+    /// </summary>
+    private static SdCardDownloadResult WriteOneChannelLog(string name, float? floatVolts = null)
     {
         var path = Path.Combine(Path.GetTempPath(), "daqifi-777-" + Guid.NewGuid().ToString("N") + ".bin");
 
@@ -543,7 +580,15 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
             for (var i = 0; i < TimePoints; i++)
             {
                 var message = new DaqifiOutMessage { MsgTimeStamp = (uint)((i + 1) * 420_000) };
-                message.AnalogInData.Add(2048);
+                if (floatVolts is { } volts)
+                {
+                    message.AnalogInDataFloat.Add(volts);
+                }
+                else
+                {
+                    message.AnalogInData.Add(2048);
+                }
+
                 message.WriteDelimitedTo(stream);
             }
         }
