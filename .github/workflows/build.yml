@@ -368,7 +368,7 @@ jobs:
       - name: Run the HeadlessBench --scripted states
         run: |
           set -euo pipefail
-          for state in sessions-500 session-10h export-readonly sd-empty drop-mid-stream disconnect-mid-stream mode-change-mid-session name-refused session-name-box session-id-reuse session-list-keys; do
+          for state in sessions-500 session-10h export-readonly sd-empty drop-mid-stream disconnect-mid-stream mode-change-mid-session name-refused session-name-box session-id-reuse session-list-keys legend-chip-trim; do
             echo "::group::--scripted ${state}"
             dotnet run --project tools/system-test/HeadlessBench/HeadlessBench.csproj \
               -c Release --no-build -- \
@@ -394,6 +394,7 @@ jobs:
               "session-name-box": [("LOGGED-NAME", "empty"), ("LOGGED-NAME", "works"), ("LOGGED-NAME", "commit"), ("LOGGED-NAME", "leave"), ("LOGGED-NAME", "pending")],
               "session-id-reuse": [("LOGGED-DEL", "reused"), ("LOGGED-DEL", "after-all"), ("LOGGED-DEL", "replaced")],
               "session-list-keys": [("LOGGED-KEYS", "search"), ("LOGGED-KEYS", "enter"), ("LOGGED-KEYS", "delete"), ("LOGGED-KEYS", "f2"), ("LOGGED-KEYS", "dates")],
+              "legend-chip-trim": [("LOGGED-LEGEND", "trim")],
           }
           root = pathlib.Path(sys.argv[1])
           failed = False

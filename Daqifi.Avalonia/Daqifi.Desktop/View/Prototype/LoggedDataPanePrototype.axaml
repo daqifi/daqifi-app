@@ -820,8 +820,15 @@
                                                                            VerticalAlignment="Center"
                                                                            Fill="{Binding SeriesColor, Converter={StaticResource OxyColorToBrushConverter}}"
                                                                            Classes.seriesHidden="{Binding !IsVisible}"/>
+                                                                <!-- The legend column sizes to its chips, so the name has no
+                                                                     width limit of its own: a long name made the legend wide,
+                                                                     and in a narrow window cut it at the edge with no "…".
+                                                                     MaxWidth bounds it, and the tooltip shows it in full
+                                                                     (issue #824, as the Live Graph legend in #803). -->
                                                                 <TextBlock Text="{Binding ChannelName}"
                                                                            FontSize="11"
+                                                                           MaxWidth="120"
+                                                                           TextTrimming="CharacterEllipsis"
                                                                            Foreground="{DynamicResource TextSecondary}"
                                                                            VerticalAlignment="Center"
                                                                            Classes.seriesHidden="{Binding !IsVisible}"/>

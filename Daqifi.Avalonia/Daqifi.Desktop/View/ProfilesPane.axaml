@@ -546,6 +546,7 @@
                                            Classes="sectionLabel"
                                            Margin="0,8,0,8"/>
                                 <TextBox Theme="{StaticResource DrawerTextBox}"
+                                         AutomationProperties.Name="Profile name"
                                          Text="{Binding SelectedProfile.Name}"/>
 
                                 <!-- DEVICES -->
@@ -687,6 +688,7 @@
                                            Margin="0,8,0,8"/>
                                 <TextBox Theme="{StaticResource DrawerTextBox}"
                                          AutomationProperties.AutomationId="NewProfileNameInput"
+                                         AutomationProperties.Name="Profile name"
                                          Text="{Binding NewProfileName}"/>
 
                                 <!-- CAPTURE shortcut -->
