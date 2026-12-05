@@ -7,6 +7,7 @@ using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Logger;
+using Daqifi.Desktop.Models;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Avalonia.Threading;
 using CoreDeviceErrorEventArgs = Daqifi.Core.Device.DeviceErrorEventArgs;
@@ -59,6 +60,13 @@ public partial class ConnectionManager : ObservableObject
     /// are for is what happens once the teardown runs.
     /// </remarks>
     private readonly Action<Action>? _postToUiThread;
+
+    /// <summary>
+    /// Where <see cref="Connect"/> reads the rate the user last chose (#770). The singleton reads
+    /// <see cref="DaqifiSettings.Instance"/>, resolved on the first connect because its
+    /// constructor reads a file; the test constructor reads the settings it is given, or none.
+    /// </summary>
+    private readonly Func<DaqifiSettings?> _rateSettings = static () => DaqifiSettings.Instance;
     #endregion
 
     #region Properties
@@ -250,7 +258,8 @@ public partial class ConnectionManager : ObservableObject
     internal ConnectionManager(
         Func<IReadOnlyList<IChannel>> subscribedChannels,
         Action<IChannel> unsubscribeChannel,
-        Action<Action> postToUiThread)
+        Action<Action> postToUiThread,
+        DaqifiSettings? rateSettings = null)
     {
         ArgumentNullException.ThrowIfNull(subscribedChannels);
         ArgumentNullException.ThrowIfNull(unsubscribeChannel);
@@ -260,6 +269,7 @@ public partial class ConnectionManager : ObservableObject
         _subscribedChannels = subscribedChannels;
         _unsubscribeChannel = unsubscribeChannel;
         _postToUiThread = postToUiThread;
+        _rateSettings = () => rateSettings;
     }
 
     // @port: Daqifi.Desktop.ConnectionManager.Instance
@@ -412,6 +422,9 @@ public partial class ConnectionManager : ObservableObject
                 return DAQiFiConnectionStatus.Error;
             }
 
+            // Before the device is listed, so nothing shows the default rate first.
+            ApplyRememberedStreamingFrequency(device, _rateSettings());
+
             ConnectedDevices.Add(device);
 
             // Only now: these events bridge to the Core device, which does not exist until
@@ -480,6 +493,49 @@ public partial class ConnectionManager : ObservableObject
         {
             AppLogger.Instance.Error(ex, "Failed to Connect in Connection");
             return DAQiFiConnectionStatus.Error;
+        }
+    }
+
+    /// <summary>
+    /// Starts a device that has just connected at the rate the user last chose for it, or else at
+    /// the last rate the user chose for any device (#770). A device the user never chose a rate for
+    /// keeps <see cref="AbstractStreamingDevice.DefaultStreamingFrequency"/>.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The order is default, then this, then a profile. A profile is activated only on a device
+    /// that is already connected, and its activation assigns the profile's rate over this one.
+    /// </para>
+    /// <para>
+    /// The rate is held to the device's own maximum here. The cap of the enabled channel set is
+    /// not known yet: at connect nothing is enabled, and the device reports no cap. The start
+    /// applies that cap (<c>HoldRateToCurrentConfigurationCap</c>). That cap changes the device's
+    /// rate only, not the remembered choice, so the next connect asks for the user's rate again.
+    /// </para>
+    /// <para>
+    /// Best effort: a failure here is logged and the connect goes on at the default rate.
+    /// </para>
+    /// </remarks>
+    /// <param name="device">The device that has just connected.</param>
+    /// <param name="settings">Where the user's choices are remembered; <c>null</c> for none.</param>
+    // Downstream-only: no upstream counterpart.
+    internal static void ApplyRememberedStreamingFrequency(IStreamingDevice device, DaqifiSettings? settings)
+    {
+        try
+        {
+            if (settings?.RememberedStreamingFrequency(device.DeviceSerialNo) is not { } remembered)
+            {
+                return;
+            }
+
+            var rate = Math.Clamp(remembered, 1, device.MaxStreamingFrequency);
+            device.StreamingFrequency = rate;
+            AppLogger.Instance.Information(
+                $"Device {device.DeviceDisplayName} starts at {rate} Hz, the rate last chosen (remembered {remembered} Hz).");
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Instance.Warning(ex, $"Could not apply the remembered rate to {device.DeviceDisplayName}.");
         }
     }
 

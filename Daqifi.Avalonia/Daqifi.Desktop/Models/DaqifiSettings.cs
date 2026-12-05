@@ -6,6 +6,7 @@
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Helpers;
 using System.Collections.ObjectModel;
+using System.Globalization;
 using System.IO;
 using System.Xml;
 using System.Xml.Linq;
@@ -13,7 +14,8 @@ using System.Xml.Linq;
 namespace Daqifi.Desktop.Models;
 
 /// <summary>
-/// The app's own settings — today just the CSV delimiter — and the file they live in.
+/// The app's own settings — the CSV delimiter and the last streaming rate the user chose (#770) —
+/// and the file they live in.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -96,6 +98,22 @@ public class DaqifiSettings
     /// <see cref="TakeQuarantineNotice"/> — see that method for why it is one-shot.
     /// </summary>
     private string? _pendingQuarantineNotice;
+
+    /// <summary>
+    /// Guards <see cref="_lastChosenStreamingFrequency"/> and
+    /// <see cref="_streamingFrequencyBySerial"/>: the UI thread writes them, and the import from an
+    /// earlier version can save the file from another thread.
+    /// </summary>
+    private readonly object _streamingFrequencyLock = new();
+
+    /// <summary>The last rate in Hz the user chose for any device; <c>null</c> until one is chosen.</summary>
+    private int? _lastChosenStreamingFrequency;
+
+    /// <summary>
+    /// The last rate in Hz the user chose for each device, by serial number. Compared without case,
+    /// the rule <see cref="Daqifi.Desktop.Device.DeviceSerials.SameDevice"/> uses.
+    /// </summary>
+    private readonly Dictionary<string, int> _streamingFrequencyBySerial = new(StringComparer.OrdinalIgnoreCase);
     #endregion
 
     #region Properties
@@ -247,6 +265,59 @@ public class DaqifiSettings
         }
     }
 
+    /// <summary>
+    /// The rate in Hz the user last chose for the device with serial number
+    /// <paramref name="serial"/>, or else the last rate the user chose for any device; <c>null</c>
+    /// when the user never chose one (#770).
+    /// </summary>
+    /// <remarks>
+    /// The value is not checked against a device: the caller holds it to the device it applies it
+    /// to. Downstream addition, so no <c>@port</c> marker.
+    /// </remarks>
+    internal int? RememberedStreamingFrequency(string? serial)
+    {
+        lock (_streamingFrequencyLock)
+        {
+            return !string.IsNullOrWhiteSpace(serial) && _streamingFrequencyBySerial.TryGetValue(serial, out var hz)
+                ? hz
+                : _lastChosenStreamingFrequency;
+        }
+    }
+
+    /// <summary>
+    /// Records a rate the user chose, for the device with serial number <paramref name="serial"/>
+    /// and as the rate for a device that has none recorded, and saves it (#770). A rate below 1 Hz
+    /// is not a rate and is ignored. Saves only when something changed. Best effort: a failed save
+    /// is logged, and the rate is still remembered for this session.
+    /// </summary>
+    /// <remarks>Downstream addition, so no <c>@port</c> marker.</remarks>
+    internal void RememberStreamingFrequency(string? serial, int hz)
+    {
+        if (hz < 1)
+        {
+            return;
+        }
+
+        lock (_streamingFrequencyLock)
+        {
+            var changed = _lastChosenStreamingFrequency != hz;
+            _lastChosenStreamingFrequency = hz;
+            if (!string.IsNullOrWhiteSpace(serial)
+                && (!_streamingFrequencyBySerial.TryGetValue(serial, out var stored) || stored != hz))
+            {
+                _streamingFrequencyBySerial[serial] = hz;
+                changed = true;
+            }
+
+            if (!changed)
+            {
+                return;
+            }
+        }
+
+        SaveSettings();
+    }
+
     private void RaiseIfChanged(string previous)
     {
         if (_csvDelimiter != previous)
@@ -304,6 +375,8 @@ public class DaqifiSettings
                 // from an earlier version keeps it rather than guess (#512 review).
                 _csvDelimiterIsFirstLaunchDefault = stored.ChosenByUser == false;
             }
+
+            LoadStreamingFrequencies(LoadSettingsElement(_settingsXmlPath));
         }
         catch (Exception ex) when (IsUnreadableContent(ex))
         {
@@ -436,21 +509,7 @@ public class DaqifiSettings
     /// <exception cref="UnauthorizedAccessException">The file could not be reached.</exception>
     internal static StoredDelimiter? ReadStoredDelimiter(string settingsXmlPath)
     {
-        XElement settings;
-        try
-        {
-            // Opened, not tested with File.Exists first: File.Exists is also false for a file the
-            // process may not look at, and "cannot read" must not pass for "nothing there" (#512
-            // review round 3). Only a file or folder that is really not there counts as absent.
-            using var stream = new FileStream(settingsXmlPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            settings = XElement.Load(stream);
-        }
-        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
-        {
-            return null;
-        }
-
-        if (settings.Element("CsvDelimiter") is not { } element)
+        if (LoadSettingsElement(settingsXmlPath)?.Element("CsvDelimiter") is not { } element)
         {
             return null;
         }
@@ -460,6 +519,85 @@ public class DaqifiSettings
             element.Value,
             bool.TryParse((string?)element.Attribute(ChosenByUserAttribute), out var chosen) ? chosen : null);
     }
+
+    /// <summary>
+    /// The root element of a settings file; <c>null</c> when there is no file.
+    /// </summary>
+    /// <exception cref="XmlException">The file is damaged (<see cref="IsUnreadableContent"/>).</exception>
+    /// <exception cref="IOException">The file could not be reached.</exception>
+    /// <exception cref="UnauthorizedAccessException">The file could not be reached.</exception>
+    private static XElement? LoadSettingsElement(string settingsXmlPath)
+    {
+        try
+        {
+            // Opened, not tested with File.Exists first: File.Exists is also false for a file the
+            // process may not look at, and "cannot read" must not pass for "nothing there" (#512
+            // review round 3). Only a file or folder that is really not there counts as absent.
+            using var stream = new FileStream(settingsXmlPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            return XElement.Load(stream);
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Reads the remembered streaming rates (#770) from a settings file's root element. A file
+    /// from an earlier build has none, which is not damage. An entry that is not a whole number of
+    /// at least 1 Hz, or that has no serial number, is skipped: a hand-edited entry must not make
+    /// the file unreadable or put an impossible rate on a device.
+    /// </summary>
+    private void LoadStreamingFrequencies(XElement? settings)
+    {
+        if (settings?.Element(StreamingFrequenciesElement) is not { } rates)
+        {
+            return;
+        }
+
+        lock (_streamingFrequencyLock)
+        {
+            _lastChosenStreamingFrequency = ParseRate((string?)rates.Attribute(LastChosenAttribute));
+            foreach (var device in rates.Elements(DeviceElement))
+            {
+                var serial = (string?)device.Attribute(SerialAttribute);
+                if (!string.IsNullOrWhiteSpace(serial) && ParseRate((string?)device.Attribute(HzAttribute)) is { } hz)
+                {
+                    _streamingFrequencyBySerial[serial] = hz;
+                }
+            }
+        }
+
+        static int? ParseRate(string? text) =>
+            int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var hz) && hz >= 1 ? hz : null;
+    }
+
+    /// <summary>
+    /// The remembered streaming rates as the element <see cref="LoadStreamingFrequencies"/> reads;
+    /// <c>null</c> when none is remembered, so a file stays as it was until the user chooses a rate.
+    /// </summary>
+    private XElement? StreamingFrequenciesToXml()
+    {
+        lock (_streamingFrequencyLock)
+        {
+            if (_lastChosenStreamingFrequency is not { } last)
+            {
+                return null;
+            }
+
+            return new XElement(StreamingFrequenciesElement,
+                new XAttribute(LastChosenAttribute, last.ToString(CultureInfo.InvariantCulture)),
+                _streamingFrequencyBySerial.Select(entry => new XElement(DeviceElement,
+                    new XAttribute(SerialAttribute, entry.Key),
+                    new XAttribute(HzAttribute, entry.Value.ToString(CultureInfo.InvariantCulture)))));
+        }
+    }
+
+    private const string StreamingFrequenciesElement = "StreamingFrequencies";
+    private const string LastChosenAttribute = "lastChosenHz";
+    private const string DeviceElement = "Device";
+    private const string SerialAttribute = "serial";
+    private const string HzAttribute = "hz";
 
     /// <summary>
     /// The given delimiter if this app supports it, otherwise the default.
@@ -542,6 +680,7 @@ public class DaqifiSettings
     {
         var xml = new XElement("DAQifiSettings");
         xml.Add(new XElement("CsvDelimiter", new XAttribute(ChosenByUserAttribute, chosenByUser), delimiter));
+        xml.Add(StreamingFrequenciesToXml());
 
         // Through a temporary file, because XElement.Save truncates its target first: a power
         // cut, a full disk or a crash part-way through that write is exactly how the unreadable

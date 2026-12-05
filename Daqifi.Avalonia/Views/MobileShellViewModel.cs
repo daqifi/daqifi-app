@@ -15,6 +15,7 @@ using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Device.WiFiDevice;
+using Daqifi.Desktop.Models;
 using ChannelType = Daqifi.Core.Channel.ChannelType;
 // Disambiguates our logger's level enum from the Sentry.BreadcrumbLevel that the
 // Sentry package brings into scope globally.
@@ -309,6 +310,63 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     private int _sampleRate = AbstractStreamingDevice.DefaultStreamingFrequency;
+
+    /// <summary>Set while a connect puts the remembered rate on the picker, which is not a choice.</summary>
+    private bool _applyingRememberedRate;
+
+    private DaqifiSettings? _streamingFrequencyMemory;
+
+    /// <summary>
+    /// Where the rate the user picks is remembered for the next connect (#770), as on the desktop.
+    /// <see cref="DaqifiSettings.Instance"/>, resolved on first use because its constructor reads a
+    /// file; a test sets its own.
+    /// </summary>
+    internal DaqifiSettings StreamingFrequencyMemory
+    {
+        get => _streamingFrequencyMemory ??= DaqifiSettings.Instance;
+        set => _streamingFrequencyMemory = value;
+    }
+
+    // A rate the user picks is remembered for the connected device, and as the rate for a device
+    // with none remembered (#770).
+    partial void OnSampleRateChanged(int value)
+    {
+        if (_applyingRememberedRate) { return; }
+        StreamingFrequencyMemory.RememberStreamingFrequency(_connected?.DeviceSerialNo, value);
+    }
+
+    /// <summary>
+    /// Puts the rate the user last chose for <paramref name="device"/> (or else for any device) on
+    /// the picker when it connects (#770). A device the user never chose a rate for keeps the
+    /// picker's current rate.
+    /// </summary>
+    private void ApplyRememberedSampleRate(AbstractStreamingDevice device)
+    {
+        if (StreamingFrequencyMemory.RememberedStreamingFrequency(device.DeviceSerialNo) is not { } remembered) { return; }
+
+        _applyingRememberedRate = true;
+        try
+        {
+            SampleRate = PickerRateFor(remembered, device.MaxStreamingFrequency, AvailableRates);
+        }
+        finally
+        {
+            _applyingRememberedRate = false;
+        }
+    }
+
+    /// <summary>
+    /// The picker rate for a remembered rate: the highest offered rate at or below both the
+    /// remembered rate and the device maximum, or the lowest offered rate when none is. The picker
+    /// shows no selection for a rate it does not offer, and a rate above the device maximum would
+    /// be lowered at the start anyway. The cap of the enabled channel set is applied at the start.
+    /// </summary>
+    internal static int PickerRateFor(int rememberedHz, int deviceMaxHz, int[] availableRates)
+    {
+        var limit = Math.Min(rememberedHz, deviceMaxHz);
+        var fitting = availableRates.Where(rate => rate <= limit).ToList();
+        return fitting.Count > 0 ? fitting.Max() : availableRates.Min();
+    }
 
     [RelayCommand]
     private void SelectAllChannels()
@@ -709,6 +767,7 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
         }
         IsStreaming = false;
         ShowDeviceIdentity(device);
+        ApplyRememberedSampleRate(device);
         IsConnected = true;
         Status = $"Connected: {device.ShortLabel}  •  SN {(device.Metadata.SerialNumber is null ? "?" : DeviceSerials.ToDisplay(device.Metadata.SerialNumber))}"
                + $"  •  FW {device.Metadata.FirmwareVersion ?? "?"}"

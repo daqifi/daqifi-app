@@ -1,0 +1,105 @@
+using Daqifi.Avalonia.Tests.Device;
+using Daqifi.Avalonia.Views;
+using Daqifi.Core.Communication.Messages;
+using Daqifi.Core.Device;
+using Daqifi.Desktop.Device;
+using Daqifi.Desktop.Models;
+using Microsoft.Extensions.Logging.Abstractions;
+using Xunit;
+using CoreStreamingDevice = Daqifi.Core.Device.DaqifiStreamingDevice;
+
+namespace Daqifi.Avalonia.Tests.Views;
+
+/// <summary>
+/// Issue #770 on the phone: the rate the user picks is remembered, and the next connect puts it on
+/// the picker, held to a rate the picker offers and the device can run.
+/// </summary>
+/// <remarks>
+/// The device setup is the one <c>MobileShellChannelIdentityTests</c> uses. In the
+/// <c>ConnectionManager</c> singleton collection because the shell's adopt step registers the
+/// device there. Each test has its own settings file.
+/// </remarks>
+[Collection(ConnectionManagerSingletonCollection.Name)]
+public sealed class MobileRememberedSampleRateTests : IDisposable
+{
+    private const string Serial = "SN-MOBILE-770";
+
+    private readonly string _directory =
+        Path.Combine(Path.GetTempPath(), "daqifi-avalonia-tests", "mobile-rate-" + Guid.NewGuid().ToString("N"));
+
+    private readonly CapturingTransport _transport = new();
+    private readonly CoreStreamingDevice _core;
+    private readonly ShellTestDevice _device;
+    private readonly MobileShellViewModel _shell = new();
+    private readonly DaqifiSettings _memory;
+
+    public MobileRememberedSampleRateTests()
+    {
+        _memory = new DaqifiSettings(Path.Combine(_directory, "DAQifiConfiguration.xml"));
+        _shell.PostToUiThread = action => action();
+        _shell.StreamingFrequencyMemory = _memory;
+
+        _core = new TestCoreDevice("core", _transport, NullLogger.Instance);
+        _core.Connect();
+        _core.PopulateChannelsFromStatus(new DaqifiOutMessage { AnalogInPortNum = 2, AnalogInRes = 65535 });
+
+        _device = new ShellTestDevice("Remembered rate test device");
+        _device.Metadata = _device.Metadata with { Capabilities = new DeviceCapabilities { MaximumSampleRateHz = 1000 } };
+        _device.AttachCore(_core);
+        _device.SyncFromCore(_core);
+        _device.DeviceSerialNo = Serial;
+    }
+
+    public void Dispose()
+    {
+        _shell.Dispose();
+        _transport.CloseStream();
+        _core.Dispose();
+        _transport.Dispose();
+        try { Directory.Delete(_directory, recursive: true); } catch { /* best-effort cleanup */ }
+    }
+
+    [Theory]
+    [InlineData(500, 22000, 500)]
+    [InlineData(5000, 22000, 1000)] // above every offered rate
+    [InlineData(5000, 200, 200)] // above the device maximum
+    [InlineData(250, 22000, 200)] // between two offered rates
+    [InlineData(5, 22000, 10)] // below every offered rate
+    public void The_picker_gets_the_highest_offered_rate_that_fits(int rememberedHz, int deviceMaxHz, int expected)
+    {
+        Assert.Equal(expected, MobileShellViewModel.PickerRateFor(rememberedHz, deviceMaxHz, _shell.AvailableRates));
+    }
+
+    [Fact]
+    public void A_device_connects_at_the_default_when_the_user_never_picked_a_rate()
+    {
+        _device.AdoptInto(_shell);
+
+        Assert.Equal(AbstractStreamingDevice.DefaultStreamingFrequency, _shell.SampleRate);
+    }
+
+    [Fact]
+    public void A_device_connects_at_the_rate_last_picked_for_it_and_the_connect_records_nothing()
+    {
+        _memory.RememberStreamingFrequency(Serial, 500);
+        _memory.RememberStreamingFrequency("SN-OTHER", 50);
+
+        _device.AdoptInto(_shell);
+
+        Assert.Equal(500, _shell.SampleRate);
+        // Putting the rate on the picker is not a pick: the rate for every other device is unchanged.
+        Assert.Equal(50, _memory.RememberedStreamingFrequency("SN-NEW"));
+    }
+
+    [Fact]
+    public void A_rate_the_user_picks_is_remembered_for_the_connected_device()
+    {
+        _device.AdoptInto(_shell);
+
+        _shell.SampleRate = 200;
+
+        Assert.Equal(200, _memory.RememberedStreamingFrequency(Serial));
+        Assert.Equal(200, new DaqifiSettings(Path.Combine(_directory, "DAQifiConfiguration.xml"))
+            .RememberedStreamingFrequency(Serial));
+    }
+}
