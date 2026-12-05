@@ -185,6 +185,94 @@ public sealed class ProfileRateControlTests : IDisposable
         Assert.Equal(50, pane.NewProfileMaxFrequency);
     }
 
+    /// <summary>
+    /// PR #813 review: the saved rate goes to every selected board, so the range is the lowest
+    /// maximum of the selected boards. An unselected fast board must not widen it.
+    /// </summary>
+    [Fact]
+    public void Selecting_only_the_slower_board_holds_the_rate_to_its_maximum()
+    {
+        Connect("PROFILE-RATE-MIX-FAST", maxHz: 22000);
+        Connect("PROFILE-RATE-MIX-SLOW", maxHz: 1000);
+        var pane = Pane();
+        pane.OpenNewDrawerCommand.Execute(null);
+        Item(pane, "PROFILE-RATE-MIX-FAST").IsSelected = true;
+        Assert.Equal(22000, pane.NewProfileMaxFrequency);
+        pane.NewProfileFrequency = 5000;
+
+        Item(pane, "PROFILE-RATE-MIX-FAST").IsSelected = false;
+        Item(pane, "PROFILE-RATE-MIX-SLOW").IsSelected = true;
+
+        Assert.Equal(1000, pane.NewProfileMaxFrequency);
+        Assert.Equal(1000, pane.NewProfileFrequency);
+        Assert.Equal(9, pane.NewProfileFrequencySliderMaximum);
+        pane.NewProfileFrequency = 5000;
+        Assert.Equal(1000, pane.NewProfileFrequency);
+    }
+
+    [Fact]
+    public void Selecting_both_boards_holds_the_rate_to_the_slower_maximum()
+    {
+        Connect("PROFILE-RATE-BOTH-FAST", maxHz: 22000);
+        Connect("PROFILE-RATE-BOTH-SLOW", maxHz: 1000);
+        var pane = Pane();
+        pane.OpenNewDrawerCommand.Execute(null);
+        Item(pane, "PROFILE-RATE-BOTH-FAST").IsSelected = true;
+        pane.NewProfileFrequency = 5000;
+
+        Item(pane, "PROFILE-RATE-BOTH-SLOW").IsSelected = true;
+
+        Assert.Equal(1000, pane.NewProfileMaxFrequency);
+        Assert.Equal(1000, pane.NewProfileFrequency);
+    }
+
+    /// <summary>The selection, not the connection list, sets the range; deselecting widens it again.</summary>
+    [Fact]
+    public void Selecting_only_the_faster_board_offers_its_maximum()
+    {
+        Connect("PROFILE-RATE-ONE-FAST", maxHz: 22000);
+        Connect("PROFILE-RATE-ONE-SLOW", maxHz: 1000);
+        var pane = Pane();
+        pane.OpenNewDrawerCommand.Execute(null);
+        Assert.Equal(1000, pane.NewProfileMaxFrequency); // nothing selected: the lowest connected
+
+        Item(pane, "PROFILE-RATE-ONE-FAST").IsSelected = true;
+
+        Assert.Equal(22000, pane.NewProfileMaxFrequency);
+        Assert.Equal(13, pane.NewProfileFrequencySliderMaximum);
+    }
+
+    [Fact]
+    public void A_profile_saved_with_the_slower_board_selected_carries_a_rate_it_can_run()
+    {
+        Connect("PROFILE-RATE-SAVE-FAST", maxHz: 22000);
+        Connect("PROFILE-RATE-SAVE-SLOW", maxHz: 1000);
+        var pane = Pane();
+        pane.OpenNewDrawerCommand.Execute(null);
+        pane.NewProfileName = "Rate 813";
+        Item(pane, "PROFILE-RATE-SAVE-FAST").IsSelected = true;
+        pane.NewProfileFrequency = 5000;
+        Item(pane, "PROFILE-RATE-SAVE-SLOW").IsSelected = true;
+        Item(pane, "PROFILE-RATE-SAVE-FAST").IsSelected = false;
+
+        pane.SaveNewProfileCommand.Execute(null);
+
+        try
+        {
+            var saved = Assert.Single(LoggingManager.Instance.SubscribedProfiles, p => p.Name == "Rate 813");
+            var entry = Assert.Single(saved.Devices);
+            Assert.Equal("PROFILE-RATE-SAVE-SLOW", entry.DeviceSerialNo);
+            Assert.Equal(1000, entry.SamplingFrequency);
+        }
+        finally
+        {
+            foreach (var profile in LoggingManager.Instance.SubscribedProfiles.Where(p => p.Name == "Rate 813").ToList())
+            {
+                LoggingManager.Instance.UnsubscribeProfile(profile);
+            }
+        }
+    }
+
     [Fact]
     public void With_no_device_the_new_profile_form_offers_the_profile_default_ceiling()
     {
@@ -301,6 +389,9 @@ public sealed class ProfileRateControlTests : IDisposable
         _panes.Add(pane);
         return pane;
     }
+
+    private static NewProfileDeviceItem Item(ProfilesPaneViewModel pane, string serial) =>
+        pane.NewDeviceItems.Single(item => item.Device.DeviceSerialNo == serial);
 
     private sealed class BenchDevice : AbstractStreamingDevice
     {

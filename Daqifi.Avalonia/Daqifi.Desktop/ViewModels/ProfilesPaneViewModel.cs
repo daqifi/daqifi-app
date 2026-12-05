@@ -123,9 +123,10 @@ public partial class ProfilesPaneViewModel : ObservableObject
     private int _newProfileMaxFrequency = ProfileDevice.DefaultMaxSamplingFrequency;
 
     /// <summary>
-    /// The top of the new-profile form's rate range: the highest maximum of the connected devices
-    /// when the form opens, or <see cref="ProfileDevice.DefaultMaxSamplingFrequency"/> with none.
-    /// A device with a lower maximum clamps the rate when the profile is applied.
+    /// The top of the new-profile form's rate range: the lowest maximum of the selected devices
+    /// (of all connected devices while none is selected), or
+    /// <see cref="ProfileDevice.DefaultMaxSamplingFrequency"/> with no device. See
+    /// <see cref="RefreshNewProfileMaxFrequency"/>.
     /// </summary>
     // Downstream-only: no upstream counterpart.
     public int NewProfileMaxFrequency
@@ -369,7 +370,26 @@ public partial class ProfilesPaneViewModel : ObservableObject
             deviceItem.ChannelItems.Clear();
         }
 
+        RefreshNewProfileMaxFrequency();
         SaveNewProfileCommand.NotifyCanExecuteChanged();
+    }
+
+    /// <summary>
+    /// Sets <see cref="NewProfileMaxFrequency"/> to the lowest maximum of the selected devices (all
+    /// connected devices while none is selected) and holds the form's rate to it. The saved rate
+    /// goes to every selected device, so it must not be above what any of them can run (PR #813
+    /// review). A raised maximum does not raise the rate.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    private void RefreshNewProfileMaxFrequency()
+    {
+        var selected = NewDeviceItems.Where(item => item.IsSelected).ToList();
+        var candidates = selected.Count > 0 ? selected : NewDeviceItems.ToList();
+        NewProfileMaxFrequency = candidates
+            .Select(item => item.Device.MaxStreamingFrequency)
+            .DefaultIfEmpty(ProfileDevice.DefaultMaxSamplingFrequency)
+            .Min();
+        NewProfileFrequency = NewProfileFrequency;
     }
     #endregion
 
@@ -413,12 +433,6 @@ public partial class ProfilesPaneViewModel : ObservableObject
         SelectedProfile = null;
         IsNewProfile = true;
         NewProfileName = $"DAQiFi Profile {DateTime.Now:M/d/yyyy h:mm tt}";
-        // Issue #798: the device default (100 Hz), held to the connected devices' maximum.
-        NewProfileMaxFrequency = ConnectionManager.Instance.ConnectedDevices
-            .Select(device => device.MaxStreamingFrequency)
-            .DefaultIfEmpty(ProfileDevice.DefaultMaxSamplingFrequency)
-            .Max();
-        NewProfileFrequency = AbstractStreamingDevice.DefaultStreamingFrequency;
 
         foreach (var item in NewDeviceItems)
             item.PropertyChanged -= OnNewDeviceItemPropertyChanged;
@@ -430,6 +444,10 @@ public partial class ProfilesPaneViewModel : ObservableObject
             item.PropertyChanged += OnNewDeviceItemPropertyChanged;
             NewDeviceItems.Add(item);
         }
+
+        // Issue #798: the device default (100 Hz), held to the devices' maximum.
+        RefreshNewProfileMaxFrequency();
+        NewProfileFrequency = AbstractStreamingDevice.DefaultStreamingFrequency;
 
         IsDrawerOpen = true;
     }
