@@ -324,7 +324,7 @@ public class DrawerWifiStatusTests
 
     #region Reachability from this computer (real-device check of PR #786)
     [Fact]
-    public async Task A_joined_device_that_answers_the_probe_is_reachable()
+    public async Task A_joined_device_that_answers_the_probe_is_found_by_discovery()
     {
         var device = new ScriptedWifiDevice(WifiLinkState.Connected) { IpAddress = Address };
         var probed = new List<IPAddress>();
@@ -337,15 +337,16 @@ public class DrawerWifiStatusTests
         await WaitFor(() => probed.Count == 1, "A joined device must be probed.");
 
         Assert.Equal(IPAddress.Parse(Address), probed[0]);
-        Assert.Equal("Joined WiFi · " + Address + " · Reachable from this computer", pane.WifiStatusText);
+        Assert.Equal("Joined WiFi · " + Address + " · Found by WiFi discovery from this computer", pane.WifiStatusText);
     }
 
     /// <summary>
-    /// The bench board: it reports a joined network and an address, and answers nothing from this
-    /// computer. The line must say so, which is the case issue #775 is about.
+    /// The bench board: it reports a joined network and an address, and WiFi discovery from this
+    /// computer gets no answer. The line must say what discovery established, not that the board
+    /// is unreachable: a lost reply looks the same, and a manual connect can still work.
     /// </summary>
     [Fact]
-    public async Task A_joined_device_that_does_not_answer_is_not_reachable()
+    public async Task A_joined_device_that_discovery_does_not_confirm_says_so()
     {
         var device = new ScriptedWifiDevice(WifiLinkState.Connected) { IpAddress = Address };
         using var pane = new DevicesPaneViewModel(shell: null)
@@ -357,10 +358,10 @@ public class DrawerWifiStatusTests
 
         pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(device));
         await WaitFor(
-            () => pane.WifiStatusText?.EndsWith("Not reachable from this computer") == true,
+            () => pane.WifiStatusText?.EndsWith("Not confirmed by WiFi discovery from this computer") == true,
             "A failed probe must show on the line.");
 
-        Assert.Equal(Joined + " · Not reachable from this computer", pane.WifiStatusText);
+        Assert.Equal(Joined + " · Not confirmed by WiFi discovery from this computer", pane.WifiStatusText);
         Assert.Contains(nameof(DevicesPaneViewModel.WifiStatusText), raised);
     }
 
@@ -411,10 +412,10 @@ public class DrawerWifiStatusTests
 
         Assert.Equal(Joined, DevicesPaneViewModel.DescribeWifiStatus(device, reachable: null));
         Assert.Equal(
-            "Joined WiFi · " + Address + " · Reachable from this computer",
+            "Joined WiFi · " + Address + " · Found by WiFi discovery from this computer",
             DevicesPaneViewModel.DescribeWifiStatus(device, reachable: true));
         Assert.Equal(
-            Joined + " · Not reachable from this computer",
+            Joined + " · Not confirmed by WiFi discovery from this computer",
             DevicesPaneViewModel.DescribeWifiStatus(device, reachable: false));
     }
     #endregion

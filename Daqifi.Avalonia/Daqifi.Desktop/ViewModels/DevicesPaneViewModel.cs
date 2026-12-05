@@ -200,6 +200,13 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
     /// port 30303) and waits for the reply. It does not open TCP 9760: the device accepts one TCP
     /// client only. Settable so tests send no packet.
     /// </summary>
+    /// <remarks>
+    /// False means only that discovery did not confirm the address: Core returns no port for a lost
+    /// UDP reply, and for a reply without a usable port, and the firmware on the bench board
+    /// accepts connections only some of the time. A manual connect to the address can still work,
+    /// so the line names the discovery result and does not call the board unreachable (review of
+    /// PR #786).
+    /// </remarks>
     internal Func<IPAddress, CancellationToken, Task<bool>> ProbeReachableAsync { get; set; } =
         static async (address, token) =>
             await WifiDeviceFinder.ProbeTcpDataPortAsync(address, ReachabilityProbeTimeout, token) is not null;
@@ -242,8 +249,8 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
     /// </para>
     /// <para>
     /// <paramref name="reachable"/> is the answer of the reachability probe for a joined device:
-    /// true when the address answered this computer, false when it did not, null when no probe
-    /// answered yet.
+    /// true when WiFi discovery from this computer found the address, false when it did not confirm
+    /// it, null when no probe answered yet.
     /// </para>
     /// </remarks>
     internal static string? DescribeWifiStatus(IStreamingDevice? device, bool? reachable = null)
@@ -262,8 +269,8 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
         {
             WifiLinkState.Connected => (address, reachable) switch
             {
-                (not null, true) => $"Joined WiFi · {address} · Reachable from this computer",
-                (not null, false) => $"Joined WiFi{reported} · Not reachable from this computer",
+                (not null, true) => $"Joined WiFi · {address} · Found by WiFi discovery from this computer",
+                (not null, false) => $"Joined WiFi{reported} · Not confirmed by WiFi discovery from this computer",
                 _ => $"Joined WiFi{reported}",
             },
             WifiLinkState.AccessPointIdle => $"Own network on, nobody joined{reported}",
