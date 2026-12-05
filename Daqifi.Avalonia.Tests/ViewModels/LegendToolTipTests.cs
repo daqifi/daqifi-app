@@ -101,6 +101,30 @@ public sealed class LegendToolTipTests
     }
 
     /// <summary>
+    /// Issue #824: a Logged Data chip's name sat in a horizontal StackPanel with no width limit, so a
+    /// long name was never trimmed: it made the legend wide, or was cut at an edge with no "…". The
+    /// name now has a MaxWidth and an ellipsis. What it renders is HeadlessBench's
+    /// <c>--scripted legend-chip-trim</c> (row LOGGED-LEGEND), which CI runs with the 31-character
+    /// name: this row is the quick signal that one of the two attributes fell off.
+    /// </summary>
+    [Fact]
+    public void A_logged_data_chip_name_is_bounded_and_ends_in_an_ellipsis()
+    {
+        var root = System.Xml.Linq.XDocument.Parse(BindingFacts.Source(LoggedData)).Root!;
+        var name = Assert.Single(root.Descendants(), e =>
+            e.Name.LocalName == "TextBlock"
+            && (string?)e.Attribute("Text") == "{Binding ChannelName}"
+            // The chip is the Button that toggles the series; the stats table shows the same name.
+            && e.Ancestors().Any(a => a.Name.LocalName == "Button"
+                                      && ((string?)a.Attribute("Command"))?.Contains("ToggleLoggedSeriesVisibilityCommand") == true));
+
+        Assert.Equal("CharacterEllipsis", (string?)name.Attribute("TextTrimming"));
+        Assert.True(double.TryParse((string?)name.Attribute("MaxWidth"), System.Globalization.CultureInfo.InvariantCulture, out var maxWidth)
+                    && maxWidth > 0,
+                    "the chip name must have a MaxWidth: its StackPanel gives it unlimited width, so TextTrimming alone never trims.");
+    }
+
+    /// <summary>
     /// Compiled bindings check that ToolTipText exists, not that the row uses it: a tooltip put
     /// back to the literal hint builds green and hides the full name again.
     /// </summary>

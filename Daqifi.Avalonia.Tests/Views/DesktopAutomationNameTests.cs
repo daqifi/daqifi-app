@@ -121,6 +121,28 @@ public class DesktopAutomationNameTests
         Assert.All(tabs, name => Assert.Equal("InvokableTabItem", name));
     }
 
+    /// <summary>
+    /// Issue #824: the NAME box in the new-profile drawer and in the edit drawer had no name, so
+    /// VoiceOver read "text field" only. A TextBox peer does not take its name from the label above
+    /// it, so only the attribute names it. The capture harness does not open these drawers.
+    /// </summary>
+    [Fact]
+    public void Every_text_box_in_the_profile_drawers_has_an_accessible_name()
+    {
+        var root = XDocument.Parse(BindingFacts.Source("Daqifi.Avalonia/Daqifi.Desktop/View/ProfilesPane.axaml"), LoadOptions.SetLineInfo).Root!;
+        var boxes = root.Descendants().Where(e => e.Name.LocalName == "TextBox").ToList();
+        var unnamed = boxes
+            .Where(e => string.IsNullOrWhiteSpace((string?)e.Attribute("AutomationProperties.Name"))
+                        && e.Attribute("AutomationProperties.LabeledBy") is null)
+            .Select(Describe)
+            .ToList();
+
+        Assert.True(boxes.Count >= 2, $"the walk found {boxes.Count} TextBox(es), expected the two NAME boxes at least.");
+        Assert.True(unnamed.Count == 0,
+            $"{unnamed.Count} TextBox(es) in ProfilesPane.axaml have no accessible name (#824):{Environment.NewLine}  " +
+            string.Join(Environment.NewLine + "  ", unnamed));
+    }
+
     private static bool IsTakenOutOfTheAccessibilityTree(XElement control) =>
         control.Attributes().Any(a => a.Name.LocalName == "AutomationProperties.AccessibilityView" && a.Value == "Raw");
 

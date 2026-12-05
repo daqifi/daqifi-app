@@ -823,11 +823,11 @@
                                                                 <!-- The legend column sizes to its chips, so the name has no
                                                                      width limit of its own: a long name made the legend wide,
                                                                      and in a narrow window cut it at the edge with no "…".
-                                                                     MaxWidth bounds it, and the tooltip shows it in full
+                                                                     MaxWidth bounds it (about 20 characters), and the tooltip shows it in full
                                                                      (issue #824, as the Live Graph legend in #803). -->
                                                                 <TextBlock Text="{Binding ChannelName}"
                                                                            FontSize="11"
-                                                                           MaxWidth="120"
+                                                                           MaxWidth="100"
                                                                            TextTrimming="CharacterEllipsis"
                                                                            Foreground="{DynamicResource TextSecondary}"
                                                                            VerticalAlignment="Center"
