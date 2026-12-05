@@ -384,7 +384,40 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
         var result = await Importer().ImportFromDeviceAsync(device, FileName);
 
         Assert.Equal(["AI0"], ChannelsOf(result.Session.ID));
-        Assert.Equal(SdCardSessionImporter.AnalogNamesByPosition, result.OutcomeGuidance);
+        Assert.Contains(SdCardSessionImporter.AnalogNamesByPosition, result.OutcomeGuidance, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Fourth review of PR #792: a moved card must not take a voltage from the board it is read
+    /// through. The same 3.9.1 log of AI5 (board 456, recorded) is read through two boards with
+    /// different calibrations: both keep the raw count 2048 on AI5, both say it is raw counts, and
+    /// the saved session name says so too. Neither gives a reader-dependent voltage.
+    /// </summary>
+    [Fact]
+    public async Task A_card_read_through_another_board_keeps_raw_counts_whatever_the_readers_calibration()
+    {
+        _store.Record("456", FileName, new SdCardLogChannels([5], []));
+        var readers = new[]
+        {
+            Nyquist(enabledAnalog: [5]),
+            Nyquist(enabledAnalog: [5], configure: DifferentAi0AndAi5),
+        };
+
+        foreach (var reader in readers)
+        {
+            reader.OnDownload = (name, _) => Task.FromResult(WriteOneChannelLog(name, headerSerial: 456));
+
+            var result = await Importer().ImportFromDeviceAsync(reader, FileName);
+
+            Assert.Equal(["AI5"], ChannelsOf(result.Session.ID));
+            Assert.All(ValuesOf(result.Session.ID, "AI5"), v => Assert.Equal(2048.0, v));
+            Assert.Equal(SdCardSessionImporter.RawCountsFromAnotherDevice, result.OutcomeGuidance);
+
+            using var context = Factory().CreateDbContext();
+            Assert.Equal(
+                "SD Import - log_20261205_101500" + SdCardSessionImporter.RawCountsSuffix,
+                context.Sessions.AsNoTracking().Single(s => s.ID == result.Session.ID).Name);
+        }
     }
 
     /// <summary>The control: the record of the board the file states is used, through any reader.</summary>

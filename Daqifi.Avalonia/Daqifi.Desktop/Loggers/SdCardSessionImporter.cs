@@ -227,15 +227,27 @@ public class SdCardSessionImporter : ISdCardSessionImporter
             // now are NOT used: they can have changed since the log, and a wrong guess would rename
             // a channel and change its calibration.
             var recorderSerial = logSession.DeviceConfig?.DeviceSerialNumber;
+            var readThroughAnotherDevice = false;
             if (string.IsNullOrWhiteSpace(recorderSerial))
             {
                 recorderSerial = device.DeviceSerialNo;
             }
             else if (!string.Equals(recorderSerial, device.DeviceSerialNo, StringComparison.Ordinal))
             {
-                _logger.Information(
+                readThroughAnotherDevice = true;
+                _logger.Warning(
                     $"SD card file '{fileName}' was written by device {recorderSerial} and is read " +
-                    $"through device {device.DeviceSerialNo}; its channels are looked up for {recorderSerial}.");
+                    $"through device {device.DeviceSerialNo}; its channels are looked up for {recorderSerial}, " +
+                    "and the reading device's calibration is not applied to it.");
+
+                // The reading board's calibration is not the recording board's, so a voltage made
+                // with it would change with the board the card is read through. Parse again with
+                // the reading board's clock and port counts but none of its calibration: a raw
+                // count stays a raw count, and the import says so. A log that states its own
+                // calibration still uses it, since the file wins over the override.
+                fileStream.Position = 0;
+                logSession = await SdCardLogFile.ParseAsync(
+                    fileStream, downloadResult.FileName, parseOptions with { ConfigurationOverride = WithoutCalibration(deviceConfig) }, ct);
             }
 
             var recordedChannels = _channelStore.Find(recorderSerial, fileName);
@@ -245,10 +257,11 @@ public class SdCardSessionImporter : ISdCardSessionImporter
             // other channels than the positions, parse again with a configuration whose position i
             // holds the coefficients of recorded channel i. Core then scales each raw count with
             // its own channel's coefficients, and passes a float value through as before. Only when
-            // the log's width matches the record, and only for .bin: Core scales CSV by its
-            // header's channel numbers (#849).
+            // the log's width matches the record, only for .bin (Core scales CSV by its header's
+            // channel numbers, #849), and only with the recording board's own calibration.
             SdCardDeviceConfiguration? scaledWith = null;
             if (recordedChannels != null
+                && !readThroughAnotherDevice
                 && !IsIdentity(recordedChannels.Analog)
                 && IsProtobuf(downloadResult.FileName)
                 && await AnalogWidthAsync(logSession, ct) == recordedChannels.Analog.Count)
@@ -261,7 +274,11 @@ public class SdCardSessionImporter : ISdCardSessionImporter
 
             var result = await ImportSessionAsync(
                 logSession, progress, ct,
-                HintsFor(logSession, recordedChannels, scaledWith, deviceConfig.AnalogPortCount));
+                // Another board's channel count says nothing about the recording board's.
+                HintsFor(logSession, recordedChannels, scaledWith, readThroughAnotherDevice ? 0 : deviceConfig.AnalogPortCount) with
+                {
+                    CalibrationWithheld = readThroughAnotherDevice
+                });
 
             _logger.Information(
                 $"Imported '{fileName}' from device {device.DeviceSerialNo}: " +
@@ -457,7 +474,7 @@ public class SdCardSessionImporter : ISdCardSessionImporter
                 "factor.");
         }
 
-        var (samplesProcessed, readingsDropped, channelCount, analogSource) = await WriteSamplesAsync(
+        var (samplesProcessed, readingsDropped, channelCount, analogSource, rawCodesKept) = await WriteSamplesAsync(
             logSession, session, timestampQuality, hints, progress, ct);
 
         _logger.Information($"Imported {samplesProcessed} samples for session '{session.Name}' (ID={session.ID})");
@@ -514,7 +531,7 @@ public class SdCardSessionImporter : ISdCardSessionImporter
             // back to the lazy backfill on the next reload — we already have the exact count
             // locally — and, in the same write, retire the Importing marker.
             sessionPersisted = FinalizeSession(
-                session, samplesProcessed, SessionStatus.Complete, SessionNameFor(session, analogSource));
+                session, samplesProcessed, SessionStatus.Complete, SessionNameFor(session, analogSource, rawCodesKept));
 
             if (sessionPersisted)
             {
@@ -549,6 +566,14 @@ public class SdCardSessionImporter : ISdCardSessionImporter
                     ? $"{AnalogNamesByPosition} {outcomeGuidance}"
                     : AnalogNamesByPosition;
             }
+
+            // A raw count read through another board must not pass for volts (review of #792).
+            if (rawCodesKept)
+            {
+                outcomeGuidance = outcomeGuidance.Length > 0
+                    ? $"{RawCountsFromAnotherDevice} {outcomeGuidance}"
+                    : RawCountsFromAnotherDevice;
+            }
         }
 
         return new SdCardImportResult
@@ -566,6 +591,12 @@ public class SdCardSessionImporter : ISdCardSessionImporter
     private const string NaNReadingsLeftOut =
         "Some readings in the log were NaN (they had no numeric value) and were left out; "
         + "every other reading was imported.";
+
+    /// <summary>What the user is told when a log recorded by another device is kept in raw counts.</summary>
+    internal const string RawCountsFromAnotherDevice =
+        "The log was recorded by another device than the one it was read through, and it does not "
+        + "state its own calibration, so its analog values are raw ADC counts, not volts. To get volts, "
+        + "import it through the device that recorded it.";
 
     /// <summary>What the user is told when nothing says which channel each analog value is.</summary>
     internal const string AnalogNamesByPosition =
@@ -598,10 +629,23 @@ public class SdCardSessionImporter : ISdCardSessionImporter
     /// <param name="DeviceAnalogPortCount">
     /// How many analog channels the connected device has, or <c>0</c> without a device.
     /// </param>
+    /// <param name="CalibrationWithheld">
+    /// The log was parsed without the reading device's calibration, because another device
+    /// recorded it; a raw count it holds stays a raw count.
+    /// </param>
     internal sealed record ImportChannelHints(
         IReadOnlyList<int>? Analog = null,
         IReadOnlyList<int>? Digital = null,
-        int DeviceAnalogPortCount = 0);
+        int DeviceAnalogPortCount = 0,
+        bool CalibrationWithheld = false);
+
+    /// <summary>
+    /// <paramref name="config"/> with no calibration: no full-scale count and no per-channel
+    /// coefficients, so Core leaves a raw count as it is. The clock, the port counts and the
+    /// identity are kept.
+    /// </summary>
+    internal static SdCardDeviceConfiguration WithoutCalibration(SdCardDeviceConfiguration config) =>
+        config with { FullScaleCount = 0, CalibrationValues = null, PortRange = null, InternalScaleM = null };
 
     /// <summary>
     /// The hints for <paramref name="logSession"/>, keeping the recorded analog channels only when
@@ -777,7 +821,7 @@ public class SdCardSessionImporter : ISdCardSessionImporter
     /// which added 16 channels of 0 to a log with no digital channel and made the count 17 times
     /// too high.</para>
     /// </remarks>
-    private async Task<(long Written, long NaNDropped, int Channels, AnalogChannelSource AnalogSource)> WriteSamplesAsync(
+    private async Task<(long Written, long NaNDropped, int Channels, AnalogChannelSource AnalogSource, bool RawCodesKept)> WriteSamplesAsync(
         SdCardLogSession logSession,
         LoggingSession session,
         ImportTimestampQuality timestampQuality,
@@ -793,6 +837,9 @@ public class SdCardSessionImporter : ISdCardSessionImporter
         // Decided at the first entry that holds analog values.
         IReadOnlyList<int>? analogChannels = null;
         var analogSource = AnalogChannelSource.None;
+
+        // Whether a raw count was kept as a raw count, because the calibration was withheld.
+        var rawCodesKept = false;
 
         // The recorded digital channels, or null until the first pass has found the set bits. The
         // entry holds the port in 32 bits, so a channel number past that has no bit to read.
@@ -865,6 +912,11 @@ public class SdCardSessionImporter : ISdCardSessionImporter
                         entry.AnalogValues.Count, hints.Analog, hints.DeviceAnalogPortCount);
                     LogAnalogChannels(logSession.FileName, entry.AnalogValues.Count, analogChannels, analogSource, hints.Analog);
                 }
+
+                rawCodesKept |= hints.CalibrationWithheld
+                                && entry.AnalogValues.Count > 0
+                                && entry.SourceAnalogValueUnit == SdCardAnalogValueUnit.RawAdcCodes
+                                && config is not { FullScaleCount: > 0 };
 
                 // Create analog samples
                 for (var i = 0; i < entry.AnalogValues.Count; i++)
@@ -950,14 +1002,14 @@ public class SdCardSessionImporter : ISdCardSessionImporter
                     $"SD card import of '{logSession.FileName}' failed after {samplesProcessed} samples; " +
                     $"session {session.ID} keeps them and is flagged as an incomplete import");
                 FinalizeSession(
-                    session, samplesProcessed, SessionStatus.ImportFailed, SessionNameFor(session, analogSource));
+                    session, samplesProcessed, SessionStatus.ImportFailed, SessionNameFor(session, analogSource, rawCodesKept));
             }
 
             throw;
         }
 
         // Every channel with a colour got at least one sample: a colour is given on first use.
-        return (samplesProcessed, readingsDropped, channelColors.Count, analogSource);
+        return (samplesProcessed, readingsDropped, channelColors.Count, analogSource, rawCodesKept);
     }
 
     /// <summary>
@@ -1164,13 +1216,19 @@ public class SdCardSessionImporter : ISdCardSessionImporter
     /// <summary>Appended to the session name when the analog names are positions.</summary>
     internal const string NamesByPositionSuffix = " (channel numbers unknown)";
 
+    /// <summary>Appended to the session name when its analog values are raw counts, not volts.</summary>
+    internal const string RawCountsSuffix = " (raw ADC counts)";
+
     /// <summary>
     /// The name an imported session keeps (#777). When its analog names are not known to be the
-    /// channel numbers, the name says so, so the doubt stays with the session after the import
-    /// result is closed: in the session list, when it is reopened, and in an export.
+    /// channel numbers, or its analog values are raw counts, the name says so, so the doubt stays
+    /// with the session after the import result is closed: in the session list, when it is
+    /// reopened, and in an export.
     /// </summary>
-    private static string SessionNameFor(LoggingSession session, AnalogChannelSource source) =>
-        source == AnalogChannelSource.Position ? session.Name + NamesByPositionSuffix : session.Name;
+    private static string SessionNameFor(LoggingSession session, AnalogChannelSource source, bool rawCodesKept) =>
+        session.Name
+        + (source == AnalogChannelSource.Position ? NamesByPositionSuffix : string.Empty)
+        + (rawCodesKept ? RawCountsSuffix : string.Empty);
 
     /// <summary>
     /// Deletes the session row this import created, for an import that ends with nothing in it.
