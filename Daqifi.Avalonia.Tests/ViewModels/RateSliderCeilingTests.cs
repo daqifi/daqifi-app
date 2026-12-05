@@ -45,15 +45,30 @@ public class RateSliderCeilingTests
 
     #region The slider's bound comes from the device
     /// <summary>
-    /// The view takes the slider's upper bound from <c>MaxFrequencyHz</c>, which reads the
-    /// selected device's advertised maximum.
+    /// The view takes the slider's upper bound from <c>FrequencySliderMaximum</c>, the last of the
+    /// stops built from <c>MaxFrequencyHz</c>, which reads the selected device's advertised maximum
+    /// (issue #773 made the slider move through stops).
     /// </summary>
     [Fact]
     public void The_devices_pane_takes_its_rate_ceiling_from_the_device()
     {
-        BindingFacts.AssertBinds(DesktopDevicesView, "Maximum=\"{Binding MaxFrequencyHz}\"");
+        BindingFacts.AssertBinds(DesktopDevicesView, "Maximum=\"{Binding FrequencySliderMaximum}\"");
 
+        BindingFacts.AssertExposes(typeof(DevicesPaneViewModel), "FrequencySliderMaximum");
         BindingFacts.AssertExposes(typeof(DevicesPaneViewModel), "MaxFrequencyHz");
+    }
+
+    /// <summary>The last stop of the slider is the advertised maximum, so the top is reachable.</summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(1000)]
+    [InlineData(7746)]
+    [InlineData(22000)]
+    public void The_last_slider_stop_is_the_advertised_maximum(int advertised)
+    {
+        var stops = FrequencySliderStops.For(DeviceAdvertising(advertised).MaxStreamingFrequency);
+
+        Assert.Equal(advertised, FrequencySliderStops.RateAt(stops.Length - 1, stops));
     }
 
     /// <summary>

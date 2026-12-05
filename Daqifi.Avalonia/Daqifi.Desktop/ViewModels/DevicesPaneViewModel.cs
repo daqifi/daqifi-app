@@ -43,11 +43,13 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(SelectedDevice))]
     [NotifyPropertyChangedFor(nameof(SelectedDeviceSupportsFirmwareUpdate))]
-    // MaxFrequencyHz is announced before FrequencyHz on purpose — the generator raises these in
+    // The ceilings are announced before the rate on purpose — the generator raises these in
     // declaration order, and the slider bound to both would otherwise briefly see the incoming
-    // rate against the outgoing ceiling. See MaxFrequencyHz.
+    // position against the outgoing maximum. See MaxFrequencyHz.
     [NotifyPropertyChangedFor(nameof(MaxFrequencyHz))]
+    [NotifyPropertyChangedFor(nameof(FrequencySliderMaximum))]
     [NotifyPropertyChangedFor(nameof(FrequencyHz))]
+    [NotifyPropertyChangedFor(nameof(FrequencySliderPosition))]
     [NotifyPropertyChangedFor(nameof(SelectedDeviceHasFirmwareUpdate))]
     [NotifyPropertyChangedFor(nameof(SelectedDeviceFirmwareIsCurrent))]
     [NotifyPropertyChangedFor(nameof(FirmwareStatusText))]
@@ -68,11 +70,9 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
         SelectedDevice?.ConnectionType == ConnectionType.Usb;
 
     /// <summary>
-    /// Sampling frequency shown on the drawer's FREQUENCY slider.
-    /// Reads straight off the device so the slider reflects the real value,
-    /// but writes go through the shell's guarded <c>SelectedStreamingFrequency</c>
-    /// setter — which blocks changes and shows an error dialog while a
-    /// logging session is active.
+    /// Sampling frequency shown in the drawer's FREQUENCY box and, at its nearest stop, on the
+    /// slider. Reads straight off the device so the control reflects the real value, but writes go
+    /// through the shell's guarded <c>SelectedStreamingFrequency</c> setter.
     /// </summary>
     /// <remarks>
     /// Reading the device live is only half of it: a read with nothing announcing it is a value
@@ -90,22 +90,74 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
         set
         {
             if (_shell == null || SelectedDevice == null) return;
-            // The slider is disabled during a firmware update (issue #643); this covers a write that
-            // reaches the setter anyway, such as a pending delayed binding update. The announcement
-            // moves the slider back to the rate the device holds.
-            if (!CanUseDeviceActions())
+            // The control is disabled during a firmware update (issue #643) and during logging
+            // (issue #773); this covers a write that reaches the setter anyway, such as a pending
+            // delayed binding update. The announcement moves the control back to the rate the
+            // device holds.
+            if (!CanChangeFrequency)
             {
-                OnPropertyChanged();
+                RaiseFrequencyChanged();
                 return;
             }
             // A Slider writes its Value back when a falling Maximum coerces it, so this setter can
             // be reached carrying the rate the device already holds. That is not a change the user
-            // asked for, and pushing it through the shell would answer it with "Cannot change
-            // sampling frequency while logging."
+            // asked for.
             if (value == SelectedDevice.StreamingFrequency) return;
             _shell.SelectedStreamingFrequency = value;
-            OnPropertyChanged();
+            RaiseFrequencyChanged();
         }
+    }
+
+    /// <summary>
+    /// Whether the FREQUENCY slider and box accept a change: a device can take commands (no
+    /// firmware update runs) and no logging session is active.
+    /// </summary>
+    /// <remarks>
+    /// The rate cannot change while logging, and the shell refused it only after the slider had
+    /// moved, with a modal error (issue #773). Disabled, the control cannot move at all, and
+    /// <see cref="IsFrequencyLockedByLogging"/> shows the reason under it.
+    /// </remarks>
+    // Downstream-only: no upstream counterpart.
+    public bool CanChangeFrequency => CanUseDeviceActions() && !IsFrequencyLockedByLogging;
+
+    /// <summary>True while a logging session holds the rate; shows "Stop logging to change the rate."</summary>
+    // Downstream-only: no upstream counterpart.
+    public bool IsFrequencyLockedByLogging => _shell?.IsLogging == true;
+
+    /// <summary>
+    /// The drawer slider's position: the index of a <see cref="FrequencySliderStops"/> stop, from 0
+    /// (1 Hz) to <see cref="FrequencySliderMaximum"/> (the device maximum).
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    public int FrequencySliderPosition
+    {
+        get => FrequencySliderStops.PositionOf(FrequencyHz, FrequencySliderStops.For(MaxFrequencyHz));
+        set
+        {
+            // The slider also writes back a position the source gave it: a falling Maximum coerces
+            // it, and a rate between two stops (typed 150 Hz) shows at the nearest stop. Neither is
+            // a choice by the user, and a stop written for it would replace the typed rate.
+            if (value == FrequencySliderPosition) return;
+            FrequencyHz = FrequencySliderStops.RateAt(value, FrequencySliderStops.For(MaxFrequencyHz));
+        }
+    }
+
+    /// <summary>The last slider position: the stop that is the device maximum.</summary>
+    // Downstream-only: no upstream counterpart.
+    public int FrequencySliderMaximum => FrequencySliderStops.For(MaxFrequencyHz).Length - 1;
+
+    /// <summary>Tells the FREQUENCY box and slider to read the device's rate again.</summary>
+    private void RaiseFrequencyChanged()
+    {
+        OnPropertyChanged(nameof(FrequencyHz));
+        OnPropertyChanged(nameof(FrequencySliderPosition));
+    }
+
+    /// <summary>Tells the FREQUENCY control to read whether it is enabled again.</summary>
+    private void RaiseFrequencyAvailabilityChanged()
+    {
+        OnPropertyChanged(nameof(IsFrequencyLockedByLogging));
+        OnPropertyChanged(nameof(CanChangeFrequency));
     }
 
     /// <summary>
@@ -306,6 +358,9 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
             case nameof(DaqifiViewModel.FirmwareFilePath):
                 OnPropertyChanged(nameof(UpdateFirmwareButtonText));
                 break;
+            case nameof(DaqifiViewModel.IsLogging):
+                RaiseFrequencyAvailabilityChanged();
+                break;
         }
     }
 
@@ -428,7 +483,8 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
 
     /// <summary>
     /// <see cref="CanUseDeviceActions"/> for the drawer controls that have no command: the LOGGING
-    /// MODE buttons, the FREQUENCY slider and box, and the firmware-file box (issue #643).
+    /// MODE buttons and the firmware-file box (issue #643). The FREQUENCY slider and box use
+    /// <see cref="CanChangeFrequency"/>, which adds the logging condition (issue #773).
     /// </summary>
     // Downstream-only: no upstream counterpart.
     public bool CanUseDeviceCommands => CanUseDeviceActions();
@@ -447,6 +503,7 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
         RebootSelectedCommand.NotifyCanExecuteChanged();
         SetLoggingModeCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(CanUseDeviceCommands));
+        OnPropertyChanged(nameof(CanChangeFrequency));
     }
 
     // @port: Daqifi.Desktop.ViewModels.DevicesPaneViewModel.OnSelectedTileChanged
@@ -501,7 +558,7 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
     {
         if (e.PropertyName == nameof(IStreamingDevice.StreamingFrequency))
         {
-            OnPropertyChanged(nameof(FrequencyHz));
+            RaiseFrequencyChanged();
         }
         else if (e.PropertyName == nameof(IStreamingDevice.DeviceVersion))
         {
