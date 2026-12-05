@@ -48,11 +48,17 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
 
     private readonly List<IStreamingDevice> _registered = [];
     private readonly RecordingMessageBox _dialogs = new();
-    private bool _disposed;
+
+    /// <summary>Every pane this test opened, disposed on teardown so it ignores later tests' devices (#833).</summary>
+    private readonly List<DeviceLogsViewModel> _panes = [];
 
     public void Dispose()
     {
-        _disposed = true;
+        foreach (var pane in _panes)
+        {
+            pane.Dispose();
+        }
+
         foreach (var device in _registered)
         {
             try { ConnectionManager.Instance.UnregisterConnectedDevice(device); }
@@ -324,16 +330,13 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
     private static RecordingStreamingDevice Device(string serial, params string[] files) =>
         new(serial) { SdCardFiles = [.. files.Select(f => new SdCardFile { FileName = f })] };
 
-    private DeviceLogsViewModel OpenPane(RecordingSessionImporter importer, SessionStoreGate? store = null) =>
-        // Marshal inline, and not at all once the test has torn down — the view model outlives it
-        // on the process-wide ConnectionManager. Same arrangement as DeviceLogsSelectionTests.
-        new(new RecordingAppLogger(), importer, update =>
-        {
-            if (!_disposed)
-            {
-                update();
-            }
-        }, _dialogs, store);
+    private DeviceLogsViewModel OpenPane(RecordingSessionImporter importer, SessionStoreGate? store = null)
+    {
+        // Marshal inline. Disposed on teardown, so it ignores later tests' devices.
+        var vm = new DeviceLogsViewModel(new RecordingAppLogger(), importer, update => update(), _dialogs, store);
+        _panes.Add(vm);
+        return vm;
+    }
 
     /// <summary>The body of the one "Import Complete" dialog the batch ended with.</summary>
     private string ImportAllSummary() =>

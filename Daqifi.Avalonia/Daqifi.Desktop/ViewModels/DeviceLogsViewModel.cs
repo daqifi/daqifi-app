@@ -49,7 +49,7 @@ public enum SdCardState
 }
 
 // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel
-public partial class DeviceLogsViewModel : ObservableObject
+public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 {
     private readonly IAppLogger _logger;
     private readonly ISdCardSessionImporter? _importerOverride;
@@ -309,15 +309,42 @@ public partial class DeviceLogsViewModel : ObservableObject
 
         RefreshFilesCommand = new AsyncRelayCommand(RefreshFilesAsync, () => CanAccessSdCard);
 
-        ConnectionManager.Instance.PropertyChanged += (s, e) =>
+        ConnectionManager.Instance.PropertyChanged += OnConnectionManagerPropertyChanged;
+        try
         {
-            if (e.PropertyName == "ConnectedDevices")
-            {
-                UpdateConnectedDevices();
-            }
-        };
+            UpdateConnectedDevices();
+        }
+        catch
+        {
+            // The mobile pane retries a failed build with a new instance; this one must not stay
+            // subscribed (#833).
+            Dispose();
+            throw;
+        }
+    }
 
-        UpdateConnectedDevices();
+    private bool _disposed;
+
+    private void OnConnectionManagerPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (!_disposed && e.PropertyName == "ConnectedDevices")
+        {
+            UpdateConnectedDevices();
+        }
+    }
+
+    /// <summary>
+    /// Detaches this pane from <c>ConnectionManager</c> and from the selected device. Both outlive
+    /// the pane, so without this a pane that is gone still selects new devices and lists their SD
+    /// cards (#833).
+    /// </summary>
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+
+        ConnectionManager.Instance.PropertyChanged -= OnConnectionManagerPropertyChanged;
+        WatchSelectedDeviceConnectivity(null);
     }
 
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.OnDeviceFilesCollectionChanged

@@ -3904,6 +3904,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         // The session-list view model observes the singleton LoggingManager.LoggingSessions collection.
         _loggingSessionList.DetachCollection();
 
+        // The Logged Data pane's SD list observes ConnectionManager and the selected device (#833).
+        DeviceLogsViewModel?.Dispose();
+
         GC.SuppressFinalize(this);
     }
 
