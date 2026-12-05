@@ -356,7 +356,7 @@ jobs:
       # when a check could not be attempted at all — export-readonly reports it when its
       # chmod-555 destination turns out to still be writable, which is what running as root
       # looks like — and a step that accepted it would report green for a job that measured
-      # nothing. There is no legitimate `not-run` in a healthy scripted run: all eleven states
+      # nothing. There is no legitimate `not-run` in a healthy scripted run: all twelve states
       # emit none.
       #
       # And each state's own row/check records are named below rather than the file merely
