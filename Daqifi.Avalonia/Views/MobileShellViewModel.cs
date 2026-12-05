@@ -979,6 +979,13 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
         }
         finally
         {
+            // A start that left the device idle (it threw, the recording did not open, or the
+            // device did not enter streaming) may still have capped the rate. Put the requested
+            // rate back, as the end of a stream does, so a profile at the cap is still a change.
+            if (!device.IsStreaming)
+            {
+                device.StreamingFrequency = rate;
+            }
             _shellWritesDeviceRate = false;
         }
         IsStreaming = device.IsStreaming;

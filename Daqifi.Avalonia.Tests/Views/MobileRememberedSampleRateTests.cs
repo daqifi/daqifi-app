@@ -180,6 +180,40 @@ public sealed class MobileRememberedSampleRateTests : IDisposable
         Assert.Equal(500, _memory.RememberedStreamingFrequency(Serial));
     }
 
+    /// <summary>
+    /// A start that caps the rate and then fails leaves the device idle. The requested rate must be
+    /// back on the device, or a profile at the cap raises no change and the retry asks for the old
+    /// rate.
+    /// </summary>
+    [Fact]
+    public void A_profile_at_the_cap_of_a_failed_start_still_wins_at_the_retry()
+    {
+        _device.AdoptInto(_shell);
+        _shell.SampleRate = 500;
+
+        // While the start arms the device, the device rate is lowered to 200 Hz and the start then
+        // throws, as InitializeStreaming can after HoldRateToCurrentConfigurationCap. The hook is
+        // the first live-plot series the start adds, a point inside the start's try.
+        var failed = false;
+        void CapThenFail(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
+        {
+            if (failed || e.Action != System.Collections.Specialized.NotifyCollectionChangedAction.Add) { return; }
+            failed = true;
+            _device.StreamingFrequency = 200;
+            throw new InvalidOperationException("start refused after the cap");
+        }
+        _shell.Series.CollectionChanged += CapThenFail;
+        _shell.StreamToggleCommand.Execute(null);
+        _shell.Series.CollectionChanged -= CapThenFail;
+        Assert.True(failed);
+        Assert.False(_shell.IsStreaming);
+        Assert.Equal(500, _device.StreamingFrequency); // the request is back on the idle device
+
+        ActivateProfileAt(200);
+
+        Assert.Equal(200, RateAfterStart());
+    }
+
     [Fact]
     public void A_profile_at_the_rate_the_device_holds_after_a_capped_stream_still_wins()
     {
