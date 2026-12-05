@@ -523,6 +523,57 @@ internal static class AvaloniaCapture
         }
     }
 
+    // ---- Mobile: the connect-by-IP row must not move when the status text changes (#783) ----
+    //
+    // With no device the plot card takes the height that the other rows leave, and the status is
+    // under the IP row. When the status went from one line (scanning) to two (idle) to three (scan
+    // ended, connect error), the card grew or shrank and the IP row moved by a line, so a tap aimed
+    // at the box hit the label or the status (seen on a Galaxy A16). The status now keeps a
+    // three-line height with no device. This check measures the box in each state, at the A16 size
+    // and at a 360 dp phone, and fails the run when it moves. It saves no screen, and it puts the
+    // status and the size back so the captures after it are unchanged.
+    private static void CheckIpRowHoldsStill(MobileMainView mobile, Window host)
+    {
+        var shell = mobile.FindControl<MobileShellView>("StreamView");
+        var box = shell?.FindControl<TextBox>("ManualIpBox");
+        if (shell?.DataContext is not MobileShellViewModel vm || box is null)
+        {
+            _failed = true;
+            Console.WriteLine("[FAIL] ip-row-holds-still: no StreamView view model or no ManualIpBox");
+            return;
+        }
+
+        var idle = vm.Status;
+        string[] states =
+        [
+            idle,
+            "Looking for DAQiFi devices on this WiFi network\u2026",
+            "No DAQiFi device found on this WiFi network. Make sure that the phone and the device " +
+            "are on the same network, or connect by IP.",
+            "Could not connect to 192.168.123.234:9760 \u2014 no reply (timeout). Make sure that " +
+            "the phone and the device are on the same WiFi network.",
+        ];
+        foreach (var (width, height) in new[] { (384, 800), (360, 592) })
+        {
+            Resize(host, width, height);
+            var tops = new List<double>();
+            foreach (var status in states)
+            {
+                vm.Status = status;
+                Pump();
+                tops.Add(box.TranslatePoint(default, host)?.Y ?? double.NaN);
+            }
+            var still = tops.All(top => !double.IsNaN(top) && Math.Abs(top - tops[0]) < 0.5);
+            var report = string.Join(", ", tops.Select(top => top.ToString("0.#", CultureInfo.InvariantCulture)));
+            if (!still) { _failed = true; }
+            Console.WriteLine($"[{(still ? "OK" : "FAIL")}]{(still ? "  " : "")} ip-row-holds-still " +
+                              $"{width}x{height}: IP box top per status (idle, scanning, no device, " +
+                              $"connect error) = {report}");
+        }
+        vm.Status = idle;
+        Resize(host, 384, 800);
+    }
+
     // ---- Mobile: MobileMainView hosted at phone portrait + landscape sizes ----
     private static void CaptureMobile()
     {
@@ -555,6 +606,7 @@ internal static class AvaloniaCapture
         // removed: they set up the state the NEXT capture is taken from.
         Resize(host, 384, 800);
         Capture("mobile-portrait-1-stream", host);
+        CheckIpRowHoldsStill(mobile, host);
         if (NavClick(mobile, "NavChannels")) { Capture("mobile-portrait-2-channels", host); }
         if (NavClick(mobile, "NavStorage"))  { Capture("mobile-portrait-3-storage", host); }
         if (NavClick(mobile, "NavProfiles")) { Capture("mobile-portrait-4-profiles", host); }
