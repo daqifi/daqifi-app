@@ -113,6 +113,9 @@ partial class LoggingContextModelSnapshot : ModelSnapshot
                 b.Property<string>("DeviceSerialNo")
                     .HasColumnType("TEXT");
 
+                b.Property<string>("Channels")
+                    .HasColumnType("TEXT");
+
                 b.Property<string>("DeviceName")
                     .IsRequired()
                     .HasColumnType("TEXT");

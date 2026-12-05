@@ -114,6 +114,25 @@ public sealed class LoggingSessionSampleSource : ISampleSource
     }
 
     /// <summary>
+    /// The session's <see cref="SessionDeviceMetadata"/> rows, which <see cref="CsvColumnHeaders"/>
+    /// reads for each channel's input and unit: from the database, or on the in-memory path from
+    /// <see cref="LoggingSession.DeviceMetadata"/>.
+    /// </summary>
+    internal IReadOnlyList<SessionDeviceMetadata> LoadDeviceMetadata()
+    {
+        if (_inMemorySamples != null)
+        {
+            return _session.DeviceMetadata?.ToList() ?? [];
+        }
+
+        using var context = _contextFactory.CreateDbContext();
+        return context.SessionDeviceMetadata
+            .AsNoTracking()
+            .Where(m => m.LoggingSessionID == _session.ID)
+            .ToList();
+    }
+
+    /// <summary>
     /// The column order <see cref="CsvExporter"/> writes: device name, then serial number, then
     /// channel name.
     /// </summary>
