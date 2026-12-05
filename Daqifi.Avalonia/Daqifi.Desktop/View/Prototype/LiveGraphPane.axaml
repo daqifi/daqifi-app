@@ -687,7 +687,8 @@
                                                     Classes="legendStripe"
                                                     Classes.channelHidden="{Binding !Channel.IsVisible}"/>
 
-                                            <!-- Channel name + device serial -->
+                                            <!-- Channel name, and the short device name only when
+                                                 more than one device streams (issue #776) -->
                                             <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                                 <TextBlock Text="{Binding Channel.Name}"
                                                            FontSize="12"
@@ -695,9 +696,11 @@
                                                            TextTrimming="CharacterEllipsis"
                                                            Classes="legendName"
                                                            Classes.channelHidden="{Binding !Channel.IsVisible}"/>
-                                                <TextBlock Text="{Binding Channel.DeviceSerialNo, Converter={StaticResource SerialDisplay}}"
+                                                <TextBlock Text="{Binding DeviceLabel}"
+                                                           IsVisible="{Binding DeviceLabel, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
                                                            FontSize="9"
                                                            Foreground="{DynamicResource TextTertiary}"
+                                                           TextTrimming="CharacterEllipsis"
                                                            Margin="0,2,0,0"/>
                                             </StackPanel>
 

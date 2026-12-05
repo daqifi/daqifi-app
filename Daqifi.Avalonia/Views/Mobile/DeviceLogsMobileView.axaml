@@ -19,9 +19,10 @@
        template declares nothing: its scope is inferred from DeviceFiles, and the Import button's
        $parent[ItemsControl].DataContext reaches back out to the view model on its own.
 
-       The device combo's DisplayMemberBinding is a third inferred scope: it resolves against
-       ConnectedDevices' item type (IStreamingDevice), not against the DataType above. It is not
-       decoration (#462) — a ComboBox told neither DisplayMemberBinding nor ItemTemplate renders
+       The device combo's ItemTemplate is a third inferred scope: it resolves against
+       ConnectedDevices' item type (IStreamingDevice), not against the DataType above. It shows
+       "<short name> · USB/WiFi" with the serial as its tooltip, like the desktop picker (#776).
+       It is not decoration (#462) — a ComboBox told neither DisplayMemberBinding nor ItemTemplate renders
        each item with ToString(), and only DaqifiStreamingDevice (WiFi) overrides that. On
        UsbStreamingDevice the dropdown read
        "Daqifi.Desktop.Device.UsbDevice.UsbStreamingDevice". -->
@@ -40,8 +41,14 @@
             <TextBlock Text="CONNECTED DEVICE" Classes="sectionLabel" />
             <ComboBox HorizontalAlignment="Stretch"
                       ItemsSource="{Binding ConnectedDevices}"
-                      SelectedItem="{Binding SelectedDevice}"
-                      DisplayMemberBinding="{Binding DeviceDisplayName}" />
+                      SelectedItem="{Binding SelectedDevice}">
+              <ComboBox.ItemTemplate>
+                <DataTemplate>
+                  <TextBlock Text="{Binding PickerLabel}"
+                             ToolTip.Tip="{Binding DeviceSerialNo, Converter={StaticResource SerialDisplay}}" />
+                </DataTemplate>
+              </ComboBox.ItemTemplate>
+            </ComboBox>
             <StackPanel Orientation="Horizontal" Spacing="6"
                         IsVisible="{Binding SelectedDevice, Converter={x:Static ObjectConverters.IsNotNull}}">
               <Border Classes="chip">

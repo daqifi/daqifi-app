@@ -318,6 +318,13 @@ public partial class PlotLogger : ObservableObject, ILogger
         set { _loggedChannels = value; OnPropertyChanged(); }
     }
 
+    /// <summary>
+    /// The decimals the analog axis labels prefer ("Y-axis decimals"). The axis spaces its ticks no
+    /// closer than <c>10^-Precision</c> while that still leaves two ticks in view, so its labels fit
+    /// in that many decimals; zoomed in further, it uses a finer step and the decimals that step
+    /// needs (issue #781, <see cref="AnalogAxis.PreferredMinimumStep"/>). Before, the labels were
+    /// rounded to this many decimals, which gave two ticks the same label when they were closer.
+    /// </summary>
     // @port: Daqifi.Desktop.Logger.PlotLogger.Precision
     public int Precision
     {
@@ -325,12 +332,15 @@ public partial class PlotLogger : ObservableObject, ILogger
         set
         {
             _precision = value;
-            PlotModel.Axes[0].StringFormat = "0." + new string('#', _precision);
+            ((AnalogAxis)PlotModel.Axes[0]).PreferredMinimumStep = MinimumStepFor(_precision);
             PlotModel.InvalidatePlot(true);
             OnPropertyChanged();
             SaveSettings();
         }
     }
+
+    /// <summary>The finest analog tick spacing whose labels fit in <paramref name="decimals"/> decimals.</summary>
+    private static double MinimumStepFor(int decimals) => Math.Pow(10, -decimals);
 
     // @port: Daqifi.Desktop.Logger.PlotLogger.ShowingMajorXAxisGrid
     public bool ShowingMajorXAxisGrid
@@ -414,7 +424,7 @@ public partial class PlotLogger : ObservableObject, ILogger
         LoggedPoints = [];
         PlotModel = new PlotModel();
 
-        var analogAxis = new LinearAxis
+        var analogAxis = new AnalogAxis
         {
             Position = AxisPosition.Left,
             TickStyle = TickStyle.None,
@@ -424,7 +434,7 @@ public partial class PlotLogger : ObservableObject, ILogger
             TitleFontWeight = FontWeights.Bold,
             MinimumPadding = 0.1,
             MaximumPadding = 0.1,
-            StringFormat= "0.####",
+            PreferredMinimumStep = MinimumStepFor(_precision),
             AxisDistance = 5,
             Key = "Analog",
             Title = "Analog (V)"
@@ -448,8 +458,10 @@ public partial class PlotLogger : ObservableObject, ILogger
             MinimumPadding = 0.1,
             MaximumPadding = 0.1,
             AxisDistance = 5,
-            Key = "Digital",
-            Title = "Digital"
+            Key = PlotModelFactory.DIGITAL_AXIS_KEY,
+            Title = "Digital",
+            // Hidden until a digital channel streams (issue #776).
+            IsAxisVisible = false
         };
 
         // The same axis as the Logged Data plot, so the two read time the same way: issue #585.
@@ -727,7 +739,7 @@ public partial class PlotLogger : ObservableObject, ILogger
         newLineSeries.YAxisKey = channelType switch
         {
             ChannelType.Analog => "Analog",
-            ChannelType.Digital => "Digital",
+            ChannelType.Digital => PlotModelFactory.DIGITAL_AXIS_KEY,
             _ => newLineSeries.YAxisKey
         };
 
@@ -740,6 +752,7 @@ public partial class PlotLogger : ObservableObject, ILogger
         // transport thread down if the two ever fall out of step.
         _rawSeriesColors[key] = newColor;
         PlotModel.Series.Add(newLineSeries);
+        PlotModelFactory.ShowDigitalAxisOnlyWhenUsed(PlotModel);
     }
 
     private bool _firstRenderTickLogged;
@@ -941,6 +954,7 @@ public partial class PlotLogger : ObservableObject, ILogger
             LoggedPoints.Clear();
             _rawSeriesColors.Clear();
             PlotModel.Series.Clear();
+            PlotModelFactory.ShowDigitalAxisOnlyWhenUsed(PlotModel);
 
             // A new acquisition starts at the live edge, not in a view held over the last one.
             wasPaused = _isPaused;

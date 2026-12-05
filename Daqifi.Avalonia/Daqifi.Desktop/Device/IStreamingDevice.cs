@@ -144,6 +144,22 @@ public interface IStreamingDevice : IDevice
     string DeviceDisplayName { get; }
 
     /// <summary>
+    /// The short name the Live Graph legend shows (<see cref="DeviceLabels.For"/>): the friendly
+    /// name, else the device type and the last four characters of the serial (issue #776). An
+    /// implementation raises <c>PropertyChanged</c> for it when one of its parts changes.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    string ShortLabel { get; }
+
+    /// <summary>
+    /// <see cref="ShortLabel"/> and the connection, as the Device Logs picker shows it
+    /// (<see cref="DeviceLabels.WithConnection"/>): "Nyquist 1 E898 · USB". Raised with
+    /// <see cref="ShortLabel"/>.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    string PickerLabel { get; }
+
+    /// <summary>
     /// Gets the device's user-defined friendly name (<c>friendly_device_name</c> in the
     /// protobuf message), or an empty string when none is set. Populated from the device's
     /// <c>SYSTem:SYSInfoPB?</c> info response, which Core requests once during connect — not

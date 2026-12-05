@@ -200,6 +200,7 @@
                     <prototype:ChannelTileToggle Grid.ColumnSpan="2"
                                                  Classes="channelTileToggle"
                                                  Classes.withDevice="{Binding ShowDeviceLabel}"
+                                                 Classes.customName="{Binding HasCustomName}"
                                                  Theme="{StaticResource ChannelTileToggleTheme}"
                                                  IsChecked="{Binding IsActive, Mode=OneWay}"
                                                  AutomationProperties.AutomationId="{Binding Name}"
@@ -215,12 +216,37 @@
                     <Rectangle Grid.Column="0" Fill="{Binding StripeBrush}" IsHitTestVisible="False"/>
                     <Grid Grid.Column="1" Margin="12,10,10,10">
                         <StackPanel>
-                            <TextBlock Text="{Binding Name}"
-                                       Foreground="{DynamicResource TextPrimary}"
-                                       FontFamily="Consolas"
-                                       FontSize="20"
-                                       FontWeight="Medium"
-                                       IsHitTestVisible="False"/>
+                            <!-- The name has its own column, which ends before the ACTIVE pill, so
+                                 the pill never covers it (issue #779). A name the user typed is
+                                 smaller and takes up to two lines (one when the device label also
+                                 shows), then ends in an ellipsis; the tile's tooltip shows it in full. -->
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock Text="{Binding Name}"
+                                           Classes="tileName"
+                                           Classes.customName="{Binding HasCustomName}"
+                                           Classes.withDevice="{Binding ShowDeviceLabel}"
+                                           Foreground="{DynamicResource TextPrimary}"
+                                           FontFamily="Consolas"
+                                           FontWeight="Medium"
+                                           TextTrimming="CharacterEllipsis"
+                                           IsHitTestVisible="False"/>
+                                <!-- The same ACTIVE pill the mobile tile shows (issue #494). It replaces an
+                                     upstream "×" badge that read as "close", and whose tooltip could never
+                                     show because the badge is not hit-testable. -->
+                                <Border Grid.Column="1"
+                                        VerticalAlignment="Top"
+                                        Background="{DynamicResource SurfaceActive}"
+                                        CornerRadius="8"
+                                        Padding="6,1"
+                                        Margin="4,-2,-2,0"
+                                        IsVisible="{Binding IsActive}"
+                                        IsHitTestVisible="False">
+                                    <TextBlock Text="ACTIVE"
+                                               Foreground="{DynamicResource StatusGreen}"
+                                               FontSize="9"
+                                               FontWeight="SemiBold"/>
+                                </Border>
+                            </Grid>
                             <StackPanel Orientation="Horizontal"
                                         Margin="0,2,0,0"
                                         IsVisible="{Binding ShowValue}">
@@ -248,13 +274,17 @@
                                               IsVisible="{Binding ShowDriveToggle}"/>
                             </StackPanel>
                         </StackPanel>
+                        <!-- The right margin keeps the labels clear of the gear. -->
                         <StackPanel HorizontalAlignment="Left"
                                     VerticalAlignment="Bottom"
+                                    Margin="0,0,22,0"
                                     IsHitTestVisible="False">
-                            <TextBlock Text="{Binding TypeLabel}"
+                            <!-- "AI5 · ANALOG IN" once the name no longer shows the pin (issue #779). -->
+                            <TextBlock Text="{Binding FooterLabel}"
                                        Foreground="{DynamicResource TextTertiary}"
                                        FontSize="9"
-                                       FontWeight="SemiBold"/>
+                                       FontWeight="SemiBold"
+                                       TextTrimming="CharacterEllipsis"/>
                             <TextBlock Text="{Binding DeviceName}"
                                        Foreground="{DynamicResource TextTertiary}"
                                        FontSize="9"
@@ -262,22 +292,6 @@
                                        Margin="0,2,0,0"
                                        IsVisible="{Binding ShowDeviceLabel}"/>
                         </StackPanel>
-                        <!-- The same ACTIVE pill the mobile tile shows (issue #494). It replaces an
-                             upstream "×" badge that read as "close", and whose tooltip could never
-                             show because the badge is not hit-testable. -->
-                        <Border HorizontalAlignment="Right"
-                                VerticalAlignment="Top"
-                                Background="{DynamicResource SurfaceActive}"
-                                CornerRadius="8"
-                                Padding="6,1"
-                                Margin="0,-2,-2,0"
-                                IsVisible="{Binding IsActive}"
-                                IsHitTestVisible="False">
-                            <TextBlock Text="ACTIVE"
-                                       Foreground="{DynamicResource StatusGreen}"
-                                       FontSize="9"
-                                       FontWeight="SemiBold"/>
-                        </Border>
                         <Button AutomationProperties.Name="Channel settings" HorizontalAlignment="Right"
                                 VerticalAlignment="Bottom"
                                 Width="22" Height="22"
@@ -406,6 +420,26 @@
             <Setter Property="Opacity" Value="0.55"/>
             <Setter Property="Cursor" Value="No"/>
             <Setter Property="ToolTip.Tip" Value="Channel selection is locked while logging is active."/>
+        </Style>
+
+        <!-- A name the user typed (issue #779): smaller than the 20 px pin name, so a short
+             sensor name fits, and up to two lines, then an ellipsis. With the device label also
+             in the footer there is room for one line only. The tile's tooltip shows the full
+             name, because the text itself takes no pointer. The 20 px size is a style, not a
+             local value, because a local value beats every style setter. -->
+        <Style Selector="TextBlock.tileName">
+            <Setter Property="FontSize" Value="20"/>
+        </Style>
+        <Style Selector="TextBlock.tileName.customName">
+            <Setter Property="FontSize" Value="14"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="MaxLines" Value="2"/>
+        </Style>
+        <Style Selector="TextBlock.tileName.customName.withDevice">
+            <Setter Property="MaxLines" Value="1"/>
+        </Style>
+        <Style Selector="prototype|ChannelTileToggle.customName" x:DataType="vm:ChannelTileViewModel">
+            <Setter Property="ToolTip.Tip" Value="{Binding Name}"/>
         </Style>
 
         <!-- The tile toggle's accessible name: the channel name and its state, as a screen reader
