@@ -318,19 +318,26 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
     private bool _applyingRememberedRate;
 
     /// <summary>
-    /// The rate a profile activation put on the device after the last connect or pick; <c>null</c>
-    /// when there is none. Every start asks for it instead of the picker rate: the order is the
-    /// default, then the remembered rate, then a profile (#770). It is kept across starts, apart
-    /// from the cap a start applies, until a pick (the newer choice), another profile or a
-    /// reconnect replaces it. The picker cannot always show it, because it offers only a few rates.
+    /// The rate every start of this connection asks for. Set by the connect (the remembered rate,
+    /// or else the picker rate), by a pick, and by a profile activation, whichever came last: the
+    /// order is the default, then the remembered rate, then a profile, and a pick after a profile
+    /// is the newer choice (#770). The picker cannot always show it, because it offers only a few
+    /// rates.
     /// </summary>
-    private int? _profileRate;
+    /// <remarks>
+    /// While no stream runs, the shell keeps the device rate equal to this value. A profile
+    /// activation writes the device rate directly, and a change is how the shell sees it; with the
+    /// two kept equal, a profile at the rate the device already holds raises no change and needs
+    /// none, because this value is already that rate.
+    /// </remarks>
+    private int _requestedRate = AbstractStreamingDevice.DefaultStreamingFrequency;
 
     /// <summary>
-    /// Set while a start is arming the device. The start lowers the rate to the cap of the enabled
-    /// channel set, and that is not a profile: the next start must ask for the requested rate again.
+    /// Set while the shell itself writes the device rate: the connect, a pick, the start (which
+    /// also lowers the rate to the cap of the enabled channel set) and the restore after a stream.
+    /// None of these is a profile.
     /// </summary>
-    private bool _startingStream;
+    private bool _shellWritesDeviceRate;
 
     private DaqifiSettings? _streamingFrequencyMemory;
 
@@ -345,25 +352,29 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
         set => _streamingFrequencyMemory = value;
     }
 
-    // A rate the user picks is remembered for the connected device, and as the rate for a device
-    // with none remembered (#770).
+    // A rate the user picks is the rate the next start asks for, and it is remembered for the
+    // connected device and as the rate for a device with none remembered (#770).
     partial void OnSampleRateChanged(int value)
     {
         if (_applyingRememberedRate) { return; }
-        _profileRate = null;
+        _requestedRate = value;
         StreamingFrequencyMemory.RememberStreamingFrequency(_connected?.DeviceSerialNo, value);
+        if (_connected is { } device && !IsStreaming)
+        {
+            WriteDeviceRate(device, value);
+        }
     }
 
     /// <summary>
-    /// Follows a rate that something other than the picker put on the connected device while no
-    /// stream runs: a profile activated in the Profiles pane. The start keeps that rate, and the
-    /// picker shows it when it offers it. It is not remembered as the user's choice.
+    /// Follows a rate that something other than the shell put on the connected device while no
+    /// stream runs: a profile activated in the Profiles pane. Every start asks for that rate, and
+    /// the picker shows it when it offers it. It is not remembered as the user's choice.
     /// </summary>
     private void OnDeviceRateChangedElsewhere(AbstractStreamingDevice device)
     {
-        if (_startingStream || IsStreaming) { return; }
+        if (_shellWritesDeviceRate || IsStreaming) { return; }
 
-        _profileRate = device.StreamingFrequency;
+        _requestedRate = device.StreamingFrequency;
         if (device.StreamingFrequency == SampleRate || !AvailableRates.Contains(device.StreamingFrequency)) { return; }
 
         _applyingRememberedRate = true;
@@ -377,24 +388,42 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
         }
     }
 
-    /// <summary>
-    /// Puts the rate the user last chose for <paramref name="device"/> (or else for any device) on
-    /// the picker when it connects (#770). A device the user never chose a rate for keeps the
-    /// picker's current rate.
-    /// </summary>
-    private void ApplyRememberedSampleRate(AbstractStreamingDevice device)
+    /// <summary>Writes the device rate as the shell, so the change is not taken for a profile.</summary>
+    private void WriteDeviceRate(AbstractStreamingDevice device, int hz)
     {
-        if (StreamingFrequencyMemory.RememberedStreamingFrequency(device.DeviceSerialNo) is not { } remembered) { return; }
-
-        _applyingRememberedRate = true;
+        _shellWritesDeviceRate = true;
         try
         {
-            SampleRate = PickerRateFor(remembered, device.MaxStreamingFrequency, AvailableRates);
+            device.StreamingFrequency = hz;
         }
         finally
         {
-            _applyingRememberedRate = false;
+            _shellWritesDeviceRate = false;
         }
+    }
+
+    /// <summary>
+    /// Starts a connection at the rate the user last chose for <paramref name="device"/> (or else
+    /// for any device), on the picker and on the device (#770). With none remembered, the picker's
+    /// current rate is used.
+    /// </summary>
+    private void ApplyRememberedSampleRate(AbstractStreamingDevice device)
+    {
+        if (StreamingFrequencyMemory.RememberedStreamingFrequency(device.DeviceSerialNo) is { } remembered)
+        {
+            _applyingRememberedRate = true;
+            try
+            {
+                SampleRate = PickerRateFor(remembered, device.MaxStreamingFrequency, AvailableRates);
+            }
+            finally
+            {
+                _applyingRememberedRate = false;
+            }
+        }
+
+        _requestedRate = SampleRate;
+        WriteDeviceRate(device, _requestedRate);
     }
 
     /// <summary>
@@ -809,7 +838,6 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
         }
         IsStreaming = false;
         ShowDeviceIdentity(device);
-        _profileRate = null;
         ApplyRememberedSampleRate(device);
         IsConnected = true;
         Status = $"Connected: {device.ShortLabel}  •  SN {(device.Metadata.SerialNumber is null ? "?" : DeviceSerials.ToDisplay(device.Metadata.SerialNumber))}"
@@ -846,8 +874,8 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
             return;
         }
 
-        // The picker rate, unless a profile set the device rate after the last connect or pick.
-        var rate = _profileRate ?? SampleRate;
+        // The connect, the last pick or the last profile, whichever came last.
+        var rate = _requestedRate;
         AppLogger.Instance.AddBreadcrumb(
             "ui", $"Tapped Start streaming — {analog.Count} channel(s) at {rate} Hz");
 
@@ -872,7 +900,7 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
         // enumeration below SNAPSHOTS DataChannels — Core's SyncChannelsFromCore replaces that
         // list in place with Clear() + AddRange() from its own thread, and enumerating it live
         // throws InvalidOperationException.
-        _startingStream = true;
+        _shellWritesDeviceRate = true;
         try
         {
             // Deselecting a channel between two streams did not actually turn it off. Stopping
@@ -951,7 +979,7 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
         }
         finally
         {
-            _startingStream = false;
+            _shellWritesDeviceRate = false;
         }
         IsStreaming = device.IsStreaming;
         if (!IsStreaming)
@@ -992,6 +1020,13 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
     {
         if (!value)
         {
+            // The start may have lowered the device rate to the cap of its channel set. Put the
+            // requested rate back, so the device and the request agree again until the next start.
+            if (_connected is { } device)
+            {
+                WriteDeviceRate(device, _requestedRate);
+            }
+
             EndRecording();
             StreamingStopped?.Invoke();
         }

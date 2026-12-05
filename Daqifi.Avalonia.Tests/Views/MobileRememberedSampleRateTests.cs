@@ -157,7 +157,41 @@ public sealed class MobileRememberedSampleRateTests : IDisposable
         _device.StreamingFrequency = 200;
         Stop();
 
+        Assert.Equal(250, _device.StreamingFrequency); // the request is back on the device
         Assert.Equal(250, RateAfterStart());
+    }
+
+    /// <summary>
+    /// A profile at the rate the device held before the connect assigns a value that, on a device
+    /// still at that rate, raises no change. The connect puts the remembered rate on the device, so
+    /// the profile is a change and wins.
+    /// </summary>
+    [Fact]
+    public void A_profile_at_the_default_rate_wins_over_the_remembered_rate()
+    {
+        _memory.RememberStreamingFrequency(Serial, 500);
+        Assert.Equal(AbstractStreamingDevice.DefaultStreamingFrequency, _device.StreamingFrequency);
+        _device.AdoptInto(_shell);
+        Assert.Equal(500, _device.StreamingFrequency);
+
+        ActivateProfileAt(AbstractStreamingDevice.DefaultStreamingFrequency);
+
+        Assert.Equal(AbstractStreamingDevice.DefaultStreamingFrequency, RateAfterStart());
+        Assert.Equal(500, _memory.RememberedStreamingFrequency(Serial));
+    }
+
+    [Fact]
+    public void A_profile_at_the_rate_the_device_holds_after_a_capped_stream_still_wins()
+    {
+        _device.AdoptInto(_shell);
+        _shell.SampleRate = 500;
+        Assert.Equal(500, RateAfterStart());
+        _device.StreamingFrequency = 200; // the cap of that stream
+        Stop();
+
+        ActivateProfileAt(200);
+
+        Assert.Equal(200, RateAfterStart());
     }
 
     [Fact]
