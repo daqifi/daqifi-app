@@ -221,6 +221,15 @@ public partial class ProfilesPaneViewModel : ObservableObject
 
     #region Constructor
     /// <summary>
+    /// Applies an active profile again when its board connects again (#829). Once per process, not
+    /// per pane: the desktop pane goes away with its tab and the phone makes a new pane each time
+    /// its Profiles view opens, but a board can reconnect at any time. A profile can only be active
+    /// after a pane activated it, so the hook is in place before it is needed.
+    /// </summary>
+    static ProfilesPaneViewModel() =>
+        ConnectionManager.Instance.PropertyChanged += OnConnectedDevicesChanged;
+
+    /// <summary>
     /// Wires up commands, subscribes to <see cref="LoggingManager"/> and profile
     /// collection events, and seeds the initial <see cref="HasProfiles"/> /
     /// <see cref="ActiveProfileName"/> state.
@@ -273,6 +282,20 @@ public partial class ProfilesPaneViewModel : ObservableObject
     {
         if (e.PropertyName == nameof(Profile.IsProfileActive))
             RefreshActiveProfileName();
+    }
+
+    // Downstream-only: no upstream counterpart.
+    private static void OnConnectedDevicesChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != nameof(ConnectionManager.ConnectedDevices)) return;
+        try
+        {
+            ReapplyActiveProfiles();
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Instance.Warning(ex, "Could not apply the active profile again to a device that connected.");
+        }
     }
 
     // @port: Daqifi.Desktop.ViewModels.ProfilesPaneViewModel.OnLoggingManagerPropertyChanged
@@ -616,19 +639,61 @@ public partial class ProfilesPaneViewModel : ObservableObject
     // @port: Daqifi.Desktop.ViewModels.ProfilesPaneViewModel.ApplyProfileToDevices
     private void ApplyProfileToDevices(Profile profile, Dictionary<ProfileDevice, IStreamingDevice> matches)
     {
-        foreach (var (pd, device) in matches)
-        {
-            ClearDevice(device);
-            var channels = ResolveChannels(pd, device);
-            device.StreamingFrequency = pd.SamplingFrequency;
-            device.AddChannels(channels);
-            foreach (var ch in channels) LoggingManager.Instance.Subscribe(ch);
-        }
+        foreach (var (pd, device) in matches) ApplyEntry(pd, device);
 
         profile.ActivatedDevices.Clear();
         profile.ActivatedDevices.AddRange(matches.Values);
         profile.IsProfileActive = true;
         _logger.AddBreadcrumb("profile", $"Profile activated: {profile.Name}");
+    }
+
+    /// <summary>Apply one profile entry to its device: clear it, set the rate, add and subscribe the channels.</summary>
+    // Downstream-only: extracted from ApplyProfileToDevices so a reconnect can apply one device again.
+    private static void ApplyEntry(ProfileDevice pd, IStreamingDevice device)
+    {
+        ClearDevice(device);
+        var channels = ResolveChannels(pd, device);
+        device.StreamingFrequency = pd.SamplingFrequency;
+        device.AddChannels(channels);
+        foreach (var ch in channels) LoggingManager.Instance.Subscribe(ch);
+    }
+
+    /// <summary>
+    /// Apply each active profile again to a board that its activation configured and that has
+    /// connected again (<see cref="IsSameBoard"/>), and record the new device object in
+    /// <see cref="Profile.ActivatedDevices"/>. The active flag does not change (#829).
+    /// </summary>
+    /// <remarks>
+    /// A reconnect makes a new device object that starts with no channel on, so without this the
+    /// pane said ACTIVE over a board that did not run the profile. A device that is already in
+    /// <see cref="Profile.ActivatedDevices"/> is skipped, so a later change of the device list does
+    /// not clear it again. A board with no serial number and no MAC address is only ever the same
+    /// device object, so it is not found again; the user activates the profile again for it.
+    /// <para>
+    /// On the desktop this runs after <c>ConnectionManager.Connect</c> has put its start rate on
+    /// the device (the rate is set before the device is listed), so the profile rate wins.
+    /// </para>
+    /// </remarks>
+    // Downstream-only: no upstream counterpart.
+    private static void ReapplyActiveProfiles()
+    {
+        foreach (var profile in LoggingManager.Instance.SubscribedProfiles.Where(p => p.IsProfileActive).ToList())
+        {
+            var returned = ConnectionManager.Instance.ConnectedDevices.ToList()
+                .Where(cd => !profile.ActivatedDevices.Any(activated => ReferenceEquals(activated, cd))
+                             && profile.ActivatedDevices.Any(activated => IsSameBoard(activated, cd)))
+                .ToList();
+            if (returned.Count == 0) continue;
+
+            foreach (var (pd, device) in MatchProfileToConnected(profile)
+                         .Where(m => returned.Any(r => ReferenceEquals(r, m.Value))))
+            {
+                ApplyEntry(pd, device);
+                profile.ActivatedDevices.RemoveAll(activated => IsSameBoard(activated, device));
+                profile.ActivatedDevices.Add(device);
+                AppLogger.Instance.AddBreadcrumb("profile", $"Profile applied again: {profile.Name} on {device.DeviceDisplayName}");
+            }
+        }
     }
 
     /// <summary>
