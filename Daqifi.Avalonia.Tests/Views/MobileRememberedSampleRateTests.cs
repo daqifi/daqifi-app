@@ -13,7 +13,7 @@ namespace Daqifi.Avalonia.Tests.Views;
 
 /// <summary>
 /// Issue #770 on the phone: the rate the user picks is remembered, and the next connect puts it on
-/// the picker, held to a rate the picker offers and the device can run.
+/// the device and the picker, held to the device maximum. A profile comes after it.
 /// </summary>
 /// <remarks>
 /// The device setup is the one <c>MobileShellChannelIdentityTests</c> uses. In the
@@ -60,15 +60,16 @@ public sealed class MobileRememberedSampleRateTests : IDisposable
         try { Directory.Delete(_directory, recursive: true); } catch { /* best-effort cleanup */ }
     }
 
-    [Theory]
-    [InlineData(500, 22000, 500)]
-    [InlineData(5000, 22000, 1000)] // above every offered rate
-    [InlineData(5000, 200, 200)] // above the device maximum
-    [InlineData(250, 22000, 200)] // between two offered rates
-    [InlineData(5, 22000, 10)] // below every offered rate
-    public void The_picker_gets_the_highest_offered_rate_that_fits(int rememberedHz, int deviceMaxHz, int expected)
+    [Fact]
+    public void A_remembered_rate_above_the_device_maximum_starts_at_the_maximum()
     {
-        Assert.Equal(expected, MobileShellViewModel.PickerRateFor(rememberedHz, deviceMaxHz, _shell.AvailableRates));
+        _memory.RememberStreamingFrequency(Serial, 5000);
+
+        _device.AdoptInto(_shell);
+
+        Assert.Equal(1000, _shell.SampleRate);
+        Assert.Equal(1000, RateAfterStart());
+        Assert.Equal(5000, _memory.RememberedStreamingFrequency(Serial));
     }
 
     [Fact]
@@ -117,15 +118,53 @@ public sealed class MobileRememberedSampleRateTests : IDisposable
     }
 
     [Fact]
-    public void A_profile_rate_the_picker_does_not_offer_still_wins_at_the_start()
+    public void A_custom_profile_rate_is_shown_on_the_picker_and_wins_at_the_start()
     {
         _memory.RememberStreamingFrequency(Serial, 500);
         _device.AdoptInto(_shell);
 
         ActivateProfileAt(250);
 
+        // The picker shows the exact rate the start uses, not the nearest standard rate.
+        Assert.Equal(250, _shell.SampleRate);
+        Assert.Contains(250, _shell.AvailableRates);
         Assert.Equal(250, RateAfterStart());
         Assert.Equal(500, _memory.RememberedStreamingFrequency(Serial));
+    }
+
+    [Fact]
+    public void A_standard_rate_picked_over_a_custom_profile_rate_wins_at_the_start()
+    {
+        _device.AdoptInto(_shell);
+        ActivateProfileAt(250);
+
+        _shell.SampleRate = 200;
+
+        Assert.Equal(200, RateAfterStart());
+        Assert.Equal(200, _memory.RememberedStreamingFrequency(Serial));
+    }
+
+    [Fact]
+    public void A_later_standard_profile_rate_removes_the_earlier_custom_rate_from_the_picker()
+    {
+        _device.AdoptInto(_shell);
+        ActivateProfileAt(250);
+
+        ActivateProfileAt(10);
+
+        Assert.Equal(10, _shell.SampleRate);
+        Assert.Equal([10, 50, 100, 200, 500, 1000], _shell.AvailableRates);
+    }
+
+    [Fact]
+    public void A_custom_profile_rate_that_applies_on_reconnect_is_shown_on_the_picker()
+    {
+        _memory.RememberStreamingFrequency(Serial, 500);
+
+        WithProfileAppliedOnListing(250, () => _device.AdoptInto(_shell));
+
+        Assert.Equal(250, _shell.SampleRate);
+        Assert.Equal(250, RateAfterStart());
     }
 
     private void Stop()

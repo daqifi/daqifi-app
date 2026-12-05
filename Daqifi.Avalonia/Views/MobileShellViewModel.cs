@@ -306,7 +306,14 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
     // Shared sample rate (Hz) for every enabled channel; DAQiFi streams all
     // enabled channels at one rate. Starts at the desktop default (#770), which
     // must stay one of AvailableRates or the picker shows no selection.
-    public int[] AvailableRates { get; } = [10, 50, 100, 200, 500, 1000];
+    private static readonly int[] StandardRates = [10, 50, 100, 200, 500, 1000];
+
+    /// <summary>
+    /// The rates the picker offers: <see cref="StandardRates"/>, plus the requested rate when a
+    /// profile set one that is not standard (for example 250 Hz), so the picker shows the exact rate
+    /// the next start uses (#770).
+    /// </summary>
+    public ObservableCollection<int> AvailableRates { get; } = new(StandardRates);
 
     [ObservableProperty]
     private int _sampleRate = AbstractStreamingDevice.DefaultStreamingFrequency;
@@ -368,23 +375,53 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
     /// <summary>
     /// Follows a rate that something other than the shell put on the connected device while no
     /// stream runs: a profile activated in the Profiles pane. Every start asks for that rate, and
-    /// the picker shows it when it offers it. It is not remembered as the user's choice.
+    /// the picker shows it. It is not remembered as the user's choice.
     /// </summary>
+    /// <remarks>
+    /// The request is taken at once, on the thread of the change, so a start that follows cannot
+    /// miss it. The picker is updated on the UI thread: the device rate can also change on Core's
+    /// thread (a lower ceiling at hydration), and <see cref="AvailableRates"/> is bound.
+    /// </remarks>
     private void OnDeviceRateChangedElsewhere(AbstractStreamingDevice device)
     {
         if (_shellWritesDeviceRate || IsStreaming) { return; }
 
-        _requestedRate = device.StreamingFrequency;
-        if (device.StreamingFrequency == SampleRate || !AvailableRates.Contains(device.StreamingFrequency)) { return; }
+        var hz = device.StreamingFrequency;
+        _requestedRate = hz;
+        PostToUiThread(() =>
+        {
+            if (_requestedRate == hz) { ShowRateOnPicker(hz); }
+        });
+    }
 
+    /// <summary>
+    /// Selects <paramref name="hz"/> on the picker as the shell, not as a pick. A rate that is not
+    /// standard is added to <see cref="AvailableRates"/>, and an earlier one is removed, so the
+    /// user can still choose any standard rate over it. Call on the UI thread.
+    /// </summary>
+    private void ShowRateOnPicker(int hz)
+    {
+        if (!AvailableRates.Contains(hz))
+        {
+            var index = 0;
+            while (index < AvailableRates.Count && AvailableRates[index] < hz) { index++; }
+            AvailableRates.Insert(index, hz);
+        }
+
+        // Selected before an old extra is removed, so the picker never loses its selection.
         _applyingRememberedRate = true;
         try
         {
-            SampleRate = device.StreamingFrequency;
+            SampleRate = hz;
         }
         finally
         {
             _applyingRememberedRate = false;
+        }
+
+        foreach (var extra in AvailableRates.Where(rate => rate != hz && !StandardRates.Contains(rate)).ToList())
+        {
+            AvailableRates.Remove(extra);
         }
     }
 
@@ -426,35 +463,14 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
-    /// After the listing, the device holds the rate this connection starts at: the remembered rate,
-    /// or a profile that applied when the device was listed, or else the default. It becomes the
-    /// requested rate, and the picker shows it, or the nearest lower rate it offers.
+    /// After the listing, the device holds the rate this connection starts at: the remembered rate
+    /// (held to the device maximum), or a profile that applied when the device was listed, or else
+    /// the default. It becomes the requested rate, and the picker shows it exactly.
     /// </summary>
     private void TakeRequestedRateFromDevice(AbstractStreamingDevice device)
     {
         _requestedRate = device.StreamingFrequency;
-        _applyingRememberedRate = true;
-        try
-        {
-            SampleRate = PickerRateFor(device.StreamingFrequency, device.MaxStreamingFrequency, AvailableRates);
-        }
-        finally
-        {
-            _applyingRememberedRate = false;
-        }
-    }
-
-    /// <summary>
-    /// The picker rate for a remembered rate: the highest offered rate at or below both the
-    /// remembered rate and the device maximum, or the lowest offered rate when none is. The picker
-    /// shows no selection for a rate it does not offer, and a rate above the device maximum would
-    /// be lowered at the start anyway. The cap of the enabled channel set is applied at the start.
-    /// </summary>
-    internal static int PickerRateFor(int rememberedHz, int deviceMaxHz, int[] availableRates)
-    {
-        var limit = Math.Min(rememberedHz, deviceMaxHz);
-        var fitting = availableRates.Where(rate => rate <= limit).ToList();
-        return fitting.Count > 0 ? fitting.Max() : availableRates.Min();
+        ShowRateOnPicker(_requestedRate);
     }
 
     [RelayCommand]
