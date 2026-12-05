@@ -318,6 +318,12 @@ public partial class PlotLogger : ObservableObject, ILogger
         set { _loggedChannels = value; OnPropertyChanged(); }
     }
 
+    /// <summary>
+    /// The most decimals the analog axis labels may carry ("Y-axis decimals"). The axis never spaces
+    /// its ticks closer than <c>10^-Precision</c>, so its labels fit in that many decimals and still
+    /// differ from each other (issue #781). Before, the labels were rounded to this many decimals,
+    /// which gave two ticks the same label when they were closer than that.
+    /// </summary>
     // @port: Daqifi.Desktop.Logger.PlotLogger.Precision
     public int Precision
     {
@@ -325,12 +331,15 @@ public partial class PlotLogger : ObservableObject, ILogger
         set
         {
             _precision = value;
-            PlotModel.Axes[0].StringFormat = "0." + new string('#', _precision);
+            PlotModel.Axes[0].MinimumMajorStep = MinimumStepFor(_precision);
             PlotModel.InvalidatePlot(true);
             OnPropertyChanged();
             SaveSettings();
         }
     }
+
+    /// <summary>The smallest analog tick spacing whose labels fit in <paramref name="decimals"/> decimals.</summary>
+    private static double MinimumStepFor(int decimals) => Math.Pow(10, -decimals);
 
     // @port: Daqifi.Desktop.Logger.PlotLogger.ShowingMajorXAxisGrid
     public bool ShowingMajorXAxisGrid
@@ -414,7 +423,7 @@ public partial class PlotLogger : ObservableObject, ILogger
         LoggedPoints = [];
         PlotModel = new PlotModel();
 
-        var analogAxis = new LinearAxis
+        var analogAxis = new AnalogAxis
         {
             Position = AxisPosition.Left,
             TickStyle = TickStyle.None,
@@ -424,7 +433,7 @@ public partial class PlotLogger : ObservableObject, ILogger
             TitleFontWeight = FontWeights.Bold,
             MinimumPadding = 0.1,
             MaximumPadding = 0.1,
-            StringFormat= "0.####",
+            MinimumMajorStep = MinimumStepFor(_precision),
             AxisDistance = 5,
             Key = "Analog",
             Title = "Analog (V)"
