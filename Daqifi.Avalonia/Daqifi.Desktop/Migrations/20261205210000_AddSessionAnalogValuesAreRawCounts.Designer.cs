@@ -16,7 +16,7 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 namespace Daqifi.Desktop.Migrations;
 
 [DbContext(typeof(LoggingContext))]
-[Migration("20261205120000_AddSessionAnalogValuesAreRawCounts")]
+[Migration("20261205210000_AddSessionAnalogValuesAreRawCounts")]
 partial class AddSessionAnalogValuesAreRawCounts
 {
     /// <inheritdoc />
@@ -115,6 +115,9 @@ partial class AddSessionAnalogValuesAreRawCounts
                     .HasColumnType("INTEGER");
 
                 b.Property<string>("DeviceSerialNo")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Channels")
                     .HasColumnType("TEXT");
 
                 b.Property<string>("DeviceName")
