@@ -226,6 +226,7 @@ public sealed class FirmwareUpdateConfirmationTests : IDisposable
         Assert.Contains("Installed version: 3.8.0", message);
         Assert.Contains("New version: the file firmware.hex", message);
         Assert.Contains("approximately 1 minute", message);
+        Assert.Contains("The device restarts during the update.", message);
         Assert.Contains("Do not disconnect the USB cable", message);
         Assert.Contains("can erase the WiFi settings and the calibration", message);
     }
@@ -238,6 +239,32 @@ public sealed class FirmwareUpdateConfirmationTests : IDisposable
 
         Assert.Contains("Installed version: 3.8.0", message);
         Assert.Contains("New version: 3.9.0", message);
+    }
+
+    /// <summary>
+    /// Issue #774: the drawer's REINSTALL button runs the same command, so the prompt says what the
+    /// write is. Only the version the device already has is a reinstall; a file never is, because
+    /// the app cannot read its version.
+    /// </summary>
+    [Theory]
+    [InlineData("3.9.0", "3.9.0", "Reinstall firmware?")]
+    [InlineData("3.8.0", "3.9.0", "Update firmware?")]
+    [InlineData("3.10.0", "3.9.0", "Update firmware?")]
+    [InlineData("", "3.9.0", "Update firmware?")]
+    public void The_prompt_title_says_reinstall_only_for_the_installed_version(
+        string installed, string release, string expected)
+    {
+        _device.DeviceVersion = installed;
+
+        Assert.Equal(expected, FirmwareUpdateCoordinator.ConfirmTitleFor(_device, Release(release)));
+    }
+
+    [Fact]
+    public void A_file_is_never_a_reinstall()
+    {
+        _device.DeviceVersion = "3.9.0";
+
+        Assert.Equal("Update firmware?", FirmwareUpdateCoordinator.ConfirmTitleFor(_device, release: null));
     }
 
     /// <summary>

@@ -59,10 +59,15 @@ public class FirmwareUpdateAvailabilityTests : IDisposable
         Assert.False(pane.SelectedDeviceFirmwareIsCurrent);
         Assert.Equal("Installed 3.8.0. Version 3.9.0 is available.", pane.FirmwareStatusText);
         Assert.Equal("UPDATE TO 3.9.0", pane.UpdateFirmwareButtonText);
+        Assert.True(pane.ShowsFirmwareUpdateButton);
     }
 
+    /// <summary>
+    /// Issue #774: the drawer said "up to date" next to a primary INSTALL button for the same
+    /// version. Now an up-to-date device gets no primary button, only the small REINSTALL one.
+    /// </summary>
     [Fact]
-    public void A_current_device_says_it_is_up_to_date()
+    public void A_current_device_says_it_is_up_to_date_and_offers_no_primary_button()
     {
         var (shell, pane, _) = DrawerOpenOn("3.9.0", outdated: false);
         shell.SetLatestFirmwareRelease("3.9.0", "v3.9.0");
@@ -70,7 +75,35 @@ public class FirmwareUpdateAvailabilityTests : IDisposable
         Assert.False(pane.SelectedDeviceHasFirmwareUpdate);
         Assert.True(pane.SelectedDeviceFirmwareIsCurrent);
         Assert.Equal("Installed 3.9.0. Firmware is up to date.", pane.FirmwareStatusText);
-        Assert.Equal("INSTALL 3.9.0", pane.UpdateFirmwareButtonText);
+        Assert.False(pane.ShowsFirmwareUpdateButton);
+        Assert.Equal("REINSTALL 3.9.0", pane.ReinstallFirmwareButtonText);
+    }
+
+    /// <summary>
+    /// A device on a newer build is "current" too, but the release is older than what it has, so
+    /// the secondary button must not say REINSTALL.
+    /// </summary>
+    [Fact]
+    public void A_device_on_a_newer_build_is_offered_the_release_as_an_install_not_a_reinstall()
+    {
+        var (shell, pane, _) = DrawerOpenOn("3.10.0", outdated: false);
+        shell.SetLatestFirmwareRelease("3.9.0", "v3.9.0");
+
+        Assert.False(pane.ShowsFirmwareUpdateButton);
+        Assert.Equal("INSTALL 3.9.0", pane.ReinstallFirmwareButtonText);
+    }
+
+    /// <summary>A chosen file is a deliberate choice, so the primary button is back for it.</summary>
+    [Fact]
+    public void A_chosen_file_brings_back_the_primary_button_on_a_current_device()
+    {
+        var (shell, pane, _) = DrawerOpenOn("3.9.0", outdated: false);
+        shell.SetLatestFirmwareRelease("3.9.0", "v3.9.0");
+
+        shell.FirmwareFilePath = "/tmp/daqifi-774/firmware.hex";
+
+        Assert.True(pane.ShowsFirmwareUpdateButton);
+        Assert.Equal("UPDATE FROM FILE", pane.UpdateFirmwareButtonText);
     }
 
     /// <summary>
@@ -197,6 +230,7 @@ public class FirmwareUpdateAvailabilityTests : IDisposable
         Assert.False(pane.SelectedDeviceFirmwareIsCurrent);
         Assert.Equal("Installed 3.8.0.", pane.FirmwareStatusText);
         Assert.Equal("UPDATE", pane.UpdateFirmwareButtonText);
+        Assert.True(pane.ShowsFirmwareUpdateButton);
         Assert.Null(pane.FirmwareReleaseNotesUri);
     }
 
@@ -247,6 +281,8 @@ public class FirmwareUpdateAvailabilityTests : IDisposable
         Assert.Contains(nameof(DevicesPaneViewModel.SelectedDeviceFirmwareIsCurrent), announced);
         Assert.Contains(nameof(DevicesPaneViewModel.FirmwareStatusText), announced);
         Assert.Contains(nameof(DevicesPaneViewModel.UpdateFirmwareButtonText), announced);
+        Assert.Contains(nameof(DevicesPaneViewModel.ShowsFirmwareUpdateButton), announced);
+        Assert.Contains(nameof(DevicesPaneViewModel.ReinstallFirmwareButtonText), announced);
         Assert.Contains(nameof(DevicesPaneViewModel.FirmwareReleaseNotesUri), announced);
         Assert.Contains(nameof(DevicesPaneViewModel.FirmwareReleaseNotesText), announced);
     }
@@ -261,6 +297,7 @@ public class FirmwareUpdateAvailabilityTests : IDisposable
         shell.FirmwareFilePath = "/tmp/daqifi-569/firmware.hex";
 
         Assert.Contains(nameof(DevicesPaneViewModel.UpdateFirmwareButtonText), announced);
+        Assert.Contains(nameof(DevicesPaneViewModel.ShowsFirmwareUpdateButton), announced);
     }
 
     [Fact]
