@@ -98,8 +98,70 @@ public partial class ProfilesPaneViewModel : ObservableObject
     /// <summary>Name bound to the new-profile form.</summary>
     [ObservableProperty] private string _newProfileName = string.Empty;
 
-    /// <summary>Sampling frequency (Hz) bound to the new-profile form. Capped at 1000Hz in the UI.</summary>
-    [ObservableProperty] private int _newProfileFrequency = 1000;
+    private int _newProfileFrequency = AbstractStreamingDevice.DefaultStreamingFrequency;
+
+    /// <summary>
+    /// Sampling frequency (Hz) of the new-profile form: its FREQ box, and the slider at the nearest
+    /// stop. Held to 1 Hz .. <see cref="NewProfileMaxFrequency"/>; a held value is announced, so
+    /// the box shows the rate the form keeps, not the number that was typed (issue #798).
+    /// </summary>
+    public int NewProfileFrequency
+    {
+        get => _newProfileFrequency;
+        set
+        {
+            var held = Math.Clamp(value, 1, NewProfileMaxFrequency);
+            if (!SetProperty(ref _newProfileFrequency, held))
+            {
+                OnPropertyChanged();
+                return;
+            }
+            OnPropertyChanged(nameof(NewProfileFrequencySliderPosition));
+        }
+    }
+
+    private int _newProfileMaxFrequency = ProfileDevice.DefaultMaxSamplingFrequency;
+
+    /// <summary>
+    /// The top of the new-profile form's rate range: the highest maximum of the connected devices
+    /// when the form opens, or <see cref="ProfileDevice.DefaultMaxSamplingFrequency"/> with none.
+    /// A device with a lower maximum clamps the rate when the profile is applied.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    public int NewProfileMaxFrequency
+    {
+        get => _newProfileMaxFrequency;
+        private set
+        {
+            if (SetProperty(ref _newProfileMaxFrequency, Math.Max(1, value)))
+            {
+                // The maximum first: a slider coerces a new position to its old maximum.
+                OnPropertyChanged(nameof(NewProfileFrequencySliderMaximum));
+                OnPropertyChanged(nameof(NewProfileFrequencySliderPosition));
+            }
+        }
+    }
+
+    /// <summary>
+    /// The new-profile form's FREQ slider position: the index of a
+    /// <see cref="FrequencySliderStops"/> stop up to <see cref="NewProfileMaxFrequency"/>, so 10,
+    /// 100 and 1000 Hz are each one step (issue #798). A typed rate between two stops shows at the
+    /// nearest stop and is not replaced when the slider writes that position back.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    public int NewProfileFrequencySliderPosition
+    {
+        get => FrequencySliderStops.PositionOf(NewProfileFrequency, FrequencySliderStops.For(NewProfileMaxFrequency));
+        set
+        {
+            if (value == NewProfileFrequencySliderPosition) return;
+            NewProfileFrequency = FrequencySliderStops.RateAt(value, FrequencySliderStops.For(NewProfileMaxFrequency));
+        }
+    }
+
+    /// <summary>The last new-profile slider position: the stop that is <see cref="NewProfileMaxFrequency"/>.</summary>
+    // Downstream-only: no upstream counterpart.
+    public int NewProfileFrequencySliderMaximum => FrequencySliderStops.For(NewProfileMaxFrequency).Length - 1;
     #endregion
 
     #region Public Properties
@@ -351,7 +413,12 @@ public partial class ProfilesPaneViewModel : ObservableObject
         SelectedProfile = null;
         IsNewProfile = true;
         NewProfileName = $"DAQiFi Profile {DateTime.Now:M/d/yyyy h:mm tt}";
-        NewProfileFrequency = 1000;
+        // Issue #798: the device default (100 Hz), held to the connected devices' maximum.
+        NewProfileMaxFrequency = ConnectionManager.Instance.ConnectedDevices
+            .Select(device => device.MaxStreamingFrequency)
+            .DefaultIfEmpty(ProfileDevice.DefaultMaxSamplingFrequency)
+            .Max();
+        NewProfileFrequency = AbstractStreamingDevice.DefaultStreamingFrequency;
 
         foreach (var item in NewDeviceItems)
             item.PropertyChanged -= OnNewDeviceItemPropertyChanged;

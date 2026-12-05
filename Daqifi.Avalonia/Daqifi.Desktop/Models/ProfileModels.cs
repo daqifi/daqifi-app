@@ -5,6 +5,7 @@
 
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
+using Daqifi.Desktop.ViewModels;
 
 namespace Daqifi.Desktop.Models;
 
@@ -57,6 +58,8 @@ public partial class ProfileDevice : ObservableObject
     [ObservableProperty]
     private string macAddress;
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SamplingFrequencyInput))]
+    [NotifyPropertyChangedFor(nameof(SamplingFrequencySliderPosition))]
     private int samplingFrequency;
     [ObservableProperty]
     private List<ProfileChannel> channels;
@@ -95,8 +98,65 @@ public partial class ProfileDevice : ObservableObject
     public int MaxSamplingFrequency
     {
         get => _maxSamplingFrequency;
-        private set => SetProperty(ref _maxSamplingFrequency, value);
+        private set
+        {
+            if (SetProperty(ref _maxSamplingFrequency, value))
+            {
+                OnPropertyChanged(nameof(SamplingFrequencySliderMaximum));
+            }
+        }
     }
+
+    /// <summary>
+    /// The FREQ box in the profile editor (issue #798): <see cref="SamplingFrequency"/>, held to
+    /// 1 Hz .. <see cref="MaxSamplingFrequency"/>, so it takes any exact rate the slider range holds.
+    /// </summary>
+    /// <remarks>
+    /// The box does not raise the ceiling. The editor has no device to read a higher ceiling from;
+    /// see <see cref="MaxSamplingFrequency"/>. A held value is announced, so the box shows the rate
+    /// the profile keeps, not the number that was typed.
+    /// </remarks>
+    // Downstream-only: no upstream counterpart.
+    public int SamplingFrequencyInput
+    {
+        get => SamplingFrequency;
+        set
+        {
+            var held = Math.Clamp(value, 1, MaxSamplingFrequency);
+            if (held == SamplingFrequency)
+            {
+                OnPropertyChanged();
+                return;
+            }
+            SamplingFrequency = held;
+        }
+    }
+
+    /// <summary>
+    /// The FREQ slider's position in the profile editor: the index of a
+    /// <see cref="FrequencySliderStops"/> stop, from 0 (1 Hz) to
+    /// <see cref="SamplingFrequencySliderMaximum"/> (<see cref="MaxSamplingFrequency"/>), so 10, 100
+    /// and 1000 Hz are each one step (issue #798).
+    /// </summary>
+    /// <remarks>
+    /// A stored rate between two stops (150 Hz) shows at the nearest stop. The slider writes that
+    /// position back when it renders; the guard ignores it, so opening the editor does not replace
+    /// the stored rate with the stop. The FREQ box can select that rate again.
+    /// </remarks>
+    // Downstream-only: no upstream counterpart.
+    public int SamplingFrequencySliderPosition
+    {
+        get => FrequencySliderStops.PositionOf(SamplingFrequency, FrequencySliderStops.For(MaxSamplingFrequency));
+        set
+        {
+            if (value == SamplingFrequencySliderPosition) return;
+            SamplingFrequency = FrequencySliderStops.RateAt(value, FrequencySliderStops.For(MaxSamplingFrequency));
+        }
+    }
+
+    /// <summary>The last FREQ slider position: the stop that is <see cref="MaxSamplingFrequency"/>.</summary>
+    // Downstream-only: no upstream counterpart.
+    public int SamplingFrequencySliderMaximum => FrequencySliderStops.For(MaxSamplingFrequency).Length - 1;
 
     /// <summary>
     /// Lifts <see cref="MaxSamplingFrequency"/> to cover a rate the profile has taken on — from
