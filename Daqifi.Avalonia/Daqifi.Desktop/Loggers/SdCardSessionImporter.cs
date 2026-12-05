@@ -140,41 +140,61 @@ public class SdCardSessionImporter : ISdCardSessionImporter
     /// <param name="parsed">The file as Core parsed it with no configuration override.</param>
     /// <param name="ct">Cancels the reads.</param>
     /// <remarks>
-    /// Core 2.0 scales a raw count (<c>analog_in_data</c>) with the configuration and passes a float
-    /// (<c>analog_in_data_float</c>, already volts) through unchanged, but marks both as
-    /// <see cref="SdCardAnalogValueUnit.RawAdcCodes"/> (daqifi-core#1089). So the file is parsed a
-    /// second time with a probe configuration that changes every raw count: a full scale of 2 halves
-    /// it, and the first channel also gets an offset of 1, in case the file states coefficients of
-    /// its own (they win over the probe's). The first analog entry of each parse is compared: any
-    /// value changed means raw counts, all unchanged means floats. A whole-number float (a constant
-    /// 2.0 V) stays a float. Each parse reads only up to the first analog entry. Remove this when
-    /// Core reports the unit of a float value.
+    /// <para>Core 2.0 scales a raw count (<c>analog_in_data</c>) with the configuration and passes a
+    /// float (<c>analog_in_data_float</c>, already volts) through unchanged, but marks both as
+    /// <see cref="SdCardAnalogValueUnit.RawAdcCodes"/> (daqifi-core#1089). Core's frame reader is
+    /// internal, and a copy of it would have to repeat its noise recovery and end-of-file marker
+    /// handling. So the file is parsed again with probe configurations, and the first analog entry
+    /// of each parse is compared with the one before: any value changed means raw counts, all
+    /// unchanged means floats. Each parse reads only up to the first analog entry.</para>
+    /// <para>The first probe gives every channel full scale 1, slope 1 and offset 1, so a raw count
+    /// <c>r</c> becomes <c>r + 1</c>: it changes for every value, so no first reading can hide it
+    /// (review of #812: a single-offset probe left code 2 unchanged). That holds for every log a
+    /// firmware writes, because none states coefficients without a resolution. If a file did, its
+    /// coefficients would win over the probe's, so the second probe also halves the full scale: a
+    /// count changes between the two unless its scaled value is 0. A whole-number float (a constant
+    /// 2.0 V) stays a float. Remove this when Core reports the unit of a float value.</para>
     /// </remarks>
     internal static async Task<bool?> ProtobufHoldsRawCountsAsync(
         string filePath, SdCardLogSession parsed, CancellationToken ct)
     {
-        var probe = new SdCardDeviceConfiguration
-        {
-            AnalogPortCount = 0,
-            DigitalPortCount = 0,
-            TimestampFrequencyHz = 0,
-            DeviceSerialNumber = null,
-            DevicePartNumber = null,
-            FirmwareVersion = null,
-            CalibrationValues = [(1.0, 1.0)],
-            FullScaleCount = 2,
-        };
-
         try
         {
-            if (await FirstAnalogValuesAsync(parsed, ct) is not { } asParsed)
+            if (await FirstAnalogValuesAsync(parsed, ct) is not { } previous)
             {
                 return null;
             }
 
-            var probed = await SdCardLogFile.ParseFileAsync(
-                filePath, new SdCardParseOptions { ConfigurationOverride = probe }, ct);
-            return await FirstAnalogValuesAsync(probed, ct) is { } scaled ? !scaled.SequenceEqual(asParsed) : null;
+            var offsets = Enumerable.Repeat((1.0, 1.0), previous.Count).ToArray();
+            foreach (var fullScale in new uint[] { 1, 2 })
+            {
+                var probe = new SdCardDeviceConfiguration
+                {
+                    AnalogPortCount = 0,
+                    DigitalPortCount = 0,
+                    TimestampFrequencyHz = 0,
+                    DeviceSerialNumber = null,
+                    DevicePartNumber = null,
+                    FirmwareVersion = null,
+                    CalibrationValues = offsets,
+                    FullScaleCount = fullScale,
+                };
+                var probed = await SdCardLogFile.ParseFileAsync(
+                    filePath, new SdCardParseOptions { ConfigurationOverride = probe }, ct);
+                if (await FirstAnalogValuesAsync(probed, ct) is not { } scaled)
+                {
+                    return null;
+                }
+
+                if (!scaled.SequenceEqual(previous))
+                {
+                    return true;
+                }
+
+                previous = scaled;
+            }
+
+            return false;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

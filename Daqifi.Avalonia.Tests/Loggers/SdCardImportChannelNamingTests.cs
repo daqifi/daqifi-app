@@ -500,16 +500,22 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
     /// Issue #801: a raw .bin imported from a file with no device connected. Firmware 3.9.1's
     /// header states no calibration, so Core gives the raw counts (2048) unchanged. They must be
     /// stored and labelled as raw counts, never as volts: the session says so, the CSV header says
-    /// so, and the user is told.
+    /// so, and the user is told. Whatever the first reading is: a first code of 2 or 0 must not
+    /// make the log read as volts (review of #812).
     /// </summary>
-    [Fact]
-    public async Task A_raw_bin_imported_with_no_device_is_stored_and_labelled_as_raw_counts()
+    [Theory]
+    [InlineData(2048)]
+    [InlineData(2)]
+    [InlineData(0)]
+    public async Task A_raw_bin_imported_with_no_device_is_stored_and_labelled_as_raw_counts(int firstCode)
     {
-        var path = WriteLogStatingSerial(Path.Combine(_directory, FileName), serial: 777);
+        var path = WriteLog(Path.Combine(_directory, FileName), headerSerial: SerialNumber, firstRaw: firstCode);
 
         var result = await Importer().ImportFromFileAsync(path);
 
-        Assert.All(ValuesOf(result.Session.ID, "AI0"), v => Assert.Equal(2048.0, v));
+        var values = ValuesOf(result.Session.ID, "AI0");
+        Assert.Equal(firstCode, values[0]);
+        Assert.All(values.Skip(1), v => Assert.Equal(2048.0, v));
         var saved = StoredSession(result.Session.ID);
         Assert.True(saved.AnalogValuesAreRawCounts);
         Assert.StartsWith(SdCardSessionImporter.CalibrationUnknownRawCounts, result.OutcomeGuidance, StringComparison.Ordinal);
@@ -715,11 +721,13 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
     /// A protobuf log at <paramref name="path"/>: when <paramref name="headerSerial"/> is given, it
     /// opens with firmware 3.9.1's sd_metadata frame (the six fields of <c>fields_sd_metadata</c>,
     /// stating that serial), then <see cref="TimePoints"/> entries of ONE analog value and no
-    /// digital port: the raw half-scale code 2048, or <paramref name="floatVolts"/> as a float.
+    /// digital port: the raw half-scale code 2048 (<paramref name="firstRaw"/> in the first entry), or
+    /// <paramref name="floatVolts"/> as a float.
     /// With <paramref name="calibrated"/>, the header also states a calibration, as a status
     /// message does: 4096 full scale, a 10 V range, unit slope, no offset, unit internal scale.
     /// </summary>
-    private static string WriteLog(string path, ulong? headerSerial, float? floatVolts = null, bool calibrated = false)
+    private static string WriteLog(
+        string path, ulong? headerSerial, float? floatVolts = null, bool calibrated = false, int firstRaw = 2048)
     {
         using (var stream = File.Create(path))
         {
@@ -755,7 +763,7 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
                 }
                 else
                 {
-                    message.AnalogInData.Add(2048);
+                    message.AnalogInData.Add(i == 0 ? firstRaw : 2048);
                 }
 
                 message.WriteDelimitedTo(stream);
