@@ -34,7 +34,22 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.ConnectionType
     public abstract ConnectionType ConnectionType { get; }
 
-    private int _streamingFrequency = 1;
+    /// <summary>
+    /// The rate in Hz a device starts at before the user or a profile chooses one (#770).
+    /// </summary>
+    /// <remarks>
+    /// Upstream started every device at 1 Hz, so a new user's first live graph drew one point a
+    /// second and looked frozen. 100 Hz moves smoothly and every Nyquist runs it. The value is not
+    /// a promise: the board-table ceiling a device starts with (1000 Hz) holds it, hydration lowers
+    /// it to a smaller advertised maximum (<see cref="ClampRateToAdvertisedCeiling"/>), and the
+    /// start lowers it to what the enabled channels can sustain
+    /// (<see cref="HoldRateToCurrentConfigurationCap(CoreStreamingDevice)"/>). An applied profile
+    /// assigns its own rate over it. The mobile shell starts at the same value.
+    /// </remarks>
+    // Downstream-only: no upstream counterpart.
+    public const int DefaultStreamingFrequency = 100;
+
+    private int _streamingFrequency = DefaultStreamingFrequency;
 
     /// <summary>
     /// Gets the highest streaming rate in Hz this device says it can run at — the upper bound of
