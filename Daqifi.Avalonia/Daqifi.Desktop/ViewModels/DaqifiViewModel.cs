@@ -2978,9 +2978,15 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                     if (!channel.IsOutput) // Condition changed to remove IsVisible filter
                     {
                         ActiveInputChannels.Add(channel);
-                        LegendChannels.Add(new LegendChannelViewModel(channel));
                     }
                     ActiveChannels.Add(channel);
+                }
+
+                // A legend row names its device only when more than one device streams (#776).
+                foreach (var row in LegendChannelViewModel.CreateRows(
+                    ActiveInputChannels, ConnectionManager.Instance.ConnectedDevices))
+                {
+                    LegendChannels.Add(row);
                 }
                 break;
             case nameof(LoggingManager.Active):

@@ -70,10 +70,9 @@
           SdCardFile with or without the declaration. So a row template cannot
           silently reach past its item, which is the failure the declarations
           would have been there to prevent.
-        - the device ComboBox's DisplayMemberBinding resolves against the ITEM,
-          Device.IStreamingDevice, taken from the ComboBox's ItemsSource. There is
-          no element to hang an x:DataType on — it is a binding assigned to a
-          property — and a DataType= written on the binding is likewise redundant.
+        - the device ComboBox's ItemTemplate resolves against the ITEM,
+          Device.IStreamingDevice, taken from the ComboBox's ItemsSource, the same
+          way the cell templates do (it replaced a DisplayMemberBinding for #776).
         - the IMPORT button reaches back OUT of the row scope with
           $parent[DataGrid] . DataContext . ImportFileCommand, and that resolves
           against DeviceLogsViewModel: the compiler follows DataContext to the
@@ -230,13 +229,21 @@
                       Theme="{StaticResource DarkComboBox}"
                       ItemsSource="{Binding ConnectedDevices}"
                       SelectedItem="{Binding SelectedDevice}"
-                      DisplayMemberBinding="{Binding DeviceDisplayName}"
                       Height="32"
                       FontSize="12"
                       FontFamily="Consolas"
                       Padding="10,0"
                       HorizontalAlignment="Stretch"
-                      Margin="0,0,12,0"/>
+                      Margin="0,0,12,0">
+                <!-- Short name and connection, "Nyquist 1 E898 · USB"; the full serial is the
+                     tooltip (issue #776). The template is also the selection box's. -->
+                <ComboBox.ItemTemplate>
+                    <DataTemplate>
+                        <TextBlock Text="{Binding Converter={StaticResource DevicePickerLabel}}"
+                                   ToolTip.Tip="{Binding DeviceSerialNo, Converter={StaticResource SerialDisplay}}"/>
+                    </DataTemplate>
+                </ComboBox.ItemTemplate>
+            </ComboBox>
 
             <Button Grid.Column="2"
                     Theme="{StaticResource PillButton}"

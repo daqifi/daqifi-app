@@ -395,6 +395,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             CurrentSession = null;
             CurrentSessionSampleCount = 0;
             PlotModel.Series.Clear();
+            PlotModelFactory.ShowDigitalAxisOnlyWhenUsed(PlotModel);
             LegendItems.Clear();
             DeviceLegendGroups.Clear();
             PlotModel.Title = string.Empty;
@@ -685,6 +686,8 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
                 series.ItemsSource = cached;
             }
         }
+
+        PlotModelFactory.ShowDigitalAxisOnlyWhenUsed(PlotModel);
     }
 
     /// <summary>
