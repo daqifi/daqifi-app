@@ -90,15 +90,12 @@ public sealed class ReconnectChannelSetTests : IDisposable
 
     /// <summary>
     /// What the drawer's DISCONNECT does (<c>DaqifiViewModel.DisconnectDevice</c>): the set is
-    /// recorded, the active channels leave the logger, then the manager disconnects.
+    /// recorded, the device's channels leave the logger (#899), then the manager disconnects.
     /// </summary>
-    private void UserDisconnect(ConnectionManager manager, IStreamingDevice device)
+    private static void UserDisconnect(ConnectionManager manager, IStreamingDevice device)
     {
         manager.RememberChannelSet(device);
-        foreach (var channel in device.DataChannels.Where(c => c.IsActive).ToList())
-        {
-            _subscribed.Remove(channel);
-        }
+        manager.ReleaseChannels(device);
         manager.Disconnect(device);
     }
 
@@ -411,10 +408,7 @@ public sealed class ReconnectChannelSetTests : IDisposable
             first.RemoveAllChannels();
             Select(first, subscribe, "AI0", "AI2");
             manager.RememberChannelSet(first);
-            foreach (var channel in first.DataChannels.Where(c => c.IsActive).ToList())
-            {
-                LoggingManager.Instance.Unsubscribe(channel);
-            }
+            manager.ReleaseChannels(first);
             manager.Disconnect(first);
             connected = null;
 

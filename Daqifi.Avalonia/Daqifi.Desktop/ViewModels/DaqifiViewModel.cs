@@ -2064,13 +2064,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
         // Before the release below: a reconnect of this board gets the selection back (#878).
         ConnectionManager.Instance.RememberChannelSet(deviceToDisconnect);
-        foreach (var channel in deviceToDisconnect.DataChannels)
-        {
-            if (channel.IsActive)
-            {
-                LoggingManager.Instance.Unsubscribe(channel);
-            }
-        }
+        // Every channel the logger holds for the board, a parked one too (#899).
+        ConnectionManager.Instance.ReleaseChannels(deviceToDisconnect);
         ConnectionManager.Instance.Disconnect(deviceToDisconnect);
         _firmwareCoordinator.RemoveFirmwareNotification(deviceToDisconnect);
 
@@ -2767,13 +2762,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
         // Before the release below: a reconnect of this board gets the selection back (#878).
         ConnectionManager.Instance.RememberChannelSet(deviceToReboot);
-        foreach (var channel in deviceToReboot.DataChannels)
-        {
-            if (channel.IsActive)
-            {
-                LoggingManager.Instance.Unsubscribe(channel);
-            }
-        }
+        // Every channel the logger holds for the board, a parked one too (#899).
+        ConnectionManager.Instance.ReleaseChannels(deviceToReboot);
         ConnectionManager.Instance.Reboot(deviceToReboot);
 
         if (deviceToReboot.Equals(SelectedDevice))
