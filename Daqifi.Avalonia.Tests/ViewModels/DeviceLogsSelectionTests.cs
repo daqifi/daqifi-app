@@ -38,15 +38,19 @@ public sealed class DeviceLogsSelectionTests : IDisposable
     private readonly List<Task> _refreshes = [];
 
     /// <summary>
-    /// Set on teardown. The view-model subscribes to the process-wide <c>ConnectionManager</c> and
-    /// never lets go, so a view-model from an earlier test would otherwise react to this test's
-    /// devices — select one and send it an SD listing this test would count.
+    /// Every pane this test opened, disposed on teardown. A pane subscribes to the process-wide
+    /// <c>ConnectionManager</c>, so a pane from an earlier test would otherwise react to this test's
+    /// devices — select one and send it an SD listing this test would count (#833).
     /// </summary>
-    private bool _disposed;
+    private readonly List<DeviceLogsViewModel> _panes = [];
 
     public void Dispose()
     {
-        _disposed = true;
+        foreach (var pane in _panes)
+        {
+            pane.Dispose();
+        }
+
         foreach (var device in _registered)
         {
             try { ConnectionManager.Instance.UnregisterConnectedDevice(device); }
@@ -249,14 +253,9 @@ public sealed class DeviceLogsSelectionTests : IDisposable
 
     private DeviceLogsViewModel OpenPane(bool withCombo = true)
     {
-        // Run the update inline on the calling thread, unless this test has finished — see _disposed.
-        var vm = new DeviceLogsViewModel(new RecordingAppLogger(), null, update =>
-        {
-            if (!_disposed)
-            {
-                update();
-            }
-        });
+        // Run the update inline on the calling thread.
+        var vm = new DeviceLogsViewModel(new RecordingAppLogger(), null, update => update());
+        _panes.Add(vm);
 
         CollectRefreshes(vm);
         if (withCombo)
