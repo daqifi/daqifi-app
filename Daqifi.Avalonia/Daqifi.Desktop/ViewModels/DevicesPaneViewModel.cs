@@ -129,16 +129,22 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
 
     /// <summary>
     /// Whether the FREQUENCY slider and box accept a change: a device can take commands (no
-    /// firmware update runs) and no recording is active. A live preview does not lock the rate: a
-    /// change restarts the preview (#876).
+    /// firmware update runs), no recording is active, and no start is waiting for the devices. A
+    /// live preview does not lock the rate: a change restarts the preview (#876).
     /// </summary>
     /// <remarks>
     /// The rate cannot change while logging, and the shell refused it only after the slider had
     /// moved, with a modal error (issue #773). Disabled, the control cannot move at all, and
     /// <see cref="IsFrequencyLockedByLogging"/> shows the reason under it.
+    /// <para>
+    /// While a start waits for the devices (STARTING, #871), the shell cannot restart the preview:
+    /// <see cref="DaqifiViewModel.RestartPreview"/> returns at once. So the control is disabled
+    /// until the devices have answered, as the Channels tiles are.
+    /// </para>
     /// </remarks>
     // Downstream-only: no upstream counterpart.
-    public bool CanChangeFrequency => CanUseDeviceActions() && !IsFrequencyLockedByLogging;
+    public bool CanChangeFrequency =>
+        CanUseDeviceActions() && !IsFrequencyLockedByLogging && _shell?.IsStartingRun != true;
 
     /// <summary>
     /// True while a recording (or a device logging to its SD card) holds the rate; shows "Stop
@@ -613,6 +619,7 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
                 break;
             case nameof(DaqifiViewModel.IsLogging):
             case nameof(DaqifiViewModel.IsPreviewing):
+            case nameof(DaqifiViewModel.IsStartingRun):
                 RaiseFrequencyAvailabilityChanged();
                 break;
         }
