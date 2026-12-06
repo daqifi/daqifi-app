@@ -419,7 +419,7 @@
 							        Background="{DynamicResource SurfaceRaised}"
 							        BorderBrush="{DynamicResource BorderDim}" BorderThickness="1"
 							        CornerRadius="12">
-								<!-- "Tap to connect" has its own column (#867): on a narrow phone the
+								<!-- The call to action has its own column (#867): on a narrow phone the
 								     address ends with an ellipsis, and the call to action stays. -->
 								<Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
 									<StackPanel Spacing="4">
@@ -432,7 +432,7 @@
 									</StackPanel>
 									<StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2"
 									            VerticalAlignment="Center">
-										<TextBlock Text="Tap to connect" VerticalAlignment="Center"
+										<TextBlock Text="Connect" VerticalAlignment="Center"
 										           FontSize="{DynamicResource FontSizeCaption}" FontWeight="SemiBold"
 										           Foreground="{DynamicResource Accent}" />
 										<i:Icon Value="mdi-chevron-right" FontSize="18" VerticalAlignment="Center"

@@ -14,7 +14,7 @@ namespace Daqifi.Avalonia.Tests.Views;
 /// <summary>
 /// Issue #358: the mobile shell's silent-stream watchdog. A device that stops delivering samples
 /// while its socket stays open must be declared dead after 8 s of silence, so the user is not
-/// left staring at "Streaming 16 channels @ 100 Hz" over a frozen plot.
+/// left staring at "Streaming 16 channel(s) @ 100 Hz" over a frozen plot.
 /// </summary>
 /// <remarks>
 /// Everything below the view-model is real: the app's device wrapper over a real Core
@@ -235,7 +235,7 @@ public sealed class MobileShellSilentStreamWatchdogTests : IDisposable
         Assert.All(_shell.Channels, toggle => Assert.False(toggle.IsSelected));
         _shell.SelectAllChannelsCommand.Execute(null);
         StartStreaming();
-        Assert.StartsWith($"Streaming {AnalogPorts} channel(s)", _shell.Status, StringComparison.Ordinal);
+        Assert.StartsWith($"Streaming {AnalogPorts} channels @", _shell.Status, StringComparison.Ordinal);
 
         Poll(WatchdogPolls);
         Assert.False(_shell.IsConnected, "The restarted stream's watchdog was not re-armed.");

@@ -112,7 +112,7 @@ public sealed class MobileShellRecordTests : IDisposable
         Assert.All(_recorder.Channels, channel => Assert.True(channel.IsActive));
         Assert.Equal("Stop recording", _shell.StreamButtonText);
         Assert.True(_shell.ShowRecordStyle);
-        Assert.StartsWith("Recording 16 channel(s)", _shell.Status, StringComparison.Ordinal);
+        Assert.StartsWith("Recording 16 channels @", _shell.Status, StringComparison.Ordinal);
     }
 
     /// <summary>

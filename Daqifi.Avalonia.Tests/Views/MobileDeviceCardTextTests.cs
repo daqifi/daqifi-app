@@ -42,7 +42,7 @@ public sealed class MobileDeviceCardTextTests
     /// end with an ellipsis instead of at the card edge.
     /// </summary>
     [Fact]
-    public void The_card_shows_tap_to_connect_apart_from_the_lines_that_can_be_cut()
+    public void The_card_shows_Connect_apart_from_the_lines_that_can_be_cut()
     {
         XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
         var card = XDocument.Parse(BindingFacts.Source(ViewPath)).Descendants()
@@ -56,7 +56,7 @@ public sealed class MobileDeviceCardTextTests
             Assert.Equal("CharacterEllipsis", line.Attribute("TextTrimming")?.Value);
         }
 
-        var callToAction = textBlocks.Single(e => e.Attribute("Text")?.Value == "Tap to connect");
+        var callToAction = textBlocks.Single(e => e.Attribute("Text")?.Value == "Connect");
         var cutLines = textBlocks.Single(e => e.Attribute("Text")?.Value == "{Binding Detail}").Parent!;
         Assert.DoesNotContain(callToAction, cutLines.Descendants());
         Assert.Null(callToAction.Attribute("TextTrimming"));

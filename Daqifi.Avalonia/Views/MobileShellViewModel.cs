@@ -1897,7 +1897,7 @@ public partial class MobileDeviceItem : ObservableObject
 
     /// <summary>
     /// The grey line: the host name when the title no longer shows it, then the address. The port
-    /// shows only when it is not the default 9760. The card shows "Tap to connect" apart from this
+    /// shows only when it is not the default 9760. The card shows "Connect" apart from this
     /// line, so a narrow phone cuts the address, not the call to action (#867).
     /// </summary>
     public string Detail =>
