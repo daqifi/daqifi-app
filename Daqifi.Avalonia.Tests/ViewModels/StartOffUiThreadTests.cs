@@ -1,9 +1,11 @@
 using System.Collections.Concurrent;
+using System.Reflection;
 using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Avalonia.Tests.Views;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels;
+using Microsoft.EntityFrameworkCore;
 using Xunit;
 
 namespace Daqifi.Avalonia.Tests.ViewModels;
@@ -329,6 +331,190 @@ public sealed class StartOffUiThreadTests : IDisposable
         Assert.False(_viewModel.IsLogging);
         Assert.Empty(_viewModel.ActiveChannels);
         Assert.False(_viewModel.CanToggleLogging);
+    }
+
+    /// <summary>A preview that runs: START, and the devices have answered.</summary>
+    private void StartAPreview()
+    {
+        _viewModel.ToggleStreamCommand.Execute(null);
+        AssertDeviceIsStartingOnAnotherThread();
+        FinishTheRead();
+        Assert.True(_viewModel.IsPreviewing);
+    }
+
+    /// <summary>
+    /// Makes <see cref="DaqifiViewModel.RunSessionSave"/> save on the thread pool, and hold until
+    /// the test sets <paramref name="saveEnds"/>. <paramref name="saveEntered"/> is set when the
+    /// save starts. Returns how many saves started, and whether the last one has finished.
+    /// </summary>
+    private Func<(int Saves, bool Saved, int? Thread)> HoldTheSessionSave(
+        ManualResetEventSlim saveEntered, ManualResetEventSlim saveEnds, Action<Action>? around = null)
+    {
+        var saves = 0;
+        var saved = false;
+        int? thread = null;
+        _viewModel.RunSessionSave = work =>
+        {
+            Interlocked.Increment(ref saves);
+            return Task.Run(() =>
+            {
+                thread = Environment.CurrentManagedThreadId;
+                saveEntered.Set();
+                saveEnds.Wait(HangGuard);
+                (around ?? (inner => inner()))(work);
+                Volatile.Write(ref saved, true);
+            });
+        };
+        return () => (Volatile.Read(ref saves), Volatile.Read(ref saved), thread);
+    }
+
+    private static FieldInfo AppDatabaseField =>
+        typeof(LoggingManager).GetField("_loggingContext", BindingFlags.Instance | BindingFlags.NonPublic)!;
+
+    /// <summary>The session rows in the database of <see cref="LoggingManager.Instance"/>.</summary>
+    private static int SessionRows()
+    {
+        var contexts = (IDbContextFactory<LoggingContext>)AppDatabaseField.GetValue(LoggingManager.Instance)!;
+        using var context = contexts.CreateDbContext();
+        return context.Sessions.Count();
+    }
+
+    /// <summary>
+    /// #897: REC during a live preview saved its session row on the UI thread. The first row in a
+    /// process held the window for approximately 70 ms on the bench board. The row is now saved on
+    /// another thread, as REC from idle saves it, and the session opens only when the row exists.
+    /// </summary>
+    [Fact]
+    public void Record_during_a_preview_saves_its_session_on_another_thread_before_it_records()
+    {
+        using var uiThread = _uiThread.MakeCurrent();
+        StartAPreview();
+        var rowsBefore = SessionRows();
+        using var saveEnds = new ManualResetEventSlim(false);
+        using var saveEntered = new ManualResetEventSlim(false);
+        var save = HoldTheSessionSave(saveEntered, saveEnds);
+        var rowSavedWhenRecordingReadTrue = new List<bool>();
+        _viewModel.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(DaqifiViewModel.IsRecording) && _viewModel.IsRecording)
+            {
+                rowSavedWhenRecordingReadTrue.Add(save().Saved);
+            }
+        };
+
+        _viewModel.IsRecording = true;
+
+        Assert.True(saveEntered.Wait(HangGuard), "the session row was not saved through RunSessionSave");
+        Assert.NotEqual(Environment.CurrentManagedThreadId, save().Thread);
+        // The same lock as a start: REC, START and Ctrl/Cmd+L are disabled, and the preview cannot
+        // restart for a channel or a rate change (RestartPreview).
+        Assert.True(_viewModel.IsStartingRun);
+        Assert.False(_viewModel.CanToggleLogging);
+        var restarted = false;
+        ((IChannelSelectionHost)_viewModel).RestartPreview(() => restarted = true);
+        Assert.False(restarted);
+        // Nothing records yet, and the preview runs on.
+        Assert.False(_viewModel.IsRecording);
+        Assert.True(_viewModel.IsPreviewing);
+        Assert.False(LoggingManager.Instance.IsRecording);
+
+        // A second REC during the save does nothing.
+        _viewModel.IsRecording = true;
+        Assert.Equal(1, save().Saves);
+
+        saveEnds.Set();
+        _uiThread.PumpUntil(() => !_viewModel.IsStartingRun);
+
+        Assert.True(_viewModel.IsRecording);
+        Assert.False(_viewModel.IsPreviewing);
+        Assert.True(LoggingManager.Instance.IsRecording);
+        Assert.Null(LoggingManager.Instance.SessionStartFailure);
+        Assert.True(_viewModel.CanToggleLogging);
+        Assert.NotEmpty(rowSavedWhenRecordingReadTrue);
+        Assert.All(rowSavedWhenRecordingReadTrue, Assert.True);
+        // The session took the row saved on the other thread, and saved no second one.
+        Assert.Equal(1, save().Saves);
+        Assert.Equal(rowsBefore + 1, SessionRows());
+        // The stream was not restarted.
+        Assert.Equal(["InitializeStreaming"], _device.Commands);
+    }
+
+    /// <summary>
+    /// #897: STOP during the save of a REC during a preview. The stop waits for the save, then ends
+    /// the run. Nothing is recorded, and the row that was saved is deleted.
+    /// </summary>
+    [Fact]
+    public void A_stop_while_a_rec_during_a_preview_saves_its_row_ends_the_run_and_keeps_no_row()
+    {
+        using var uiThread = _uiThread.MakeCurrent();
+        StartAPreview();
+        var rowsBefore = SessionRows();
+        using var saveEnds = new ManualResetEventSlim(false);
+        using var saveEntered = new ManualResetEventSlim(false);
+        HoldTheSessionSave(saveEntered, saveEnds);
+        _viewModel.IsRecording = true;
+        Assert.True(saveEntered.Wait(HangGuard), "the session row was not saved through RunSessionSave");
+
+        _viewModel.IsLogging = false;
+
+        Assert.True(_viewModel.IsLogging);
+        Assert.Equal(0, Count("StopStreaming"));
+
+        saveEnds.Set();
+        _uiThread.PumpUntil(() => !_viewModel.IsStartingRun);
+
+        Assert.False(_viewModel.IsLogging);
+        Assert.False(_viewModel.IsRecording);
+        Assert.False(LoggingManager.Instance.Active);
+        Assert.Equal(["InitializeStreaming", "StopStreaming"], _device.Commands);
+        Assert.Equal(rowsBefore, SessionRows());
+    }
+
+    /// <summary>
+    /// #897: a REC during a preview whose row could not be saved on the other thread. The user is
+    /// told why, REC goes back to off, and the preview continues.
+    /// </summary>
+    [Fact]
+    public void A_rec_during_a_preview_whose_row_could_not_be_saved_reports_it_and_the_preview_continues()
+    {
+        using var uiThread = _uiThread.MakeCurrent();
+        StartAPreview();
+        var directory = Path.Combine(Path.GetTempPath(), "daqifi-avalonia-tests", "rec-preview-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        var brokenDatabase = Path.Combine(directory, "DAQiFiDatabase.db");
+        // A zero-byte file is an empty SQLite database with no Sessions table (#183).
+        File.WriteAllBytes(brokenDatabase, []);
+        using var saveEnds = new ManualResetEventSlim(true);
+        using var saveEntered = new ManualResetEventSlim(false);
+        // Only the save sees the broken database.
+        HoldTheSessionSave(saveEntered, saveEnds, work =>
+        {
+            var appDatabase = AppDatabaseField.GetValue(LoggingManager.Instance);
+            AppDatabaseField.SetValue(LoggingManager.Instance, TestDatabase.Contexts(brokenDatabase));
+            try { work(); }
+            finally { AppDatabaseField.SetValue(LoggingManager.Instance, appDatabase); }
+        });
+        var noticesBefore = _viewModel.NotificationList.Count;
+
+        try
+        {
+            _viewModel.IsRecording = true;
+            _uiThread.PumpUntil(() => saveEntered.IsSet && !_viewModel.IsStartingRun);
+
+            Assert.NotNull(LoggingManager.Instance.SessionStartFailure);
+            Assert.Contains(_viewModel.NotificationList.Skip(noticesBefore),
+                n => n.Message == LoggingManager.Instance.SessionStartFailure);
+            Assert.False(_viewModel.IsRecording);
+            Assert.True(_viewModel.IsPreviewing);
+            Assert.True(LoggingManager.Instance.Active);
+            Assert.False(LoggingManager.Instance.IsRecording);
+            Assert.True(_viewModel.CanToggleLogging);
+            Assert.Equal(["InitializeStreaming"], _device.Commands);
+        }
+        finally
+        {
+            try { Directory.Delete(directory, recursive: true); } catch { /* best-effort cleanup */ }
+        }
     }
 
     /// <summary>

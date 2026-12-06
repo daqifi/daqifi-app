@@ -406,6 +406,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             // A stop now could reach a device before its start does and leave it streaming while
             // the app shows the run as ended, so the stop waits until the start ends, and
             // StartRunAsync then carries it out. A second start is not needed: one is running.
+            // A REC during a preview that saves its session row waits the same way (#897).
             if (IsStartingRun)
             {
                 _stopAfterStart |= !value;
@@ -617,8 +618,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     }
 
     /// <summary>
-    /// True while a start from START or REC waits for the devices (#871). START reads STARTING,
-    /// and START, REC and Ctrl/Cmd+L are disabled until the devices answer.
+    /// True while a start from START or REC waits for the devices (#871), or while a REC during a
+    /// preview saves its session row (#897). START reads STARTING, and START, REC and Ctrl/Cmd+L are
+    /// disabled until the start ends.
     /// </summary>
     [ObservableProperty]
     private bool _isStartingRun;
@@ -640,7 +642,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             : Task.FromResult(work());
 
     /// <summary>
-    /// Runs the session-row save of <see cref="StartRunAsync"/>, on the same rule as
+    /// Runs the session-row save of <see cref="StartRunAsync"/> and of a REC during a preview
+    /// (<see cref="StartRecordingDuringPreviewAsync"/>), on the same rule as
     /// <see cref="RunDeviceStart"/>: on the thread pool from the Avalonia UI thread, inline anywhere
     /// else.
     /// </summary>
@@ -775,7 +778,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
             if (value)
             {
-                StartRecordingDuringPreview();
+                _ = StartRecordingDuringPreviewAsync();
             }
             else if (_recordingReturnsToPreview)
             {
@@ -798,8 +801,21 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// gate and monitor as a recording start from idle; the same report when the session row
     /// cannot be written, after which the preview continues.
     /// </summary>
-    private void StartRecordingDuringPreview()
+    /// <remarks>
+    /// The session row is saved off the UI thread first, as <see cref="StartRunAsync"/> saves it
+    /// (#897): the first row in a process held the window for approximately 70 ms on the bench
+    /// board. The session opens only when the row exists. While the row is saved,
+    /// <see cref="IsStartingRun"/> is true, so REC, START, the channels and the rate are locked as
+    /// during a start, and a stop waits until the save ends.
+    /// </remarks>
+    private async Task StartRecordingDuringPreviewAsync()
     {
+        // One start at a time: the REC that is saving its row is still in progress.
+        if (IsStartingRun)
+        {
+            return;
+        }
+
         var suppressInitialWarning = false;
         if (_diskSpaceCoordinator != null)
         {
@@ -813,8 +829,29 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             suppressInitialWarning = decision.SuppressInitialWarning;
         }
 
+        _stopAfterStart = false;
+        IsStartingRun = true;
+        try
+        {
+            await RunSessionSave(LoggingManager.Instance.PrepareApplicationSession);
+        }
+        finally
+        {
+            IsStartingRun = false;
+        }
+
+        // A stop came during the save. The run ends, and nothing is recorded.
+        if (_stopAfterStart)
+        {
+            LoggingManager.Instance.DiscardPreparedApplicationSession();
+            IsLogging = false;
+            return;
+        }
+
         _isPreview = false;
+        // Opens the session in the row saved above.
         LoggingManager.Instance.IsPreview = false;
+        LoggingManager.Instance.DiscardPreparedApplicationSession();
         if (LoggingManager.Instance.SessionStartFailure is { } failure)
         {
             _isPreview = true;
