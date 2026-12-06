@@ -10,7 +10,8 @@
        list rows, mono, empty-state) so it matches the desktop Logged Data pane.
 
        SD-card offload works over USB and WiFi/TCP (issue #1): DeviceLogsViewModel.CanAccessSdCard
-       is true for either connection type. With no device connected the pane shows only its
+       is true for either connection type, over WiFi only on a firmware without the WiFi SD defect
+       (#857). With no device connected the pane shows only its
        empty state and a button to the connect controls (#819).
 
        Compiled bindings (issue #327): AvaloniaUseCompiledBindingsByDefault is false in this
@@ -181,6 +182,15 @@
         <Border IsVisible="{Binding HasWifiRefreshPrompt}"
                 Background="{DynamicResource SurfaceRaised}" CornerRadius="8" Padding="16,14">
           <TextBlock Text="Tap Refresh to read the SD card over WiFi."
+                     TextWrapping="Wrap" FontSize="{DynamicResource FontSizeLabel}"
+                     Foreground="{DynamicResource TextSecondary}" />
+        </Border>
+
+        <!-- WiFi device on a firmware with the WiFi SD defect (#857): an SD listing over WiFi makes
+             the board's WiFi stop answering until a power cycle, so Refresh is disabled. -->
+        <Border IsVisible="{Binding NeedsUsbForSdCard}"
+                Background="{DynamicResource SurfaceRaised}" CornerRadius="8" Padding="16,14">
+          <TextBlock Text="Reading the SD card over WiFi is not supported on this firmware. Connect the device by USB to read its SD card."
                      TextWrapping="Wrap" FontSize="{DynamicResource FontSizeLabel}"
                      Foreground="{DynamicResource TextSecondary}" />
         </Border>

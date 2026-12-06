@@ -323,10 +323,17 @@
                            Classes="emptyBody"/>
             </StackPanel>
 
-            <!-- Empty state: no device connected (SD access is available over USB and WiFi) -->
+            <!-- Empty state: no device connected (SD access is available over USB and WiFi).
+                 Not for a WiFi device on a firmware with the WiFi SD defect: the USB panel below
+                 shows then (#857). -->
             <StackPanel VerticalAlignment="Center"
-                        HorizontalAlignment="Center"
-                        IsVisible="{Binding !CanAccessSdCard}">
+                        HorizontalAlignment="Center">
+                <StackPanel.IsVisible>
+                    <MultiBinding Converter="{x:Static BoolConverters.And}">
+                        <Binding Path="!CanAccessSdCard"/>
+                        <Binding Path="!NeedsUsbForSdCard"/>
+                    </MultiBinding>
+                </StackPanel.IsVisible>
                 <i:Icon Value="mdi-sd"
                         FontSize="40"
                         Foreground="{StaticResource TextTertiary}"
@@ -372,6 +379,26 @@
                         <TextBlock Text="REFRESH"/>
                     </StackPanel>
                 </Button>
+            </StackPanel>
+
+            <!-- Empty state: WiFi device on a firmware with the WiFi SD defect (#857). An SD listing
+                 over WiFi makes the board's WiFi stop answering until a power cycle, so the app
+                 sends no SD command over WiFi and tells the user to connect by USB. -->
+            <StackPanel VerticalAlignment="Center"
+                        HorizontalAlignment="Center"
+                        IsVisible="{Binding NeedsUsbForSdCard}">
+                <i:Icon Value="mdi-usb"
+                        FontSize="40"
+                        Foreground="{StaticResource TextTertiary}"
+                        Opacity="0.5"
+                        HorizontalAlignment="Center"
+                        Margin="0,0,0,12"/>
+                <TextBlock Text="CONNECT BY USB"
+                           AutomationProperties.AutomationId="DeviceLogsWifiNeedsUsbTitle"
+                           Classes="emptyTitle"
+                           Margin="0,0,0,6"/>
+                <TextBlock Text="Reading the SD card over WiFi is not supported on this firmware. Connect the device by USB to read its SD card."
+                           Classes="emptyBody"/>
             </StackPanel>
 
             <!-- Empty state: SD card not installed -->

@@ -20,6 +20,7 @@ using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Loggers;
 using Daqifi.Desktop.Models;
 using Daqifi.Core.Device.SdCard;
+using Daqifi.Core.Firmware;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -199,12 +200,42 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     // alone: IsConnected must be checked because a device can drop mid-session (silently over
     // WiFi) while still selected — a non-null-but-disconnected Core would otherwise pass the
     // GetConnectedCoreDevice null-guard and run SD ops against a dead transport.
-    // Capture SelectedDevice into the pattern local `device` so it is read exactly once — the
-    // observable property is nullable and could flip to null between two reads under
-    // selection/disconnect reentrancy (Qodo "SelectedDevice double-read race").
-    public bool CanAccessSdCard =>
-        SelectedDevice is { IsConnected: true } device &&
-        device.ConnectionType is ConnectionType.Usb or ConnectionType.Wifi;
+    // Over WiFi only on a firmware without the WiFi SD defect (#857, SdOverWifiIsSafe).
+    // SelectedDevice is read exactly once and passed on — the observable property is nullable and
+    // could flip to null between two reads under selection/disconnect reentrancy (Qodo
+    // "SelectedDevice double-read race").
+    public bool CanAccessSdCard => CanAccessSdCardOf(SelectedDevice);
+
+    private static bool CanAccessSdCardOf(IStreamingDevice? device) =>
+        device is { IsConnected: true } &&
+        (device.ConnectionType == ConnectionType.Usb ||
+         device.ConnectionType == ConnectionType.Wifi && SdOverWifiIsSafe(device.DeviceVersion));
+
+    /// <summary>
+    /// The newest device firmware on which an SD listing over WiFi makes the board's WiFi refuse
+    /// TCP connections until its power is cycled (#857). The root cause is in the firmware:
+    /// daqifi-nyquist-firmware#1380 and daqifi-nyquist-firmware#881. Move this when a firmware
+    /// with the fix ships.
+    /// </summary>
+    internal const string LastFirmwareWithWifiSdDefect = "3.9.1";
+
+    /// <summary>
+    /// True when the app may send SD commands over WiFi to a device with this firmware version:
+    /// only a version newer than <see cref="LastFirmwareWithWifiSdDefect"/>. A missing or
+    /// unparseable version is false, because that is the safe side.
+    /// </summary>
+    internal static bool SdOverWifiIsSafe(string? firmwareVersion) =>
+        FirmwareVersion.TryParse(firmwareVersion, out var version) &&
+        FirmwareVersion.TryParse(LastFirmwareWithWifiSdDefect, out var lastAffected) &&
+        version > lastAffected;
+
+    /// <summary>
+    /// True when the selected device is connected over WiFi on a firmware with the WiFi SD defect
+    /// (<see cref="SdOverWifiIsSafe"/>), so the pane tells the user to connect by USB (#857).
+    /// </summary>
+    public bool NeedsUsbForSdCard =>
+        SelectedDevice is { IsConnected: true, ConnectionType: ConnectionType.Wifi } device &&
+        !SdOverWifiIsSafe(device.DeviceVersion);
 
     /// <summary>
     /// True when the app lists the card without a user action: on selection, and when the list goes
@@ -251,13 +282,16 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     // accurately"). The switch reads SelectedDevice exactly once (no double-read race).
     // Kept consistent with the SD state too (#815): "SD Card Access Available" beside an SD card
     // error, a missing card or a busy device contradicts the status line next to it.
+    // And with the gate (#857): a WiFi device on a firmware with the WiFi SD defect has no access.
     public string ConnectionTypeMessage => SelectedDevice switch
     {
         null => string.Empty,
         { IsConnected: false } => "Device disconnected - reconnect to access the SD card",
-        { ConnectionType: var type } =>
+        { ConnectionType: var type } device =>
             (type == ConnectionType.Usb ? "USB Connected" : "WiFi Connected") +
-            (SdCardState is SdCardState.Ok or SdCardState.Unknown ? " - SD Card Access Available" : string.Empty),
+            (CanAccessSdCardOf(device) && SdCardState is SdCardState.Ok or SdCardState.Unknown
+                ? " - SD Card Access Available"
+                : string.Empty),
     };
 
     /// <summary>
@@ -545,7 +579,9 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     private void OnSelectedDeviceConnectivityChanged(object? sender, PropertyChangedEventArgs e)
     {
         var everything = string.IsNullOrEmpty(e.PropertyName);
-        var connectivity = everything || e.PropertyName == nameof(IStreamingDevice.IsConnected);
+        // The firmware version moves the gate too: over WiFi it decides SD access (#857).
+        var connectivity = everything ||
+                           e.PropertyName is nameof(IStreamingDevice.IsConnected) or nameof(IStreamingDevice.DeviceVersion);
         // An SD session starting or stopping, or the mode leaving Log to Device, changes what is on
         // the card, so the list on screen is no longer the card's (#780).
         var sdActivity = everything ||
@@ -700,6 +736,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(HasSdCardBusy));
         OnPropertyChanged(nameof(HasFiles));
         OnPropertyChanged(nameof(HasWifiRefreshPrompt));
+        OnPropertyChanged(nameof(NeedsUsbForSdCard));
         OnPropertyChanged(nameof(ConnectionTypeMessage));
         // SdCardStatusLine is now gated on CanAccessSdCard too, so re-raise it when the gate
         // flips (on close via the state reset below it also re-raises through SdCardState;
@@ -724,8 +761,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     internal async Task RefreshFilesAsync()
     {
         var device = SelectedDevice;
-        if (device is not { IsConnected: true } ||
-            device.ConnectionType is not (ConnectionType.Usb or ConnectionType.Wifi))
+        if (!CanAccessSdCardOf(device))
         {
             return;
         }

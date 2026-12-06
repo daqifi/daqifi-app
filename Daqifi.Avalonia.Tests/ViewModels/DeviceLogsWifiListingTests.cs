@@ -225,6 +225,8 @@ public sealed class DeviceLogsWifiListingTests : IDisposable
     {
         var device = new RecordingStreamingDevice("WWWW0001", ConnectionType.Wifi)
         {
+            // A firmware without the WiFi SD defect: DeviceLogsWifiFirmwareGateTests covers the others (#857).
+            DeviceVersion = DeviceLogsWifiFirmwareGateTests.FixedFirmware,
             AnnouncesSdCardLogging = true,
             SdCardFiles = [Log],
         };
