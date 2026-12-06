@@ -31,11 +31,20 @@ public sealed class StaleMigrationLockTests : IDisposable
         DatabaseMigrator.MigrateWithCorruptionRecovery(contexts, DatabasePath);
         LeaveLockBehind();
 
-        // Never completes: this thread stays in EF's retry loop for the rest of the test run.
         var migrate = Task.Run(() => DatabaseMigrator.MigrateWithCorruptionRecovery(contexts, DatabasePath));
-
-        await Task.Delay(TimeSpan.FromSeconds(3));
-        Assert.False(migrate.IsCompleted, "Migrate() finished although a lock row was left behind.");
+        try
+        {
+            // A migration with nothing pending takes milliseconds. EF retries the lock at 0, 1 and 3 s.
+            await Task.Delay(TimeSpan.FromSeconds(1.5));
+            Assert.False(migrate.IsCompleted, "Migrate() finished although a lock row was left behind.");
+        }
+        finally
+        {
+            // Without the row the worker takes the lock at its next retry and finishes, so no thread
+            // and no open connection outlive the test and its directory (review of #847).
+            DatabaseMigrator.ReleaseStaleMigrationLock(DatabasePath);
+            await migrate.WaitAsync(TimeSpan.FromSeconds(30));
+        }
     }
 
     [Fact]
