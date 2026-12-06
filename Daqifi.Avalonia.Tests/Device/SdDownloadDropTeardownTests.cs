@@ -64,6 +64,45 @@ public sealed class SdDownloadDropTeardownTests
     }
 
     /// <summary>
+    /// The release that went to the pool still owns the old link, so a new connect of the same
+    /// device waits for it and never races the port while it closes.
+    /// </summary>
+    [Fact]
+    public async Task A_new_connect_waits_for_the_release_that_runs_on_the_pool()
+    {
+        var (device, transport) = ConnectedBoard();
+        Task<bool>? reconnect = null;
+        try
+        {
+            using var cancel = new CancellationTokenSource();
+            device.ConnectionLost += (_, _) => cancel.Cancel();
+            var download = Task.Run(() => device.DownloadSdCardFileAsync(FileName, null, cancel.Token));
+            await UntilTheBoardWasAskedForTheFile(transport, download);
+            transport.Disconnect();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => download.WaitAsync(Promptly));
+            device.Disconnect();
+
+            var commandsBefore = transport.Commands.Count;
+            var linkBefore = transport.IsConnected;
+            reconnect = Task.Run(device.Connect);
+            await Task.Delay(TimeSpan.FromMilliseconds(500));
+
+            // Nothing of the new session reached the link: no connect, no command.
+            Assert.False(reconnect.IsCompleted, "The connect did not wait for the release of the old link.");
+            Assert.Equal(linkBefore, transport.IsConnected);
+            Assert.Equal(commandsBefore, transport.Commands.Count);
+        }
+        finally
+        {
+            transport.Dispose();
+        }
+
+        // The release ends with the parked read; the connect then goes on. Its result does not
+        // matter here: the scripted link is gone.
+        await reconnect!.WaitAsync(TimeSpan.FromSeconds(60));
+    }
+
+    /// <summary>
     /// The control: a teardown with no SD operation in flight releases the link before it
     /// returns, as before, so a reconnect never races a port that is still closing.
     /// </summary>

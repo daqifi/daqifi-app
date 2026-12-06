@@ -893,8 +893,15 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     {
         LastConnectError = null;
 
-        // A new session: its cleanup releases on the calling thread again (#890).
+        // A new session: its cleanup releases on the calling thread again (#890). And it must not
+        // open the link while a release from the last session still runs on the pool.
         _lostDuringSdOperation = false;
+        if (!_releaseQueue.Wait(ReleaseWaitBeforeConnect))
+        {
+            AppLogger.Warning(
+                $"The release of the previous connection to {DisplayIdentifier} did not end within " +
+                $"{ReleaseWaitBeforeConnect.TotalSeconds:0} s; connecting anyway.");
+        }
 
         // Ensure any previous connection state is cleaned up first
         CleanupConnection();
@@ -1209,6 +1216,12 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
     /// <summary>The release steps that run off the calling thread, in order.</summary>
     private Task _releaseQueue = Task.CompletedTask;
+
+    /// <summary>
+    /// How long <see cref="Connect"/> waits for a release still running on the pool. Longer than
+    /// Core's own teardown waits, which are what such a release can be stuck in.
+    /// </summary>
+    private static readonly TimeSpan ReleaseWaitBeforeConnect = TimeSpan.FromSeconds(30);
 
     /// <summary>
     /// Runs one step of releasing the Core device and its transport. Subclasses release their
