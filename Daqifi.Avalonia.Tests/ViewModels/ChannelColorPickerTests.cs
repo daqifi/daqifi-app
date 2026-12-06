@@ -44,10 +44,10 @@ public sealed class ChannelColorPickerTests : IDisposable
     public void Dispose() => _pane.Dispose();
 
     /// <summary>
-    /// A channel's colour comes from its type and number (<c>ColorFor</c>, #863). Even analog and
-    /// odd digital numbers up to one palette length reach every palette entry, so this visits every
-    /// colour a channel can be born with. Each one must ring exactly one swatch — the analog and
-    /// digital constructors are the only two places a channel is born.
+    /// A channel's colour comes from its type and number (<c>ColorFor</c>, #863), out of the
+    /// palette's legible default colours. Analog and digital numbers up to twice that count visit
+    /// every colour a channel can be born with. Each one must ring exactly one swatch — the analog
+    /// and digital constructors are the only two places a channel is born.
     /// </summary>
     [Fact]
     public void Every_colour_a_new_channel_is_born_with_rings_exactly_one_swatch()
@@ -55,7 +55,7 @@ public sealed class ChannelColorPickerTests : IDisposable
         var device = new RecordingStreamingDevice();
         var born = new HashSet<Color>();
 
-        for (var i = 0; i < _pane.Palette.Length; i++)
+        for (var i = 0; i < 2 * ChannelColorManager.Instance.Defaults.Count; i++)
         {
             IChannel channel = i % 2 == 0
                 ? new AnalogChannel(device, new CoreAnalogChannel(i))
@@ -66,7 +66,7 @@ public sealed class ChannelColorPickerTests : IDisposable
             Assert.Single(RingedSwatches());
         }
 
-        Assert.Equal(_pane.Palette.Length, born.Count);
+        Assert.Equal(ChannelColorManager.Instance.Defaults.Count, born.Count);
     }
 
     /// <summary>

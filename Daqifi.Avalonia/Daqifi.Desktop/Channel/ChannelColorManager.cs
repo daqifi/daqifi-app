@@ -15,11 +15,39 @@ public class ChannelColorManager
     #region Properties
 
     /// <summary>
-    /// The palette entry of digital channel 0. Analog inputs take the entries from 0, so on a
-    /// device with up to this many analog inputs no analog and digital channel share a colour.
-    /// A Nyquist has 16 of each, so its 32 channels take entries 0 to 31, all different.
+    /// The entry of <see cref="Defaults"/> that digital channel 0 takes. Analog input n takes
+    /// entry n, so the 16 analog inputs of a Nyquist all have different colours.
     /// </summary>
     internal const int DIGITAL_FIRST_COLOR = 16;
+
+    /// <summary>
+    /// The palette colours a channel can be born with, in the order <see cref="ColorFor"/> gives
+    /// them out: the first 16 for the analog inputs, then the digital channels. These are the 27
+    /// palette colours with a contrast of at least 3:1 against the dark <c>SurfaceRaised</c>
+    /// (#171A20), where the live plot draws each legend name and value in the channel colour
+    /// (#863). The darker purples, indigos, browns and greys stay in the palette for the user to
+    /// pick, but no channel gets one by default. AI0 to AI3 keep red, blue, green and orange. On a
+    /// Nyquist, DI0 to DI10 take the 11 entries after the analog ones, and DI11 to DI15 wrap round
+    /// to the colours of AI0 to AI4: a legible repeat is better than an unreadable default.
+    /// </summary>
+    private static readonly string[] DefaultOrder =
+    [
+        // Analog inputs 0 to 15: the 700 entries of the palette that are legible, with a lighter
+        // entry where the 700 entry is not (AI4 purple, AI7 indigo, AI8 pink, AI12 deep purple).
+        MaterialColors.Red700, MaterialColors.Blue700, MaterialColors.Green700, MaterialColors.Orange700,
+        MaterialColors.BlueGrey500, MaterialColors.Teal700, MaterialColors.DeepOranage700, MaterialColors.Blue500,
+        MaterialColors.Pink500, MaterialColors.LightGreen700, MaterialColors.Cyan700, MaterialColors.Amber700,
+        MaterialColors.Grey500, MaterialColors.LightBlue700, MaterialColors.Lime700, MaterialColors.Yellow700,
+        // Then the other legible entries.
+        MaterialColors.Red500, MaterialColors.Green500, MaterialColors.Orange500, MaterialColors.Teal500,
+        MaterialColors.DeepOranage500, MaterialColors.LightGreen500, MaterialColors.Cyan500, MaterialColors.Amber500,
+        MaterialColors.LightBlue500, MaterialColors.Lime500, MaterialColors.Yellow500,
+    ];
+
+    /// <summary>
+    /// The <see cref="Brushes"/> instances of <see cref="DefaultOrder"/>, in that order.
+    /// </summary>
+    internal IReadOnlyList<IBrush> Defaults { get; }
 
     /// <summary>
     /// The one channel palette: every new channel is born with one of these
@@ -79,9 +107,8 @@ public class ChannelColorManager
     #region Singleton Constructor / Initalization
     private static readonly ChannelColorManager _instance = new();
 
-    private ChannelColorManager()
-    {
-    }
+    private ChannelColorManager() =>
+        Defaults = [.. DefaultOrder.Select(hex => Brushes.Single(b => ((ISolidColorBrush)b).Color == Color.Parse(hex)))];
 
     // @port: Daqifi.Desktop.Channel.ChannelColorManager.Instance
     public static ChannelColorManager Instance => _instance;
@@ -93,13 +120,13 @@ public class ChannelColorManager
     /// same for that input on every device, every connect, the live graph, every recorded session
     /// and every SD import (#863). Upstream's <c>NewColor</c> took the next entry of one counter
     /// for the whole process, so AI0 was red in a live session and blue in the SD import that
-    /// followed it. Past the end of the palette the entries wrap round.
+    /// followed it. Past the end of <see cref="Defaults"/> the entries wrap round.
     /// </summary>
     // @port: Daqifi.Desktop.Channel.ChannelColorManager.NewColor
     public IBrush ColorFor(ChannelType type, int index)
     {
         var entry = (type == ChannelType.Digital ? DIGITAL_FIRST_COLOR : 0) + (long)index;
-        var length = Brushes.Length;
-        return Brushes[(int)(((entry % length) + length) % length)];
+        var length = Defaults.Count;
+        return Defaults[(int)(((entry % length) + length) % length)];
     }
 }

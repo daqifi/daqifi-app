@@ -25,30 +25,48 @@ public class ChannelColorManagerTests
     private static readonly ChannelColorManager Manager = ChannelColorManager.Instance;
 
     /// <summary>
-    /// Analog input n takes palette entry n and digital channel n takes entry 16 + n, so the 16
-    /// analog and 16 digital channels of a Nyquist all have different colours, and AI0 keeps the
-    /// red it had on a first connect before the fix.
+    /// The 16 analog inputs of a Nyquist all have different colours, and AI0 to AI3 keep the red,
+    /// blue, green and orange they had on a first connect before the fix. DI0 to DI10 take the 11
+    /// legible colours that no analog input has; DI11 to DI15 wrap round to AI0 to AI4.
     /// </summary>
     [Fact]
-    public void Each_input_of_a_Nyquist_has_its_own_palette_entry()
+    public void Each_analog_input_of_a_Nyquist_has_its_own_colour()
     {
         var device = new RecordingStreamingDevice();
-        var colours = new List<IBrush>();
+        var analog = Enumerable.Range(0, 16)
+            .Select(i => new AnalogChannel(device, new CoreAnalogChannel(i)).ChannelColorBrush)
+            .ToArray();
+        var digital = Enumerable.Range(0, 16)
+            .Select(i => new DigitalChannel(device, new CoreDigitalChannel(i)).ChannelColorBrush)
+            .ToArray();
 
-        for (var i = 0; i < 16; i++)
-        {
-            var analog = new AnalogChannel(device, new CoreAnalogChannel(i)).ChannelColorBrush;
-            Assert.Same(Manager.Brushes[i], analog);
-            colours.Add(analog);
-        }
-        for (var i = 0; i < 16; i++)
-        {
-            var digital = new DigitalChannel(device, new CoreDigitalChannel(i)).ChannelColorBrush;
-            Assert.Same(Manager.Brushes[ChannelColorManager.DIGITAL_FIRST_COLOR + i], digital);
-            colours.Add(digital);
-        }
+        Assert.Equal(16, analog.Distinct().Count());
+        Assert.Equal(Manager.Brushes[..4], analog[..4]);
+        Assert.Equal(27, analog.Concat(digital[..11]).Distinct().Count());
+        Assert.Equal(analog[..5], digital[11..]);
+        Assert.All(analog.Concat(digital), brush => Assert.Contains(brush, Manager.Brushes));
+    }
 
-        Assert.Equal(32, colours.Distinct().Count());
+    /// <summary>
+    /// The A16 retest on #863: the live plot draws each legend name and value in the channel
+    /// colour on the dark <c>SurfaceRaised</c> card, and the dark purples, indigos and greys were
+    /// hard to read there. Every colour a channel can be born with must have a contrast of at
+    /// least 3:1 against it (WCAG 2 relative luminance).
+    /// </summary>
+    [Fact]
+    public void Every_default_colour_is_legible_on_the_dark_card()
+    {
+        var surfaceRaised = Color.Parse("#171A20"); // DesignTokens.axaml, both themes
+
+        foreach (var type in new[] { ChannelType.Analog, ChannelType.Digital })
+        {
+            for (var i = 0; i < 64; i++)
+            {
+                var colour = Assert.IsAssignableFrom<ISolidColorBrush>(Manager.ColorFor(type, i)).Color;
+                Assert.True(Contrast(colour, surfaceRaised) >= 3.0,
+                    $"{type} {i}: {colour} has {Contrast(colour, surfaceRaised):F2}:1");
+            }
+        }
     }
 
     /// <summary>
@@ -68,7 +86,7 @@ public class ChannelColorManagerTests
         var ai0Second = new AnalogChannel(second, new CoreAnalogChannel(0)).ChannelColorBrush;
 
         Assert.Same(ai0First, ai0Second);
-        Assert.Same(ai0First, Manager.ColorFor(ChannelType.Analog, 0));
+        Assert.Same(Manager.Brushes[0], ai0First);
     }
 
     /// <summary>
@@ -105,15 +123,32 @@ public class ChannelColorManagerTests
     public void Any_index_gets_a_palette_colour(ChannelType type, int index) =>
         Assert.Contains(Manager.ColorFor(type, index), Manager.Brushes);
 
-    /// <summary>One palette length further on is the same colour again.</summary>
+    /// <summary>One length of the default colours further on is the same colour again.</summary>
     [Fact]
-    public void Indices_past_the_palette_wrap_round()
+    public void Indices_past_the_default_colours_wrap_round()
     {
-        var length = Manager.Brushes.Length;
+        var length = Manager.Defaults.Count;
 
-        Assert.Same(Manager.Brushes[0], Manager.ColorFor(ChannelType.Analog, length));
+        Assert.Same(Manager.ColorFor(ChannelType.Analog, 0), Manager.ColorFor(ChannelType.Analog, length));
         Assert.Same(
             Manager.ColorFor(ChannelType.Digital, 5),
             Manager.ColorFor(ChannelType.Digital, 5 + length));
+    }
+
+    private static double Contrast(Color a, Color b)
+    {
+        var (la, lb) = (Luminance(a), Luminance(b));
+        return (Math.Max(la, lb) + 0.05) / (Math.Min(la, lb) + 0.05);
+    }
+
+    private static double Luminance(Color c)
+    {
+        static double Channel(byte v)
+        {
+            var s = v / 255.0;
+            return s <= 0.03928 ? s / 12.92 : Math.Pow((s + 0.055) / 1.055, 2.4);
+        }
+
+        return 0.2126 * Channel(c.R) + 0.7152 * Channel(c.G) + 0.0722 * Channel(c.B);
     }
 }
