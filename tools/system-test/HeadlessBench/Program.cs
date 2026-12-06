@@ -1203,7 +1203,7 @@ internal static partial class HeadlessBench
     private static readonly string[] ScriptedStates =
         [StateSessions500, StateSession10H, StateExportReadonly, StateSdEmpty, StateDropMidStream,
          StateDisconnectMidStream, StateModeChangeMidSession, StateNameRefused, StatePlotIngest,
-         StateSessionNameBox, StateSessionIdReuse, StateSessionListKeys];
+         StateSessionNameBox, StateSessionIdReuse, StateSessionListKeys, StateDeviceNames];
 
     /// <summary>Serial number the two device states give their <see cref="ScriptedDevice"/>. It
     /// reaches the UI — the drop notification names the device by it — so the rows assert against
@@ -1261,7 +1261,7 @@ internal static partial class HeadlessBench
         // The two device states have nothing to seed: their double is a ScriptedDevice, and the
         // database they do touch (drop-mid-stream opens a real logging session) is the one the app
         // creates and migrates for itself at boot, under <out>/appdata.
-        if (_scripted is StateNameRefused) { return; }
+        if (_scripted is StateNameRefused or StateDeviceNames) { return; }
         if (_scripted is StateSdEmpty or StateDropMidStream or StateDisconnectMidStream
             or StateModeChangeMidSession or StatePlotIngest) { return; }
 
@@ -1396,6 +1396,7 @@ internal static partial class HeadlessBench
             case StateSessionNameBox: UiProbe = (1, "LOGGED-NAME"); RunSessionNameBoxRow(main, shell); break;
             case StateSessionIdReuse: UiProbe = (1, "LOGGED-DEL"); RunSessionIdReuseRow(main, shell); break;
             case StateSessionListKeys: UiProbe = (1, "LOGGED-KEYS"); RunSessionListKeysRow(main, shell); break;
+            case StateDeviceNames: UiProbe = (1, "DEV-LABEL"); RunDeviceNamesRow(main, shell); break;
             default: throw new ArgumentException($"unknown --scripted state '{_scripted}'");
         }
     }
