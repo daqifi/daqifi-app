@@ -592,7 +592,7 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
                     Status = Devices.Count == 0
                         ? "No DAQiFi device found on this WiFi network. Make sure that the phone " +
                           "and the device are on the same network, or connect by IP."
-                        : $"Scan finished — {Devices.Count} device(s) found — tap one to connect.";
+                        : $"Scan finished — {CountOf(Devices.Count, "device")} found — tap one to connect.";
                     AppLogger.Instance.AddBreadcrumb(
                         "discovery", $"Discovery reached its time limit — {Devices.Count} device(s) found");
                 });
@@ -647,7 +647,7 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
         EndScanSweep();
         Status = Devices.Count == 0
             ? "Scan stopped — the app went to the background. Tap Scan to search again."
-            : $"Scan stopped — the app went to the background. {Devices.Count} device(s) found — tap one to connect.";
+            : $"Scan stopped — the app went to the background. {CountOf(Devices.Count, "device")} found — tap one to connect.";
         AppLogger.Instance.AddBreadcrumb(
             "discovery", $"Discovery stopped — app in background, {Devices.Count} device(s) found");
     }
@@ -657,9 +657,12 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
         EndScanSweep();
         Status = Devices.Count == 0
             ? "Scan stopped — no devices found."
-            : $"Scan stopped — {Devices.Count} device(s).";
+            : $"Scan stopped — {CountOf(Devices.Count, "device")}.";
         AppLogger.Instance.AddBreadcrumb("discovery", $"Discovery stopped — {Devices.Count} device(s) found");
     }
+
+    /// <summary>"1 device", "2 devices" — status text without "(s)" (#867).</summary>
+    internal static string CountOf(int count, string noun) => count == 1 ? $"1 {noun}" : $"{count} {noun}s";
 
     /// <summary>
     /// Run Core's WiFi finder pass after pass until <paramref name="token"/> is cancelled: listen
@@ -707,7 +710,7 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
             var key = device.IpAddress.ToString();
             if (Devices.Any(d => d.Key == key)) { return; }
             Devices.Add(new MobileDeviceItem(this, device, key));
-            Status = $"{Devices.Count} device(s) found — tap one to connect.";
+            Status = $"{CountOf(Devices.Count, "device")} found — tap one to connect.";
         });
     }
 
@@ -1247,7 +1250,7 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
                 ConnectionManager.ActiveChannelCount(device));
         }
         Status = IsStreaming
-            ? $"{(IsRecording ? "Recording" : "Streaming")} {inputs.Count} channel(s) @ {device.StreamingFrequency} Hz"
+            ? $"{(IsRecording ? "Recording" : "Streaming")} {CountOf(inputs.Count, "channel")} @ {device.StreamingFrequency} Hz"
             : "Device did not enter streaming.";
     }
 
@@ -1892,8 +1895,14 @@ public partial class MobileDeviceItem : ObservableObject
 
     public string Ip => Device.IpAddress?.ToString() ?? "";
 
-    /// <summary>The grey line: the host name when the title no longer shows it, then the address.</summary>
-    public string Detail => $"{(Name == HostName ? "" : HostName + " · ")}{Ip}:{Device.Port}  •  tap to connect";
+    /// <summary>
+    /// The grey line: the host name when the title no longer shows it, then the address. The port
+    /// shows only when it is not the default 9760. The card shows "Tap to connect" apart from this
+    /// line, so a narrow phone cuts the address, not the call to action (#867).
+    /// </summary>
+    public string Detail =>
+        $"{(Name == HostName ? "" : HostName + " · ")}{Ip}" +
+        (Device.Port == CoreDeviceFactory.DefaultTcpDataPort ? "" : $":{Device.Port}");
 
     /// <summary>The host name from the discovery reply, or a placeholder when it sent none.</summary>
     private string HostName => string.IsNullOrWhiteSpace(Device.Name) ? "DAQiFi Device" : Device.Name;

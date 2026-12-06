@@ -284,7 +284,7 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
 
         Assert.True(_shell.IsStreaming, $"Streaming did not start ({_shell.Status}).");
         Assert.Equal(["AI0", "AI1"], _shell.Series.Select(s => s.Name));
-        Assert.Equal("Streaming 2 channel(s) @ 10 Hz", _shell.Status);
+        Assert.Equal("Streaming 2 channels @ 10 Hz", _shell.Status);
     }
 
     /// <summary>
@@ -307,7 +307,7 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
 
         _shell.StreamToggleCommand.Execute(null);
 
-        Assert.Equal("Streaming 2 channel(s) @ 10 Hz", _shell.Status);
+        Assert.Equal("Streaming 2 channels @ 10 Hz", _shell.Status);
     }
 
     /// <summary>
