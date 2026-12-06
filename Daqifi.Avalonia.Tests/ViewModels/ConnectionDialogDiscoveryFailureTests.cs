@@ -273,6 +273,120 @@ public class ConnectionDialogDiscoveryFailureTests
 
     #endregion
 
+    #region Busy USB port (#885)
+
+    private const string BusyHint =
+        "cat has /dev/cu.usbmodem1101 open. If your DAQiFi device is on this port, close cat to find the device.";
+
+    /// <summary>
+    /// When another program holds the board's port, the search shares the port with it and finds the
+    /// board only some of the time. A pass with no device must say which program has the port, under
+    /// the "Scanning…" text that is still showing.
+    /// </summary>
+    [Fact]
+    public async Task A_pass_with_no_device_names_the_program_that_has_a_usb_port_open()
+    {
+        using var viewModel = CreateViewModel(SilentScript(), describeBusySerialPorts: () => BusyHint);
+        StartSerialDiscovery(viewModel.Value);
+
+        await WaitUntil(
+            viewModel.Value,
+            vm => vm.SerialPortBusyHint == BusyHint,
+            "A pass with no device must name the program that has the USB port open.");
+
+        Assert.True(
+            viewModel.Value.IsSerialDiscoveryScanning,
+            "The hint lives in the 'Scanning…' overlay, so that overlay must still show.");
+    }
+
+    /// <summary>The other side: with no holder there is no hint.</summary>
+    [Fact]
+    public async Task A_pass_with_no_device_and_no_holder_gives_no_hint()
+    {
+        var checks = 0;
+        var script = SilentScript();
+        using var viewModel = CreateViewModel(
+            script,
+            describeBusySerialPorts: () =>
+            {
+                Interlocked.Increment(ref checks);
+                return null;
+            });
+        StartSerialDiscovery(viewModel.Value);
+
+        await WaitFor(() => Volatile.Read(ref checks) >= 1 && script.Sweeps >= 2, "The busy-port check never ran.");
+
+        Assert.Null(viewModel.Value.SerialPortBusyHint);
+    }
+
+    /// <summary>
+    /// Once the search finds the device, the hint is wrong, so a pass with a device clears it.
+    /// </summary>
+    [Fact]
+    public async Task A_pass_that_finds_the_device_clears_the_hint()
+    {
+        var script = new SweepScript(sweep => sweep == 1 ? NoDevices() : OneDeviceOn("/dev/cu.usbmodem1101"));
+        using var viewModel = CreateViewModel(script, describeBusySerialPorts: () => BusyHint);
+        var sawHint = false;
+        viewModel.Value.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(ConnectionDialogViewModel.SerialPortBusyHint) &&
+                viewModel.Value.SerialPortBusyHint == BusyHint)
+            {
+                sawHint = true;
+            }
+        };
+
+        StartSerialDiscovery(viewModel.Value);
+
+        await WaitUntil(
+            viewModel.Value,
+            vm => vm.AvailableSerialDevices.Count == 1 && vm.SerialPortBusyHint is null,
+            "A pass that finds the device must clear the busy-port hint.");
+        Assert.True(sawHint, "Arrangement: the first pass, with no device, did not set the hint.");
+    }
+
+    /// <summary>
+    /// Each check starts <c>lsof</c>, so it must not run on every pass when passes come fast. These
+    /// passes come every few milliseconds, as in all of these tests.
+    /// </summary>
+    [Fact]
+    public async Task The_busy_port_check_runs_at_most_once_every_two_seconds()
+    {
+        var checks = 0;
+        var script = SilentScript();
+        var started = Environment.TickCount64;
+        using var viewModel = CreateViewModel(
+            script,
+            describeBusySerialPorts: () =>
+            {
+                Interlocked.Increment(ref checks);
+                return null;
+            });
+        StartSerialDiscovery(viewModel.Value);
+
+        await WaitFor(() => script.Sweeps >= 10, "The scan did not run ten passes.");
+        var elapsed = Environment.TickCount64 - started;
+
+        // A bound from the elapsed time, not "exactly 1", so a slow machine does not fail it. With no
+        // limit, each of the ten passes runs a check.
+        Assert.InRange(Volatile.Read(ref checks), 1, 1 + (elapsed / 2000));
+    }
+
+    /// <summary>Starting discovery again starts with no hint, like the give-up message.</summary>
+    [Fact]
+    public void Starting_serial_discovery_again_clears_the_busy_port_hint()
+    {
+        using var viewModel = CreateViewModel(SilentScript());
+        viewModel.Value.SerialPortBusyHint = BusyHint;
+
+        StartSerialDiscovery(viewModel.Value);
+
+        Assert.Null(viewModel.Value.SerialPortBusyHint);
+    }
+
+    #endregion
+
     #region WiFi
 
     /// <summary>The WiFi counterpart of <see cref="A_faulting_serial_pass_ends_the_pass_not_the_scan"/>.</summary>
@@ -487,15 +601,18 @@ public class ConnectionDialogDiscoveryFailureTests
     /// <summary>
     /// A view model with no bootloader watcher, its UI marshal replaced by a direct call (outside a
     /// running Avalonia app <c>Dispatcher.UIThread</c> is never pumped), both finder seams replaced by
-    /// scripted stand-ins that open nothing, and the scan cadence shortened.
+    /// scripted stand-ins that open nothing, the busy-port check replaced so that no <c>lsof</c>
+    /// starts, and the scan cadence shortened.
     /// </summary>
     private static ClosingViewModel CreateViewModel(
         SweepScript script,
         SweepScript? wifiScript = null,
-        Action<ScriptedSerialFinder>? onSerialFinderCreated = null)
+        Action<ScriptedSerialFinder>? onSerialFinderCreated = null,
+        Func<string?>? describeBusySerialPorts = null)
     {
         var viewModel = new ConnectionDialogViewModel(null!, null);
         SetPrivateField(viewModel, "_marshalToUiThread", (Action<Action>)(action => action()));
+        SetPrivateField(viewModel, "_describeBusySerialPorts", describeBusySerialPorts ?? (() => null));
         SetPrivateField(
             viewModel,
             "_createSerialFinder",
