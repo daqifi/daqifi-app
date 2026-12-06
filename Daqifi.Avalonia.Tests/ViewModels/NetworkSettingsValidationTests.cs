@@ -173,6 +173,27 @@ public class NetworkSettingsValidationTests
     }
 
     /// <summary>
+    /// Review of PR #907: the shell listens for new WiFi settings on the selected device, and
+    /// <c>ConnectionManager</c> keeps that device. A closed shell must stop listening, or the device
+    /// keeps it alive and keeps sending it status updates.
+    /// </summary>
+    [Fact]
+    public void A_closed_shell_no_longer_hears_the_device_report_new_settings()
+    {
+        Daqifi.Desktop.App.InitializeMobile();
+        using var harness = new CoreBackedHarness();
+        var shell = new DaqifiViewModel(new NullDialogService()) { SelectedDevice = harness.Device };
+        var changed = new List<string?>();
+        ((INotifyPropertyChanged)shell).PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+
+        shell.Dispose();
+        changed.Clear();
+        harness.Device.NetworkConfiguration = new NetworkConfiguration { Ssid = "Lab B 2.4" };
+
+        Assert.DoesNotContain(nameof(DaqifiViewModel.NetworkSsid), changed);
+    }
+
+    /// <summary>
     /// Core will refuse such values itself (daqifi/daqifi-core#992), with an
     /// <see cref="ArgumentException"/>. If its rule and the drawer's ever disagree, the drawer must
     /// show the rule in its own words, not Core's developer text and not "Settings applied".

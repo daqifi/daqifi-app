@@ -4660,12 +4660,13 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         // Transient device-name "applied" status timer.
         CancelAndDisposeFriendlyNameAppliedCts();
 
-        // Friendly-name sync subscribes OnSelectedDeviceFriendlyNameChanged on the selected device
+        // Friendly-name and WiFi-settings sync subscribe on the selected device
         // (OnSelectedDeviceChanged), and that device is rooted by ConnectionManager.Instance.ConnectedDevices,
         // so without this the disposed VM stays reachable via the device's PropertyChanged delegate.
-        if (SelectedDevice is INotifyPropertyChanged friendlyNameNotifier)
+        if (SelectedDevice is INotifyPropertyChanged selectedNotifier)
         {
-            friendlyNameNotifier.PropertyChanged -= OnSelectedDeviceFriendlyNameChanged;
+            selectedNotifier.PropertyChanged -= OnSelectedDeviceFriendlyNameChanged;
+            selectedNotifier.PropertyChanged -= OnSelectedDeviceNetworkConfigurationChanged;
         }
 
         // Logging elapsed-time DispatcherTimer.
