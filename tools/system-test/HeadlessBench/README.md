@@ -124,7 +124,7 @@ dotnet run --project tools/system-test/HeadlessBench/HeadlessBench.csproj --no-r
   --scripted sessions-500 --out "/tmp/headlessbench-t1-$(date +%Y%m%d-%H%M%S)"
 ```
 
-Twelve states, one matrix row each. `--port` is not used and no serial port is opened, so these
+Thirteen states, one matrix row each. `--port` is not used and no serial port is opened, so these
 are the only rows that can run on a machine with no hardware attached:
 
 | state | row | what it fabricates | what it checks |
@@ -141,6 +141,7 @@ are the only rows that can run on a machine with no hardware attached:
 | `drop-mid-stream` | `CONN-LOST` | a device that loses its transport while a logging session is streaming | the device leaves both lists, no channel is left subscribed to it, the session that drop ended is closed with it, and the app raises exactly one notification however many times the drop is reported. The Live Graph plot view follows its points, not the channel count (#616): hidden with no channel, still hidden (empty state shown) with the channel on and no sample, with its "waiting" sentence once logging is on, shown mid-stream (empty state hidden), and still shown after the drop, which keeps the recorded trace |
 | `disconnect-mid-stream` | `CONN-DISC` | a device the user removes with **DISCONNECT**, then (on a second connect) with **REBOOT**, while a logging session is streaming | for each command: the device leaves both lists, the session closes, and the toggle is not left reading ON while it is disabled (#537). The second half also shows that a new session can start after the first one closed. `ScriptedDevice.Reboot` does nothing, so no board is rebooted |
 | `mode-change-mid-session` | `LOG-MODE` | a device that streams into a session, then (after a stop) logs to its SD card in a session | with no session, a real headless click on LOG TO DEVICE changes the app's mode and the device's mode, and a click on STREAM TO APP changes them back (`click`, #578). With a WiFi device added, a click on LOG TO DEVICE is refused and the buttons show STREAM TO APP again (`refused`). The two LOGGING MODE buttons are enabled before each session, disabled during it with the mode in force still checked, a click on the disabled button changes nothing, and they are enabled again after the stop (#536). The setter's refusal is covered by `LoggingModeMidSessionTests`. The SD card is `ScriptedDevice`'s flag only; never run this half on a board |
+| `first-live-trace` | `LIVE-FIRST` | a device with AI0 and AI1, all off, connected while Live Graph shows | the Live Graph empty states offer the next step as a button (`FirstLiveTrace.cs`, #835), each checked shown in its own state and hidden in the others. `works`: with no channel on, CHOOSE CHANNELS and START WITH AI0 show and START does not; one real click on START WITH AI0 turns on AI0 (not AI1), starts the session and stays on Live Graph, and the samples that follow are drawn. `start`: with the channel on and no session, only START shows, and one click starts the session (the 'waiting' sentence follows). `choose`: CHOOSE CHANNELS opens the Channels tab. Captures `t1-firsttrace-no-channel`, `t1-firsttrace-streaming`, `t1-firsttrace-channel-on`, `t1-firsttrace-started` and `t1-firsttrace-choose` |
 
 The first three, `session-name-box`, `session-id-reuse` and `session-list-keys` seed `<out>/appdata/DAQiFiDatabase.db` **before** the app boots, because the one
 caller of `LoggingManager.ReloadPersistedLoggingSessions` is `DaqifiViewModel`'s one-time init:
@@ -268,7 +269,7 @@ device-clock skew, the pin state a channel is left in after PWM is disabled, thr
 connect/disconnect, and UI pump latency).
 
 **With no board** (`--scripted`): `LOGGED-LIST`, `LOGGED-PLOT`, `EXPORT-FAIL`, `SD-LIST`,
-`CONN-LOST`, `CONN-DISC`, `LOG-MODE`, `DEV-NAME`, `LOGGED-NAME`, `LOGGED-DEL` and `LOGGED-KEYS` — one per state, plus `EXPORT-FAIL`'s atomicity probe and
+`CONN-LOST`, `CONN-DISC`, `LOG-MODE`, `DEV-NAME`, `LOGGED-NAME`, `LOGGED-DEL`, `LOGGED-KEYS` and `LIVE-FIRST` — one per state, plus `EXPORT-FAIL`'s atomicity probe and
 its `cleanup` check, `CONN-LOST`'s `limits` check that a repeated drop report raises no second
 notification, `CONN-DISC`'s `reboot` check that REBOOT closes a session the same way DISCONNECT
 does, `LOG-MODE`'s `click` check that a real click on each button changes the mode, its `refused` check
