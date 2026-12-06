@@ -226,8 +226,12 @@ public sealed class StartOffUiThreadTests : IDisposable
         ((IChannelSelectionHost)_viewModel).RestartPreview(() => changed = true);
         Assert.False(changed);
 
+        // A bound tile asks CanExecute again only when told to, so the end of the start must say so.
+        var tilesToldToRefresh = 0;
+        pane.ToggleChannelCommand.CanExecuteChanged += (_, _) => tilesToldToRefresh++;
         FinishTheRead();
 
+        Assert.True(tilesToldToRefresh > 0);
         Assert.True(_viewModel.IsPreviewing);
         Assert.Equal(["InitializeStreaming"], _device.Commands);
         Assert.True(pane.ToggleChannelCommand.CanExecute(null));
