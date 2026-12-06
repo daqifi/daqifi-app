@@ -10,8 +10,8 @@ namespace Daqifi.Avalonia.Services;
 /// <remarks>
 /// Each mark goes to standard output at once. On Android that is logcat, tag <c>DOTNET</c>, so
 /// <c>adb logcat -s DOTNET</c> shows where a cold start spends its time, next to the system's own
-/// <c>Displayed</c> line. At the first frame all marks also go to the app log as one entry. The
-/// app log is not written at each mark, because the logger itself starts during these marks.
+/// <c>Displayed</c> line. When the logger has started, the marks so far also go to the app log as
+/// one entry. The app log is not written at each mark, because the logger itself starts after them.
 /// Desktop does nothing here: it has its own splash and its start-up was never the problem.
 /// </remarks>
 public static class StartupTimeline
@@ -31,23 +31,35 @@ public static class StartupTimeline
         Console.WriteLine($"DAQIFI-STARTUP {line}");
     }
 
-    /// <summary>
-    /// Records the first frame, and writes all marks so far to the app log. Only the first call
-    /// does anything.
-    /// </summary>
+    /// <summary>Records the first animation-frame callback. Only the first call does anything.</summary>
+    /// <remarks>
+    /// The callback comes when Avalonia prepares the first frame, before its layout and render. It
+    /// does not prove that the frame was shown. Compare builds with Android's own
+    /// <c>Displayed</c> line or <c>am start -W</c>, not with this mark.
+    /// </remarks>
     public static void FirstFrame()
     {
         if (!Enabled) { return; }
 
-        string marks;
         lock (Marks)
         {
             if (_firstFrameSeen) { return; }
             _firstFrameSeen = true;
         }
-        Mark("first frame");
+        Mark("first frame: animation callback (before layout and render; not proof of display)");
+    }
+
+    /// <summary>
+    /// Writes all marks so far to the app log as one entry. Called once the logger has started:
+    /// using <see cref="AppLogger.Instance"/> from here earlier would start the logger and Sentry
+    /// before the first frame, which is what the marks exist to show.
+    /// </summary>
+    public static void WriteToAppLog()
+    {
+        if (!Enabled) { return; }
+
+        string marks;
         lock (Marks) { marks = Marks.ToString(); }
-        // Off the UI thread: the logger can still be starting, and its first use waits for that.
-        Task.Run(() => AppLogger.Instance.Information($"Cold start timeline (#844):{Environment.NewLine}{marks}"));
+        AppLogger.Instance.Information($"Cold start timeline (#844):{Environment.NewLine}{marks}");
     }
 }

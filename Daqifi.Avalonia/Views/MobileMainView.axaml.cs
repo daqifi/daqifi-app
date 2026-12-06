@@ -78,7 +78,7 @@ public partial class MobileMainView : UserControl
         Services.StartupTimeline.FirstFrame();
         Dispatcher.UIThread.Post(static () =>
         {
-            Services.StartupTimeline.Mark("first frame drawn; start-up work released");
+            Services.StartupTimeline.Mark("after the first frame's layout and render; start-up work released");
             Daqifi.Desktop.App.ReleaseMobileStartupWork();
         }, DispatcherPriority.Background);
     }

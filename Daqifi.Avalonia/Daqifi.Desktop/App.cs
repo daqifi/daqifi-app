@@ -383,6 +383,7 @@ public static class App
     {
         AppLogger.Instance.Information("Mobile startup — crash reporting initialised.");
         StartupTimeline.Mark("logger and Sentry ready");
+        StartupTimeline.WriteToAppLog();
 
         // Same fault as the desktop gate above, reported rather than thrown. A phone app has no
         // process environment for anyone to set DAQIFI_DATA_DIR in, so this is defence, not a live
