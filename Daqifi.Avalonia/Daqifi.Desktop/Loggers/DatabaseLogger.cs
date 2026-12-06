@@ -492,7 +492,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             foreach (var chInfo in initial.Channels)
             {
                 var (series, legendItem) = _plotModelFactory.CreateChannelSeries(
-                    chInfo.ChannelName, chInfo.DeviceSerialNo, chInfo.Type, chInfo.Color, PlotModel, this);
+                    chInfo.ChannelName, chInfo.DeviceSerialNo, chInfo.Type, chInfo.Color, PlotModel, this, chInfo.DeviceName);
                 tempSeriesList.Add(series);
                 tempLegendItemsList.Add(legendItem);
             }
@@ -666,7 +666,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
         {
             if (!groupDict.TryGetValue(legendItem.DeviceSerialNo, out var group))
             {
-                group = new DeviceLegendGroup(legendItem.DeviceSerialNo);
+                group = new DeviceLegendGroup(legendItem.DeviceSerialNo, legendItem.DeviceLabel);
                 if (_sessionDeviceFrequencyHz.TryGetValue(legendItem.DeviceSerialNo, out var freqHz) && freqHz > 0)
                 {
                     group.SamplingFrequencyHz = freqHz;

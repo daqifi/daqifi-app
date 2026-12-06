@@ -9,7 +9,7 @@ namespace Daqifi.Avalonia.Tests.Loggers;
 /// Characterisation tests for the three small formatters behind the legend and the summary flyout:
 /// <see cref="DeviceLegendGroup.FormatFrequency"/> (the sampling-rate line under each device),
 /// <see cref="SummaryLogger.FormatStatuses"/> (the status-code cell) and
-/// <see cref="LoggedSeriesLegendItem.TruncatedSerialNo"/> (the shortened serial on each legend row).
+/// <see cref="LoggedSeriesLegendItem.DeviceLabel"/> (the device label on each statistics row).
 ///
 /// <para>
 /// None had coverage, and all are pure string rendering — the kind of code where a refactor
@@ -111,38 +111,26 @@ public class LegendFormattingTests
             plotModel: new PlotModel());
 
     [Theory]
-    // The example from the property's own doc comment.
-    [InlineData("1234104", "...4104")]
-    // Five characters is the shortest serial that truncates at all.
-    [InlineData("41041", "...1041")]
-    [InlineData("DAQiFi-Nq1-0004104", "...4104")]
-    public void A_serial_longer_than_four_characters_shows_only_its_last_four(string serial, string expected)
+    // The device label is the hex serial's last four characters behind a type word (issue #836).
+    [InlineData("9090539562006014104", "Device E898")]
+    [InlineData("41041", "Device A051")]
+    [InlineData("DAQiFi-Nq1-0004104", "Device 4104")]
+    [InlineData("4104", "Device 1008")]
+    public void A_legend_item_with_no_stored_name_labels_the_device_by_its_hex_serial_tail(string serial, string expected)
     {
-        Assert.Equal(expected, LegendItem(serial).TruncatedSerialNo);
-    }
-
-    [Theory]
-    // Exactly four is NOT truncated — the test that pins the boundary, since ">" rather than
-    // ">=" is the difference between "4104" and a leading ellipsis on every short serial.
-    [InlineData("4104")]
-    [InlineData("104")]
-    [InlineData("4")]
-    [InlineData("")]
-    public void A_serial_of_four_characters_or_fewer_is_shown_whole(string serial)
-    {
-        Assert.Equal(serial, LegendItem(serial).TruncatedSerialNo);
+        Assert.Equal(expected, LegendItem(serial).DeviceLabel);
     }
 
     /// <summary>
-    /// The parameter is declared non-nullable, but the property guards null twice over
-    /// (<c>?.Length</c> and <c>?? string.Empty</c>) and a legend row is built from database rows
-    /// that predate that guarantee. Pinned so the guards cannot be dropped as dead code: without
-    /// them this is a NullReferenceException on the legend, not an empty cell.
+    /// The parameter is declared non-nullable, but a legend row is built from database rows that
+    /// predate that guarantee. A missing serial gives the bare word, not a NullReferenceException.
     /// </summary>
-    [Fact]
-    public void A_missing_serial_renders_as_an_empty_string()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    public void A_missing_serial_renders_as_the_word_device(string? serial)
     {
-        Assert.Equal(string.Empty, LegendItem(null!).TruncatedSerialNo);
+        Assert.Equal("Device", LegendItem(serial!).DeviceLabel);
     }
 
     /// <summary>
@@ -185,12 +173,12 @@ public class LegendFormattingTests
         var second = item.DeviceSerialNo;
         var channelFirst = item.ChannelName;
         var channelSecond = item.ChannelName;
-        var truncatedFirst = item.TruncatedSerialNo;
-        var truncatedSecond = item.TruncatedSerialNo;
+        var labelFirst = item.DeviceLabel;
+        var labelSecond = item.DeviceLabel;
 
         Assert.Same(first, second);
         Assert.Same(channelFirst, channelSecond);
-        Assert.Equal(truncatedFirst, truncatedSecond);
+        Assert.Equal(labelFirst, labelSecond);
         Assert.Empty(raised);
 
         // Self-control: six reads raising nothing only means something if this subscription can

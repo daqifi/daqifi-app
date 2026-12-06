@@ -4,6 +4,7 @@
 // the correspondence map.
 
 using CommunityToolkit.Mvvm.ComponentModel;
+using Daqifi.Desktop.Device;
 using System.Collections.ObjectModel;
 using System.Globalization;
 
@@ -22,12 +23,15 @@ public partial class DeviceLegendGroup : ObservableObject
     public string DeviceSerialNo { get; }
 
     /// <summary>
-    /// Truncated serial for display (e.g., "...4104").
+    /// The device label the legend group's header shows ("Nyquist 1 E898"), the rule the live
+    /// screens use (<see cref="DeviceLabels.ForStored"/>, issue #836).
     /// </summary>
-    // @port: Daqifi.Desktop.Logger.DeviceLegendGroup.TruncatedSerialNo
-    public string TruncatedSerialNo => DeviceSerialNo?.Length > 4
-        ? $"...{DeviceSerialNo[^4..]}"
-        : DeviceSerialNo ?? string.Empty;
+    // Replaces the upstream TruncatedSerialNo ("...4104", the decimal serial's tail).
+    public string DeviceLabel { get; }
+
+    /// <summary>The serial in the hex form the app shows, for the header's tooltip.</summary>
+    // Downstream-only (issue #836).
+    public string SerialDisplay => DeviceSerials.ToDisplay(DeviceSerialNo);
 
     /// <summary>
     /// Configured sampling frequency in Hz for this device, captured at log start.
@@ -68,9 +72,14 @@ public partial class DeviceLegendGroup : ObservableObject
     /// Initializes a new device legend group.
     /// </summary>
     /// <param name="deviceSerialNo">The device serial number for this group.</param>
-    public DeviceLegendGroup(string deviceSerialNo)
+    /// <param name="deviceLabel">
+    /// The header label, normally the channels' <see cref="LoggedSeriesLegendItem.DeviceLabel"/>.
+    /// Null makes it from the serial alone.
+    /// </param>
+    public DeviceLegendGroup(string deviceSerialNo, string? deviceLabel = null)
     {
         DeviceSerialNo = deviceSerialNo;
+        DeviceLabel = deviceLabel ?? DeviceLabels.ForStored(null, deviceSerialNo);
     }
 
     /// <summary>

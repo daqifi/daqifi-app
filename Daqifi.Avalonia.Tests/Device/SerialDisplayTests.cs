@@ -12,7 +12,7 @@ namespace Daqifi.Avalonia.Tests.Device;
 /// <summary>
 /// Pins issue #493: the app shows the serial of a live device or a profile in the hex form
 /// <c>*IDN?</c> reports, while every stored serial — the session key, the profile identity — stays
-/// the string Core produces. Logged Data shows the stored text instead; see
+/// the string Core produces. Logged Data uses the same hex form since issue #836; see
 /// <c>LoggedDataSerialTextTests</c>.
 ///
 /// <para>
@@ -158,53 +158,36 @@ public class SerialDisplayTests
     private static readonly string[] SerialMembers = ["DeviceSerialNo", "SerialNo", "SerialNumber"];
 
     /// <summary>
-    /// The views that show a logged session. A logged session's stored serial does not show its
-    /// format (an SD-card import stores the header hex, a live-recorded session stores decimal), so
-    /// these views show the stored text, unchanged from <c>main</c>. Hex here is open as #553.
-    /// </summary>
-    private static readonly string[] LoggedSessionViews =
-    [
-        "Daqifi.Avalonia/Daqifi.Desktop/View/Prototype/LoggedDataPanePrototype.axaml",
-    ];
-
-    /// <summary>
-    /// Every binding to a serial member in a view of a live device or a profile goes through
-    /// <c>SerialDisplay</c>. A new view that binds a serial without it would show the decimal form
-    /// again, and nothing else would notice — the build is green and the stored value is right. A
-    /// view of a logged session is the opposite: its serial bindings show the stored text, without
-    /// the converter.
+    /// Every binding to a serial member goes through <c>SerialDisplay</c>. A new view that binds a
+    /// serial without it would show the decimal form again, and nothing else would notice — the
+    /// build is green and the stored value is right. Logged Data is no exception since issue #836:
+    /// it shows the device label and the hex serial (<c>DeviceLegendGroup.SerialDisplay</c>), the
+    /// form the live screens show.
     /// </summary>
     /// <remarks>
     /// The markup is parsed, not grepped, so a comment that mentions a binding cannot count as one.
     /// </remarks>
     [Fact]
-    public void Every_binding_to_a_serial_goes_through_the_display_converter_except_in_Logged_Data()
+    public void Every_binding_to_a_serial_goes_through_the_display_converter()
     {
-        var (bindings, unconverted, convertedInLoggedData, loggedDataBindings) = SerialBindings();
+        var (bindings, unconverted) = SerialBindings();
 
         Assert.True(
             unconverted.Count == 0,
             "Serial bindings that show the stored form:" + Environment.NewLine + string.Join(Environment.NewLine, unconverted));
-        Assert.True(
-            convertedInLoggedData.Count == 0,
-            "Logged Data serial bindings that convert the stored text:" + Environment.NewLine +
-            string.Join(Environment.NewLine, convertedInLoggedData));
 
-        // Positive control: the walk must find the serial bindings it is guarding. There are 11 outside
-        // Logged Data today (connection dialog 2, profiles desktop and mobile 4, devices desktop and
-        // mobile 4, live legend 1); the bound is far enough below that to survive churn while still
-        // failing if the walk collapses. Logged Data has 1 (the legend group tooltip).
+        // Positive control: the walk must find the serial bindings it is guarding. There are 11 today
+        // (connection dialog 2, profiles desktop and mobile 4, devices desktop and mobile 4, live
+        // legend 1); the bound is far enough below that to survive churn while still failing if the
+        // walk collapses.
         Assert.True(bindings >= 8, $"Only {bindings} serial binding(s) were found.");
-        Assert.True(loggedDataBindings >= 1, $"Only {loggedDataBindings} Logged Data serial binding(s) were found.");
     }
 
-    private static (int Bindings, List<string> Unconverted, List<string> ConvertedInLoggedData, int LoggedDataBindings) SerialBindings()
+    private static (int Bindings, List<string> Unconverted) SerialBindings()
     {
         var root = BindingFacts.RepoRoot();
         var bindings = 0;
-        var loggedDataBindings = 0;
         var unconverted = new List<string>();
-        var convertedInLoggedData = new List<string>();
 
         foreach (var path in Directory.EnumerateFiles(root, "*.axaml", SearchOption.AllDirectories))
         {
@@ -231,21 +214,15 @@ public class SerialDisplayTests
                     continue;
                 }
 
-                var converted = value.Contains("Converter={StaticResource SerialDisplay}", StringComparison.Ordinal);
-                var site = $"{relative}: {attribute.Name.LocalName}=\"{attribute.Value}\"";
-                if (LoggedSessionViews.Contains(relative, StringComparer.Ordinal))
-                {
-                    loggedDataBindings++;
-                    if (converted) { convertedInLoggedData.Add(site); }
-                    continue;
-                }
-
                 bindings++;
-                if (!converted) { unconverted.Add(site); }
+                if (!value.Contains("Converter={StaticResource SerialDisplay}", StringComparison.Ordinal))
+                {
+                    unconverted.Add($"{relative}: {attribute.Name.LocalName}=\"{attribute.Value}\"");
+                }
             }
         }
 
-        return (bindings, unconverted, convertedInLoggedData, loggedDataBindings);
+        return (bindings, unconverted);
     }
 
     #endregion

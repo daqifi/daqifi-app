@@ -5,6 +5,7 @@
 
 using CommunityToolkit.Mvvm.ComponentModel;
 using Daqifi.Desktop.Channel;
+using Daqifi.Desktop.Device;
 using System.ComponentModel.DataAnnotations.Schema;
 
 namespace Daqifi.Desktop.Logger;
@@ -148,7 +149,8 @@ public class LoggingSession : ObservableObject
     /// <summary>
     /// A compact, human-readable summary of each device's sampling frequency
     /// for this session. Empty for legacy sessions that lack metadata.
-    /// Single device: "10 Hz". Multi device: "...4106: 10 Hz · ...5678: 1 kHz".
+    /// Single device: "10 Hz". Multi device: "Nyquist 1 E898: 10 Hz · Nyquist 1 95AC: 1 kHz", each
+    /// device by its stored label (<see cref="DeviceLabels.ForStored"/>, issue #836).
     /// </summary>
     [NotMapped]
     // @port: Daqifi.Desktop.Logger.LoggingSession.FrequencyDisplay
@@ -172,10 +174,7 @@ public class LoggingSession : ObservableObject
             {
                 var formatted = DeviceLegendGroup.FormatFrequency(entry.SamplingFrequencyHz);
                 if (string.IsNullOrEmpty(formatted)) { continue; }
-                var serialTail = !string.IsNullOrEmpty(entry.DeviceSerialNo) && entry.DeviceSerialNo.Length > 4
-                    ? "..." + entry.DeviceSerialNo[^4..]
-                    : entry.DeviceSerialNo ?? string.Empty;
-                parts.Add($"{serialTail}: {formatted}");
+                parts.Add($"{DeviceLabels.ForStored(entry.DeviceName, entry.DeviceSerialNo)}: {formatted}");
             }
             return string.Join(" · ", parts);
         }

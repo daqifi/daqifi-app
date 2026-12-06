@@ -300,7 +300,9 @@ public partial class LoggingManager : ObservableObject
                 // Shared with SdCardSessionImporter — see SessionIdAllocator for why the ID has to
                 // clear all three related tables and not just Sessions.
                 var newId = SessionIdAllocator.NextSessionId(context);
-                var name = $"Session_{newId}";
+                // "Session 1", "Session 2" …, not the ID: the first ID is 0 and an SD import takes
+                // IDs too (issue #836).
+                var name = DefaultSessionName.Next(context);
 
                 // A fresh object, assigned to Session only once it is saved (#519). Adding the
                 // previous run's object instead would attach that run's metadata, which collides

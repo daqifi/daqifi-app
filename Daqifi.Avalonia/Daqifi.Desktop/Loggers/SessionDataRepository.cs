@@ -22,8 +22,13 @@ namespace Daqifi.Desktop.Logger;
 /// <param name="DeviceSerialNo">Serial number of the device that owns the channel.</param>
 /// <param name="Type">Channel type used to pick the Y axis.</param>
 /// <param name="Color">Series color stored with the samples.</param>
+/// <param name="DeviceName">
+/// The device name stored with the samples (the part number, "Nq1"), from which the legend labels
+/// the device (issue #836). Null when the row holds none.
+/// </param>
 // @port: Daqifi.Desktop.Logger.SessionChannelInfo
-internal sealed record SessionChannelInfo(string ChannelName, string DeviceSerialNo, ChannelType Type, string Color);
+internal sealed record SessionChannelInfo(
+    string ChannelName, string DeviceSerialNo, ChannelType Type, string Color, string? DeviceName = null);
 
 /// <summary>
 /// Result of the fast Phase-1 session load: the channels discovered in the initial batch, an
@@ -237,6 +242,8 @@ public sealed class SessionDataRepository
                 s.DeviceSerialNo,
                 s.Type,
                 Color = s.TimestampTicks >= MIN_READABLE_TICKS ? s.Color : null,
+                // The same nullable read, for the same reason: the model maps DeviceName as required.
+                DeviceName = s.TimestampTicks >= MIN_READABLE_TICKS ? s.DeviceName : null,
                 s.TimestampTicks,
                 s.Value
             })
@@ -248,7 +255,8 @@ public sealed class SessionDataRepository
             {
                 channelPoints = [];
                 points[key] = channelPoints;
-                discovered.Add(new SessionChannelInfo(sample.ChannelName, sample.DeviceSerialNo, sample.Type, sample.Color!));
+                discovered.Add(new SessionChannelInfo(
+                    sample.ChannelName, sample.DeviceSerialNo, sample.Type, sample.Color!, sample.DeviceName));
             }
 
             channelPoints.Add(new DataPoint((sample.TimestampTicks - firstTicks) / 10000.0, sample.Value));
@@ -271,14 +279,15 @@ public sealed class SessionDataRepository
                     g.Key.DeviceSerialNo,
                     g.Key.ChannelName,
                     Type = g.Min(s => (int)s.Type),
-                    Color = g.Min(s => s.Color)
+                    Color = g.Min(s => s.Color),
+                    DeviceName = g.Min(s => s.DeviceName)
                 })
                 .ToList())
             {
                 if (points.TryAdd((group.DeviceSerialNo, group.ChannelName), []))
                 {
                     discovered.Add(new SessionChannelInfo(
-                        group.ChannelName, group.DeviceSerialNo, (ChannelType)group.Type, group.Color));
+                        group.ChannelName, group.DeviceSerialNo, (ChannelType)group.Type, group.Color, group.DeviceName));
                 }
             }
         }

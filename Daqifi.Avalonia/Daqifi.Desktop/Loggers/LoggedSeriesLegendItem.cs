@@ -7,6 +7,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using OxyPlot;
 using OxyPlot.Series;
 using Avalonia.Threading;
+using Daqifi.Desktop.Device;
 using Daqifi.Desktop.ViewModels;
 
 namespace Daqifi.Desktop.Logger;
@@ -40,12 +41,13 @@ public partial class LoggedSeriesLegendItem : ObservableObject
     private string _deviceSerialNo;
 
     /// <summary>
-    /// Truncated serial number for compact legend display (e.g., "...4104").
+    /// The device label the statistics row shows beside the channel ("Nyquist 1 E898"), the rule
+    /// the live screens use (<see cref="DeviceLabels.ForStored"/>, issue #836). Set by
+    /// <see cref="PlotModelFactory.CreateChannelSeries"/> from the stored device name; without
+    /// one it is made from the serial alone.
     /// </summary>
-    // @port: Daqifi.Desktop.Logger.LoggedSeriesLegendItem.TruncatedSerialNo
-    public string TruncatedSerialNo => DeviceSerialNo?.Length > 4
-        ? $"...{DeviceSerialNo[^4..]}"
-        : DeviceSerialNo ?? string.Empty;
+    // Replaces the upstream TruncatedSerialNo ("...4104", the decimal serial's tail).
+    public string DeviceLabel { get; init; }
 
     [ObservableProperty]
     private OxyColor _seriesColor;
@@ -118,6 +120,7 @@ public partial class LoggedSeriesLegendItem : ObservableObject
         _displayName = displayName;
         _channelName = channelName;
         _deviceSerialNo = deviceSerialNo;
+        DeviceLabel = DeviceLabels.ForStored(null, deviceSerialNo);
         _seriesColor = seriesColor;
         _isVisible = isVisible; // Initialize the backing field
         ActualSeries = actualSeries;

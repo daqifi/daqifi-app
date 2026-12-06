@@ -3,6 +3,7 @@
 // DO NOT manually delete the `// @port:` markers — they link symbols back to
 // the correspondence map.
 
+using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Helpers;
 using OxyPlot;
 using OxyPlot.Annotations;
@@ -182,6 +183,10 @@ public sealed class PlotModelFactory
     /// </param>
     /// <param name="plotModel">The live main plot model the legend item invalidates on visibility changes.</param>
     /// <param name="databaseLogger">Logger the legend item uses to sync minimap series visibility, or null to skip that sync.</param>
+    /// <param name="deviceName">
+    /// The device name stored with the samples ("Nq1"). With the serial it makes the device label
+    /// the legend and the tracker show (<see cref="DeviceLabels.ForStored"/>, issue #836).
+    /// </param>
     /// <returns>The configured series and its legend item.</returns>
     // @port: Daqifi.Desktop.Logger.PlotModelFactory.CreateChannelSeries
     public (LineSeries series, LoggedSeriesLegendItem legendItem) CreateChannelSeries(
@@ -190,11 +195,12 @@ public sealed class PlotModelFactory
         ChannelType type,
         string color,
         PlotModel plotModel,
-        DatabaseLogger? databaseLogger)
+        DatabaseLogger? databaseLogger,
+        string? deviceName = null)
     {
-        var serialSuffix = deviceSerialNo?.Length > 4
-            ? $"...{deviceSerialNo[^4..]}"
-            : deviceSerialNo;
+        var deviceLabel = DeviceLabels.ForStored(deviceName, deviceSerialNo);
+        // The label goes into a format string, so a brace in a stored name must not read as a placeholder.
+        var trackerLabel = deviceLabel.Replace("{", "{{").Replace("}", "}}");
 
         var newLineSeries = new LineSeries
         {
@@ -202,7 +208,7 @@ public sealed class PlotModelFactory
             Tag = (deviceSerialNo, channelName),
             Color = ChannelSeriesColor.ParseOrFallback(color),
             IsVisible = true,
-            TrackerFormatString = $"{channelName} ({serialSuffix})\n{{1}}: {{2}}\n{{3}}: {{4:0.######}}"
+            TrackerFormatString = $"{channelName} ({trackerLabel})\n{{1}}: {{2}}\n{{3}}: {{4:0.######}}"
         };
 
         var legendItem = new LoggedSeriesLegendItem(
@@ -213,7 +219,10 @@ public sealed class PlotModelFactory
             newLineSeries.IsVisible,
             newLineSeries,
             plotModel,
-            databaseLogger);
+            databaseLogger)
+        {
+            DeviceLabel = deviceLabel
+        };
 
         newLineSeries.YAxisKey = type switch
         {
@@ -251,6 +260,9 @@ public sealed class PlotModelFactory
         {
             Position = AxisPosition.Bottom,
             Key = MINIMAP_TIME_AXIS_KEY,
+            // The axes only place the overview; the main plot above has the labels. A visible axis
+            // drew its labels into the 4 px margin, where only a clipped digit showed (issue #836).
+            IsAxisVisible = false,
             TickStyle = TickStyle.None,
             MajorGridlineStyle = LineStyle.None,
             MinorGridlineStyle = LineStyle.None,
@@ -264,6 +276,7 @@ public sealed class PlotModelFactory
         {
             Position = AxisPosition.Left,
             Key = MINIMAP_Y_AXIS_KEY,
+            IsAxisVisible = false,
             TickStyle = TickStyle.None,
             MajorGridlineStyle = LineStyle.None,
             MinorGridlineStyle = LineStyle.None,
