@@ -145,6 +145,49 @@ public sealed class ReconnectChannelSetTests : IDisposable
     }
 
     /// <summary>
+    /// Issue #888 with #878: the USB auto-reconnect connects through <see cref="ConnectionManager.Connect"/>,
+    /// so a board that comes back on its cable gets its active channels back too. The reconnector
+    /// reads only the serial number and the port of the dropped device, so a serial device stands in
+    /// for it; discovery finds the bench device that the connect then connects.
+    /// </summary>
+    [Fact]
+    public async Task A_board_that_the_USB_reconnect_connects_again_gets_its_active_channels_back()
+    {
+        const string serial = "SN-888-AUTO";
+        const string port = "/dev/cu.usbmodem-test-888-878";
+        var manager = NewRun();
+        var first = Board(serial);
+        await Connect(manager, first);
+        Select(first, _subscribed.Add, "AI0", "AI2", "AI5");
+
+        first.Drop();
+        Assert.DoesNotContain(first, manager.ConnectedDevices);
+
+        var again = Board(serial);
+        var ports = new List<string>();
+        var reconnected = new List<IStreamingDevice>();
+        var reconnector = new Daqifi.Desktop.Device.SerialDevice.UsbReplugReconnector(
+            () => ports.ToList(),
+            _ => Task.FromResult<IStreamingDevice?>(again),
+            d => manager.Connect(d),
+            d => manager.Disconnect(d),
+            () => manager.ConnectedDevices,
+            () => DateTime.UtcNow,
+            _ => new TaskCompletionSource().Task);
+        Assert.True(reconnector.Watch(
+            new Daqifi.Desktop.Device.SerialDevice.SerialStreamingDevice(port) { DeviceSerialNo = serial },
+            reconnected.Add));
+
+        ports.Add(port); // the cable is back
+        await reconnector.PollOnceAsync();
+
+        Assert.Same(again, Assert.Single(reconnected));
+        Assert.Contains(again, manager.ConnectedDevices);
+        Assert.Equal(["AI0", "AI2", "AI5"], ActiveNames(again));
+        Assert.Equal(["AI0", "AI2", "AI5"], SubscribedNames(again));
+    }
+
+    /// <summary>
     /// Review of PR #884: Core rebuilds the device's channel list (clear, then add) on a background
     /// thread, so a drop can find it empty. The logger still holds the selection, by serial number.
     /// </summary>
