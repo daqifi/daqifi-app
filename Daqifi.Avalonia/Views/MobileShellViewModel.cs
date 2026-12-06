@@ -1331,12 +1331,13 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
     {
         AppLogger.Instance.AddBreadcrumb(
             "streaming", $"Start streaming failed: {ex.GetType().Name}", BreadcrumbLevel.Error);
-        Status = $"Start streaming failed: {ex.Message}";
         StopStream();
         // StopStream ends a recording only through the IsStreaming change, and IsStreaming
         // never became true here.
         EndRecording();
         EndStartRateWrite(device, rate);
+        // After StopStream, which writes "Streaming stopped." and so hid why the start failed.
+        Status = $"Start streaming failed: {ex.Message}";
     }
 
     /// <summary>
