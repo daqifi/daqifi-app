@@ -54,10 +54,19 @@ public partial class LoggedSeriesLegendItem : ObservableObject
 
     /// <summary>
     /// Statistics of this series over the plot's visible time range, kept current by
-    /// <see cref="DatabaseLogger"/>. <see cref="VisibleRangeStats.Empty"/> while the series is hidden.
+    /// <see cref="DatabaseLogger"/>. <see cref="VisibleRangeStats.Pending"/> until they are first
+    /// computed, and <see cref="VisibleRangeStats.Empty"/> while the series is hidden.
     /// </summary>
     [ObservableProperty]
-    private VisibleRangeStats _visibleStats = VisibleRangeStats.Empty;
+    private VisibleRangeStats _visibleStats = VisibleRangeStats.Pending;
+
+    /// <summary>
+    /// The unit of this channel's recorded values (<see cref="RecordedChannel.UnitOf"/>), which
+    /// <see cref="VisibleStats"/> writes after each value (issue #862). Set by
+    /// <see cref="DatabaseLogger"/> when it opens the session.
+    /// </summary>
+    // Downstream-only (issue #862).
+    public string? Unit { get; set; }
 
     private bool _isVisible;
     // @port: Daqifi.Desktop.Logger.LoggedSeriesLegendItem.IsVisible
