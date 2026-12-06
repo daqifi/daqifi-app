@@ -16,19 +16,18 @@ public class ChannelColorManager
 
     /// <summary>
     /// The entry of <see cref="Defaults"/> that digital channel 0 takes. Analog input n takes
-    /// entry n, so the 16 analog inputs of a Nyquist all have different colours.
+    /// entry n, so the 16 analog and 16 digital channels of a Nyquist all have different colours.
     /// </summary>
     internal const int DIGITAL_FIRST_COLOR = 16;
 
     /// <summary>
     /// The palette colours a channel can be born with, in the order <see cref="ColorFor"/> gives
-    /// them out: the first 16 for the analog inputs, then the digital channels. These are the 27
-    /// palette colours with a contrast of at least 3:1 against the dark <c>SurfaceRaised</c>
-    /// (#171A20), where the live plot draws each legend name and value in the channel colour
-    /// (#863). The darker purples, indigos, browns and greys stay in the palette for the user to
-    /// pick, but no channel gets one by default. AI0 to AI3 keep red, blue, green and orange. On a
-    /// Nyquist, DI0 to DI10 take the 11 entries after the analog ones, and DI11 to DI15 wrap round
-    /// to the colours of AI0 to AI4: a legible repeat is better than an unreadable default.
+    /// them out: the first 16 for the analog inputs, then 16 for the digital channels. These are
+    /// the 32 palette colours with a contrast of at least 3:1 against the dark
+    /// <c>SurfaceRaised</c> (#171A20), where the live plot draws each legend name and value in the
+    /// channel colour (#863). The darker purples, indigos, browns and greys stay in the palette
+    /// for the user to pick, but no channel gets one by default. AI0 to AI3 keep red, blue, green
+    /// and orange. A device with more than 16 analog inputs wraps round.
     /// </summary>
     private static readonly string[] DefaultOrder =
     [
@@ -38,10 +37,11 @@ public class ChannelColorManager
         MaterialColors.BlueGrey500, MaterialColors.Teal700, MaterialColors.DeepOranage700, MaterialColors.Blue500,
         MaterialColors.Pink500, MaterialColors.LightGreen700, MaterialColors.Cyan700, MaterialColors.Amber700,
         MaterialColors.Grey500, MaterialColors.LightBlue700, MaterialColors.Lime700, MaterialColors.Yellow700,
-        // Then the other legible entries.
-        MaterialColors.Red500, MaterialColors.Green500, MaterialColors.Orange500, MaterialColors.Teal500,
-        MaterialColors.DeepOranage500, MaterialColors.LightGreen500, MaterialColors.Cyan500, MaterialColors.Amber500,
-        MaterialColors.LightBlue500, MaterialColors.Lime500, MaterialColors.Yellow500,
+        // Digital channels 0 to 15: the other legible entries.
+        MaterialColors.Purple300, MaterialColors.Red500, MaterialColors.Green500, MaterialColors.Orange500,
+        MaterialColors.Indigo300, MaterialColors.Teal500, MaterialColors.DeepOranage500, MaterialColors.Pink300,
+        MaterialColors.LightGreen500, MaterialColors.Cyan500, MaterialColors.Amber500, MaterialColors.DeepPurple300,
+        MaterialColors.LightBlue500, MaterialColors.Lime500, MaterialColors.Yellow500, MaterialColors.Brown300,
     ];
 
     /// <summary>
@@ -99,7 +99,14 @@ public class ChannelColorManager
         new ImmutableSolidColorBrush(Color.Parse(MaterialColors.Yellow500)),
         new ImmutableSolidColorBrush(Color.Parse(MaterialColors.Brown500)),
         new ImmutableSolidColorBrush(Color.Parse(MaterialColors.BlueGrey500)),
-        new ImmutableSolidColorBrush(Color.Parse(MaterialColors.Grey500))
+        new ImmutableSolidColorBrush(Color.Parse(MaterialColors.Grey500)),
+        // 300-shade entries (#863) — legible on the dark card where the 500 and 700 entries of
+        // these hues are not, so the 32 channels of a Nyquist each get a legible default
+        new ImmutableSolidColorBrush(Color.Parse(MaterialColors.Purple300)),
+        new ImmutableSolidColorBrush(Color.Parse(MaterialColors.Indigo300)),
+        new ImmutableSolidColorBrush(Color.Parse(MaterialColors.Pink300)),
+        new ImmutableSolidColorBrush(Color.Parse(MaterialColors.DeepPurple300)),
+        new ImmutableSolidColorBrush(Color.Parse(MaterialColors.Brown300))
     ];
 
     #endregion

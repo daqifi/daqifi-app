@@ -25,12 +25,13 @@ public class ChannelColorManagerTests
     private static readonly ChannelColorManager Manager = ChannelColorManager.Instance;
 
     /// <summary>
-    /// The 16 analog inputs of a Nyquist all have different colours, and AI0 to AI3 keep the red,
-    /// blue, green and orange they had on a first connect before the fix. DI0 to DI10 take the 11
-    /// legible colours that no analog input has; DI11 to DI15 wrap round to AI0 to AI4.
+    /// The 16 analog and 16 digital channels of a Nyquist all have different colours (review of
+    /// #868: with a shared colour, AI0 and DIO11 were two red lines with two red legend swatches),
+    /// and AI0 to AI3 keep the red, blue, green and orange they had on a first connect before the
+    /// fix.
     /// </summary>
     [Fact]
-    public void Each_analog_input_of_a_Nyquist_has_its_own_colour()
+    public void All_32_channels_of_a_Nyquist_have_different_colours()
     {
         var device = new RecordingStreamingDevice();
         var analog = Enumerable.Range(0, 16)
@@ -40,10 +41,8 @@ public class ChannelColorManagerTests
             .Select(i => new DigitalChannel(device, new CoreDigitalChannel(i)).ChannelColorBrush)
             .ToArray();
 
-        Assert.Equal(16, analog.Distinct().Count());
+        Assert.Equal(32, analog.Concat(digital).Distinct().Count());
         Assert.Equal(Manager.Brushes[..4], analog[..4]);
-        Assert.Equal(27, analog.Concat(digital[..11]).Distinct().Count());
-        Assert.Equal(analog[..5], digital[11..]);
         Assert.All(analog.Concat(digital), brush => Assert.Contains(brush, Manager.Brushes));
     }
 
