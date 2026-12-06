@@ -62,7 +62,9 @@ but the map they index is not in this repository.
 
 Each release carries `DAQiFi-<version>-win-x64.msi`. Run it and choose whether to install
 for everyone on the PC (the default, needs administrator rights) or only for you. After
-that, the app updates itself.
+that, the app updates itself. Releases from the first one after #875 also carry
+`DAQiFi-<version>-win-arm64.msi` for Windows on ARM PCs; the x64 MSI also runs there, but
+under emulation, so it starts more slowly. Each copy updates only to its own CPU's build.
 
 For a silent install, `msiexec /i DAQiFi-<version>-win-x64.msi /qn ALLUSERS=1` installs for
 the whole PC, and the same command without `ALLUSERS=1` installs for the current user only.

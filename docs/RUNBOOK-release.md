@@ -129,14 +129,18 @@ never the branch the run starts from.
 
 ### 3. Read the run before trusting it
 
-The run creates the release as a **draft**. The Windows job creates it and attaches the MSI, its
-update package and its feed; a separate job, **Attach the Linux AppImage**, adds the Linux files
-afterwards and can still be running or fail when the Windows files are already there. Wait until
-the whole Release workflow has succeeded, then check that the draft has all eight files:
+The run creates the release as a **draft**. The Windows job creates it and attaches the two MSIs
+(x64 and ARM64, #875), their update packages and their feeds; a separate job, **Attach the Linux
+AppImage**, adds the Linux files afterwards and can still be running or fail when the Windows
+files are already there. Wait until the whole Release workflow has succeeded, then check that the
+draft has all twelve files:
 
-- `DAQiFi-<version>-win-x64.msi` and `DAQiFi-<version>-linux-x64.AppImage`
-- `Daqifi.App-<version>-full.nupkg` and `Daqifi.App-<version>-linux-full.nupkg`
-- `releases.win.json`, `RELEASES`, `releases.linux.json` and `RELEASES-linux`
+- `DAQiFi-<version>-win-x64.msi`, `DAQiFi-<version>-win-arm64.msi` and
+  `DAQiFi-<version>-linux-x64.AppImage`
+- `Daqifi.App-<version>-full.nupkg`, `Daqifi.App-<version>-win-arm64-full.nupkg` and
+  `Daqifi.App-<version>-linux-full.nupkg`
+- `releases.win.json`, `RELEASES`, `releases.win-arm64.json`, `RELEASES-win-arm64`,
+  `releases.linux.json` and `RELEASES-linux`
 
 Do not publish before that: after publication the Linux attach step refuses the release, and the
 correction is a new version.
@@ -146,12 +150,12 @@ Four things in the Windows job are worth looking at rather than assuming:
 - **`Decide and check what signs this build` echoes the metadata it wrote**, including the
   certificate profile. It is the first step after the checkout, it has no condition of its own,
   and it is the only place the signer is decided. Confirm the profile is the one you meant.
-- **`Pack the MSI` logs `Using Azure Trusted Signing (endpoint: …)`.** If instead it wrote
+- **`Pack the MSIs` logs `Using Azure Trusted Signing (endpoint: …)`.** If instead it wrote
   `::notice::Nothing is configured to sign this build`, the release is unsigned and the run
   still went green. A **prerelease** is allowed to do that — a fork must still build — which is
   exactly why the line has to be read rather than assumed. A **stable** tag with no signer is
   refused outright, in the step above (see the refusals below).
-- **`Check the MSI's signature` prints what `Get-AuthenticodeSignature` reports** for the
+- **`Check the MSIs' signatures` prints what `Get-AuthenticodeSignature` reports** for each
   packed MSI, before anything is uploaded. The two profiles sign with different publisher
   names: the production certificate is `DAQiFi, LLC`, and the test certificate is
   `DAQiFi, LLC(TEST ONLY)`. When a signer is configured, the step refuses an MSI with no
@@ -182,11 +186,11 @@ These three stop the run before anything is packaged:
 | `… must be signed by daqifi-public-trust, but SIGNING_CERT_PROFILE is '…'` | still on the test profile; see the profile section above |
 | `SIGNING_CERT_PROFILE is unset on the release environment` | the variable is missing while the Azure secrets are present |
 
-These stop the run after packing, before anything is uploaded (`Check the MSI's signature`):
+These stop the run after packing, before anything is uploaded (`Check the MSIs' signatures`):
 
 | Message | Cause |
 | --- | --- |
-| `A signer was configured, but the packed MSI has no signature` | vpk did not sign; read the `Pack the MSI` log |
+| `A signer was configured, but the packed MSI has no signature` | vpk did not sign; read the `Pack the MSIs` log |
 | `The packed MSI is signed by '…', not 'DAQiFi, LLC'` | a different certificate signed, for example through `WINDOWS_SIGN_PARAMS` |
 | `… signed by 'DAQiFi, LLC(TEST ONLY)', which is the test profile's certificate, and this is a stable release` | the test profile signed a stable tag |
 | `… Windows reports its signature as '…', not Valid` | a stable release signed by the test profile or by an untrusted certificate |
