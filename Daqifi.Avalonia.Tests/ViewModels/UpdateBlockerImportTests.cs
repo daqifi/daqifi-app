@@ -40,7 +40,8 @@ public class UpdateBlockerImportTests
     public void SdCardTransfer_HoldsTheUpdate_UntilTheLastTransferEnds()
     {
         var viewModel = NewViewModel();
-        var deviceLogs = new DeviceLogsViewModel(new RecordingAppLogger(), importer: null, marshalToUiThread: a => a());
+        // Disposed at the end, so it ignores later tests' devices (#833).
+        using var deviceLogs = new DeviceLogsViewModel(new RecordingAppLogger(), importer: null, marshalToUiThread: a => a());
         // The app creates the pane only in a started host; a test puts one in place.
         typeof(DaqifiViewModel).GetProperty(nameof(DaqifiViewModel.DeviceLogsViewModel))!
             .SetValue(viewModel, deviceLogs);

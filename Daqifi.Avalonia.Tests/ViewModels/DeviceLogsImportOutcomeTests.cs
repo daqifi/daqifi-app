@@ -51,11 +51,17 @@ public sealed class DeviceLogsImportOutcomeTests : IDisposable
 
     private readonly List<IStreamingDevice> _registered = [];
     private readonly RecordingMessageBox _dialogs = new();
-    private bool _disposed;
+
+    /// <summary>Every pane this test opened, disposed on teardown so it ignores later tests' devices (#833).</summary>
+    private readonly List<DeviceLogsViewModel> _panes = [];
 
     public void Dispose()
     {
-        _disposed = true;
+        foreach (var pane in _panes)
+        {
+            pane.Dispose();
+        }
+
         foreach (var device in _registered)
         {
             try { ConnectionManager.Instance.UnregisterConnectedDevice(device); }
@@ -334,13 +340,8 @@ public sealed class DeviceLogsImportOutcomeTests : IDisposable
         _registered.Add(device);
 
         var importer = new RecordingSessionImporter();
-        var vm = new DeviceLogsViewModel(new RecordingAppLogger(), importer, update =>
-        {
-            if (!_disposed)
-            {
-                update();
-            }
-        }, _dialogs);
+        var vm = new DeviceLogsViewModel(new RecordingAppLogger(), importer, update => update(), _dialogs);
+        _panes.Add(vm);
 
         if (vm.InitialRefreshTask != null)
         {

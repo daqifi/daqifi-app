@@ -31,12 +31,16 @@ public sealed class DeviceLogsWifiListingTests : IDisposable
 
     private readonly List<IStreamingDevice> _registered = [];
 
-    /// <summary>Set on teardown, so a view-model from this test ignores later tests' devices.</summary>
-    private bool _disposed;
+    /// <summary>Every pane this test opened, disposed on teardown so it ignores later tests' devices (#833).</summary>
+    private readonly List<DeviceLogsViewModel> _panes = [];
 
     public void Dispose()
     {
-        _disposed = true;
+        foreach (var pane in _panes)
+        {
+            pane.Dispose();
+        }
+
         foreach (var device in _registered)
         {
             try { ConnectionManager.Instance.UnregisterConnectedDevice(device); }
@@ -184,15 +188,13 @@ public sealed class DeviceLogsWifiListingTests : IDisposable
         return device;
     }
 
-    private DeviceLogsViewModel OpenPane() =>
-        // Run marshalled work inline on the calling thread, unless this test has finished.
-        new(new RecordingAppLogger(), null, update =>
-        {
-            if (!_disposed)
-            {
-                update();
-            }
-        });
+    private DeviceLogsViewModel OpenPane()
+    {
+        // Run marshalled work inline on the calling thread.
+        var vm = new DeviceLogsViewModel(new RecordingAppLogger(), null, update => update());
+        _panes.Add(vm);
+        return vm;
+    }
 
     private void Register(IStreamingDevice device)
     {
