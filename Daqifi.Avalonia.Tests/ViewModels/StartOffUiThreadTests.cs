@@ -201,6 +201,27 @@ public sealed class StartOffUiThreadTests : IDisposable
     }
 
     /// <summary>
+    /// Review of #882: the last board goes away during the start, and its start is refused. The
+    /// run ends idle with no active input, so START and REC must be disabled again. The end of the
+    /// background start enabled them while the run still read on.
+    /// </summary>
+    [Fact]
+    public void A_refused_start_after_the_last_board_went_away_leaves_start_and_rec_disabled()
+    {
+        using var uiThread = _uiThread.MakeCurrent();
+        _device.Refusals["InitializeStreaming"] = new DeviceBusyException(TimeSpan.FromSeconds(5), new OperationCanceledException());
+        _viewModel.ToggleStreamCommand.Execute(null);
+        AssertDeviceIsStartingOnAnotherThread();
+
+        _viewModel.ConnectedDevices.Remove(_device);
+        FinishTheRead();
+
+        Assert.False(_viewModel.IsLogging);
+        Assert.Empty(_viewModel.ActiveChannels);
+        Assert.False(_viewModel.CanToggleLogging);
+    }
+
+    /// <summary>
     /// The test thread as a UI thread: continuations posted to it wait in a queue until the test
     /// pumps them, as Avalonia's dispatcher runs them in the app.
     /// </summary>

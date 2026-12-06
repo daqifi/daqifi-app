@@ -567,6 +567,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             EndRunState();
             OnPropertyChanged(nameof(IsLogging));
             OnPropertyChanged(nameof(IsSdCardLoggingActive));
+            // The run is idle now. START and REC were last refreshed while it still read on: the
+            // end of a background start refreshes them before this unwind (review of #882).
+            RefreshCanToggleLogging();
             ReportLoggingProblem(
                 "Cannot Start Logging",
                 "Logging could not be started on any connected device." + Environment.NewLine + start.RefusalSummary);
