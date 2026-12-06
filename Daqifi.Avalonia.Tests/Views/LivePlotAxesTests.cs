@@ -1,6 +1,7 @@
 using System.Globalization;
 using Daqifi.Avalonia.Services;
 using Daqifi.Avalonia.Views;
+using Daqifi.Desktop.Helpers;
 using Xunit;
 
 namespace Daqifi.Avalonia.Tests.Views;
@@ -21,13 +22,37 @@ public class LivePlotAxesTests
         Assert.Equal(2.1, max, 12);
     }
 
+    /// <summary>Issue #861: a flat signal draws as a line across the middle of the minimum span.</summary>
     [Fact]
-    public void A_flat_signal_gets_one_volt_each_side()
+    public void A_flat_signal_gets_the_minimum_span_centred_on_its_value()
     {
         var (min, max) = LivePlot.PaddedRange(3.3, 3.3);
 
-        Assert.Equal(2.3, min, 12);
-        Assert.Equal(4.3, max, 12);
+        Assert.Equal(3.25, min, 12);
+        Assert.Equal(3.35, max, 12);
+    }
+
+    /// <summary>
+    /// Issue #861: an unconnected input that moves between three ADC steps (about 4 mV) filled the
+    /// whole plot. Its range is now the minimum span, centred on the data.
+    /// </summary>
+    [Fact]
+    public void A_quiet_input_gets_the_minimum_span_centred_on_the_data()
+    {
+        var (min, max) = LivePlot.PaddedRange(0.0098, 0.0134);
+
+        Assert.Equal(AnalogAxis.LIVE_MINIMUM_SPAN, max - min, 12);
+        Assert.Equal(0.0116, (min + max) / 2, 12);
+    }
+
+    /// <summary>A span that pads past the floor keeps its 5 % padding, not the floor.</summary>
+    [Fact]
+    public void A_span_that_pads_past_the_floor_keeps_its_padding()
+    {
+        var (min, max) = LivePlot.PaddedRange(1.0, 1.1);
+
+        Assert.Equal(0.995, min, 12);
+        Assert.Equal(1.105, max, 12);
     }
 
     [Theory]
