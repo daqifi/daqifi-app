@@ -356,11 +356,11 @@ public sealed class ChannelsPanePreviewRestartTests : IDisposable
     {
         public List<string> Log { get; } = [];
 
-        public void RestartPreview(Action applyChannelChange)
+        public void RestartPreview(Action applyChange)
         {
             Log.Add("stop");
             var before = changes();
-            applyChannelChange();
+            applyChange();
             Log.Add($"apply {before}->{changes()}");
             Log.Add("start");
         }

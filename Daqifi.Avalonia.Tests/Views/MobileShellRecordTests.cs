@@ -7,6 +7,7 @@ using Daqifi.Core.Communication.Messages;
 using Daqifi.Core.Device;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Logger;
+using Daqifi.Desktop.Models;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 using ChannelType = Daqifi.Core.Channel.ChannelType;
@@ -38,6 +39,10 @@ public sealed class MobileShellRecordTests : IDisposable
     private readonly FakeRecorder _recorder;
     private readonly SerialTestUi _ui = new();
 
+    /// <summary>A rate pick is remembered (#770); here, not in the shared settings file.</summary>
+    private readonly string _directory =
+        Path.Combine(Path.GetTempPath(), "daqifi-avalonia-tests", "mobile-record-" + Guid.NewGuid().ToString("N"));
+
     public MobileShellRecordTests()
     {
         _core = new TestCoreDevice("core", _transport, NullLogger.Instance);
@@ -57,6 +62,7 @@ public sealed class MobileShellRecordTests : IDisposable
         _shell.Recorder = _recorder;
         // No dispatcher runs in this project; the outcome banner is posted through this seam.
         _shell.PostToUiThread = action => action();
+        _shell.StreamingFrequencyMemory = new DaqifiSettings(Path.Combine(_directory, "DAQifiConfiguration.xml"));
         _device.AdoptInto(_shell);
         Assert.True(_shell.IsConnected);
     }
@@ -68,6 +74,7 @@ public sealed class MobileShellRecordTests : IDisposable
         _core.Dispose();
         _transport.Dispose();
         _ui.Dispose();
+        try { Directory.Delete(_directory, recursive: true); } catch { /* best-effort cleanup */ }
     }
 
     [Fact]
@@ -527,6 +534,108 @@ public sealed class MobileShellRecordTests : IDisposable
 
         Assert.DoesNotContain("Streamed sessions you log on this device appear here.", view, StringComparison.Ordinal);
         Assert.Contains("Record to APP LOGS", view, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// #876: the rate picker was hidden while the stream ran, so a new rate took a stop and a start
+    /// by hand. A pick during a stream that does not record now stops the stream and starts it
+    /// again, one time each, at the new rate.
+    /// </summary>
+    [Fact]
+    public void A_rate_pick_during_a_stream_that_does_not_record_restarts_it_at_the_new_rate()
+    {
+        StartStream();
+
+        _shell.SampleRate = 50;
+
+        Assert.True(_shell.IsStreaming, $"The stream did not start again ({_shell.Status}).");
+        Assert.False(_shell.IsRecording);
+        Assert.Equal(0, _recorder.Starts);
+        Assert.Equal(50, _device.StreamingFrequency);
+        Assert.True(
+            _transport.WaitForSentText("SYSTem:StartStreamData 50", SendTimeout),
+            "The device was never told to stream at the new rate.");
+        var sent = _transport.SentText;
+        Assert.Equal(1, Occurrences(sent, "SYSTem:StopStreamData"));
+        Assert.Equal(1, Occurrences(sent, "SYSTem:StartStreamData"));
+        Assert.True(
+            sent.IndexOf("SYSTem:StopStreamData", StringComparison.Ordinal)
+            < sent.IndexOf("SYSTem:StartStreamData", StringComparison.Ordinal),
+            "The stream started at the new rate before the old stream stopped.");
+    }
+
+    /// <summary>
+    /// Review of #883: when the device refuses the stop it still streams at the old rate and would
+    /// ignore the next start. The stream runs on, the picker goes back to the old rate, nothing
+    /// new reaches the wire, and the status says the rate did not change.
+    /// </summary>
+    [Fact]
+    public void A_refused_stop_keeps_the_stream_at_the_old_rate_and_says_so()
+    {
+        StartStream();
+        var runningRate = _device.StreamingFrequency;
+        var pickerRate = _shell.SampleRate;
+        _device.DetachCore();
+        try
+        {
+            _shell.SampleRate = 50;
+
+            Assert.True(_shell.IsStreaming);
+            Assert.True(_device.IsStreaming);
+            Assert.Equal(runningRate, _device.StreamingFrequency);
+            Assert.Equal(pickerRate, _shell.SampleRate);
+            Assert.StartsWith("The rate did not change", _shell.Status, StringComparison.Ordinal);
+            Assert.False(
+                _transport.WaitForSentText("SYSTem:StartStreamData", TimeSpan.FromMilliseconds(500)),
+                "A start reached the wire after the refused stop.");
+        }
+        finally
+        {
+            _device.AttachCore(_core);
+        }
+
+        // The next pick, with the device answering again, is taken: the old rate was kept as the request.
+        _shell.SampleRate = 50;
+
+        Assert.True(_transport.WaitForSentText("SYSTem:StartStreamData 50", SendTimeout));
+    }
+
+    /// <summary>#876: a recording keeps one rate, so a pick during it neither stops nor restarts the stream.</summary>
+    [Fact]
+    public void A_rate_pick_during_a_recording_does_not_stop_the_stream()
+    {
+        _shell.RecordStream = true;
+        StartStream();
+
+        _shell.SampleRate = 50;
+
+        Assert.True(_shell.IsStreaming);
+        Assert.True(_shell.IsRecording);
+        Assert.Equal(1, _recorder.Starts);
+        Assert.Equal(0, _recorder.Stops);
+        Assert.DoesNotContain("SYSTem:StopStreamData", _transport.SentText, StringComparison.Ordinal);
+    }
+
+    /// <summary>#876: the picker shows during a stream, and a recording disables it and says why.</summary>
+    [Fact]
+    public void The_rate_picker_shows_during_a_stream_and_a_recording_locks_it()
+    {
+        const string view = "Daqifi.Avalonia/Views/MobileShellView.axaml";
+
+        BindingFacts.AssertBinds(view, "<Grid IsVisible=\"{Binding IsStreaming}\"");
+        BindingFacts.AssertBinds(view, "IsEnabled=\"{Binding !IsRecording}\"");
+        Assert.Contains("Stop recording to change the rate.", BindingFacts.Source(view), StringComparison.Ordinal);
+    }
+
+    private static int Occurrences(string text, string fragment)
+    {
+        var count = 0;
+        for (var at = text.IndexOf(fragment, StringComparison.Ordinal); at >= 0;
+             at = text.IndexOf(fragment, at + fragment.Length, StringComparison.Ordinal))
+        {
+            count++;
+        }
+        return count;
     }
 
     private void StartStream()
