@@ -348,6 +348,61 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
         Assert.StartsWith($"Streaming {AnalogPorts} channel(s)", _shell.Status, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// Review of PR #841: a board that holds the connect default and announces nothing more left a
+    /// queued Start saying "Streaming starts when they are on" for ever. When the window ends, the
+    /// queued Start runs with what is active, and here nothing is, so it says so.
+    /// </summary>
+    [Fact]
+    public async Task A_queued_Start_runs_when_the_window_ends_even_if_the_default_never_lands()
+    {
+        var release = await HoldTheDeviceAsync(_core);
+        try
+        {
+            Connect();
+            _shell.StreamToggleCommand.Execute(null);
+            Assert.Equal("Turning on the channels. Streaming starts when they are on.", _shell.Status);
+
+            _clock.Advance(MobileShellViewModel.ConnectDefaultWindow);
+            _clock.FireTimers();
+
+            Assert.False(_shell.IsStreaming);
+            Assert.Equal("Select at least one channel to stream.", _shell.Status);
+        }
+        finally
+        {
+            await release();
+        }
+    }
+
+    /// <summary>
+    /// Review of PR #841: a Start queued for one connection must not run on the next. A reconnect
+    /// before the window ends cancels it.
+    /// </summary>
+    [Fact]
+    public async Task A_reconnect_before_the_window_ends_cancels_the_queued_Start()
+    {
+        var release = await HoldTheDeviceAsync(_core);
+        try
+        {
+            Connect();
+            _shell.StreamToggleCommand.Execute(null);
+            Assert.False(_shell.IsStreaming);
+
+            (_core, _device) = NewDevice();
+            Connect();
+            _clock.Advance(MobileShellViewModel.ConnectDefaultWindow);
+            _clock.FireTimers();
+
+            Assert.False(_shell.IsStreaming, "The Start queued on the first connection ran on the second.");
+            Assert.StartsWith("Connected:", _shell.Status, StringComparison.Ordinal);
+        }
+        finally
+        {
+            await release();
+        }
+    }
+
     /// <summary>The picker shows the channel's current name, so a rename on the Channels tab shows there too.</summary>
     [Fact]
     public void A_rename_on_the_Channels_tab_shows_in_the_picker()
@@ -426,6 +481,25 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
             .Select(c => c.Index)
             .OrderBy(i => i)
             .ToArray();
+
+    /// <summary>Holds <paramref name="core"/> with an exclusive operation, the kind Core parks other commands behind.</summary>
+    /// <returns>A call that ends the hold and waits for the operation to finish.</returns>
+    private static async Task<Func<Task>> HoldTheDeviceAsync(CoreStreamingDevice core)
+    {
+        var holding = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var operation = core.RunExclusiveAsync(async _ =>
+        {
+            holding.TrySetResult();
+            await release.Task.ConfigureAwait(false);
+        });
+        await holding.Task.WaitAsync(Patience);
+        return async () =>
+        {
+            release.TrySetResult();
+            await operation.WaitAsync(Patience);
+        };
+    }
 
     private static async Task WaitUntil(Func<bool> condition)
     {

@@ -922,6 +922,25 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
     private bool _startWhenConnectDefaultLands;
 
     /// <summary>
+    /// Fires once when <see cref="ConnectDefaultWindow"/> ends, so a Start queued behind a default
+    /// that never lands (the board holds or refuses it, and announces nothing more) still runs.
+    /// </summary>
+    private ITimer? _connectDefaultDeadline;
+
+    /// <summary>Which connect default a deadline belongs to; a newer one, or a cancel, makes an older deadline do nothing.</summary>
+    private int _connectDefaultGeneration;
+
+    /// <summary>Stops waiting for the connect default: a new connect, a disconnect, or a pick by hand.</summary>
+    private void CancelConnectDefault()
+    {
+        _connectDefaultGeneration++;
+        _connectDefaultPending.Clear();
+        _startWhenConnectDefaultLands = false;
+        _connectDefaultDeadline?.Dispose();
+        _connectDefaultDeadline = null;
+    }
+
+    /// <summary>
     /// The phone's connect default (#838): every analog input on, through the channels' own active
     /// state, so the Channels tab reads 16 / 16 ACTIVE, the picker shows every box checked, and a
     /// fresh connect plus one tap on Start streams.
@@ -934,8 +953,7 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
     /// </remarks>
     private void ApplyConnectDefault(AbstractStreamingDevice device, List<IChannel> analog)
     {
-        _connectDefaultPending.Clear();
-        _startWhenConnectDefaultLands = false;
+        CancelConnectDefault();
         if (AnActiveProfileConfigured(device))
         {
             AppLogger.Instance.AddBreadcrumb("profile", "Connect default skipped — an active profile configured the device");
@@ -954,21 +972,46 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
         // Core may hold the enable behind another operation and record it later (see
         // AbstractStreamingDevice.SetChannelsEnabled). Until it lands, Start waits for it.
         foreach (var channel in inactive.Where(c => !c.IsActive)) { _connectDefaultPending.Add(channel.Index); }
-        _connectDefaultRequestedAt = Stopwatch.GetTimestamp();
+        if (_connectDefaultPending.Count == 0) { return; }
+        _connectDefaultRequestedAt = WatchdogClock.GetTimestamp();
+        var generation = _connectDefaultGeneration;
+        _connectDefaultDeadline = WatchdogClock.CreateTimer(
+            _ => PostToUiThread(() => OnConnectDefaultDeadline(generation, device)),
+            null, ConnectDefaultWindow, Timeout.InfiniteTimeSpan);
+    }
+
+    /// <summary>
+    /// The window for the connect default has ended. A Start that is still waiting runs now, with
+    /// whatever is active: the inputs that did land, or none, and then it says so.
+    /// </summary>
+    private void OnConnectDefaultDeadline(int generation, AbstractStreamingDevice device)
+    {
+        if (generation != _connectDefaultGeneration || !ReferenceEquals(_connected, device)) { return; }
+        var startWasWaiting = _startWhenConnectDefaultLands;
+        CancelConnectDefault();
+        if (startWasWaiting && !IsStreaming) { StreamToggle(); }
     }
 
     /// <summary>Whether an active profile turned on this device's channels when it was listed (#829).</summary>
+    /// <remarks>
+    /// With no app services there is no profile store, so no profile can be active. That is checked
+    /// first because reading <c>LoggingManager.Instance</c> then would fail and its lazy singleton
+    /// would keep the failure for the rest of the process (review of PR #841). A lookup that fails
+    /// for another reason keeps the device's set: a profile that could not be read must not be
+    /// overwritten by the default.
+    /// </remarks>
     private static bool AnActiveProfileConfigured(IStreamingDevice device)
     {
+        if (Daqifi.Desktop.App.ServiceProvider is null) { return false; }
         try
         {
             return Daqifi.Desktop.Logger.LoggingManager.Instance.SubscribedProfiles.Any(profile =>
                 profile.IsProfileActive && profile.ActivatedDevices.Any(a => ReferenceEquals(a.Device, device)));
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            // No logging context (a unit test without one): no profile can be active.
-            return false;
+            AppLogger.Instance.Warning(ex, "Could not read the active profiles at connect; the channels are left as they are.");
+            return true;
         }
     }
 
@@ -982,20 +1025,18 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
         var landed = device.DataChannels.ToList()
             .Where(c => c.Type == ChannelType.Analog && !c.IsOutput && _connectDefaultPending.Contains(c.Index))
             .All(c => c.IsActive);
-        if (landed || Stopwatch.GetElapsedTime(_connectDefaultRequestedAt) > ConnectDefaultWindow)
+        if (landed || WatchdogClock.GetElapsedTime(_connectDefaultRequestedAt) >= ConnectDefaultWindow)
         {
-            _connectDefaultPending.Clear();
+            var startWasWaiting = _startWhenConnectDefaultLands;
+            CancelConnectDefault();
+            _startWhenConnectDefaultLands = startWasWaiting;
             return false;
         }
         return true;
     }
 
     /// <summary>A box the user changed replaces the connect default, so Start no longer waits for it.</summary>
-    private void OnChannelPickedByHand()
-    {
-        _connectDefaultPending.Clear();
-        _startWhenConnectDefaultLands = false;
-    }
+    private void OnChannelPickedByHand() => CancelConnectDefault();
 
     /// <summary>Starts the stream a tap asked for once the connect default has landed.</summary>
     private void OnChannelToggleChanged(object? sender, PropertyChangedEventArgs e)
@@ -1677,8 +1718,7 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
     /// </summary>
     private void ForgetConnectedDevice()
     {
-        _connectDefaultPending.Clear();
-        _startWhenConnectDefaultLands = false;
+        CancelConnectDefault();
         _connected = null;
         IsStreaming = false;
         IsConnected = false;
