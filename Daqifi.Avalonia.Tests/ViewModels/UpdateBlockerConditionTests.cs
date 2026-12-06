@@ -41,6 +41,8 @@ public sealed class UpdateBlockerConditionTests : IDisposable
         // Both are process-wide singletons, so anything left here goes to the next test.
         try { LoggingManager.Instance.Active = false; } catch { /* best-effort cleanup */ }
         ConnectionManager.Instance.DeviceBeingUpdated = null;
+        // The "sd card" case puts a pane in place, which subscribes to ConnectionManager (#833).
+        _viewModel.DeviceLogsViewModel?.Dispose();
     }
 
     [Fact]
