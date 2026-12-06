@@ -37,6 +37,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Daqifi.Core.Device.SdCard;
 using Daqifi.Core.Export;
+using ChannelType = Daqifi.Core.Channel.ChannelType;
 
 namespace Daqifi.Desktop.ViewModels;
 
@@ -1545,6 +1546,69 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
     private bool CanResetZoom() =>
         CanUseShortcut() && SelectedIndex is LiveGraphTabIndex or LoggedDataTabIndex;
+    #endregion
+
+    #region Live Graph empty-state actions (issue #835)
+    // Downstream-only: upstream's empty states are text. Each button does what the user would
+    // otherwise do on another tab or with the LOGGING switch, so a new user gets from "connected"
+    // to a live trace without leaving Live Graph. The live view needs a logging session (the plot
+    // is fed by LoggingManager's session), so the buttons that start it say that they record one.
+
+    /// <summary>The <see cref="SelectedIndex"/> of the Channels tab in <c>MainWindow.axaml</c>.</summary>
+    internal const int ChannelsTabIndex = 2;
+
+    /// <summary>CHOOSE CHANNELS: opens the Channels tab.</summary>
+    [RelayCommand]
+    private void ChooseChannels() => SelectedIndex = ChannelsTabIndex;
+
+    /// <summary>START: what turning the LOGGING switch on does.</summary>
+    [RelayCommand]
+    private void StartLiveView()
+    {
+        if (!IsLogging)
+        {
+            IsLogging = true;
+        }
+    }
+
+    /// <summary>
+    /// START WITH AI0: turns on analog input 0 of the first connected device that has one, the way
+    /// a click on its Channels tile does, and then starts the live view. With no such input it opens
+    /// the Channels tab instead.
+    /// </summary>
+    /// <remarks>
+    /// Never while logging: the Channels pane refuses channel changes during a session, and so does
+    /// this.
+    /// </remarks>
+    [RelayCommand]
+    private void StartWithFirstChannel()
+    {
+        if (IsLogging)
+        {
+            return;
+        }
+
+        foreach (var device in ConnectedDevices.ToList())
+        {
+            var ai0 = device.DataChannels.FirstOrDefault(
+                c => c.Type == ChannelType.Analog && !c.IsOutput && c.Index == 0);
+            if (ai0 == null)
+            {
+                continue;
+            }
+
+            if (!ai0.IsActive)
+            {
+                device.AddChannel(ai0);
+            }
+
+            LoggingManager.Instance.Subscribe(ai0);
+            IsLogging = true;
+            return;
+        }
+
+        ChooseChannels();
+    }
     #endregion
 
     [RelayCommand]
