@@ -90,6 +90,15 @@ public partial class ConnectionDialogViewModel : ObservableObject
     private Action<Action> _marshalToUiThread = InvokeOnUiThread;
 
     /// <summary>
+    /// Queues work on the UI thread to run after the current work, never inline. The Firmware tab's
+    /// selection is kept from the watcher's <c>CollectionChanged</c>, which reaches this view model
+    /// before the bound <c>ListBox</c> has seen the change, so the selection must wait for the list
+    /// (issue #802). A field only so a test can run the work inline by reflection, because the test
+    /// host never pumps <c>Dispatcher.UIThread</c>.
+    /// </summary>
+    private Action<Action> _queueOnUiThread = static action => Dispatcher.UIThread.Post(action);
+
+    /// <summary>
     /// How this view model creates the serial finder. Nothing in the app ever reassigns it — it is a
     /// field rather than a direct <c>new</c> only so a test can replace it by reflection (not
     /// <c>readonly</c>, because reflection may refuse an init-only field), the same seam and for the
@@ -176,6 +185,9 @@ public partial class ConnectionDialogViewModel : ObservableObject
     /// <summary>The USB tab's counterpart of <see cref="SelectedWiFiDevices"/>, for <see cref="ConnectSerialCommand"/>.</summary>
     public ObservableCollection<SerialStreamingDevice> SelectedSerialDevices { get; } = [];
 
+    /// <summary>The Firmware tab's counterpart of <see cref="SelectedWiFiDevices"/>, for <see cref="ConnectHidCommand"/> (issue #802).</summary>
+    public ObservableCollection<HeldBootloader> SelectedHidDevices { get; } = [];
+
     /// <summary>Position of the WiFi tab in <c>ConnectionDialog.axaml</c>, the tab the dialog opens on.</summary>
     public const int WiFiTabIndex = 0;
 
@@ -250,6 +262,15 @@ public partial class ConnectionDialogViewModel : ObservableObject
 
     /// <summary>The WiFi counterpart of <see cref="IsSerialDiscoveryScanning"/>.</summary>
     public bool IsWiFiDiscoveryScanning => AvailableWiFiDevices.Count == 0 && WiFiDiscoveryError is null;
+
+    /// <summary>
+    /// True after one full WiFi scan pass found no device. The WiFi tab then tells the user what to
+    /// check under its "Scanning…" text, which otherwise runs on with no hint (issue #775). Cleared
+    /// when discovery starts again.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    [ObservableProperty]
+    private bool _wiFiScanFoundNothing;
 
     [ObservableProperty]
     private string? _manualPortName;
@@ -330,6 +351,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
         ConnectManualWifiCommand = new AsyncRelayCommand(ConnectManualWifiAsync);
         SelectedWiFiDevices.CollectionChanged += (_, _) => ConnectCommand.NotifyCanExecuteChanged();
         SelectedSerialDevices.CollectionChanged += (_, _) => ConnectSerialCommand.NotifyCanExecuteChanged();
+        SelectedHidDevices.CollectionChanged += (_, _) => ConnectHidCommand.NotifyCanExecuteChanged();
 
         // Each tab's "Scanning…" overlay is computed from its list, so the list changing is what re-raises it.
         AvailableWiFiDevices.CollectionChanged += (_, _) => OnPropertyChanged(nameof(IsWiFiDiscoveryScanning));
@@ -348,6 +370,9 @@ public partial class ConnectionDialogViewModel : ObservableObject
             // end of the write is a restart trigger of its own — without it, a resume refused while the
             // write was still running would never be retried (issue #777).
             _watcher.FlashInProgressChanged += OnBootloaderFlashInProgressChanged;
+
+            // The bound list does not exist yet, so a bootloader already held can be picked now.
+            KeepSelectionInList(AvailableHidDevices, SelectedHidDevices);
         }
 
         // Set up the duplicate device handler
@@ -443,6 +468,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
     private void OnHidDevicesChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
     {
         OnPropertyChanged(nameof(HasNoHidDevices));
+        _queueOnUiThread(() => KeepSelectionInList(AvailableHidDevices, SelectedHidDevices));
     }
 
     // @port: Daqifi.Desktop.ViewModels.ConnectionDialogViewModel.StartConnectionFinders
@@ -480,6 +506,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
             AfterDeviceListsChanged();
             // Discovery is live again, so retire whatever the previous run gave up with (issue #290).
             WiFiDiscoveryError = null;
+            WiFiScanFoundNothing = false;
         });
 
         _wifiConsecutiveFaults = 0;
@@ -512,6 +539,10 @@ public partial class ConnectionDialogViewModel : ObservableObject
                     if (report.Outcome == DiscoveryPassOutcome.Completed && ReferenceEquals(finder, _wifiFinder))
                     {
                         _wifiConsecutiveFaults = 0;
+                        if (report.LiveDeviceCount == 0)
+                        {
+                            _marshalToUiThread(() => WiFiScanFoundNothing = true);
+                        }
                     }
                 }),
             });
@@ -933,7 +964,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
         return enumerable.Cast<IStreamingDevice>().ToList();
     }
 
-    /// <summary>The list Connect commands' <c>CanExecute</c>: something to connect to was handed over.</summary>
+    /// <summary>The <c>CanExecute</c> of the list Connect commands and Open Firmware: a device was handed over.</summary>
     private static bool HasAnyDevice(object? selectedItems) =>
         selectedItems is IEnumerable enumerable && enumerable.Cast<object>().Any();
 
@@ -962,7 +993,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
         }
     }
 
-    private static void KeepSelectionInList<T>(ObservableCollection<T> available, ObservableCollection<T> selected)
+    private static void KeepSelectionInList<T>(IReadOnlyList<T> available, ObservableCollection<T> selected)
         where T : class
     {
         for (var i = selected.Count - 1; i >= 0; i--)
@@ -980,9 +1011,10 @@ public partial class ConnectionDialogViewModel : ObservableObject
         CloseRequested?.Invoke(this, EventArgs.Empty);
     }
 
-    [RelayCommand]
+    // Disabled until a bootloader is picked, like the list Connect commands (issue #802).
+    [RelayCommand(CanExecute = nameof(HasAnyDevice))]
     // @port: Daqifi.Desktop.ViewModels.ConnectionDialogViewModel.ConnectHid
-    private async Task ConnectHid(object selectedItems)
+    private async Task ConnectHid(object? selectedItems)
     {
         if (selectedItems is not IEnumerable enumerable) { return; }
 
@@ -1174,7 +1206,9 @@ public partial class ConnectionDialogViewModel : ObservableObject
                     deviceInfo.SerialNumber,
                     deviceInfo.FirmwareVersion)
                 {
-                    LocationKey = deviceInfo.LocationKey
+                    LocationKey = deviceInfo.LocationKey,
+                    // For the label the row shows (issue #816); the connect sets it again from Core.
+                    DeviceType = deviceInfo.Type
                 };
                 AvailableSerialDevices.Add(serialDevice);
                 AfterDeviceListsChanged();
@@ -1205,6 +1239,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
             : portName;
         serialDevice.DeviceSerialNo = deviceInfo.SerialNumber;
         serialDevice.DeviceVersion = deviceInfo.FirmwareVersion;
+        serialDevice.DeviceType = deviceInfo.Type;
 
         // Only overwrite with a resolved value: a refresh pass that couldn't resolve a location
         // (deviceInfo.LocationKey null) must not erase a previously-captured one, or an auto-update

@@ -58,6 +58,26 @@ public sealed class ChannelTileViewModel : ObservableObject, IDisposable
     // Downstream-only (issue #779).
     public string FooterLabel => HasCustomName ? $"{PhysicalLabel} · {TypeLabel}" : TypeLabel;
 
+    /// <summary>
+    /// The tile's accessible name, as a screen reader says it: the name, the physical label when
+    /// the name no longer shows it, the type, the device name when the tile shows one (two boards
+    /// both have an AI0), and the state. "Light sensor, AI5, analog input, active";
+    /// "AI0, analog input, Nyquist 1, inactive".
+    /// </summary>
+    // Downstream-only (issue #803): upstream names the tile by its channel name only.
+    public string AutomationName
+    {
+        get
+        {
+            var parts = new List<string> { Name };
+            if (HasCustomName) parts.Add(PhysicalLabel);
+            parts.Add(Channel.IsAnalog ? "analog input" : IsDigitalOutput ? "digital output" : "digital input");
+            if (ShowDeviceLabel) parts.Add(DeviceName);
+            parts.Add(IsActive ? "active" : "inactive");
+            return string.Join(", ", parts);
+        }
+    }
+
     /// <summary>Whether the channel is currently streaming samples.</summary>
     // @port: Daqifi.Desktop.ViewModels.ChannelTileViewModel.IsActive
     public bool IsActive => Channel.IsActive;
@@ -164,6 +184,7 @@ public sealed class ChannelTileViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(IsActive));
             OnPropertyChanged(nameof(ShowValue));
             OnPropertyChanged(nameof(Value));
+            OnPropertyChanged(nameof(AutomationName));
 
             // Core 2.0 can record a switch after the click returns (a command parked behind
             // another operation), so the pane's counts follow the channel, not the click.
@@ -174,6 +195,7 @@ public sealed class ChannelTileViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(Name));
             OnPropertyChanged(nameof(HasCustomName));
             OnPropertyChanged(nameof(FooterLabel));
+            OnPropertyChanged(nameof(AutomationName));
         }
         else if (e.PropertyName == nameof(IChannel.IsDigitalOn) ||
                  e.PropertyName == nameof(IChannel.PwmDutyCyclePercent))
@@ -186,6 +208,7 @@ public sealed class ChannelTileViewModel : ObservableObject, IDisposable
         {
             OnPropertyChanged(nameof(TypeLabel));
             OnPropertyChanged(nameof(FooterLabel));
+            OnPropertyChanged(nameof(AutomationName));
             OnPropertyChanged(nameof(StripeBrush));
             OnPropertyChanged(nameof(IsPwmActive));
             OnPropertyChanged(nameof(IsDigitalOutput));

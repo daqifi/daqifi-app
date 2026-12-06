@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Net;
 using System.Reflection;
 using Daqifi.Core.Device.Discovery;
 using Daqifi.Desktop.Device.SerialDevice;
@@ -306,6 +307,80 @@ public class ConnectionDialogDiscoveryFailureTests
 
         Assert.False(viewModel.Value.IsWiFiDiscoveryScanning);
     }
+
+    #endregion
+
+    #region WiFi help after an empty pass (issue #775)
+
+    /// <summary>
+    /// The WiFi tab used to scan again and again with no hint. After one full pass with no device,
+    /// it tells the user what to check.
+    /// </summary>
+    [Fact]
+    public async Task One_empty_wifi_pass_shows_the_help()
+    {
+        var script = new SweepScript(_ => NoDevices());
+
+        using var viewModel = CreateViewModel(SilentScript(), wifiScript: script);
+        Assert.False(viewModel.Value.WiFiScanFoundNothing);
+        StartWiFiDiscovery(viewModel.Value);
+
+        await WaitUntil(
+            viewModel.Value,
+            vm => vm.WiFiScanFoundNothing,
+            "A completed WiFi pass that found nothing must show the help text.");
+
+        Assert.True(viewModel.Value.IsWiFiDiscoveryScanning);
+    }
+
+    [Fact]
+    public async Task A_wifi_pass_that_finds_a_device_shows_no_help()
+    {
+        var script = new SweepScript(_ => OneWifiDevice());
+
+        using var viewModel = CreateViewModel(SilentScript(), wifiScript: script);
+        StartWiFiDiscovery(viewModel.Value);
+
+        await WaitFor(
+            () => script.Sweeps >= 3 && viewModel.Value.AvailableWiFiDevices.Count == 1,
+            "The scripted device must be found.");
+
+        Assert.False(viewModel.Value.WiFiScanFoundNothing);
+    }
+
+    /// <summary>
+    /// A pass that failed did not look, so it is not proof that nothing is there. Discovery that
+    /// gives up says why in its own message (issue #290).
+    /// </summary>
+    [Fact]
+    public async Task A_failed_wifi_pass_is_not_an_empty_pass()
+    {
+        var script = new SweepScript(_ => Fault());
+
+        using var viewModel = CreateViewModel(SilentScript(), wifiScript: script);
+        StartWiFiDiscovery(viewModel.Value);
+
+        await WaitUntil(
+            viewModel.Value,
+            vm => vm.WiFiDiscoveryError != null,
+            "Three consecutive faulted passes must stop WiFi discovery.");
+
+        Assert.False(viewModel.Value.WiFiScanFoundNothing);
+    }
+
+    private static Task<IEnumerable<IDeviceInfo>> OneWifiDevice() =>
+        Task.FromResult<IEnumerable<IDeviceInfo>>(
+        [
+            new DeviceInfo
+            {
+                Name = "Nq1",
+                SerialNumber = "SN-775",
+                MacAddress = "AA:BB:CC:00:07:75",
+                IpAddress = IPAddress.Parse("192.0.2.75"),
+                Port = 9760,
+                ConnectionType = ConnectionType.Wifi,
+            },
+        ]);
 
     #endregion
 

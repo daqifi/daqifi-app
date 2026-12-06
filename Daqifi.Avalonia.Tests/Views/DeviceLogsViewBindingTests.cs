@@ -215,6 +215,7 @@ public class DeviceLogsViewBindingTests
     [InlineData("DeviceLogsNoSdCardTitle", "{Binding HasSdCardNotPresent}")]
     [InlineData("DeviceLogsBusyTitle", "{Binding HasSdCardBusy}")]
     [InlineData("DeviceLogsErrorTitle", "{Binding HasSdCardError}")]
+    [InlineData("DeviceLogsWifiRefreshTitle", "{Binding HasWifiRefreshPrompt}")]
     [InlineData("SdCardFileList", "{Binding HasFiles}")]
     public void Each_state_panel_is_gated_on_the_member_that_selects_it(string automationId, string gate)
     {
@@ -241,6 +242,9 @@ public class DeviceLogsViewBindingTests
     [InlineData("RefreshSdCardFilesButton", "Command", "{Binding RefreshFilesCommand}")]
     [InlineData("RefreshSdCardFilesButton", "IsEnabled", "{Binding CanAccessSdCard}")]
     [InlineData("RefreshSdCardFilesButton", "ToolTip.Tip", "{Binding ConnectionTypeMessage}")]
+    // #815: not CanAccessSdCard. With an SD card error, or no files, there is nothing to import.
+    [InlineData("ImportAllSdCardFilesButton", "Command", "{Binding ImportAllFilesCommand}")]
+    [InlineData("ImportAllSdCardFilesButton", "IsEnabled", "{Binding HasFiles}")]
     [InlineData("SdCardStatusText", "Text", "{Binding SdCardStatusLine}")]
     [InlineData("SdCardStatusText", "Classes.sdError", "{Binding HasSdCardError}")]
     [InlineData("SdCardFileList", "ItemsSource", "{Binding DeviceFiles}")]
@@ -300,22 +304,27 @@ public class DeviceLogsViewBindingTests
     /// template that binds the label and the serial tooltip. Both land in the device list's inferred
     /// item scope, <c>IStreamingDevice</c>.
     /// </para>
+    ///
+    /// <para>
+    /// 39 since issue #815 added the WiFi refresh prompt: its <c>IsVisible</c> gate and its REFRESH
+    /// button's command, both in the view model's own scope.
+    /// </para>
     /// </summary>
     [Fact]
-    public void All_thirty_seven_bindings_are_compile_checked()
+    public void All_thirty_nine_bindings_are_compile_checked()
     {
         var bindings = Root().DescendantsAndSelf()
             .SelectMany(element => element.Attributes())
             .Count(attribute => attribute.Value.TrimStart().StartsWith("{Binding", StringComparison.Ordinal));
 
-        Assert.Equal(37, bindings);
+        Assert.Equal(39, bindings);
     }
 
     /// <summary>
     /// The hole the two tests above leave between them, found by Qodo on this PR and confirmed by
     /// measurement: <c>x:CompileBindings</c> is <b>inherited and overridable per subtree</b>, and
     /// neither guard looks below the root. <see cref="The_view_declares_its_data_type"/> reads the
-    /// root attribute only, and <see cref="All_thirty_seven_bindings_are_compile_checked"/> counts
+    /// root attribute only, and <see cref="All_thirty_nine_bindings_are_compile_checked"/> counts
     /// binding text, which an opted-out binding still contributes to.
     ///
     /// <para>

@@ -167,11 +167,39 @@ public sealed class MobileShellWiFiDiscoveryTests : IDisposable
         Assert.True(WaitUntil(() => { lock (_uiGate) { return _shell.Devices.Count > 0; } }), "Nothing was listed.");
         MobileDeviceItem item;
         lock (_uiGate) { item = _shell.Devices[0]; }
-        Assert.Equal("DAQiFi-95AC", item.Name);
+        // The label the device keeps after it connects, as on the mobile bar (issue #816); the host
+        // name the board sent moves to the grey line.
+        Assert.Equal("Nyquist 1 E898", item.Name);
         Assert.Equal("192.168.1.30", item.Ip);
-        Assert.Equal("192.168.1.30:9761  •  tap to connect", item.Detail);
+        Assert.Equal("DAQiFi-95AC · 192.168.1.30:9761  •  tap to connect", item.Detail);
         Assert.Equal("9090539562006014104", item.Device.SerialNumber);
         Assert.Equal(9761, item.Device.Port);
+    }
+
+    /// <summary>
+    /// With no serial, or a type the app does not name, the row keeps the host name the board sent,
+    /// as before #816, and the grey line does not repeat it. With no host name either, the row
+    /// shows the placeholder.
+    /// </summary>
+    [Theory]
+    [InlineData("DAQiFi-95AC", "", DeviceType.Nyquist1, "DAQiFi-95AC")]
+    [InlineData("DAQiFi-95AC", "9090539562006014104", DeviceType.Unknown, "DAQiFi-95AC")]
+    [InlineData("", "", DeviceType.Unknown, "DAQiFi Device")]
+    public void A_row_without_a_full_label_keeps_the_reported_name(
+        string hostName, string serial, DeviceType type, string expectedName)
+    {
+        var item = new MobileDeviceItem(_shell, new DeviceInfo
+        {
+            Name = hostName,
+            SerialNumber = serial,
+            IpAddress = IPAddress.Parse("192.168.1.30"),
+            Port = 9761,
+            Type = type,
+            ConnectionType = ConnectionType.Wifi,
+        }, "key");
+
+        Assert.Equal(expectedName, item.Name);
+        Assert.Equal("192.168.1.30:9761  •  tap to connect", item.Detail);
     }
 
     /// <summary>

@@ -69,6 +69,8 @@ public partial class MobileMainView : UserControl
         UpdateOrientation();
         // Handled taps too: a tap on a button or a list row must close the keyboard as well.
         AddHandler(TappedEvent, OnTapped, RoutingStrategies.Bubble, handledEventsToo: true);
+        // DEVICE LOGS with no device: its button goes to the connect controls on Live Graph (#819).
+        AddHandler(Mobile.DeviceLogsMobileView.ConnectDeviceRequestedEvent, (_, _) => ShowStream());
     }
 
     /// <summary>

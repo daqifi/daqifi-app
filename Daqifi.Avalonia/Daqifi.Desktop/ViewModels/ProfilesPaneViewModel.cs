@@ -98,8 +98,71 @@ public partial class ProfilesPaneViewModel : ObservableObject
     /// <summary>Name bound to the new-profile form.</summary>
     [ObservableProperty] private string _newProfileName = string.Empty;
 
-    /// <summary>Sampling frequency (Hz) bound to the new-profile form. Capped at 1000Hz in the UI.</summary>
-    [ObservableProperty] private int _newProfileFrequency = 1000;
+    private int _newProfileFrequency = AbstractStreamingDevice.DefaultStreamingFrequency;
+
+    /// <summary>
+    /// Sampling frequency (Hz) of the new-profile form: its FREQ box, and the slider at the nearest
+    /// stop. Held to 1 Hz .. <see cref="NewProfileMaxFrequency"/>; a held value is announced, so
+    /// the box shows the rate the form keeps, not the number that was typed (issue #798).
+    /// </summary>
+    public int NewProfileFrequency
+    {
+        get => _newProfileFrequency;
+        set
+        {
+            var held = Math.Clamp(value, 1, NewProfileMaxFrequency);
+            if (!SetProperty(ref _newProfileFrequency, held))
+            {
+                OnPropertyChanged();
+                return;
+            }
+            OnPropertyChanged(nameof(NewProfileFrequencySliderPosition));
+        }
+    }
+
+    private int _newProfileMaxFrequency = ProfileDevice.DefaultMaxSamplingFrequency;
+
+    /// <summary>
+    /// The top of the new-profile form's rate range: the lowest maximum of the selected devices
+    /// (of all connected devices while none is selected), or
+    /// <see cref="ProfileDevice.DefaultMaxSamplingFrequency"/> with no device. See
+    /// <see cref="RefreshNewProfileMaxFrequency"/>.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    public int NewProfileMaxFrequency
+    {
+        get => _newProfileMaxFrequency;
+        private set
+        {
+            if (SetProperty(ref _newProfileMaxFrequency, Math.Max(1, value)))
+            {
+                // The maximum first: a slider coerces a new position to its old maximum.
+                OnPropertyChanged(nameof(NewProfileFrequencySliderMaximum));
+                OnPropertyChanged(nameof(NewProfileFrequencySliderPosition));
+            }
+        }
+    }
+
+    /// <summary>
+    /// The new-profile form's FREQ slider position: the index of a
+    /// <see cref="FrequencySliderStops"/> stop up to <see cref="NewProfileMaxFrequency"/>, so 10,
+    /// 100 and 1000 Hz are each one step (issue #798). A typed rate between two stops shows at the
+    /// nearest stop and is not replaced when the slider writes that position back.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    public int NewProfileFrequencySliderPosition
+    {
+        get => FrequencySliderStops.PositionOf(NewProfileFrequency, FrequencySliderStops.For(NewProfileMaxFrequency));
+        set
+        {
+            if (value == NewProfileFrequencySliderPosition) return;
+            NewProfileFrequency = FrequencySliderStops.RateAt(value, FrequencySliderStops.For(NewProfileMaxFrequency));
+        }
+    }
+
+    /// <summary>The last new-profile slider position: the stop that is <see cref="NewProfileMaxFrequency"/>.</summary>
+    // Downstream-only: no upstream counterpart.
+    public int NewProfileFrequencySliderMaximum => FrequencySliderStops.For(NewProfileMaxFrequency).Length - 1;
     #endregion
 
     #region Public Properties
@@ -221,6 +284,15 @@ public partial class ProfilesPaneViewModel : ObservableObject
 
     #region Constructor
     /// <summary>
+    /// Applies an active profile again when its board connects again (#829). Once per process, not
+    /// per pane: the desktop pane goes away with its tab and the phone makes a new pane each time
+    /// its Profiles view opens, but a board can reconnect at any time. A profile can only be active
+    /// after a pane activated it, so the hook is in place before it is needed.
+    /// </summary>
+    static ProfilesPaneViewModel() =>
+        ConnectionManager.Instance.PropertyChanged += OnConnectedDevicesChanged;
+
+    /// <summary>
     /// Wires up commands, subscribes to <see cref="LoggingManager"/> and profile
     /// collection events, and seeds the initial <see cref="HasProfiles"/> /
     /// <see cref="ActiveProfileName"/> state.
@@ -275,6 +347,20 @@ public partial class ProfilesPaneViewModel : ObservableObject
             RefreshActiveProfileName();
     }
 
+    // Downstream-only: no upstream counterpart.
+    private static void OnConnectedDevicesChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != nameof(ConnectionManager.ConnectedDevices)) return;
+        try
+        {
+            ReapplyActiveProfiles();
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Instance.Warning(ex, "Could not apply the active profile again to a device that connected.");
+        }
+    }
+
     // @port: Daqifi.Desktop.ViewModels.ProfilesPaneViewModel.OnLoggingManagerPropertyChanged
     private void OnLoggingManagerPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
@@ -307,7 +393,26 @@ public partial class ProfilesPaneViewModel : ObservableObject
             deviceItem.ChannelItems.Clear();
         }
 
+        RefreshNewProfileMaxFrequency();
         SaveNewProfileCommand.NotifyCanExecuteChanged();
+    }
+
+    /// <summary>
+    /// Sets <see cref="NewProfileMaxFrequency"/> to the lowest maximum of the selected devices (all
+    /// connected devices while none is selected) and holds the form's rate to it. The saved rate
+    /// goes to every selected device, so it must not be above what any of them can run (PR #813
+    /// review). A raised maximum does not raise the rate.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    private void RefreshNewProfileMaxFrequency()
+    {
+        var selected = NewDeviceItems.Where(item => item.IsSelected).ToList();
+        var candidates = selected.Count > 0 ? selected : NewDeviceItems.ToList();
+        NewProfileMaxFrequency = candidates
+            .Select(item => item.Device.MaxStreamingFrequency)
+            .DefaultIfEmpty(ProfileDevice.DefaultMaxSamplingFrequency)
+            .Min();
+        NewProfileFrequency = NewProfileFrequency;
     }
     #endregion
 
@@ -351,7 +456,6 @@ public partial class ProfilesPaneViewModel : ObservableObject
         SelectedProfile = null;
         IsNewProfile = true;
         NewProfileName = $"DAQiFi Profile {DateTime.Now:M/d/yyyy h:mm tt}";
-        NewProfileFrequency = 1000;
 
         foreach (var item in NewDeviceItems)
             item.PropertyChanged -= OnNewDeviceItemPropertyChanged;
@@ -363,6 +467,10 @@ public partial class ProfilesPaneViewModel : ObservableObject
             item.PropertyChanged += OnNewDeviceItemPropertyChanged;
             NewDeviceItems.Add(item);
         }
+
+        // Issue #798: the device default (100 Hz), held to the devices' maximum.
+        RefreshNewProfileMaxFrequency();
+        NewProfileFrequency = AbstractStreamingDevice.DefaultStreamingFrequency;
 
         IsDrawerOpen = true;
     }
@@ -616,19 +724,73 @@ public partial class ProfilesPaneViewModel : ObservableObject
     // @port: Daqifi.Desktop.ViewModels.ProfilesPaneViewModel.ApplyProfileToDevices
     private void ApplyProfileToDevices(Profile profile, Dictionary<ProfileDevice, IStreamingDevice> matches)
     {
-        foreach (var (pd, device) in matches)
-        {
-            ClearDevice(device);
-            var channels = ResolveChannels(pd, device);
-            device.StreamingFrequency = pd.SamplingFrequency;
-            device.AddChannels(channels);
-            foreach (var ch in channels) LoggingManager.Instance.Subscribe(ch);
-        }
+        var applied = matches.Select(m => Apply(m.Value, m.Key.SamplingFrequency, ResolveChannels(m.Key, m.Value))).ToList();
 
         profile.ActivatedDevices.Clear();
-        profile.ActivatedDevices.AddRange(matches.Values);
+        profile.ActivatedDevices.AddRange(applied);
         profile.IsProfileActive = true;
         _logger.AddBreadcrumb("profile", $"Profile activated: {profile.Name}");
+    }
+
+    /// <summary>
+    /// Clear the device, set the rate, add and subscribe the channels, and say what was applied.
+    /// </summary>
+    // Downstream-only: extracted from ApplyProfileToDevices so a reconnect can apply one device again.
+    private static ActivatedDevice Apply(IStreamingDevice device, int rate, List<IChannel> channels)
+    {
+        ClearDevice(device);
+        device.StreamingFrequency = rate;
+        device.AddChannels(channels);
+        foreach (var ch in channels) LoggingManager.Instance.Subscribe(ch);
+        return new ActivatedDevice(device, rate, channels.Select(c => (c.TypeString, c.Index)).ToList());
+    }
+
+    /// <summary>
+    /// Apply each active profile again to a board that its activation configured and that has
+    /// connected again (<see cref="IsSameBoard"/>): the same rate and the same inputs, by channel
+    /// type and input number. The new device object replaces the old one in
+    /// <see cref="Profile.ActivatedDevices"/>. The active flag does not change (#829).
+    /// </summary>
+    /// <remarks>
+    /// A reconnect makes a new device object that starts with no channel on, so without this the
+    /// pane said ACTIVE over a board that did not run the profile. A device that is already in
+    /// <see cref="Profile.ActivatedDevices"/> is skipped, so a later change of the device list does
+    /// not clear it again. A board with no serial number and no MAC address is only ever the same
+    /// device object, so it is not found again; the user activates the profile again for it. A
+    /// board that no longer has every input the activation turned on is not changed, and the
+    /// warning says why.
+    /// <para>
+    /// On the desktop this runs after <c>ConnectionManager.Connect</c> has put its start rate on
+    /// the device (the rate is set before the device is listed), so the profile rate wins.
+    /// </para>
+    /// </remarks>
+    // Downstream-only: no upstream counterpart.
+    private static void ReapplyActiveProfiles()
+    {
+        foreach (var profile in LoggingManager.Instance.SubscribedProfiles.Where(p => p.IsProfileActive).ToList())
+        {
+            foreach (var device in ConnectionManager.Instance.ConnectedDevices.ToList())
+            {
+                if (profile.ActivatedDevices.Any(a => ReferenceEquals(a.Device, device))) continue;
+                if (profile.ActivatedDevices.FirstOrDefault(a => IsSameBoard(a.Device, device)) is not { } previous) continue;
+
+                var channels = previous.Inputs
+                    .Select(input => device.DataChannels.FirstOrDefault(c => c.TypeString == input.Type && c.Index == input.Index))
+                    .OfType<IChannel>()
+                    .ToList();
+                if (channels.Count != previous.Inputs.Count)
+                {
+                    AppLogger.Instance.Warning(
+                        $"Profile {profile.Name} was not applied again to {device.DeviceDisplayName}: it does not have every input the profile turned on.");
+                    continue;
+                }
+
+                var applied = Apply(device, previous.SamplingFrequency, channels);
+                profile.ActivatedDevices.RemoveAll(a => IsSameBoard(a.Device, device));
+                profile.ActivatedDevices.Add(applied);
+                AppLogger.Instance.AddBreadcrumb("profile", $"Profile applied again: {profile.Name} on {device.DeviceDisplayName}");
+            }
+        }
     }
 
     /// <summary>
@@ -647,8 +809,8 @@ public partial class ProfilesPaneViewModel : ObservableObject
     private void DeactivateProfile(Profile profile)
     {
         var connected = ConnectionManager.Instance.ConnectedDevices.ToList();
-        var anyGone = profile.ActivatedDevices.Any(activated => !connected.Any(cd => IsSameBoard(activated, cd)));
-        foreach (var device in connected.Where(cd => profile.ActivatedDevices.Any(activated => IsSameBoard(activated, cd))))
+        var anyGone = profile.ActivatedDevices.Any(activated => !connected.Any(cd => IsSameBoard(activated.Device, cd)));
+        foreach (var device in connected.Where(cd => profile.ActivatedDevices.Any(activated => IsSameBoard(activated.Device, cd))))
         {
             ClearDevice(device);
         }

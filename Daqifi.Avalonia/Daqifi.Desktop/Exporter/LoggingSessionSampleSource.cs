@@ -66,10 +66,14 @@ public sealed class LoggingSessionSampleSource : ISampleSource
     public IReadOnlyList<ChannelDescriptor> Channels => LoadChannels();
 
     /// <summary>
-    /// The unit of every value this source yields. A session can mix analog volts with digital
-    /// levels, so there is no single unit to name, and Core writes no unit row for <c>null</c>.
+    /// The unit of the analog values, which Core writes after each analog column's name. "raw
+    /// counts" for a session whose analog values are raw ADC counts (#801), so a count never reads
+    /// as a volt. <c>null</c> otherwise: the headers stay as they were.
     /// </summary>
-    public string? ValueUnit => null;
+    public string? ValueUnit => _session.AnalogValuesAreRawCounts ? RAW_COUNTS_UNIT : null;
+
+    /// <summary>The unit <see cref="ValueUnit"/> names for raw ADC counts.</summary>
+    public const string RAW_COUNTS_UNIT = "raw counts";
 
     private IReadOnlyList<ChannelDescriptor> LoadChannels()
     {
@@ -111,6 +115,25 @@ public sealed class LoggingSessionSampleSource : ISampleSource
                 g.Key.ChannelName,
                 g.Min(s => s.Type))));
         return _channelsCache;
+    }
+
+    /// <summary>
+    /// The session's <see cref="SessionDeviceMetadata"/> rows, which <see cref="CsvColumnHeaders"/>
+    /// reads for each channel's input and unit: from the database, or on the in-memory path from
+    /// <see cref="LoggingSession.DeviceMetadata"/>.
+    /// </summary>
+    internal IReadOnlyList<SessionDeviceMetadata> LoadDeviceMetadata()
+    {
+        if (_inMemorySamples != null)
+        {
+            return _session.DeviceMetadata?.ToList() ?? [];
+        }
+
+        using var context = _contextFactory.CreateDbContext();
+        return context.SessionDeviceMetadata
+            .AsNoTracking()
+            .Where(m => m.LoggingSessionID == _session.ID)
+            .ToList();
     }
 
     /// <summary>

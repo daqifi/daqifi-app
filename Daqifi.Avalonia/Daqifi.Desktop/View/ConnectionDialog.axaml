@@ -245,10 +245,10 @@
                                         <Rectangle Grid.Column="0" Fill="{StaticResource StripeWifi}"/>
                                         <Grid Grid.Column="1" Margin="14,10,14,10" ColumnDefinitions="*,Auto">
                                             <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                                                <TextBlock Text="{Binding Name}"
+                                                <TextBlock Text="{Binding DiscoveryLabel}"
                                                            FontFamily="Consolas" FontSize="15" FontWeight="Medium"
                                                            Foreground="{StaticResource TextPrimary}"/>
-                                                <TextBlock Text="{Binding IpAddress}"
+                                                <TextBlock Text="{Binding DiscoveryDetail}"
                                                            FontSize="10" Foreground="{StaticResource TextSecondary}"
                                                            Margin="0,3,0,0"/>
                                                 <TextBlock Text="{Binding DeviceSerialNo, Converter={StaticResource SerialDisplay}}"
@@ -282,6 +282,15 @@
                             <TextBlock Text="Scanning for WiFi devices…"
                                        Foreground="{StaticResource TextSecondary}"
                                        FontSize="11" Margin="0,10,0,0"
+                                       HorizontalAlignment="Center"/>
+                            <!-- After one full pass found nothing (#775). -->
+                            <TextBlock Text="No device found yet. This computer and the device must be on the same network. To see the WiFi state of a device on USB, open its settings on the Devices tab and look under NETWORK."
+                                       AutomationProperties.AutomationId="WiFiScanHelp"
+                                       IsVisible="{Binding WiFiScanFoundNothing}"
+                                       Foreground="{StaticResource TextSecondary}"
+                                       FontSize="11" Margin="0,10,0,0"
+                                       MaxWidth="320" TextWrapping="Wrap"
+                                       TextAlignment="Center"
                                        HorizontalAlignment="Center"/>
                         </StackPanel>
                     </Grid>
@@ -367,7 +376,7 @@
                                         <Rectangle Grid.Column="0" Fill="{StaticResource StripeUsb}"/>
                                         <Grid Grid.Column="1" Margin="14,10,14,10" ColumnDefinitions="*,Auto">
                                             <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                                                <TextBlock Text="{Binding Name}"
+                                                <TextBlock Text="{Binding DiscoveryLabel}"
                                                            FontFamily="Consolas" FontSize="15" FontWeight="Medium"
                                                            Foreground="{StaticResource TextPrimary}"/>
                                                 <TextBlock Text="{Binding PortName}"
@@ -480,6 +489,7 @@
                     <Grid Grid.Row="0">
                         <ListBox x:Name="HidList"
                                  ItemsSource="{Binding AvailableHidDevices}"
+                                 SelectedItems="{Binding SelectedHidDevices, Mode=OneWay}"
                                  SelectionMode="Single"
                                  Classes="tileList"
                                  ItemContainerTheme="{StaticResource TileListBoxItem}">
@@ -528,7 +538,7 @@
                             Padding="0,12,0,0" Margin="0,12,0,0">
                         <Button HorizontalAlignment="Right"
                                 Theme="{StaticResource AccentPillButton}"
-                                CommandParameter="{Binding ElementName=HidList, Path=SelectedItems}"
+                                CommandParameter="{Binding SelectedHidDevices}"
                                 Command="{Binding ConnectHidCommand}"
                                 Content="Open Firmware"/>
                     </Border>

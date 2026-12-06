@@ -1,4 +1,6 @@
 using System.Xml.Linq;
+using Avalonia.Controls;
+using Daqifi.Desktop.View.Prototype;
 using Xunit;
 
 namespace Daqifi.Avalonia.Tests.Views;
@@ -92,5 +94,36 @@ public class LoggedDataPanePrototypeBindingTests
         Assert.Null(box.Attribute("TextChanged"));
         Assert.Equal("OnSessionNameLostFocus", box.Attribute("LostFocus")?.Value);
         Assert.Equal("OnSessionNameKeyDown", box.Attribute("KeyDown")?.Value);
+    }
+
+    /// <summary>
+    /// With a session open the plot area gets 3/4 of the height (#771). With none open it is only as
+    /// high as its empty state, so the session list fills the pane (#806): at 800 x 600 the list
+    /// showed one row under a 350 px area that said only "No session selected".
+    /// </summary>
+    [Fact]
+    public void The_plot_row_is_three_quarters_with_a_session_open_and_fits_the_empty_state_without()
+    {
+        Assert.Equal(new GridLength(3, GridUnitType.Star), LoggedDataPanePrototype.PlotRowHeight(sessionOpen: true));
+        Assert.Equal(GridLength.Auto, LoggedDataPanePrototype.PlotRowHeight(sessionOpen: false));
+    }
+
+    /// <summary>
+    /// The code-behind sizes the plot row from the "nothing open" panel's IsVisible (#806), so that
+    /// panel must stay named and keyed on IsSessionOpen. The badge shows only for an open session,
+    /// or it would take most of the short area.
+    /// </summary>
+    [Fact]
+    public void The_no_session_state_drives_the_plot_row_and_hides_the_badge()
+    {
+        XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
+        var root = XDocument.Parse(BindingFacts.Source(View)).Root!;
+        var noSession = root.Descendants()
+            .Single(element => element.Attribute(x + "Name")?.Value == "NoSessionOpenState");
+
+        Assert.Equal("{Binding !DbLogger.IsSessionOpen}", noSession.Attribute("IsVisible")?.Value);
+        var badge = noSession.Parent!.Elements()
+            .Single(element => element.Attribute("Classes")?.Value == "emptyBadge");
+        Assert.Equal("{Binding DbLogger.IsSessionOpen}", badge.Attribute("IsVisible")?.Value);
     }
 }

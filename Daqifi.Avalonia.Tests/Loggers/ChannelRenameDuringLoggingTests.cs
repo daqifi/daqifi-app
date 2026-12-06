@@ -3,6 +3,7 @@ using System.Reflection;
 using Daqifi.Avalonia.Tests.ViewModels;
 using Daqifi.Avalonia.Views;
 using Daqifi.Core.Communication.Messages;
+using Daqifi.Desktop;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Exporter;
@@ -206,6 +207,28 @@ public sealed class ChannelRenameDuringLoggingTests : IDisposable
         Assert.Equal(["AI0", "AI1"], Export(session).Channels);
     }
 
+    /// <summary>
+    /// A channel renamed before the session is headed by its name AND its input in the CSV, from the
+    /// channel record the session start stores for each connected device (issue #805).
+    /// </summary>
+    [Fact]
+    public async Task A_renamed_channel_is_exported_under_its_name_and_its_input()
+    {
+        _ai1.Name = "Light sensor";
+        ConnectionManager.Instance.ConnectedDevices.Add(_device);
+        LoggingSession session;
+        try
+        {
+            session = await Record(() => Frames(5));
+        }
+        finally
+        {
+            ConnectionManager.Instance.ConnectedDevices.Remove(_device);
+        }
+
+        Assert.Equal(["AI0", "Light sensor [AI1]"], Export(session).Channels);
+    }
+
     // ---- helpers -------------------------------------------------------------------------------
 
     /// <summary>A wrapper with no transport. Nothing here reads what it would send.</summary>
@@ -265,14 +288,15 @@ public sealed class ChannelRenameDuringLoggingTests : IDisposable
 
         // No name used here contains a comma or a quote, so a split is a full parse once a field the
         // writer quoted (a name with a trailing space, for example) is unquoted.
+        // One device and analog channels only, so each data header is "<name> (V)" (issue #805).
         var lines = File.ReadAllLines(path).Where(line => line.Length > 0).ToList();
-        var prefix = $"{DeviceName}:{Serial}:";
+        const string unit = " (V)";
         var channels = lines[0].Split(',').Skip(1)
             .Select(column =>
             {
                 var unquoted = column.Length >= 2 && column[0] == '"' && column[^1] == '"' ? column[1..^1] : column;
-                Assert.StartsWith(prefix, unquoted, StringComparison.Ordinal);
-                return unquoted[prefix.Length..];
+                Assert.EndsWith(unit, unquoted, StringComparison.Ordinal);
+                return unquoted[..^unit.Length];
             })
             .ToList();
         var rows = lines.Skip(1)

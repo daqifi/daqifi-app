@@ -60,6 +60,15 @@ public class OptimizedLoggingSessionExporter
     private readonly IDbContextFactory<LoggingContext>? _loggingContext;
     #endregion
 
+    #region Properties
+    /// <summary>
+    /// The time zone the absolute-time header takes its UTC offset from (<see cref="CsvColumnHeaders.Time"/>).
+    /// The machine's zone in the app. A test sets a fixed zone, so its result does not depend on the
+    /// zone of the machine that runs it.
+    /// </summary>
+    internal TimeZoneInfo LocalZone { get; init; } = TimeZoneInfo.Local;
+    #endregion
+
     #region Constructors
     /// <summary>
     /// Creates an exporter that resolves its <see cref="LoggingContext"/> factory from
@@ -218,7 +227,9 @@ public class OptimizedLoggingSessionExporter
             return false;
         }
 
-        RunExport(source, filepath, options, progress, cancellationToken, sessionIndex, totalSessions, replaceExisting);
+        var headerRow = CsvColumnHeaders.Row(source.Channels, source.LoadDeviceMetadata(), source.ValueUnit, options.UseRelativeTime,
+            session.SessionStart, LocalZone, options.Delimiter);
+        RunExport(source, headerRow, filepath, options, progress, cancellationToken, sessionIndex, totalSessions, replaceExisting);
         return true;
     }
 
@@ -229,9 +240,9 @@ public class OptimizedLoggingSessionExporter
     /// produce empty CSVs.
     /// </summary>
     // @port: Daqifi.Desktop.Exporter.OptimizedLoggingSessionExporter.TryBuildSource
-    private ISampleSource TryBuildSource(LoggingSession loggingSession)
+    private LoggingSessionSampleSource? TryBuildSource(LoggingSession loggingSession)
     {
-        ISampleSource source;
+        LoggingSessionSampleSource source;
         if (loggingSession.DataSamples?.Any() == true)
         {
             source = new LoggingSessionSampleSource(loggingSession, loggingSession.DataSamples);
@@ -255,13 +266,17 @@ public class OptimizedLoggingSessionExporter
     }
 
     // @port: Daqifi.Desktop.Exporter.OptimizedLoggingSessionExporter.RunExport
+    /// <param name="headerRow">
+    /// The header row (<see cref="CsvColumnHeaders.Row"/>), written in place of the one Core writes:
+    /// see <see cref="HeaderSkippingWriter"/>.
+    /// </param>
     /// <param name="replaceExisting">
     /// False when the user did not agree to replace a file at <paramref name="filepath"/>: the final
     /// move then fails with an <see cref="IOException"/> if a file is there by the time the export
     /// finishes — one that appeared after the dialog's checks, during a long export, say — and that
     /// file is left as it was (review of PR #722).
     /// </param>
-    private static void RunExport(ISampleSource source, string filepath, CsvExportOptions options,
+    private static void RunExport(ISampleSource source, string headerRow, string filepath, CsvExportOptions options,
         IProgress<int> progress, CancellationToken cancellationToken, int sessionIndex, int totalSessions,
         bool replaceExisting)
     {
@@ -301,7 +316,8 @@ public class OptimizedLoggingSessionExporter
         {
             using (var writer = new StreamWriter(staging, Encoding.UTF8, BUFFER_SIZE))
             {
-                SharedCsvExporter.ExportAsync(source, writer, options, wrappedProgress, cancellationToken)
+                writer.WriteLine(headerRow);
+                SharedCsvExporter.ExportAsync(source, new HeaderSkippingWriter(writer), options, wrappedProgress, cancellationToken)
                     .GetAwaiter()
                     .GetResult();
             }

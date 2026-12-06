@@ -71,6 +71,9 @@ partial class LoggingContextModelSnapshot : ModelSnapshot
                 b.Property<int>("ID")
                     .HasColumnType("INTEGER");
 
+                b.Property<bool>("AnalogValuesAreRawCounts")
+                    .HasColumnType("INTEGER");
+
                 b.Property<string>("Name")
                     .IsRequired()
                     .HasColumnType("TEXT");
@@ -111,6 +114,9 @@ partial class LoggingContextModelSnapshot : ModelSnapshot
                     .HasColumnType("INTEGER");
 
                 b.Property<string>("DeviceSerialNo")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Channels")
                     .HasColumnType("TEXT");
 
                 b.Property<string>("DeviceName")

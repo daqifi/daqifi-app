@@ -650,6 +650,66 @@ internal static class AvaloniaCapture
         if (NavClick(mobile, "RailStorage"))  { Capture("mobile-landscape-3-storage", host); }
         if (NavClick(mobile, "RailProfiles")) { Capture("mobile-landscape-4-profiles", host); }
         NavClick(mobile, "RailStream");
+
+        // Last in the mobile phase: it leaves the Storage pane on DEVICE LOGS, and no mobile
+        // screen is captured after it.
+        CheckDeviceLogsConnectGoesToLiveGraph(mobile);
+    }
+
+    // ---- Mobile: DEVICE LOGS with no device shows one way to connect, and it works (#819) ----
+    //
+    // With no device the pane showed an empty device picker, two buttons that did nothing, and an
+    // amber box with no way to connect. It now shows an empty state whose one button raises
+    // DeviceLogsMobileView.ConnectDeviceRequestedEvent, which MobileMainView handles by showing
+    // Live Graph, where the connect controls are. No unit test can see that: the event crosses
+    // two views and the shell, and the test project builds no controls. This check opens DEVICE
+    // LOGS in the real shell, checks what shows, presses the button, and checks that Live Graph is
+    // on screen. It saves no screen. Nothing is connected in this phase, so ConnectedDevices is
+    // empty; nothing here registers a device or starts discovery.
+    private static void CheckDeviceLogsConnectGoesToLiveGraph(MobileMainView mobile)
+    {
+        const string name = "devicelogs-no-device-connect";
+        if (!NavClick(mobile, "NavStorage")) { return; }
+
+        var storage = mobile.FindControl<ContentControl>("SecondaryHost")?.Content
+            as Daqifi.Avalonia.Views.Mobile.StorageMobileView;
+        var tab = storage?.FindControl<RadioButton>("DeviceLogsTab");
+        if (storage is null || tab is null)
+        {
+            _failed = true;
+            Console.WriteLine($"[FAIL] {name}: no Storage pane or no DEVICE LOGS tab");
+            return;
+        }
+        // A raised Click runs the pivot's handler but does not check the tab; a tap does both.
+        tab.IsChecked = true;
+        tab.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Pump();
+
+        var logs = storage.FindControl<ContentControl>("DeviceLogsHost")?.Content
+            as Daqifi.Avalonia.Views.Mobile.DeviceLogsMobileView;
+        var button = logs?.FindControl<Button>("ConnectDeviceButton");
+        var picker = logs?.GetVisualDescendants().OfType<ComboBox>().FirstOrDefault();
+        if (logs is null || button is null || picker is null)
+        {
+            _failed = true;
+            Console.WriteLine($"[FAIL] {name}: DEVICE LOGS has no view, no ConnectDeviceButton or no device picker");
+            return;
+        }
+        if (!button.IsEffectivelyVisible || picker.IsEffectivelyVisible)
+        {
+            _failed = true;
+            Console.WriteLine($"[FAIL] {name}: with no device, Connect visible={button.IsEffectivelyVisible} " +
+                              $"(want True), device picker visible={picker.IsEffectivelyVisible} (want False)");
+            return;
+        }
+
+        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Pump();
+        var stream = mobile.FindControl<Control>("StreamView");
+        var onStream = stream is { IsVisible: true } && mobile.FindControl<Control>("SecondaryHost") is { IsVisible: false };
+        if (!onStream) { _failed = true; }
+        Console.WriteLine($"[{(onStream ? "OK" : "FAIL")}]{(onStream ? "  " : "")} {name}: " +
+                          $"Connect a device {(onStream ? "shows" : "did not show")} Live Graph");
     }
 
     // ---- Device Logs: the LOGGED DATA pane's second tab, in each of its five empty states ----
