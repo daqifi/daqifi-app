@@ -203,20 +203,23 @@ public sealed class SingleStreamDecodeTests : IDisposable
 
     /// <summary>
     /// The mark stays with its own frame also when the app gets no raw message for the next frame.
-    /// Core withholds the raw message of the firmware's short warm-up frame (issue #351), but it
-    /// publishes the frame's digital samples. For that frame Core raises
-    /// <c>StreamFrameDiscarded</c> in place of the raw message, so that event must also end the
-    /// mark.
+    /// Core withholds the raw message and the analog values of the firmware's short warm-up frame
+    /// (issue #351), but it decodes the frame's digital values. For that frame Core raises
+    /// <c>StreamFrameDiscarded</c> in place of the raw message. A warm-up frame is a time point
+    /// with no analog sample, so the app publishes none of its digital samples (issue #817), and
+    /// a gap Core finds on one does not reach the full frames after it.
     /// </summary>
     /// <remarks>
     /// Four short frames, then full frames at periods 6 and 7. The third short frame (period 4)
     /// follows a gap. In the second case the fourth short frame comes again with the same device
     /// counter, so Core gives it the same timestamp as the gap frame (second review of PR #651).
+    /// Before issue #817, each short frame published its digital sample, and only the gap frame's
+    /// sample carried the mark.
     /// </remarks>
     [Theory]
     [InlineData(new uint[] { 0, 1, 4, 5 })]
     [InlineData(new uint[] { 0, 1, 4, 4 })]
-    public void A_warm_up_frame_after_the_gap_frame_does_not_get_the_mark(uint[] shortFramePeriods)
+    public void A_warm_up_frame_publishes_no_digital_sample_and_passes_no_gap_mark_on(uint[] shortFramePeriods)
     {
         var harness = Harness(analogPorts: 3, digitalPorts: 8);
         var analog = Published(harness.EnableAnalog(0));
@@ -249,7 +252,8 @@ public sealed class SingleStreamDecodeTests : IDisposable
         Assert.Equal(4, framesCoreWithheld);
         Assert.Equal(2, analog.Count);
         Assert.Equal(1, gapsCoreRaised);
-        Assert.Equal(new[] { false, false, true, false, false, false }, digital.Select(s => s.FollowsGap));
+        Assert.Equal(new[] { false, false }, digital.Select(s => s.FollowsGap));
+        Assert.Equal(analog.Select(s => s.TimestampTicks), digital.Select(s => s.TimestampTicks));
     }
 
     [Fact]
