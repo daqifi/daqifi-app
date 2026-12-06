@@ -2220,14 +2220,14 @@ internal static partial class HeadlessBench
     private static void RunDisconnectMidStreamRow(Window main, DaqifiViewModel shell)
     {
         var (disconnectPass, disconnectEvidence, disconnectShot, disconnectSeconds) =
-            RemoveLastDeviceMidSession(main, shell, "t1-conndisc-disconnect",
+            RemoveLastDeviceMidSession(main, shell, "t1-conndisc-disconnect", onAtConnectExpected: false,
                                        device => shell.DisconnectDeviceCommand.Execute(device));
         Step(1, "CONN-DISC", "works", disconnectPass,
              "DISCONNECT of the last device mid-session: " + disconnectEvidence,
              disconnectShot, disconnectSeconds);
 
         var (rebootPass, rebootEvidence, rebootShot, rebootSeconds) =
-            RemoveLastDeviceMidSession(main, shell, "t1-conndisc-reboot",
+            RemoveLastDeviceMidSession(main, shell, "t1-conndisc-reboot", onAtConnectExpected: true,
                                        device => shell.RebootDeviceCommand.Execute(device));
         Step(1, "CONN-DISC", "reboot", rebootPass,
              "REBOOT of the last device mid-session (a new session after the DISCONNECT above): " +
@@ -2238,10 +2238,13 @@ internal static partial class HeadlessBench
     /// <summary>
     /// One connect, one channel, one streaming session, then <paramref name="remove"/> on the only
     /// device. Returns whether the device left both lists, the session closed, and the toggle was
-    /// not left ON-and-disabled.
+    /// not left ON-and-disabled. <paramref name="onAtConnectExpected"/> says whether the channel must
+    /// already be on when the device connects: a board that connects again in the same run gets
+    /// back the set it left with (#878).
     /// </summary>
     private static (bool Pass, string Evidence, string? Shot, double Seconds) RemoveLastDeviceMidSession(
-        Window main, DaqifiViewModel shell, string capturePrefix, Action<IStreamingDevice> remove)
+        Window main, DaqifiViewModel shell, string capturePrefix, bool onAtConnectExpected,
+        Action<IStreamingDevice> remove)
     {
         var device = new ScriptedDevice(ScriptedSerial);
         var ai = device.AddAnalogInput(0);
@@ -2251,8 +2254,14 @@ internal static partial class HeadlessBench
         try
         {
             Pump();
-            channelsPane.ToggleChannelCommand.Execute(FindTile(channelsPane, ai));
-            Pump();
+            // The REBOOT half connects the same board again after the DISCONNECT half, so its
+            // channel is already on (#878), and a click would turn it off.
+            var onAtConnect = ai.IsActive;
+            if (!onAtConnect)
+            {
+                channelsPane.ToggleChannelCommand.Execute(FindTile(channelsPane, ai));
+                Pump();
+            }
 
             shell.SelectedIndex = LiveGraphTabIndex;
             PumpFor(TimeSpan.FromMilliseconds(300));
@@ -2289,7 +2298,8 @@ internal static partial class HeadlessBench
             var onButDisabled = shell.IsLogging && !shell.CanToggleLogging;
             var shot = Capture(main, capturePrefix + "-removed");
 
-            return (midStream && removed && sessionClosed && !onButDisabled,
+            return (onAtConnect == onAtConnectExpected && midStream && removed && sessionClosed && !onButDisabled,
+                    $"channel already on at connect={onAtConnect} (expected {onAtConnectExpected}); " +
                     $"streaming when the command ran: LoggingManager.Active={activeBefore}, " +
                     $"{subscribedBefore} subscribed channel(s), {plottedBefore} live plot point(s); " +
                     $"the device left both lists={removed} in {sw.Elapsed.TotalSeconds:F1} s; the " +

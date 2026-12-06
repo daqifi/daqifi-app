@@ -2050,6 +2050,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             return;
         }
 
+        // Before the release below: a reconnect of this board gets the selection back (#878).
+        ConnectionManager.Instance.RememberChannelSet(deviceToDisconnect);
         foreach (var channel in deviceToDisconnect.DataChannels)
         {
             if (channel.IsActive)
@@ -2685,6 +2687,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             return;
         }
 
+        // Before the release below: a reconnect of this board gets the selection back (#878).
+        ConnectionManager.Instance.RememberChannelSet(deviceToReboot);
         foreach (var channel in deviceToReboot.DataChannels)
         {
             if (channel.IsActive)
