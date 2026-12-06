@@ -128,9 +128,10 @@
 		     card above takes the height that is left, so a status of one, two or three lines
 		     moved the IP row up and down, and a tap aimed at the IP box hit the label or the
 		     status (#783, seen on the Galaxy A16). Three lines hold the longest scan and connect
-		     messages on a 360 dp phone. -->
+		     messages on a 360 dp phone. A larger system font needs more lines, which
+		     Services/FontScale.cs writes into MinHeightStatus (#865). -->
 		<Style Selector="TextBlock.status.noDevice">
-			<Setter Property="MinHeight" Value="54"/>
+			<Setter Property="MinHeight" Value="{DynamicResource MinHeightStatus}"/>
 		</Style>
 
 		<!-- Recording outcome banner: neutral while the samples are being committed, green once
@@ -294,8 +295,29 @@
 					</Grid>
 				</Border>
 
-				<!-- Channel + sample-rate picker: shown once connected, before streaming -->
+				<!-- The rate during a stream (#876). A pick restarts a stream that does not record, at
+				     the new rate. A recording keeps one rate, so the picker is disabled and says why. -->
+				<Grid IsVisible="{Binding IsStreaming}" ColumnDefinitions="Auto,Auto,*"
+				      VerticalAlignment="Center" Margin="0,0,0,10">
+					<TextBlock Grid.Column="0" Text="Rate (Hz):"
+					           VerticalAlignment="Center" FontSize="{DynamicResource FontSizeBody}"
+					           Foreground="{DynamicResource TextSecondary}" Margin="0,0,10,0" />
+					<ComboBox Grid.Column="1" MinWidth="90"
+					          AutomationProperties.Name="Rate (Hz)"
+					          ItemsSource="{Binding AvailableRates}"
+					          SelectedItem="{Binding SampleRate}"
+					          IsEnabled="{Binding !IsRecording}" />
+					<TextBlock Grid.Column="2" Text="Stop recording to change the rate."
+					           IsVisible="{Binding IsRecording}"
+					           VerticalAlignment="Center" TextWrapping="Wrap" Margin="10,0,0,0"
+					           FontSize="{DynamicResource FontSizeCaption}"
+					           Foreground="{DynamicResource TextTertiary}" />
+				</Grid>
+
+				<!-- Channel + sample-rate picker: shown once connected, before streaming. Disabled
+				     while the device starts (#887): a change then would race the start. -->
 				<Border IsVisible="{Binding ShowChannelSelector}"
+				        IsEnabled="{Binding !IsStartingStream}"
 				        Background="{DynamicResource SurfaceRaised}"
 				        BorderBrush="{DynamicResource BorderDim}" BorderThickness="1"
 				        CornerRadius="12" Padding="14,12" Margin="0,0,0,10">
@@ -371,7 +393,11 @@
 			     hides connect. -->
 			<Panel Grid.Row="1" Classes="plotArea" Classes.noDevice="{Binding !IsConnected}"
 			       Margin="0,0,0,10">
-				<views:LivePlot x:Name="Plot" IsVisible="{Binding IsStreaming}" />
+				<!-- The plot draws its own text, so it takes the sizes from the tokens that follow the
+				     Android font size (#865). -->
+				<views:LivePlot x:Name="Plot" IsVisible="{Binding IsStreaming}"
+				                LegendFontSize="{DynamicResource FontSizeCaption}"
+				                AxisFontSize="{DynamicResource FontSizeFootnote}" />
 				<!-- REC badge (#597), at the right of the plot's bottom strip, beside the sample
 				     count. The legend strip is along the top, and nothing covers the traces (#796). -->
 				<Border IsVisible="{Binding IsRecording}"
@@ -395,10 +421,10 @@
 					<StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8">
 						<i:Icon Value="mdi-chart-line-variant" FontSize="34"
 						        Foreground="{DynamicResource TextTertiary}" HorizontalAlignment="Center" />
-						<TextBlock Text="No channels streaming"
+						<TextBlock Text="{Binding PlotPlaceholderTitle}"
 						           FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold"
 						           Foreground="{DynamicResource TextSecondary}" HorizontalAlignment="Center" />
-						<TextBlock Text="Connect a device and start streaming to see live data."
+						<TextBlock Text="{Binding PlotPlaceholderDetail}"
 						           FontSize="{DynamicResource FontSizeCaption}"
 						           Foreground="{DynamicResource TextTertiary}"
 						           HorizontalAlignment="Center" TextAlignment="Center"
@@ -419,14 +445,26 @@
 							        Background="{DynamicResource SurfaceRaised}"
 							        BorderBrush="{DynamicResource BorderDim}" BorderThickness="1"
 							        CornerRadius="12">
-								<StackPanel Spacing="4">
-									<TextBlock Text="{Binding Name}"
-									           FontSize="{DynamicResource FontSizeSubtitle}" FontWeight="SemiBold"
-									           Foreground="{DynamicResource TextPrimary}" />
-									<TextBlock Text="{Binding Detail}"
-									           FontSize="{DynamicResource FontSizeCaption}"
-									           Foreground="{DynamicResource TextTertiary}" />
-								</StackPanel>
+								<!-- The call to action has its own column (#867): on a narrow phone the
+								     address ends with an ellipsis, and the call to action stays. -->
+								<Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+									<StackPanel Spacing="4">
+										<TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis"
+										           FontSize="{DynamicResource FontSizeSubtitle}" FontWeight="SemiBold"
+										           Foreground="{DynamicResource TextPrimary}" />
+										<TextBlock Text="{Binding Detail}" TextTrimming="CharacterEllipsis"
+										           FontSize="{DynamicResource FontSizeCaption}"
+										           Foreground="{DynamicResource TextTertiary}" />
+									</StackPanel>
+									<StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2"
+									            VerticalAlignment="Center">
+										<TextBlock Text="Connect" VerticalAlignment="Center"
+										           FontSize="{DynamicResource FontSizeCaption}" FontWeight="SemiBold"
+										           Foreground="{DynamicResource Accent}" />
+										<i:Icon Value="mdi-chevron-right" FontSize="18" VerticalAlignment="Center"
+										        Foreground="{DynamicResource Accent}" />
+									</StackPanel>
+								</Grid>
 							</Button>
 						</DataTemplate>
 					</ItemsControl.ItemTemplate>
@@ -476,7 +514,7 @@
 				     user is about to tap, and a connect error shows next to the button that caused it. -->
 				<TextBlock Text="{Binding Status}"
 				           Classes="status" Classes.noDevice="{Binding !IsConnected}"
-				           TextWrapping="Wrap" LineHeight="18"
+				           TextWrapping="Wrap" LineHeight="{DynamicResource LineHeightLabel}"
 				           FontSize="{DynamicResource FontSizeLabel}"
 				           Foreground="{DynamicResource TextSecondary}" />
 

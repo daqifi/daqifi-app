@@ -143,18 +143,22 @@
                 <Border Classes="listRow">
                   <Grid ColumnDefinitions="*,Auto">
                     <StackPanel Grid.Column="0" Spacing="4">
-                      <StackPanel Orientation="Horizontal" Spacing="8">
+                      <!-- A Grid, not a horizontal StackPanel: the StackPanel gave the name unlimited
+                           width, so a long name ran under EDIT and off the screen. At a 1.3 font
+                           size the default "DAQiFi Profile <date> <time>" name did that (#865). -->
+                      <Grid ColumnDefinitions="Auto,*">
                         <!-- item-scoped active indicator -->
-                        <Ellipse Width="8" Height="8"
+                        <Ellipse Width="8" Height="8" Margin="0,0,8,0"
                                  Fill="{DynamicResource StatusGreen}"
                                  VerticalAlignment="Center"
                                  IsVisible="{Binding IsProfileActive}"/>
-                        <TextBlock Classes="mono"
+                        <TextBlock Grid.Column="1" Classes="mono"
                                    Text="{Binding Name}"
                                    Foreground="{DynamicResource TextPrimary}"
                                    FontSize="{DynamicResource FontSizeBody}" FontWeight="Medium"
+                                   TextTrimming="CharacterEllipsis"
                                    VerticalAlignment="Center"/>
-                      </StackPanel>
+                      </Grid>
                       <!-- "12/5/2026 1:40 PM", "1 DEVICE" / "2 DEVICES" (#820). -->
                       <TextBlock Text="{Binding CreatedOn, Converter={x:Static conv:ProfileRowConverters.CreatedOn}}"
                                  Foreground="{DynamicResource TextSecondary}"

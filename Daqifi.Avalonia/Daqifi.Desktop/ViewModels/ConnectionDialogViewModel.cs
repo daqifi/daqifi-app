@@ -814,7 +814,8 @@ public partial class ConnectionDialogViewModel : ObservableObject
             // describes then cannot come from two different devices, whatever else is in flight.
             SerialConnectError =
                 $"Could not connect to '{result.Device.Name}'. " +
-                "The device may be in use by another application or not responding.";
+                DescribeSerialConnectFailure(
+                    result.Device, "The device may be in use by another application or not responding.");
             // Resume the discovery this method drained above, so the dialog is not left with a
             // frozen list after a failed attempt, and deliberately WITHOUT clearing the list: the
             // device that just failed is the one the user is most likely to retry, and blanking the
@@ -873,7 +874,9 @@ public partial class ConnectionDialogViewModel : ObservableObject
             {
                 ManualPortError =
                     $"Could not connect to '{portName}'. " +
-                    "The port may be in use by another application or the device is not responding.";
+                    DescribeSerialConnectFailure(
+                        result.Device,
+                        "The port may be in use by another application or the device is not responding.");
             }
 
             // Restart discovery so the dialog keeps finding devices after a failed manual attempt.
@@ -886,6 +889,16 @@ public partial class ConnectionDialogViewModel : ObservableObject
         _manualConnectionMemory.RememberPortName(portName);
         RaiseCloseRequested();
     }
+
+    /// <summary>
+    /// The reason a USB connect failed, for the dialog: the names of the programs that have the port
+    /// open when the connect found them (#885), otherwise <paramref name="guess"/>.
+    /// </summary>
+    // @port-divergence: upstream shows only the guess.
+    private static string DescribeSerialConnectFailure(IStreamingDevice device, string guess) =>
+        (device as AbstractStreamingDevice)?.LastConnectError is SerialPortInUseException inUse
+            ? inUse.Message
+            : guess;
 
     // @port: Daqifi.Desktop.ViewModels.ConnectionDialogViewModel.IsPortAvailable
     private static bool IsPortAvailable(string portName)
