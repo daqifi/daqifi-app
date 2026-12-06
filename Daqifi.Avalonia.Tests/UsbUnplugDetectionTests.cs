@@ -2,6 +2,7 @@ using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Core.Device;
 using Daqifi.Desktop;
 using Daqifi.Desktop.Channel;
+using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Device.SerialDevice;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
@@ -93,7 +94,10 @@ public sealed class UsbUnplugDetectionTests : IDisposable
         _transport.Disconnect();
 
         Assert.True(_manager.NotifyConnection);
-        Assert.Equal("SN-USB-441 disconnected (connection lost).", _manager.LastDisconnectReason);
+        // By its label, as everywhere else in the app (#816), never by the full serial (#888).
+        Assert.Equal($"{DeviceLabels.For(_device)} disconnected (connection lost).", _manager.LastDisconnectReason);
+        Assert.DoesNotContain("SN-USB-441", _manager.LastDisconnectReason);
+        Assert.Same(_device, _manager.LastDroppedDevice);
     }
 
     [Fact]

@@ -3287,6 +3287,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                 }
                 break;
             case "ConnectedDevices":
+                // Every change of the list starts with no run closed by it; see _runClosedByDeviceLoss.
+                _runClosedByDeviceLoss = null;
                 ConnectedDevices.Clear();
                 await UpdateConnectedDeviceUI();
 
@@ -3357,24 +3359,22 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                 var deviceConnection = ConnectionManager.Instance.NotifyConnection;
                 if (deviceConnection)
                 {
-                    // Name the device and say what happened. The generic fallback is what this
-                    // dialog always said; it now only appears if a producer raises the flag without
-                    // setting a reason, which no current path does.
-                    var message = string.IsNullOrWhiteSpace(ConnectionManager.Instance.LastDisconnectReason)
-                        ? "Device disconnected unexpectedly."
-                        : ConnectionManager.Instance.LastDisconnectReason;
-                    var errorDialogViewModel = new ErrorDialogViewModel(message);
-                    _ = _dialogService.ShowDialogAsync<ErrorDialog>(this, errorDialogViewModel);
+                    var reason = ConnectionManager.Instance.LastDisconnectReason;
+                    var dropped = ConnectionManager.Instance.LastDroppedDevice;
                     ConnectionManager.Instance.NotifyConnection = false;
                     // Clear so a later notification that doesn't set its own reason never shows
                     // this one's stale device/reason text.
                     ConnectionManager.Instance.LastDisconnectReason = string.Empty;
+                    ConnectionManager.Instance.LastDroppedDevice = null;
 
                     // AFTER the flag is consumed, never before. Closing the session writes
                     // LoggingManager.Active, and this view model is subscribed to that singleton
                     // too — so the write re-enters UpdateUi. With NotifyConnection still raised,
-                    // that re-entry would show a second dialog for the same drop.
+                    // that re-entry would show a second dialog for the same drop. Before the
+                    // notice is composed, so the notice can say what happened to the run (#888).
                     CloseSessionIfNoDeviceIsLeft();
+
+                    ShowDeviceLostNotice(reason, dropped);
                 }
                 break;
         }
@@ -3451,7 +3451,93 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         _appLogger.Information(
             "The last connected device went away while logging; closing the session.");
 
+        // Read before the stop: the stop ends the preview state and closes the session.
+        _runClosedByDeviceLoss = new ClosedRun(IsRecording, LoggingManager.Instance.CurrentMode == LoggingMode.Stream
+            ? LoggingManager.Instance.Session
+            : null);
+
         IsLogging = false;
+    }
+
+    /// <summary>A run that <see cref="CloseSessionIfNoDeviceIsLeft"/> closed.</summary>
+    /// <param name="WasRecording">True for a recording, false for a live preview.</param>
+    /// <param name="Session">The stream session of a recording; null in SD-card mode.</param>
+    private sealed record ClosedRun(bool WasRecording, LoggingSession? Session);
+
+    /// <summary>
+    /// The run the last device's removal closed, for the connection-lost notice (issue #888). Reset
+    /// at the start of every <c>"ConnectedDevices"</c> pass, so a run the user's own DISCONNECT
+    /// closed is never reported by a later drop.
+    /// </summary>
+    /// <remarks>
+    /// A drop removes the device (one <c>"ConnectedDevices"</c> pass, which usually closes the
+    /// run) before it raises the notification, so the notice cannot ask the session itself: by
+    /// then it is closed. When the pass is suspended instead, the notification's own call to
+    /// <see cref="CloseSessionIfNoDeviceIsLeft"/> closes the run and sets this, so either order
+    /// gives the notice the same answer.
+    /// </remarks>
+    private ClosedRun? _runClosedByDeviceLoss;
+
+    /// <summary>
+    /// Connects a dropped USB board again when its cable comes back (issue #888). See
+    /// <see cref="UsbReplugReconnector"/>. Settable so a test can drive the ports and the connect.
+    /// </summary>
+    internal UsbReplugReconnector ReplugReconnector { get; set; } = new();
+
+    /// <summary>
+    /// Shows the connection-lost notice: the device by its label, what happened to the run, and
+    /// what to do next. For a USB board it also starts the replug watch, and when the same board is
+    /// connected again the notice says so, if it is still open.
+    /// </summary>
+    private void ShowDeviceLostNotice(string reason, IStreamingDevice? dropped)
+    {
+        var outcome = RunOutcomeOfDeviceLoss();
+        var sessionName = outcome == DeviceLostNotice.RunOutcome.RecordingSaved
+            ? _runClosedByDeviceLoss?.Session?.Name
+            : null;
+        _runClosedByDeviceLoss = null;
+
+        var notice = new ErrorDialogViewModel(string.Empty, DeviceLostNotice.Title);
+        var reconnects = dropped is not null && ReplugReconnector.Watch(dropped, reconnected =>
+        {
+            notice.Title = DeviceLostNotice.ReconnectedTitle;
+            notice.ErrorMessage = DeviceLostNotice.Reconnected(DeviceLabels.For(reconnected));
+        });
+        notice.ErrorMessage = DeviceLostNotice.Compose(reason, outcome, sessionName, reconnects);
+
+        _appLogger.Information($"Connection-lost notice: {notice.ErrorMessage.ReplaceLineEndings(" ")}");
+        _ = _dialogService.ShowDialogAsync<ErrorDialog>(this, notice);
+    }
+
+    /// <summary>What the drop did to the run, for the connection-lost notice.</summary>
+    private DeviceLostNotice.RunOutcome RunOutcomeOfDeviceLoss()
+    {
+        if (_runClosedByDeviceLoss is { } closed)
+        {
+            if (!closed.WasRecording)
+            {
+                return DeviceLostNotice.RunOutcome.PreviewStopped;
+            }
+
+            if (closed.Session is not { } session)
+            {
+                return DeviceLostNotice.RunOutcome.None;
+            }
+
+            // A session with samples is listed when it closes; one with none is deleted.
+            return LoggingManager.Instance.LoggingSessions.Any(s => s.ID == session.ID)
+                ? DeviceLostNotice.RunOutcome.RecordingSaved
+                : DeviceLostNotice.RunOutcome.RecordingNotSaved;
+        }
+
+        if (!_isLogging || LoggingManager.Instance.CurrentMode != LoggingMode.Stream)
+        {
+            return DeviceLostNotice.RunOutcome.None;
+        }
+
+        return _isPreview
+            ? DeviceLostNotice.RunOutcome.PreviewContinues
+            : DeviceLostNotice.RunOutcome.RecordingContinues;
     }
 
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ShowMessage
