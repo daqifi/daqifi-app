@@ -8,6 +8,7 @@ using System.ComponentModel;
 using System.Globalization;
 using System.Text;
 using Avalonia;
+using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input.Platform; // Avalonia 12: IClipboard.SetTextAsync is an extension method
 using Avalonia.Threading;
@@ -813,11 +814,14 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     {
         try
         {
-            // WPF Clipboard.SetText → async TopLevel clipboard owned by the app main window.
-            if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime { MainWindow: { } main }
-                && main.Clipboard is { } clipboard)
+            // WPF Clipboard.SetText → async clipboard of the TopLevel that shows the app.
+            if (TopLevel.GetTopLevel(ClipboardHost(Application.Current?.ApplicationLifetime))?.Clipboard is { } clipboard)
             {
                 await clipboard.SetTextAsync(DiagnosticInfo());
+            }
+            else
+            {
+                _logger.Warning("Failed to copy diagnostic info: the app has no clipboard to copy to");
             }
         }
         catch (Exception ex)
@@ -825,6 +829,20 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             _logger.Warning($"Failed to copy diagnostic info to clipboard: {ex.Message}");
         }
     }
+
+    /// <summary>
+    /// The control whose TopLevel owns the clipboard: the main window on the desktop, the main view
+    /// on a phone. The phone runs under <see cref="ISingleViewApplicationLifetime"/>, which has no
+    /// main window, so Copy diagnostics copied nothing there before (#853). The lifetime interfaces
+    /// cannot be implemented outside Avalonia and the test project runs no Avalonia platform, so no
+    /// unit test reaches this; the phone copy is checked on a device.
+    /// </summary>
+    private static Control? ClipboardHost(IApplicationLifetime? lifetime) => lifetime switch
+    {
+        IClassicDesktopStyleApplicationLifetime { MainWindow: { } main } => main,
+        ISingleViewApplicationLifetime { MainView: { } view } => view,
+        _ => null,
+    };
 
     /// <summary>
     /// The text Copy diagnostics puts on the clipboard. The connection type is written as the UI
