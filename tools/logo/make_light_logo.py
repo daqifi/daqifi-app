@@ -4,8 +4,14 @@
 DAQiFi.png has near-black "DAQIFI" lettering, so the desktop splash and the
 migration window could not show it on a dark background. This script writes
 DAQiFi-light.png: the same image with the lettering in the TextPrimary colour
-(#F5F5F7). The blue mark, the blue "Data Acquisition" line and the alpha channel
-do not change.
+(#F5F5F7). The colour of the blue mark and the blue "Data Acquisition" line does
+not change.
+
+DAQiFi.png also has 80 % opacity overall: its solid areas have alpha 205. On a
+light background that only made the logo a little paler, but on a dark surface
+it made the lettering grey and the blue dim and muddy. So the variant scales
+every alpha by 255/205 (clipped at 255): the solid areas become opaque and the
+anti-aliased edges keep their ramp.
 
 The lettering and its drop shadow are both pure black, so colour alone cannot
 tell them apart. Their alpha can:
@@ -33,7 +39,7 @@ DEFAULT_IN = os.path.join(IMAGES, 'DAQiFi.png')
 DEFAULT_OUT = os.path.join(IMAGES, 'DAQiFi-light.png')
 
 LIGHT = (0xF5, 0xF5, 0xF7)  # TextPrimary in Resources/DesignTokens.axaml
-BODY_ALPHA = 205            # the lettering's alpha in DAQiFi.png
+BODY_ALPHA = 205            # the alpha of every solid area in DAQiFi.png (80 %)
 BODY_MIN_ALPHA = 200        # a pixel at least this opaque is letter body
 NEAR_BLACK = 24             # max channel value of a lettering/shadow pixel
 SHADOW_RADIUS = 2           # how far to look for shadow beside an edge pixel
@@ -118,7 +124,7 @@ def write_png(path, width, height, pixels):
 
 
 def make_light(width, height, pixels):
-    """Return a copy of pixels with the near-black lettering recoloured to LIGHT."""
+    """Return a copy of pixels with the lettering in LIGHT and the solid areas opaque."""
     def alpha(x, y):
         return pixels[(y * width + x) * 4 + 3]
 
@@ -157,10 +163,15 @@ def make_light(width, height, pixels):
                 s = min(shadow / BODY_ALPHA, 0.99)
                 letter = max(0.0, (min(total, 1.0) - s) / (1 - s))
             else:
-                continue  # transparent, blue, or shadow: keep it as it is
+                continue  # transparent, blue, or shadow: keep its colour
             share = min(1.0, letter / total)  # the letter's part of this pixel's colour
             i = (y * width + x) * 4
             out[i:i + 3] = bytes(round(channel * share) for channel in LIGHT)
+
+    # Remove the logo's 80 % opacity. Done last, because the steps above read the
+    # original alphas.
+    for i in range(3, len(out), 4):
+        out[i] = min(255, round(out[i] * 255 / BODY_ALPHA))
     return out
 
 
