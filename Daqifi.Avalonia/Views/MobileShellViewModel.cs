@@ -25,6 +25,7 @@ using BreadcrumbLevel = Daqifi.Desktop.Common.Loggers.BreadcrumbLevel;
 using CoreDeviceFactory = Daqifi.Core.Device.DaqifiDeviceFactory;
 // Aliased for the same reason: Daqifi.Core.Device.Discovery declares a ConnectionType that would
 // be ambiguous with Daqifi.Desktop.Device's.
+using IDeviceFinder = Daqifi.Core.Device.Discovery.IDeviceFinder;
 using IDeviceInfo = Daqifi.Core.Device.Discovery.IDeviceInfo;
 using WifiDeviceFinder = Daqifi.Core.Device.Discovery.WifiDeviceFinder;
 
@@ -76,6 +77,14 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
     /// and a test must not sweep a developer's attached board.
     /// </remarks>
     internal Func<WifiDeviceFinder> CreateWifiFinder = static () => new WifiDeviceFinder();
+
+    /// <summary>
+    /// How a sweep asks one recent WiFi device by unicast (issue #837). The recent devices come from
+    /// <see cref="StreamingFrequencyMemory"/>. A seam for the same reason as
+    /// <see cref="CreateWifiFinder"/>: a test must not send a datagram to a real address.
+    /// </summary>
+    internal Func<IPAddress, TimeSpan, CancellationToken, Task<IDeviceInfo?>> ProbeWifiDevice =
+        RecentWifiDeviceFinder.ProbeAsync;
     internal TimeSpan WifiPassWindow = TimeSpan.FromSeconds(3);
     internal TimeSpan WifiPassPause = TimeSpan.FromMilliseconds(1500);
     internal TimeSpan WifiSweepLimit = TimeSpan.FromSeconds(30);
@@ -97,6 +106,22 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
         // Static, so this subscription outlives the view-model unless Dispose runs — which it
         // does when MobileShellView is detached (ViewAttachmentLifetime, #763).
         MobileUsbConnector.AvailabilityChanged += OnUsbAvailabilityChanged;
+        PrefillManualEndpointFromRecentDevice();
+    }
+
+    /// <summary>
+    /// Fills "Or connect by IP" with the last IP address and port of the WiFi device that connected
+    /// last, from <see cref="StreamingFrequencyMemory"/> (#837). The box used to start empty after
+    /// every restart, so the user typed the address again on every launch. Leaves the box alone when
+    /// no WiFi device connected before, or when it already holds an address.
+    /// </summary>
+    internal void PrefillManualEndpointFromRecentDevice()
+    {
+        if (!string.IsNullOrWhiteSpace(ManualIp)) { return; }
+        if (StreamingFrequencyMemory.RecentWifiDevices is not [var last, ..]) { return; }
+
+        ManualIp = last.IpAddress;
+        ManualPort = last.Port.ToString(System.Globalization.CultureInfo.InvariantCulture);
     }
 
     [ObservableProperty]
@@ -349,8 +374,8 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
     private DaqifiSettings? _streamingFrequencyMemory;
 
     /// <summary>
-    /// Where the rate the user picks is remembered for the next connect (#770), as on the desktop.
-    /// <see cref="DaqifiSettings.Instance"/>, resolved on first use because its constructor reads a
+    /// Where the rate the user picks is remembered for the next connect (#770), as on the desktop,
+    /// and the WiFi devices that connected last (#837). <see cref="DaqifiSettings.Instance"/>, resolved on first use because its constructor reads a
     /// file; a test sets its own.
     /// </summary>
     internal DaqifiSettings StreamingFrequencyMemory
@@ -505,6 +530,8 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
         _cts = cts;
         var token = cts.Token;
         var createFinder = CreateWifiFinder;
+        var recentDevices = StreamingFrequencyMemory.RecentWifiDevices;
+        var probe = ProbeWifiDevice;
         var window = WifiPassWindow;
         var pause = WifiPassPause;
         var limit = WifiSweepLimit;
@@ -517,7 +544,9 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
             using var scope = NetworkDiscoveryScope.Enter();
             try
             {
-                using var finder = createFinder();
+                // The broadcast pass, plus a unicast query to each WiFi device that connected
+                // before, so a board on a network that drops broadcast is still listed (#837).
+                using var finder = new RecentWifiDeviceFinder(createFinder(), recentDevices, probe);
                 finder.DeviceDiscovered += (_, e) => OnDeviceFound(e.DeviceInfo, cts);
                 // A sweep has a time limit (#591). It used to run until the user tapped Stop, so
                 // a scan on a network with no device never gave a result, and it kept the
@@ -625,7 +654,7 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
     /// </para>
     /// </remarks>
     internal static async Task RunDiscoveryPassesAsync(
-        WifiDeviceFinder finder, TimeSpan window, TimeSpan pause, CancellationToken token)
+        IDeviceFinder finder, TimeSpan window, TimeSpan pause, CancellationToken token)
     {
         while (true)
         {
@@ -862,6 +891,8 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
         // observe this device. Best-effort + idempotent (a USB device the connector
         // already registered is a no-op here).
         try { ConnectionManager.Instance.RegisterConnectedDevice(device); } catch { /* best-effort */ }
+        // A WiFi device is remembered so the next Scan also asks its address by unicast (#837).
+        ConnectionManager.RememberWifiDevice(device, StreamingFrequencyMemory);
         TakeRequestedRateFromDevice(device);
 
         // Populate the per-channel selection list (all on by default) before flipping
