@@ -72,14 +72,21 @@
     <!-- Typography scale (theme-independent). Added for the mobile projection
          views (#311 coherence gate): mobile layouts bind these instead of
          hardcoding FontSize, so the type ramp stays consistent across the
-         ecosystem and a future rescale is one edit here. -->
+         ecosystem and a future rescale is one edit here.
+         On Android, Services/FontScale.cs writes these values multiplied by the system font
+         size over these keys (#865). Read them with DynamicResource, never StaticResource,
+         or the text does not follow that setting. A new key here must also go into
+         FontScale.DesignedSizes (a test checks that the two lists agree). -->
     <x:Double x:Key="FontSizeDisplay">34</x:Double>
     <x:Double x:Key="FontSizeTitle">24</x:Double>
+    <x:Double x:Key="FontSizeHeadline">22</x:Double>
     <x:Double x:Key="FontSizeSubtitle">17</x:Double>
     <x:Double x:Key="FontSizeBody">15</x:Double>
     <x:Double x:Key="FontSizeLabel">14</x:Double>
     <x:Double x:Key="FontSizeCaption">13</x:Double>
     <x:Double x:Key="FontSizeSmall">12</x:Double>
+    <x:Double x:Key="FontSizeFootnote">11</x:Double>
+    <x:Double x:Key="FontSizeOverline">9</x:Double>
 
     <!-- Monospace family for numeric readouts / serial numbers / values. One name, not a
          list: Services/AppFonts.cs maps Consolas to Menlo on macOS/iOS and to the system

@@ -156,7 +156,7 @@
     <!-- Same caption-style capitals as the desktop top bar (#618). -->
     <Style Selector="Button.topCommand TextBlock.topCommandLabel">
       <Setter Property="VerticalAlignment" Value="Center" />
-      <Setter Property="FontSize" Value="11" />
+      <Setter Property="FontSize" Value="{DynamicResource FontSizeFootnote}" />
       <Setter Property="FontWeight" Value="SemiBold" />
     </Style>
   </UserControl.Styles>
@@ -291,9 +291,9 @@
         <StackPanel Margin="24,28,24,24" Spacing="0">
           <Grid ColumnDefinitions="*,Auto">
             <StackPanel Grid.Column="0">
-              <TextBlock Text="PREFERENCES" FontSize="9" FontWeight="Bold"
+              <TextBlock Text="PREFERENCES" FontSize="{DynamicResource FontSizeOverline}" FontWeight="Bold"
                          Foreground="{DynamicResource TextTertiary}" />
-              <TextBlock Text="Settings" FontSize="22" FontWeight="Light"
+              <TextBlock Text="Settings" FontSize="{DynamicResource FontSizeHeadline}" FontWeight="Light"
                          Foreground="{DynamicResource TextPrimary}" Margin="0,2,0,0" />
             </StackPanel>
             <Button Grid.Column="1" Content="&#xD7;" FontSize="18"
@@ -309,17 +309,17 @@
                   Background="#3D2A0A"
                   BorderBrush="{DynamicResource StatusAmber}" BorderThickness="1"
                   IsVisible="{Binding HasRecoveryNotice}">
-            <TextBlock Text="{Binding RecoveryNotice}" FontSize="11" TextWrapping="Wrap"
+            <TextBlock Text="{Binding RecoveryNotice}" FontSize="{DynamicResource FontSizeFootnote}" TextWrapping="Wrap"
                        Foreground="{DynamicResource StatusAmber}" />
           </Border>
 
           <TextBlock Text="EXPORT" Classes="sectionLabel" Margin="0,22,0,10" />
           <Rectangle Height="1" Fill="{DynamicResource BorderDim}" Margin="0,0,0,16" />
 
-          <TextBlock Text="CSV DELIMITER" FontSize="11" FontWeight="SemiBold"
+          <TextBlock Text="CSV DELIMITER" FontSize="{DynamicResource FontSizeFootnote}" FontWeight="SemiBold"
                      Foreground="{DynamicResource TextSecondary}" />
           <TextBlock Text="Separates columns when exporting logged sessions to CSV."
-                     FontSize="11" Foreground="{DynamicResource TextTertiary}"
+                     FontSize="{DynamicResource FontSizeFootnote}" Foreground="{DynamicResource TextTertiary}"
                      TextWrapping="Wrap" Margin="0,4,0,10" />
           <Border Background="{DynamicResource Surface}"
                   BorderBrush="{DynamicResource BorderDim}" BorderThickness="1"
@@ -354,9 +354,9 @@
         <Grid Margin="24,28,24,24" RowDefinitions="Auto,Auto,*">
           <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
             <StackPanel Grid.Column="0">
-              <TextBlock Text="ALERTS" FontSize="9" FontWeight="Bold"
+              <TextBlock Text="ALERTS" FontSize="{DynamicResource FontSizeOverline}" FontWeight="Bold"
                          Foreground="{DynamicResource TextTertiary}" />
-              <TextBlock Text="Notifications" FontSize="22" FontWeight="Light"
+              <TextBlock Text="Notifications" FontSize="{DynamicResource FontSizeHeadline}" FontWeight="Light"
                          Foreground="{DynamicResource TextPrimary}" Margin="0,2,0,0" />
             </StackPanel>
             <Button Grid.Column="1" Content="&#xD7;" FontSize="18"
@@ -371,11 +371,11 @@
                       VerticalAlignment="Center" HorizontalAlignment="Center" Margin="0,0,0,40">
             <i:Icon Value="mdi-bell-check-outline" FontSize="34" HorizontalAlignment="Center"
                     Foreground="{DynamicResource TextTertiary}" />
-            <TextBlock Text="You're all caught up" HorizontalAlignment="Center" FontSize="14"
+            <TextBlock Text="You're all caught up" HorizontalAlignment="Center" FontSize="{DynamicResource FontSizeLabel}"
                        FontWeight="SemiBold" Foreground="{DynamicResource TextSecondary}" />
             <TextBlock Text="Device and firmware alerts will appear here."
                        HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap"
-                       MaxWidth="240" FontSize="11" Foreground="{DynamicResource TextTertiary}" />
+                       MaxWidth="240" FontSize="{DynamicResource FontSizeFootnote}" Foreground="{DynamicResource TextTertiary}" />
           </StackPanel>
 
           <!-- Notification list -->
@@ -393,7 +393,7 @@
                           CornerRadius="4" Padding="12" Margin="0,0,0,10">
                     <StackPanel Spacing="8">
                       <TextBlock Text="{Binding Message}" TextWrapping="Wrap"
-                                 FontSize="12" Foreground="{DynamicResource TextPrimary}" />
+                                 FontSize="{DynamicResource FontSizeSmall}" Foreground="{DynamicResource TextPrimary}" />
                       <!-- Optional link (e.g. a firmware "learn more"), mirrors the desktop flyout;
                            hidden when the notification has no link. -->
                       <Button Content="Learn more" Click="OnNotificationLink" Tag="{Binding Link}"
