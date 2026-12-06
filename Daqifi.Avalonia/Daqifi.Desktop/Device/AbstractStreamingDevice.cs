@@ -3173,7 +3173,17 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.RemoveAllChannels
     public void RemoveAllChannels()
     {
-        var sent = ExecuteDeviceCommand("disable all channels", coreDevice => coreDevice.DisableAllChannels());
+        // Core throws for this while the device streams. That is an expected condition, so it is
+        // refused with a Warning, as SetChannelsEnabled does, not logged as an Error (#898).
+        if (CoreDevice is { IsStreaming: true })
+        {
+            AppLogger.Warning(
+                $"Ignored disabling every channel on device {DeviceDisplayName}: it is streaming, and the " +
+                "device refuses a channel change until the stream stops.");
+            return;
+        }
+
+        var sent =ExecuteDeviceCommand("disable all channels", coreDevice => coreDevice.DisableAllChannels());
 
         // A parked disable is followed until it lands; see SetChannelsEnabled. Read before the
         // first announcement, for the same reason.

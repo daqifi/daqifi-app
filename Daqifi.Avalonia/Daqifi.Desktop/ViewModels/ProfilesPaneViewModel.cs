@@ -30,6 +30,13 @@ public partial class ProfilesPaneViewModel : ObservableObject
 
     /// <summary>Writes an edited profile to the file; <c>true</c> when it reached disk.</summary>
     private readonly Func<Profile, bool> _writeProfile;
+
+    /// <summary>
+    /// The phone shell, which restarts a stream with no recording around an activation (#898), or
+    /// null. The desktop has none: its preview sets <see cref="LoggingManager.Active"/>, which
+    /// refuses an activation.
+    /// </summary>
+    private readonly IChannelSelectionHost? _host;
     #endregion
 
     #region Observable Properties
@@ -190,6 +197,13 @@ public partial class ProfilesPaneViewModel : ObservableObject
     public const string StreamStartingNotice = "The stream is starting. Stop it to change the active profile.";
 
     /// <summary>
+    /// What the pane says when the phone stream had to stop for a profile change and the device
+    /// refused the stop (#898). The profile is not changed: the device still streams its old channels.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    public const string StreamDidNotStopNotice = "The active profile did not change, because the stream did not stop.";
+
+    /// <summary>
     /// What the pane says when a profile is turned off and a device that it turned on is no longer
     /// connected. Nothing else is changed in that device's place (PR #678 review).
     /// </summary>
@@ -304,18 +318,29 @@ public partial class ProfilesPaneViewModel : ObservableObject
     /// collection events, and seeds the initial <see cref="HasProfiles"/> /
     /// <see cref="ActiveProfileName"/> state.
     /// </summary>
-    public ProfilesPaneViewModel() : this(profile => LoggingManager.Instance.UpdateProfileInXml(profile))
+    public ProfilesPaneViewModel() : this(WriteProfileToFile)
     {
     }
+
+    /// <summary>
+    /// Creates the phone's pane: <paramref name="host"/> restarts a stream with no recording around
+    /// an activation, because the device refuses a channel change while it streams (#898).
+    /// </summary>
+    public ProfilesPaneViewModel(IChannelSelectionHost host) : this(WriteProfileToFile, host)
+    {
+    }
+
+    private static bool WriteProfileToFile(Profile profile) => LoggingManager.Instance.UpdateProfileInXml(profile);
 
     /// <summary>
     /// Test seam: <paramref name="writeProfile"/> stands in for
     /// <see cref="LoggingManager.UpdateProfileInXml"/>, so a test can make an edit's write fail
     /// without breaking the profiles file every other test shares.
     /// </summary>
-    internal ProfilesPaneViewModel(Func<Profile, bool> writeProfile)
+    internal ProfilesPaneViewModel(Func<Profile, bool> writeProfile, IChannelSelectionHost? host = null)
     {
         _writeProfile = writeProfile;
+        _host = host;
         OpenEditDrawerCommand = new RelayCommand<Profile>(OpenEditDrawer);
         OpenNewDrawerCommand = new RelayCommand(OpenNewDrawer);
         CloseDrawerCommand = new RelayCommand(CloseDrawer);
@@ -535,7 +560,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
         // DeactivateProfile still flips IsProfileActive so the UI stays consistent.)
         if (anyActive != null && anyActive.ProfileId == profile.ProfileId)
         {
-            DeactivateProfile(profile);
+            ChangeDevices(() => DeactivateProfile(profile));
             return;
         }
 
@@ -558,13 +583,39 @@ public partial class ProfilesPaneViewModel : ObservableObject
             if (RefusedWhileLogging()) return;
             newMatches = MatchProfileToConnected(profile);
             if (RefusedMatches(profile, newMatches)) return;
-
-            DeactivateProfile(anyActive);
         }
 
         // Case 2 (post-confirm) and Case 3 (no profile active): activate the new one.
         DrawerError = string.Empty;
-        ApplyProfileToDevices(profile, newMatches);
+        ChangeDevices(() =>
+        {
+            if (anyActive != null) DeactivateProfile(anyActive);
+            ApplyProfileToDevices(profile, newMatches);
+        });
+    }
+
+    /// <summary>
+    /// Runs a change to the devices' channels and rate. During a phone stream with no recording the
+    /// shell stops the stream around it and starts it again with the new channels and rate (#898),
+    /// as the desktop does for a channel change in a live preview (#859). When the device refuses
+    /// the stop, nothing changes and the status line says why.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    private void ChangeDevices(Action change)
+    {
+        if (_host is not { IsPreviewRunning: true })
+        {
+            change();
+            return;
+        }
+
+        var changed = false;
+        _host.RestartPreview(() =>
+        {
+            changed = true;
+            change();
+        });
+        if (!changed) Notice = StreamDidNotStopNotice;
     }
 
     /// <summary>

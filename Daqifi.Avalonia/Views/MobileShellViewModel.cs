@@ -15,6 +15,7 @@ using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Device.WiFiDevice;
 using Daqifi.Desktop.Models;
+using Daqifi.Desktop.ViewModels;
 using ChannelType = Daqifi.Core.Channel.ChannelType;
 // Disambiguates our logger's level enum from the Sentry.BreadcrumbLevel that the
 // Sentry package brings into scope globally.
@@ -36,7 +37,7 @@ namespace Daqifi.Avalonia.Views;
 /// Mobile is WiFi/TCP only by recorded divergence (DIV-UI-003) — no serial
 /// finder here on purpose.
 /// </summary>
-public partial class MobileShellViewModel : ObservableObject, IDisposable
+public partial class MobileShellViewModel : ObservableObject, IChannelSelectionHost, IDisposable
 {
     private CancellationTokenSource? _cts;
     private Task? _scanTask;
@@ -435,7 +436,7 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
         if (restart)
         {
             AppLogger.Instance.AddBreadcrumb("ui", $"Picked {value} Hz while streaming — restarting the stream");
-            if (!TryStopStreamForRateChange(_connected!)) { return; }
+            if (!TryStopStreamForChange(_connected!, "The rate did not change")) { return; }
         }
 
         _requestedRate = value;
@@ -452,16 +453,18 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
-    /// Stops the stream so that a new rate can start it again (#876). True when the device stopped.
+    /// Stops the stream so that a new rate (#876), or a channel or profile change (#898), can start
+    /// it again. True when the device stopped. <paramref name="notChanged"/> starts the status line
+    /// when it did not.
     /// </summary>
     /// <remarks>
     /// <see cref="StopStream"/> ends the stream in the app even when the device refuses, because a
-    /// user Stop must always end it. A rate change must not: a device that still streams ignores
-    /// the next start, and the app would then report a rate the device does not have (review of
-    /// #883). So a refused stop keeps the stream, the sample count and the old rate, puts the old
-    /// rate back on the picker, and says why.
+    /// user Stop must always end it. A change must not: a device that still streams ignores the
+    /// next start and refuses a channel change, and the app would then report a rate or channels
+    /// the device does not have (review of #883). So a refused stop keeps the stream, the sample
+    /// count and the old rate, puts the old rate back on the picker, and says why.
     /// </remarks>
-    private bool TryStopStreamForRateChange(AbstractStreamingDevice device)
+    private bool TryStopStreamForChange(AbstractStreamingDevice device, string notChanged)
     {
         string? failure = null;
         try { device.StopStreaming(); }
@@ -475,11 +478,46 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
         }
 
         AppLogger.Instance.AddBreadcrumb(
-            "streaming", "Rate change refused: the stream did not stop", BreadcrumbLevel.Warning);
-        Status = $"The rate did not change, because the stream did not stop. {failure}";
+            "streaming", $"{notChanged}: the stream did not stop", BreadcrumbLevel.Warning);
+        Status = $"{notChanged}, because the stream did not stop. {failure}";
         var runningRate = _requestedRate;
         PostToUiThread(() => ShowRateOnPicker(runningRate));
         return false;
+    }
+
+    /// <summary>
+    /// A stream with no recording is the phone's live preview: the Channels and Profiles tabs change
+    /// it through <see cref="RestartPreview"/> (#898). A recording keeps one channel set, so the
+    /// tabs stay locked then (<see cref="Daqifi.Desktop.Logger.LoggingManager.Active"/>).
+    /// </summary>
+    bool IChannelSelectionHost.IsPreviewRunning => IsStreaming && !IsRecording && !IsStartingStream && _connected != null;
+
+    /// <summary>
+    /// A channel tap or a profile during a stream with no recording (#898). The device refuses a
+    /// channel change while it streams, and takes a rate only when a stream starts, so the change
+    /// stops the stream, is applied, and starts the stream again, as a rate pick does (#876) and as
+    /// the desktop does in a live preview (#859). The start streams the inputs that are active then,
+    /// at the requested rate, which a profile sets through <see cref="OnDeviceRateChangedElsewhere"/>.
+    /// </summary>
+    /// <remarks>
+    /// A refused stop does not apply the change and says why. A change that leaves no input active
+    /// leaves the stream stopped, and the start says to select a channel.
+    /// </remarks>
+    public void RestartPreview(Action applyChange)
+    {
+        if (!((IChannelSelectionHost)this).IsPreviewRunning) { return; }
+
+        AppLogger.Instance.AddBreadcrumb("ui", "Changed the channels while streaming — restarting the stream");
+        if (!TryStopStreamForChange(_connected!, "The channels did not change")) { return; }
+
+        applyChange();
+        StreamToggle();
+    }
+
+    /// <summary>A recording lasts as long as its stream, so ending it stops the stream.</summary>
+    void IChannelSelectionHost.StopRecording()
+    {
+        if (IsRecording) { StopStream(); }
     }
 
     /// <summary>
