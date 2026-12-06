@@ -2302,8 +2302,21 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// again. Called for every announcement of <see cref="IsLogging"/> and of
     /// <see cref="IsStartingRun"/>, which is the only place both are seen to change.
     /// </summary>
+    /// <remarks>
+    /// A run that starts while UPDATE is being prepared also ends that preparation (review of #699).
+    /// UPDATE checks the lock only when it is clicked, and the release lookup after the click can
+    /// take seconds; a run started meanwhile (Ctrl/Cmd+L, START) would otherwise get the prompt, and
+    /// a "yes" would stop its stream. Cancelling closes an open prompt and makes a late answer stale,
+    /// as leaving the drawer does. Null-conditional: the constructor can announce before the
+    /// coordinator exists.
+    /// </remarks>
     private void RaiseDeviceSetupLockChanged()
     {
+        if (IsDeviceSetupLockedByRun)
+        {
+            _firmwareCoordinator?.CancelPreparation();
+        }
+
         OnPropertyChanged(nameof(IsDeviceSetupLockedByRun));
         UpdateNetworkConfigurationCommand.NotifyCanExecuteChanged();
         UploadFirmwareCommand.NotifyCanExecuteChanged();

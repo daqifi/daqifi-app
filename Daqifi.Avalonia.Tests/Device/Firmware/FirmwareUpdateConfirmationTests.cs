@@ -719,6 +719,67 @@ public sealed class FirmwareUpdateConfirmationTests : IDisposable
     }
 
     /// <summary>
+    /// Review of #699: UPDATE checks the run lock only when it is clicked. A run that starts during
+    /// the release lookup (here a device that starts logging to its SD card, which the shell hears
+    /// through the device's announcement) must end the preparation: the late lookup opens no prompt,
+    /// the command is free, and nothing is written.
+    /// </summary>
+    [Fact]
+    public async Task A_run_that_starts_during_the_lookup_opens_no_prompt_on_the_real_view_model()
+    {
+        var lookup = HoldTheLookup();
+        var shell = ShellOnDevicesTab();
+        var logging = new RecordingStreamingDevice("Nq1-699-LATE", Daqifi.Desktop.Device.ConnectionType.Usb)
+        {
+            AnnouncesSdCardLogging = true,
+        };
+        shell.ConnectedDevices.Add(logging);
+
+        var run = shell.UploadFirmwareCommand.ExecuteAsync(null);
+        Assert.True(shell.UploadFirmwareCommand.IsRunning);
+        logging.StartSdCardLogging();
+        Assert.True(shell.IsDeviceSetupLockedByRun);
+        await run.WaitAsync(Timeout);
+
+        lookup.SetResult(Release("3.9.0"));
+        for (var i = 0; i < 20 && !shell.FirmwareUpdateConfirm.IsOpen; i++)
+        {
+            await Task.Delay(10);
+        }
+
+        Assert.False(shell.FirmwareUpdateConfirm.IsOpen);
+        Assert.False(shell.UploadFirmwareCommand.IsRunning);
+        Assert.False(shell.IsFirmwareUploading);
+        Assert.Equal(0, _updates.Pic32FlashCount);
+        Assert.True(logging.IsLoggingToSdCard);
+    }
+
+    /// <summary>
+    /// The same for a prompt that is already open (a manual upload, which has no lookup) when a run
+    /// starts: the prompt closes, and the command ends with nothing written.
+    /// </summary>
+    [Fact]
+    public async Task A_run_that_starts_with_the_prompt_open_closes_it_on_the_real_view_model()
+    {
+        var shell = ShellOnDevicesTab();
+        shell.FirmwareFilePath = FirmwareFile();
+        var logging = new RecordingStreamingDevice("Nq1-699-OPEN", Daqifi.Desktop.Device.ConnectionType.Usb)
+        {
+            AnnouncesSdCardLogging = true,
+        };
+        shell.ConnectedDevices.Add(logging);
+
+        var run = shell.UploadFirmwareCommand.ExecuteAsync(null);
+        Assert.True(shell.FirmwareUpdateConfirm.IsOpen);
+        logging.StartSdCardLogging();
+        await run.WaitAsync(Timeout);
+
+        Assert.False(shell.FirmwareUpdateConfirm.IsOpen);
+        Assert.False(shell.UploadFirmwareCommand.IsRunning);
+        Assert.Equal(0, _updates.Pic32FlashCount);
+    }
+
+    /// <summary>
     /// A shell over this test's services, with the device selected and the Devices tab showing —
     /// the state the drawer's UPDATE button is clicked in. An auto-update, so the lookup runs.
     /// </summary>
