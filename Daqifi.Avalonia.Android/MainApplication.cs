@@ -45,8 +45,8 @@ public class MainApplication : AvaloniaAndroidApplication<App>
     {
         // The first managed code of a cold start. The process clock places this mark against
         // the system's "Start proc" and "Displayed" lines in logcat (#844).
-        StartupTimeline.Mark(
-            $"MainApplication, {global::Android.OS.SystemClock.UptimeMillis() - global::Android.OS.Process.StartUptimeMillis} ms after the process started");
+        var sinceProcessStart = global::Android.OS.SystemClock.UptimeMillis() - global::Android.OS.Process.StartUptimeMillis;
+        StartupTimeline.Mark($"MainApplication, {sinceProcessStart} ms after the process started");
     }
 
     public override void OnCreate()
