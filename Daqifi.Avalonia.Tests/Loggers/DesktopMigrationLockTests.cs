@@ -89,6 +89,102 @@ public sealed class DesktopMigrationLockTests : IDisposable
     }
 
     /// <summary>
+    /// A writer in another process keeps the database busy for longer than the limit, so the row
+    /// cannot be deleted. The migration must stop with an error and not go into EF, which would wait
+    /// for the row for ever (review of #852).
+    /// </summary>
+    [Fact]
+    public async Task A_lock_row_that_a_busy_database_keeps_stops_the_migration_before_it_waits_for_ever()
+    {
+        var contexts = DatabaseWithAPendingMigrationAndALockRow();
+        using var writer = BeginWriting();
+
+        var migrate = Task.Run(() => DatabaseMigrator.ApplyMigrations(
+            contexts, DatabasePath, otherProcessWaitLimit: TimeSpan.FromSeconds(1)));
+
+        // 20 s is far above the 1 s limit, and below SQLite's own 30 s default, so it also checks
+        // that the limit reaches SQLite's retries.
+        await Assert.ThrowsAsync<IOException>(() => migrate.WaitAsync(TimeSpan.FromSeconds(20)));
+        writer.Dispose();
+        Assert.Equal(1, LockRowCount());
+        Assert.True(DatabaseMigrator.PrepareMigration(contexts, DatabasePath));
+    }
+
+    /// <summary>The same writer, but it lets go while the deletion still tries again.</summary>
+    [Fact]
+    public async Task A_lock_row_is_deleted_when_the_busy_writer_lets_go_in_time()
+    {
+        var contexts = DatabaseWithAPendingMigrationAndALockRow();
+        var writer = BeginWriting();
+
+        var migrate = Task.Run(() => DatabaseMigrator.ApplyMigrations(
+            contexts, DatabasePath, otherProcessWaitLimit: MustFinishWithin));
+        await Task.Delay(TimeSpan.FromSeconds(1));
+        writer.Dispose();
+        await migrate.WaitAsync(MustFinishWithin);
+
+        Assert.False(DatabaseMigrator.PrepareMigration(contexts, DatabasePath));
+        Assert.Equal(0, LockRowCount());
+    }
+
+    /// <summary>
+    /// A lock file that cannot be made for a reason other than another holder (here a name longer
+    /// than the file system allows; a full disk is the same case) fails at once with its cause. It
+    /// must not say that another DAQiFi window updates the database, and must not wait (review of #852).
+    /// </summary>
+    [Fact]
+    public async Task A_lock_file_that_cannot_be_made_fails_at_once_without_waiting_for_another_window()
+    {
+        // 250 characters is a valid file name; with ".migrate.lock" the lock file name is not.
+        var databasePath = Path.Combine(_directory, new string('d', 247) + ".db");
+        var waitingCalls = 0;
+
+        var migrate = Task.Run(() => DatabaseMigrator.ApplyMigrations(
+            TestDatabase.Contexts(databasePath),
+            databasePath,
+            waitingForOtherProcess: () => Interlocked.Increment(ref waitingCalls),
+            otherProcessWaitLimit: MustFinishWithin));
+
+        await Assert.ThrowsAnyAsync<IOException>(() => migrate.WaitAsync(MustFinishWithin));
+        Assert.Equal(0, waitingCalls);
+    }
+
+    /// <summary>
+    /// Delete All Sessions migrates a new, empty database, so it holds the same file lock. While a
+    /// desktop launch holds it, the deletion does nothing and says so at once (review of #852).
+    /// </summary>
+    [Fact]
+    public void Delete_all_sessions_changes_nothing_while_a_launch_holds_the_file_lock()
+    {
+        DatabaseMigrator.ApplyMigrations(TestDatabase.Contexts(DatabasePath), DatabasePath);
+        Execute("INSERT INTO Sessions (ID, SessionStart, Name, Status) VALUES (1, '2026-01-01 00:00:00', 'Kept', 0);");
+        using var launch = HoldTheMigrationFileLock();
+
+        var refused = Assert.Throws<DatabaseReplacementException>(
+            () => DatabaseMigrator.ReplaceWithEmptyDatabase(TestDatabase.Contexts(DatabasePath), DatabasePath));
+
+        Assert.Null(refused.RelocatedDatabasePath);
+        Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM Sessions;"));
+    }
+
+    /// <summary>
+    /// The other half: while Delete All Sessions migrates its replacement, it holds the file lock, so
+    /// a launch in that time waits and does not delete the replacement's live EF lock row.
+    /// </summary>
+    [Fact]
+    public void Delete_all_sessions_holds_the_file_lock_while_it_migrates_the_replacement()
+    {
+        DatabaseMigrator.ApplyMigrations(TestDatabase.Contexts(DatabasePath), DatabasePath);
+        var contexts = new LockProbingContexts(DatabasePath);
+
+        DatabaseMigrator.ReplaceWithEmptyDatabase(contexts, DatabasePath);
+
+        Assert.True(contexts.Probed);
+        Assert.True(contexts.LockWasHeld);
+        using var afterwards = HoldTheMigrationFileLock();
+    }
+
+    /// <summary>
     /// What a desktop launch that stopped during a migration leaves: a database with a migration
     /// still pending, and EF's lock row.
     /// </summary>
@@ -114,12 +210,69 @@ public sealed class DesktopMigrationLockTests : IDisposable
     private FileStream HoldTheMigrationFileLock() => new(
         DatabaseMigrator.MigrationFileLockPath(DatabasePath), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
 
-    private long LockRowCount()
+    private long LockRowCount() => Scalar("SELECT COUNT(*) FROM \"__EFMigrationsLock\";");
+
+    private long Scalar(string sql)
     {
         using var connection = new SqliteConnection(TestDatabase.ConnectionString(DatabasePath));
         connection.Open();
         using var command = connection.CreateCommand();
-        command.CommandText = "SELECT COUNT(*) FROM \"__EFMigrationsLock\";";
+        command.CommandText = sql;
         return (long)command.ExecuteScalar()!;
+    }
+
+    private void Execute(string sql)
+    {
+        using var connection = new SqliteConnection(TestDatabase.ConnectionString(DatabasePath));
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        command.ExecuteNonQuery();
+    }
+
+    /// <summary>
+    /// A writer in another process: an open write transaction, which keeps every other writer out
+    /// until it is disposed.
+    /// </summary>
+    private SqliteConnection BeginWriting()
+    {
+        var connection = new SqliteConnection(TestDatabase.ConnectionString(DatabasePath));
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "BEGIN IMMEDIATE;";
+        command.ExecuteNonQuery();
+        return connection;
+    }
+
+    /// <summary>
+    /// The test contexts, which also record whether the migration file lock is held when a context
+    /// is made — that is, while the caller migrates.
+    /// </summary>
+    private sealed class LockProbingContexts(string databasePath) : IDbContextFactory<LoggingContext>
+    {
+        private readonly IDbContextFactory<LoggingContext> _contexts = TestDatabase.Contexts(databasePath);
+
+        public bool Probed { get; private set; }
+
+        public bool LockWasHeld { get; private set; }
+
+        public LoggingContext CreateDbContext()
+        {
+            if (!Probed)
+            {
+                Probed = true;
+                try
+                {
+                    new FileStream(DatabaseMigrator.MigrationFileLockPath(databasePath),
+                        FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None).Dispose();
+                }
+                catch (IOException)
+                {
+                    LockWasHeld = true;
+                }
+            }
+
+            return _contexts.CreateDbContext();
+        }
     }
 }

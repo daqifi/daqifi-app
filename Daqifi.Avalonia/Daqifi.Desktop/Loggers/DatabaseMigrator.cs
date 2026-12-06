@@ -137,9 +137,14 @@ public static class DatabaseMigrator
     /// this call must wait for it.
     /// </param>
     /// <param name="otherProcessWaitLimit">
-    /// How long to wait for that other process. The default is <see cref="OtherProcessWaitLimit"/>.
+    /// How long to wait for that other process, and for a writer that keeps the database busy while
+    /// a left-behind lock row is deleted. The default is <see cref="OtherProcessWaitLimit"/>.
     /// </param>
     /// <exception cref="TimeoutException">The other process did not finish within the limit.</exception>
+    /// <exception cref="IOException">
+    /// The lock file could not be opened for a reason other than another holder, or a left-behind
+    /// lock row could not be deleted. Nothing was migrated.
+    /// </exception>
     // @port: Daqifi.Desktop.Logger.DatabaseMigrator.ApplyMigrations
     public static void ApplyMigrations(
         IDbContextFactory<LoggingContext> contextFactory,
@@ -147,11 +152,11 @@ public static class DatabaseMigrator
         Action? waitingForOtherProcess = null,
         TimeSpan? otherProcessWaitLimit = null)
     {
-        using var migrationFileLock = AcquireMigrationFileLock(
-            databasePath, waitingForOtherProcess, otherProcessWaitLimit ?? OtherProcessWaitLimit);
+        var waitLimit = otherProcessWaitLimit ?? OtherProcessWaitLimit;
+        using var migrationFileLock = AcquireMigrationFileLock(databasePath, waitingForOtherProcess, waitLimit);
 
         // This process holds the file lock, so no other DAQiFi process is migrating this file.
-        DeleteLeftBehindMigrationLockRow(databasePath);
+        DeleteLeftBehindMigrationLockRow(databasePath, waitLimit);
 
         // The backup reads through the WAL, so it is complete whether or not this checkpoint finishes.
         CheckpointWal(databasePath);
@@ -346,6 +351,34 @@ public static class DatabaseMigrator
     /// </exception>
     public static string? ReplaceWithEmptyDatabase(IDbContextFactory<LoggingContext> contextFactory, string databasePath)
     {
+        // The replacement migrates too, so it holds the migration file lock from the first move to
+        // the last rollback, as ApplyMigrations does. Otherwise a desktop launch in that time takes
+        // the replacement's live EF lock row for a left-behind one and deletes it (#849). It does not
+        // wait: a launch holds the lock only while it migrates, and the user can try again.
+        FileStream migrationFileLock;
+        try
+        {
+            migrationFileLock = AcquireMigrationFileLock(databasePath, waitingForOtherProcess: null, TimeSpan.Zero);
+        }
+        catch (Exception ex) when (ex is IOException or TimeoutException or UnauthorizedAccessException)
+        {
+            throw new DatabaseReplacementException(
+                "The logged data could not be deleted because another DAQiFi window is updating the database, "
+                + "or its lock file could not be opened. Nothing was deleted — your logging sessions are exactly "
+                + "as they were. Try again in a moment.",
+                relocatedDatabasePath: null,
+                innerException: ex);
+        }
+
+        using (migrationFileLock)
+        {
+            return ReplaceWithEmptyDatabaseWhileLocked(contextFactory, databasePath);
+        }
+    }
+
+    /// <summary>The body of <see cref="ReplaceWithEmptyDatabase"/>, run under the migration file lock.</summary>
+    private static string? ReplaceWithEmptyDatabaseWhileLocked(IDbContextFactory<LoggingContext> contextFactory, string databasePath)
+    {
         // Drop any pooled handle on the file first, or the move fails on Windows.
         SqliteConnection.ClearAllPools();
 
@@ -452,9 +485,10 @@ public static class DatabaseMigrator
             {
                 return new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.Read, FileShare.None);
             }
-            catch (IOException ex) when (ex is not (FileNotFoundException or DirectoryNotFoundException))
+            catch (IOException ex) when (IsLockConflict(ex))
             {
-                // A sharing violation: another process is migrating this database now.
+                // Another process holds the lock, so it is migrating this database now. Any other
+                // failure (a full disk, a read-only folder) propagates at once with its own cause.
                 if (waited.Elapsed >= waitLimit)
                 {
                     throw new TimeoutException(
@@ -484,17 +518,27 @@ public static class DatabaseMigrator
     /// </summary>
     /// <remarks>
     /// Desktop counterpart of PR #847's mobile <c>ReleaseStaleMigrationLock</c>, which deletes the
-    /// row with no file lock because a phone runs one process. Never throws: a database this cannot
-    /// read is the migration's problem, and the migration has its own recovery.
+    /// row with no file lock because a phone runs one process.
+    /// <para>
+    /// A row that stays makes <c>Migrate()</c> wait for ever, so a failure here stops the migration
+    /// before EF starts. A writer in another process (a second DAQiFi window that logs) can keep the
+    /// database busy for a moment, so SQLite tries again for up to <paramref name="busyWaitLimit"/>
+    /// first. One failure is left to the migration: a corrupt file, which its recovery quarantines.
+    /// </para>
     /// </remarks>
-    private static void DeleteLeftBehindMigrationLockRow(string databasePath)
+    /// <exception cref="IOException">The row could not be deleted.</exception>
+    private static void DeleteLeftBehindMigrationLockRow(string databasePath, TimeSpan busyWaitLimit)
     {
+        // Microsoft.Data.Sqlite retries a busy or locked database until the command timeout.
+        var busyWaitSeconds = Math.Max(1, (int)Math.Ceiling(busyWaitLimit.TotalSeconds));
+
         try
         {
             using var connection = new SqliteConnection(UnpooledConnectionString(databasePath));
             connection.Open();
 
             using var exists = connection.CreateCommand();
+            exists.CommandTimeout = busyWaitSeconds;
             exists.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = '__EFMigrationsLock';";
             if (exists.ExecuteScalar() is not long count || count == 0)
             {
@@ -502,6 +546,7 @@ public static class DatabaseMigrator
             }
 
             using var delete = connection.CreateCommand();
+            delete.CommandTimeout = busyWaitSeconds;
             delete.CommandText = "DELETE FROM \"__EFMigrationsLock\";";
             if (delete.ExecuteNonQuery() > 0)
             {
@@ -510,11 +555,33 @@ public static class DatabaseMigrator
                     + "migration. Without this, the migration would wait for it for ever (#849).");
             }
         }
+        catch (Exception ex) when (FindContentCorruption(ex) is not null)
+        {
+            AppLogger.Instance.Warning(ex,
+                $"Could not check the database at '{databasePath}' for a left-behind migration lock: the file is corrupt.");
+        }
         catch (Exception ex)
         {
-            AppLogger.Instance.Warning(ex, $"Could not check the database at '{databasePath}' for a left-behind migration lock.");
+            throw new IOException(
+                $"Could not remove the database migration lock that an earlier run left in '{databasePath}'. "
+                + "If another DAQiFi window or another program uses the database, close it and start DAQiFi again.",
+                ex);
         }
     }
+
+    /// <summary>
+    /// Whether opening the migration lock file failed only because another process holds the lock.
+    /// </summary>
+    /// <remarks>
+    /// On Windows, a share-mode conflict: ERROR_SHARING_VIOLATION (32) or ERROR_LOCK_VIOLATION (33).
+    /// On macOS, iOS, Linux and Android, .NET reports a <c>flock</c> conflict as an
+    /// <see cref="IOException"/> whose HResult is errno <c>EWOULDBLOCK</c>: 35 on Apple systems, 11
+    /// on Linux and Android (measured on macOS with .NET 10: HResult 35).
+    /// </remarks>
+    private static bool IsLockConflict(IOException ex) =>
+        OperatingSystem.IsWindows()
+            ? (ex.HResult & 0xFFFF) is 32 or 33
+            : ex.HResult == (OperatingSystem.IsLinux() || OperatingSystem.IsAndroid() ? 11 : 35);
 
     /// <summary>
     /// Searches an exception and its inner chain for SQLite saying the database FILE'S CONTENT is
