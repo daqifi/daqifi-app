@@ -951,10 +951,13 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         {
             var failure = HandleImportFailure(ex, file.FileName, device);
 
-            // A device that is gone was announced already (#890): a drop by the connection-lost
-            // notice, a DISCONNECT by the user's own action. A second modal for the same event
-            // looks broken, so only the inline notice gets the import's sentence.
-            await ReportImportOutcome(DescribeImportFailure(file.FileName, failure), showDialog: device.IsConnected);
+            // An import that failed because its device went away was announced already (#890): a
+            // drop by the connection-lost notice, a DISCONNECT by the user's own action. A second
+            // modal for the same event looks broken, so only the inline notice gets the import's
+            // sentence. Any other failure (a full disk, a bad file) keeps its dialog: the device
+            // going away does not explain it.
+            var announcedElsewhere = !device.IsConnected && IsConnectionLoss(ex);
+            await ReportImportOutcome(DescribeImportFailure(file.FileName, failure), showDialog: !announcedElsewhere);
         }
         finally
         {
@@ -1214,6 +1217,14 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         LogFailure(ex, failure, $"Error importing {fileName} from device {device.DeviceSerialNo}");
         return failure;
     }
+
+    /// <summary>
+    /// Whether an import failed because the link to its device was lost: the importer's
+    /// transport-closed stall (#890), or the refusal of a device that is not connected.
+    /// </summary>
+    private static bool IsConnectionLoss(Exception ex) =>
+        ex is SdCardTransferStalledException { Reason: SdCardTransferStallReason.TransportClosed }
+            or Daqifi.Core.Device.DeviceNotConnectedException;
 
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.ApplyFailureState
     private void ApplyFailureState(SdCardFailure failure)

@@ -389,8 +389,8 @@ public class SdCardSessionImporter : ISdCardSessionImporter
     /// empty read or closed — already arrive as this type and pass through untouched, carrying the
     /// <see cref="SdCardTransferStalledException.Reason"/> that decides what the user is told.
     /// The reason is <see cref="SdCardTransferStallReason.TransportClosed"/> when the device
-    /// reports its connection lost during the download, or is no longer connected when the
-    /// download runs out of time (#890).
+    /// reports its connection lost or is disconnected during the download, or is no longer
+    /// connected when the download runs out of time (#890).
     /// </exception>
     // @port: Daqifi.Desktop.Loggers.SdCardSessionImporter.DownloadWithStallWatchdogAsync
     internal async Task<SdCardDownloadResult> DownloadWithStallWatchdogAsync(
@@ -400,17 +400,18 @@ public class SdCardSessionImporter : ISdCardSessionImporter
     {
         using var stallCts = new CancellationTokenSource();
 
-        // Cancelled when the device reports its connection lost (#890). A USB unplug is known in
-        // about 2 s, but nothing told the download, so it ran on to the stall deadline and then
-        // told the user to power-cycle a device whose cable came out. Core races the transfer
-        // against this token, so the download ends at once even when its worker is parked in
-        // serial I/O.
+        // Cancelled when the device goes away during the download (#890): Core reports the
+        // connection lost (a USB unplug, known in about 2 s), or the user disconnects it, which
+        // raises no ConnectionLost, only an IsConnected change. Before this nothing told the
+        // download, so it ran on to the stall deadline and then told the user to power-cycle a
+        // device whose cable came out. Core races the transfer against this token, so the
+        // download ends at once even when its worker is parked in serial I/O.
         using var connectionLostCts = new CancellationTokenSource();
-        void OnConnectionLost(object? sender, ConnectionLostEventArgs e)
+        void CancelOnDrop()
         {
-            // Raised on Core's transport thread, and ConnectionManager's teardown handler is on
-            // the same event. CancelAsync runs the download's unwind on the pool, not here, and
-            // nothing may throw into the event: that would stop the teardown handler.
+            // ConnectionLost is raised on Core's transport thread, and ConnectionManager's
+            // teardown handler is on the same event. CancelAsync runs the download's unwind on the
+            // pool, not here, and nothing may throw into the event: that would stop the teardown.
             try
             {
                 _ = connectionLostCts.CancelAsync();
@@ -420,6 +421,18 @@ public class SdCardSessionImporter : ISdCardSessionImporter
                 // The download already ended; nothing is left to cancel.
             }
         }
+
+        void OnConnectionLost(object? sender, ConnectionLostEventArgs e) => CancelOnDrop();
+
+        void OnPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName == nameof(IStreamingDevice.IsConnected) && !device.IsConnected)
+            {
+                CancelOnDrop();
+            }
+        }
+
+        var notifier = device as System.ComponentModel.INotifyPropertyChanged;
 
         using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(
             ct, stallCts.Token, connectionLostCts.Token);
@@ -447,9 +460,14 @@ public class SdCardSessionImporter : ISdCardSessionImporter
         });
 
         device.ConnectionLost += OnConnectionLost;
+        if (notifier != null)
+        {
+            notifier.PropertyChanged += OnPropertyChanged;
+        }
+
         try
         {
-            // A drop just before the subscription raised no event here, so ask once.
+            // A drop just before the subscriptions raised no event here, so ask once.
             if (!device.IsConnected)
             {
                 connectionLostCts.Cancel();
@@ -523,6 +541,10 @@ public class SdCardSessionImporter : ISdCardSessionImporter
         finally
         {
             device.ConnectionLost -= OnConnectionLost;
+            if (notifier != null)
+            {
+                notifier.PropertyChanged -= OnPropertyChanged;
+            }
         }
     }
 

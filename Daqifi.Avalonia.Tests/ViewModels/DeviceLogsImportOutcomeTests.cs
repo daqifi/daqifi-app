@@ -150,6 +150,25 @@ public sealed class DeviceLogsImportOutcomeTests : IDisposable
     }
 
     /// <summary>
+    /// A failure the drop does not explain keeps its dialog, also when the device is gone. Here
+    /// the download finished, the device then disconnected, and the local save failed: the user
+    /// must still read how to recover from the storage error on the desktop.
+    /// </summary>
+    [Fact]
+    public async Task A_storage_failure_after_the_device_went_away_still_shows_its_dialog()
+    {
+        var (vm, importer) = await PaneWithOneFile();
+        var device = (RecordingStreamingDevice)vm.SelectedDevice;
+        importer.Failures[TheFile] = new IOException("There is not enough space on the disk.");
+        importer.OnImport = _ => device.IsConnected = false;
+
+        await vm.ImportFileCommand.ExecuteAsync(vm.DeviceFiles[0]);
+
+        var dialog = Assert.Single(_dialogs.Shown);
+        Assert.Equal("Import Failed", dialog.Caption);
+    }
+
+    /// <summary>
     /// The control: the same failure from a device that is still connected has no other dialog
     /// to speak for it, so the import shows its own.
     /// </summary>

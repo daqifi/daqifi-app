@@ -137,6 +137,19 @@ internal sealed class RecordingStreamingDevice : IStreamingDevice
     /// <summary>How many handlers <see cref="ConnectionLost"/> has, so a test can see one was removed.</summary>
     internal int ConnectionLostHandlerCount => ConnectionLost?.GetInvocationList().Length ?? 0;
 
+    /// <summary>
+    /// What the user's DISCONNECT does to a real device (#890): <see cref="IsConnected"/> goes
+    /// false and the change is announced, but no <see cref="ConnectionLost"/> is raised.
+    /// </summary>
+    internal void DisconnectByUser()
+    {
+        IsConnected = false;
+        Announce(nameof(IsConnected));
+    }
+
+    /// <summary>How many handlers <see cref="PropertyChanged"/> has, so a test can see one was removed.</summary>
+    internal int PropertyChangedHandlerCount => PropertyChanged?.GetInvocationList().Length ?? 0;
+
 #pragma warning disable CS0067 // Part of IDevice; nothing in these tests raises them.
     public event EventHandler<CoreDeviceErrorEventArgs>? ErrorOccurred;
 

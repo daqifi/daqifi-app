@@ -87,6 +87,34 @@ public sealed class SdCardImportConnectionLostTests : IDisposable
     }
 
     /// <summary>
+    /// The user's DISCONNECT raises no ConnectionLost, only an IsConnected change. It must end the
+    /// download at once too, and not leave the import holding its claim until the stall timeout.
+    /// </summary>
+    [Fact]
+    public async Task A_disconnect_by_the_user_during_the_download_ends_the_import_at_once()
+    {
+        var device = Nyquist();
+        var downloading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        device.OnDownload = async (_, ct) =>
+        {
+            downloading.SetResult();
+            await Task.Delay(Timeout.Infinite, ct);
+            throw new InvalidOperationException("unreachable");
+        };
+
+        var import = Importer(LongStallTimeout).ImportFromDeviceAsync(device, FileName);
+        await downloading.Task.WaitAsync(Promptly);
+
+        device.DisconnectByUser();
+        var stalled = await Assert.ThrowsAsync<SdCardTransferStalledException>(() => import.WaitAsync(Promptly));
+
+        Assert.Equal(SdCardTransferStallReason.TransportClosed, stalled.Reason);
+        Assert.Equal(0, device.PropertyChangedHandlerCount);
+        using var context = Factory().CreateDbContext();
+        Assert.Empty(context.Sessions.AsNoTracking().ToList());
+    }
+
+    /// <summary>
     /// What the user reads for it: the connection dropped, reconnect. No power cycle.
     /// </summary>
     [Fact]
@@ -161,6 +189,7 @@ public sealed class SdCardImportConnectionLostTests : IDisposable
             () => Importer(LongStallTimeout).ImportFromDeviceAsync(device, FileName));
 
         Assert.Equal(0, device.ConnectionLostHandlerCount);
+        Assert.Equal(0, device.PropertyChangedHandlerCount);
         device.LoseConnection();
     }
 
