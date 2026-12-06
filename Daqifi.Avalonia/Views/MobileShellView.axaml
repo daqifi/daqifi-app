@@ -397,10 +397,10 @@
 					<StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8">
 						<i:Icon Value="mdi-chart-line-variant" FontSize="34"
 						        Foreground="{DynamicResource TextTertiary}" HorizontalAlignment="Center" />
-						<TextBlock Text="No channels streaming"
+						<TextBlock Text="{Binding PlotPlaceholderTitle}"
 						           FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold"
 						           Foreground="{DynamicResource TextSecondary}" HorizontalAlignment="Center" />
-						<TextBlock Text="Connect a device and start streaming to see live data."
+						<TextBlock Text="{Binding PlotPlaceholderDetail}"
 						           FontSize="{DynamicResource FontSizeCaption}"
 						           Foreground="{DynamicResource TextTertiary}"
 						           HorizontalAlignment="Center" TextAlignment="Center"

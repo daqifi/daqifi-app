@@ -10,6 +10,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Daqifi.Core.Export;
 using Daqifi.Desktop.Channel;
+using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Logger;
 using Brush = Avalonia.Media.IBrush;
@@ -121,7 +122,22 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
     /// </remarks>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanStopRecording))]
+    [NotifyPropertyChangedFor(nameof(SelectionLockedText))]
     private bool _isSelectionLocked;
+
+    /// <summary>
+    /// True while the phone shell starts a device off the UI thread (#887). The selection is
+    /// locked then too: the shell has already chosen the channels it plots and counts.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SelectionLockedText))]
+    private bool _isStreamStarting;
+
+    /// <summary>Why the selection is locked, for the phone's banner.</summary>
+    // Downstream-only: no upstream counterpart.
+    public string SelectionLockedText => IsStreamStarting
+        ? "STARTING \u00B7 SELECTION LOCKED"
+        : "RECORDING \u00B7 SELECTION LOCKED";
 
     /// <summary>
     /// The shell's run controls, or null when the pane has no shell (the phone, and tests that do
@@ -194,6 +210,8 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
 
         ConnectionManager.Instance.PropertyChanged += OnConnectionManagerPropertyChanged;
         LoggingManager.Instance.PropertyChanged += OnLoggingManagerPropertyChanged;
+        StreamStartInProgress.Changed += OnStreamStartChanged;
+        IsStreamStarting = StreamStartInProgress.IsActive;
         IsSelectionLocked = ReadSelectionLocked();
         Rebuild();
     }
@@ -209,7 +227,17 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
 
     /// <summary>A run locks the selection unless it is a preview that the host can restart.</summary>
     private bool ReadSelectionLocked() =>
-        LoggingManager.Instance.Active && !(LoggingManager.Instance.IsPreview && _host != null);
+        StreamStartInProgress.IsActive
+        || (LoggingManager.Instance.Active && !(LoggingManager.Instance.IsPreview && _host != null));
+
+    /// <summary>A device start began or ended off the UI thread (#887).</summary>
+    // Downstream-only: no upstream counterpart.
+    private void OnStreamStartChanged() =>
+        _marshalToUiThread(() =>
+        {
+            IsStreamStarting = StreamStartInProgress.IsActive;
+            IsSelectionLocked = ReadSelectionLocked();
+        });
 
     // @port: Daqifi.Desktop.ViewModels.ChannelsPaneViewModel.OnLoggingManagerPropertyChanged
     private void OnLoggingManagerPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -545,6 +573,7 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
         _valueRefreshTimer.Tick -= OnValueRefreshTick;
         ConnectionManager.Instance.PropertyChanged -= OnConnectionManagerPropertyChanged;
         LoggingManager.Instance.PropertyChanged -= OnLoggingManagerPropertyChanged;
+        StreamStartInProgress.Changed -= OnStreamStartChanged;
         UnwatchLabels();
 
         DisposeTiles(AnalogInputs);

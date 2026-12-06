@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Reflection;
 using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Avalonia.Views;
 using Daqifi.Core.Communication.Messages;
@@ -6,6 +7,8 @@ using Daqifi.Core.Communication.Transport;
 using Daqifi.Core.Device;
 using Daqifi.Core.Device.Capabilities;
 using Daqifi.Desktop.Channel;
+using Daqifi.Desktop.Device;
+using Daqifi.Desktop.ViewModels;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 using CoreStreamingDevice = Daqifi.Core.Device.DaqifiStreamingDevice;
@@ -103,6 +106,10 @@ public sealed class MobileShellStartOffUiThreadTests : IDisposable
         Assert.False(_shell.StreamToggleCommand.CanExecute(null));
         Assert.False(_shell.IsStreaming);
         Assert.DoesNotContain("SYSTem:StartStreamData", _transport.SentText, StringComparison.Ordinal);
+        // One instruction while the device starts, not the idle "tap Start" (review of PR #891).
+        Assert.Equal("Starting the stream…", _shell.Status);
+        Assert.Equal("Starting the stream", _shell.PlotPlaceholderTitle);
+        Assert.StartsWith("Waiting for the device.", _shell.PlotPlaceholderDetail, StringComparison.Ordinal);
 
         FinishTheRead();
 
@@ -111,9 +118,48 @@ public sealed class MobileShellStartOffUiThreadTests : IDisposable
         Assert.True(_shell.StreamToggleCommand.CanExecute(null));
         Assert.Equal("Stop streaming", _shell.StreamButtonText);
         Assert.StartsWith($"Streaming {AnalogPorts} channel(s) @ ", _shell.Status, StringComparison.Ordinal);
+        Assert.Equal("No channels streaming", _shell.PlotPlaceholderTitle);
         Assert.True(
             _transport.WaitForSentText("SYSTem:StartStreamData", HangGuard),
             "the device was never told to stream");
+    }
+
+    /// <summary>
+    /// Review of PR #891: the phone's Channels tab accepted a tile tap while the device started. The
+    /// device then streamed 15 inputs while the shell counted and plotted 16. The pane must lock its
+    /// selection until the start ends, and say why.
+    /// </summary>
+    [Fact]
+    public void The_channels_pane_locks_its_selection_while_the_device_starts()
+    {
+        Daqifi.Desktop.App.InitializeMobile();
+        using var pane = new ChannelsPaneViewModel();
+        typeof(ChannelsPaneViewModel)
+            .GetField("_marshalToUiThread", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(pane, (Action<Action>)(action => action()));
+        var tile = Assert.Single(pane.AnalogInputs, t => t.Name == "AI0");
+        Assert.False(pane.IsSelectionLocked);
+        Assert.True(pane.ToggleChannelCommand.CanExecute(tile));
+
+        using (_uiThread.MakeCurrent())
+        {
+            _shell.StreamToggleCommand.Execute(null);
+            AssertTheDeviceIsInsideItsRead();
+
+            Assert.True(pane.IsSelectionLocked);
+            Assert.True(pane.IsStreamStarting);
+            Assert.Equal("STARTING · SELECTION LOCKED", pane.SelectionLockedText);
+            Assert.False(pane.ToggleChannelCommand.CanExecute(tile));
+            Assert.False(pane.SelectAllCommand.CanExecute("AI"));
+            Assert.False(pane.ClearAllCommand.CanExecute(null));
+
+            FinishTheRead();
+        }
+
+        Assert.True(_shell.IsStreaming, _shell.Status);
+        Assert.False(pane.IsStreamStarting);
+        Assert.False(pane.IsSelectionLocked);
+        Assert.False(StreamStartInProgress.IsActive);
     }
 
     /// <summary>

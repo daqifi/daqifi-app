@@ -178,6 +178,8 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
     /// </summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(StreamButtonText))]
+    [NotifyPropertyChangedFor(nameof(PlotPlaceholderTitle))]
+    [NotifyPropertyChangedFor(nameof(PlotPlaceholderDetail))]
     [NotifyCanExecuteChangedFor(nameof(StreamToggleCommand))]
     private bool _isStartingStream;
 
@@ -236,6 +238,14 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
 
     /// <summary>The stream button waits while the device starts (#887).</summary>
     private bool CanToggleStream() => !IsStartingStream;
+
+    /// <summary>The plot card's title when no stream is drawn: idle, or waiting for the device.</summary>
+    public string PlotPlaceholderTitle => IsStartingStream ? "Starting the stream" : "No channels streaming";
+
+    /// <summary>The plot card's second line, under <see cref="PlotPlaceholderTitle"/>.</summary>
+    public string PlotPlaceholderDetail => IsStartingStream
+        ? "Waiting for the device. Live data shows here when it starts."
+        : "Connect a device and start streaming to see live data.";
 
     /// <summary>
     /// The stream button turns record-red when the tap starts a recording, and while one runs.
@@ -1258,7 +1268,11 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
     private async Task StartDeviceAsync(AbstractStreamingDevice device, int rate, int channelCount)
     {
         IsStartingStream = true;
+        // One message while the device starts, in place of the idle "tap Start" (review of PR #891).
+        Status = IsRecording ? "Starting the recording…" : "Starting the stream…";
         Exception? failure;
+        // The Channels pane locks its selection until the start ends (review of PR #891).
+        var startInProgress = StreamStartInProgress.Begin();
         try
         {
             var start = RunDeviceStart(() =>
@@ -1279,6 +1293,7 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
         finally
         {
             IsStartingStream = false;
+            startInProgress.Dispose();
         }
 
         if (!ReferenceEquals(_connected, device))

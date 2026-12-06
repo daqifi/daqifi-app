@@ -339,7 +339,7 @@
                       Padding="10,5"
                       HorizontalAlignment="Left"
                       IsVisible="{Binding IsSelectionLocked}">
-                <TextBlock Text="RECORDING &#x00B7; SELECTION LOCKED"
+                <TextBlock Text="{Binding SelectionLockedText}"
                            FontSize="{DynamicResource FontSizeSmall}"
                            FontWeight="SemiBold"
                            Foreground="{DynamicResource StatusAmber}" />
