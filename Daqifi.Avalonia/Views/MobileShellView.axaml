@@ -372,7 +372,11 @@
 			     hides connect. -->
 			<Panel Grid.Row="1" Classes="plotArea" Classes.noDevice="{Binding !IsConnected}"
 			       Margin="0,0,0,10">
-				<views:LivePlot x:Name="Plot" IsVisible="{Binding IsStreaming}" />
+				<!-- The plot draws its own text, so it takes the sizes from the tokens that follow the
+				     Android font size (#865). -->
+				<views:LivePlot x:Name="Plot" IsVisible="{Binding IsStreaming}"
+				                LegendFontSize="{DynamicResource FontSizeCaption}"
+				                AxisFontSize="{DynamicResource FontSizeFootnote}" />
 				<!-- REC badge (#597), at the right of the plot's bottom strip, beside the sample
 				     count. The legend strip is along the top, and nothing covers the traces (#796). -->
 				<Border IsVisible="{Binding IsRecording}"

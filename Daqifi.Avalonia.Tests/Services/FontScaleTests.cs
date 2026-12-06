@@ -5,6 +5,7 @@ using Avalonia.Controls;
 using Avalonia.Styling;
 using Avalonia.Themes.Fluent;
 using Daqifi.Avalonia.Services;
+using Daqifi.Avalonia.Views;
 using Xunit;
 
 namespace Daqifi.Avalonia.Tests.Services;
@@ -169,6 +170,71 @@ public class FontScaleTests
             .ToList();
 
         Assert.Empty(offenders);
+    }
+
+    /// <summary>
+    /// The live plot draws its own text, so the token scaling did not reach the channel names,
+    /// the values or the axes of an active graph (review of #877).
+    /// </summary>
+    [Fact]
+    public void LivePlot_DefaultTextSizes_AreTheTokensTheViewBinds()
+    {
+        Assert.Equal(FontScale.DesignedSizes["FontSizeCaption"], LivePlot.LegendFontSizeProperty.GetDefaultValue(typeof(LivePlot)));
+        Assert.Equal(FontScale.DesignedSizes["FontSizeFootnote"], LivePlot.AxisFontSizeProperty.GetDefaultValue(typeof(LivePlot)));
+
+        var plot = Assert.Single(XDocument.Parse(BindingFacts.Source("Daqifi.Avalonia/Views/MobileShellView.axaml"))
+            .Descendants(), e => e.Name.LocalName == "LivePlot");
+        Assert.Equal("{DynamicResource FontSizeCaption}", plot.Attribute("LegendFontSize")?.Value);
+        Assert.Equal("{DynamicResource FontSizeFootnote}", plot.Attribute("AxisFontSize")?.Value);
+    }
+
+    [Fact]
+    public void LivePlot_DrawsNoTextAtAFixedSize()
+    {
+        // Text(text, size, brush) is the plot's only way to make text. Every call must pass one of
+        // the two bound sizes, not a number or a constant.
+        var source = BindingFacts.Source("Daqifi.Avalonia/Views/LivePlot.cs");
+        var sizes = Regex.Matches(source, @"\bText\([^;]*?,\s*(\w+),\s*(?:brush|AxisText)\)")
+            .Select(m => m.Groups[1].Value)
+            .ToList();
+
+        Assert.True(sizes.Count >= 6, $"found {sizes.Count} Text calls");
+        Assert.All(sizes, size => Assert.Contains(size, new[] { "size", "axisSize" }));
+    }
+
+    [Theory]
+    [InlineData(11.0, 1.0)]
+    [InlineData(14.3, 1.3)]
+    public void LivePlot_AxisRows_GrowWithTheAxisText(double axisFontSize, double k)
+    {
+        var (unitRow, timeLabel, caption, gutter) = LivePlot.AxisMetrics(axisFontSize);
+
+        Assert.Equal(16 * k, unitRow, 9);
+        Assert.Equal(16 * k, timeLabel, 9);
+        Assert.Equal(26 * k, caption, 9);
+        Assert.Equal(28 * k, gutter, 9);
+    }
+
+    [Theory]
+    [InlineData(13.0, 1.0)]
+    [InlineData(16.9, 1.3)]
+    public void LivePlot_LegendRows_GrowWithTheLegendText(double legendFontSize, double k)
+    {
+        var (lineHeight, maximumNameWidth) = LivePlot.LegendMetrics(legendFontSize);
+
+        Assert.Equal(18 * k, lineHeight, 9);
+        Assert.Equal(90 * k, maximumNameWidth, 9);
+    }
+
+    /// <summary>A 16-channel legend at 1.3 still keeps three columns on a 340 px strip.</summary>
+    [Fact]
+    public void LivePlot_LargerLegend_StillKeepsThreeColumns()
+    {
+        var (_, maximumNameWidth) = LivePlot.LegendMetrics(16.9);
+
+        var width = LivePlot.LegendColumnWidth(widest: 300, widestValue: 78, available: 340, count: 16, maximumNameWidth);
+
+        Assert.True((int)(340 / width) >= 3, $"column width {width}");
     }
 
     private static bool IsFixedSizeText(XElement e)
