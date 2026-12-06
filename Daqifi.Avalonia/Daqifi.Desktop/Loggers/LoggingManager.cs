@@ -1447,14 +1447,13 @@ public partial class LoggingManager : ObservableObject
             // background consumer and persist a permanent undercount, since
             // BackfillMissingSampleCounts only repairs null values.
             var dbLogger = Loggers?.OfType<DatabaseLogger>().FirstOrDefault();
-            dbLogger?.WaitForIdle(SessionSaveWait);
-            if (dbLogger?.HasUnsavedSamples == true)
+            if (dbLogger?.WaitForIdle(SessionSaveWait) == false)
             {
-                // The writer still holds samples (slow or failing writes). A count now would be an
+                // The writer did not drain within the wait (slow or failing writes). A count now would be an
                 // undercount, and the backfill only repairs a null count. So the count stays null:
                 // the next load of the session list counts the rows that were committed by then.
                 AppLogger.Warning(
-                    $"Sample count for session {session.ID} left unset: the database writer still holds samples after {SessionSaveWait.TotalSeconds:0.#} s.");
+                    $"Sample count for session {session.ID} left unset: the database writer did not drain within {SessionSaveWait.TotalSeconds:0.#} s.");
                 return null;
             }
 
