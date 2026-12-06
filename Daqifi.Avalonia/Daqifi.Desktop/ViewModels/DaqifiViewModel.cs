@@ -3525,11 +3525,16 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             state = next;
             notice.Title = DeviceLostNotice.TitleOf(state);
             notice.ErrorMessage = DeviceLostNotice.Compose(state);
+            notice.IsGoodNews = state.ReconnectedLabel is not null;
             _appLogger.Information($"Connection-lost notice: {notice.ErrorMessage.ReplaceLineEndings(" ")}");
         }
 
-        var reconnects = dropped is not null && ReplugReconnector.Watch(dropped, reconnected =>
-            Show(state with { ReconnectedLabel = DeviceLabels.For(reconnected) }));
+        // When the watch ends without the board (the 2-minute window ended), the notice stops
+        // promising a reconnect and says to connect the device from the Devices tab.
+        var reconnects = dropped is not null && ReplugReconnector.Watch(
+            dropped,
+            reconnected => Show(state with { ReconnectedLabel = DeviceLabels.For(reconnected) }),
+            () => Show(state with { ReconnectsOnReplug = false }));
         Show(state with { ReconnectsOnReplug = reconnects });
         _ = _dialogService.ShowDialogAsync<ErrorDialog>(this, notice);
 

@@ -1,5 +1,6 @@
 // Avalonia-only: no upstream counterpart, so no @port marker.
 
+using System.Diagnostics;
 using Daqifi.Core.Communication.Transport;
 using Daqifi.Core.Device.Discovery;
 using Daqifi.Desktop.Common.Loggers;
@@ -11,8 +12,8 @@ namespace Daqifi.Desktop.Device.SerialDevice;
 /// </summary>
 /// <remarks>
 /// <para>
-/// A watch starts when a USB device with a serial number drops. Each second the reconnector reads
-/// the serial port names, which opens no port. When the dropped device's port is gone and then comes
+/// A watch starts when a USB device with a serial number drops. Four times a second the reconnector
+/// reads the serial port names, which opens no port. When the dropped device's port is gone and then comes
 /// back within <see cref="Window"/>, the reconnector first identifies the board on that port with
 /// one discovery pass, as the connect dialog does. Only when its serial number is the dropped
 /// board's does it connect it, through <see cref="ConnectionManager.Connect"/>: the path a click in
@@ -22,8 +23,10 @@ namespace Daqifi.Desktop.Device.SerialDevice;
 /// A different board on the port is never connected, so the connect's side effects (the cleared
 /// channel set, the device list) never touch a board the user did not ask for. A board that cannot
 /// be identified yet, or a failed connect, is tried again on the next pass until the window ends. A
-/// watch stops when the board is connected by another path (the connect dialog, for example). The
-/// reconnector never starts a stream.
+/// watch stops when the board is connected by another path (the connect dialog, for example); that
+/// counts as connected again. When a watch ends without the board (the window ended, another board
+/// came back on the port, or the loop failed), the caller is told, so that it stops promising a
+/// reconnect. The reconnector never starts a stream.
 /// </para>
 /// <para>
 /// A port that comes back with a different name (another USB socket, or an OS that numbers it
@@ -39,8 +42,11 @@ public sealed class UsbReplugReconnector
     /// <summary>How long after the drop the cable can come back and still be connected.</summary>
     internal static readonly TimeSpan Window = TimeSpan.FromMinutes(2);
 
-    /// <summary>The time between two reads of the port names.</summary>
-    internal static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(1);
+    /// <summary>
+    /// The time between two reads of the port names. Short, because the user looks at the screen
+    /// while the board comes back; a read of the names opens no port and is cheap.
+    /// </summary>
+    internal static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(250);
 
     /// <summary>The longest the discovery pass that identifies a returned board may take.</summary>
     private static readonly TimeSpan IdentifyTimeout = TimeSpan.FromSeconds(10);
@@ -58,12 +64,20 @@ public sealed class UsbReplugReconnector
 
     /// <summary>One dropped device the reconnector waits for.</summary>
     private sealed class PendingReplug(
-        string serialNumber, string portName, DateTime deadline, Action<IStreamingDevice> onReconnected)
+        string serialNumber,
+        string portName,
+        DateTime deadline,
+        Action<IStreamingDevice> onReconnected,
+        Action? onGaveUp)
     {
         public string SerialNumber { get; } = serialNumber;
         public string PortName { get; } = portName;
         public DateTime Deadline { get; } = deadline;
         public Action<IStreamingDevice> OnReconnected { get; } = onReconnected;
+        public Action? OnGaveUp { get; } = onGaveUp;
+
+        /// <summary>When the port was first seen back, for the time a reconnect takes (log only).</summary>
+        public DateTime? PortBackAt { get; set; }
 
         /// <summary>
         /// The port was seen absent at least once. A drop that leaves the port in place (repeated
@@ -119,12 +133,19 @@ public sealed class UsbReplugReconnector
     /// the same board replaces the first watch.
     /// </summary>
     /// <param name="dropped">The device the drop teardown removed.</param>
-    /// <param name="onReconnected">Called on the UI thread with the new, connected device.</param>
+    /// <param name="onReconnected">
+    /// Called on the UI thread with the connected device: the one the reconnector connected, or the
+    /// one the user connected by another path.
+    /// </param>
+    /// <param name="onGaveUp">
+    /// Called on the UI thread when the watch ends without the board: the window ended, another
+    /// board came back on the port, or the loop failed.
+    /// </param>
     /// <returns>
     /// False, and nothing is watched, for a device that is not on USB or that has no serial number
     /// or port name: without them the same board cannot be found again.
     /// </returns>
-    public bool Watch(IStreamingDevice dropped, Action<IStreamingDevice> onReconnected)
+    public bool Watch(IStreamingDevice dropped, Action<IStreamingDevice> onReconnected, Action? onGaveUp = null)
     {
         if (dropped is not SerialStreamingDevice serialDevice
             || string.IsNullOrWhiteSpace(serialDevice.DeviceSerialNo)
@@ -134,7 +155,7 @@ public sealed class UsbReplugReconnector
         }
 
         var watch = new PendingReplug(
-            serialDevice.DeviceSerialNo, serialDevice.PortName, _utcNow() + Window, onReconnected);
+            serialDevice.DeviceSerialNo, serialDevice.PortName, _utcNow() + Window, onReconnected, onGaveUp);
 
         // Core reports a USB drop when its port is gone, so the port is usually absent here. Record
         // that now: a user who plugs the cable in again before the first pass must still be seen
@@ -177,7 +198,12 @@ public sealed class UsbReplugReconnector
         {
             // Fire-and-forget: nothing awaits this task, so a fault must end here, not vanish.
             AppLogger.Instance.Error(ex, "The USB reconnect watch failed; the user must connect the device again.");
+            var ended = _watches.ToList();
             _watches.Clear();
+            foreach (var watch in ended)
+            {
+                GiveUp(watch);
+            }
         }
         finally
         {
@@ -190,9 +216,22 @@ public sealed class UsbReplugReconnector
     {
         var now = _utcNow();
         var connected = _connectedDevices();
-        _watches.RemoveAll(w =>
-            now > w.Deadline
-            || connected.Any(d => DeviceSerials.SameDevice(d.DeviceSerialNo, w.SerialNumber)));
+        foreach (var watch in _watches.ToList())
+        {
+            var byHand = connected.FirstOrDefault(d => DeviceSerials.SameDevice(d.DeviceSerialNo, watch.SerialNumber));
+            if (byHand is not null)
+            {
+                _watches.Remove(watch);
+                watch.OnReconnected(byHand);
+            }
+            else if (now > watch.Deadline)
+            {
+                _watches.Remove(watch);
+                AppLogger.Instance.Information(
+                    $"The USB port {watch.PortName} did not bring the device back within {Window.TotalMinutes:0} min; the watch ended.");
+                GiveUp(watch);
+            }
+        }
 
         if (_watches.Count == 0)
         {
@@ -210,6 +249,7 @@ public sealed class UsbReplugReconnector
 
             if (watch.PortWasGone)
             {
+                watch.PortBackAt ??= now;
                 await TryReconnectAsync(watch);
             }
         }
@@ -222,10 +262,14 @@ public sealed class UsbReplugReconnector
     {
         // Identity before the connect: the connect clears the board's channel set and lists it, and
         // neither may happen to a board the user did not ask for.
+        var identifying = Stopwatch.StartNew();
         var device = await _identify(watch.PortName);
+        var identifyMs = identifying.ElapsedMilliseconds;
         if (device is null)
         {
             // Nothing answered yet: the board can still be starting up. The next pass asks again.
+            AppLogger.Instance.Information(
+                $"The USB port {watch.PortName} came back, but no device answered discovery ({identifyMs} ms); trying again.");
             return;
         }
 
@@ -234,12 +278,17 @@ public sealed class UsbReplugReconnector
             AppLogger.Instance.Information(
                 $"The USB port {watch.PortName} came back with a different device; it is not connected.");
             _watches.Remove(watch);
+            GiveUp(watch);
             return;
         }
 
+        var connecting = Stopwatch.StartNew();
         var result = await _connect(device);
+        var connectMs = connecting.ElapsedMilliseconds;
         if (result.Status != DAQiFiConnectionStatus.Connected)
         {
+            // Every failed connect is retried until the window ends. That includes a connect that
+            // waited for the dropped device's transport to finish closing and gave up.
             AppLogger.Instance.Information(
                 $"The USB port {watch.PortName} came back, but the connect ended {result.Status}; trying again.");
             return;
@@ -257,9 +306,25 @@ public sealed class UsbReplugReconnector
             return;
         }
 
+        // The stages, so that a slow reconnect shows where its time went: the wait from the first
+        // pass that saw the port back, the discovery pass that identified the board, the connect.
+        var sincePortBack = watch.PortBackAt is { } back ? (_utcNow() - back).TotalMilliseconds : 0;
         AppLogger.Instance.Information(
-            $"{DeviceLabels.For(device)} connected again on {watch.PortName} after its cable came back.");
+            $"{DeviceLabels.For(device)} connected again on {watch.PortName} after its cable came back " +
+            $"({sincePortBack:0} ms since the port was seen back; last discovery {identifyMs} ms, connect {connectMs} ms).");
         watch.OnReconnected(device);
+    }
+
+    private static void GiveUp(PendingReplug watch)
+    {
+        try
+        {
+            watch.OnGaveUp?.Invoke();
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Instance.Error(ex, "Could not update the notice after the USB reconnect watch ended.");
+        }
     }
 
     /// <summary>
