@@ -150,6 +150,25 @@ public sealed class DeviceLogsImportOutcomeTests : IDisposable
     }
 
     /// <summary>
+    /// The user disconnected the device during the import (#890): no dialog, and the inline notice
+    /// says that the import stopped because the device was disconnected.
+    /// </summary>
+    [Fact]
+    public async Task A_disconnect_by_the_user_says_the_import_stopped_without_a_dialog()
+    {
+        var (vm, importer) = await PaneWithOneFile();
+        var device = (RecordingStreamingDevice)vm.SelectedDevice;
+        importer.Failures[TheFile] = new SdCardImportDisconnectedException(TheFile);
+        importer.OnImport = _ => device.IsConnected = false;
+
+        await vm.ImportFileCommand.ExecuteAsync(vm.DeviceFiles[0]);
+
+        Assert.Empty(_dialogs.Shown);
+        Assert.Contains(SdCardFailureClassifier.DISCONNECTED_DURING_IMPORT_GUIDANCE, vm.ImportOutcomeMessage);
+        Assert.DoesNotContain("lost", vm.ImportOutcomeMessage, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
     /// A failure the drop does not explain keeps its dialog, also when the device is gone. Here
     /// the download finished, the device then disconnected, and the local save failed: the user
     /// must still read how to recover from the storage error on the desktop.

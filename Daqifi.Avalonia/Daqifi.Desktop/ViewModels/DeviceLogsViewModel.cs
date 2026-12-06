@@ -1219,11 +1219,12 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
-    /// Whether an import failed because the link to its device was lost: the importer's
-    /// transport-closed stall (#890), or the refusal of a device that is not connected.
+    /// Whether an import failed because its device went away: the importer's transport-closed
+    /// stall or its report of a DISCONNECT (#890), or the refusal of a device that is not connected.
     /// </summary>
     private static bool IsConnectionLoss(Exception ex) =>
         ex is SdCardTransferStalledException { Reason: SdCardTransferStallReason.TransportClosed }
+            or SdCardImportDisconnectedException
             or Daqifi.Core.Device.DeviceNotConnectedException;
 
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.ApplyFailureState

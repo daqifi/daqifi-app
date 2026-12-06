@@ -191,18 +191,22 @@ public class SerialStreamingDevice : AbstractStreamingDevice, IWifiChipInfoProvi
         base.CleanupConnection();
 
         // Clean up transport (this handles the actual serial port)
-        if (_transport != null)
+        var transport = _transport;
+        _transport = null;
+        if (transport != null)
         {
-            try
+            ReleaseConnectionPart(() =>
             {
-                // Dispose closes the port; Core 2.0 has no synchronous Disconnect on the transport.
-                _transport.Dispose();
-            }
-            catch (Exception ex)
-            {
-                AppLogger.Warning(ex, "Error disconnecting transport during cleanup");
-            }
-            _transport = null;
+                try
+                {
+                    // Dispose closes the port; Core 2.0 has no synchronous Disconnect on the transport.
+                    transport.Dispose();
+                }
+                catch (Exception ex)
+                {
+                    AppLogger.Warning(ex, "Error disconnecting transport during cleanup");
+                }
+            });
         }
 
         // Note: Port cleanup is now handled by transport

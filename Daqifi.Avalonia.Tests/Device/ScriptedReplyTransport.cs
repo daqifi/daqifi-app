@@ -43,6 +43,9 @@ internal sealed class ScriptedReplyTransport(Func<string, byte[]?> reply) : Stre
             : null);
     }
 
+    /// <summary>What this transport answers to <paramref name="command"/>, so a test can extend a script.</summary>
+    public byte[]? ReplyFor(string command) => reply(command);
+
     /// <summary>Every command line written so far, in order.</summary>
     public IReadOnlyList<string> Commands
     {

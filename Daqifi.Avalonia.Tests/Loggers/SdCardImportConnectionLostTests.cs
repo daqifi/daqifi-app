@@ -106,12 +106,27 @@ public sealed class SdCardImportConnectionLostTests : IDisposable
         await downloading.Task.WaitAsync(Promptly);
 
         device.DisconnectByUser();
-        var stalled = await Assert.ThrowsAsync<SdCardTransferStalledException>(() => import.WaitAsync(Promptly));
+        var stopped = await Assert.ThrowsAsync<SdCardImportDisconnectedException>(() => import.WaitAsync(Promptly));
 
-        Assert.Equal(SdCardTransferStallReason.TransportClosed, stalled.Reason);
+        Assert.Equal(FileName, stopped.FileName);
         Assert.Equal(0, device.PropertyChangedHandlerCount);
         using var context = Factory().CreateDbContext();
         Assert.Empty(context.Sessions.AsNoTracking().ToList());
+    }
+
+    /// <summary>
+    /// The user chose to disconnect, so the message says the import stopped because the device
+    /// was disconnected, not that the connection was lost.
+    /// </summary>
+    [Fact]
+    public void A_disconnect_by_the_user_is_not_called_a_lost_connection()
+    {
+        var failure = SdCardFailureClassifier.Classify(new SdCardImportDisconnectedException(FileName));
+
+        Assert.Equal(SdCardFailureClassifier.DISCONNECTED_DURING_IMPORT_GUIDANCE, failure.Guidance);
+        Assert.DoesNotContain("lost", failure.Guidance, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Power-cycle", failure.Guidance, StringComparison.OrdinalIgnoreCase);
+        Assert.True(failure.IsExpectedDeviceCondition);
     }
 
     /// <summary>

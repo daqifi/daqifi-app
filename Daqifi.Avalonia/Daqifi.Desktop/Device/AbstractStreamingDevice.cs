@@ -893,6 +893,9 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     {
         LastConnectError = null;
 
+        // A new session: its cleanup releases on the calling thread again (#890).
+        _lostDuringSdOperation = false;
+
         // Ensure any previous connection state is cleaned up first
         CleanupConnection();
 
@@ -1165,23 +1168,26 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
         UnsubscribeCoreDeviceEvents(coreDevice);
 
-        try
+        ReleaseConnectionPart(() =>
         {
-            coreDevice.Disconnect();
-        }
-        catch (Exception ex)
-        {
-            AppLogger.Warning(ex, "Error disconnecting Core device during cleanup");
-        }
+            try
+            {
+                coreDevice.Disconnect();
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Warning(ex, "Error disconnecting Core device during cleanup");
+            }
 
-        try
-        {
-            coreDevice.Dispose();
-        }
-        catch (Exception ex)
-        {
-            AppLogger.Warning(ex, "Error disposing Core device during cleanup");
-        }
+            try
+            {
+                coreDevice.Dispose();
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Warning(ex, "Error disposing Core device during cleanup");
+            }
+        });
 
         CoreDevice = null;
 
@@ -1193,6 +1199,41 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         // CoreDevice is now null, so IsConnected reads false. The explicit-disconnect path
         // unsubscribes StatusChanged before cleanup, so notify here to cover teardown (issue #3).
         RaiseIsConnectedChanged();
+    }
+
+    /// <summary>
+    /// Set when Core reports the connection lost while an SD file operation runs, and cleared by
+    /// the next <see cref="Connect"/> (#890).
+    /// </summary>
+    private volatile bool _lostDuringSdOperation;
+
+    /// <summary>The release steps that run off the calling thread, in order.</summary>
+    private Task _releaseQueue = Task.CompletedTask;
+
+    /// <summary>
+    /// Runs one step of releasing the Core device and its transport. Subclasses release their
+    /// transport through this too, so it is closed after the Core device in every case.
+    /// </summary>
+    /// <remarks>
+    /// After a drop during an SD file operation the steps run in order on the pool, not on the
+    /// calling thread (#890). Core's <c>Disconnect</c> waits for the operation lock, and Core
+    /// leaves a cancelled download's worker holding it until its parked read returns. The drop
+    /// teardown runs on the UI thread, so a USB unplug during an SD import froze the app for
+    /// about 2 s (18.5 s before the import cancelled its download). The transport is gone, so
+    /// nothing is waiting on this release. Any other cleanup releases on the calling thread, as
+    /// before, so a reconnect never races a port that is still closing.
+    /// </remarks>
+    /// <param name="release">The step. It must catch its own exceptions.</param>
+    protected void ReleaseConnectionPart(Action release)
+    {
+        if (!_lostDuringSdOperation)
+        {
+            release();
+            return;
+        }
+
+        _releaseQueue = _releaseQueue.ContinueWith(
+            _ => release(), CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
     }
 
     /// <summary>
@@ -1417,6 +1458,10 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             RaiseIsConnectedChanged();
             return;
         }
+
+        // Before ConnectionLost below: the SD operation ends when its subscriber cancels it, and
+        // the teardown that event starts must still know that one was running (#890).
+        _lostDuringSdOperation = Volatile.Read(ref _sdOperationsInFlight) > 0;
 
         OnConnectionLost();
 

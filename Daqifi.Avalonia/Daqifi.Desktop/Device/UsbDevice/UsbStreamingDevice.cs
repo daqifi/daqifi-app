@@ -113,16 +113,20 @@ public class UsbStreamingDevice : AbstractStreamingDevice
         // Unsubscribe Core device events and dispose the Core device first.
         base.CleanupConnection();
 
-        try
+        var transport = _transport;
+        ReleaseConnectionPart(() =>
         {
-            // Off the caller's context: a transport's async disconnect must not resume on a UI
-            // thread that this call is blocking.
-            Task.Run(() => _transport.DisconnectAsync()).GetAwaiter().GetResult();
-        }
-        catch (Exception ex)
-        {
-            AppLogger.Warning(ex, "Error disconnecting USB transport during cleanup");
-        }
+            try
+            {
+                // Off the caller's context: a transport's async disconnect must not resume on a UI
+                // thread that this call is blocking.
+                Task.Run(() => transport.DisconnectAsync()).GetAwaiter().GetResult();
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Warning(ex, "Error disconnecting USB transport during cleanup");
+            }
+        });
     }
 
     /// <summary>

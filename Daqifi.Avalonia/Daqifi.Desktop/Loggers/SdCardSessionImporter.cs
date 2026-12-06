@@ -422,7 +422,14 @@ public class SdCardSessionImporter : ISdCardSessionImporter
             }
         }
 
-        void OnConnectionLost(object? sender, ConnectionLostEventArgs e) => CancelOnDrop();
+        // A drop raises ConnectionLost before anything cancels the download; the user's
+        // DISCONNECT never raises it. So this tells the two apart for the message.
+        var dropped = false;
+        void OnConnectionLost(object? sender, ConnectionLostEventArgs e)
+        {
+            Volatile.Write(ref dropped, true);
+            CancelOnDrop();
+        }
 
         void OnPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
         {
@@ -470,6 +477,7 @@ public class SdCardSessionImporter : ISdCardSessionImporter
             // A drop just before the subscriptions raised no event here, so ask once.
             if (!device.IsConnected)
             {
+                Volatile.Write(ref dropped, true);
                 connectionLostCts.Cancel();
             }
 
@@ -477,9 +485,14 @@ public class SdCardSessionImporter : ISdCardSessionImporter
         }
         catch (Exception ex) when (connectionLostCts.IsCancellationRequested && !ct.IsCancellationRequested)
         {
-            // Whatever the download threw after the connection dropped (the cancel above, a
-            // transport fault, a stall), the drop is the cause. The user must be told that, not
-            // that the device stopped responding. A user cancel still wins.
+            // Whatever the download threw after the device went away (the cancel above, a
+            // transport fault, a stall), that is the cause. The user must be told that, not that
+            // the device stopped responding. A user cancel still wins.
+            if (!Volatile.Read(ref dropped))
+            {
+                throw new SdCardImportDisconnectedException(fileName, ex);
+            }
+
             throw new SdCardTransferStalledException(
                 fileName,
                 Volatile.Read(ref bytesReceived),
