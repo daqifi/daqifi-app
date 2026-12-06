@@ -51,9 +51,8 @@ public static class WifiSettingsRule
 
         // Typing a straight ' instead would name a different network, so the only fix for a
         // character the device cannot send is a new name on the network itself.
-        return DescribeCharacters(ssid, "network name",
-                   "Give the network a name without it. For an iPhone hotspot, change the name " +
-                   "in the iPhone's Settings, General, About.")
+        return DescribeCharacters(ssid, "network name", "Rename the network with",
+                   " For an iPhone hotspot, change the iPhone's name in Settings, General, About.")
                ?? (ssid.Length > SsidMaxLength
                    ? $"The network name is too long. Use {SsidMaxLength} characters or fewer."
                    : null);
@@ -76,7 +75,7 @@ public static class WifiSettingsRule
             return $"Enter a password of {PasswordMinLength} to {PasswordMaxLength} characters.";
         }
 
-        return DescribeCharacters(password, "password", "Change the network's password.")
+        return DescribeCharacters(password, "password", "Change the network's password to use")
                ?? (password.Length is < PasswordMinLength or > PasswordMaxLength
                    ? $"A WPA password must have {PasswordMinLength} to {PasswordMaxLength} characters."
                    : null);
@@ -84,15 +83,15 @@ public static class WifiSettingsRule
 
     // Characters before length: an iPhone hotspot name has the right length, and its apostrophe
     // (U+2019) is the thing the user has to change.
-    private static string? DescribeCharacters(string value, string what, string remedy)
+    private static string? DescribeCharacters(string value, string what, string remedy, string note = "")
     {
         foreach (var rune in value.EnumerateRunes())
         {
             if (rune.Value is '"' or < 0x20 or > 0x7E)
             {
                 var shown = Rune.IsControl(rune) ? "a hidden control character" : $"'{rune}'";
-                return $"The device cannot use a {what} that contains {shown}. It can use only the " +
-                       $"letters A to Z, digits, spaces and standard keyboard symbols except \". {remedy}";
+                return $"The device cannot use {shown} in a {what}. {remedy} only the letters A to Z, " +
+                       $"digits, spaces and keyboard symbols other than \".{note}";
             }
         }
 
