@@ -227,9 +227,21 @@ public static class App
             var statusWindow = new MigrationStatusWindow();
             statusWindow.Show();
 
-            DatabaseMigrator.ApplyMigrations(contextFactory, DatabasePath);
-
-            statusWindow.Close();
+            try
+            {
+                // Off the UI thread, so the window keeps drawing and can say why it waits (#849).
+                var migration = Task.Run(() => DatabaseMigrator.ApplyMigrations(
+                    contextFactory,
+                    DatabasePath,
+                    waitingForOtherProcess: () => Dispatcher.UIThread.Post(statusWindow.ShowWaitingForOtherProcess)));
+                MigrationStatusWindow.WaitWhileResponsive(migration);
+                migration.GetAwaiter().GetResult();
+            }
+            finally
+            {
+                // Also on a failure: whatever reports it must not sit behind a topmost window.
+                statusWindow.Close();
+            }
 
             desktop.ShutdownMode = ShutdownMode.OnLastWindowClose;
         }
