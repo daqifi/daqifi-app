@@ -183,9 +183,10 @@ public sealed class PlotModelFactory
     /// </param>
     /// <param name="plotModel">The live main plot model the legend item invalidates on visibility changes.</param>
     /// <param name="databaseLogger">Logger the legend item uses to sync minimap series visibility, or null to skip that sync.</param>
-    /// <param name="deviceName">
-    /// The device name stored with the samples ("Nq1"). With the serial it makes the device label
-    /// the legend and the tracker show (<see cref="DeviceLabels.ForStored"/>, issue #836).
+    /// <param name="deviceLabel">
+    /// The device label the legend and the tracker show ("Nyquist 1 E898", issue #836): the label
+    /// the session stored, or one made from the stored name and serial
+    /// (<see cref="DeviceLabels.ForStored"/>). Null makes it from the serial alone.
     /// </param>
     /// <returns>The configured series and its legend item.</returns>
     // @port: Daqifi.Desktop.Logger.PlotModelFactory.CreateChannelSeries
@@ -196,9 +197,9 @@ public sealed class PlotModelFactory
         string color,
         PlotModel plotModel,
         DatabaseLogger? databaseLogger,
-        string? deviceName = null)
+        string? deviceLabel = null)
     {
-        var deviceLabel = DeviceLabels.ForStored(deviceName, deviceSerialNo);
+        deviceLabel ??= DeviceLabels.ForStored(null, deviceSerialNo);
         // The label goes into a format string, so a brace in a stored name must not read as a placeholder.
         var trackerLabel = deviceLabel.Replace("{", "{{").Replace("}", "}}");
 

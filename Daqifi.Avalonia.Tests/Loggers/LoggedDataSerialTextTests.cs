@@ -1,5 +1,6 @@
 using System.Text;
 using Daqifi.Desktop.Channel;
+using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Loggers;
 using Microsoft.EntityFrameworkCore;
@@ -94,6 +95,36 @@ public sealed class LoggedDataSerialTextTests : IDisposable
         AssertLoggedDataShows(1, "Nyquist 1 E898");
     }
 
+    /// <summary>
+    /// Issue #836 review: an SD import from before Core 2.0 stored the header's padded hex text
+    /// (<c>0000000000000400</c>). Read as decimal it would show <c>0190</c>; it shows its own tail,
+    /// as before, and the tooltip shows the stored hex unchanged.
+    /// </summary>
+    [Fact]
+    public void An_old_import_that_stored_a_padded_hex_serial_keeps_its_tail()
+    {
+        AddLiveSample(1, "Nyquist 1", "0000000000000400");
+
+        AssertLoggedDataShows(1, "Nyquist 1 0400");
+        Assert.Equal("0000000000000400", new DeviceLegendGroup("0000000000000400").SerialDisplay);
+    }
+
+    /// <summary>A label the session stored at its start wins over the one made from the stored name.</summary>
+    [Fact]
+    public void The_rate_line_prefers_the_label_the_session_stored()
+    {
+        var session = new LoggingSession
+        {
+            DeviceMetadata =
+            [
+                new SessionDeviceMetadata { DeviceSerialNo = BenchDecimal, DeviceName = "DAQiFi-95AC", DeviceLabel = "Kiln rig", SamplingFrequencyHz = 100 },
+                new SessionDeviceMetadata { DeviceSerialNo = "9090642310508636305", DeviceName = "Nq1", SamplingFrequencyHz = 1000 },
+            ],
+        };
+
+        Assert.Equal("Kiln rig: 100 Hz · Nyquist 1 E891: 1 kHz", session.FrequencyDisplay);
+    }
+
     /// <summary>The session list's rate line names each device of a multi-device session by its label.</summary>
     [Fact]
     public void A_multi_device_session_names_each_rate_by_the_device_label()
@@ -129,8 +160,8 @@ public sealed class LoggedDataSerialTextTests : IDisposable
         var (series, legendItem) = new PlotModelFactory().CreateChannelSeries(
             "AI0", "AB12", Daqifi.Core.Channel.ChannelType.Analog, "#FFD32F2F", new PlotModel(), null, "Rig {1}");
 
-        Assert.Equal("Rig {1} AB12", legendItem.DeviceLabel);
-        Assert.StartsWith("AI0 (Rig {{1}} AB12)\n", series.TrackerFormatString);
+        Assert.Equal("Rig {1}", legendItem.DeviceLabel);
+        Assert.StartsWith("AI0 (Rig {{1}})\n", series.TrackerFormatString);
     }
 
     private void AssertLoggedDataShows(int sessionId, string expectedLabel)
@@ -139,7 +170,7 @@ public sealed class LoggedDataSerialTextTests : IDisposable
             new SessionDataRepository(Factory(), new RecordingAppLogger()).LoadInitialSession(sessionId).Channels);
         var (series, legendItem) = new PlotModelFactory().CreateChannelSeries(
             channel.ChannelName, channel.DeviceSerialNo, channel.Type, channel.Color, new PlotModel(), null,
-            channel.DeviceName);
+            DeviceLabels.ForStored(channel.DeviceName, channel.DeviceSerialNo));
         var group = new DeviceLegendGroup(legendItem.DeviceSerialNo, legendItem.DeviceLabel);
 
         Assert.Equal(expectedLabel, legendItem.DeviceLabel);

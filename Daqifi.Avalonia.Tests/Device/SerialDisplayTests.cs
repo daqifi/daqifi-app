@@ -44,6 +44,21 @@ public class SerialDisplayTests
         Assert.Equal(expected, DeviceSerials.ToDisplay(stored));
     }
 
+    /// <summary>
+    /// Issue #836 review: 16 digits with a leading zero is the firmware's padded hex, as an SD import
+    /// stored it before Core 2.0. Core never writes a decimal serial that way, so it shows unchanged.
+    /// </summary>
+    [Theory]
+    [InlineData("0000000000000400", "0000000000000400")]
+    [InlineData("07e2815916200e89", "07E2815916200E89")]
+    // Not 16 characters, or not hex: read as before.
+    [InlineData("000000000000400", "0000000000000190")]
+    [InlineData("0000000000000-40", "0000000000000-40")]
+    public void A_padded_hex_serial_is_shown_unchanged(string stored, string expected)
+    {
+        Assert.Equal(expected, DeviceSerials.ToDisplay(stored));
+    }
+
     [Theory]
     // Not numbers at all: a USB descriptor, a placeholder, a test fixture.
     [InlineData("SN-0001")]

@@ -42,9 +42,9 @@ public partial class LoggedSeriesLegendItem : ObservableObject
 
     /// <summary>
     /// The device label the statistics row shows beside the channel ("Nyquist 1 E898"), the rule
-    /// the live screens use (<see cref="DeviceLabels.ForStored"/>, issue #836). Set by
-    /// <see cref="PlotModelFactory.CreateChannelSeries"/> from the stored device name; without
-    /// one it is made from the serial alone.
+    /// the live screens use (issue #836). Set by <see cref="PlotModelFactory.CreateChannelSeries"/>
+    /// from the label the session stored, or from the stored device name and serial
+    /// (<see cref="DeviceLabels.ForStored"/>); without either it is made from the serial alone.
     /// </summary>
     // Replaces the upstream TruncatedSerialNo ("...4104", the decimal serial's tail).
     public string DeviceLabel { get; init; }

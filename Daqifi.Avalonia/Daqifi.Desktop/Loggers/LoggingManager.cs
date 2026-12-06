@@ -1045,6 +1045,8 @@ public partial class LoggingManager : ObservableObject
                 LoggingSessionID = sessionId,
                 DeviceSerialNo = device.DeviceSerialNo,
                 DeviceName = device.Name ?? string.Empty,
+                // The name the live screens show, kept for Logged Data (issue #836).
+                DeviceLabel = device.ShortLabel,
                 SamplingFrequencyHz = device.StreamingFrequency,
                 // After FixRecordedNames, so each name is the one this device's samples will carry.
                 Channels = SessionDeviceMetadata.SerializeChannels(subscribedChannelsSnapshot

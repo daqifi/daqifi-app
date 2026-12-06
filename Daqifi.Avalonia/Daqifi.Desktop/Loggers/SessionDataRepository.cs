@@ -541,6 +541,35 @@ public sealed class SessionDataRepository
 
     #region Session metadata
     /// <summary>
+    /// Loads the device labels a session stored when it started
+    /// (<see cref="SessionDeviceMetadata.DeviceLabel"/>, issue #836). Empty for a session recorded
+    /// before that column existed and for an import; the legend then makes each label from the
+    /// stored name and serial.
+    /// </summary>
+    /// <param name="sessionId">The session whose device labels to load.</param>
+    /// <returns>Map of device serial number to its stored label.</returns>
+    public Dictionary<string, string> LoadSessionDeviceLabels(int sessionId)
+    {
+        var result = new Dictionary<string, string>();
+        try
+        {
+            using var context = _loggingContext.CreateDbContext();
+            foreach (var entry in context.SessionDeviceMetadata.AsNoTracking()
+                         .Where(m => m.LoggingSessionID == sessionId && m.DeviceLabel != null && m.DeviceLabel != "")
+                         .Select(m => new { m.DeviceSerialNo, m.DeviceLabel })
+                         .ToList())
+            {
+                result[entry.DeviceSerialNo] = entry.DeviceLabel!;
+            }
+        }
+        catch (Exception ex)
+        {
+            _appLogger.Error(ex, "Failed to load the stored device labels");
+        }
+        return result;
+    }
+
+    /// <summary>
     /// Loads per-device sampling frequency for a session from <c>SessionDeviceMetadata</c>.
     /// Returns an empty dictionary for legacy sessions logged before metadata was persisted —
     /// the legend will simply omit the frequency line for those.
