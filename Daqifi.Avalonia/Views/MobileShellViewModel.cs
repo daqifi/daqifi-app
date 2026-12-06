@@ -15,6 +15,7 @@ using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Device.WiFiDevice;
+using Daqifi.Desktop.Models;
 using ChannelType = Daqifi.Core.Channel.ChannelType;
 // Disambiguates our logger's level enum from the Sentry.BreadcrumbLevel that the
 // Sentry package brings into scope globally.
@@ -305,10 +306,172 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
     // Shared sample rate (Hz) for every enabled channel; DAQiFi streams all
     // enabled channels at one rate. Starts at the desktop default (#770), which
     // must stay one of AvailableRates or the picker shows no selection.
-    public int[] AvailableRates { get; } = [10, 50, 100, 200, 500, 1000];
+    private static readonly int[] StandardRates = [10, 50, 100, 200, 500, 1000];
+
+    /// <summary>
+    /// The rates the picker offers: <see cref="StandardRates"/>, plus the requested rate when a
+    /// profile set one that is not standard (for example 250 Hz), so the picker shows the exact rate
+    /// the next start uses (#770).
+    /// </summary>
+    public ObservableCollection<int> AvailableRates { get; } = new(StandardRates);
 
     [ObservableProperty]
     private int _sampleRate = AbstractStreamingDevice.DefaultStreamingFrequency;
+
+    /// <summary>
+    /// Set while the shell itself puts a rate on the picker (the remembered rate on connect, or a
+    /// rate a profile put on the device), which is not a choice.
+    /// </summary>
+    private bool _applyingRememberedRate;
+
+    /// <summary>
+    /// The rate every start of this connection asks for. Set by the connect (the remembered rate,
+    /// or else the picker rate), by a pick, and by a profile activation, whichever came last: the
+    /// order is the default, then the remembered rate, then a profile, and a pick after a profile
+    /// is the newer choice (#770). The picker cannot always show it, because it offers only a few
+    /// rates.
+    /// </summary>
+    /// <remarks>
+    /// While no stream runs, the shell keeps the device rate equal to this value. A profile
+    /// activation writes the device rate directly, and a change is how the shell sees it; with the
+    /// two kept equal, a profile at the rate the device already holds raises no change and needs
+    /// none, because this value is already that rate.
+    /// </remarks>
+    private int _requestedRate = AbstractStreamingDevice.DefaultStreamingFrequency;
+
+    /// <summary>
+    /// Set while the shell itself writes the device rate: the connect, a pick, the start (which
+    /// also lowers the rate to the cap of the enabled channel set) and the restore after a stream.
+    /// None of these is a profile.
+    /// </summary>
+    private bool _shellWritesDeviceRate;
+
+    private DaqifiSettings? _streamingFrequencyMemory;
+
+    /// <summary>
+    /// Where the rate the user picks is remembered for the next connect (#770), as on the desktop.
+    /// <see cref="DaqifiSettings.Instance"/>, resolved on first use because its constructor reads a
+    /// file; a test sets its own.
+    /// </summary>
+    internal DaqifiSettings StreamingFrequencyMemory
+    {
+        get => _streamingFrequencyMemory ??= DaqifiSettings.Instance;
+        set => _streamingFrequencyMemory = value;
+    }
+
+    // A rate the user picks is the rate the next start asks for, and it is remembered for the
+    // connected device and as the rate for a device with none remembered (#770).
+    partial void OnSampleRateChanged(int value)
+    {
+        if (_applyingRememberedRate) { return; }
+        _requestedRate = value;
+        StreamingFrequencyMemory.RememberStreamingFrequency(_connected?.DeviceSerialNo, value);
+        if (_connected is { } device && !IsStreaming)
+        {
+            WriteDeviceRate(device, value);
+        }
+    }
+
+    /// <summary>
+    /// Follows a rate that something other than the shell put on the connected device while no
+    /// stream runs: a profile activated in the Profiles pane. Every start asks for that rate, and
+    /// the picker shows it. It is not remembered as the user's choice.
+    /// </summary>
+    /// <remarks>
+    /// The request is taken at once, on the thread of the change, so a start that follows cannot
+    /// miss it. The picker is updated on the UI thread: the device rate can also change on Core's
+    /// thread (a lower ceiling at hydration), and <see cref="AvailableRates"/> is bound.
+    /// </remarks>
+    private void OnDeviceRateChangedElsewhere(AbstractStreamingDevice device)
+    {
+        if (_shellWritesDeviceRate || IsStreaming) { return; }
+
+        var hz = device.StreamingFrequency;
+        _requestedRate = hz;
+        PostToUiThread(() =>
+        {
+            if (_requestedRate == hz) { ShowRateOnPicker(hz); }
+        });
+    }
+
+    /// <summary>
+    /// Selects <paramref name="hz"/> on the picker as the shell, not as a pick. A rate that is not
+    /// standard is added to <see cref="AvailableRates"/>, and an earlier one is removed, so the
+    /// user can still choose any standard rate over it. Call on the UI thread.
+    /// </summary>
+    private void ShowRateOnPicker(int hz)
+    {
+        if (!AvailableRates.Contains(hz))
+        {
+            var index = 0;
+            while (index < AvailableRates.Count && AvailableRates[index] < hz) { index++; }
+            AvailableRates.Insert(index, hz);
+        }
+
+        // Selected before an old extra is removed, so the picker never loses its selection.
+        _applyingRememberedRate = true;
+        try
+        {
+            SampleRate = hz;
+        }
+        finally
+        {
+            _applyingRememberedRate = false;
+        }
+
+        foreach (var extra in AvailableRates.Where(rate => rate != hz && !StandardRates.Contains(rate)).ToList())
+        {
+            AvailableRates.Remove(extra);
+        }
+    }
+
+    /// <summary>Writes the device rate as the shell, so the change is not taken for a profile.</summary>
+    private void WriteDeviceRate(AbstractStreamingDevice device, int hz)
+    {
+        _shellWritesDeviceRate = true;
+        try
+        {
+            device.StreamingFrequency = hz;
+        }
+        finally
+        {
+            _shellWritesDeviceRate = false;
+        }
+    }
+
+    /// <summary>
+    /// Puts the rate the user last chose for <paramref name="device"/> (or else for any device) on
+    /// the device before it is listed (#770). The order on every transport, and on the desktop, is
+    /// the remembered rate, then the listing, then a profile that applies when the device is
+    /// listed. The Android USB connector lists the device itself, so it puts the remembered rate on
+    /// first, through the same <see cref="ConnectionManager.ApplyRememberedStreamingFrequency"/>,
+    /// and a device that arrives here already listed is left as it is.
+    /// </summary>
+    private void ApplyRememberedRateBeforeListing(AbstractStreamingDevice device)
+    {
+        if (ConnectionManager.Instance.ConnectedDevices.Contains(device)) { return; }
+
+        _shellWritesDeviceRate = true;
+        try
+        {
+            ConnectionManager.ApplyRememberedStreamingFrequency(device, StreamingFrequencyMemory);
+        }
+        finally
+        {
+            _shellWritesDeviceRate = false;
+        }
+    }
+
+    /// <summary>
+    /// After the listing, the device holds the rate this connection starts at: the remembered rate
+    /// (held to the device maximum), or a profile that applied when the device was listed, or else
+    /// the default. It becomes the requested rate, and the picker shows it exactly.
+    /// </summary>
+    private void TakeRequestedRateFromDevice(AbstractStreamingDevice device)
+    {
+        _requestedRate = device.StreamingFrequency;
+        ShowRateOnPicker(_requestedRate);
+    }
 
     [RelayCommand]
     private void SelectAllChannels()
@@ -691,10 +854,15 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
         // because IsStreaming/Status below are set once and never revisited (#99).
         device.PropertyChanged -= OnConnectedDevicePropertyChanged;
         device.PropertyChanged += OnConnectedDevicePropertyChanged;
+        // The remembered rate goes on before the device is listed, as on the desktop: listing it
+        // is what lets a profile apply to it, and a profile comes after the remembered rate
+        // (#770).
+        ApplyRememberedRateBeforeListing(device);
         // Publish into the shared registry so the projected panes (Storage / Channels)
         // observe this device. Best-effort + idempotent (a USB device the connector
         // already registered is a no-op here).
         try { ConnectionManager.Instance.RegisterConnectedDevice(device); } catch { /* best-effort */ }
+        TakeRequestedRateFromDevice(device);
 
         // Populate the per-channel selection list (all on by default) before flipping
         // IsConnected so the selector shows with data.
@@ -744,8 +912,10 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
             return;
         }
 
+        // The connect, the last pick or the last profile, whichever came last.
+        var rate = _requestedRate;
         AppLogger.Instance.AddBreadcrumb(
-            "ui", $"Tapped Start streaming — {analog.Count} channel(s) at {SampleRate} Hz");
+            "ui", $"Tapped Start streaming — {analog.Count} channel(s) at {rate} Hz");
 
         // Power the acquisition subsystem before streaming — the documented DAQiFi handshake
         // (power on + channel enable + start). Our Core connect uses InitializeDevice=false,
@@ -768,6 +938,7 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
         // enumeration below SNAPSHOTS DataChannels — Core's SyncChannelsFromCore replaces that
         // list in place with Clear() + AddRange() from its own thread, and enumerating it live
         // throws InvalidOperationException.
+        _shellWritesDeviceRate = true;
         try
         {
             // Deselecting a channel between two streams did not actually turn it off. Stopping
@@ -806,7 +977,7 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
                 CountSamplesFrom(channel);
             }
 
-            device.StreamingFrequency = SampleRate;
+            device.StreamingFrequency = rate;
 
             // Open the recording session AFTER the rate is set (the session stores it as device
             // metadata) and BEFORE the device streams, so the first sample is recorded too. This is
@@ -844,6 +1015,17 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
             EndRecording();
             return;
         }
+        finally
+        {
+            // A start that left the device idle (it threw, the recording did not open, or the
+            // device did not enter streaming) may still have capped the rate. Put the requested
+            // rate back, as the end of a stream does, so a profile at the cap is still a change.
+            if (!device.IsStreaming)
+            {
+                device.StreamingFrequency = rate;
+            }
+            _shellWritesDeviceRate = false;
+        }
         IsStreaming = device.IsStreaming;
         if (!IsStreaming)
         {
@@ -866,7 +1048,7 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
                 ConnectionManager.ActiveChannelCount(device));
         }
         Status = IsStreaming
-            ? $"{(IsRecording ? "Recording" : "Streaming")} {analog.Count} channel(s) @ {SampleRate} Hz"
+            ? $"{(IsRecording ? "Recording" : "Streaming")} {analog.Count} channel(s) @ {device.StreamingFrequency} Hz"
             : "Device did not enter streaming.";
     }
 
@@ -883,6 +1065,13 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
     {
         if (!value)
         {
+            // The start may have lowered the device rate to the cap of its channel set. Put the
+            // requested rate back, so the device and the request agree again until the next start.
+            if (_connected is { } device)
+            {
+                WriteDeviceRate(device, _requestedRate);
+            }
+
             EndRecording();
             StreamingStopped?.Invoke();
         }
@@ -1237,6 +1426,15 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
                 }
                 break;
 
+            // Not gated on IsConnected: a profile can apply while the device is being listed,
+            // before the connect flips IsConnected.
+            case nameof(AbstractStreamingDevice.StreamingFrequency):
+                if (_connected is { } rateDevice)
+                {
+                    OnDeviceRateChangedElsewhere(rateDevice);
+                }
+                break;
+
             // The friendly name arrives with the first status frame, which can come after the
             // connect; the device bar follows it.
             case nameof(AbstractStreamingDevice.ShortLabel):
@@ -1474,9 +1672,20 @@ public partial class MobileDeviceItem : ObservableObject
     /// </summary>
     public IDeviceInfo Device { get; }
     public string Key { get; }
-    public string Name => string.IsNullOrWhiteSpace(Device.Name) ? "DAQiFi Device" : Device.Name;
+    /// <summary>
+    /// The row title: the label the device keeps after it connects ("Nyquist 1 E898"), when the
+    /// reply gives a known type and a serial, else the host name it reported (issue #816). The same
+    /// rule as the desktop connect dialog (<see cref="DeviceLabels.ForDiscovery(string?, Daqifi.Core.Device.DeviceType, string?, string)"/>).
+    /// </summary>
+    public string Name => DeviceLabels.ForDiscovery(null, Device.Type, Device.SerialNumber, HostName);
+
     public string Ip => Device.IpAddress?.ToString() ?? "";
-    public string Detail => $"{Ip}:{Device.Port}  •  tap to connect";
+
+    /// <summary>The grey line: the host name when the title no longer shows it, then the address.</summary>
+    public string Detail => $"{(Name == HostName ? "" : HostName + " · ")}{Ip}:{Device.Port}  •  tap to connect";
+
+    /// <summary>The host name from the discovery reply, or a placeholder when it sent none.</summary>
+    private string HostName => string.IsNullOrWhiteSpace(Device.Name) ? "DAQiFi Device" : Device.Name;
 
     [RelayCommand]
     private Task Connect() => _owner.ConnectAsync(this);

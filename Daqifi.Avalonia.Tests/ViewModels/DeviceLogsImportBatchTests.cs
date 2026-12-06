@@ -1,4 +1,5 @@
 using Daqifi.Avalonia.Tests.Device;
+using Daqifi.Core.Communication.Transport;
 using Daqifi.Core.Device.SdCard;
 using Daqifi.Desktop;
 using Daqifi.Desktop.Logger;
@@ -219,6 +220,27 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
         await vm.ImportAllFilesCommand.ExecuteAsync(null);
 
         Assert.Equal(SdCardState.NotPresent, vm.SdCardState);
+    }
+
+    /// <summary>
+    /// #815: after a card-wide failure the old rows are still in <c>DeviceFiles</c>, under the error
+    /// panel. A second Import All would only fail the same way, so the command asks for nothing.
+    /// The button is disabled too (<c>IsEnabled</c> binds <c>HasFiles</c>, pinned by the view tests).
+    /// </summary>
+    [Fact]
+    public async Task Import_all_asks_for_nothing_while_the_card_panel_shows_an_error()
+    {
+        var (vm, _, importer) = await PaneWithThreeFiles();
+        importer.Failures[FileB] = new TransportNotConnectedException();
+        await vm.ImportAllFilesCommand.ExecuteAsync(null);
+        Assert.Equal(SdCardState.Error, vm.SdCardState);
+        Assert.NotEmpty(vm.DeviceFiles);
+        var before = importer.Requested.Count;
+
+        await vm.ImportAllFilesCommand.ExecuteAsync(null);
+
+        Assert.Equal(before, importer.Requested.Count);
+        Assert.False(vm.HasFiles);
     }
 
     /// <summary>

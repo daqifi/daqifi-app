@@ -873,8 +873,26 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             if (RateChipDevice is not { } device) { return; }
 
             device.StreamingFrequency = value;
+
+            // The user's choice, as the device holds it, is the rate the next connect starts at
+            // (#770). Only this setter records it: a profile, the ceiling clamp and the start's
+            // channel-set cap write the device directly, so none of them replaces the choice.
+            StreamingFrequencyMemory.RememberStreamingFrequency(device.DeviceSerialNo, device.StreamingFrequency);
             OnPropertyChanged();
         }
+    }
+
+    private DaqifiSettings? _streamingFrequencyMemory;
+
+    /// <summary>
+    /// Where <see cref="SelectedStreamingFrequency"/> records the rate the user chose (#770).
+    /// <see cref="DaqifiSettings.Instance"/>, resolved on the first choice because its
+    /// constructor reads a file; a test sets its own.
+    /// </summary>
+    internal DaqifiSettings StreamingFrequencyMemory
+    {
+        get => _streamingFrequencyMemory ??= DaqifiSettings.Instance;
+        set => _streamingFrequencyMemory = value;
     }
 
     // WPF SystemParameters.WorkArea → the main window's screen working area (DIP-scaled).

@@ -23,6 +23,7 @@ using Avalonia.Threading;
 using Daqifi.Desktop;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Device.UsbDevice;
+using Daqifi.Desktop.Models;
 
 namespace Daqifi.Avalonia.Android.Usb;
 
@@ -196,8 +197,15 @@ public static class UsbDeviceConnector
             // throws an invalid-thread exception that unwinds into the catch below and
             // misreports a successful connect as a failure (audit #ec1ca58). The desktop
             // path already registers from the UI thread; this restores that invariant.
-            await Dispatcher.UIThread.InvokeAsync(
-                () => ConnectionManager.Instance.RegisterConnectedDevice(usbDevice));
+            //
+            // The remembered rate goes on first (#770): listing the device is what lets an active
+            // profile apply to it, and a profile comes after the remembered rate. This is the
+            // order the desktop connect and the mobile WiFi connect use.
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                ConnectionManager.ApplyRememberedStreamingFrequency(usbDevice, DaqifiSettings.Instance);
+                ConnectionManager.Instance.RegisterConnectedDevice(usbDevice);
+            });
             AppLogger.Instance.Information($"Registered USB device {name} (SN {usbDevice.DeviceSerialNo})");
             return usbDevice;
         }

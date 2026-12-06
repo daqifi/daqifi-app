@@ -62,6 +62,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     private IStreamingDevice? _connectivityWatchedDevice;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasWifiRefreshPrompt))]
     private bool _isBusy;
 
     // A refresh, an import and an import-all can overlap (on different devices, say), so busy is a
@@ -103,6 +104,8 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     [NotifyPropertyChangedFor(nameof(HasSdCardError))]
     [NotifyPropertyChangedFor(nameof(HasSdCardBusy))]
     [NotifyPropertyChangedFor(nameof(SdCardStatusLine))]
+    [NotifyPropertyChangedFor(nameof(HasWifiRefreshPrompt))]
+    [NotifyPropertyChangedFor(nameof(ConnectionTypeMessage))]
     private SdCardState _sdCardState = SdCardState.Unknown;
 
     [ObservableProperty]
@@ -201,6 +204,22 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         SelectedDevice is { IsConnected: true } device &&
         device.ConnectionType is ConnectionType.Usb or ConnectionType.Wifi;
 
+    /// <summary>
+    /// True when the app lists the card without a user action: on selection, and when the list goes
+    /// stale. Only over USB (#815). Each listing sends <c>SD:ENAble</c>, and <c>SD:ENAble</c> while a
+    /// WiFi reply is stalled is a known trigger for the board's WiFi going mute (daqifi-core#977,
+    /// daqifi-nyquist-firmware#881). Over WiFi the card is listed only when the user asks.
+    /// </summary>
+    private bool ListsAutomatically => CanAccessSdCard && SelectedDevice is { ConnectionType: ConnectionType.Usb };
+
+    /// <summary>
+    /// True when a WiFi device is connected and its card was not listed yet, so the pane asks the
+    /// user to refresh (#815). Not while an operation runs: the busy overlay says what is happening.
+    /// </summary>
+    public bool HasWifiRefreshPrompt =>
+        CanAccessSdCard && SelectedDevice is { ConnectionType: ConnectionType.Wifi } &&
+        SdCardState == SdCardState.Unknown && !IsBusy;
+
     /// <summary>True when the device has an OK SD card but no log files on it.</summary>
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.HasNoFiles
     public bool HasNoFiles => (DeviceFiles?.Any() != true) && CanAccessSdCard && SdCardState == SdCardState.Ok;
@@ -228,12 +247,15 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     // Kept consistent with CanAccessSdCard: a selected-but-disconnected device reports the drop
     // rather than a misleading "SD Card Access Available" (Qodo "Report disconnected devices
     // accurately"). The switch reads SelectedDevice exactly once (no double-read race).
+    // Kept consistent with the SD state too (#815): "SD Card Access Available" beside an SD card
+    // error, a missing card or a busy device contradicts the status line next to it.
     public string ConnectionTypeMessage => SelectedDevice switch
     {
         null => string.Empty,
         { IsConnected: false } => "Device disconnected - reconnect to access the SD card",
-        { ConnectionType: ConnectionType.Usb } => "USB Connected - SD Card Access Available",
-        _ => "WiFi Connected - SD Card Access Available",
+        { ConnectionType: var type } =>
+            (type == ConnectionType.Usb ? "USB Connected" : "WiFi Connected") +
+            (SdCardState is SdCardState.Ok or SdCardState.Unknown ? " - SD Card Access Available" : string.Empty),
     };
 
     /// <summary>
@@ -430,7 +452,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
         if (value != null)
         {
-            if (CanAccessSdCard)
+            if (ListsAutomatically)
             {
                 InitialRefreshTask = RefreshFilesAsync();
             }
@@ -620,7 +642,8 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
-    /// Refreshes the list if it is stale, on screen, and the device can list its card now.
+    /// Refreshes the list if it is stale, on screen, and the device can list its card now. Over
+    /// WiFi it drops the stale list and shows the refresh prompt instead (#815).
     /// </summary>
     /// <remarks>
     /// Never while the device logs or streams: the SD card and the stream share the device's SPI
@@ -642,6 +665,17 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             return;
         }
 
+        if (!ListsAutomatically)
+        {
+            // Over WiFi the card is not listed on its own (#815). A list that is out of date is
+            // dropped instead, so the pane asks for a refresh rather than show the old files.
+            _filesStale = false;
+            SdCardState = SdCardState.Unknown;
+            SdCardErrorMessage = string.Empty;
+            DeviceFiles.Clear();
+            return;
+        }
+
         StaleRefreshTask = RefreshFilesAsync();
     }
 
@@ -653,6 +687,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(HasSdCardError));
         OnPropertyChanged(nameof(HasSdCardBusy));
         OnPropertyChanged(nameof(HasFiles));
+        OnPropertyChanged(nameof(HasWifiRefreshPrompt));
         OnPropertyChanged(nameof(ConnectionTypeMessage));
         // SdCardStatusLine is now gated on CanAccessSdCard too, so re-raise it when the gate
         // flips (on close via the state reset below it also re-raises through SdCardState;
@@ -850,7 +885,9 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     {
         // Snapshot the device up front (see ImportFile).
         var device = SelectedDevice;
-        if (device == null || !CanAccessSdCard || DeviceFiles == null || !DeviceFiles.Any()) return;
+        // HasFiles, not only CanAccessSdCard: after a card-wide failure the old rows can still be in
+        // DeviceFiles under the error panel, and a second batch would only fail the same way (#815).
+        if (device == null || !HasFiles) return;
 
         var filesToImport = DeviceFiles.ToList();
         var outcome = new ImportAllOutcome { TotalCount = filesToImport.Count };

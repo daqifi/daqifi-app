@@ -34,6 +34,25 @@ public class DaqifiStreamingDevice : AbstractStreamingDevice
     // @port: Daqifi.Desktop.Device.WiFiDevice.DaqifiStreamingDevice.ConnectionType
     public override ConnectionType ConnectionType => ConnectionType.Wifi;
 
+    /// <summary>
+    /// The grey line under <see cref="AbstractStreamingDevice.DiscoveryLabel"/> in the connect
+    /// dialog: the IP address, after the WiFi host name when the label no longer shows it
+    /// (issue #816).
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    public string DiscoveryDetail =>
+        string.IsNullOrWhiteSpace(Name) || DiscoveryLabel == Name ? IpAddress : $"{Name} · {IpAddress}";
+
+    /// <inheritdoc />
+    protected override void OnPropertyChanged(System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        base.OnPropertyChanged(e);
+        if (e.PropertyName is nameof(DiscoveryLabel) or nameof(IpAddress))
+        {
+            OnPropertyChanged(nameof(DiscoveryDetail));
+        }
+    }
+
     // SD file operations run over the same TCP stream this device already uses for
     // streaming — Core's SD path is transport-agnostic (issue #1). Mirrors the
     // serial/USB devices' CoreDeviceForSd override.
@@ -73,6 +92,9 @@ public class DaqifiStreamingDevice : AbstractStreamingDevice
             MacAddress = deviceInfo.MacAddress ?? string.Empty,
             FirmwareVersion = deviceInfo.FirmwareVersion,
         };
+        // From the part number in the discovery reply, so the connect dialog can show the label
+        // the device keeps after it connects (issue #816). The connect sets it again from Core.
+        DeviceType = deviceInfo.Type;
         Port = deviceInfo.Port.Value;
         IsPowerOn = deviceInfo.IsPowerOn;
         IsStreaming = false;
