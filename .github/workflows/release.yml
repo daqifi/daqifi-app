@@ -4,12 +4,25 @@ name: Release
 # (#344). Until this existed, the only releases were zips built by hand on one machine, which an
 # updater must never be pointed at: its whole job is to fetch and run a build nobody is watching.
 #
-# What one run publishes for the tag (one MSI, plus what the updater reads):
+# What one run publishes for the tag (one MSI per Windows CPU, plus what the updater reads):
 #
 #   DAQiFi-<version>-win-x64.msi       the installer. Whole PC by default, "just me" on offer;
 #                                      silent installs need ALLUSERS=1 for the whole PC (#480)
 #   Daqifi.App-<version>-full.nupkg    the package the in-app updater downloads (#343)
 #   releases.win.json, RELEASES        the feed Velopack's GithubSource reads from each release
+#
+# And the same for Windows on ARM (#875), on its own Velopack channel, win-arm64:
+#
+#   DAQiFi-<version>-win-arm64.msi               the installer, with the same options
+#   Daqifi.App-<version>-win-arm64-full.nupkg    the package the in-app updater downloads
+#   releases.win-arm64.json, RELEASES-win-arm64  the feed for the "win-arm64" channel
+#
+# The channel keeps the two apart. vpk writes the channel into the installed app, and the
+# updater reads only releases.<that channel>.json. The x64 pack keeps the default channel,
+# "win", so every x64 copy installed before #875 still finds releases.win.json and keeps
+# getting x64 updates; an ARM64 copy gets only ARM64 updates. Both packs keep the one pack ID
+# (see below), so both install to the same folder, and the two MSIs have one UpgradeCode,
+# because vpk derives it from the pack ID. WinGet still lists only the x64 MSI (#875).
 #
 # vpk also builds Daqifi.App-win-Setup.exe. It is deliberately NOT uploaded: the plan in #480
 # is one installer, and two would mean two install locations to support.
@@ -64,6 +77,11 @@ env:
   VPK_VERSION: '1.3.39-g8d2844f'
   PACK_ID: Daqifi.App
   PACK_TITLE: DAQiFi
+  # The Windows RIDs the job publishes and packs, x64 first. Each must be in RuntimeIdentifiers
+  # in Daqifi.Avalonia.Desktop.csproj and Daqifi.Avalonia.csproj, or the no-restore publish
+  # fails with NETSDK1047. win-x64 packs on the default channel ("win"), every other RID on a
+  # channel named after itself; see the top of this file.
+  WINDOWS_RIDS: win-x64 win-arm64
 
 jobs:
   version:
@@ -207,26 +225,43 @@ jobs:
       # -p:Version carries the full tag version, prerelease suffix included, into every
       # assembly. The update service reads it back (a '-' means "follow prereleases"), and so
       # do the in-app version text and the Sentry release.
-      - name: Publish (self-contained, win-x64)
+      #
+      # One self-contained publish per RID, each into publish/<rid>. ReadyToRun for win-arm64 is
+      # cross-compiled on this x64 runner; crossgen2 targets any RID.
+      - name: Publish (self-contained, each Windows RID)
         run: |
           set -euo pipefail
-          dotnet publish Daqifi.Avalonia.Desktop/Daqifi.Avalonia.Desktop.csproj \
-            -c Release -r win-x64 --self-contained true --no-restore \
-            -p:Version="${VERSION}" -p:ContinuousIntegrationBuild=true \
-            -o "${RUNNER_TEMP}/publish"
-          test -f "${RUNNER_TEMP}/publish/Daqifi.Avalonia.Desktop.exe"
+          for rid in ${WINDOWS_RIDS}; do
+            dotnet publish Daqifi.Avalonia.Desktop/Daqifi.Avalonia.Desktop.csproj \
+              -c Release -r "${rid}" --self-contained true --no-restore \
+              -p:Version="${VERSION}" -p:ContinuousIntegrationBuild=true \
+              -o "${RUNNER_TEMP}/publish/${rid}"
+            test -f "${RUNNER_TEMP}/publish/${rid}/Daqifi.Avalonia.Desktop.exe"
+          done
 
       # The installer must ship precompiled code (#614). Without ReadyToRun the JIT compiles about
       # 20,500 methods before the first frame, which more than doubles start-up. The setting is
       # in Daqifi.Avalonia.Desktop.csproj, and nothing else fails if it goes, so this step reads
       # the shipped assemblies: an R2R assembly has a ManagedNativeHeader whose first 4 bytes are
       # the READYTORUN_SIGNATURE 'RTR'. One assembly each from the app, Avalonia and EF Core.
-      - name: Published assemblies are ReadyToRun
+      #
+      # It also reads the CPU of the app's exe and of a native library. vpk takes the MSI's
+      # platform from --runtime and does not compare it with the files it packs, so an x64
+      # publish in the ARM64 MSI would pack without an error (#875).
+      - name: Published assemblies are ReadyToRun, for the right CPU
         run: |
           set -euo pipefail
-          python - "${RUNNER_TEMP}/publish" Daqifi.Avalonia.Desktop.dll Daqifi.Avalonia.dll \
-            Avalonia.Base.dll Microsoft.EntityFrameworkCore.dll <<'PY'
+          for rid in ${WINDOWS_RIDS}; do
+            echo "${rid}:"
+            python - "${RUNNER_TEMP}/publish/${rid}" "${rid}" Daqifi.Avalonia.Desktop.dll Daqifi.Avalonia.dll \
+              Avalonia.Base.dll Microsoft.EntityFrameworkCore.dll <<'PY'
           import os, struct, sys
+
+          MACHINES = {"win-x64": 0x8664, "win-arm64": 0xAA64}
+
+          def machine(path):
+              data = open(path, "rb").read(4096)
+              return struct.unpack_from("<H", data, struct.unpack_from("<I", data, 0x3C)[0] + 4)[0]
 
           def is_ready_to_run(path):
               data = open(path, "rb").read()
@@ -252,7 +287,7 @@ jobs:
                   return False
               return struct.unpack_from("<I", data, offset(native))[0] == 0x00525452
 
-          root, names = sys.argv[1], sys.argv[2:]
+          root, rid, names = sys.argv[1], sys.argv[2], sys.argv[3:]
           il_only = [n for n in names if not is_ready_to_run(os.path.join(root, n))]
           for n in names:
               print(f"{n}: {'IL only' if n in il_only else 'ReadyToRun'}")
@@ -260,7 +295,15 @@ jobs:
               print("::error::The publish is not ReadyToRun. Restore PublishReadyToRun in "
                     "Daqifi.Avalonia.Desktop.csproj (#614); without it start-up is about twice as long.")
               raise SystemExit(1)
+          wrong_cpu = [n for n in ("Daqifi.Avalonia.Desktop.exe", "libSkiaSharp.dll")
+                       if machine(os.path.join(root, n)) != MACHINES[rid]]
+          for n in wrong_cpu:
+              print(f"::error::{n} in the {rid} publish has PE machine {machine(os.path.join(root, n)):#06x}, "
+                    f"expected {MACHINES[rid]:#06x}. The {rid} MSI would install code for the wrong CPU.")
+          if wrong_cpu:
+              raise SystemExit(1)
           PY
+          done
 
       - name: Lock files are unchanged by the build
         run: |
@@ -332,7 +375,11 @@ jobs:
       # No --delta: deltas need the previous release downloaded first, and the first update
       # after an MSI install downloads the full package anyway (velopack#1118). Adding them is a
       # bandwidth optimisation for later, not a correctness one.
-      - name: Pack the MSI
+      #
+      # One pack per RID, each into releases/<rid>. win-x64 passes no --channel, so it stays on
+      # the default "win" channel and its files keep the names every x64 install already reads.
+      # Any other RID passes --channel <rid> (see the top of this file).
+      - name: Pack the MSIs
         env:
           SIGN_PARAMS: ${{ secrets.WINDOWS_SIGN_PARAMS }}
         run: |
@@ -343,48 +390,66 @@ jobs:
           elif [ -n "${SIGN_METADATA:-}" ]; then
             sign=(--azureTrustedSignFile "${SIGN_METADATA}")
           else
-            echo "::notice::Nothing is configured to sign this build; the installer and app are unsigned."
+            echo "::notice::Nothing is configured to sign this build; the installers and app are unsigned."
           fi
-          vpk pack \
-            --packId "${PACK_ID}" --packTitle "${PACK_TITLE}" --packAuthors DAQiFi \
-            --packVersion "${VERSION}" --msiVersion "${MSI_VERSION}" --runtime win-x64 \
-            --packDir "${RUNNER_TEMP}/publish" --mainExe Daqifi.Avalonia.Desktop.exe \
-            --icon Daqifi.Avalonia/Daqifi.Desktop/Images/AppIcon.ico \
-            --msi --instLocation Either --noPortable --shortcuts StartMenuRoot \
-            --msiTopBanner installer/windows/msi-top-banner.bmp \
-            --msiDialogBackground installer/windows/msi-dialog-background.bmp \
-            --delta None \
-            "${sign[@]}" \
-            --outputDir "${RUNNER_TEMP}/releases"
+          for rid in ${WINDOWS_RIDS}; do
+            channel=()
+            if [ "${rid}" != "win-x64" ]; then channel=(--channel "${rid}"); fi
+            vpk pack \
+              --packId "${PACK_ID}" --packTitle "${PACK_TITLE}" --packAuthors DAQiFi \
+              --packVersion "${VERSION}" --msiVersion "${MSI_VERSION}" --runtime "${rid}" "${channel[@]}" \
+              --packDir "${RUNNER_TEMP}/publish/${rid}" --mainExe Daqifi.Avalonia.Desktop.exe \
+              --icon Daqifi.Avalonia/Daqifi.Desktop/Images/AppIcon.ico \
+              --msi --instLocation Either --noPortable --shortcuts StartMenuRoot \
+              --msiTopBanner installer/windows/msi-top-banner.bmp \
+              --msiDialogBackground installer/windows/msi-dialog-background.bmp \
+              --delta None \
+              "${sign[@]}" \
+              --outputDir "${RUNNER_TEMP}/releases/${rid}"
+          done
 
       # A green pack step is no evidence that anything was signed (a run with no signer packs
       # unsigned and succeeds, and WINDOWS_SIGN_PARAMS skips the profile check entirely), so the
       # MSI that is about to be uploaded is read here. windows_signing.py ("verify") decides:
       # when a signer was configured, the MSI must be signed by DAQiFi, LLC, or for a prerelease by
       # the test profile's DAQiFi, LLC(TEST ONLY); a stable release must be DAQiFi, LLC with a
-      # signature Windows trusts (Status Valid). Nothing is uploaded if this fails.
-      - name: Check the MSI's signature
+      # signature Windows trusts (Status Valid). Nothing is uploaded if this fails. Each RID's
+      # MSI is checked; vpk names it <packId>-<channel>.msi.
+      - name: Check the MSIs' signatures
         shell: pwsh
         env:
           SIGN_PARAMS: ${{ secrets.WINDOWS_SIGN_PARAMS }}
         run: |
-          $msi = Join-Path $env:RUNNER_TEMP "releases/$($env:PACK_ID)-win.msi"
-          $s = Get-AuthenticodeSignature -LiteralPath $msi
-          $signer = if ($s.SignerCertificate) { $s.SignerCertificate.GetNameInfo('SimpleName', $false) } else { '' }
-          Write-Host "Get-AuthenticodeSignature: $($s.Status): $($s.StatusMessage)"
-          # --signer=<name> and not two arguments, so an empty name (no signature) still parses.
-          python .release-tools/.github/scripts/windows_signing.py verify --status "$($s.Status)" "--signer=$signer"
-          exit $LASTEXITCODE
+          foreach ($rid in -split $env:WINDOWS_RIDS) {
+            $channel = if ($rid -eq 'win-x64') { 'win' } else { $rid }
+            $msi = Join-Path $env:RUNNER_TEMP "releases/$rid/$($env:PACK_ID)-$channel.msi"
+            $s = Get-AuthenticodeSignature -LiteralPath $msi
+            $signer = if ($s.SignerCertificate) { $s.SignerCertificate.GetNameInfo('SimpleName', $false) } else { '' }
+            Write-Host "${rid}: Get-AuthenticodeSignature: $($s.Status): $($s.StatusMessage)"
+            # --signer=<name> and not two arguments, so an empty name (no signature) still parses.
+            python .release-tools/.github/scripts/windows_signing.py verify --status "$($s.Status)" "--signer=$signer"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
 
+      # vpk leaves the channel out of the default channel's file names (Daqifi.App-<v>-full.nupkg,
+      # RELEASES) and puts it in every other channel's, so the two RIDs' files cannot collide.
       - name: Collect the release files
         run: |
           set -euo pipefail
           out="${RUNNER_TEMP}/upload"
           mkdir -p "${out}"
-          src="${RUNNER_TEMP}/releases"
-          cp "${src}/${PACK_ID}-win.msi" "${out}/DAQiFi-${VERSION}-win-x64.msi"
-          cp "${src}/${PACK_ID}-${VERSION}-full.nupkg" "${out}/"
-          cp "${src}/releases.win.json" "${src}/RELEASES" "${out}/"
+          for rid in ${WINDOWS_RIDS}; do
+            src="${RUNNER_TEMP}/releases/${rid}"
+            if [ "${rid}" = "win-x64" ]; then
+              cp "${src}/${PACK_ID}-win.msi" "${out}/DAQiFi-${VERSION}-win-x64.msi"
+              cp "${src}/${PACK_ID}-${VERSION}-full.nupkg" "${out}/"
+              cp "${src}/releases.win.json" "${src}/RELEASES" "${out}/"
+            else
+              cp "${src}/${PACK_ID}-${rid}.msi" "${out}/DAQiFi-${VERSION}-${rid}.msi"
+              cp "${src}/${PACK_ID}-${VERSION}-${rid}-full.nupkg" "${out}/"
+              cp "${src}/releases.${rid}.json" "${src}/RELEASES-${rid}" "${out}/"
+            fi
+          done
           ls -la "${out}"
 
       - uses: actions/upload-artifact@v7
