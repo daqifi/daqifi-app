@@ -711,9 +711,10 @@ public partial class ConnectionManager : ObservableObject
             var serial = device.DeviceSerialNo;
             if (string.IsNullOrWhiteSpace(serial) || _channelSetRecorded.TryGetValue(device, out _)) { return; }
 
-            var channels = device.DataChannels.ToList();
-            var selected = SubscribedChannels()
-                .Where(s => channels.Any(c => ReferenceEquals(c, s)))
+            // By serial number, as the drop teardown releases them: the device's own channel list
+            // can be empty for a moment while Core rebuilds it (see ChannelsToRelease, review of
+            // PR #884).
+            var selected = ChannelsToRelease(device)
                 .Select(c => (c.Type, c.Index))
                 .Distinct()
                 .ToList();

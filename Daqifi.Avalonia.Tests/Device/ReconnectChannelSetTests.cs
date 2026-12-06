@@ -144,6 +144,28 @@ public sealed class ReconnectChannelSetTests : IDisposable
         Assert.Equal(["AI1", "AI3"], SubscribedNames(again));
     }
 
+    /// <summary>
+    /// Review of PR #884: Core rebuilds the device's channel list (clear, then add) on a background
+    /// thread, so a drop can find it empty. The logger still holds the selection, by serial number.
+    /// </summary>
+    [Fact]
+    public async Task A_drop_while_the_channel_list_is_empty_keeps_the_selection()
+    {
+        var manager = NewRun();
+        var first = Board("SN-878-EMPTY-LIST");
+        await Connect(manager, first);
+        Select(first, _subscribed.Add, "AI1");
+        Assert.Equal(first.DeviceSerialNo, _subscribed.Single().DeviceSerialNo);
+
+        first.DataChannels.Clear(); // the moment between Core's clear and its add
+        first.Drop();
+        var again = Board("SN-878-EMPTY-LIST");
+        await Connect(manager, again);
+
+        Assert.Equal(["AI1"], ActiveNames(again));
+        Assert.Equal(["AI1"], SubscribedNames(again));
+    }
+
     [Fact]
     public async Task A_different_board_starts_with_no_active_channel()
     {
