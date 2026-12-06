@@ -19,7 +19,7 @@
             CornerRadius="4"
             Padding="32,24">
         <StackPanel HorizontalAlignment="Center">
-            <Image Source="avares://Daqifi.Avalonia/Daqifi.Desktop/Images/DAQiFi.png"
+            <Image Source="avares://Daqifi.Avalonia/Daqifi.Desktop/Images/DAQiFi-light.png"
                    Width="200"
                    Margin="0,0,0,16"
                    RenderOptions.BitmapInterpolationMode="HighQuality" />
