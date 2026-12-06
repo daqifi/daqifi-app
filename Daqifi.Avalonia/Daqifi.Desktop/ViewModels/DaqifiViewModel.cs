@@ -422,9 +422,13 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                 // both by the toggle's two-way binding AND by the disk-space hard stop's
                 // Dispatcher.UIThread.Post, the throw reached the dispatcher and ended the process
                 // mid-session. Same ground as #183, one loop further down.
-                if (BeginStart())
+                if (CanStartOnDiskSpace(out var warningShown))
                 {
-                    FinishStart(LoggingFleet.Start(ConnectedDevices, _appLogger));
+                    ShowRunOn();
+                    if (OpenRun(warningShown))
+                    {
+                        FinishStart(LoggingFleet.Start(ConnectedDevices, _appLogger));
+                    }
                 }
 
                 return;
@@ -476,17 +480,15 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         }
     }
 
-    /// <summary>
-    /// The part of a start that runs on the UI thread before any device is commanded: the
-    /// disk-space gate, the session and the disk-space monitor.
-    /// </summary>
+    /// <summary>The first step of a start: the disk-space gate.</summary>
+    /// <param name="warningShown">True when the gate already showed the low-disk warning.</param>
     /// <returns>False when the start ended here. The reason is already reported.</returns>
-    private bool BeginStart()
+    private bool CanStartOnDiskSpace(out bool warningShown)
     {
         // Pre-logging disk-space gate lives in the coordinator: it blocks the start (and shows the
         // appropriate dialog) when the disk is critically low, or warns when low-but-not-critical.
         // A preview writes nothing to the disk, so only a recording start is gated (#845).
-        var preSessionWarningShown = false;
+        warningShown = false;
         if (!_isPreview && _diskSpaceCoordinator != null)
         {
             var decision = _diskSpaceCoordinator.EvaluateStartLogging();
@@ -497,15 +499,36 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                 return false;
             }
 
-            preSessionWarningShown = decision.SuppressInitialWarning;
+            warningShown = decision.SuppressInitialWarning;
         }
 
+        return true;
+    }
+
+    /// <summary>
+    /// The second step of a start: the run reads as on from here. The mode, START WITH AI0 and START
+    /// LIVE PREVIEW refuse while it does, so nothing changes the start from now on.
+    /// </summary>
+    private void ShowRunOn()
+    {
         _isLogging = true;
         // The label and the header chips refresh only on this notification; see the stop path.
         OnPropertyChanged(nameof(IsLogging));
+    }
+
+    /// <summary>
+    /// The last step of a start before any device is commanded: the session and the disk-space
+    /// monitor.
+    /// </summary>
+    /// <param name="preSessionWarningShown">From <see cref="CanStartOnDiskSpace"/>.</param>
+    /// <returns>False when the start ended here. The reason is already reported.</returns>
+    private bool OpenRun(bool preSessionWarningShown)
+    {
         // Before Active: the start reads it to decide whether to open a session (#845).
         LoggingManager.Instance.IsPreview = _isPreview;
         LoggingManager.Instance.Active = true;
+        // A row StartRunAsync saved ahead of the start and the start did not take (#871).
+        LoggingManager.Instance.DiscardPreparedApplicationSession();
 
         // A start that could not create its session row reports it here rather than throwing,
         // because a throw out of this setter travels through the toggle's two-way binding write
@@ -617,6 +640,22 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             : Task.FromResult(work());
 
     /// <summary>
+    /// Runs the session-row save of <see cref="StartRunAsync"/>, on the same rule as
+    /// <see cref="RunDeviceStart"/>: on the thread pool from the Avalonia UI thread, inline anywhere
+    /// else.
+    /// </summary>
+    internal Func<Action, Task> RunSessionSave { get; set; } = static work =>
+    {
+        if (SynchronizationContext.Current is AvaloniaSynchronizationContext)
+        {
+            return Task.Run(work);
+        }
+
+        work();
+        return Task.CompletedTask;
+    };
+
+    /// <summary>
     /// A start the user asked for: START, START WITH AI0, START LIVE PREVIEW, and the REC switch
     /// and Ctrl/Cmd+L from idle (#871).
     /// </summary>
@@ -627,27 +666,49 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// that kept the window frozen for approximately 0.4 s on every start, 1.5 s on the first start
     /// after a connect, and up to the 5 s limit of #547 on a busy device. The order on each device
     /// does not change: capability read, rate cap, then the start.
+    /// <para>
+    /// A recording also saves its session row off the UI thread, before any device is commanded,
+    /// so the session exists before the first sample. The first row in a process held the window
+    /// for approximately 90 ms (review of #882).
+    /// </para>
     /// </remarks>
     private async Task StartRunAsync()
     {
         // One start at a time: a second fan-out would race the first on the same devices.
-        if (IsStartingRun || !BeginStart())
+        if (IsStartingRun || !CanStartOnDiskSpace(out var warningShown))
         {
             return;
         }
 
-        // A snapshot taken here: ConnectedDevices belongs to the UI thread.
-        var devices = ConnectedDevices.ToList();
+        ShowRunOn();
         _stopAfterStart = false;
         IsStartingRun = true;
-        FleetCommandResult start;
+        FleetCommandResult? start = null;
         try
         {
-            start = await RunDeviceStart(() => LoggingFleet.Start(devices, _appLogger));
+            // The same test as the start in LoggingManager.OnActiveChanged: only a Stream-mode
+            // recording opens a session.
+            if (!_isPreview && LoggingManager.Instance.CurrentMode == LoggingMode.Stream)
+            {
+                await RunSessionSave(LoggingManager.Instance.PrepareApplicationSession);
+            }
+
+            if (OpenRun(warningShown))
+            {
+                // A snapshot taken here: ConnectedDevices belongs to the UI thread.
+                var devices = ConnectedDevices.ToList();
+                start = await RunDeviceStart(() => LoggingFleet.Start(devices, _appLogger));
+            }
         }
         finally
         {
             IsStartingRun = false;
+        }
+
+        if (start is null)
+        {
+            // OpenRun ended the run and reported why. A stop that came meanwhile has nothing to do.
+            return;
         }
 
         FinishStart(start);

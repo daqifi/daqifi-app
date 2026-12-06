@@ -106,6 +106,27 @@ public sealed class StreamPreviewTests : IDisposable
         Assert.Empty(_manager.LoggingSessions);
     }
 
+    /// <summary>
+    /// Review of #882 (#871): START and REC save the session row on another thread before the run
+    /// starts. The samples of that run must land in that row.
+    /// </summary>
+    [Fact]
+    public async Task A_recording_into_a_row_saved_on_another_thread_keeps_its_samples()
+    {
+        await Task.Run(_manager.PrepareApplicationSession);
+        Assert.Equal((1, 0), Rows());
+
+        _manager.Active = true;
+        Sample(1);
+        Sample(2);
+        _manager.Active = false;
+
+        Assert.Equal((1, 2), Rows());
+        var session = Assert.Single(_manager.LoggingSessions);
+        using var context = _contexts.CreateDbContext();
+        Assert.Equal(2, context.Samples.Count(s => s.LoggingSessionID == session.ID));
+    }
+
     [Fact]
     public void Record_on_during_a_preview_records_one_session_from_that_moment()
     {

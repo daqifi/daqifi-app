@@ -44,6 +44,8 @@ public sealed class StartOffUiThreadTests : IDisposable
     public StartOffUiThreadTests()
     {
         Daqifi.Desktop.App.InitializeMobile();
+        // The shared manager keeps the mode an earlier test set; a new view model starts in Stream to App.
+        LoggingManager.Instance.CurrentMode = Daqifi.Desktop.Models.LoggingMode.Stream;
         _viewModel = new DaqifiViewModel(new NullDialogService())
         {
             RunDeviceStart = work => Task.Run(work)
@@ -121,12 +123,80 @@ public sealed class StartOffUiThreadTests : IDisposable
         Assert.Equal(1, Count("InitializeStreaming"));
     }
 
+    /// <summary>
+    /// Review of #882: on the bench board the first REC in a process still held the window for
+    /// 75-105 ms, to save the session row. The row is now saved on another thread too, and before
+    /// any device starts, so the session exists before the first sample.
+    /// </summary>
+    [Fact]
+    public void Record_from_idle_saves_its_session_on_another_thread_before_any_device_starts()
+    {
+        using var uiThread = _uiThread.MakeCurrent();
+        using var saveEnds = new ManualResetEventSlim(false);
+        using var saveEntered = new ManualResetEventSlim(false);
+        int? saveThread = null;
+        _viewModel.RunSessionSave = work => Task.Run(() =>
+        {
+            saveThread = Environment.CurrentManagedThreadId;
+            saveEntered.Set();
+            saveEnds.Wait(HangGuard);
+            work();
+        });
+
+        _viewModel.IsRecording = true;
+
+        Assert.True(saveEntered.Wait(HangGuard), "the session row was not saved through RunSessionSave");
+        Assert.NotEqual(Environment.CurrentManagedThreadId, saveThread);
+        Assert.True(_viewModel.IsStartingRun);
+        Assert.False(_viewModel.CanToggleLogging);
+        // The run reads as on, so the mode buttons and START WITH AI0 refuse until the start ends.
+        Assert.True(_viewModel.IsLogging);
+        Assert.False(LoggingManager.Instance.Active);
+        Assert.Empty(_device.Commands);
+
+        // The rest of the start comes back to the UI thread, which then commands the device.
+        saveEnds.Set();
+        _uiThread.PumpUntil(() => _startEntered.IsSet);
+        AssertDeviceIsStartingOnAnotherThread();
+        Assert.True(LoggingManager.Instance.IsRecording);
+        FinishTheRead();
+
+        Assert.True(_viewModel.IsRecording);
+        Assert.Equal(["InitializeStreaming"], _device.Commands);
+    }
+
+    /// <summary>A preview opens no session, so it saves no row.</summary>
+    [Fact]
+    public void A_preview_start_saves_no_session_row()
+    {
+        using var uiThread = _uiThread.MakeCurrent();
+        var saves = 0;
+        _viewModel.RunSessionSave = work =>
+        {
+            saves++;
+            return Task.Run(work);
+        };
+
+        _viewModel.ToggleStreamCommand.Execute(null);
+        AssertDeviceIsStartingOnAnotherThread();
+        FinishTheRead();
+
+        Assert.True(_viewModel.IsPreviewing);
+        Assert.Equal(0, saves);
+    }
+
     [Fact]
     public void A_record_start_in_log_to_device_mode_also_returns_while_the_device_starts()
     {
         using var uiThread = _uiThread.MakeCurrent();
         _viewModel.SelectedLoggingMode = "Log to Device";
         Assert.True(_viewModel.IsLogToDeviceMode);
+        var saves = 0;
+        _viewModel.RunSessionSave = work =>
+        {
+            saves++;
+            return Task.Run(work);
+        };
 
         _viewModel.IsRecording = true;
 
@@ -137,6 +207,8 @@ public sealed class StartOffUiThreadTests : IDisposable
 
         Assert.True(_viewModel.IsLogging);
         Assert.Equal(1, Count("StartSdCardLogging"));
+        // The device records to its SD card, so the app saves no session row.
+        Assert.Equal(0, saves);
     }
 
     /// <summary>
