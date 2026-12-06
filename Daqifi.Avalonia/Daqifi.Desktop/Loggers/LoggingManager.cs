@@ -958,6 +958,12 @@ public partial class LoggingManager : ObservableObject
                     new XElement("DevicePartNumber", XmlText(device.DevicePartName)),
                     new XElement("MACAddress", XmlText(device.MacAddress)),
                     new XElement("DeviceSerialNo", XmlText(device.DeviceSerialNo)),
+                    // The serial as the app shows it, for a person who edits the file (#553). Left
+                    // out when the stored serial is not a decimal number, so it never names a
+                    // different board.
+                    DeviceSerials.DecimalToHex(device.DeviceSerialNo) is { } hex
+                        ? new XElement(ProfileXmlStore.DeviceSerialHexElement, hex)
+                        : null,
                     new XElement("Channels",
                         from channel in device.Channels
                         where channel.IsChannelActive

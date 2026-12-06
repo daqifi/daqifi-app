@@ -8,6 +8,7 @@ using System.Xml;
 using System.Xml.Linq;
 using System.Collections.ObjectModel;
 using Daqifi.Desktop.Common.Loggers;
+using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Models;
 
@@ -304,7 +305,7 @@ internal sealed class ProfileXmlStore
                 DeviceName = (string)d.Element("DeviceName"),
                 DevicePartName = (string)d.Element("DevicePartNumber"),
                 MacAddress = (string)d.Element("MACAddress"),
-                DeviceSerialNo = (string)d.Element("DeviceSerialNo"),
+                DeviceSerialNo = ReadDeviceSerial(d),
                 SamplingFrequency = (int)d.Element("SamplingFrequency"),
                 // Files written before #184 omitted <Channels> entirely when a device had no
                 // active channels (the two writers disagreed about it; they are now one). Default
@@ -317,10 +318,41 @@ internal sealed class ProfileXmlStore
                     IsChannelActive = (bool)c.Element("IsActive"),
                     // Absent in files saved before PR #678's review; activation then matches by name.
                     Index = (int?)c.Element("Index"),
-                    SerialNo = (string)d.Element("DeviceSerialNo")
+                    SerialNo = ReadDeviceSerial(d)
                 }).ToList() ?? []
             }).ToList() ?? [])
         }).ToList();
+
+    /// <summary>
+    /// The element that holds a profile device's serial in the hex form the app shows (issue #553).
+    /// </summary>
+    internal const string DeviceSerialHexElement = "DeviceSerialHex";
+
+    /// <summary>
+    /// The stored decimal serial of a profile device: the value of
+    /// <c>&lt;DeviceSerialHex&gt;</c> read as hex when it holds one, else the text of
+    /// <c>&lt;DeviceSerialNo&gt;</c>.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The app shows a serial only in the hex form, so a serial that a person copies off the screen
+    /// into this file is hex. Its text alone does not always tell: <c>0000000000000400</c> is board
+    /// <c>1024</c> in hex and board <c>400</c> in decimal. So the element gives the format. The
+    /// writer puts the same serial in both elements. <c>&lt;DeviceSerialHex&gt;</c> is read as hex
+    /// only and <c>&lt;DeviceSerialNo&gt;</c> as decimal only, so the copied text selects its own
+    /// board (issue #553).
+    /// </para>
+    /// <para>
+    /// When the two elements do not agree, <c>&lt;DeviceSerialHex&gt;</c> wins: the screen shows
+    /// no decimal serial to copy, so a hand edit is the hex one. A file from before #553 has no
+    /// <c>&lt;DeviceSerialHex&gt;</c> and reads as before. A blank or damaged
+    /// <c>&lt;DeviceSerialHex&gt;</c> is ignored, not a damaged file. An older version of the app
+    /// ignores the element.
+    /// </para>
+    /// </remarks>
+    private static string? ReadDeviceSerial(XElement device) =>
+        DeviceSerials.HexToDecimal((string?)device.Element(DeviceSerialHexElement))
+        ?? (string?)device.Element("DeviceSerialNo");
 
     /// <summary>
     /// Whether an exception means the file's CONTENT is unusable — as opposed to the file being
