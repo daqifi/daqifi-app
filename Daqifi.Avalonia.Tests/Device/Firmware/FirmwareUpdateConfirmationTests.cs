@@ -440,11 +440,11 @@ public sealed class FirmwareUpdateConfirmationTests : IDisposable
         var message = Assert.Single(_host.SuccessMessages);
         Assert.Equal(
             FirmwareUpdateMessages.UpdateSucceeded(
-                FirmwareUpdateMessages.DeviceNameFor(device), device.DeviceVersion, reportedVersion: null)
-            + "\n\n" + FirmwareUpdateMessages.WifiSettingsMayBeErased(FirmwareUpdateMessages.DeviceNameFor(device)),
+                Daqifi.Desktop.Device.DeviceLabels.For(device), device.DeviceVersion, reportedVersion: null)
+            + "\n\n" + FirmwareUpdateMessages.WifiSettingsMayBeErased(Daqifi.Desktop.Device.DeviceLabels.For(device)),
             message);
         Assert.Equal(
-            FirmwareUpdateMessages.WifiSettingsMayBeErased(FirmwareUpdateMessages.DeviceNameFor(device)),
+            FirmwareUpdateMessages.WifiSettingsMayBeErased(Daqifi.Desktop.Device.DeviceLabels.For(device)),
             Assert.Single(_host.Notifications).Message);
     }
     #endregion

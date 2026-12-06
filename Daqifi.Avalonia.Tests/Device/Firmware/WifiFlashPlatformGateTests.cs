@@ -195,6 +195,50 @@ public class WifiFlashPlatformGateTests : IDisposable
     }
 
     /// <summary>
+    /// Issue #816: the notification names the board by its short label, as the Devices tile does,
+    /// not by the part number ("Nq1") its <c>Name</c> holds.
+    /// </summary>
+    [Fact]
+    public async Task The_skipped_wifi_step_names_the_device_by_its_label()
+    {
+        var coordinator = CreateCoordinator(canFlashWifiModule: false);
+        var device = WincDevice("COM-TEST-816", "Nq1", "9090539562006014104");
+        device.DeviceType = Daqifi.Core.Device.DeviceType.Nyquist1;
+
+        await coordinator.UpdateWifiModuleOnlyAsync(device);
+
+        var notification = Assert.Single(_host.Notifications);
+        Assert.StartsWith(
+            "Nyquist 1 E898: the WiFi module firmware was not updated.", notification.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Issue #816: the WiFi-only update of a board that is not connected asks for the board by the
+    /// label the Devices tile shows. The command is run directly: its <c>CanExecute</c> is false off
+    /// Windows, and the guard under test is in the body.
+    /// </summary>
+    [Fact]
+    public async Task The_wifi_only_update_of_a_disconnected_board_names_it_by_its_label()
+    {
+        var shell = NewShell();
+        // A Core device that is there but not connected: the state the guard is for.
+        using var core = new Daqifi.Avalonia.Tests.Device.TestCoreDevice("core");
+        var device = new SerialStreamingDevice("COM-TEST-816", core)
+        {
+            Name = "Nq1",
+            DeviceSerialNo = "9090539562006014104",
+            DeviceType = Daqifi.Core.Device.DeviceType.Nyquist1
+        };
+        shell.SelectedDevice = device;
+
+        await shell.UpdateWifiFirmwareOnlyCommand.ExecuteAsync(null);
+
+        Assert.Contains(
+            "Please connect device Nyquist 1 E898 before attempting a WiFi firmware update.",
+            shell.NotificationList.Select(n => n.Message));
+    }
+
+    /// <summary>
     /// It is a standing limitation of the machine, not an event, so a second update must not stack a
     /// second copy of it in the flyout.
     /// </summary>

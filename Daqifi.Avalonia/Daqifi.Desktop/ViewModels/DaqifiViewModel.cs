@@ -4071,7 +4071,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                 _appLogger.Error($"Device {serialStreamingDevice.Name} is not connected. Cannot update WiFi firmware on a disconnected device.");
                 NotificationList.Add(new Notifications
                 {
-                    Message = $"Please connect device {serialStreamingDevice.Name} before attempting a WiFi firmware update.",
+                    Message = $"Please connect device {DeviceLabels.For(serialStreamingDevice)} before attempting a WiFi firmware update.",
                     DeviceSerialNo = serialStreamingDevice.DeviceSerialNo
                 });
 

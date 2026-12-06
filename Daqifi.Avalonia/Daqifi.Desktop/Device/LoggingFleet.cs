@@ -283,13 +283,13 @@ public static class LoggingFleet
     }
 
     /// <summary>
-    /// How a device is named to the user. <c>DeviceDisplayName</c> is the same friendly-name →
-    /// serial → COM/IP fallback the device tiles show, so a refusal names the device the way the
-    /// user is already looking at it.
+    /// How a device is named to the user: its short label (<see cref="DeviceLabels.For"/>), the name
+    /// the device tile, the drawer and the Channels pane show (issue #816), so a refusal names the
+    /// device the way the user is already looking at it.
     /// </summary>
     private static string Describe(IStreamingDevice device)
     {
-        var name = device.DeviceDisplayName;
+        var name = DeviceLabels.For(device);
         return string.IsNullOrWhiteSpace(name) ? "Device" : name;
     }
 }

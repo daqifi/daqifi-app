@@ -78,37 +78,10 @@ public static class FirmwareUpdateMessages
     }
 
     /// <summary>
-    /// The name the user knows the device by: the friendly name when set, otherwise the part number
-    /// the device tile shows ("Nq1"), otherwise the serial, otherwise the connection name.
-    /// </summary>
-    /// <remarks>
-    /// The one name rule for every firmware message: the confirmation dialog, the success dialog and
-    /// the notifications (issue #644). Before #644 the dialogs used this rule and the notification
-    /// after an update used <c>DeviceDisplayName</c>, which skips the part number, so one event named
-    /// one device "Nq1" in the dialog and "7E2815916200E898" in the notification.
-    /// </remarks>
-    public static string DeviceNameFor(IStreamingDevice device)
-    {
-        if (!string.IsNullOrWhiteSpace(device.FriendlyName))
-        {
-            return device.FriendlyName;
-        }
-
-        if (!string.IsNullOrWhiteSpace(device.DevicePartNumber))
-        {
-            return device.DevicePartNumber;
-        }
-
-        return !string.IsNullOrWhiteSpace(device.DeviceSerialNo)
-            ? DeviceSerials.ToDisplay(device.DeviceSerialNo)
-            : device.Name;
-    }
-
-    /// <summary>
     /// What the user is told about the WiFi settings after an update when the app does not know
     /// whether they changed: the device did not report its settings before or after the update.
     /// </summary>
-    /// <param name="device">The name of the device, from <see cref="DeviceNameFor"/>.</param>
+    /// <param name="device">The name of the device, from <see cref="DeviceLabels.For"/>.</param>
     public static string WifiSettingsMayBeErased(string device) =>
         $"The firmware update can erase the WiFi settings and the calibration of {device}. " +
         "Set the WiFi settings again.";
@@ -125,7 +98,7 @@ public static class FirmwareUpdateMessages
     /// not change: there is then nothing to tell.
     /// </summary>
     /// <param name="deviceName">
-    /// The name from <see cref="DeviceNameFor"/>. Every text names the device, so the notification
+    /// The name from <see cref="DeviceLabels.For"/>. Every text names the device, so the notification
     /// can show the text as it is.
     /// </param>
     /// <param name="before">

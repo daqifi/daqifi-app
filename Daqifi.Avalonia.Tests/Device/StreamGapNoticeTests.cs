@@ -59,8 +59,27 @@ public sealed class StreamGapNoticeTests : IDisposable
         Assert.Equal(0.08, _harness.Device.StreamGapTime.TotalSeconds, precision: 6);
         var notice = Assert.Single(notices);
         Assert.Equal(
-            AbstractStreamingDevice.DescribeStreamGap(_harness.Device.DeviceDisplayName, gapsCoreFound[0]),
+            AbstractStreamingDevice.DescribeStreamGap(_harness.Device.ShortLabel, gapsCoreFound[0]),
             notice.Message);
+    }
+
+    /// <summary>
+    /// The notice names the device by its short label, as the Devices tile does (issue #816), not by
+    /// its full 16-character serial.
+    /// </summary>
+    [Fact]
+    public void The_notice_names_the_device_by_its_label()
+    {
+        _harness.Device.DeviceSerialNo = "9090539562006014104";
+        _harness.Device.DeviceType = DeviceType.Nyquist1;
+        _harness.EnableAnalog(0);
+        _harness.Device.InitializeStreaming();
+
+        var notices = NoticesRaisedWhile(() => Feed(0, 1, 2, 3, 6, 7));
+
+        var message = Assert.Single(notices).Message;
+        Assert.StartsWith("Nyquist 1 E898: samples are missing.", message, StringComparison.Ordinal);
+        Assert.DoesNotContain("7E2815916200E898", message, StringComparison.Ordinal);
     }
 
     /// <summary>The guard: a stream with no gap raises no notice and counts nothing.</summary>

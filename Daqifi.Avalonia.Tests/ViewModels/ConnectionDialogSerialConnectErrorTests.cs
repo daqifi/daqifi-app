@@ -190,6 +190,30 @@ public class ConnectionDialogSerialConnectErrorTests : IDisposable
             viewModel.Value.SerialConnectError);
     }
 
+    /// <summary>
+    /// Issue #816: the error names the device as its row in the list does. A board whose type and
+    /// serial discovery reported is listed as "Nyquist 1 E898", so the error says that, not the part
+    /// number ("Nq1") that the device's <c>Name</c> still holds.
+    /// </summary>
+    [Fact]
+    public async Task The_error_names_the_device_as_its_row_does()
+    {
+        using var viewModel = CreateViewModel();
+        BlockUsbConnects();
+        ConnectAsIfCatHeldThePort(viewModel.Value);
+        var device = new SerialStreamingDevice("COM-TEST-A", "Nq1", "9090539562006014104", "3.9.1")
+        {
+            DeviceType = Daqifi.Core.Device.DeviceType.Nyquist1
+        };
+
+        await ConnectSerialAsync(viewModel.Value, device);
+
+        Assert.Equal("Nyquist 1 E898", device.DiscoveryLabel);
+        Assert.Equal(
+            "Could not connect to 'Nyquist 1 E898'. cat has this port open. Close it, then connect again.",
+            viewModel.Value.SerialConnectError);
+    }
+
     /// <summary>The Manual USB tab's half of <see cref="A_port_held_by_another_program_names_that_program"/>.</summary>
     [Fact]
     public async Task A_manual_port_held_by_another_program_names_that_program()

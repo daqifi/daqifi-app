@@ -343,7 +343,7 @@ public class FirmwareUpdateCoordinator
                 _appLogger.Warning($"Device {serialStreamingDevice.Name} is not connected. Cannot update firmware on a disconnected device.");
                 _host.Notifications.Add(new Notifications
                 {
-                    Message = $"Please connect device {serialStreamingDevice.Name} before attempting firmware update.",
+                    Message = $"Please connect device {DeviceLabels.For(serialStreamingDevice)} before attempting firmware update.",
                     DeviceSerialNo = serialStreamingDevice.DeviceSerialNo
                 });
 
@@ -456,8 +456,8 @@ public class FirmwareUpdateCoordinator
             _host.UploadFirmwareProgress = 0;
             _host.UploadWiFiProgress = 0;
 
-            // One name for the device in the dialog and in the notification (issue #644).
-            var deviceName = FirmwareUpdateMessages.DeviceNameFor(serialStreamingDevice);
+            // One name for the device in the dialog and in the notification (issues #644, #816).
+            var deviceName = DeviceLabels.For(serialStreamingDevice);
             var wifiText = FirmwareUpdateMessages.WifiSettingsAfterUpdate(
                 deviceName, networkBeforeUpdate, networkAfterUpdate);
             if (wifiText != null)
@@ -776,7 +776,7 @@ public class FirmwareUpdateCoordinator
             ? string.Empty
             : $"Serial number: {DeviceSerials.ToDisplay(device.DeviceSerialNo)}\n";
 
-        return $"Device: {FirmwareUpdateMessages.DeviceNameFor(device)}\n" +
+        return $"Device: {DeviceLabels.For(device)}\n" +
                serialLine +
                $"Installed version: {installed}\n" +
                $"New version: {target}\n\n" +
@@ -843,7 +843,7 @@ public class FirmwareUpdateCoordinator
     /// <para>
     /// The button opens the NETWORK section of the device's drawer, as the outdated-firmware
     /// notification's button opens FIRMWARE (issue #569). The text names the device with the same
-    /// rule as the success dialog (<see cref="FirmwareUpdateMessages.DeviceNameFor"/>).
+    /// rule as the success dialog and the rest of the app (<see cref="DeviceLabels.For"/>, issue #816).
     /// </para>
     /// <para>
     /// Owned by the device's serial. A second update replaces this notification of the same device
@@ -1678,7 +1678,8 @@ public class FirmwareUpdateCoordinator
     /// installed version and the newest version (issue #569).
     /// </summary>
     /// <remarks>
-    /// The name is the friendly name when the user set one, otherwise the part number — the name
+    /// The name is the device's short label (<see cref="DeviceLabels.For"/>, issue #816): the friendly
+    /// name when the user set one, otherwise the type and the serial's last four characters — the name
     /// the device tile shows. The serial is added only when another connected device has the same
     /// name, because only then does the name not identify the device.
     /// </remarks>
@@ -1686,11 +1687,11 @@ public class FirmwareUpdateCoordinator
         IStreamingDevice device, string installedVersion, string latestFirmware,
         IReadOnlyList<IStreamingDevice> connectedDevices)
     {
-        var name = NotificationName(device);
+        var name = DeviceLabels.For(device);
         var nameIsShared = connectedDevices.Any(other =>
             !ReferenceEquals(other, device)
             && !DeviceSerials.SameDevice(other.DeviceSerialNo, device.DeviceSerialNo)
-            && string.Equals(NotificationName(other), name, StringComparison.OrdinalIgnoreCase));
+            && string.Equals(DeviceLabels.For(other), name, StringComparison.OrdinalIgnoreCase));
         if (nameIsShared && !string.IsNullOrWhiteSpace(device.DeviceSerialNo))
         {
             // The serial in the form the app shows everywhere else (issue #493).
@@ -1701,9 +1702,6 @@ public class FirmwareUpdateCoordinator
             ? $"{name} has old firmware. Version {latestFirmware} is available."
             : $"{name} has firmware {installedVersion}. Version {latestFirmware} is available.";
     }
-
-    // The one name rule of the firmware messages (issue #644).
-    private static string NotificationName(IStreamingDevice device) => FirmwareUpdateMessages.DeviceNameFor(device);
 
     /// <summary>
     /// Leaves a record, outliving the run, that the WiFi half did not happen.
@@ -1754,7 +1752,7 @@ public class FirmwareUpdateCoordinator
                 ? $"The app could not read the firmware version of the module. Version {MinimumWifiFirmwareVersion} is necessary. "
                 : $"The module has firmware {reportedModuleVersion}. Version {MinimumWifiFirmwareVersion} is necessary. ";
         var message =
-            $"{serialStreamingDevice.Name}: {WifiModuleNotUpdatedPhrase}. {versionText}{WifiFlashUnavailableMessage}";
+            $"{DeviceLabels.For(serialStreamingDevice)}: {WifiModuleNotUpdatedPhrase}. {versionText}{WifiFlashUnavailableMessage}";
         var serial = serialStreamingDevice.DeviceSerialNo;
 
         var existing = FindWifiModuleNotUpdatedNotice(serial);
