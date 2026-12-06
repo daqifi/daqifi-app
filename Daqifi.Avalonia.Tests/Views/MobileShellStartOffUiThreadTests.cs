@@ -8,6 +8,7 @@ using Daqifi.Core.Device;
 using Daqifi.Core.Device.Capabilities;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Device;
+using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
@@ -48,6 +49,7 @@ public sealed class MobileShellStartOffUiThreadTests : IDisposable
     private readonly MobileShellViewModel _shell = new();
     private readonly CountingRecorder _recorder = new();
     private readonly HandPumpedContext _uiThread = new();
+    private ProfilesPaneViewModel? _profilesTab;
 
     public MobileShellStartOffUiThreadTests()
     {
@@ -75,6 +77,16 @@ public sealed class MobileShellStartOffUiThreadTests : IDisposable
     {
         _core.ReadEnds.Set();
         try { _uiThread.PumpUntil(() => !_shell.IsStartingStream); } catch { /* best-effort cleanup */ }
+        if (_profilesTab is not null)
+        {
+            // The profiles live in the process-wide LoggingManager; leave none for the next test.
+            foreach (var profile in LoggingManager.Instance.SubscribedProfiles.ToList())
+            {
+                profile.IsProfileActive = false;
+                try { LoggingManager.Instance.UnsubscribeProfile(profile); } catch { /* best-effort cleanup */ }
+            }
+            _profilesTab.Cleanup();
+        }
         _shell.Dispose();
         _transport.CloseStream();
         _core.Dispose();
@@ -160,6 +172,49 @@ public sealed class MobileShellStartOffUiThreadTests : IDisposable
         Assert.False(pane.IsStreamStarting);
         Assert.False(pane.IsSelectionLocked);
         Assert.False(StreamStartInProgress.IsActive);
+    }
+
+    /// <summary>
+    /// Review of PR #891: a saved profile activated from the Profiles tab during the start cleared
+    /// two of four inputs and set 10 Hz, while the shell streamed and plotted four at 100 Hz. A phone
+    /// stream without a recording does not set <c>LoggingManager.Active</c>, so the pane's guard
+    /// must also honour the start.
+    /// </summary>
+    [Fact]
+    public async Task A_profile_cannot_be_activated_while_the_device_starts()
+    {
+        Daqifi.Desktop.App.InitializeMobile();
+        _device.DeviceSerialNo = "9090539562006014104";
+        // Save AI0 and AI1 at 10 Hz, then go back to every input at 100 Hz.
+        _shell.SelectNoChannelsCommand.Execute(null);
+        _shell.Channels[0].IsSelected = true;
+        _shell.Channels[1].IsSelected = true;
+        _shell.SampleRate = 10;
+        var before = LoggingManager.Instance.SubscribedProfiles.ToList();
+        _profilesTab = new ProfilesPaneViewModel();
+        _profilesTab.NewProfileName = "AI0 and AI1 at 10 Hz";
+        _profilesTab.SaveCurrentSettingsCommand.Execute(null);
+        var profile = Assert.Single(LoggingManager.Instance.SubscribedProfiles.Except(before));
+        _shell.SelectAllChannelsCommand.Execute(null);
+        _shell.SampleRate = 100;
+
+        using (_uiThread.MakeCurrent())
+        {
+            _shell.StreamToggleCommand.Execute(null);
+            AssertTheDeviceIsInsideItsRead();
+
+            await _profilesTab.ActivateProfileCommand.ExecuteAsync(profile);
+
+            Assert.False(profile.IsProfileActive);
+            Assert.Equal(ProfilesPaneViewModel.StreamStartingNotice, _profilesTab.Notice);
+            Assert.Equal(AnalogPorts, _device.DataChannels.Count(c => c.IsActive));
+
+            FinishTheRead();
+        }
+
+        Assert.True(_shell.IsStreaming, _shell.Status);
+        Assert.Equal($"Streaming {AnalogPorts} channel(s) @ 100 Hz", _shell.Status);
+        Assert.Equal(AnalogPorts, _device.DataChannels.Count(c => c.IsActive));
     }
 
     /// <summary>
