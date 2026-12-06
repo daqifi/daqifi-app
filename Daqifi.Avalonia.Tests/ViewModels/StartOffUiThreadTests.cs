@@ -1,0 +1,222 @@
+using System.Collections.Concurrent;
+using Daqifi.Avalonia.Tests.Device;
+using Daqifi.Avalonia.Tests.Views;
+using Daqifi.Desktop.Device;
+using Daqifi.Desktop.Logger;
+using Daqifi.Desktop.ViewModels;
+using Xunit;
+
+namespace Daqifi.Avalonia.Tests.ViewModels;
+
+/// <summary>
+/// #871: START and REC must not keep the UI thread while the devices start. Each device reads its
+/// capability document before it starts, which held the window for approximately 0.4 s on every
+/// start and 1.5 s on the first start after a connect (bench Nq1, USB).
+/// </summary>
+/// <remarks>
+/// <para>
+/// The device here holds its start until the test opens a gate, which is a capability read that
+/// takes as long as the test wants. A start that blocked its caller could not return before the
+/// gate opens, so the tests need no clock: each one checks the state while the device is still
+/// inside its start.
+/// </para>
+/// <para>
+/// The test is the UI thread: <see cref="HandPumpedContext"/> brings the end of the start back to
+/// it, as Avalonia's context does in the app. <see cref="DaqifiViewModel.RunDeviceStart"/> is set
+/// to the thread pool, because its default goes there only on Avalonia's own context, which a
+/// unit test cannot create without an Avalonia dispatcher. With the default, the start runs inline
+/// here, and every older test of these commands still sees a synchronous start.
+/// </para>
+/// </remarks>
+[Collection(AppHostCollection.Name)]
+public sealed class StartOffUiThreadTests : IDisposable
+{
+    /// <summary>Only a guard against a hang. No assertion depends on it.</summary>
+    private static readonly TimeSpan HangGuard = TimeSpan.FromSeconds(10);
+
+    private readonly DaqifiViewModel _viewModel;
+    private readonly RecordingStreamingDevice _device = new("Nq1-START");
+    private readonly ManualResetEventSlim _readEnds = new(false);
+    private readonly ManualResetEventSlim _startEntered = new(false);
+    private readonly HandPumpedContext _uiThread = new();
+    private int? _startThread;
+
+    public StartOffUiThreadTests()
+    {
+        Daqifi.Desktop.App.InitializeMobile();
+        _viewModel = new DaqifiViewModel(new NullDialogService())
+        {
+            RunDeviceStart = work => Task.Run(work)
+        };
+        _viewModel.ConnectedDevices.Add(_device);
+        _device.OnCommand = command =>
+        {
+            if (command is "InitializeStreaming" or "StartSdCardLogging")
+            {
+                _startThread = Environment.CurrentManagedThreadId;
+                _startEntered.Set();
+                _readEnds.Wait(HangGuard);
+            }
+        };
+    }
+
+    public void Dispose()
+    {
+        _readEnds.Set();
+        try { _uiThread.PumpUntil(() => !_viewModel.IsStartingRun); } catch { /* best-effort cleanup */ }
+        try { _viewModel.IsLogging = false; } catch { /* best-effort cleanup */ }
+        try { LoggingManager.Instance.Active = false; } catch { /* best-effort cleanup */ }
+        _viewModel.Dispose();
+    }
+
+    private int Count(string command) => _device.Commands.Count(c => c == command);
+
+    /// <summary>Waits until the device is inside its start, which runs on another thread.</summary>
+    private void AssertDeviceIsStartingOnAnotherThread()
+    {
+        Assert.True(_startEntered.Wait(HangGuard), "the device was never told to start");
+        Assert.False(_readEnds.IsSet);
+        Assert.NotEqual(Environment.CurrentManagedThreadId, _startThread);
+    }
+
+    private void FinishTheRead()
+    {
+        _readEnds.Set();
+        _uiThread.PumpUntil(() => !_viewModel.IsStartingRun);
+    }
+
+    [Fact]
+    public void Start_returns_to_the_ui_thread_while_the_device_reads_its_capabilities()
+    {
+        using var uiThread = _uiThread.MakeCurrent();
+        _viewModel.ToggleStreamCommand.Execute(null);
+
+        AssertDeviceIsStartingOnAnotherThread();
+        Assert.True(_viewModel.IsStartingRun);
+        Assert.False(_viewModel.CanToggleLogging);
+        Assert.Equal(0, Count("InitializeStreaming"));
+
+        FinishTheRead();
+
+        Assert.True(_viewModel.IsPreviewing);
+        Assert.True(LoggingManager.Instance.Active);
+        Assert.True(_viewModel.CanToggleLogging);
+        Assert.Equal(1, Count("InitializeStreaming"));
+    }
+
+    [Fact]
+    public void Record_from_idle_returns_to_the_ui_thread_while_the_device_reads_its_capabilities()
+    {
+        using var uiThread = _uiThread.MakeCurrent();
+        _viewModel.IsRecording = true;
+
+        AssertDeviceIsStartingOnAnotherThread();
+        Assert.True(_viewModel.IsStartingRun);
+        Assert.False(_viewModel.CanToggleLogging);
+
+        FinishTheRead();
+
+        Assert.True(_viewModel.IsRecording);
+        Assert.True(LoggingManager.Instance.IsRecording);
+        Assert.Equal(1, Count("InitializeStreaming"));
+    }
+
+    [Fact]
+    public void A_record_start_in_log_to_device_mode_also_returns_while_the_device_starts()
+    {
+        using var uiThread = _uiThread.MakeCurrent();
+        _viewModel.SelectedLoggingMode = "Log to Device";
+        Assert.True(_viewModel.IsLogToDeviceMode);
+
+        _viewModel.IsRecording = true;
+
+        AssertDeviceIsStartingOnAnotherThread();
+        Assert.True(_viewModel.IsStartingRun);
+
+        FinishTheRead();
+
+        Assert.True(_viewModel.IsLogging);
+        Assert.Equal(1, Count("StartSdCardLogging"));
+    }
+
+    /// <summary>
+    /// A stop that comes during the start (the last device dropped, the disk-space hard stop) waits
+    /// for the start to end. Sent at once, it could reach the device before the start does and
+    /// leave the device streaming with the run shown as ended.
+    /// </summary>
+    [Fact]
+    public void A_stop_during_the_start_is_carried_out_after_the_device_has_started()
+    {
+        using var uiThread = _uiThread.MakeCurrent();
+        _viewModel.ToggleStreamCommand.Execute(null);
+        AssertDeviceIsStartingOnAnotherThread();
+
+        _viewModel.IsLogging = false;
+
+        Assert.Equal(0, Count("StopStreaming"));
+
+        FinishTheRead();
+
+        Assert.False(_viewModel.IsLogging);
+        Assert.False(LoggingManager.Instance.Active);
+        Assert.Equal(["InitializeStreaming", "StopStreaming"], _device.Commands);
+    }
+
+    /// <summary>A device that refuses the start off the UI thread ends the run as before.</summary>
+    [Fact]
+    public void A_start_every_device_refuses_ends_the_run_when_the_devices_answer()
+    {
+        using var uiThread = _uiThread.MakeCurrent();
+        _device.Refusals["InitializeStreaming"] = new DeviceBusyException(TimeSpan.FromSeconds(5), new OperationCanceledException());
+
+        _viewModel.ToggleStreamCommand.Execute(null);
+        AssertDeviceIsStartingOnAnotherThread();
+        Assert.True(_viewModel.IsLogging);
+
+        FinishTheRead();
+
+        Assert.False(_viewModel.IsLogging);
+        Assert.False(_viewModel.IsStartingRun);
+        Assert.False(LoggingManager.Instance.Active);
+    }
+
+    /// <summary>
+    /// The test thread as a UI thread: continuations posted to it wait in a queue until the test
+    /// pumps them, as Avalonia's dispatcher runs them in the app.
+    /// </summary>
+    private sealed class HandPumpedContext : SynchronizationContext
+    {
+        private readonly BlockingCollection<(SendOrPostCallback Callback, object? State)> _posts = new();
+
+        public override void Post(SendOrPostCallback d, object? state) => _posts.Add((d, state));
+
+        /// <summary>Makes this the current thread's context until the result is disposed.</summary>
+        public IDisposable MakeCurrent()
+        {
+            var previous = Current;
+            SetSynchronizationContext(this);
+            return new Restore(previous);
+        }
+
+        private sealed class Restore(SynchronizationContext? previous) : IDisposable
+        {
+            public void Dispose() => SetSynchronizationContext(previous);
+        }
+
+        public void PumpUntil(Func<bool> done)
+        {
+            var deadline = DateTime.UtcNow + HangGuard;
+            while (!done())
+            {
+                if (_posts.TryTake(out var post, TimeSpan.FromMilliseconds(20)))
+                {
+                    post.Callback(post.State);
+                }
+                else if (DateTime.UtcNow > deadline)
+                {
+                    throw new TimeoutException("the start never came back to the UI thread");
+                }
+            }
+        }
+    }
+}
