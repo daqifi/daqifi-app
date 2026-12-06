@@ -173,6 +173,15 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
     private bool _isStreaming;
 
     /// <summary>
+    /// True while the device reads its capability document and starts, off the UI thread (#887).
+    /// The stream button says "Starting…" and is disabled, and the channel picker is disabled.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(StreamButtonText))]
+    [NotifyCanExecuteChangedFor(nameof(StreamToggleCommand))]
+    private bool _isStartingStream;
+
+    /// <summary>
     /// The user's choice to record the next stream into APP LOGS (#597). Read when the stream
     /// starts; the switch is in the pre-stream picker, so it cannot change during a stream.
     /// </summary>
@@ -221,9 +230,12 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
     /// The stream button's label, which says whether the tap records: the user must never think
     /// a stream is being kept when it is not (#597).
     /// </summary>
-    public string StreamButtonText => IsStreaming
-        ? (IsRecording ? "Stop recording" : "Stop streaming")
+    public string StreamButtonText => IsStartingStream ? "Starting…"
+        : IsStreaming ? (IsRecording ? "Stop recording" : "Stop streaming")
         : (RecordStream ? "Start recording" : "Start streaming");
+
+    /// <summary>The stream button waits while the device starts (#887).</summary>
+    private bool CanToggleStream() => !IsStartingStream;
 
     /// <summary>
     /// The stream button turns record-red when the tap starts a recording, and while one runs.
@@ -1084,11 +1096,13 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
         });
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanToggleStream))]
     private void StreamToggle()
     {
         var device = _connected;
-        if (device == null) { return; }
+        // The device is still starting (#887). The button is disabled then; this also stops a
+        // start that the connect default posts during that time.
+        if (device == null || IsStartingStream) { return; }
         if (IsStreaming)
         {
             AppLogger.Instance.AddBreadcrumb("ui", "Tapped Stop streaming");
@@ -1195,36 +1209,97 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
                         "logging", "Mobile recording could not start", BreadcrumbLevel.Error);
                     StopCountingSamples();
                     Status = failure;
+                    EndStartRateWrite(device, rate);
                     return;
                 }
                 IsRecording = true;
                 AppLogger.Instance.AddBreadcrumb("logging", "Mobile recording started");
             }
 
-            device.InitializeStreaming();
         }
         catch (Exception ex)
         {
-            AppLogger.Instance.AddBreadcrumb(
-                "streaming", $"Start streaming failed: {ex.GetType().Name}", BreadcrumbLevel.Error);
-            Status = $"Start streaming failed: {ex.Message}";
-            StopStream();
-            // StopStream ends a recording only through the IsStreaming change, and IsStreaming
-            // never became true here.
-            EndRecording();
+            FailStart(device, rate, ex);
             return;
+        }
+
+        _ = StartDeviceAsync(device, rate, inputs.Count);
+    }
+
+    /// <summary>
+    /// Runs the device half of a start: <see cref="AbstractStreamingDevice.InitializeStreaming"/>.
+    /// Internal so the tests can run it on the thread pool; nothing in the app assigns it.
+    /// </summary>
+    /// <remarks>
+    /// The device reads its capability document before it starts and blocks on that read
+    /// (<c>AbstractStreamingDevice.HoldRateToCurrentConfigurationCap</c>, up to the 5 s limit of
+    /// #547). On the UI thread, that froze the app on every start (#887; the desktop measured
+    /// 1.5 s on the first start after a connect and 0.4 s on every later start, #871). So the
+    /// default sends the work to the thread pool when it runs on Avalonia's own synchronization
+    /// context, which brings the rest of the start back to the UI thread. Anywhere else (the unit
+    /// tests, which have no Avalonia dispatcher) the work runs inline, so the tests of the stream
+    /// commands still see a synchronous start. The same seam as <c>DaqifiViewModel.RunDeviceStart</c>
+    /// in PR #882, kept local to this file until that PR merges.
+    /// </remarks>
+    internal Func<Func<Exception?>, Task<Exception?>> RunDeviceStart { get; set; } =
+        static work => SynchronizationContext.Current is AvaloniaSynchronizationContext
+            ? Task.Run(work)
+            : Task.FromResult(work());
+
+    /// <summary>
+    /// The device half of the last start. <see cref="ReleaseDevice"/> waits for it before it
+    /// disconnects. Never faults: the work returns its exception.
+    /// </summary>
+    private Task _deviceStart = Task.CompletedTask;
+
+    /// <summary>
+    /// Starts the device off the UI thread, then completes the start on the UI thread (#887).
+    /// </summary>
+    private async Task StartDeviceAsync(AbstractStreamingDevice device, int rate, int channelCount)
+    {
+        IsStartingStream = true;
+        Exception? failure;
+        try
+        {
+            var start = RunDeviceStart(() =>
+            {
+                try
+                {
+                    device.InitializeStreaming();
+                    return null;
+                }
+                catch (Exception ex)
+                {
+                    return ex;
+                }
+            });
+            _deviceStart = start;
+            failure = await start;
         }
         finally
         {
-            // A start that left the device idle (it threw, the recording did not open, or the
-            // device did not enter streaming) may still have capped the rate. Put the requested
-            // rate back, as the end of a stream does, so a profile at the cap is still a change.
-            if (!device.IsStreaming)
-            {
-                device.StreamingFrequency = rate;
-            }
-            _shellWritesDeviceRate = false;
+            IsStartingStream = false;
         }
+
+        if (!ReferenceEquals(_connected, device))
+        {
+            // Disconnect, a lost connection or Dispose came during the start. Each has already put
+            // the shell in the disconnected state, and ReleaseDevice waits for the start before it
+            // disconnects, so a device that did start is stopped. What is left is the shell's own:
+            // the sample count and a recording, which IsStreaming never opened or closed.
+            _shellWritesDeviceRate = false;
+            StopCountingSamples();
+            EndRecording();
+            return;
+        }
+
+        if (failure != null)
+        {
+            FailStart(device, rate, failure);
+            return;
+        }
+
+        EndStartRateWrite(device, rate);
         IsStreaming = device.IsStreaming;
         if (!IsStreaming)
         {
@@ -1247,8 +1322,36 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
                 ConnectionManager.ActiveChannelCount(device));
         }
         Status = IsStreaming
-            ? $"{(IsRecording ? "Recording" : "Streaming")} {inputs.Count} channel(s) @ {device.StreamingFrequency} Hz"
+            ? $"{(IsRecording ? "Recording" : "Streaming")} {channelCount} channel(s) @ {device.StreamingFrequency} Hz"
             : "Device did not enter streaming.";
+    }
+
+    /// <summary>A start that threw, on the device or before it: say so and undo what it armed.</summary>
+    private void FailStart(AbstractStreamingDevice device, int rate, Exception ex)
+    {
+        AppLogger.Instance.AddBreadcrumb(
+            "streaming", $"Start streaming failed: {ex.GetType().Name}", BreadcrumbLevel.Error);
+        Status = $"Start streaming failed: {ex.Message}";
+        StopStream();
+        // StopStream ends a recording only through the IsStreaming change, and IsStreaming
+        // never became true here.
+        EndRecording();
+        EndStartRateWrite(device, rate);
+    }
+
+    /// <summary>
+    /// The end of the shell's own rate write for a start. A start that left the device idle (it
+    /// threw, the recording did not open, or the device did not enter streaming) may still have
+    /// capped the rate. Put the requested rate back, as the end of a stream does, so a profile at
+    /// the cap is still a change.
+    /// </summary>
+    private void EndStartRateWrite(AbstractStreamingDevice device, int rate)
+    {
+        if (!device.IsStreaming)
+        {
+            device.StreamingFrequency = rate;
+        }
+        _shellWritesDeviceRate = false;
     }
 
     /// <summary>
@@ -1795,8 +1898,13 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
         try { ConnectionManager.Instance.UnregisterConnectedDevice(device); } catch { /* best-effort */ }
 
         var key = EndpointKey(device);
-        var close = Task.Run(() =>
+        var start = _deviceStart;
+        var close = Task.Run(async () =>
         {
+            // A start still in progress ends first (#887). A disconnect sent during it could reach
+            // the device before the start does, and leave the board streaming into a closed socket
+            // (daqifi-nyquist-firmware#1072). Disconnect stops a device that did start.
+            await start.ConfigureAwait(false);
             try { device.Disconnect(); } catch { /* best-effort */ }
         });
         PendingDeviceReleases.Process.Add(key, close);

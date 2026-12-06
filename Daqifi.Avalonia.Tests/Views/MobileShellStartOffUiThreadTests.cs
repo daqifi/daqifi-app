@@ -1,0 +1,290 @@
+using System.Collections.Concurrent;
+using Daqifi.Avalonia.Tests.Device;
+using Daqifi.Avalonia.Views;
+using Daqifi.Core.Communication.Messages;
+using Daqifi.Core.Communication.Transport;
+using Daqifi.Core.Device;
+using Daqifi.Core.Device.Capabilities;
+using Daqifi.Desktop.Channel;
+using Microsoft.Extensions.Logging.Abstractions;
+using Xunit;
+using CoreStreamingDevice = Daqifi.Core.Device.DaqifiStreamingDevice;
+
+namespace Daqifi.Avalonia.Tests.Views;
+
+/// <summary>
+/// #887: a tap on Start must not keep the phone's UI thread while the device starts. The device
+/// reads its capability document before it starts, and on the desktop that read held the UI thread
+/// for approximately 1.5 s on the first start after a connect and 0.4 s on every later start (#871).
+/// </summary>
+/// <remarks>
+/// <para>
+/// The Core device here holds its capability read until the test opens a gate. That read is the
+/// one the real start makes (<c>AbstractStreamingDevice.HoldRateToCurrentConfigurationCap</c>), so
+/// the tests go through the shell's real <c>InitializeStreaming</c> call. A start that blocked its
+/// caller could not return before the gate opens, so no test depends on a clock.
+/// </para>
+/// <para>
+/// The test thread is the UI thread: <see cref="HandPumpedContext"/> brings the end of the start
+/// back to it, as Avalonia's context does in the app. <see cref="MobileShellViewModel.RunDeviceStart"/>
+/// is set to the thread pool, because its default goes there only on Avalonia's own context, which
+/// a unit test cannot create without an Avalonia dispatcher.
+/// </para>
+/// </remarks>
+[Collection(ConnectionManagerSingletonCollection.Name)]
+public sealed class MobileShellStartOffUiThreadTests : IDisposable
+{
+    private const int AnalogPorts = 16;
+
+    /// <summary>Only a guard against a hang. No assertion depends on it.</summary>
+    private static readonly TimeSpan HangGuard = TimeSpan.FromSeconds(30);
+
+    private readonly CapturingTransport _transport = new();
+    private readonly GatedCapabilityCoreDevice _core;
+    private readonly ShellTestDevice _device;
+    private readonly MobileShellViewModel _shell = new();
+    private readonly CountingRecorder _recorder = new();
+    private readonly HandPumpedContext _uiThread = new();
+
+    public MobileShellStartOffUiThreadTests()
+    {
+        _core = new GatedCapabilityCoreDevice(_transport);
+        _core.Connect();
+        _core.PopulateChannelsFromStatus(new DaqifiOutMessage
+        {
+            AnalogInPortNum = AnalogPorts,
+            AnalogInRes = 65535
+        });
+
+        _device = new ShellTestDevice("Start test device");
+        _device.Metadata = _device.Metadata with { Capabilities = new DeviceCapabilities { MaximumSampleRateHz = 1000 } };
+        _device.AttachCore(_core);
+        _device.SyncFromCore(_core);
+
+        _shell.Recorder = _recorder;
+        _shell.PostToUiThread = action => action();
+        _shell.RunDeviceStart = work => Task.Run(work);
+        _device.AdoptInto(_shell);
+        Assert.True(_shell.IsConnected);
+    }
+
+    public void Dispose()
+    {
+        _core.ReadEnds.Set();
+        try { _uiThread.PumpUntil(() => !_shell.IsStartingStream); } catch { /* best-effort cleanup */ }
+        _shell.Dispose();
+        _transport.CloseStream();
+        _core.Dispose();
+        _transport.Dispose();
+    }
+
+    private void AssertTheDeviceIsInsideItsRead()
+    {
+        Assert.True(_core.ReadEntered.Wait(HangGuard), "the device was never told to start");
+        Assert.False(_core.ReadEnds.IsSet);
+    }
+
+    private void FinishTheRead()
+    {
+        _core.ReadEnds.Set();
+        _uiThread.PumpUntil(() => !_shell.IsStartingStream);
+    }
+
+    [Fact]
+    public void Start_returns_to_the_ui_thread_while_the_device_reads_its_capabilities()
+    {
+        using var uiThread = _uiThread.MakeCurrent();
+
+        _shell.StreamToggleCommand.Execute(null);
+
+        AssertTheDeviceIsInsideItsRead();
+        Assert.True(_shell.IsStartingStream);
+        Assert.Equal("Starting…", _shell.StreamButtonText);
+        Assert.False(_shell.StreamToggleCommand.CanExecute(null));
+        Assert.False(_shell.IsStreaming);
+        Assert.DoesNotContain("SYSTem:StartStreamData", _transport.SentText, StringComparison.Ordinal);
+
+        FinishTheRead();
+
+        Assert.True(_shell.IsStreaming, _shell.Status);
+        Assert.False(_shell.IsStartingStream);
+        Assert.True(_shell.StreamToggleCommand.CanExecute(null));
+        Assert.Equal("Stop streaming", _shell.StreamButtonText);
+        Assert.StartsWith($"Streaming {AnalogPorts} channel(s) @ ", _shell.Status, StringComparison.Ordinal);
+        Assert.True(
+            _transport.WaitForSentText("SYSTem:StartStreamData", HangGuard),
+            "the device was never told to stream");
+    }
+
+    /// <summary>
+    /// A second tap during the start (the button is disabled, but the connect default can also post
+    /// a start) must not start the device a second time.
+    /// </summary>
+    [Fact]
+    public void A_tap_during_the_start_does_not_start_the_device_again()
+    {
+        using var uiThread = _uiThread.MakeCurrent();
+        _shell.StreamToggleCommand.Execute(null);
+        AssertTheDeviceIsInsideItsRead();
+
+        _shell.StreamToggleCommand.Execute(null);
+
+        Assert.True(_shell.IsStartingStream);
+        FinishTheRead();
+        Assert.True(_shell.IsStreaming, _shell.Status);
+        Assert.Equal(1, _core.Reads);
+    }
+
+    /// <summary>
+    /// A disconnect during the start waits for the start, then stops and closes the device. Sent at
+    /// once, the close could reach the device before the start does and leave the board streaming
+    /// into a closed socket (daqifi-nyquist-firmware#1072).
+    /// </summary>
+    [Fact]
+    public async Task A_disconnect_during_the_start_stops_the_device_after_the_start()
+    {
+        _shell.RecordStream = true;
+        Task release;
+        using (_uiThread.MakeCurrent())
+        {
+            _shell.StreamToggleCommand.Execute(null);
+            AssertTheDeviceIsInsideItsRead();
+            Assert.Equal(1, _recorder.Starts);
+
+            _shell.DisconnectCommand.Execute(null);
+
+            Assert.False(_shell.IsConnected);
+            release = _shell.PendingRelease(MobileShellViewModel.EndpointKey(_device));
+            Assert.False(release.IsCompleted);
+            Assert.Equal(0, _device.DisconnectCalls);
+
+            FinishTheRead();
+        }
+
+        await release.WaitAsync(HangGuard);
+        Assert.Equal(1, _device.DisconnectCalls);
+        var sent = _transport.SentText;
+        var startAt = sent.IndexOf("SYSTem:StartStreamData", StringComparison.Ordinal);
+        var stopAt = sent.IndexOf("SYSTem:StopStreamData", StringComparison.Ordinal);
+        Assert.True(startAt >= 0, $"the device was never told to stream. Sent: {sent}");
+        Assert.True(stopAt > startAt, $"the device was not stopped after its start. Sent: {sent}");
+
+        Assert.False(_shell.IsStreaming);
+        Assert.False(_shell.IsRecording);
+        Assert.Equal(1, _recorder.Stops);
+    }
+
+    /// <summary>
+    /// A device that stays busy past the limit of #547 refuses the start. The refusal now arrives
+    /// on another thread, and the shell must still say so on the UI thread and give the button back.
+    /// </summary>
+    [Fact]
+    public void A_start_the_busy_device_refuses_is_reported_and_the_button_comes_back()
+    {
+        using var uiThread = _uiThread.MakeCurrent();
+        _core.WaitForCancellation = true;
+        _shell.RecordStream = true;
+
+        _shell.StreamToggleCommand.Execute(null);
+        AssertTheDeviceIsInsideItsRead();
+        Assert.True(_shell.IsRecording);
+
+        // Not opened: the read ends when the device's own 5 s limit cancels it.
+        _uiThread.PumpUntil(() => !_shell.IsStartingStream);
+
+        Assert.False(_shell.IsStreaming);
+        Assert.False(_shell.IsRecording);
+        Assert.Equal(1, _recorder.Stops);
+        Assert.StartsWith("Start streaming failed:", _shell.Status, StringComparison.Ordinal);
+        Assert.True(_shell.StreamToggleCommand.CanExecute(null));
+        Assert.Equal("Start recording", _shell.StreamButtonText);
+        Assert.DoesNotContain("SYSTem:StartStreamData", _transport.SentText, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A Core device whose capability read waits for the test, on the thread the start runs on.
+    /// </summary>
+    private sealed class GatedCapabilityCoreDevice(IStreamTransport transport)
+        : TestCoreDevice("core", transport, NullLogger.Instance)
+    {
+        private int _reads;
+
+        public ManualResetEventSlim ReadEntered { get; } = new(false);
+        public ManualResetEventSlim ReadEnds { get; } = new(false);
+        public int Reads => Volatile.Read(ref _reads);
+
+        /// <summary>When true, the read waits for its own cancellation instead of the gate.</summary>
+        public bool WaitForCancellation { get; set; }
+
+        public override async Task<CapabilityDocument?> ReadCapabilityDocumentAsync(
+            CancellationToken cancellationToken = default)
+        {
+            Interlocked.Increment(ref _reads);
+            ReadEntered.Set();
+            if (WaitForCancellation)
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            }
+            ReadEnds.Wait(HangGuard, cancellationToken);
+            return null;
+        }
+    }
+
+    private sealed class CountingRecorder : IMobileStreamRecorder
+    {
+        public int Starts { get; private set; }
+        public int Stops { get; private set; }
+
+        public string? Start(IReadOnlyList<IChannel> channels)
+        {
+            Starts++;
+            return null;
+        }
+
+        public Task<RecordingResult> StopAsync()
+        {
+            Stops++;
+            return Task.FromResult(new RecordingResult("Session_1", 0, null));
+        }
+    }
+
+    /// <summary>
+    /// The test thread as a UI thread: continuations posted to it wait in a queue until the test
+    /// pumps them, as Avalonia's dispatcher runs them in the app.
+    /// </summary>
+    private sealed class HandPumpedContext : SynchronizationContext
+    {
+        private readonly BlockingCollection<(SendOrPostCallback Callback, object? State)> _posts = new();
+
+        public override void Post(SendOrPostCallback d, object? state) => _posts.Add((d, state));
+
+        /// <summary>Makes this the current thread's context until the result is disposed.</summary>
+        public IDisposable MakeCurrent()
+        {
+            var previous = Current;
+            SetSynchronizationContext(this);
+            return new Restore(previous);
+        }
+
+        private sealed class Restore(SynchronizationContext? previous) : IDisposable
+        {
+            public void Dispose() => SetSynchronizationContext(previous);
+        }
+
+        public void PumpUntil(Func<bool> done)
+        {
+            var deadline = DateTime.UtcNow + HangGuard;
+            while (!done())
+            {
+                if (_posts.TryTake(out var post, TimeSpan.FromMilliseconds(20)))
+                {
+                    post.Callback(post.State);
+                }
+                else if (DateTime.UtcNow > deadline)
+                {
+                    throw new TimeoutException("the start never came back to the UI thread");
+                }
+            }
+        }
+    }
+}

@@ -294,8 +294,10 @@
 					</Grid>
 				</Border>
 
-				<!-- Channel + sample-rate picker: shown once connected, before streaming -->
+				<!-- Channel + sample-rate picker: shown once connected, before streaming. Disabled
+				     while the device starts (#887): a change then would race the start. -->
 				<Border IsVisible="{Binding ShowChannelSelector}"
+				        IsEnabled="{Binding !IsStartingStream}"
 				        Background="{DynamicResource SurfaceRaised}"
 				        BorderBrush="{DynamicResource BorderDim}" BorderThickness="1"
 				        CornerRadius="12" Padding="14,12" Margin="0,0,0,10">
