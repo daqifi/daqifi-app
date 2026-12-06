@@ -4,6 +4,7 @@ using Daqifi.Core.Communication.Producers;
 using Daqifi.Core.Communication.Transport;
 using Daqifi.Core.Device;
 using Daqifi.Desktop.Device;
+using Google.Protobuf;
 using Xunit;
 using CoreStreamingDevice = Daqifi.Core.Device.DaqifiStreamingDevice;
 using UsbStreamingDevice = Daqifi.Desktop.Device.UsbDevice.UsbStreamingDevice;
@@ -93,6 +94,75 @@ public class WifiHeartbeatTests
             device.IsStreaming = false;
             clock.Advance(AbstractStreamingDevice.HeartbeatInterval);
             WaitForHeartbeats(device, transport, expected: 1, mustArrive: true);
+        }
+        finally
+        {
+            device.Disconnect();
+        }
+    }
+
+    [Fact]
+    public async Task A_heartbeat_on_the_wire_ends_before_a_stream_start_sends_anything()
+    {
+        var clock = new SteppingClock();
+        var board = RacingBoard.Create(holdHeartbeatAnswer: true);
+        var device = new ScriptedWifiDevice(board) { HeartbeatClock = clock };
+        try
+        {
+            Assert.True(device.Connect(), device.LastConnectError?.ToString());
+            var frames = CountStreamFrames(device);
+
+            // The heartbeat goes out, and the board holds its answer: the text exchange is open.
+            clock.Advance(AbstractStreamingDevice.HeartbeatInterval);
+            WaitUntil(() => HeartbeatsSent(board) == 1);
+            Assert.True(device.IsHeartbeatInFlight);
+
+            // The user taps Start during the exchange. The start must wait for it.
+            var start = Task.Run(device.InitializeStreaming);
+            Assert.NotSame(start, await Task.WhenAny(start, Task.Delay(500)));
+            Assert.Equal(0, StartCommandsSent(board));
+
+            // The board answers. The exchange ends, then the start goes out.
+            board.Answer(Ascii("0\r\n"));
+            await start.WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.True(device.IsStreaming);
+
+            var commands = board.Commands.ToList();
+            Assert.True(commands.IndexOf(ErrorCountQuery) < commands.FindIndex(IsStartCommand));
+
+            // Every frame the board sends after the start reaches the app as a frame.
+            WaitUntil(() => frames.Count == RacingBoard.FramesPerStart);
+            Assert.Equal(RacingBoard.FramesPerStart, frames.Count);
+        }
+        finally
+        {
+            device.Disconnect();
+        }
+    }
+
+    [Fact]
+    public void A_stream_start_that_wins_the_race_to_a_queued_heartbeat_sends_no_heartbeat()
+    {
+        var clock = new SteppingClock();
+        var board = RacingBoard.Create(holdHeartbeatAnswer: false);
+        var device = new ScriptedWifiDevice(board) { HeartbeatClock = clock };
+        try
+        {
+            Assert.True(device.Connect(), device.LastConnectError?.ToString());
+            var frames = CountStreamFrames(device);
+
+            // The tick has found the device quiet and decided to send. Before the heartbeat is
+            // admitted, the user's Start runs to the end.
+            device.BeforeHeartbeatAdmission = device.InitializeStreaming;
+            clock.Advance(AbstractStreamingDevice.HeartbeatInterval);
+            WaitUntil(() => !device.IsHeartbeatInFlight);
+
+            Assert.True(device.IsStreaming);
+            Assert.Equal(1, StartCommandsSent(board));
+            Assert.Equal(0, HeartbeatsSent(board));
+
+            WaitUntil(() => frames.Count == RacingBoard.FramesPerStart);
+            Assert.Equal(RacingBoard.FramesPerStart, frames.Count);
         }
         finally
         {
@@ -288,6 +358,79 @@ public class WifiHeartbeatTests
 
     private static int StatusRequests(ScriptedReplyTransport transport) =>
         transport.Commands.Count(command => command == StatusQuery);
+
+    private static bool IsStartCommand(string command) =>
+        command.StartsWith("SYSTem:StartStreamData", StringComparison.Ordinal);
+
+    private static int StartCommandsSent(ScriptedReplyTransport transport) =>
+        transport.Commands.Count(IsStartCommand);
+
+    private static byte[] Ascii(string text) => System.Text.Encoding.ASCII.GetBytes(text);
+
+    private static void WaitUntil(Func<bool> condition)
+    {
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+        while (!condition() && DateTime.UtcNow < deadline)
+        {
+            Thread.Sleep(10);
+        }
+    }
+
+    /// <summary>Counts the stream frames that Core decodes as frames, not as text.</summary>
+    private static List<uint> CountStreamFrames(ScriptedWifiDevice device)
+    {
+        var frames = new List<uint>();
+        device.Core.MessageReceived += (_, e) =>
+        {
+            if (e.Message is { MsgTimeStamp: > 0 } frame)
+            {
+                lock (frames) { frames.Add(frame.MsgTimeStamp); }
+            }
+        };
+        return frames;
+    }
+
+    /// <summary>
+    /// A board for the heartbeat-against-start races. It answers a stream start with
+    /// <see cref="FramesPerStart"/> stream frames at once, so a text exchange that is open at
+    /// that moment would read them as text. It can hold back the answer to the heartbeat, which
+    /// keeps the heartbeat's text exchange open until the test gives the answer.
+    /// </summary>
+    private static class RacingBoard
+    {
+        public const int FramesPerStart = 3;
+
+        public static ScriptedReplyTransport Create(bool holdHeartbeatAnswer)
+        {
+            var errorQuery = ScpiMessageProducer.GetSystemError.Data.Trim();
+            return new ScriptedReplyTransport(command =>
+                command == errorQuery ? Ascii("0,\"No error\"\r\n")
+                : command == ErrorCountQuery ? (holdHeartbeatAnswer ? null : Ascii("0\r\n"))
+                : command == StatusQuery ? Delimited(BoardStatus())
+                : IsStartCommand(command) ? StreamFrames()
+                : null);
+        }
+
+        private static byte[] StreamFrames()
+        {
+            using var buffer = new MemoryStream();
+            for (var i = 1; i <= FramesPerStart; i++)
+            {
+                var frame = new DaqifiOutMessage { MsgTimeStamp = (uint)(i * 1000) };
+                frame.AnalogInData.Add(100);
+                frame.WriteDelimitedTo(buffer);
+            }
+
+            return buffer.ToArray();
+        }
+
+        private static byte[] Delimited(Google.Protobuf.IMessage message)
+        {
+            using var buffer = new MemoryStream();
+            message.WriteDelimitedTo(buffer);
+            return buffer.ToArray();
+        }
+    }
 
     /// <summary>
     /// The heartbeat leaves on a pool thread, so a tick that sends one shows on the wire a moment

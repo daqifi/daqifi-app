@@ -49,6 +49,23 @@ internal sealed class ScriptedReplyTransport(Func<string, byte[]?> reply) : Stre
         get { lock (_gate) { return _commands.ToArray(); } }
     }
 
+    /// <summary>
+    /// Sends <paramref name="bytes"/> from the board now, outside any command. A test that holds
+    /// back the answer to a command (its reply function returns <c>null</c>) gives it here later.
+    /// </summary>
+    public void Answer(byte[] bytes)
+    {
+        lock (_gate)
+        {
+            foreach (var b in bytes)
+            {
+                _answers.Enqueue(b);
+            }
+
+            Monitor.PulseAll(_gate);
+        }
+    }
+
     public Stream Stream => this;
 
     public bool IsConnected { get; private set; }

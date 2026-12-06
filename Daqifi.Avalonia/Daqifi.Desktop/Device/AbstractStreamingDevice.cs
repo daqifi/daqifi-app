@@ -2436,6 +2436,11 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         }
 
         var coreStreamingDevice = GetConnectedCoreDevice(CoreDeviceForStreaming);
+
+        // No WiFi heartbeat may run between here and IsStreaming below: its text exchange would
+        // read the first stream frames as text (issue #843).
+        using var heartbeatHold = HoldHeartbeatForStreamStart();
+
         // Against the ceiling in force now, not the one in force when the rate was chosen.
         ClampRateToAdvertisedCeiling();
         coreStreamingDevice.SampleRateHz = StreamingFrequency;

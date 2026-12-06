@@ -42,7 +42,20 @@ public abstract partial class AbstractStreamingDevice
     /// <summary>The clock that drives the heartbeat. Tests replace it with a fake clock.</summary>
     internal TimeProvider HeartbeatClock { get; set; } = TimeProvider.System;
 
+    /// <summary>
+    /// Longest time a stream start waits for a heartbeat that is already on the wire. Longer than
+    /// <see cref="HeartbeatTimeout"/>, so a heartbeat that runs to its timeout still ends first.
+    /// </summary>
+    internal static readonly TimeSpan StreamStartHeartbeatWait = TimeSpan.FromSeconds(15);
+
     private readonly Lock _heartbeatGate = new();
+
+    /// <summary>
+    /// Held by a heartbeat for its whole text exchange, and by a stream start for the whole start.
+    /// A heartbeat that finds it taken does not send; a start that finds it taken waits.
+    /// </summary>
+    private readonly SemaphoreSlim _quietGate = new(1, 1);
+
     private ITimer? _heartbeatTimer;
     private int _heartbeatInFlight;
     private int _sdOperationsInFlight;
@@ -53,6 +66,12 @@ public abstract partial class AbstractStreamingDevice
     /// </summary>
     internal bool ShouldSendHeartbeat =>
         ConnectionType == ConnectionType.Wifi && IsConnected && IsQuiet;
+
+    /// <summary>
+    /// Runs after a tick decided to send and before the heartbeat takes <see cref="_quietGate"/>.
+    /// A test seam only: it lets a test put a stream start in exactly that window.
+    /// </summary>
+    internal Action? BeforeHeartbeatAdmission { get; set; }
 
     /// <summary>True while a heartbeat waits for its answer. Tests wait on it.</summary>
     internal bool IsHeartbeatInFlight => Volatile.Read(ref _heartbeatInFlight) == 1;
@@ -123,10 +142,29 @@ public abstract partial class AbstractStreamingDevice
         _ = SendHeartbeatAsync(coreDevice);
     }
 
+    /// <summary>
+    /// Sends one heartbeat, unless a stream start holds <see cref="_quietGate"/> or has finished
+    /// since the tick checked <see cref="ShouldSendHeartbeat"/>.
+    /// </summary>
+    /// <remarks>
+    /// A text exchange switches Core's receive path to line framing. If it ran while a stream had
+    /// started, the first frames of the recording would be read as text and lost. So the
+    /// heartbeat takes the gate before it sends and checks again under it, and the stream start
+    /// (<see cref="HoldHeartbeatForStreamStart"/>) takes the same gate: a start that comes first
+    /// makes the heartbeat skip, and a heartbeat that comes first ends before the start sends.
+    /// </remarks>
     private async Task SendHeartbeatAsync(CoreStreamingDevice coreDevice)
     {
+        var admitted = false;
         try
         {
+            BeforeHeartbeatAdmission?.Invoke();
+            admitted = _quietGate.Wait(0);
+            if (!admitted || !ShouldSendHeartbeat)
+            {
+                return;
+            }
+
             using var timeout = new CancellationTokenSource(HeartbeatTimeout, HeartbeatClock);
             // Off the timer thread: the query's synchronous part can wait for Core's text-exchange
             // lock.
@@ -140,8 +178,40 @@ public abstract partial class AbstractStreamingDevice
         }
         finally
         {
+            if (admitted)
+            {
+                _quietGate.Release();
+            }
+
             Volatile.Write(ref _heartbeatInFlight, 0);
         }
+    }
+
+    /// <summary>
+    /// Keeps the heartbeat off the link until the result is disposed. A stream start holds it from
+    /// before it sends anything until <see cref="IsStreaming"/> is set, and it first waits for a
+    /// heartbeat that is already on the wire to end.
+    /// </summary>
+    private IDisposable HoldHeartbeatForStreamStart()
+    {
+        if (_quietGate.Wait(StreamStartHeartbeatWait))
+        {
+            return new QuietGateHold(_quietGate);
+        }
+
+        // Not expected: the heartbeat has its own shorter timeout. Start anyway rather than hang
+        // the user's Start on a heartbeat that did not end.
+        AppLogger.Warning(
+            $"A heartbeat to device {DisplayIdentifier} did not end within " +
+            $"{StreamStartHeartbeatWait.TotalSeconds:0} s; starting the stream anyway.");
+        return new QuietGateHold(null);
+    }
+
+    private sealed class QuietGateHold(SemaphoreSlim? gate) : IDisposable
+    {
+        private SemaphoreSlim? _gate = gate;
+
+        public void Dispose() => Interlocked.Exchange(ref _gate, null)?.Release();
     }
 
     /// <summary>
