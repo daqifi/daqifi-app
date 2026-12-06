@@ -70,15 +70,17 @@ public partial class MobileMainView : UserControl
 
     /// <summary>
     /// The first frame is on its way (#844). The callback runs before that frame's layout and
-    /// render, so the start-up work is released only after them, at background priority: the
-    /// logger, Sentry and the database migration must not compete with the first frame.
+    /// render, so the start-up work is released from a background-priority post, which the
+    /// dispatcher runs after the work it has queued at higher priority: the logger, Sentry and the
+    /// database migration must not compete with the first frame. Neither mark proves that the frame
+    /// was shown; compare builds with Android's <c>Displayed</c> line.
     /// </summary>
     private static void OnFirstFrame()
     {
         Services.StartupTimeline.FirstFrame();
         Dispatcher.UIThread.Post(static () =>
         {
-            Services.StartupTimeline.Mark("after the first frame's layout and render; start-up work released");
+            Services.StartupTimeline.Mark("dispatcher: background-priority post queued by the first animation callback; start-up work released");
             Daqifi.Desktop.App.ReleaseMobileStartupWork();
         }, DispatcherPriority.Background);
     }

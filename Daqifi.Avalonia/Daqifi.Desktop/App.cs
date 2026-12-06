@@ -408,6 +408,10 @@ public static class App
         {
             try { Directory.CreateDirectory(AppDataPaths.DataDirectory); } catch { /* best-effort */ }
 
+            // A phone runs one process, so no other one can be migrating this file: a lock row
+            // here is one that a killed launch left, and EF would wait for it for ever.
+            DatabaseMigrator.ReleaseStaleMigrationLock(DatabasePath);
+
             // Apply migrations directly (no MigrationStatusWindow on mobile).
             // Inner guard: a migration failure still leaves the factory usable, so
             // the pane ViewModels construct (LoggingManager.Instance needs only the
