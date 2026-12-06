@@ -50,6 +50,24 @@ public static class DatabaseMigrator
     // created, so it is the last thing to leave and (when a quarantine is undone) the first thing
     // to come back.
     private static readonly string[] DatabaseFileSuffixes = ["-journal", "-wal", "-shm", ""];
+
+    // How often AcquireMigrationFileLock tries again while another process holds the lock.
+    private static readonly TimeSpan MigrationFileLockRetryInterval = TimeSpan.FromMilliseconds(250);
+
+    /// <summary>
+    /// The longest <see cref="ApplyMigrations"/> waits for another DAQiFi process that is migrating
+    /// the same database. Long, because a migration of a large database can take minutes.
+    /// </summary>
+    public static readonly TimeSpan OtherProcessWaitLimit = TimeSpan.FromMinutes(5);
+
+    /// <summary>
+    /// The process name of the DAQiFi desktop app: the default assembly name of
+    /// <c>Daqifi.Avalonia.Desktop</c>, the same in every build so far.
+    /// </summary>
+    internal const string DesktopProcessName = "Daqifi.Avalonia.Desktop";
+
+    /// <summary>The file that <see cref="ApplyMigrations"/> locks while it migrates (#849).</summary>
+    internal static string MigrationFileLockPath(string databasePath) => databasePath + ".migrate.lock";
     #endregion
 
     #region Public Properties
@@ -113,11 +131,47 @@ public static class DatabaseMigrator
     /// Call <see cref="PrepareMigration"/> first to seed history and check
     /// whether migrations are needed.
     /// </summary>
+    /// <remarks>
+    /// The migration runs while this process holds the migration file lock (see
+    /// <see cref="AcquireMigrationFileLock"/>). That lock is what makes a left-behind EF lock row
+    /// safe to delete on desktop, where two instances can open the same database (#849).
+    /// </remarks>
     /// <param name="contextFactory">The DbContext factory registered in DI.</param>
     /// <param name="databasePath">Full path to the SQLite database file.</param>
+    /// <param name="waitingForOtherProcess">
+    /// Called on the calling thread when this call must wait for another process: once if another
+    /// process holds the migration file lock, and once if a lock row must stay while another
+    /// DAQiFi process runs.
+    /// </param>
+    /// <param name="otherProcessWaitLimit">
+    /// How long to wait for that other process, and for a writer that keeps the database busy while
+    /// a left-behind lock row is deleted, and for other DAQiFi windows to close while a lock row
+    /// exists. The default is <see cref="OtherProcessWaitLimit"/>.
+    /// </param>
+    /// <param name="otherDesktopAppIsRunning">
+    /// Whether another DAQiFi desktop process runs. Tests replace it; the default lists the
+    /// processes named <see cref="DesktopProcessName"/>.
+    /// </param>
+    /// <exception cref="TimeoutException">The other process did not finish within the limit.</exception>
+    /// <exception cref="IOException">
+    /// The lock file could not be opened for a reason other than another holder, or a left-behind
+    /// lock row could not be deleted. Nothing was migrated.
+    /// </exception>
     // @port: Daqifi.Desktop.Logger.DatabaseMigrator.ApplyMigrations
-    public static void ApplyMigrations(IDbContextFactory<LoggingContext> contextFactory, string databasePath)
+    public static void ApplyMigrations(
+        IDbContextFactory<LoggingContext> contextFactory,
+        string databasePath,
+        Action? waitingForOtherProcess = null,
+        TimeSpan? otherProcessWaitLimit = null,
+        Func<bool>? otherDesktopAppIsRunning = null)
     {
+        var waitLimit = otherProcessWaitLimit ?? OtherProcessWaitLimit;
+        using var migrationFileLock = AcquireMigrationFileLock(databasePath, waitingForOtherProcess, waitLimit);
+
+        // No other process of this build is migrating this file now. One of an older build can be.
+        DeleteLeftBehindMigrationLockRow(
+            databasePath, waitLimit, otherDesktopAppIsRunning ?? AnotherDesktopAppIsRunning, waitingForOtherProcess);
+
         // The backup reads through the WAL, so it is complete whether or not this checkpoint finishes.
         CheckpointWal(databasePath);
         var backupPath = BackupDatabase(databasePath);
@@ -368,6 +422,34 @@ public static class DatabaseMigrator
     /// </exception>
     public static string? ReplaceWithEmptyDatabase(IDbContextFactory<LoggingContext> contextFactory, string databasePath)
     {
+        // The replacement migrates too, so it holds the migration file lock from the first move to
+        // the last rollback, as ApplyMigrations does. Otherwise a desktop launch in that time takes
+        // the replacement's live EF lock row for a left-behind one and deletes it (#849). It does not
+        // wait: a launch holds the lock only while it migrates, and the user can try again.
+        FileStream migrationFileLock;
+        try
+        {
+            migrationFileLock = AcquireMigrationFileLock(databasePath, waitingForOtherProcess: null, TimeSpan.Zero);
+        }
+        catch (Exception ex) when (ex is IOException or TimeoutException or UnauthorizedAccessException)
+        {
+            throw new DatabaseReplacementException(
+                "The logged data could not be deleted because another DAQiFi window is updating the database, "
+                + "or its lock file could not be opened. Nothing was deleted — your logging sessions are exactly "
+                + "as they were. Try again in a moment.",
+                relocatedDatabasePath: null,
+                innerException: ex);
+        }
+
+        using (migrationFileLock)
+        {
+            return ReplaceWithEmptyDatabaseWhileLocked(contextFactory, databasePath);
+        }
+    }
+
+    /// <summary>The body of <see cref="ReplaceWithEmptyDatabase"/>, run under the migration file lock.</summary>
+    private static string? ReplaceWithEmptyDatabaseWhileLocked(IDbContextFactory<LoggingContext> contextFactory, string databasePath)
+    {
         // Drop any pooled handle on the file first, or the move fails on Windows.
         SqliteConnection.ClearAllPools();
 
@@ -442,6 +524,209 @@ public static class DatabaseMigrator
     {
         using var context = contextFactory.CreateDbContext();
         context.Database.Migrate();
+    }
+
+    /// <summary>
+    /// Takes an exclusive OS lock on a file next to the database, and waits with a limit while
+    /// another process holds it. Dispose the result to release the lock.
+    /// </summary>
+    /// <remarks>
+    /// EF Core writes a row to <c>__EFMigrationsLock</c> at the start of <c>Migrate()</c> and
+    /// deletes it at the end. On SQLite nothing expires that row, so a process that stops part-way
+    /// leaves it, and every later <c>Migrate()</c> waits for it for ever (#849). The row alone
+    /// cannot tell a dead migration from a live one in a second desktop instance. This lock can:
+    /// the OS releases it when its process ends, also after a crash or a force quit. So while this
+    /// process holds it, a lock row belongs to no running migration and is safe to delete.
+    /// <para>
+    /// The file stays on disk. Deleting it would let two processes lock two different files with
+    /// the same name. It is opened for reading only, so a lock file that another user created (an
+    /// elevated run, for example) does not stop the next run.
+    /// </para>
+    /// </remarks>
+    private static FileStream AcquireMigrationFileLock(
+        string databasePath, Action? waitingForOtherProcess, TimeSpan waitLimit)
+    {
+        var lockPath = MigrationFileLockPath(databasePath);
+        var waited = System.Diagnostics.Stopwatch.StartNew();
+        var toldCaller = false;
+
+        while (true)
+        {
+            try
+            {
+                return new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.Read, FileShare.None);
+            }
+            catch (IOException ex) when (IsLockConflict(ex))
+            {
+                // Another process holds the lock, so it is migrating this database now. Any other
+                // failure (a full disk, a read-only folder) propagates at once with its own cause.
+                if (waited.Elapsed >= waitLimit)
+                {
+                    throw new TimeoutException(
+                        $"Another DAQiFi window has been updating the database at '{databasePath}' for more "
+                        + $"than {waitLimit.TotalMinutes:0.#} minutes. Close the other DAQiFi window and start "
+                        + "DAQiFi again.",
+                        ex);
+                }
+
+                if (!toldCaller)
+                {
+                    toldCaller = true;
+                    AppLogger.Instance.Warning(
+                        $"Another process holds '{lockPath}', so it is migrating the database. Waiting for it "
+                        + $"for up to {waitLimit.TotalMinutes:0.#} minutes.");
+                    waitingForOtherProcess?.Invoke();
+                }
+
+                Thread.Sleep(MigrationFileLockRetryInterval);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Deletes the EF Core migration lock row that a stopped migration left behind. Call it only
+    /// while this process holds <see cref="AcquireMigrationFileLock"/>'s lock, and before migrating.
+    /// </summary>
+    /// <remarks>
+    /// Desktop counterpart of PR #847's mobile <c>ReleaseStaleMigrationLock</c>, which deletes the
+    /// row with no file lock because a phone runs one process.
+    /// <para>
+    /// A row that stays makes <c>Migrate()</c> wait for ever, so a failure here stops the migration
+    /// before EF starts. A writer in another process (a second DAQiFi window that logs) can keep the
+    /// database busy for a moment, so SQLite tries again for up to <paramref name="waitLimit"/>
+    /// first. One failure is left to the migration: a corrupt file, which its recovery quarantines.
+    /// </para>
+    /// <para>
+    /// <b>Older builds.</b> A DAQiFi build from before #849 migrates without the file lock, so the
+    /// file lock cannot show that its row is stale. So the row is deleted at once only when no other
+    /// DAQiFi desktop process runs (the usual relaunch after a crash or a force quit). While one
+    /// runs, the row stays: the wait ends when that process deletes its row (its migration ended), or
+    /// when no other DAQiFi process runs any more, or with a <see cref="TimeoutException"/> that tells
+    /// the user to close the other DAQiFi windows (review of #852).
+    /// </para>
+    /// </remarks>
+    /// <exception cref="IOException">The row could not be deleted.</exception>
+    /// <exception cref="TimeoutException">Another DAQiFi process still ran after the limit.</exception>
+    private static void DeleteLeftBehindMigrationLockRow(
+        string databasePath, TimeSpan waitLimit, Func<bool> otherDesktopAppIsRunning, Action? waitingForOtherProcess)
+    {
+        // Microsoft.Data.Sqlite retries a busy or locked database until the command timeout.
+        var busyWaitSeconds = Math.Max(1, (int)Math.Ceiling(waitLimit.TotalSeconds));
+
+        try
+        {
+            using var connection = new SqliteConnection(UnpooledConnectionString(databasePath));
+            connection.Open();
+
+            using var exists = connection.CreateCommand();
+            exists.CommandTimeout = busyWaitSeconds;
+            exists.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = '__EFMigrationsLock';";
+            if (exists.ExecuteScalar() is not long tables || tables == 0)
+            {
+                return;
+            }
+
+            using var rows = connection.CreateCommand();
+            rows.CommandTimeout = busyWaitSeconds;
+            rows.CommandText = "SELECT COUNT(*) FROM \"__EFMigrationsLock\";";
+
+            var waited = System.Diagnostics.Stopwatch.StartNew();
+            var toldCaller = false;
+            while (rows.ExecuteScalar() is long count && count > 0)
+            {
+                if (!otherDesktopAppIsRunning())
+                {
+                    using var delete = connection.CreateCommand();
+                    delete.CommandTimeout = busyWaitSeconds;
+                    delete.CommandText = "DELETE FROM \"__EFMigrationsLock\";";
+                    if (delete.ExecuteNonQuery() > 0)
+                    {
+                        AppLogger.Instance.Warning(
+                            "Removed a database migration lock that an earlier run left behind when it stopped during a "
+                            + "migration. Without this, the migration would wait for it for ever (#849).");
+                    }
+
+                    return;
+                }
+
+                if (waited.Elapsed >= waitLimit)
+                {
+                    throw new TimeoutException(
+                        $"The database at '{databasePath}' has a migration lock, and another DAQiFi window is still open "
+                        + $"after {waitLimit.TotalMinutes:0.#} minutes. Close all other DAQiFi windows and start DAQiFi again.");
+                }
+
+                if (!toldCaller)
+                {
+                    toldCaller = true;
+                    AppLogger.Instance.Warning(
+                        "The database has a migration lock and another DAQiFi process runs, which can be an older build "
+                        + "that migrates without the lock file. Keeping the lock until that process ends or deletes it.");
+                    waitingForOtherProcess?.Invoke();
+                }
+
+                Thread.Sleep(MigrationFileLockRetryInterval);
+            }
+        }
+        catch (TimeoutException)
+        {
+            throw;
+        }
+        catch (Exception ex) when (FindContentCorruption(ex) is not null)
+        {
+            AppLogger.Instance.Warning(ex,
+                $"Could not check the database at '{databasePath}' for a left-behind migration lock: the file is corrupt.");
+        }
+        catch (Exception ex)
+        {
+            throw new IOException(
+                $"Could not remove the database migration lock that an earlier run left in '{databasePath}'. "
+                + "If another DAQiFi window or another program uses the database, close it and start DAQiFi again.",
+                ex);
+        }
+    }
+
+    /// <summary>
+    /// Whether opening the migration lock file failed only because another process holds the lock.
+    /// </summary>
+    /// <remarks>
+    /// On Windows, a share-mode conflict: ERROR_SHARING_VIOLATION (32) or ERROR_LOCK_VIOLATION (33).
+    /// On macOS, iOS, Linux and Android, .NET reports a <c>flock</c> conflict as an
+    /// <see cref="IOException"/> whose HResult is errno <c>EWOULDBLOCK</c>: 35 on Apple systems, 11
+    /// on Linux and Android (measured on macOS with .NET 10: HResult 35).
+    /// </remarks>
+    private static bool IsLockConflict(IOException ex) =>
+        OperatingSystem.IsWindows()
+            ? (ex.HResult & 0xFFFF) is 32 or 33
+            : ex.HResult == (OperatingSystem.IsLinux() || OperatingSystem.IsAndroid() ? 11 : 35);
+
+    /// <summary>
+    /// Whether a DAQiFi desktop process other than this one runs. It can be an older build that
+    /// migrates without the lock file. If the processes cannot be listed, the answer is yes: the row
+    /// then stays, and the user gets the close-and-start-again path, not a race.
+    /// </summary>
+    private static bool AnotherDesktopAppIsRunning()
+    {
+        try
+        {
+            var processes = System.Diagnostics.Process.GetProcessesByName(DesktopProcessName);
+            try
+            {
+                return processes.Any(process => process.Id != Environment.ProcessId);
+            }
+            finally
+            {
+                foreach (var process in processes)
+                {
+                    process.Dispose();
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Instance.Warning(ex, "Could not list the running processes; treating another DAQiFi window as open.");
+            return true;
+        }
     }
 
     /// <summary>
