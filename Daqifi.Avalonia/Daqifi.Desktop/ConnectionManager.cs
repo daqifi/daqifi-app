@@ -111,6 +111,14 @@ public partial class ConnectionManager : ObservableObject
     public string LastDisconnectReason { get; set; } = string.Empty;
 
     /// <summary>
+    /// The device the most recent unexpected teardown removed, so the notification can say what to
+    /// do next and a USB device can be connected again when its cable comes back (issue #888). Set
+    /// and cleared together with <see cref="LastDisconnectReason"/>, on the UI thread.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    public IStreamingDevice? LastDroppedDevice { get; set; }
+
+    /// <summary>
     /// Callback for handling duplicate device situations.
     /// Should return the user's choice on how to handle the duplicate.
     /// Null until the connection dialog installs one, which <see cref="Connect"/> handles by
@@ -455,7 +463,7 @@ public partial class ConnectionManager : ObservableObject
             // as the loss handler does.
             if (ConnectedDevices.Contains(device) && !device.IsConnected && !IsDeviceBeingUpdated(device))
             {
-                TearDownDroppedDevice(device, $"{device.DeviceDisplayName} disconnected while it was connecting.");
+                TearDownDroppedDevice(device, $"{DeviceLabels.For(device)} disconnected while it was connecting.");
             }
 
             // The loss handler can also have run already, when it runs on another thread than this
@@ -910,7 +918,8 @@ public partial class ConnectionManager : ObservableObject
                 return;
             }
 
-            TearDownDroppedDevice(device, $"{device.DeviceDisplayName} disconnected ({e.Reason}).");
+            // The label the rest of the app shows (issue #816), not the 16-digit serial (#888).
+            TearDownDroppedDevice(device, $"{DeviceLabels.For(device)} disconnected ({e.Reason}).");
         });
     }
 
@@ -941,6 +950,7 @@ public partial class ConnectionManager : ObservableObject
         Disconnect(device);
 
         LastDisconnectReason = reason;
+        LastDroppedDevice = device;
         NotifyConnection = true;
     }
 

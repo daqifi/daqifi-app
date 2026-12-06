@@ -1,0 +1,155 @@
+using System.Reflection;
+using Daqifi.Desktop.Channel;
+using Daqifi.Desktop.Logger;
+using Daqifi.Desktop.Models;
+using Microsoft.EntityFrameworkCore;
+using Xunit;
+using ChannelDirection = Daqifi.Core.Channel.ChannelDirection;
+using ChannelType = Daqifi.Core.Channel.ChannelType;
+
+namespace Daqifi.Avalonia.Tests.Loggers;
+
+/// <summary>
+/// Review of PR #894 (issue #888): when the database writer still holds samples after the save's
+/// wait, the save reports the count as not confirmed and writes no count. A partial count would
+/// stay for ever, because the backfill repairs only a null count. Once the late rows are
+/// committed, the next load of the session list counts all of them.
+/// </summary>
+/// <remarks>
+/// A real <see cref="LoggingManager"/>, a real <see cref="DatabaseLogger"/> and a migrated SQLite
+/// file. The writer's context factory fails while the test says so, which holds its batch for a
+/// retry, as a locked data directory does. The manager's own factory always works.
+/// </remarks>
+public sealed class SessionSaveConfirmationTests : IDisposable
+{
+    private const string Serial = "SERIAL-SAVE-888";
+
+    private readonly string _directory =
+        Path.Combine(Path.GetTempPath(), "daqifi-avalonia-tests", "save-888-" + Guid.NewGuid().ToString("N"));
+
+    private readonly IDbContextFactory<LoggingContext> _contexts;
+    private readonly SwitchableContexts _writerContexts;
+    private readonly LoggingManager _manager;
+    private readonly DatabaseLogger _writer;
+    private readonly TestChannel _channel = new("AI0", Serial);
+
+    public SessionSaveConfirmationTests()
+    {
+        Directory.CreateDirectory(_directory);
+        var path = Path.Combine(_directory, "DAQiFiDatabase.db");
+        _contexts = TestDatabase.Contexts(path);
+        DatabaseMigrator.ApplyMigrations(_contexts, path);
+        _writerContexts = new SwitchableContexts(path);
+        _manager = new LoggingManager(_contexts, Path.Combine(_directory, "profiles.xml"))
+        {
+            CurrentMode = LoggingMode.Stream,
+            SessionSaveWait = TimeSpan.FromMilliseconds(500),
+        };
+        _writer = new DatabaseLogger(_writerContexts);
+        typeof(DatabaseLogger)
+            .GetField("_marshalToUiThread", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(_writer, (Action<Action>)(action => action()));
+        _manager.AddLogger(_writer);
+        _manager.Subscribe(_channel);
+    }
+
+    public void Dispose()
+    {
+        _writerContexts.Fail = false;
+        _manager.Active = false;
+        _writer.Dispose();
+        try { Directory.Delete(_directory, recursive: true); } catch { /* best-effort cleanup */ }
+    }
+
+    private void Sample(double value) =>
+        _channel.Publish(new DataSample
+        {
+            Value = value,
+            TimestampTicks = DateTime.UtcNow.Ticks,
+            DeviceName = "Nq1",
+            ChannelName = _channel.Name,
+            DeviceSerialNo = Serial,
+            Color = "#FF0000",
+            Type = ChannelType.Analog,
+        });
+
+    private long? StoredCount(int sessionId)
+    {
+        using var context = _contexts.CreateDbContext();
+        return context.Sessions.Single(s => s.ID == sessionId).SampleCount;
+    }
+
+    [Fact]
+    public async Task A_commit_that_completes_after_the_wait_leaves_the_count_unset_until_the_next_load()
+    {
+        _manager.IsPreview = false;
+        _manager.Active = true;
+        var session = _manager.Session;
+
+        _writerContexts.Fail = true;
+        Sample(1);
+        Sample(2);
+        Sample(3);
+
+        _manager.Active = false; // STOP while the writer cannot commit
+
+        var saved = await _manager.LastSessionSave.WaitAsync(TimeSpan.FromSeconds(20));
+
+        Assert.Null(saved);
+        Assert.True(_writer.HasUnsavedSamples, "The writer was expected to still hold the samples.");
+        Assert.Null(StoredCount(session.ID));
+        Assert.Null(session.SampleCount);
+
+        // The delayed commit: the writer can write again and drains its held batch.
+        _writerContexts.Fail = false;
+        _writer.WaitForIdle(TimeSpan.FromSeconds(10));
+        Assert.False(_writer.HasUnsavedSamples, "The writer did not commit after it recovered.");
+        Assert.Null(StoredCount(session.ID));
+
+        _manager.LoadPersistedLoggingSessions();
+
+        Assert.Equal(3, StoredCount(session.ID));
+    }
+
+    /// <summary>The suite's SQLite factory with a switch that makes each create fail.</summary>
+    private sealed class SwitchableContexts(string databasePath) : IDbContextFactory<LoggingContext>
+    {
+        private volatile bool _fail;
+
+        public bool Fail
+        {
+            get => _fail;
+            set => _fail = value;
+        }
+
+        public LoggingContext CreateDbContext() => _fail
+            ? throw new IOException("The process cannot access the file because it is being used by another process.")
+            : new LoggingContext(TestDatabase.Options(databasePath));
+    }
+
+    private sealed class TestChannel : AbstractChannel
+    {
+        private string _name;
+
+        public TestChannel(string name, string serial)
+        {
+            _name = name;
+            DeviceSerialNo = serial;
+        }
+
+        public void Publish(DataSample sample) => NotifyChannelUpdated(this, sample);
+
+        public override string Name
+        {
+            get => _name;
+            set => _name = value;
+        }
+
+        public override ChannelDirection Direction { get; set; } = ChannelDirection.Input;
+        public override int Index => 0;
+        public override ChannelType Type => ChannelType.Analog;
+        public override bool IsActive => true;
+        public override bool IsDigital => false;
+        public override bool IsAnalog => true;
+    }
+}

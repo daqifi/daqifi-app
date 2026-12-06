@@ -5,7 +5,7 @@
         x:Class="Daqifi.Desktop.View.ErrorDialog"
         x:DataType="vm:ErrorDialogViewModel"
         x:CompileBindings="True"
-        Title="Error" CanResize="False"
+        Title="{Binding Title}" CanResize="False"
         SizeToContent="WidthAndHeight"
         MinWidth="320" MinHeight="150" MaxWidth="520"
         Background="{StaticResource Surface}">

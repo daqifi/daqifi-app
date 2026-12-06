@@ -414,7 +414,7 @@ public sealed class DroppedDeviceSessionStopTests : IDisposable
     }
 
     /// <summary>An <see cref="IFirmwareDownloadService"/> that reaches no network.</summary>
-    private sealed class OfflineDownloadService : IFirmwareDownloadService
+    internal sealed class OfflineDownloadService : IFirmwareDownloadService
     {
         public Task<WifiFirmwareDownloadResult?> DownloadWifiFirmwareAsync(
             string destinationDirectory,
