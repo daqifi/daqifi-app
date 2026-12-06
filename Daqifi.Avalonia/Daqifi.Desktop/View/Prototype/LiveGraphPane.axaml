@@ -578,8 +578,8 @@
                                    Classes="emptyTitle"
                                    Margin="0,0,0,10"/>
                         <!-- No input channel on (#835): the next step is a button on this pane, not a
-                             trip to the Channels tab. The live view needs a logging session, so the
-                             buttons that start it say that they record one. -->
+                             trip to the Channels tab. Since #845 the buttons start a live preview,
+                             which records nothing, and they say so; REC in the header records. -->
                         <StackPanel IsVisible="{Binding !ActiveInputChannels.Count}">
                             <TextBlock Text="Choose the channels to stream, or start now with AI0."
                                        Classes="emptyBody"
@@ -594,11 +594,11 @@
                                         Command="{Binding ChooseChannelsCommand}"/>
                                 <Button Theme="{StaticResource PillButton}"
                                         AutomationProperties.AutomationId="StartWithAi0ButtonLiveGraph"
-                                        AutomationProperties.Name="Start with AI0. Records a session."
+                                        AutomationProperties.Name="Start with AI0. Live preview, records nothing."
                                         Content="START WITH AI0"
                                         Command="{Binding StartWithFirstChannelCommand}"/>
                             </StackPanel>
-                            <TextBlock Text="Start with AI0 records a session to Logged Data."
+                            <TextBlock Text="Start shows a live preview and records nothing. Turn on REC to record a session."
                                        Classes="emptyBody"
                                        FontSize="{DynamicResource FontSizeSmall}"
                                        Foreground="{DynamicResource TextTertiary}"
@@ -612,8 +612,8 @@
                                            Margin="0,0,0,20"/>
                                 <Button Theme="{StaticResource AccentPillButton}"
                                         AutomationProperties.AutomationId="StartLiveViewButtonLiveGraph"
-                                        AutomationProperties.Name="Start. Records a session."
-                                        Content="START — RECORDS A SESSION"
+                                        AutomationProperties.Name="Start live preview. Records nothing."
+                                        Content="START LIVE PREVIEW"
                                         HorizontalAlignment="Center"
                                         Command="{Binding StartLiveViewCommand}"/>
                             </StackPanel>

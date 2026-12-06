@@ -694,8 +694,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             return;
         }
 
-        _isPreview = true;
-        IsLogging = true;
+        StartPreview();
     }
 
     /// <summary>
@@ -1721,9 +1720,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
     #region Live Graph empty-state actions (issue #835)
     // Downstream-only: upstream's empty states are text. Each button does what the user would
-    // otherwise do on another tab or with the LOGGING switch, so a new user gets from "connected"
-    // to a live trace without leaving Live Graph. The live view needs a logging session (the plot
-    // is fed by LoggingManager's session), so the buttons that start it say that they record one.
+    // otherwise do on another tab or with the header's START button, so a new user gets from
+    // "connected" to a live trace without leaving Live Graph. Since #845 the buttons start a live
+    // preview, which records nothing; the REC switch records.
 
     /// <summary>The <see cref="SelectedIndex"/> of the Channels tab in <c>MainWindow.axaml</c>.</summary>
     internal const int ChannelsTabIndex = 2;
@@ -1736,20 +1735,26 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     internal const string StreamToAppMode = "Stream to App";
 
     /// <summary>
-    /// START: what turning the LOGGING switch on does, in Stream to App mode.
+    /// START LIVE PREVIEW: what the header's START button does, in Stream to App mode (#845).
     /// </summary>
     /// <remarks>
-    /// The button promises live data. In Log to Device mode the LOGGING switch records on the SD
-    /// card, and nothing reaches the plot or Logged Data, so the mode is switched first (review of
-    /// #839). The empty state says it will do that.
+    /// The button promises live data. In Log to Device mode no sample reaches the plot, so the mode
+    /// is switched first (review of #839). The empty state says it will do that.
     /// </remarks>
     [RelayCommand]
     private void StartLiveView()
     {
         if (!IsLogging && SwitchToStreamToApp())
         {
-            IsLogging = true;
+            StartPreview();
         }
+    }
+
+    /// <summary>Starts a stream that feeds the live plot and records nothing (#845).</summary>
+    private void StartPreview()
+    {
+        _isPreview = true;
+        IsLogging = true;
     }
 
     /// <summary>
@@ -1769,7 +1774,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
     /// <summary>
     /// START WITH AI0: turns on analog input 0 of the first connected device that has one, the way
-    /// a click on its Channels tile does, and then starts the live view. With no such input it opens
+    /// a click on its Channels tile does, and then starts a live preview. With no such input it opens
     /// the Channels tab instead, and changes nothing.
     /// </summary>
     /// <remarks>
@@ -1806,7 +1811,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         }
 
         LoggingManager.Instance.Subscribe(ai0);
-        IsLogging = true;
+        StartPreview();
     }
     #endregion
 
