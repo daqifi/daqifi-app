@@ -49,7 +49,9 @@ public partial class MobileMainView : UserControl
 
     public MobileMainView()
     {
+        Services.StartupTimeline.Mark("MobileMainView: XAML (with the Live Graph view) start");
         InitializeComponent();
+        Services.StartupTimeline.Mark("MobileMainView: XAML done");
         // Both the bell badge (in TopCommandBar) and the overlay list bind to the one VM instance.
         TopCommandBar.DataContext = _notifications;
         NotificationsOverlay.DataContext = _notifications;
@@ -64,6 +66,21 @@ public partial class MobileMainView : UserControl
         AddHandler(TappedEvent, OnTapped, RoutingStrategies.Bubble, handledEventsToo: true);
         // DEVICE LOGS with no device: its button goes to the connect controls on Live Graph (#819).
         AddHandler(Mobile.DeviceLogsMobileView.ConnectDeviceRequestedEvent, (_, _) => ShowStream());
+    }
+
+    /// <summary>
+    /// The first frame is on its way (#844). The callback runs before that frame's layout and
+    /// render, so the start-up work is released only after them, at background priority: the
+    /// logger, Sentry and the database migration must not compete with the first frame.
+    /// </summary>
+    private static void OnFirstFrame()
+    {
+        Services.StartupTimeline.FirstFrame();
+        Dispatcher.UIThread.Post(static () =>
+        {
+            Services.StartupTimeline.Mark("first frame drawn; start-up work released");
+            Daqifi.Desktop.App.ReleaseMobileStartupWork();
+        }, DispatcherPriority.Background);
     }
 
     /// <summary>
@@ -100,7 +117,7 @@ public partial class MobileMainView : UserControl
         base.OnAttachedToVisualTree(e);
         // The Android Back gesture (#588). Only a phone top level raises it.
         _backSource = TopLevel.GetTopLevel(this);
-        _backSource?.RequestAnimationFrame(_ => Services.StartupTimeline.FirstFrame());
+        _backSource?.RequestAnimationFrame(_ => OnFirstFrame());
         if (_backSource is not null) { _backSource.BackRequested += OnBackRequested; }
         AbstractChannel.ScaleResultsRejected += OnScaleResultsRejected;
         AbstractStreamingDevice.StreamGapDetected += OnStreamGapDetected;

@@ -44,4 +44,30 @@ public sealed class MigratedContextFactoryTests : IDisposable
 
         Assert.Equal(0, await open.WaitAsync(TimeSpan.FromSeconds(30)));
     }
+
+    /// <summary>
+    /// The phone holds the migration back until the first frame is drawn. A request that comes
+    /// earlier must release it, or the request waits for a frame (or the time limit) as well.
+    /// </summary>
+    [Fact]
+    public async Task CreateDbContext_ReleasesTheHeldMigration_BeforeItWaits()
+    {
+        var databasePath = Path.Combine(_directory, "DAQiFiDatabase.db");
+        var contexts = TestDatabase.Contexts(databasePath);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        // The migration starts only when it is released, as the app's does.
+        var migration = release.Task.ContinueWith(
+            _ => DatabaseMigrator.MigrateWithCorruptionRecovery(contexts, databasePath),
+            TaskScheduler.Default);
+        var factory = new Daqifi.Desktop.App.MigratedContextFactory(
+            contexts, migration, () => release.TrySetResult());
+
+        var open = Task.Run(() =>
+        {
+            using var context = factory.CreateDbContext();
+            return context.Sessions.Count();
+        });
+
+        Assert.Equal(0, await open.WaitAsync(TimeSpan.FromSeconds(30)));
+    }
 }

@@ -259,6 +259,37 @@ public static class App
     public static Task MobileDatabaseReady { get; private set; } = Task.CompletedTask;
 
     /// <summary>
+    /// Opens when the mobile start-up work may begin. See <see cref="ReleaseMobileStartupWork"/>.
+    /// </summary>
+    private static readonly TaskCompletionSource MobileStartupWorkGate =
+        new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>
+    /// The longest the mobile start-up work waits for <see cref="ReleaseMobileStartupWork"/>, so a
+    /// host that never draws a frame (a test, or an app sent to the background during its launch)
+    /// still gets its logger and its database.
+    /// </summary>
+    private static readonly TimeSpan MobileStartupWorkWaitLimit = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// Lets the mobile start-up work begin: the logger with Sentry, and the database migration.
+    /// </summary>
+    /// <remarks>
+    /// <c>MobileMainView</c> calls this after its first frame is drawn (#844). On a Galaxy
+    /// A16 this work, started at once on pool threads, still held the UI thread back: the view
+    /// attached only after the logger was ready, and the first frame was drawn about 1.2 s after
+    /// Avalonia asked for it. The phone has CPU cores to spare, so the cost is the contention in
+    /// the runtime (type loading and JIT) and in the Sentry SDK, not the work itself. A database
+    /// request releases the work too, so a user action never waits for a frame, and a caller of
+    /// <c>AppLogger.Instance</c> starts the logger itself.
+    /// </remarks>
+    public static void ReleaseMobileStartupWork() => MobileStartupWorkGate.TrySetResult();
+
+    /// <summary>Waits until <see cref="ReleaseMobileStartupWork"/> or the wait limit.</summary>
+    private static Task MobileStartupWorkMayBegin() =>
+        Task.WhenAny(MobileStartupWorkGate.Task, Task.Delay(MobileStartupWorkWaitLimit));
+
+    /// <summary>
     /// Minimal host init for the MOBILE heads (Android/iOS). The desktop
     /// <see cref="Initialize"/> pulls in serial/HID/bootloader/WMI services and a
     /// MainWindow that don't exist on mobile; the shared pane ViewModels only need
@@ -271,13 +302,14 @@ public static class App
     /// Downstream-only: no upstream counterpart (WPF is desktop-only). Idempotent.
     /// </summary>
     /// <remarks>
-    /// The slow work runs on pool threads, not on the UI thread (#844). This method runs inside
-    /// Android's <c>Application.OnCreate</c>, before the first frame, and a Galaxy A16 showed the
-    /// UI thread blocked for about 3 s there. The first screen (Live Graph) needs neither the
-    /// logger nor the database: the logger starts NLog and Sentry, and the database runs the EF
-    /// Core migrations. Each one is still ready before anything uses it. The first use of
-    /// <c>AppLogger.Instance</c> waits for its static constructor, and every database context
-    /// waits for the migration.
+    /// The slow work runs on pool threads, not on the UI thread, and only after the first frame
+    /// (#844, see <see cref="ReleaseMobileStartupWork"/>). This method runs inside Android's
+    /// <c>Application.OnCreate</c>, before the first frame, and a Galaxy A16 showed the UI thread
+    /// blocked for about 3 s there. The first screen (Live Graph) needs neither the logger nor the
+    /// database: the logger starts NLog and Sentry, and the database runs the EF Core migrations.
+    /// Each one is still ready before anything uses it. The first use of <c>AppLogger.Instance</c>
+    /// runs or waits for its static constructor, and every database context waits for the
+    /// migration.
     /// </remarks>
     public static void InitializeMobile()
     {
@@ -293,13 +325,14 @@ public static class App
         //    this method sits inside a catch block), so on a healthy start Sentry was never
         //    initialised at all. The DSN being resolvable (see AppLogger.ResolveSentryDsn) does
         //    not help if Init is never reached. Touching Instance here is what starts it — now on
-        //    a pool thread (#844), so its NLog and Sentry start-up does not hold the first frame.
+        //    a pool thread after the first frame (#844), so its NLog and Sentry start-up does not
+        //    hold the first frame back.
         //
         // 2. The desktop path wires these two handlers in Initialize(); mobile never did, so an
         //    unhandled exception went straight to the platform with nothing capturing it.
         //
         // The handlers go first, as on desktop: they need the logger only when an exception
-        // arrives, and then AppLogger.Instance waits until the logger start below is done. This
+        // arrives, and then AppLogger.Instance starts the logger, or waits for the start below. This
         // also puts them ahead of Sentry's own handler, which OnUnhandledException expects.
         // Guarded separately from ServiceProvider. The early-return above only fires once
         // initialisation SUCCEEDED; if the DI/database work below throws, ServiceProvider stays
@@ -311,7 +344,11 @@ public static class App
             Dispatcher.UIThread.UnhandledException += OnDispatcherUnhandledException;
             TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
             _mobileCrashHandlersInstalled = true;
-            Task.Run(StartMobileLogger);
+            Task.Run(async () =>
+            {
+                await MobileStartupWorkMayBegin();
+                StartMobileLogger();
+            });
         }
 
         // Whole-body guard: this runs from the mobile bootstrap, so a failure to
@@ -324,10 +361,14 @@ public static class App
             AppDomain.CurrentDomain.SetData("DataDirectory", AppDataPaths.DataDirectory);
 
             var contexts = new MobileContextFactory();
-            var databaseReady = Task.Run(() => PrepareMobileDatabase(contexts));
+            var databaseReady = Task.Run(async () =>
+            {
+                await MobileStartupWorkMayBegin();
+                PrepareMobileDatabase(contexts);
+            });
             var serviceCollection = new ServiceCollection();
             serviceCollection.AddSingleton<IDbContextFactory<LoggingContext>>(
-                new MigratedContextFactory(contexts, databaseReady));
+                new MigratedContextFactory(contexts, databaseReady, ReleaseMobileStartupWork));
             ServiceProvider = serviceCollection.BuildServiceProvider();
             MobileDatabaseReady = databaseReady;
         }
@@ -413,12 +454,17 @@ public static class App
     /// <summary>
     /// Hands out a context only after the start-up migration is done (#844), so a pane or a
     /// recording that opens the database early waits for it instead of finding no tables.
+    /// <paramref name="beforeWait"/> runs first: the app passes
+    /// <see cref="ReleaseMobileStartupWork"/>, so an early request does not also wait for the
+    /// first frame.
     /// </summary>
-    internal sealed class MigratedContextFactory(IDbContextFactory<LoggingContext> contexts, Task migrated)
+    internal sealed class MigratedContextFactory(
+        IDbContextFactory<LoggingContext> contexts, Task migrated, Action? beforeWait = null)
         : IDbContextFactory<LoggingContext>
     {
         public LoggingContext CreateDbContext()
         {
+            beforeWait?.Invoke();
             migrated.Wait();
             return contexts.CreateDbContext();
         }
