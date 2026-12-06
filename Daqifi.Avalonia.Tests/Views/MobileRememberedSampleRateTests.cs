@@ -98,6 +98,8 @@ public sealed class MobileRememberedSampleRateTests : IDisposable
 
     private int RateAfterStart()
     {
+        // The connect changes no channel (#838); pick every analog input, as a user's All does.
+        _shell.SelectAllChannelsCommand.Execute(null);
         _shell.StreamToggleCommand.Execute(null);
         Assert.True(_shell.IsStreaming, $"Streaming did not start ({_shell.Status}).");
         return _device.StreamingFrequency;
@@ -229,6 +231,7 @@ public sealed class MobileRememberedSampleRateTests : IDisposable
     public void A_profile_at_the_cap_of_a_failed_start_still_wins_at_the_retry()
     {
         _device.AdoptInto(_shell);
+        _shell.SelectAllChannelsCommand.Execute(null);
         _shell.SampleRate = 500;
 
         // While the start arms the device, the device rate is lowered to 200 Hz and the start then

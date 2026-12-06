@@ -299,8 +299,8 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
             ? solid.Color.ToUInt32()
             : Colors.Gray.ToUInt32();
 
-    // Per-channel stream selection — populated on connect from the device's
-    // analog input channels; the user picks which to stream (all on by default).
+    // The connected device's analog inputs, for the "Channels to stream" picker. Each one shows and
+    // changes the channel's IsActive, the set the Channels tab shows and Start streams (#838).
     public ObservableCollection<ChannelToggle> Channels { get; } = [];
 
     // Shared sample rate (Hz) for every enabled channel; DAQiFi streams all
@@ -476,15 +476,24 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void SelectAllChannels()
     {
-        foreach (var c in Channels) { c.IsSelected = true; }
+        // One enable command for all of them, as the Profiles pane sends, not one per channel.
+        var inactive = Channels.Where(c => !c.IsSelected).Select(c => c.Channel).ToList();
+        if (_connected is { } device && inactive.Count > 0) { device.AddChannels(inactive); }
         AppLogger.Instance.AddBreadcrumb("ui", $"Tapped Select all — {Channels.Count} channel(s)");
     }
 
     [RelayCommand]
     private void SelectNoChannels()
     {
-        foreach (var c in Channels) { c.IsSelected = false; }
+        foreach (var c in Channels.Where(c => c.IsSelected).ToList()) { c.IsSelected = false; }
         AppLogger.Instance.AddBreadcrumb("ui", "Tapped Select none");
+    }
+
+    /// <summary>Empties the picker and detaches each entry from its channel.</summary>
+    private void ClearChannelToggles()
+    {
+        foreach (var toggle in Channels) { toggle.Dispose(); }
+        Channels.Clear();
     }
 
     [RelayCommand]
@@ -864,16 +873,18 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
         try { ConnectionManager.Instance.RegisterConnectedDevice(device); } catch { /* best-effort */ }
         TakeRequestedRateFromDevice(device);
 
-        // Populate the per-channel selection list (all on by default) before flipping
-        // IsConnected so the selector shows with data.
-        var analog = device.DataChannels
+        // List the analog inputs for the picker before flipping IsConnected, so the selector shows
+        // with data. The connect changes no channel: both the picker and the Channels tab show the
+        // set the device has, as the desktop does (#838). A profile that applied on listing keeps
+        // its channels.
+        var analog = device.DataChannels.ToList()
             .Where(c => c.Type == ChannelType.Analog && !c.IsOutput)
             .OrderBy(c => c.Index)
             .ToList();
-        Channels.Clear();
+        ClearChannelToggles();
         foreach (var ch in analog)
         {
-            Channels.Add(new ChannelToggle(ch.Name, ch.Index));
+            Channels.Add(new ChannelToggle(device, ch));
         }
         IsStreaming = false;
         ShowDeviceIdentity(device);
@@ -895,15 +906,13 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
             return;
         }
 
-        // Enable the analog INPUT channels the user selected (AddChannel sends
-        // the EnableAdcChannels SCPI + marks it active), wire a rolling series
-        // per channel, set the rate, and start streaming. Look each selected
-        // input up by index in the CURRENT DataChannels (immune to instance churn).
-        // Not by name: the selector holds the names from connect time, so a channel
-        // renamed since then was never streamed (#668).
-        var selected = Channels.Where(c => c.IsSelected).Select(c => c.Index).ToHashSet();
-        var analog = device.DataChannels
-            .Where(c => c.Type == ChannelType.Analog && !c.IsOutput && selected.Contains(c.Index))
+        // Stream the analog inputs that are active on the device: the set the picker and the
+        // Channels tab both show (#838). The start does not change that set; it used to enable the
+        // picker's own selection, which overwrote what the Channels tab had chosen. Read from the
+        // CURRENT DataChannels (immune to instance churn), and snapshotted, because Core re-syncs
+        // that list from its own thread.
+        var analog = device.DataChannels.ToList()
+            .Where(c => c.Type == ChannelType.Analog && !c.IsOutput && c.IsActive)
             .OrderBy(c => c.Index)
             .ToList();
         if (analog.Count == 0)
@@ -941,39 +950,20 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
         _shellWritesDeviceRate = true;
         try
         {
-            // Deselecting a channel between two streams did not actually turn it off. Stopping
-            // the stream clears each channel's sample but not its ACTIVATION, and AddChannel ORs
-            // into the enable mask built from whatever is already active — so streaming AI0+AI1,
-            // stopping, deselecting AI1 and restarting left AI1 enabled on the device. It kept
-            // being acquired and logged with no trace on the plot to show for it. Make the
-            // device's active analog-input set match the selection before enabling anything.
-            foreach (var channel in device.DataChannels.ToList())
-            {
-                if (channel.Type != ChannelType.Analog || channel.IsOutput) { continue; }
-                if (!channel.IsActive || selected.Contains(channel.Index)) { continue; }
-                device.RemoveChannel(channel);
-            }
-
             foreach (var channel in analog)
             {
-                device.AddChannel(channel);
                 var s = new ChannelSeries(channel.Name, SeriesColorArgb(channel), 600);
                 Series.Add(s);
                 _seriesByIndex[channel.Index] = s;
             }
 
-            // Count every channel the device will actually stream: each one active, and each
-            // selected input, whose enable Core may still be holding behind another operation
-            // (Core 2.0 records it as active only when the command goes out, and the stream starts
-            // straight after; review of PR #706). Whatever the device streams is what "samples
-            // acquired" has to count. Subscribed BEFORE InitializeStreaming so no sample can arrive
-            // uncounted. A re-sync landing between the snapshot and here leaves a subscription on a
-            // replaced instance; the render tick's re-arm repairs that within 50 ms, before any
-            // sample can be lost, because the device is not streaming yet.
-            foreach (var channel in device.DataChannels.ToList())
+            // Count every channel the device will actually stream. Whatever the device streams is
+            // what "samples acquired" has to count. Subscribed BEFORE InitializeStreaming so no
+            // sample can arrive uncounted. A re-sync landing between the snapshot and here leaves a
+            // subscription on a replaced instance; the render tick's re-arm repairs that within
+            // 50 ms, before any sample can be lost, because the device is not streaming yet.
+            foreach (var channel in analog)
             {
-                if (channel.Type != ChannelType.Analog || channel.IsOutput) { continue; }
-                if (!channel.IsActive && !selected.Contains(channel.Index)) { continue; }
                 CountSamplesFrom(channel);
             }
 
@@ -1039,9 +1029,9 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
             // Refresh the Sentry device context: the tags were set at connect time, when no
             // channel was enabled yet, so daqifi.active_channels reported 0 on events raised
             // mid-stream (observed on DAQIFI-DESKTOP-21).
-            // Count through ConnectionManager's helper, not analog.Count. The two agree today
-            // (AddChannel marks exactly these active), but the tag is set from three paths and
-            // must mean one thing regardless of which fired last.
+            // Count through ConnectionManager's helper, not analog.Count. The two agree while only
+            // analog inputs are active, but the tag is set from three paths and must mean one
+            // thing regardless of which fired last.
             AppLogger.Instance.SetDeviceContext(
                 device.DevicePartNumber, device.DeviceSerialNo, device.DeviceVersion,
                 device.ConnectionType == ConnectionType.Usb ? "usb" : "wifi",
@@ -1511,6 +1501,7 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
         // streaming, and a subscription that outlives this view-model would keep a channel —
         // and through it the device — reachable.
         StopCountingSamples();
+        ClearChannelToggles();
         var connected = _connected;
         ForgetConnectedDevice();
         if (connected != null) { ReleaseDevice(connected); }
@@ -1692,21 +1683,58 @@ public partial class MobileDeviceItem : ObservableObject
 }
 
 /// <summary>
-/// One selectable analog input channel in the pre-stream picker. Bound to a
-/// checkbox; <see cref="MobileShellViewModel.StreamToggle"/> enables only the
-/// selected names. Keyed by stable name ("AI0".."AI15"), not instance.
+/// One analog input in the Live Graph's "Channels to stream" picker (#838). It shows and changes
+/// the channel's own <see cref="IChannel.IsActive"/>, the same state the Channels tab shows, so the
+/// two screens cannot disagree and Start streams exactly what both of them show.
 /// </summary>
-public partial class ChannelToggle : ObservableObject
+/// <remarks>
+/// A check goes to the device as the Channels tab's tap does (<see cref="IStreamingDevice.AddChannel"/>
+/// or <see cref="IStreamingDevice.RemoveChannel"/>), and the box then shows the device's state. Core
+/// may hold the command behind another operation and record the change later; the device announces
+/// it then, and the box follows.
+/// </remarks>
+public sealed class ChannelToggle : ObservableObject, IDisposable
 {
-    public ChannelToggle(string name, int index)
+    private readonly IStreamingDevice _device;
+
+    public ChannelToggle(IStreamingDevice device, IChannel channel)
     {
-        Name = name;
-        Index = index;
+        _device = device;
+        Channel = channel;
+        if (channel is INotifyPropertyChanged source) { source.PropertyChanged += OnChannelPropertyChanged; }
     }
 
-    public string Name { get; }
-    public int Index { get; }
+    public IChannel Channel { get; }
 
-    [ObservableProperty]
-    private bool _isSelected = true;
+    /// <summary>The channel's current name, so a rename on the Channels tab shows here too.</summary>
+    public string Name => Channel.Name;
+
+    public int Index => Channel.Index;
+
+    /// <summary>Whether the channel is active on the device: the set Start streams.</summary>
+    public bool IsSelected
+    {
+        get => Channel.IsActive;
+        set
+        {
+            if (value != Channel.IsActive)
+            {
+                if (value) { _device.AddChannel(Channel); }
+                else { _device.RemoveChannel(Channel); }
+            }
+            // The device's state, not the tap: a refused or held change leaves the box as it was.
+            OnPropertyChanged();
+        }
+    }
+
+    private void OnChannelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(IChannel.IsActive)) { OnPropertyChanged(nameof(IsSelected)); }
+        else if (e.PropertyName == nameof(IChannel.Name)) { OnPropertyChanged(nameof(Name)); }
+    }
+
+    public void Dispose()
+    {
+        if (Channel is INotifyPropertyChanged source) { source.PropertyChanged -= OnChannelPropertyChanged; }
+    }
 }

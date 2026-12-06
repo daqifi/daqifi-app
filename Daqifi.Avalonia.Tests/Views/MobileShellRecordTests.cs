@@ -59,6 +59,8 @@ public sealed class MobileShellRecordTests : IDisposable
         _shell.PostToUiThread = action => action();
         _device.AdoptInto(_shell);
         Assert.True(_shell.IsConnected);
+        // The connect changes no channel (#838); pick every analog input, as a user's All does.
+        _shell.SelectAllChannelsCommand.Execute(null);
     }
 
     public void Dispose()

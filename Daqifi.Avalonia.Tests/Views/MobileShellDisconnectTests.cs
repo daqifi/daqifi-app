@@ -162,6 +162,7 @@ public sealed class MobileShellDisconnectTests : IDisposable
     public async Task Disconnect_while_streaming_stops_the_stream_on_the_device_first()
     {
         _device.AdoptInto(_shell);
+        _shell.SelectAllChannelsCommand.Execute(null);
         _shell.StreamToggleCommand.Execute(null);
         Assert.True(_shell.IsStreaming, $"Arrangement: streaming did not start ({_shell.Status}).");
         Assert.True(

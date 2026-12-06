@@ -56,6 +56,8 @@ public sealed class MobileShellSeriesColorTests : IDisposable
         _device.AdoptInto(_shell);
         Assert.True(_shell.IsConnected);
         Assert.Equal(AnalogPorts, _shell.Channels.Count);
+        // The connect changes no channel (#838); pick every analog input, as a user's All does.
+        _shell.SelectAllChannelsCommand.Execute(null);
     }
 
     public void Dispose()
