@@ -18,7 +18,7 @@
 		     restore-graph breadth (incl. android RIDs) for the Android head;
 		     this head publishes desktop targets, which the #260 publish gate
 		     drives with an explicit `-r`. -->
-		<RuntimeIdentifiers>win-x64;linux-x64;osx-x64;osx-arm64</RuntimeIdentifiers>
+		<RuntimeIdentifiers>win-x64;win-arm64;linux-x64;osx-x64;osx-arm64</RuntimeIdentifiers>
 		<!-- Precompile every assembly a desktop publish ships (ReadyToRun, #614). Without it the
 		     JIT compiles about 20,500 methods of the app, Avalonia, EF Core, OxyPlot and NLog
 		     before the first frame, which was about 77 % of start-up. It acts only at publish, so
