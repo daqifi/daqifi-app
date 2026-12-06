@@ -104,6 +104,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     [NotifyPropertyChangedFor(nameof(HasSdCardError))]
     [NotifyPropertyChangedFor(nameof(HasSdCardBusy))]
     [NotifyPropertyChangedFor(nameof(SdCardStatusLine))]
+    [NotifyPropertyChangedFor(nameof(SdCardStatusCaption))]
     [NotifyPropertyChangedFor(nameof(HasWifiRefreshPrompt))]
     [NotifyPropertyChangedFor(nameof(ConnectionTypeMessage))]
     private SdCardState _sdCardState = SdCardState.Unknown;
@@ -112,6 +113,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     [NotifyPropertyChangedFor(nameof(HasSdCardError))]
     [NotifyPropertyChangedFor(nameof(HasSdCardBusy))]
     [NotifyPropertyChangedFor(nameof(SdCardStatusLine))]
+    [NotifyPropertyChangedFor(nameof(SdCardStatusCaption))]
     private string _sdCardErrorMessage = string.Empty;
 
     /// <summary>
@@ -265,15 +267,24 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     /// would keep advertising a stale "SD card OK · N files" beside its disconnect message.
     /// </summary>
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.SdCardStatusLine
-    public string SdCardStatusLine => !CanAccessSdCard ? string.Empty : SdCardState switch
+    public string SdCardStatusLine => SdCardStatus.Length == 0 ? string.Empty : $" · {SdCardStatus}";
+
+    /// <summary>
+    /// The SD card status for a view that puts it on its own line (the phone, #850): no leading
+    /// " · ", and empty while the error card shows, because that card already shows the error.
+    /// It changes only when <see cref="SdCardStatusLine"/> does, so it is raised beside it.
+    /// </summary>
+    public string SdCardStatusCaption => HasSdCardError ? string.Empty : SdCardStatus;
+
+    private string SdCardStatus => !CanAccessSdCard ? string.Empty : SdCardState switch
     {
         SdCardState.Ok =>
-            $" · SD card OK · {DeviceFiles?.Count ?? 0} {(DeviceFiles?.Count == 1 ? "file" : "files")}",
-        SdCardState.NotPresent => " · No SD card installed",
+            $"SD card OK · {DeviceFiles?.Count ?? 0} {(DeviceFiles?.Count == 1 ? "file" : "files")}",
+        SdCardState.NotPresent => "No SD card installed",
         SdCardState.Error =>
-            $" · SD card error{(!string.IsNullOrEmpty(SdCardErrorMessage) ? $": {SdCardErrorMessage}" : string.Empty)}",
+            $"SD card error{(!string.IsNullOrEmpty(SdCardErrorMessage) ? $": {SdCardErrorMessage}" : string.Empty)}",
         // No "error" wording here: the card is fine and the guidance panel carries the detail.
-        SdCardState.Busy => " · SD card unavailable while the device is busy",
+        SdCardState.Busy => "SD card unavailable while the device is busy",
         _ => string.Empty
     };
 
@@ -375,6 +386,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(HasNoFiles));
         OnPropertyChanged(nameof(HasFiles));
         OnPropertyChanged(nameof(SdCardStatusLine));
+        OnPropertyChanged(nameof(SdCardStatusCaption));
     }
 
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.UpdateConnectedDevices
@@ -693,6 +705,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         // flips (on close via the state reset below it also re-raises through SdCardState;
         // this covers the gate OPENING on reconnect, where no state change occurs).
         OnPropertyChanged(nameof(SdCardStatusLine));
+        OnPropertyChanged(nameof(SdCardStatusCaption));
         RefreshFilesCommand.NotifyCanExecuteChanged();
 
         // When SD is no longer accessible (e.g. the selected device disconnected), drop the now-stale
