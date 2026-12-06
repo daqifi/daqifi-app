@@ -54,14 +54,7 @@ public partial class MobileMainView : UserControl
         TopCommandBar.DataContext = _notifications;
         NotificationsOverlay.DataContext = _notifications;
 
-        // App.InitializeMobile has already run by the time this view is constructed, so if it found
-        // DAQiFiDatabase.db unreadable and moved it aside, that is settled and can be reported now.
-        // Without this the phone's Storage pane is simply empty, which reads as deleted data rather
-        // than a damaged file the app preserved. Same sentence the desktop notification uses.
-        if (DatabaseMigrator.DescribeQuarantineForUser() is { } quarantineNotice)
-        {
-            _notifications.Add(new Notifications { Message = quarantineNotice });
-        }
+        _ = ReportQuarantinedDatabaseAsync();
         _navButtons = [NavStream, NavStorage, NavChannels, NavProfiles];
         _railButtons = [RailStream, RailStorage, RailChannels, RailProfiles];
         ShowStream();
@@ -71,6 +64,24 @@ public partial class MobileMainView : UserControl
         AddHandler(TappedEvent, OnTapped, RoutingStrategies.Bubble, handledEventsToo: true);
         // DEVICE LOGS with no device: its button goes to the connect controls on Live Graph (#819).
         AddHandler(Mobile.DeviceLogsMobileView.ConnectDeviceRequestedEvent, (_, _) => ShowStream());
+    }
+
+    /// <summary>
+    /// If the start-up migration found DAQiFiDatabase.db unreadable and moved it aside, says so.
+    /// Without this the phone's Storage pane is simply empty, which reads as deleted data rather
+    /// than a damaged file the app preserved. Same sentence the desktop notification uses.
+    /// </summary>
+    /// <remarks>
+    /// The migration runs on a pool thread and can still be running when this view is built
+    /// (#844), so this waits for it. When it is already done, the notice is added at once.
+    /// </remarks>
+    private async Task ReportQuarantinedDatabaseAsync()
+    {
+        await Daqifi.Desktop.App.MobileDatabaseReady;
+        if (DatabaseMigrator.DescribeQuarantineForUser() is { } quarantineNotice)
+        {
+            _notifications.Add(new Notifications { Message = quarantineNotice });
+        }
     }
 
     /// <summary>
@@ -89,6 +100,7 @@ public partial class MobileMainView : UserControl
         base.OnAttachedToVisualTree(e);
         // The Android Back gesture (#588). Only a phone top level raises it.
         _backSource = TopLevel.GetTopLevel(this);
+        _backSource?.RequestAnimationFrame(_ => Services.StartupTimeline.FirstFrame());
         if (_backSource is not null) { _backSource.BackRequested += OnBackRequested; }
         AbstractChannel.ScaleResultsRejected += OnScaleResultsRejected;
         AbstractStreamingDevice.StreamGapDetected += OnStreamGapDetected;

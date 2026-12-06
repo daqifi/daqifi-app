@@ -21,6 +21,7 @@ using System.Net.Http;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Threading;
+using Daqifi.Avalonia.Services;
 
 namespace Daqifi.Desktop;
 
@@ -250,6 +251,14 @@ public static class App
     }
 
     /// <summary>
+    /// Completes when the mobile database is migrated and ready (#844). Every context from the
+    /// mobile factory waits for it, so no caller has to; it is here for work that is not a
+    /// context, such as the notice about a database that the migration moved aside. Already
+    /// complete until <see cref="InitializeMobile"/> starts the work, and on desktop. Never faults.
+    /// </summary>
+    public static Task MobileDatabaseReady { get; private set; } = Task.CompletedTask;
+
+    /// <summary>
     /// Minimal host init for the MOBILE heads (Android/iOS). The desktop
     /// <see cref="Initialize"/> pulls in serial/HID/bootloader/WMI services and a
     /// MainWindow that don't exist on mobile; the shared pane ViewModels only need
@@ -261,6 +270,15 @@ public static class App
     /// (which touch LoggingManager) construct on mobile instead of throwing.
     /// Downstream-only: no upstream counterpart (WPF is desktop-only). Idempotent.
     /// </summary>
+    /// <remarks>
+    /// The slow work runs on pool threads, not on the UI thread (#844). This method runs inside
+    /// Android's <c>Application.OnCreate</c>, before the first frame, and a Galaxy A16 showed the
+    /// UI thread blocked for about 3 s there. The first screen (Live Graph) needs neither the
+    /// logger nor the database: the logger starts NLog and Sentry, and the database runs the EF
+    /// Core migrations. Each one is still ready before anything uses it. The first use of
+    /// <c>AppLogger.Instance</c> waits for its static constructor, and every database context
+    /// waits for the migration.
+    /// </remarks>
     public static void InitializeMobile()
     {
         if (ServiceProvider is not null) { return; }   // already initialized
@@ -274,25 +292,56 @@ public static class App
         //    FIRST ACCESS. Nothing on the mobile boot path touched it (the only reference in
         //    this method sits inside a catch block), so on a healthy start Sentry was never
         //    initialised at all. The DSN being resolvable (see AppLogger.ResolveSentryDsn) does
-        //    not help if Init is never reached. Touching Instance here is what starts it.
+        //    not help if Init is never reached. Touching Instance here is what starts it — now on
+        //    a pool thread (#844), so its NLog and Sentry start-up does not hold the first frame.
         //
         // 2. The desktop path wires these two handlers in Initialize(); mobile never did, so an
         //    unhandled exception went straight to the platform with nothing capturing it.
         //
-        // Order matters: initialise the logger first, so the handlers below have somewhere to
-        // report to if the DI/database work that follows throws.
+        // The handlers go first, as on desktop: they need the logger only when an exception
+        // arrives, and then AppLogger.Instance waits until the logger start below is done. This
+        // also puts them ahead of Sentry's own handler, which OnUnhandledException expects.
         // Guarded separately from ServiceProvider. The early-return above only fires once
         // initialisation SUCCEEDED; if the DI/database work below throws, ServiceProvider stays
         // null and a later call re-enters this method — attaching a second copy of every handler,
         // so one crash would be logged twice and reported to Sentry twice.
         if (!_mobileCrashHandlersInstalled)
         {
-            AppLogger.Instance.Information("Mobile startup — crash reporting initialised.");
             AppDomain.CurrentDomain.UnhandledException += OnUnhandledException;
             Dispatcher.UIThread.UnhandledException += OnDispatcherUnhandledException;
             TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
             _mobileCrashHandlersInstalled = true;
+            Task.Run(StartMobileLogger);
         }
+
+        // Whole-body guard: this runs from the mobile bootstrap, so a failure to
+        // stand up the DI/SQLite layer must NOT crash the app boot — the Stream
+        // tab needs no data layer, and panes that DO need it fall back to a
+        // placeholder (MobileMainView.BuildPage). Leaving ServiceProvider null on
+        // failure is the correct degraded state.
+        try
+        {
+            AppDomain.CurrentDomain.SetData("DataDirectory", AppDataPaths.DataDirectory);
+
+            var contexts = new MobileContextFactory();
+            var databaseReady = Task.Run(() => PrepareMobileDatabase(contexts));
+            var serviceCollection = new ServiceCollection();
+            serviceCollection.AddSingleton<IDbContextFactory<LoggingContext>>(
+                new MigratedContextFactory(contexts, databaseReady));
+            ServiceProvider = serviceCollection.BuildServiceProvider();
+            MobileDatabaseReady = databaseReady;
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Instance.Error(ex, "Mobile host init failed — data-layer panes will show a placeholder");
+        }
+    }
+
+    /// <summary>Starts NLog and Sentry, off the UI thread (#844).</summary>
+    private static void StartMobileLogger()
+    {
+        AppLogger.Instance.Information("Mobile startup — crash reporting initialised.");
+        StartupTimeline.Mark("logger and Sentry ready");
 
         // Same fault as the desktop gate above, reported rather than thrown. A phone app has no
         // process environment for anyone to set DAQIFI_DATA_DIR in, so this is defence, not a live
@@ -305,25 +354,20 @@ public static class App
             AppLogger.Instance.Error(dataDirectoryFault,
                 "DAQIFI_DATA_DIR is unusable — this run's data is quarantined outside the normal store");
         }
+    }
 
-        // Whole-body guard: this runs from the mobile bootstrap, so a failure to
-        // stand up the DI/SQLite layer must NOT crash the app boot — the Stream
-        // tab needs no data layer, and panes that DO need it fall back to a
-        // placeholder (MobileMainView.BuildPage). Leaving ServiceProvider null on
-        // failure is the correct degraded state.
+    /// <summary>
+    /// Migrates the mobile database, off the UI thread (#844). Never throws: every context waits
+    /// for this, so a fault here would break each of them.
+    /// </summary>
+    private static void PrepareMobileDatabase(IDbContextFactory<LoggingContext> contexts)
+    {
         try
         {
             try { Directory.CreateDirectory(AppDataPaths.DataDirectory); } catch { /* best-effort */ }
-            AppDomain.CurrentDomain.SetData("DataDirectory", AppDataPaths.DataDirectory);
-
-            var serviceCollection = new ServiceCollection();
-            serviceCollection.AddDbContextFactory<LoggingContext>(options =>
-                options.UseSqlite($"Data source={DatabasePath}")
-                    .ConfigureWarnings(w => w.Ignore(RelationalEventId.PendingModelChangesWarning)));
-            ServiceProvider = serviceCollection.BuildServiceProvider();
 
             // Apply migrations directly (no MigrationStatusWindow on mobile).
-            // Inner guard: a migration failure still leaves ServiceProvider set, so
+            // Inner guard: a migration failure still leaves the factory usable, so
             // the pane ViewModels construct (LoggingManager.Instance needs only the
             // factory) — only DB-backed features degrade.
             try
@@ -333,8 +377,7 @@ public static class App
                 // drive). Without it an unreadable DAQiFiDatabase.db is caught below and merely
                 // logged — so the app boots, but every DB-backed pane stays broken on this and EVERY
                 // later launch, because nothing ever moves the bad file out of the way.
-                var factory = ServiceProvider.GetRequiredService<IDbContextFactory<LoggingContext>>();
-                DatabaseMigrator.MigrateWithCorruptionRecovery(factory, DatabasePath);
+                DatabaseMigrator.MigrateWithCorruptionRecovery(contexts, DatabasePath);
             }
             catch (Exception ex)
             {
@@ -343,10 +386,41 @@ public static class App
 
             // Same as the desktop path. Never throws.
             DatabaseMigrator.EnableWriteAheadLog(DatabasePath);
+            StartupTimeline.Mark("database migrated");
         }
         catch (Exception ex)
         {
-            AppLogger.Instance.Error(ex, "Mobile host init failed — data-layer panes will show a placeholder");
+            try { AppLogger.Instance.Error(ex, "Mobile database preparation failed"); } catch { /* nowhere to report */ }
+        }
+    }
+
+    /// <summary>
+    /// The mobile SQLite contexts, with the options the desktop registers through
+    /// <c>AddDbContextFactory</c>. The options are built on first use, so the UI thread does not
+    /// load EF Core during start-up (#844).
+    /// </summary>
+    private sealed class MobileContextFactory : IDbContextFactory<LoggingContext>
+    {
+        private readonly Lazy<DbContextOptions<LoggingContext>> _options = new(static () =>
+            new DbContextOptionsBuilder<LoggingContext>()
+                .UseSqlite($"Data source={DatabasePath}")
+                .ConfigureWarnings(w => w.Ignore(RelationalEventId.PendingModelChangesWarning))
+                .Options);
+
+        public LoggingContext CreateDbContext() => new(_options.Value);
+    }
+
+    /// <summary>
+    /// Hands out a context only after the start-up migration is done (#844), so a pane or a
+    /// recording that opens the database early waits for it instead of finding no tables.
+    /// </summary>
+    internal sealed class MigratedContextFactory(IDbContextFactory<LoggingContext> contexts, Task migrated)
+        : IDbContextFactory<LoggingContext>
+    {
+        public LoggingContext CreateDbContext()
+        {
+            migrated.Wait();
+            return contexts.CreateDbContext();
         }
     }
 
