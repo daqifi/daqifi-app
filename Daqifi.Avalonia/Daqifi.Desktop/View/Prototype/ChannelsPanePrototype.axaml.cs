@@ -21,13 +21,17 @@ public partial class ChannelsPanePrototype : UserControl
     // On attach, not on Loaded as upstream does: Loaded runs below Render, so the pane was
     // presented for a frame with the host's DaqifiViewModel or null and its IsSettingsOpen
     // drawer gate at its default true (#397). Tab switches detach and re-attach the pane, so
-    // this still recreates the VM — and its Rebuild — on every return to the tab.
+    // this still recreates the VM — and its Rebuild — on every return to the tab. The window's
+    // DaqifiViewModel is the host that restarts a live preview for a channel change (#859). It is
+    // read from the window, because after a detach this view's own DataContext is null.
     // @port: Daqifi.Desktop.View.Prototype.ChannelsPanePrototype.OnLoaded
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         if (DataContext is not ChannelsPaneViewModel)
         {
-            DataContext = new ChannelsPaneViewModel();
+            var host = DataContext as IChannelSelectionHost
+                ?? TopLevel.GetTopLevel(this)?.DataContext as IChannelSelectionHost;
+            DataContext = new ChannelsPaneViewModel(host);
         }
         base.OnAttachedToVisualTree(e);
     }
