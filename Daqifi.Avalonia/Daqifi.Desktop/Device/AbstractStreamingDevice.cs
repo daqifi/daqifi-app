@@ -3717,10 +3717,12 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
         // Read before the await: the drawer edits this configuration, and an edit made while the
         // settings are sent was not sent.
+        // The SSID is recorded as sent: Core does not trim it, so a trimmed record differed from
+        // what the device holds when the box had a leading or trailing space (issue #700).
         var configuration = NetworkConfiguration;
         var applied = new ReportedNetworkSettings(
             configuration.Mode,
-            string.IsNullOrWhiteSpace(configuration.Ssid) ? null : configuration.Ssid.Trim(),
+            string.IsNullOrWhiteSpace(configuration.Ssid) ? null : configuration.Ssid,
             configuration.SecurityType);
 
         try

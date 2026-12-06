@@ -184,7 +184,13 @@ internal sealed class RecordingStreamingDevice : IStreamingDevice
 
     public string DevicePartNumber => string.Empty;
 
-    public NetworkConfiguration NetworkConfiguration { get; } = new();
+    /// <summary>Settings the device can take, so APPLY NETWORK SETTINGS is enabled by default (issue
+    /// #700). Core's own default has an empty SSID, which the drawer refuses.</summary>
+    public NetworkConfiguration NetworkConfiguration { get; } = new()
+    {
+        Ssid = "DAQiFi",
+        Password = "test-passphrase",
+    };
 
     public string MacAddress { get; set; } = string.Empty;
 
@@ -301,7 +307,14 @@ internal sealed class RecordingStreamingDevice : IStreamingDevice
 
     public void SetChannelPwmDutyCycle(IChannel channel, int dutyCyclePercent) { }
 
-    public Task UpdateNetworkConfiguration() => Task.CompletedTask;
+    /// <summary>How many times the drawer's APPLY NETWORK SETTINGS reached this device.</summary>
+    internal int UpdateNetworkConfigurationCalls { get; private set; }
+
+    public Task UpdateNetworkConfiguration()
+    {
+        UpdateNetworkConfigurationCalls++;
+        return Task.CompletedTask;
+    }
 
     /// <summary>
     /// What <see cref="DownloadSdCardFileAsync"/> does. Unset, the download is not supported. Issue

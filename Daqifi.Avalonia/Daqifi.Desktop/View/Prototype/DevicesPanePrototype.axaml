@@ -820,7 +820,7 @@
                             <TextBlock Text="SECURITY" Classes="infoLabel" Margin="0,14,0,6"/>
                             <!-- divergence: ObjectDataProvider Enum.GetValues → inline enum items -->
                             <ComboBox AutomationProperties.Name="Wi-Fi security" Theme="{StaticResource DrawerComboBox}"
-                                      SelectedItem="{Binding SelectedDevice.NetworkConfiguration.SecurityType}">
+                                      SelectedItem="{Binding Shell.NetworkSecurityType}">
                                 <ComboBox.ItemTemplate>
                                     <DataTemplate>
                                         <TextBlock Text="{Binding Converter={StaticResource EnumDescription}}"/>
@@ -830,19 +830,54 @@
                                 <networkDataModel:WifiSecurityType>WpaPskPhrase</networkDataModel:WifiSecurityType>
                             </ComboBox>
 
+                            <!-- SECURITY, SSID and PASSWORD go through the shell, which checks them as they are
+                                 typed: APPLY stays disabled, and the line below the box says why, while the
+                                 device cannot take a value as typed (issue #700). -->
                             <TextBlock Text="SSID" Classes="infoLabel" Margin="0,14,0,6"/>
                             <Border Classes="drawerTextField">
                                 <TextBox Classes="drawerTextBox"
                                          AutomationProperties.Name="WiFi network name (SSID)"
-                                         Text="{Binding SelectedDevice.NetworkConfiguration.Ssid, Mode=TwoWay}"/>
+                                         Text="{Binding Shell.NetworkSsid, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
                             </Border>
+                            <StackPanel Orientation="Horizontal"
+                                        Margin="0,6,0,0"
+                                        IsVisible="{Binding Shell.NetworkSsidError, Converter={x:Static ObjectConverters.IsNotNull}}">
+                                <i:Icon Value="mdi-alert-circle-outline"
+                                        FontSize="12"
+                                        Foreground="{DynamicResource StatusRed}"
+                                        VerticalAlignment="Top"
+                                        Margin="0,2,6,0"/>
+                                <TextBlock Text="{Binding Shell.NetworkSsidError}"
+                                           AutomationProperties.AutomationId="NetworkSsidError"
+                                           Foreground="{DynamicResource StatusRed}"
+                                           FontSize="11"
+                                           TextWrapping="Wrap"
+                                           MaxWidth="320"
+                                           VerticalAlignment="Center"/>
+                            </StackPanel>
 
                             <TextBlock Text="PASSWORD" Classes="infoLabel" Margin="0,14,0,6"/>
                             <Border Classes="drawerTextField">
                                 <TextBox Classes="drawerTextBox"
                                          AutomationProperties.Name="WiFi password"
-                                         Text="{Binding SelectedDevice.NetworkConfiguration.Password, Mode=TwoWay}"/>
+                                         Text="{Binding Shell.NetworkPassword, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
                             </Border>
+                            <StackPanel Orientation="Horizontal"
+                                        Margin="0,6,0,0"
+                                        IsVisible="{Binding Shell.NetworkPasswordError, Converter={x:Static ObjectConverters.IsNotNull}}">
+                                <i:Icon Value="mdi-alert-circle-outline"
+                                        FontSize="12"
+                                        Foreground="{DynamicResource StatusRed}"
+                                        VerticalAlignment="Top"
+                                        Margin="0,2,6,0"/>
+                                <TextBlock Text="{Binding Shell.NetworkPasswordError}"
+                                           AutomationProperties.AutomationId="NetworkPasswordError"
+                                           Foreground="{DynamicResource StatusRed}"
+                                           FontSize="11"
+                                           TextWrapping="Wrap"
+                                           MaxWidth="320"
+                                           VerticalAlignment="Center"/>
+                            </StackPanel>
 
                             <Button Theme="{StaticResource AccentPillButton}"
                                     Content="APPLY NETWORK SETTINGS"
