@@ -27,9 +27,16 @@
           RowDefinitions="Auto,Auto" ColumnDefinitions="Auto,*">
 
         <i:Icon Grid.Row="0" Grid.Column="0" Value="mdi-alert-circle-outline"
-                FontSize="40"
+                FontSize="40" IsVisible="{Binding !IsGoodNews}"
                 HorizontalAlignment="Center" VerticalAlignment="Top"
                 Foreground="{StaticResource StatusRed}"/>
+
+        <!-- Issue #888: the connection-lost notice changes to good news when the board is
+             connected again, so it shows the success dialog's check mark instead. -->
+        <i:Icon Grid.Row="0" Grid.Column="0" Value="mdi-check-circle-outline"
+                FontSize="40" IsVisible="{Binding IsGoodNews}"
+                HorizontalAlignment="Center" VerticalAlignment="Top"
+                Foreground="{StaticResource StatusGreen}"/>
 
         <TextBox Grid.Row="0" Grid.Column="1" Margin="14,0,0,0" Text="{Binding ErrorMessage}"
                  IsReadOnly="True" TextWrapping="Wrap" MaxWidth="400" MaxHeight="360"

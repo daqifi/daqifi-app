@@ -794,7 +794,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
     /// drained at the moment Active flipped to false.
     /// </summary>
     // @port: Daqifi.Desktop.Logger.DatabaseLogger.WaitForIdle
-    public void WaitForIdle(TimeSpan timeout) => _sampleWriter.WaitForIdle(timeout);
+    public bool WaitForIdle(TimeSpan timeout) => _sampleWriter.WaitForIdle(timeout);
 
     /// <inheritdoc cref="SessionSampleWriter.HasUnsavedSamples"/>
     public bool HasUnsavedSamples => _sampleWriter.HasUnsavedSamples;

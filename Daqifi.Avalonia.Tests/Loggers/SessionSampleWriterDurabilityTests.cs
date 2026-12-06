@@ -95,7 +95,7 @@ public sealed class SessionSampleWriterDurabilityTests : IDisposable
         writer.Add(Sample(1.5));
         writer.Add(Sample(2.5));
 
-        writer.WaitForIdle(TimeSpan.FromSeconds(10));
+        Assert.True(writer.WaitForIdle(TimeSpan.FromSeconds(10)), "the writer did not drain");
 
         using var context = Verification();
         Assert.Equal([1.5, 2.5], context.Samples.OrderBy(sample => sample.Value).Select(sample => sample.Value).ToList());
@@ -193,12 +193,13 @@ public sealed class SessionSampleWriterDurabilityTests : IDisposable
             "the failed batch was never retained");
 
         var stopwatch = Stopwatch.StartNew();
-        writer.WaitForIdle(TimeSpan.FromMilliseconds(600));
+        var drained = writer.WaitForIdle(TimeSpan.FromMilliseconds(600));
         stopwatch.Stop();
 
         Assert.True(
             stopwatch.Elapsed >= TimeSpan.FromMilliseconds(550),
             $"WaitForIdle returned after {stopwatch.ElapsedMilliseconds}ms with rows still unwritten");
+        Assert.False(drained, "WaitForIdle reported a drained writer while a batch was stranded");
         Assert.True(writer.PendingRetryCount > 0, "the batch was committed against a failing database");
         Assert.Equal(0, CountSamples());
     }

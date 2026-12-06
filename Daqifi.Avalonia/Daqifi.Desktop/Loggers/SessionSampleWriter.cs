@@ -461,8 +461,13 @@ public sealed class SessionSampleWriter : IDisposable
     /// drained at the moment Active flipped to false.
     /// </summary>
     /// <param name="timeout">Maximum time to wait for the buffer to drain before returning.</param>
+    /// <returns>
+    /// True when the writer was drained, false when the timeout elapsed first. A sample that arrives
+    /// after a true result does not change it (issue #888: the session save reads this, not a later
+    /// <see cref="HasUnsavedSamples"/>, which another session's samples can make true).
+    /// </returns>
     // @port: Daqifi.Desktop.Logger.SessionSampleWriter.WaitForIdle
-    public void WaitForIdle(TimeSpan timeout)
+    public bool WaitForIdle(TimeSpan timeout)
     {
         // While we wait, tell the consumer to ignore its retry backoff so a stranded batch whose
         // database has recovered is committed at the full poll rate. Without this, the batch's
@@ -480,10 +485,12 @@ public sealed class SessionSampleWriter : IDisposable
                     // Sleep one consumer poll interval to ensure no in-flight item
                     // slipped between TryTake and the busy flag being set.
                     Thread.Sleep(120);
-                    if (IsDrained()) { return; }
+                    if (IsDrained()) { return true; }
                 }
                 Thread.Sleep(50);
             }
+
+            return false;
         }
         finally
         {
