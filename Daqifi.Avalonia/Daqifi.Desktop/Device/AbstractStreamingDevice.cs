@@ -943,6 +943,9 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             // InitializeAsync — the first (and possibly only) transition can fire before the
             // StatusChanged handler is attached above, so raise it explicitly here too (issue #3).
             RaiseIsConnectedChanged();
+
+            // Keeps a WiFi console open while it is quiet (issue #843).
+            StartHeartbeat(coreDevice);
             return true;
         }
         catch (Exception ex)
@@ -1152,6 +1155,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     {
         // A stream does not outlive the Core device it runs on (#696).
         ReleaseKeepAwake();
+        StopHeartbeat();
 
         var coreDevice = CoreDevice;
         if (coreDevice == null)
@@ -1394,16 +1398,20 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// (<see cref="Disconnect"/> and <see cref="CleanupConnection"/> both call
     /// <c>UnsubscribeCoreDeviceEvents</c> before touching the Core device), so acting on
     /// <c>Disconnected</c> could only ever re-enter teardown on a device that is already being torn
-    /// down. <c>Failed</c> IS included even though it is unreachable today: Core only reports it
-    /// when automatic reconnect exhausts its attempts, and this app leaves
-    /// <c>DaqifiDevice.ReconnectOptions</c> at its disabled default — so a drop stops at
-    /// <c>Lost</c>. Handling it now means enabling reconnect later cannot silently reintroduce the
-    /// untorn-down device this method exists to prevent.
+    /// down. <c>Failed</c> IS included: Core reports it when automatic reconnect exhausts its
+    /// attempts, and a WiFi device gets one silent attempt after a drop while it is quiet
+    /// (issue #843). The states of that attempt are filtered first, by
+    /// <see cref="IsPartOfSilentReconnect"/>, so a reconnect that works never reaches the user.
     /// </para>
     /// </remarks>
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.OnCoreStatusChanged
     protected virtual void OnCoreStatusChanged(object? sender, DeviceStateChangedEventArgs e)
     {
+        if (IsPartOfSilentReconnect(sender as CoreStreamingDevice, e.CurrentState))
+        {
+            return;
+        }
+
         if (e.CurrentState is not (DeviceState.Lost or DeviceState.Failed))
         {
             RaiseIsConnectedChanged();
@@ -2246,6 +2254,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     public void RefreshSdCardFiles()
     {
         EnsureSdOperationsQuiesced();
+        using var sdOperation = TrackSdOperation();
 
         var coreDevice = GetConnectedCoreDevice(CoreDeviceForSd);
         var files = Task.Run(() => coreDevice.GetSdCardFilesAsync()).GetAwaiter().GetResult();
@@ -2329,6 +2338,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         CancellationToken ct = default)
     {
         EnsureSdOperationsQuiesced();
+        using var sdOperation = TrackSdOperation();
 
         var coreDevice = GetConnectedCoreDevice(CoreDeviceForSd);
         return await coreDevice.DownloadSdCardFileAsync(fileName, progress, ct);
@@ -2344,6 +2354,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     public async Task DeleteSdCardFileAsync(string fileName, CancellationToken ct = default)
     {
         EnsureSdOperationsQuiesced();
+        using var sdOperation = TrackSdOperation();
 
         var coreDevice = GetConnectedCoreDevice(CoreDeviceForSd);
         await coreDevice.DeleteSdCardFileAsync(fileName, ct);

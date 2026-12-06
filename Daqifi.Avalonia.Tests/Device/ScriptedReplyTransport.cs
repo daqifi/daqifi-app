@@ -34,9 +34,11 @@ internal sealed class ScriptedReplyTransport(Func<string, byte[]?> reply) : Stre
     public static ScriptedReplyTransport Board(DaqifiOutMessage? status)
     {
         var errorQuery = ScpiMessageProducer.GetSystemError.Data.Trim();
+        var errorCountQuery = ScpiMessageProducer.GetSystemErrorCount.Data.Trim();
         var statusQuery = ScpiMessageProducer.GetDeviceInfo.Data.Trim();
         return new ScriptedReplyTransport(command =>
             command == errorQuery ? Encoding.ASCII.GetBytes("0,\"No error\"\r\n")
+            : command == errorCountQuery ? Encoding.ASCII.GetBytes("0\r\n")
             : command == statusQuery && status != null ? Delimited(status)
             : null);
     }
