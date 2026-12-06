@@ -564,6 +564,42 @@ public sealed class MobileShellRecordTests : IDisposable
             "The stream started at the new rate before the old stream stopped.");
     }
 
+    /// <summary>
+    /// Review of #883: when the device refuses the stop it still streams at the old rate and would
+    /// ignore the next start. The stream runs on, the picker goes back to the old rate, nothing
+    /// new reaches the wire, and the status says the rate did not change.
+    /// </summary>
+    [Fact]
+    public void A_refused_stop_keeps_the_stream_at_the_old_rate_and_says_so()
+    {
+        StartStream();
+        var runningRate = _device.StreamingFrequency;
+        var pickerRate = _shell.SampleRate;
+        _device.DetachCore();
+        try
+        {
+            _shell.SampleRate = 50;
+
+            Assert.True(_shell.IsStreaming);
+            Assert.True(_device.IsStreaming);
+            Assert.Equal(runningRate, _device.StreamingFrequency);
+            Assert.Equal(pickerRate, _shell.SampleRate);
+            Assert.StartsWith("The rate did not change", _shell.Status, StringComparison.Ordinal);
+            Assert.False(
+                _transport.WaitForSentText("SYSTem:StartStreamData", TimeSpan.FromMilliseconds(500)),
+                "A start reached the wire after the refused stop.");
+        }
+        finally
+        {
+            _device.AttachCore(_core);
+        }
+
+        // The next pick, with the device answering again, is taken: the old rate was kept as the request.
+        _shell.SampleRate = 50;
+
+        Assert.True(_transport.WaitForSentText("SYSTem:StartStreamData 50", SendTimeout));
+    }
+
     /// <summary>#876: a recording keeps one rate, so a pick during it neither stops nor restarts the stream.</summary>
     [Fact]
     public void A_rate_pick_during_a_recording_does_not_stop_the_stream()
