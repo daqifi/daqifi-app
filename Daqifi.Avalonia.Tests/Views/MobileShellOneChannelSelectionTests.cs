@@ -233,6 +233,34 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
     }
 
     /// <summary>
+    /// DIO0 shares index 0 with AI0. With both streaming, a DIO0 sample is counted but must never
+    /// be drawn on the AI0 trace: the series holds AI0's values only.
+    /// </summary>
+    [Fact]
+    public void With_AI0_and_DIO0_streaming_only_AI0_is_plotted_and_DIO0_is_counted()
+    {
+        Connect();
+        _shell.SelectNoChannelsCommand.Execute(null);
+        _shell.Channels[0].IsSelected = true;
+        ChannelsTab.ToggleChannelCommand.Execute(DigitalTile(0));
+        _shell.StreamToggleCommand.Execute(null);
+        Assert.True(_shell.IsStreaming, $"Streaming did not start ({_shell.Status}).");
+
+        Digital(0).ActiveSample = new DataSample { Value = 1, TimestampTicks = 1 };
+        Analog(0).ActiveSample = new DataSample { Value = 2.5, TimestampTicks = 2 };
+        _clock.Advance(TimeSpan.FromMilliseconds(50));
+        _shell.PollActiveSamples();
+
+        var series = Assert.Single(_shell.Series);
+        Assert.Equal("AI0", series.Name);
+        var points = new double[series.Capacity];
+        var times = new double[series.Capacity];
+        var count = series.CopyTo(points, times);
+        Assert.Equal([2.5], points.Take(count));
+        Assert.Equal(2, _shell.TotalSamples);
+    }
+
+    /// <summary>
     /// The same defect through a profile, seen on the A16: a profile with AI0 and AI1 at 10 Hz set
     /// the rate, but the picker kept every input checked and Start streamed all of them at 10 Hz. An
     /// activated profile's channels are now exactly what the picker shows and what Start streams.
