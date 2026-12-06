@@ -184,6 +184,8 @@ public sealed class UsbReplugReconnectorTests
 
         Assert.Same(Assert.Single(_connectAttempts), Assert.Single(_disconnected));
         Assert.Empty(_reconnected);
+        Assert.False(reconnector.IsWatching);
+        Assert.Equal(1, _gaveUp);
     }
 
     /// <summary>A board that does not answer discovery yet, or does not connect yet, is tried again.</summary>

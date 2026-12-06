@@ -303,6 +303,7 @@ public sealed class UsbReplugReconnector
             AppLogger.Instance.Warning(
                 $"The device connected on {watch.PortName} reported another serial number; disconnecting it.");
             _disconnect(device);
+            GiveUp(watch);
             return;
         }
 
