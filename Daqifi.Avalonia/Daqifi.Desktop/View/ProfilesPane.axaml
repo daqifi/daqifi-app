@@ -368,7 +368,7 @@
                                 BorderBrush="{DynamicResource StatusAmber}"
                                 BorderThickness="1"
                                 IsVisible="{Binding IsLoggingActive}">
-                            <TextBlock Text="LOGGING · LOCKED"
+                            <TextBlock Text="STREAMING · LOCKED"
                                        FontSize="9" FontWeight="Bold"
                                        Foreground="{DynamicResource StatusAmber}"/>
                         </Border>
@@ -437,7 +437,7 @@
                                 BorderBrush="{DynamicResource StatusAmber}"
                                 BorderThickness="1"
                                 IsVisible="{Binding IsLoggingActive}">
-                            <TextBlock Text="LOGGING · LOCKED"
+                            <TextBlock Text="STREAMING · LOCKED"
                                        FontSize="9" FontWeight="Bold"
                                        Foreground="{DynamicResource StatusAmber}"/>
                         </Border>

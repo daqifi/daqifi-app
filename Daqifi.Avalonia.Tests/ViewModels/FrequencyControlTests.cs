@@ -265,7 +265,7 @@ public sealed class FrequencyControlTests : IDisposable
 
         BindingFacts.AssertBinds(view, "IsEnabled=\"{Binding CanChangeFrequency}\"");
         BindingFacts.AssertBinds(view, "IsVisible=\"{Binding IsFrequencyLockedByLogging}\"");
-        Assert.Contains("Stop logging to change the rate.", BindingFacts.Source(view), StringComparison.Ordinal);
+        Assert.Contains("Stop streaming to change the rate.", BindingFacts.Source(view), StringComparison.Ordinal);
     }
     #endregion
 

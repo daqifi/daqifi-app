@@ -130,7 +130,7 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
     // Downstream-only: no upstream counterpart.
     public bool CanChangeFrequency => CanUseDeviceActions() && !IsFrequencyLockedByLogging;
 
-    /// <summary>True while a logging session holds the rate; shows "Stop logging to change the rate."</summary>
+    /// <summary>True while a run (a preview or a recording) holds the rate; shows "Stop streaming to change the rate."</summary>
     // Downstream-only: no upstream counterpart.
     public bool IsFrequencyLockedByLogging => _shell?.IsLogging == true;
 

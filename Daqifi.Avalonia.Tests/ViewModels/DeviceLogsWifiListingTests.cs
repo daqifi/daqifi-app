@@ -174,6 +174,50 @@ public sealed class DeviceLogsWifiListingTests : IDisposable
         Assert.DoesNotContain("lost", vm.SdCardStatusLine, StringComparison.OrdinalIgnoreCase);
         Assert.False(vm.HasFiles);   // IMPORT ALL binds this, so it is disabled
     }
+
+    /// <summary>
+    /// #850, the same screen on the phone, which puts the status on its own line. It showed
+    /// "· SD card error: …" under "WiFi Connected", with the same error again in the red card. The
+    /// phone's caption is empty while the card shows; the desktop's inline line is unchanged.
+    /// </summary>
+    [Fact]
+    public async Task The_phone_status_caption_is_empty_beside_the_error_card()
+    {
+        var device = Wifi();
+        var vm = OpenPane();
+        device.SdListingRefusal = new SdCardListIncompleteException([]);
+
+        await vm.RefreshFilesCommand.ExecuteAsync(null);
+
+        Assert.True(vm.HasSdCardError);
+        Assert.Equal(string.Empty, vm.SdCardStatusCaption);
+        Assert.StartsWith(" · SD card error", vm.SdCardStatusLine, StringComparison.Ordinal);
+
+        // A later good listing brings the caption back, and the view is told.
+        var raised = new List<string?>();
+        vm.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+        device.SdListingRefusal = null;
+        await vm.RefreshFilesCommand.ExecuteAsync(null);
+
+        Assert.Equal("SD card OK · 1 file", vm.SdCardStatusCaption);
+        Assert.Contains(nameof(DeviceLogsViewModel.SdCardStatusCaption), raised);
+    }
+
+    /// <summary>
+    /// #850: the phone's caption has no leading " · ". That prefix is for the desktop, which puts
+    /// the line inline after the connection message, and the FlaUI harness reads it there.
+    /// </summary>
+    [Fact]
+    public async Task The_phone_status_caption_has_no_leading_bullet()
+    {
+        Wifi();
+        var vm = OpenPane();
+
+        await vm.RefreshFilesCommand.ExecuteAsync(null);
+
+        Assert.Equal(" · SD card OK · 1 file", vm.SdCardStatusLine);
+        Assert.Equal("SD card OK · 1 file", vm.SdCardStatusCaption);
+    }
     #endregion
 
     #region Helpers

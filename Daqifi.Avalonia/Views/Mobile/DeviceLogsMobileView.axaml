@@ -58,21 +58,18 @@
               <Border Classes="chip">
                 <StackPanel Orientation="Horizontal" Spacing="4">
                   <TextBlock Text="LINK" />
-                  <TextBlock Text="{Binding SelectedDevice.ConnectionType}" Classes="chipValue" />
+                  <TextBlock Text="{Binding SelectedDevice.ConnectionType, Converter={StaticResource EnumDescription}}"
+                             Classes="chipValue" />
                 </StackPanel>
               </Border>
             </StackPanel>
             <TextBlock Text="{Binding ConnectionTypeMessage}" TextWrapping="Wrap"
                        FontSize="{DynamicResource FontSizeCaption}" Foreground="{DynamicResource TextSecondary}" />
-            <TextBlock Text="{Binding SdCardStatusLine}" TextWrapping="Wrap"
-                       Classes.sdError="{Binding HasSdCardError}"
-                       FontSize="{DynamicResource FontSizeCaption}" Foreground="{DynamicResource TextSecondary}">
-              <TextBlock.Styles>
-                <Style Selector="TextBlock.sdError">
-                  <Setter Property="Foreground" Value="{DynamicResource StatusRed}" />
-                </Style>
-              </TextBlock.Styles>
-            </TextBlock>
+            <!-- On its own line here, so it binds the caption form: no leading " · " (that suits the
+                 desktop's inline row), and empty while the red error card below shows the error (#850). -->
+            <TextBlock Text="{Binding SdCardStatusCaption}" TextWrapping="Wrap"
+                       IsVisible="{Binding SdCardStatusCaption, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                       FontSize="{DynamicResource FontSizeCaption}" Foreground="{DynamicResource TextSecondary}" />
           </StackPanel>
         </Border>
 

@@ -43,6 +43,10 @@ public class MainApplication : AvaloniaAndroidApplication<App>
     public MainApplication(IntPtr javaReference, JniHandleOwnership transfer)
         : base(javaReference, transfer)
     {
+        // The first managed code of a cold start. The process clock places this mark against
+        // the system's "Start proc" and "Displayed" lines in logcat (#844).
+        var sinceProcessStart = global::Android.OS.SystemClock.UptimeMillis() - global::Android.OS.Process.StartUptimeMillis;
+        StartupTimeline.Mark($"MainApplication, {sinceProcessStart} ms after the process started");
     }
 
     public override void OnCreate()
@@ -63,7 +67,9 @@ public class MainApplication : AvaloniaAndroidApplication<App>
         // (review of PR #603). Read only when an export creates its file, so the position here is
         // not load-bearing; it sits with the other registrations. Keeps only ApplicationContext.
         ExclusiveFileCreator.Current = new ContentExclusiveFileCreator(this);
+        StartupTimeline.Mark("MainApplication.OnCreate: Avalonia start");
         base.OnCreate();
+        StartupTimeline.Mark("MainApplication.OnCreate: Avalonia started");
     }
 
     protected override AppBuilder CustomizeAppBuilder(AppBuilder builder)

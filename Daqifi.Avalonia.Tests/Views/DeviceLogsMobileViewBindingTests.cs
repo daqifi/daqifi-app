@@ -1,4 +1,8 @@
+using System.Globalization;
 using System.Xml.Linq;
+using Avalonia.Data.Converters;
+using Daqifi.Desktop.Device;
+using Daqifi.Desktop.Helpers;
 using Xunit;
 
 namespace Daqifi.Avalonia.Tests.Views;
@@ -54,5 +58,43 @@ public class DeviceLogsMobileViewBindingTests
             e.Name.LocalName == "Border" && e.Attribute("IsVisible")?.Value == "{Binding HasSdCardError}");
 
         Assert.Contains(card.Descendants(), e => e.Attribute("Text")?.Value == "{Binding SdCardErrorGuidance}");
+    }
+
+    /// <summary>
+    /// #850: the LINK chip bound the enum itself, so it read "Wifi". It binds through the
+    /// EnumDescription converter, and the enum's descriptions are the names the app writes elsewhere.
+    /// </summary>
+    [Theory]
+    [InlineData(ConnectionType.Usb, "USB")]
+    [InlineData(ConnectionType.Wifi, "WiFi")]
+    public void The_link_chip_names_the_connection_as_the_app_writes_it(ConnectionType type, string expected)
+    {
+        var root = XDocument.Parse(BindingFacts.Source(View)).Root!;
+        var chip = Assert.Single(root.Descendants(), e =>
+            e.Name.LocalName == "TextBlock" && e.Attribute("Classes")?.Value == "chipValue" &&
+            e.Attribute("Text")?.Value.Contains("SelectedDevice.ConnectionType", StringComparison.Ordinal) == true);
+        Assert.Equal("{Binding SelectedDevice.ConnectionType, Converter={StaticResource EnumDescription}}",
+                     chip.Attribute("Text")?.Value);
+
+        IValueConverter converter = new EnumDescriptionConverter();
+        Assert.Equal(expected, converter.Convert(type, typeof(string), null, CultureInfo.InvariantCulture));
+    }
+
+    /// <summary>
+    /// #850: the status under the connection message binds the caption form (no leading " · ",
+    /// empty beside the error card), not the desktop's inline line. Its old <c>sdError</c> style
+    /// could never apply over the local Foreground, and with the caption empty on an error it has
+    /// no job left.
+    /// </summary>
+    [Fact]
+    public void The_status_line_binds_the_caption_form()
+    {
+        var root = XDocument.Parse(BindingFacts.Source(View)).Root!;
+        var line = Assert.Single(root.Descendants(), e => e.Attribute("Text")?.Value == "{Binding SdCardStatusCaption}");
+
+        Assert.Equal("{Binding SdCardStatusCaption, Converter={x:Static StringConverters.IsNotNullOrEmpty}}",
+                     line.Attribute("IsVisible")?.Value);
+        Assert.DoesNotContain(root.DescendantsAndSelf().Attributes(), a =>
+            a.Value.Contains("SdCardStatusLine", StringComparison.Ordinal) || a.Name.LocalName == "Classes.sdError");
     }
 }
