@@ -180,9 +180,9 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
     {
         _host = host;
         ToggleChannelCommand = new RelayCommand<ChannelTileViewModel>(
-            tile => ApplyChannelChange(tile == null ? [] : [tile]), _ => !IsSelectionLocked);
-        SelectAllCommand = new RelayCommand<string>(SelectAll, _ => !IsSelectionLocked);
-        ClearAllCommand = new RelayCommand(ClearAll, () => !IsSelectionLocked);
+            tile => ApplyChannelChange(tile == null ? [] : [tile]), _ => CanChangeSelection);
+        SelectAllCommand = new RelayCommand<string>(SelectAll, _ => CanChangeSelection);
+        ClearAllCommand = new RelayCommand(ClearAll, () => CanChangeSelection);
         StopRecordingCommand = new RelayCommand(() => _host?.StopRecording(), () => CanStopRecording);
         OpenSettingsCommand = new RelayCommand<ChannelTileViewModel>(OpenSettings);
         CloseSettingsCommand = new RelayCommand(CloseSettings);
@@ -194,6 +194,10 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
 
         ConnectionManager.Instance.PropertyChanged += OnConnectionManagerPropertyChanged;
         LoggingManager.Instance.PropertyChanged += OnLoggingManagerPropertyChanged;
+        if (_host is INotifyPropertyChanged observableHost)
+        {
+            observableHost.PropertyChanged += OnHostPropertyChanged;
+        }
         IsSelectionLocked = ReadSelectionLocked();
         Rebuild();
     }
@@ -201,10 +205,29 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
     // @port: Daqifi.Desktop.ViewModels.ChannelsPaneViewModel.OnIsLoggingActiveChanged
     partial void OnIsSelectionLockedChanged(bool value)
     {
+        NotifySelectionCommandsChanged();
+        StopRecordingCommand.NotifyCanExecuteChanged();
+    }
+
+    private void NotifySelectionCommandsChanged()
+    {
         ToggleChannelCommand.NotifyCanExecuteChanged();
         SelectAllCommand.NotifyCanExecuteChanged();
         ClearAllCommand.NotifyCanExecuteChanged();
-        StopRecordingCommand.NotifyCanExecuteChanged();
+    }
+
+    /// <summary>
+    /// The tiles, SELECT ALL and CLEAR ALL take a change: the selection is not locked, and the
+    /// shell is not still starting a run (#871), which it could not restart for the change.
+    /// </summary>
+    private bool CanChangeSelection => !IsSelectionLocked && _host?.IsStartingRun != true;
+
+    private void OnHostPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(IChannelSelectionHost.IsStartingRun))
+        {
+            _marshalToUiThread(NotifySelectionCommandsChanged);
+        }
     }
 
     /// <summary>A run locks the selection unless it is a preview that the host can restart.</summary>
@@ -545,6 +568,10 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
         _valueRefreshTimer.Tick -= OnValueRefreshTick;
         ConnectionManager.Instance.PropertyChanged -= OnConnectionManagerPropertyChanged;
         LoggingManager.Instance.PropertyChanged -= OnLoggingManagerPropertyChanged;
+        if (_host is INotifyPropertyChanged observableHost)
+        {
+            observableHost.PropertyChanged -= OnHostPropertyChanged;
+        }
         UnwatchLabels();
 
         DisposeTiles(AnalogInputs);

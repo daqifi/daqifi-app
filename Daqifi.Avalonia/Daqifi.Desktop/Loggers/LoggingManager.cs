@@ -400,6 +400,60 @@ public partial class LoggingManager : ObservableObject
     /// <returns><c>true</c> when a session row was committed and logging can proceed.</returns>
     private bool TryCreateApplicationSession()
     {
+        // A row PrepareApplicationSession made for this start, or a new one now.
+        var row = Interlocked.Exchange(ref _preparedSessionRow, null) ?? CreateSessionRow();
+        if (row.Session is { } session)
+        {
+            Session = session;
+            SessionStartFailure = null;
+            return true;
+        }
+
+        // Cleared by the caller's next successful start. Session is left as it was rather than
+        // nulled: it is a non-nullable bound property, and nothing reads it while
+        // _hasActiveApplicationSession is false.
+        SessionStartFailure = row.Failure;
+        return false;
+    }
+
+    /// <summary>A session row that was saved, or why it could not be.</summary>
+    private sealed record SessionRow(LoggingSession? Session, string? Failure);
+
+    /// <summary>The row <see cref="PrepareApplicationSession"/> made for the next start.</summary>
+    private SessionRow? _preparedSessionRow;
+
+    /// <summary>
+    /// Saves the session row of the next recording start now, on any thread (#871). The next
+    /// start that opens a session takes this row instead of saving its own on the UI thread.
+    /// </summary>
+    /// <remarks>
+    /// The first row in a process held the UI thread for approximately 90 ms: Entity Framework
+    /// prepares its queries and its save the first time they run. The caller makes the row before
+    /// any device is told to start, so the session still exists before the first sample. A failure
+    /// is kept too, and the start that takes it reports it through
+    /// <see cref="SessionStartFailure"/>, as a failure on the UI thread is. After the start, the
+    /// caller calls <see cref="DiscardPreparedApplicationSession"/>.
+    /// </remarks>
+    internal void PrepareApplicationSession() => Volatile.Write(ref _preparedSessionRow, CreateSessionRow());
+
+    /// <summary>
+    /// Deletes the prepared row if no start took it, for example because the mode changed to Log to
+    /// Device while the row was saved. Does nothing when the start took it.
+    /// </summary>
+    internal void DiscardPreparedApplicationSession()
+    {
+        if (Interlocked.Exchange(ref _preparedSessionRow, null)?.Session is { } unused)
+        {
+            DeleteLoggingSessionIfPresent(unused.ID);
+        }
+    }
+
+    /// <summary>
+    /// Saves a new session row and its device metadata. It only reads this object (the subscribed
+    /// channels, a snapshot) and sets nothing on it, so it can run on any thread. It never throws.
+    /// </summary>
+    private SessionRow CreateSessionRow()
+    {
         try
         {
             using (var context = _loggingContext.CreateDbContext())
@@ -452,24 +506,18 @@ public partial class LoggingManager : ObservableObject
 
                 context.SaveChanges();
 
-                Session = session;
+                return new SessionRow(session, null);
             }
-
-            SessionStartFailure = null;
-            return true;
         }
         catch (Exception ex)
         {
             AppLogger.Error(ex, "Could not start a logging session: creating the session row failed.");
 
-            // Cleared by the caller's next successful start. Session is left as it was rather than
-            // nulled: it is a non-nullable bound property, and nothing reads it while
-            // _hasActiveApplicationSession is false.
-            SessionStartFailure =
+            return new SessionRow(
+                null,
                 "Logging could not be started because the logged-data database could not be written to. "
                 + "Nothing is being recorded. Close any other copy of DAQiFi, check that the DAQiFi data "
-                + "folder exists and is writable, and try again.";
-            return false;
+                + "folder exists and is writable, and try again.");
         }
     }
 

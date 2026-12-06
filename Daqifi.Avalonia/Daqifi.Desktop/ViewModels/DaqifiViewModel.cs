@@ -390,6 +390,11 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// "LOGGING ON/OFF" status label, and the LIVE/MODE/RATE header chips — reflect the
     /// current session state.
     /// </para>
+    /// <para>
+    /// The START button and the REC switch do not write it to start: they call
+    /// <see cref="StartRunAsync"/>, the same start with the devices commanded off the UI thread
+    /// (#871). A write to this property is synchronous, so its writer sees the outcome at once.
+    /// </para>
     /// </summary>
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.IsLogging
     public bool IsLogging
@@ -397,153 +402,320 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         get => _isLogging || AnyDeviceActivelyLogging();
         set
         {
-            // Pre-logging disk-space gate lives in the coordinator: it blocks the start (and shows the
-            // appropriate dialog) when the disk is critically low, or warns when low-but-not-critical.
-            // A preview writes nothing to the disk, so only a recording start is gated (#845).
-            var preSessionWarningShown = false;
-            if (value && !_isPreview && _diskSpaceCoordinator != null)
+            // A start from START or REC is still commanding the devices on another thread (#871).
+            // A stop now could reach a device before its start does and leave it streaming while
+            // the app shows the run as ended, so the stop waits until the start ends, and
+            // StartRunAsync then carries it out. A second start is not needed: one is running.
+            if (IsStartingRun)
             {
-                var decision = _diskSpaceCoordinator.EvaluateStartLogging();
-                if (!decision.CanStart)
-                {
-                    // Notify bindings so TwoWay toggle reverts to false
-                    OnPropertyChanged(nameof(IsLogging));
-                    return;
-                }
-
-                preSessionWarningShown = decision.SuppressInitialWarning;
+                _stopAfterStart |= !value;
+                OnPropertyChanged(nameof(IsLogging));
+                return;
             }
 
-            _isLogging = value;
+            if (value)
+            {
+                // The device fan-out runs through LoggingFleet, which commands every device and
+                // collects the refusals rather than letting the first one decide the outcome (#214).
+                // These loops used to be bare: a device whose transport had gone threw
+                // DeviceNotConnectedException out of this setter, and because the setter is written
+                // both by the toggle's two-way binding AND by the disk-space hard stop's
+                // Dispatcher.UIThread.Post, the throw reached the dispatcher and ended the process
+                // mid-session. Same ground as #183, one loop further down.
+                if (CanStartOnDiskSpace(out var warningShown))
+                {
+                    ShowRunOn();
+                    if (OpenRun(warningShown))
+                    {
+                        FinishStart(LoggingFleet.Start(ConnectedDevices, _appLogger));
+                    }
+                }
+
+                return;
+            }
+
+            _isLogging = false;
             // Notify bindings on the normal start/stop path. The toggle is the binding
             // source so it flips on its own, but the "LOGGING ON/OFF" status label and
             // the LIVE/MODE/RATE header chips are consumers that only refresh on this
             // change notification — without it the label goes stale (toggle reads On
             // while the label still says "LOGGING OFF").
             OnPropertyChanged(nameof(IsLogging));
-            if (value)
+            // No IsPreview write: LoggingManager puts it back to false itself.
+            LoggingManager.Instance.Active = false;
+
+            _diskSpaceCoordinator?.StopMonitoring();
+            EndRunState();
+
+            var stop = LoggingFleet.Stop(ConnectedDevices, _appLogger);
+            _lastStopRefused = stop.AnyRefused;
+
+            // A DEVICE LOGS list the device refused while it streamed can be listed now (#780).
+            DeviceLogsViewModel?.NotifyStreamingStopped();
+
+            // The local session has ended regardless — see LoggingFleet.Stop. A device that
+            // would not stop is reported, not obeyed: refusing to end the session over it
+            // would leave the user with a toggle that cannot be turned off.
+            if (stop.AnyRefused)
             {
-                // Before Active: the start reads it to decide whether to open a session (#845).
-                // A stop needs no write, because LoggingManager puts it back to false itself.
-                LoggingManager.Instance.IsPreview = _isPreview;
-            }
-            LoggingManager.Instance.Active = value;
-
-            // A start that could not create its session row reports it here rather than throwing,
-            // because a throw out of this setter travels through the toggle's two-way binding write
-            // into the dispatcher and ends the process (#183). Put the toggle back to OFF and say
-            // why: without this the toggle reads ON, no device is ever told to stream, and the next
-            // stop silently discards a run that never happened.
-            if (value && LoggingManager.Instance.SessionStartFailure is { } sessionStartFailure)
-            {
-                LoggingManager.Instance.Active = false;
-                _isLogging = false;
-                EndRunState();
-                OnPropertyChanged(nameof(IsLogging));
-                ReportLoggingCouldNotStart(sessionStartFailure);
-                return;
-            }
-
-            // The device fan-out runs through LoggingFleet, which commands every device and
-            // collects the refusals rather than letting the first one decide the outcome (#214).
-            // These loops used to be bare: a device whose transport had gone threw
-            // DeviceNotConnectedException out of this setter, and because the setter is written
-            // both by the toggle's two-way binding AND by the disk-space hard stop's
-            // Dispatcher.UIThread.Post, the throw reached the dispatcher and ended the process
-            // mid-session. Same ground as #183, one loop further down.
-            if (_isLogging)
-            {
-                if (!_isPreview)
-                {
-                    _diskSpaceCoordinator?.StartMonitoring(suppressInitialWarning: preSessionWarningShown);
-                }
-
-                var start = LoggingFleet.Start(ConnectedDevices, _appLogger);
-
-                // Bookkeeping AFTER the fan-out, never before it. A device that ACCEPTED the start
-                // has just told the app what it is doing, so the doubt an earlier failed stop left
-                // is gone; a device that refused AGAIN is still one this app cannot speak for.
-                //
-                // Clearing up front — which is what this did first — reinstated the stale flag of
-                // an SD device before finding out whether it would accept: on a retry that it
-                // refuses, StartSdCardLogging leaves IsLoggingToSdCard reading true, so the getter
-                // reported logging active and the toggle sprang back ON even as the all-refused
-                // unwind below set _isLogging false.
-                foreach (var accepted in start.Succeeded)
-                {
-                    _sdStateUnknownAfterFailedStop.Remove(accepted);
-                }
-
-                foreach (var refusal in start.Refusals)
+                // ...and the toggle only actually moves if the getter stops counting these
+                // devices as logging. A refused StopSdCardLogging leaves IsLoggingToSdCard
+                // reading true — the command never got through, so the flag is stale, not
+                // evidence — and AnyDeviceActivelyLogging would otherwise put IsLogging
+                // straight back to true and spring the switch back ON. See IsKnownToBeSdLogging.
+                foreach (var refusal in stop.Refusals)
                 {
                     ForgetSdState(refusal.Device);
                 }
 
-                // Nothing anywhere is recording, so this is not a session — unwind it exactly the
-                // way a failed session row does above, rather than leaving the toggle ON over a
-                // fleet that refused. A start with no devices connected at all is not this: it is
-                // the ordinary "arm the session, connect a device next" case and stays ON.
-                if (start.EveryDeviceRefused)
-                {
-                    _diskSpaceCoordinator?.StopMonitoring();
-                    LoggingManager.Instance.Active = false;
-                    _isLogging = false;
-                    EndRunState();
-                    OnPropertyChanged(nameof(IsLogging));
-                    OnPropertyChanged(nameof(IsSdCardLoggingActive));
-                    ReportLoggingProblem(
-                        "Cannot Start Logging",
-                        "Logging could not be started on any connected device." + Environment.NewLine + start.RefusalSummary);
-                    return;
-                }
-
-                // A partial refusal keeps the session: the devices that did start are recording,
-                // and taking the run away from them because a sibling declined would lose data
-                // the user asked for. Say which ones are not in the run and why.
-                if (start.AnyRefused)
-                {
-                    ReportLoggingProblem(
-                        "Some Devices Are Not Logging",
-                        "Logging started, but these devices are not part of it:"
-                        + Environment.NewLine + start.RefusalSummary);
-                }
-            }
-            else
-            {
-                _diskSpaceCoordinator?.StopMonitoring();
-                EndRunState();
-
-                var stop = LoggingFleet.Stop(ConnectedDevices, _appLogger);
-                _lastStopRefused = stop.AnyRefused;
-
-                // A DEVICE LOGS list the device refused while it streamed can be listed now (#780).
-                DeviceLogsViewModel?.NotifyStreamingStopped();
-
-                // The local session has ended regardless — see LoggingFleet.Stop. A device that
-                // would not stop is reported, not obeyed: refusing to end the session over it
-                // would leave the user with a toggle that cannot be turned off.
-                if (stop.AnyRefused)
-                {
-                    // ...and the toggle only actually moves if the getter stops counting these
-                    // devices as logging. A refused StopSdCardLogging leaves IsLoggingToSdCard
-                    // reading true — the command never got through, so the flag is stale, not
-                    // evidence — and AnyDeviceActivelyLogging would otherwise put IsLogging
-                    // straight back to true and spring the switch back ON. See IsKnownToBeSdLogging.
-                    foreach (var refusal in stop.Refusals)
-                    {
-                        ForgetSdState(refusal.Device);
-                    }
-
-                    ReportLoggingProblem(
-                        "Logging Stopped With Errors",
-                        "Logging stopped, but these devices did not confirm it:"
-                        + Environment.NewLine + stop.RefusalSummary);
-                }
+                ReportLoggingProblem(
+                    "Logging Stopped With Errors",
+                    "Logging stopped, but these devices did not confirm it:"
+                    + Environment.NewLine + stop.RefusalSummary);
             }
 
             OnPropertyChanged(nameof(IsLogging));
             OnPropertyChanged(nameof(IsSdCardLoggingActive));
             RefreshCanToggleLogging();
+        }
+    }
+
+    /// <summary>The first step of a start: the disk-space gate.</summary>
+    /// <param name="warningShown">True when the gate already showed the low-disk warning.</param>
+    /// <returns>False when the start ended here. The reason is already reported.</returns>
+    private bool CanStartOnDiskSpace(out bool warningShown)
+    {
+        // Pre-logging disk-space gate lives in the coordinator: it blocks the start (and shows the
+        // appropriate dialog) when the disk is critically low, or warns when low-but-not-critical.
+        // A preview writes nothing to the disk, so only a recording start is gated (#845).
+        warningShown = false;
+        if (!_isPreview && _diskSpaceCoordinator != null)
+        {
+            var decision = _diskSpaceCoordinator.EvaluateStartLogging();
+            if (!decision.CanStart)
+            {
+                // Notify bindings so TwoWay toggle reverts to false
+                OnPropertyChanged(nameof(IsLogging));
+                return false;
+            }
+
+            warningShown = decision.SuppressInitialWarning;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// The second step of a start: the run reads as on from here. The mode, START WITH AI0 and START
+    /// LIVE PREVIEW refuse while it does, so nothing changes the start from now on.
+    /// </summary>
+    private void ShowRunOn()
+    {
+        _isLogging = true;
+        // The label and the header chips refresh only on this notification; see the stop path.
+        OnPropertyChanged(nameof(IsLogging));
+    }
+
+    /// <summary>
+    /// The last step of a start before any device is commanded: the session and the disk-space
+    /// monitor.
+    /// </summary>
+    /// <param name="preSessionWarningShown">From <see cref="CanStartOnDiskSpace"/>.</param>
+    /// <returns>False when the start ended here. The reason is already reported.</returns>
+    private bool OpenRun(bool preSessionWarningShown)
+    {
+        // Before Active: the start reads it to decide whether to open a session (#845).
+        LoggingManager.Instance.IsPreview = _isPreview;
+        LoggingManager.Instance.Active = true;
+        // A row StartRunAsync saved ahead of the start and the start did not take (#871).
+        LoggingManager.Instance.DiscardPreparedApplicationSession();
+
+        // A start that could not create its session row reports it here rather than throwing,
+        // because a throw out of this setter travels through the toggle's two-way binding write
+        // into the dispatcher and ends the process (#183). Put the toggle back to OFF and say
+        // why: without this the toggle reads ON, no device is ever told to stream, and the next
+        // stop silently discards a run that never happened.
+        if (LoggingManager.Instance.SessionStartFailure is { } sessionStartFailure)
+        {
+            LoggingManager.Instance.Active = false;
+            _isLogging = false;
+            EndRunState();
+            OnPropertyChanged(nameof(IsLogging));
+            ReportLoggingCouldNotStart(sessionStartFailure);
+            return false;
+        }
+
+        if (!_isPreview)
+        {
+            _diskSpaceCoordinator?.StartMonitoring(suppressInitialWarning: preSessionWarningShown);
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// The part of a start that runs on the UI thread after the devices answered: what their
+    /// answers mean for the run.
+    /// </summary>
+    /// <param name="start">What each device did with the start command.</param>
+    private void FinishStart(FleetCommandResult start)
+    {
+        // Bookkeeping AFTER the fan-out, never before it. A device that ACCEPTED the start
+        // has just told the app what it is doing, so the doubt an earlier failed stop left
+        // is gone; a device that refused AGAIN is still one this app cannot speak for.
+        //
+        // Clearing up front — which is what this did first — reinstated the stale flag of
+        // an SD device before finding out whether it would accept: on a retry that it
+        // refuses, StartSdCardLogging leaves IsLoggingToSdCard reading true, so the getter
+        // reported logging active and the toggle sprang back ON even as the all-refused
+        // unwind below set _isLogging false.
+        foreach (var accepted in start.Succeeded)
+        {
+            _sdStateUnknownAfterFailedStop.Remove(accepted);
+        }
+
+        foreach (var refusal in start.Refusals)
+        {
+            ForgetSdState(refusal.Device);
+        }
+
+        // Nothing anywhere is recording, so this is not a session — unwind it exactly the
+        // way a failed session row does in BeginStart, rather than leaving the toggle ON over a
+        // fleet that refused. A start with no devices connected at all is not this: it is
+        // the ordinary "arm the session, connect a device next" case and stays ON.
+        if (start.EveryDeviceRefused)
+        {
+            _diskSpaceCoordinator?.StopMonitoring();
+            LoggingManager.Instance.Active = false;
+            _isLogging = false;
+            EndRunState();
+            OnPropertyChanged(nameof(IsLogging));
+            OnPropertyChanged(nameof(IsSdCardLoggingActive));
+            // The run is idle now. START and REC were last refreshed while it still read on: the
+            // end of a background start refreshes them before this unwind (review of #882).
+            RefreshCanToggleLogging();
+            ReportLoggingProblem(
+                "Cannot Start Logging",
+                "Logging could not be started on any connected device." + Environment.NewLine + start.RefusalSummary);
+            return;
+        }
+
+        // A partial refusal keeps the session: the devices that did start are recording,
+        // and taking the run away from them because a sibling declined would lose data
+        // the user asked for. Say which ones are not in the run and why.
+        if (start.AnyRefused)
+        {
+            ReportLoggingProblem(
+                "Some Devices Are Not Logging",
+                "Logging started, but these devices are not part of it:"
+                + Environment.NewLine + start.RefusalSummary);
+        }
+
+        OnPropertyChanged(nameof(IsLogging));
+        OnPropertyChanged(nameof(IsSdCardLoggingActive));
+        RefreshCanToggleLogging();
+    }
+
+    /// <summary>
+    /// True while a start from START or REC waits for the devices (#871). START reads STARTING,
+    /// and START, REC and Ctrl/Cmd+L are disabled until the devices answer.
+    /// </summary>
+    [ObservableProperty]
+    private bool _isStartingRun;
+
+    partial void OnIsStartingRunChanged(bool value) => RefreshCanToggleLogging();
+
+    /// <summary>A stop that came while a start was still running. See the IsLogging setter.</summary>
+    private bool _stopAfterStart;
+
+    /// <summary>
+    /// Runs the device half of <see cref="StartRunAsync"/>. On the Avalonia UI thread it runs on
+    /// the thread pool, and the await brings the rest of the start back to the UI thread. Anywhere
+    /// else it runs inline, so the start is synchronous there, as the IsLogging setter is: the unit
+    /// tests have no Avalonia dispatcher to come back to.
+    /// </summary>
+    internal Func<Func<FleetCommandResult>, Task<FleetCommandResult>> RunDeviceStart { get; set; } =
+        static work => SynchronizationContext.Current is AvaloniaSynchronizationContext
+            ? Task.Run(work)
+            : Task.FromResult(work());
+
+    /// <summary>
+    /// Runs the session-row save of <see cref="StartRunAsync"/>, on the same rule as
+    /// <see cref="RunDeviceStart"/>: on the thread pool from the Avalonia UI thread, inline anywhere
+    /// else.
+    /// </summary>
+    internal Func<Action, Task> RunSessionSave { get; set; } = static work =>
+    {
+        if (SynchronizationContext.Current is AvaloniaSynchronizationContext)
+        {
+            return Task.Run(work);
+        }
+
+        work();
+        return Task.CompletedTask;
+    };
+
+    /// <summary>
+    /// A start the user asked for: START, START WITH AI0, START LIVE PREVIEW, and the REC switch
+    /// and Ctrl/Cmd+L from idle (#871).
+    /// </summary>
+    /// <remarks>
+    /// The same start as the <see cref="IsLogging"/> setter, but the devices are commanded off the
+    /// UI thread. Each device reads its capability document before it starts (see
+    /// <c>AbstractStreamingDevice.HoldRateToCurrentConfigurationCap</c>), and on the bench board
+    /// that kept the window frozen for approximately 0.4 s on every start, 1.5 s on the first start
+    /// after a connect, and up to the 5 s limit of #547 on a busy device. The order on each device
+    /// does not change: capability read, rate cap, then the start.
+    /// <para>
+    /// A recording also saves its session row off the UI thread, before any device is commanded,
+    /// so the session exists before the first sample. The first row in a process held the window
+    /// for approximately 90 ms (review of #882).
+    /// </para>
+    /// </remarks>
+    private async Task StartRunAsync()
+    {
+        // One start at a time: a second fan-out would race the first on the same devices.
+        if (IsStartingRun || !CanStartOnDiskSpace(out var warningShown))
+        {
+            return;
+        }
+
+        ShowRunOn();
+        _stopAfterStart = false;
+        IsStartingRun = true;
+        FleetCommandResult? start = null;
+        try
+        {
+            // The same test as the start in LoggingManager.OnActiveChanged: only a Stream-mode
+            // recording opens a session.
+            if (!_isPreview && LoggingManager.Instance.CurrentMode == LoggingMode.Stream)
+            {
+                await RunSessionSave(LoggingManager.Instance.PrepareApplicationSession);
+            }
+
+            if (OpenRun(warningShown))
+            {
+                // A snapshot taken here: ConnectedDevices belongs to the UI thread.
+                var devices = ConnectedDevices.ToList();
+                start = await RunDeviceStart(() => LoggingFleet.Start(devices, _appLogger));
+            }
+        }
+        finally
+        {
+            IsStartingRun = false;
+        }
+
+        if (start is null)
+        {
+            // OpenRun ended the run and reported why. A stop that came meanwhile has nothing to do.
+            return;
+        }
+
+        FinishStart(start);
+
+        if (_stopAfterStart && _isLogging)
+        {
+            IsLogging = false;
         }
     }
 
@@ -597,7 +769,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             {
                 // From idle: the stream and the session start together.
                 EndRunState();
-                IsLogging = true;
+                _ = StartRunAsync();
                 return;
             }
 
@@ -1755,7 +1927,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     private void StartPreview()
     {
         _isPreview = true;
-        IsLogging = true;
+        _ = StartRunAsync();
     }
 
     /// <summary>
@@ -1774,7 +1946,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// </remarks>
     public void RestartPreview(Action applyChange)
     {
-        if (!IsPreviewing)
+        // Not while the preview is still starting (#871): the stop below would wait for the start,
+        // the change would reach the devices while they start, and the restart would be dropped.
+        if (!IsPreviewing || IsStartingRun)
         {
             return;
         }
@@ -3123,7 +3297,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
     /// <summary>
     /// A running session can always be stopped from the toggle that started it, and with no
-    /// session running the toggle needs an active channel to start one.
+    /// session running the toggle needs an active channel to start one. While a start waits for
+    /// the devices, neither (#871).
     /// </summary>
     /// <remarks>
     /// Without the <see cref="IsLogging"/> term the toggle could read ON and be disabled at once: a
@@ -3134,7 +3309,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// end of an SD-only run left the toggle enabled with no active channel.
     /// </remarks>
     private void RefreshCanToggleLogging()
-        => CanToggleLogging = IsLogging || ActiveChannels.Count > 0;
+        => CanToggleLogging = !IsStartingRun && (IsLogging || ActiveChannels.Count > 0);
 
     /// <summary>
     /// How long the current logging session has run, as HH:mm:ss, in either logging mode. The
