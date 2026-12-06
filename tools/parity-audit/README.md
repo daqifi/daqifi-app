@@ -563,6 +563,14 @@ captures once and verifies against the one for the current host, failing on a ch
 screen, a missing one, and one the baseline does not list (`shasum -c` only checks the
 names it was given, so the extra-file direction is checked separately).
 
+`mobile-portrait-2-channels` and `mobile-landscape-2-channels` were re-recorded 2026-12-06 (macOS
+26.5, Apple silicon, .NET SDK 10.0.303) for the Android font size (#865). The empty state's "Scan for
+a device on the Live Graph tab to get started" now wraps and is centred, so that it is not cut off
+at a larger font size. At the default size it is still one line, and a pixel diff changes only that
+line, by antialiasing; it looks the same. The other thirty-eight hashes did not move (the rest of
+#865 changes nothing at the default size). Three `--determinism` runs agreed on all forty, and the
+hashes are from run 1.
+
 Ten screens were re-recorded 2026-12-06 (macOS 26.5, Apple silicon, .NET SDK 10.0.303) for the
 stream-only preview (#845). The Live Graph header now has a `START` button beside the record
 switch, and the switch's label reads `REC OFF` where it read `LOGGING OFF`: `desktop-1-livegraph`,

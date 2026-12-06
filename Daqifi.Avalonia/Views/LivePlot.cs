@@ -27,8 +27,10 @@ public sealed class LivePlot : Control
     private const double LegendTop = 5;
     private const double LegendLineHeight = 18;
     private const double LegendColumnGap = 16;
-    private const double LegendTextSize = 13;
-    private const double AxisTextSize = 11;
+    /// <summary>The designed legend text size, the FontSizeCaption token.</summary>
+    private const double DefaultLegendFontSize = 13;
+    /// <summary>The designed axis and caption text size, the FontSizeFootnote token.</summary>
+    private const double DefaultAxisFontSize = 11;
     /// <summary>The row between the legend and the plot that holds the value axis's unit.</summary>
     private const double UnitRowHeight = 16;
     private const double TimeLabelHeight = 16;
@@ -106,6 +108,36 @@ public sealed class LivePlot : Control
     private double _legendValueWidth;
 
     public IReadOnlyList<ChannelSeries>? Series { get; set; }
+
+    /// <summary>The size of the legend text. The view binds it to a token that follows the Android font size (#865).</summary>
+    public static readonly StyledProperty<double> LegendFontSizeProperty =
+        AvaloniaProperty.Register<LivePlot, double>(nameof(LegendFontSize), DefaultLegendFontSize);
+
+    /// <summary>The size of the axis labels and the sample count (#865).</summary>
+    public static readonly StyledProperty<double> AxisFontSizeProperty =
+        AvaloniaProperty.Register<LivePlot, double>(nameof(AxisFontSize), DefaultAxisFontSize);
+
+    static LivePlot() => AffectsRender<LivePlot>(LegendFontSizeProperty, AxisFontSizeProperty);
+
+    public double LegendFontSize
+    {
+        get => GetValue(LegendFontSizeProperty);
+        set => SetValue(LegendFontSizeProperty, value);
+    }
+
+    public double AxisFontSize
+    {
+        get => GetValue(AxisFontSizeProperty);
+        set => SetValue(AxisFontSizeProperty, value);
+    }
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+        // The legend's column width only grows while one series list is shown (see DrawLegend),
+        // so a smaller text size must measure it again.
+        if (change.Property == LegendFontSizeProperty) { _legendSeries = null; }
+    }
 
     /// <summary>
     /// Samples acquired since streaming started, summed over every streamed channel.
@@ -192,17 +224,21 @@ public sealed class LivePlot : Control
         // the bottom. The readouts this replaces sat on the plot on opaque plates (#117), and at
         // 16 channels the legend's plate covered most of it.
         var culture = CultureInfo.CurrentCulture;
+        // The axis rows and the gutter grow with the axis text, so that larger labels do not run
+        // into the traces (#865). The tick spacing does not: 32 px still holds a 1.3x label.
+        var axisSize = AxisFontSize;
+        var (unitRowHeight, timeLabelHeight, captionHeight, minimumGutter) = AxisMetrics(axisSize);
         var legendBottom = DrawLegend(ctx, series, w);
-        var plotTop = legendBottom + UnitRowHeight;
-        var plotBottom = Math.Max(plotTop, h - CaptionHeight - TimeLabelHeight);
+        var plotTop = legendBottom + unitRowHeight;
+        var plotBottom = Math.Max(plotTop, h - captionHeight - timeLabelHeight);
         var plotHeight = plotBottom - plotTop;
 
         // Samples acquired — every sample the device has delivered, not the subset this control
         // drew (see the SampleCount remarks, and #120). "acquired" is spelled out because the trace
         // is still decimated, and a bare "samples" over a decimated plot is what made the old
         // figure so easy to misread.
-        var caption = Text($"{SampleCount:N0} samples acquired", AxisTextSize, AxisText);
-        ctx.DrawText(caption, new Point(Inset, h - CaptionHeight + (CaptionHeight - caption.Height) / 2));
+        var caption = Text($"{SampleCount:N0} samples acquired", axisSize, AxisText);
+        ctx.DrawText(caption, new Point(Inset, h - captionHeight + (captionHeight - caption.Height) / 2));
 
         if (min > max || plotHeight < 1)
         {
@@ -215,21 +251,21 @@ public sealed class LivePlot : Control
         (min, max) = PaddedRange(min, max);
         var valueStep = NiceStep((max - min) / Math.Max(1, Math.Floor(plotHeight / ValueTickSpacing)));
         var valueTicks = new List<(double Y, FormattedText Label)>();
-        var gutter = MinimumGutter;
+        var gutter = minimumGutter;
         foreach (var value in Ticks(min, max, valueStep))
         {
-            var label = Text(AnalogAxis.Format(value, valueStep, culture), AxisTextSize, AxisText);
+            var label = Text(AnalogAxis.Format(value, valueStep, culture), axisSize, AxisText);
             gutter = Math.Max(gutter, label.Width + 2 * Inset);
             valueTicks.Add((plotTop + plotHeight * (1 - (value - min) / (max - min)), label));
         }
-        var unit = Text(VoltsUnit, AxisTextSize, AxisText);
+        var unit = Text(VoltsUnit, axisSize, AxisText);
 
         var plotLeft = gutter;
         var plotWidth = Math.Max(1, w - plotLeft - Inset);
         var plotArea = new Rect(plotLeft, plotTop, plotWidth, plotHeight);
         ctx.FillRectangle(PlotAreaFill, plotArea);
 
-        ctx.DrawText(unit, new Point(plotLeft - Inset - unit.Width, legendBottom + (UnitRowHeight - unit.Height) / 2));
+        ctx.DrawText(unit, new Point(plotLeft - Inset - unit.Width, legendBottom + (unitRowHeight - unit.Height) / 2));
         foreach (var (y, label) in valueTicks)
         {
             ctx.DrawLine(GridPen, new Point(plotLeft, y), new Point(plotLeft + plotWidth, y));
@@ -245,7 +281,7 @@ public sealed class LivePlot : Control
             {
                 var x = plotLeft + plotWidth * (t - tMin) / span;
                 ctx.DrawLine(GridPen, new Point(x, plotTop), new Point(x, plotBottom));
-                var label = Text(FormatElapsed(t, timeStep, tMax, culture), AxisTextSize, AxisText);
+                var label = Text(FormatElapsed(t, timeStep, tMax, culture), axisSize, AxisText);
                 var labelX = Math.Clamp(x - label.Width / 2, plotLeft, Math.Max(plotLeft, w - Inset - label.Width));
                 ctx.DrawText(label, new Point(labelX, plotBottom + 2));
             }
@@ -308,27 +344,30 @@ public sealed class LivePlot : Control
     private double DrawLegend(DrawingContext ctx, IReadOnlyList<ChannelSeries> series, double width)
     {
         var available = Math.Max(1, width - 2 * Inset);
+        var size = LegendFontSize;
+        var (lineHeight, maximumNameWidth) = LegendMetrics(size);
         var names = new List<FormattedText>(series.Count);
         var values = new List<FormattedText>(series.Count);
         foreach (var s in series)
         {
             var brush = BrushFor(s.ColorArgb);
-            var name = Text(s.Name, LegendTextSize, brush);
+            var name = Text(s.Name, size, brush);
             var value = Text(
                 s.HasData ? $" {s.Latest.ToString("F3", CultureInfo.CurrentCulture)} {VoltsUnit}" : " waiting…",
-                LegendTextSize, brush);
+                size, brush);
             _legendColumnWidth = Math.Max(_legendColumnWidth, name.Width + value.Width + LegendColumnGap);
             _legendValueWidth = Math.Max(_legendValueWidth, value.Width);
             names.Add(name);
             values.Add(value);
         }
 
-        var columnWidth = LegendColumnWidth(_legendColumnWidth, _legendValueWidth, available, series.Count);
+        var columnWidth = LegendColumnWidth(_legendColumnWidth, _legendValueWidth, available, series.Count,
+            maximumNameWidth);
         var columns = Math.Max(1, (int)(available / columnWidth));
         for (var i = 0; i < names.Count; i++)
         {
             var x = Inset + i % columns * columnWidth;
-            var y = LegendTop + i / columns * LegendLineHeight;
+            var y = LegendTop + i / columns * lineHeight;
             // A name too long for its column ends in an ellipsis; the value and the unit always show.
             var name = names[i];
             name.MaxTextWidth = Math.Max(1, columnWidth - LegendColumnGap - values[i].Width);
@@ -339,7 +378,26 @@ public sealed class LivePlot : Control
         }
 
         var rows = (names.Count + columns - 1) / columns;
-        return LegendTop + rows * LegendLineHeight;
+        return LegendTop + rows * lineHeight;
+    }
+
+    /// <summary>
+    /// The unit row, time label row and caption strip heights, and the least gutter width, for an
+    /// axis text size. They grow with the text, so that larger labels fit their rows (#865).
+    /// </summary>
+    public static (double UnitRow, double TimeLabel, double Caption, double MinimumGutter) AxisMetrics(double axisFontSize)
+    {
+        var k = axisFontSize / DefaultAxisFontSize;
+        return (UnitRowHeight * k, TimeLabelHeight * k, CaptionHeight * k, MinimumGutter * k);
+    }
+
+    /// <summary>
+    /// The legend's line pitch and the widest name before the ellipsis, for a legend text size (#865).
+    /// </summary>
+    public static (double LineHeight, double MaximumNameWidth) LegendMetrics(double legendFontSize)
+    {
+        var k = legendFontSize / DefaultLegendFontSize;
+        return (LegendLineHeight * k, MaximumLegendNameWidth * k);
     }
 
     /// <summary>
@@ -354,9 +412,11 @@ public sealed class LivePlot : Control
     /// <param name="widestValue">The widest value text (" 1.234 V").</param>
     /// <param name="available">The width of the strip.</param>
     /// <param name="count">The number of channels.</param>
-    public static double LegendColumnWidth(double widest, double widestValue, double available, int count) =>
+    /// <param name="maximumNameWidth">The widest name before the ellipsis; larger with larger text.</param>
+    public static double LegendColumnWidth(double widest, double widestValue, double available, int count,
+        double maximumNameWidth = MaximumLegendNameWidth) =>
         Math.Min(
-            Math.Min(widest, widestValue + MaximumLegendNameWidth + LegendColumnGap),
+            Math.Min(widest, widestValue + maximumNameWidth + LegendColumnGap),
             available / Math.Clamp(count, 1, MinimumLegendColumns));
 
     /// <summary>
