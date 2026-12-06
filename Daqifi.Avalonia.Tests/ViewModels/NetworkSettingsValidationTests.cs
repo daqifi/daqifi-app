@@ -173,6 +173,25 @@ public class NetworkSettingsValidationTests
     }
 
     /// <summary>
+    /// Core will refuse such values itself (daqifi/daqifi-core#992), with an
+    /// <see cref="ArgumentException"/>. If its rule and the drawer's ever disagree, the drawer must
+    /// show the rule in its own words, not Core's developer text and not "Settings applied".
+    /// </summary>
+    [Fact]
+    public async Task A_value_core_refuses_shows_the_rule_not_the_exception_text()
+    {
+        var (shell, device) = DrawerOpenOnADevice();
+        device.UpdateNetworkConfigurationFailure =
+            new ArgumentException("SSID contains a character the device cannot store.", "ssid");
+
+        await shell.UpdateNetworkConfigurationCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, device.UpdateNetworkConfigurationCalls);
+        Assert.False(shell.NetworkSettingsApplied);
+        Assert.Equal(WifiSettingsRule.RuleText, shell.NetworkSettingsError);
+    }
+
+    /// <summary>
     /// The issue's reproduction, end to end: the app's real device wrapper over Core's real
     /// <c>UpdateNetworkConfigurationAsync</c>, with a transport that records the bytes. Unchanged,
     /// the iPhone hotspot name reached the wire as <c>"Sam?s iPhone"</c>, followed by

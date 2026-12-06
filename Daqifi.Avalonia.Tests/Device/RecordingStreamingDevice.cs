@@ -310,10 +310,15 @@ internal sealed class RecordingStreamingDevice : IStreamingDevice
     /// <summary>How many times the drawer's APPLY NETWORK SETTINGS reached this device.</summary>
     internal int UpdateNetworkConfigurationCalls { get; private set; }
 
+    /// <summary>What <see cref="UpdateNetworkConfiguration"/> throws, if anything.</summary>
+    internal Exception? UpdateNetworkConfigurationFailure { get; set; }
+
     public Task UpdateNetworkConfiguration()
     {
         UpdateNetworkConfigurationCalls++;
-        return Task.CompletedTask;
+        return UpdateNetworkConfigurationFailure is { } failure
+            ? Task.FromException(failure)
+            : Task.CompletedTask;
     }
 
     /// <summary>
