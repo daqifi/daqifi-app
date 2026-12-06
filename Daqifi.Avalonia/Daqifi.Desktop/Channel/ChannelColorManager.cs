@@ -5,23 +5,25 @@
 
 using Avalonia.Media;
 using Avalonia.Media.Immutable;
+using ChannelType = Daqifi.Core.Channel.ChannelType;
 
 namespace Daqifi.Desktop.Channel;
 
 // @port: Daqifi.Desktop.Channel.ChannelColorManager
 public class ChannelColorManager
 {
-    #region Private Data
-
-    private int _colorCount;
-
-    #endregion
-
     #region Properties
 
     /// <summary>
+    /// The palette entry of digital channel 0. Analog inputs take the entries from 0, so on a
+    /// device with up to this many analog inputs no analog and digital channel share a colour.
+    /// A Nyquist has 16 of each, so its 32 channels take entries 0 to 31, all different.
+    /// </summary>
+    internal const int DIGITAL_FIRST_COLOR = 16;
+
+    /// <summary>
     /// The one channel palette: every new channel is born with one of these
-    /// (<see cref="NewColor"/>), and the channel settings drawer offers exactly these as its
+    /// (<see cref="ColorFor"/>), and the channel settings drawer offers exactly these as its
     /// swatches (<c>ChannelsPaneViewModel.Palette</c>), so the drawer can always mark the
     /// channel's current colour (issue #430).
     /// </summary>
@@ -77,25 +79,27 @@ public class ChannelColorManager
     #region Singleton Constructor / Initalization
     private static readonly ChannelColorManager _instance = new();
 
-    /// <summary>
-    /// Only <see cref="Instance"/> and tests make one. A test's own instance keeps its counter away
-    /// from the channels other tests build, and <paramref name="colorCount"/> lets it start next to
-    /// the overflow point.
-    /// </summary>
-    internal ChannelColorManager(int colorCount = 0) => _colorCount = colorCount;
+    private ChannelColorManager()
+    {
+    }
 
     // @port: Daqifi.Desktop.Channel.ChannelColorManager.Instance
     public static ChannelColorManager Instance => _instance;
 
     #endregion
 
+    /// <summary>
+    /// The default colour of input <paramref name="index"/> of type <paramref name="type"/>: the
+    /// same for that input on every device, every connect, the live graph, every recorded session
+    /// and every SD import (#863). Upstream's <c>NewColor</c> took the next entry of one counter
+    /// for the whole process, so AI0 was red in a live session and blue in the SD import that
+    /// followed it. Past the end of the palette the entries wrap round.
+    /// </summary>
     // @port: Daqifi.Desktop.Channel.ChannelColorManager.NewColor
-    public IBrush NewColor()
+    public IBrush ColorFor(ChannelType type, int index)
     {
-        // Channels are built on the UI thread and by the SD importer's background work at the same
-        // time, so the counter is claimed atomically. As uint it never goes negative: an int counter
-        // wraps to int.MinValue after int.MaxValue calls, and a negative modulo is not an index.
-        var count = unchecked((uint)Interlocked.Increment(ref _colorCount) - 1u);
-        return Brushes[count % (uint)Brushes.Length];
+        var entry = (type == ChannelType.Digital ? DIGITAL_FIRST_COLOR : 0) + (long)index;
+        var length = Brushes.Length;
+        return Brushes[(int)(((entry % length) + length) % length)];
     }
 }

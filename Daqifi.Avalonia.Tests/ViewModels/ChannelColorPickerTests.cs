@@ -44,9 +44,10 @@ public sealed class ChannelColorPickerTests : IDisposable
     public void Dispose() => _pane.Dispose();
 
     /// <summary>
-    /// <c>NewColor</c> is a process-wide round-robin, so creating one palette's worth of channels
-    /// from any starting point visits every colour it can ever hand out. Each one must ring exactly
-    /// one swatch — the analog and digital constructors are the only two places a channel is born.
+    /// A channel's colour comes from its type and number (<c>ColorFor</c>, #863). Even analog and
+    /// odd digital numbers up to one palette length reach every palette entry, so this visits every
+    /// colour a channel can be born with. Each one must ring exactly one swatch — the analog and
+    /// digital constructors are the only two places a channel is born.
     /// </summary>
     [Fact]
     public void Every_colour_a_new_channel_is_born_with_rings_exactly_one_swatch()
