@@ -14,7 +14,7 @@ public interface IChannelSelectionHost
     /// <summary>
     /// Stops the live preview, runs <paramref name="applyChannelChange"/>, and starts the preview
     /// again. Does nothing when the run is not a preview. Does not run the change when a device
-    /// refuses the stop, and does not start again when the change leaves no channel selected.
+    /// refuses the stop, and does not start again when the change leaves no input selected.
     /// </summary>
     void RestartPreview(Action applyChannelChange);
 

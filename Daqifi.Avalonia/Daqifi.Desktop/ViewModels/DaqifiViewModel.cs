@@ -1766,8 +1766,10 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// <remarks>
     /// When a device refuses the stop, the setter reports it and the change is not applied: that
     /// device can still stream and ignore the change, and the pane would then show a selection the
-    /// board does not have (review of #870). When the change leaves no channel selected, the run
-    /// stays stopped, because a preview with no channel shows nothing (review of #870).
+    /// board does not have (review of #870). When the change leaves no input selected, the run
+    /// stays stopped, because a preview with no input shows nothing: the Live Graph plots inputs
+    /// only, the same <c>!IsOutput</c> test as <see cref="ActiveInputChannels"/> (review of #870).
+    /// A selected output stays selected.
     /// </remarks>
     void IChannelSelectionHost.RestartPreview(Action applyChannelChange)
     {
@@ -1783,7 +1785,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         }
 
         applyChannelChange();
-        if (LoggingManager.Instance.SubscribedChannels.Count > 0)
+        if (LoggingManager.Instance.SubscribedChannels.Any(channel => !channel.IsOutput))
         {
             StartPreview();
         }
