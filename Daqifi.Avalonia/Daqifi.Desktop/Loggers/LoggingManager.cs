@@ -509,6 +509,12 @@ public partial class LoggingManager : ObservableObject
     /// </summary>
     public Task<long?> LastSessionSave { get; private set; } = Task.FromResult<long?>(null);
 
+    /// <summary>
+    /// How long a session save waits for the database writer to finish before it gives up on the
+    /// count. A seam so that a test of a writer that does not finish takes less than 10 s.
+    /// </summary>
+    internal TimeSpan SessionSaveWait { get; set; } = TimeSpan.FromSeconds(10);
+
     public bool IsSavingSession =>
         Volatile.Read(ref _sessionsBeingSaved) > 0
         || Loggers?.OfType<DatabaseLogger>().Any(l => l.HasUnsavedSamples) == true;
@@ -1429,7 +1435,8 @@ public partial class LoggingManager : ObservableObject
     // @port: Daqifi.Desktop.Logger.LoggingManager.PersistSessionSampleCount
     /// <returns>
     /// The committed count, or null when it is not confirmed: the writer still held samples after
-    /// the wait (slow or failing writes), or the count itself failed.
+    /// the wait (slow or failing writes), or the count itself failed. A null result writes no
+    /// count, so <see cref="BackfillMissingSampleCounts"/> repairs it on the next load.
     /// </returns>
     private long? PersistSessionSampleCount(LoggingSession session)
     {
@@ -1440,8 +1447,16 @@ public partial class LoggingManager : ObservableObject
             // background consumer and persist a permanent undercount, since
             // BackfillMissingSampleCounts only repairs null values.
             var dbLogger = Loggers?.OfType<DatabaseLogger>().FirstOrDefault();
-            dbLogger?.WaitForIdle(TimeSpan.FromSeconds(10));
-            var confirmed = dbLogger?.HasUnsavedSamples != true;
+            dbLogger?.WaitForIdle(SessionSaveWait);
+            if (dbLogger?.HasUnsavedSamples == true)
+            {
+                // The writer still holds samples (slow or failing writes). A count now would be an
+                // undercount, and the backfill only repairs a null count. So the count stays null:
+                // the next load of the session list counts the rows that were committed by then.
+                AppLogger.Warning(
+                    $"Sample count for session {session.ID} left unset: the database writer still holds samples after {SessionSaveWait.TotalSeconds:0.#} s.");
+                return null;
+            }
 
             using var context = _loggingContext.CreateDbContext();
             var count = context.Samples.LongCount(s => s.LoggingSessionID == session.ID);
@@ -1489,7 +1504,7 @@ public partial class LoggingManager : ObservableObject
                 session.SampleCount = count;
             }
 
-            return confirmed ? count : null;
+            return count;
         }
         catch (Exception ex)
         {

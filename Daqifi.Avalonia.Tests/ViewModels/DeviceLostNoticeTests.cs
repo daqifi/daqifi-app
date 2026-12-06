@@ -65,6 +65,30 @@ public sealed class DeviceLostNoticeTextTests
                 "The app does not start a stream. Push START when you are ready."),
             DeviceLostNotice.Compose(state));
     }
+
+    /// <summary>
+    /// Review of PR #894: a run that continues on the other devices is still running, so the
+    /// notice does not tell the user to push START. It says that the board that is back does not
+    /// join that run.
+    /// </summary>
+    [Theory]
+    [InlineData(RunOutcome.PreviewContinues,
+        "The live view continues on the other connected devices.",
+        "It does not join the live view that continues. It streams in the next run that you start.")]
+    [InlineData(RunOutcome.RecordingContinues,
+        "The recording continues on the other connected devices.",
+        "It does not join the recording that continues. It streams in the next run that you start.")]
+    public void A_reconnected_board_during_a_run_that_continues_is_not_told_to_push_start(
+        RunOutcome outcome, string runLine, string lastLine)
+    {
+        var state = new DeviceLostNotice.State(
+            Reason, outcome, null, null, true, ReconnectedLabel: "Nyquist 1 0441");
+
+        var text = DeviceLostNotice.Compose(state);
+
+        Assert.Equal(string.Join(Gap, "Nyquist 1 0441 is connected again.", runLine, lastLine), text);
+        Assert.DoesNotContain("START", text);
+    }
 }
 
 /// <summary>

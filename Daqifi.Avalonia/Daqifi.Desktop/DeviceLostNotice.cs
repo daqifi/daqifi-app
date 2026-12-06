@@ -96,11 +96,18 @@ public static class DeviceLostNotice
             lines.Add(run);
         }
 
-        lines.Add(state.ReconnectedLabel is not null
-            ? "The app does not start a stream. Push START when you are ready."
-            : state.ReconnectsOnReplug
-                ? "Plug the cable in again. The app then connects the device again."
-                : "To use the device again, connect it from the Devices tab.");
+        lines.Add((state.ReconnectedLabel, state.Outcome) switch
+        {
+            // A run that continues is still running: START is not the next step. A device that is
+            // connected again does not join it, because START is what starts each device's stream.
+            (not null, RunOutcome.PreviewContinues) =>
+                "It does not join the live view that continues. It streams in the next run that you start.",
+            (not null, RunOutcome.RecordingContinues) =>
+                "It does not join the recording that continues. It streams in the next run that you start.",
+            (not null, _) => "The app does not start a stream. Push START when you are ready.",
+            _ when state.ReconnectsOnReplug => "Plug the cable in again. The app then connects the device again.",
+            _ => "To use the device again, connect it from the Devices tab.",
+        });
 
         return string.Join(Environment.NewLine + Environment.NewLine, lines);
     }
