@@ -197,6 +197,22 @@ public sealed class ReconnectChannelSetTests : IDisposable
         Assert.Empty(ActiveNames(again));
     }
 
+    /// <summary>A board with no serial number cannot be told from another one, so nothing is kept for it.</summary>
+    [Fact]
+    public async Task A_board_with_no_serial_number_starts_with_no_active_channel()
+    {
+        var manager = NewRun();
+        var first = Board("");
+        await Connect(manager, first);
+        Select(first, _subscribed.Add, "AI0", "AI1");
+        UserDisconnect(manager, first);
+
+        var next = Board("");
+        await Connect(manager, next);
+
+        Assert.Empty(ActiveNames(next));
+    }
+
     [Fact]
     public async Task An_input_the_board_no_longer_has_is_skipped()
     {
