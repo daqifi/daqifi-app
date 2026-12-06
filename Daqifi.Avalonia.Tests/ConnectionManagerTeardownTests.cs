@@ -113,7 +113,7 @@ public class ConnectionManagerTeardownTests
 
         Assert.DoesNotContain(device, manager.ConnectedDevices);
         Assert.Single(subs.Released);
-        Assert.Contains("SN-CONNECTED", manager.LastDisconnectReason);
+        Assert.StartsWith(DeviceLabels.For(device), manager.LastDisconnectReason);
     }
 
     /// <summary>
@@ -166,7 +166,7 @@ public class ConnectionManagerTeardownTests
         Assert.DoesNotContain(device, manager.ConnectedDevices);
         Assert.Single(subs.Released);
         Assert.Equal(1, device.DisconnectCalls);
-        Assert.Contains("SN-LOST-WIRED", manager.LastDisconnectReason);
+        Assert.StartsWith(DeviceLabels.For(device), manager.LastDisconnectReason);
 
         // The loss handler's own teardown, posted while the connect ran, now reaches the UI thread.
         Assert.NotEmpty(queued);
@@ -464,8 +464,10 @@ public class ConnectionManagerTeardownTests
         device.ReportCoreStatus(DeviceState.Lost);
 
         Assert.True(manager.NotifyConnection);
-        Assert.Contains("Nq1-0042", manager.LastDisconnectReason);
+        Assert.StartsWith(DeviceLabels.For(device), manager.LastDisconnectReason);
+        Assert.DoesNotContain("Nq1-0042", manager.LastDisconnectReason);
         Assert.Contains("connection lost", manager.LastDisconnectReason);
+        Assert.Same(device, manager.LastDroppedDevice);
     }
 
     /// <summary>

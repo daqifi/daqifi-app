@@ -1,0 +1,114 @@
+// Avalonia-only: no upstream counterpart, so no @port marker.
+
+namespace Daqifi.Desktop;
+
+/// <summary>
+/// The words of the notice the desktop shows when a device drops (issue #888): what went away, what
+/// happened to the run, and what to do next.
+/// </summary>
+/// <remarks>
+/// The notice can change while it is open: a recording's save is confirmed in the background, and a
+/// USB board can be connected again. <see cref="State"/> holds what is known now, and the notice is
+/// drawn again from it after each change, so neither change hides the other.
+/// </remarks>
+public static class DeviceLostNotice
+{
+    /// <summary>The window title of the notice. It used to be the generic "Error".</summary>
+    public const string Title = "Device disconnected";
+
+    /// <summary>The window title after the reconnector connected the same board again.</summary>
+    public const string ReconnectedTitle = "Device connected again";
+
+    /// <summary>What the drop did to the stream that was running.</summary>
+    public enum RunOutcome
+    {
+        /// <summary>Nothing was streaming, or the run is not one this notice describes (SD card).</summary>
+        None,
+
+        /// <summary>The last device went away during a live preview, so the preview stopped.</summary>
+        PreviewStopped,
+
+        /// <summary>The last device went away during a recording with samples; the save is not confirmed yet.</summary>
+        RecordingSaving,
+
+        /// <summary>The recording's samples are committed; <see cref="State.SampleCount"/> says how many.</summary>
+        RecordingSaved,
+
+        /// <summary>The save of the recording could not be confirmed.</summary>
+        RecordingSaveNotConfirmed,
+
+        /// <summary>The last device went away during a recording that had no samples yet.</summary>
+        RecordingNotSaved,
+
+        /// <summary>Other devices are still connected, and the live preview continues on them.</summary>
+        PreviewContinues,
+
+        /// <summary>Other devices are still connected, and the recording continues on them.</summary>
+        RecordingContinues,
+    }
+
+    /// <summary>What the notice knows now.</summary>
+    /// <param name="Reason">
+    /// The sentence that names the device and the cause, from
+    /// <see cref="ConnectionManager.LastDisconnectReason"/>. Empty gives a generic sentence.
+    /// </param>
+    /// <param name="Outcome">What the drop did to the run.</param>
+    /// <param name="SessionName">The name of the recording's session, for the recording outcomes.</param>
+    /// <param name="SampleCount">The committed sample count, for <see cref="RunOutcome.RecordingSaved"/>.</param>
+    /// <param name="ReconnectsOnReplug">True when the app connects the device again when its cable comes back.</param>
+    /// <param name="ReconnectedLabel">The board's label once it is connected again; null before.</param>
+    public sealed record State(
+        string Reason,
+        RunOutcome Outcome,
+        string? SessionName,
+        long? SampleCount,
+        bool ReconnectsOnReplug,
+        string? ReconnectedLabel = null);
+
+    /// <summary>The window title for <paramref name="state"/>.</summary>
+    public static string TitleOf(State state) => state.ReconnectedLabel is null ? Title : ReconnectedTitle;
+
+    /// <summary>The text of the notice for <paramref name="state"/>.</summary>
+    public static string Compose(State state)
+    {
+        var lines = new List<string>
+        {
+            state.ReconnectedLabel is { } label
+                ? $"{label} is connected again."
+                : string.IsNullOrWhiteSpace(state.Reason) ? "Device disconnected unexpectedly." : state.Reason,
+        };
+
+        var run = state.Outcome switch
+        {
+            RunOutcome.PreviewStopped => "The live view stopped. Nothing was recorded.",
+            RunOutcome.RecordingSaving => $"The app is saving the recording \"{state.SessionName}\".",
+            RunOutcome.RecordingSaved =>
+                $"The recording \"{state.SessionName}\" was saved with {state.SampleCount:N0} samples. Open it in Logged Data.",
+            RunOutcome.RecordingSaveNotConfirmed =>
+                $"The app could not confirm that all samples of the recording \"{state.SessionName}\" were saved. Look for it in Logged Data.",
+            RunOutcome.RecordingNotSaved => "The recording stopped before it got samples. Nothing was saved.",
+            RunOutcome.PreviewContinues => "The live view continues on the other connected devices.",
+            RunOutcome.RecordingContinues => "The recording continues on the other connected devices.",
+            _ => null,
+        };
+        if (run is not null)
+        {
+            lines.Add(run);
+        }
+
+        lines.Add((state.ReconnectedLabel, state.Outcome) switch
+        {
+            // A run that continues is still running: START is not the next step. A device that is
+            // connected again does not join it, because START is what starts each device's stream.
+            (not null, RunOutcome.PreviewContinues) =>
+                "It does not join the live view that continues. It streams in the next run that you start.",
+            (not null, RunOutcome.RecordingContinues) =>
+                "It does not join the recording that continues. It streams in the next run that you start.",
+            (not null, _) => "The app does not start a stream. Push START when you are ready.",
+            _ when state.ReconnectsOnReplug => "Plug the cable in again. The app then connects the device again.",
+            _ => "To use the device again, connect it from the Devices tab.",
+        });
+
+        return string.Join(Environment.NewLine + Environment.NewLine, lines);
+    }
+}

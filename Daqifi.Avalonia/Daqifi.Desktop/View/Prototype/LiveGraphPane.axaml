@@ -178,6 +178,9 @@
         <Style Selector="Button.streamToggle.running">
             <Setter Property="(AutomationProperties.Name)" Value="Stop streaming"/>
         </Style>
+        <Style Selector="Button.streamToggle.starting">
+            <Setter Property="(AutomationProperties.Name)" Value="Starting stream"/>
+        </Style>
 
         <!-- Legend item dimming when the channel is hidden on the plot
              (upstream DataTriggers on the item VM's IsVisible). -->
@@ -460,6 +463,7 @@
                     <Button Theme="{StaticResource PillButton}"
                             Classes="streamToggle"
                             Classes.running="{Binding IsLogging}"
+                            Classes.starting="{Binding IsStartingRun}"
                             Command="{Binding ToggleStreamCommand}"
                             IsEnabled="{Binding CanToggleLogging, Mode=OneWay}"
                             IsVisible="{Binding !IsLogToDeviceMode}"
@@ -472,10 +476,21 @@
                                 <i:Icon Value="mdi-play" FontSize="13" VerticalAlignment="Center"/>
                                 <TextBlock Text="START" VerticalAlignment="Center"/>
                             </StackPanel>
-                            <StackPanel Orientation="Horizontal" Spacing="6"
-                                        IsVisible="{Binding IsLogging}">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <StackPanel.IsVisible>
+                                    <MultiBinding Converter="{x:Static BoolConverters.And}">
+                                        <Binding Path="IsLogging"/>
+                                        <Binding Path="!IsStartingRun"/>
+                                    </MultiBinding>
+                                </StackPanel.IsVisible>
                                 <i:Icon Value="mdi-stop" FontSize="13" VerticalAlignment="Center"/>
                                 <TextBlock Text="STOP" VerticalAlignment="Center"/>
+                            </StackPanel>
+                            <!-- The devices are still starting (#871); the button is disabled. -->
+                            <StackPanel Orientation="Horizontal" Spacing="6"
+                                        IsVisible="{Binding IsStartingRun}">
+                                <i:Icon Value="mdi-timer-sand" FontSize="13" VerticalAlignment="Center"/>
+                                <TextBlock Text="STARTING" VerticalAlignment="Center"/>
                             </StackPanel>
                         </Panel>
                     </Button>

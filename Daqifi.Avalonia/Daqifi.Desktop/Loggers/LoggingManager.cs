@@ -298,11 +298,11 @@ public partial class LoggingManager : ObservableObject
                 // set, since LoggingSession is INotifyPropertyChanged.
                 var sessionToFinalize = Session;
                 Interlocked.Increment(ref _sessionsBeingSaved);
-                _ = Task.Run(() =>
+                LastSessionSave = Task.Run(() =>
                 {
                     try
                     {
-                        PersistSessionSampleCount(sessionToFinalize);
+                        return PersistSessionSampleCount(sessionToFinalize);
                     }
                     finally
                     {
@@ -400,6 +400,60 @@ public partial class LoggingManager : ObservableObject
     /// <returns><c>true</c> when a session row was committed and logging can proceed.</returns>
     private bool TryCreateApplicationSession()
     {
+        // A row PrepareApplicationSession made for this start, or a new one now.
+        var row = Interlocked.Exchange(ref _preparedSessionRow, null) ?? CreateSessionRow();
+        if (row.Session is { } session)
+        {
+            Session = session;
+            SessionStartFailure = null;
+            return true;
+        }
+
+        // Cleared by the caller's next successful start. Session is left as it was rather than
+        // nulled: it is a non-nullable bound property, and nothing reads it while
+        // _hasActiveApplicationSession is false.
+        SessionStartFailure = row.Failure;
+        return false;
+    }
+
+    /// <summary>A session row that was saved, or why it could not be.</summary>
+    private sealed record SessionRow(LoggingSession? Session, string? Failure);
+
+    /// <summary>The row <see cref="PrepareApplicationSession"/> made for the next start.</summary>
+    private SessionRow? _preparedSessionRow;
+
+    /// <summary>
+    /// Saves the session row of the next recording start now, on any thread (#871). The next
+    /// start that opens a session takes this row instead of saving its own on the UI thread.
+    /// </summary>
+    /// <remarks>
+    /// The first row in a process held the UI thread for approximately 90 ms: Entity Framework
+    /// prepares its queries and its save the first time they run. The caller makes the row before
+    /// any device is told to start, so the session still exists before the first sample. A failure
+    /// is kept too, and the start that takes it reports it through
+    /// <see cref="SessionStartFailure"/>, as a failure on the UI thread is. After the start, the
+    /// caller calls <see cref="DiscardPreparedApplicationSession"/>.
+    /// </remarks>
+    internal void PrepareApplicationSession() => Volatile.Write(ref _preparedSessionRow, CreateSessionRow());
+
+    /// <summary>
+    /// Deletes the prepared row if no start took it, for example because the mode changed to Log to
+    /// Device while the row was saved. Does nothing when the start took it.
+    /// </summary>
+    internal void DiscardPreparedApplicationSession()
+    {
+        if (Interlocked.Exchange(ref _preparedSessionRow, null)?.Session is { } unused)
+        {
+            DeleteLoggingSessionIfPresent(unused.ID);
+        }
+    }
+
+    /// <summary>
+    /// Saves a new session row and its device metadata. It only reads this object (the subscribed
+    /// channels, a snapshot) and sets nothing on it, so it can run on any thread. It never throws.
+    /// </summary>
+    private SessionRow CreateSessionRow()
+    {
         try
         {
             using (var context = _loggingContext.CreateDbContext())
@@ -452,24 +506,18 @@ public partial class LoggingManager : ObservableObject
 
                 context.SaveChanges();
 
-                Session = session;
+                return new SessionRow(session, null);
             }
-
-            SessionStartFailure = null;
-            return true;
         }
         catch (Exception ex)
         {
             AppLogger.Error(ex, "Could not start a logging session: creating the session row failed.");
 
-            // Cleared by the caller's next successful start. Session is left as it was rather than
-            // nulled: it is a non-nullable bound property, and nothing reads it while
-            // _hasActiveApplicationSession is false.
-            SessionStartFailure =
+            return new SessionRow(
+                null,
                 "Logging could not be started because the logged-data database could not be written to. "
                 + "Nothing is being recorded. Close any other copy of DAQiFi, check that the DAQiFi data "
-                + "folder exists and is writable, and try again.";
-            return false;
+                + "folder exists and is writable, and try again.");
         }
     }
 
@@ -506,6 +554,21 @@ public partial class LoggingManager : ObservableObject
     /// its sample count recorded, both of which run in the background. An app update waits on this,
     /// since restarting would lose that data (#503).
     /// </summary>
+    /// <summary>
+    /// The background save of the last session a stop closed with samples: it completes with the
+    /// sample count committed to the database, or with null when the save could not be confirmed
+    /// (the writer still held samples after its wait, or the count failed). The connection-lost
+    /// notice waits on it before it says a recording was saved (issue #888). Set on the thread
+    /// that stopped the session, before the stop returns.
+    /// </summary>
+    public Task<long?> LastSessionSave { get; private set; } = Task.FromResult<long?>(null);
+
+    /// <summary>
+    /// How long a session save waits for the database writer to finish before it gives up on the
+    /// count. A seam so that a test of a writer that does not finish takes less than 10 s.
+    /// </summary>
+    internal TimeSpan SessionSaveWait { get; set; } = TimeSpan.FromSeconds(10);
+
     public bool IsSavingSession =>
         Volatile.Read(ref _sessionsBeingSaved) > 0
         || Loggers?.OfType<DatabaseLogger>().Any(l => l.HasUnsavedSamples) == true;
@@ -1425,7 +1488,12 @@ public partial class LoggingManager : ObservableObject
     /// session ends so the list view can surface the count without a query.
     /// </summary>
     // @port: Daqifi.Desktop.Logger.LoggingManager.PersistSessionSampleCount
-    private void PersistSessionSampleCount(LoggingSession session)
+    /// <returns>
+    /// The committed count, or null when it is not confirmed: the writer still held samples after
+    /// the wait (slow or failing writes), or the count itself failed. A null result writes no
+    /// count, so <see cref="BackfillMissingSampleCounts"/> repairs it on the next load.
+    /// </returns>
+    private long? PersistSessionSampleCount(LoggingSession session)
     {
         try
         {
@@ -1434,7 +1502,16 @@ public partial class LoggingManager : ObservableObject
             // background consumer and persist a permanent undercount, since
             // BackfillMissingSampleCounts only repairs null values.
             var dbLogger = Loggers?.OfType<DatabaseLogger>().FirstOrDefault();
-            dbLogger?.WaitForIdle(TimeSpan.FromSeconds(10));
+            dbLogger?.WaitForIdle(SessionSaveWait);
+            if (dbLogger?.HasUnsavedSamples == true)
+            {
+                // The writer still holds samples (slow or failing writes). A count now would be an
+                // undercount, and the backfill only repairs a null count. So the count stays null:
+                // the next load of the session list counts the rows that were committed by then.
+                AppLogger.Warning(
+                    $"Sample count for session {session.ID} left unset: the database writer still holds samples after {SessionSaveWait.TotalSeconds:0.#} s.");
+                return null;
+            }
 
             using var context = _loggingContext.CreateDbContext();
             var count = context.Samples.LongCount(s => s.LoggingSessionID == session.ID);
@@ -1481,10 +1558,13 @@ public partial class LoggingManager : ObservableObject
             {
                 session.SampleCount = count;
             }
+
+            return count;
         }
         catch (Exception ex)
         {
             AppLogger.Error(ex, $"Failed to persist sample count for session {session?.ID}");
+            return null;
         }
     }
 

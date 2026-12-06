@@ -21,4 +21,11 @@ public interface IChannelSelectionHost
 
     /// <summary>Ends the recording, as the REC switch does when it goes off.</summary>
     void StopRecording();
+
+    /// <summary>
+    /// True while a start waits for the devices (#871). The pane takes no channel change then,
+    /// because <see cref="RestartPreview"/> cannot stop a run that is still starting. A host that
+    /// raises <c>PropertyChanged</c> for it lets the pane enable its tiles again when it ends.
+    /// </summary>
+    bool IsStartingRun => false;
 }

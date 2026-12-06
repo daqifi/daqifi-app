@@ -13,12 +13,22 @@ public partial class ErrorDialogViewModel : ObservableObject
     #region Private Variables
     [ObservableProperty]
     private string _errorMessage;
+
+    /// <summary>
+    /// The window title. "Error" unless the caller names the event, as the connection-lost notice
+    /// does (issue #888). Observable, like the message, so an open notice can change both when the
+    /// event it reports has moved on (the board was connected again).
+    /// </summary>
+    // Downstream-only: upstream's title is fixed in the view.
+    [ObservableProperty]
+    private string _title;
     #endregion
 
     #region Constructor
-    public ErrorDialogViewModel(string errorMessage)
+    public ErrorDialogViewModel(string errorMessage, string title = "Error")
     {
         ErrorMessage = errorMessage;
+        Title = title;
     }
     #endregion
 }
