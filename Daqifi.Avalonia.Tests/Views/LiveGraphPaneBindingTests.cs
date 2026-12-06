@@ -80,6 +80,24 @@ public class LiveGraphPaneBindingTests
             (string?)EmptyStateButton("StartLiveViewButtonLiveGraph").Attribute("Content"),
             StringComparison.Ordinal);
 
+    /// <summary>
+    /// In Log to Device mode the start buttons switch the mode first (review of #839), and the
+    /// empty state says so, only in that mode and only while no session runs.
+    /// </summary>
+    [Fact]
+    public void The_mode_switch_is_announced_only_in_Log_to_Device_mode()
+    {
+        var note = XDocument.Parse(BindingFacts.Source(View)).Descendants()
+            .Single(e => e.Name.LocalName == "TextBlock"
+                         && ((string?)e.Attribute("Text"))?.StartsWith("Logging mode is Log to Device.", StringComparison.Ordinal) == true);
+        var paths = note.Descendants().Where(e => e.Name.LocalName == "Binding")
+            .Select(b => (string?)b.Attribute("Path"))
+            .ToList();
+        Assert.Equal(["IsLogToDeviceMode", "!IsLogging"], paths);
+        Assert.Contains("{Binding !!ConnectedDevices.Count}",
+            note.Ancestors().Select(a => (string?)a.Attribute("IsVisible")).OfType<string>());
+    }
+
     private static readonly XName AutomationName = "AutomationProperties.Name";
 
     private static XElement EmptyStateButton(string automationId) =>

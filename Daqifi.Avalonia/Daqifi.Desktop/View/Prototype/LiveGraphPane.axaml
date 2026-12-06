@@ -567,6 +567,21 @@
                                        Classes="emptyBody"
                                        IsVisible="{Binding IsLogging}"/>
                         </StackPanel>
+                        <!-- In Log to Device mode the start buttons first switch to Stream to App,
+                             because only that mode sends samples to this plot (review of #839).
+                             Said here so the mode change is not a surprise. -->
+                        <TextBlock Text="Logging mode is Log to Device. Start switches it to Stream to App."
+                                   Classes="emptyBody"
+                                   FontSize="{DynamicResource FontSizeSmall}"
+                                   Foreground="{DynamicResource TextTertiary}"
+                                   Margin="0,12,0,0">
+                            <TextBlock.IsVisible>
+                                <MultiBinding Converter="{StaticResource BoolAndToVis}">
+                                    <Binding Path="IsLogToDeviceMode"/>
+                                    <Binding Path="!IsLogging"/>
+                                </MultiBinding>
+                            </TextBlock.IsVisible>
+                        </TextBlock>
                     </StackPanel>
                 </StackPanel>
 

@@ -1,5 +1,6 @@
 using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Desktop.Logger;
+using Daqifi.Desktop.Models;
 using Daqifi.Desktop.ViewModels;
 using Xunit;
 
@@ -35,6 +36,7 @@ public sealed class LiveGraphEmptyStateActionTests : IDisposable
         // LoggingManager is a process-wide singleton, so anything left behind here is handed to the
         // next test in this collection.
         try { LoggingManager.Instance.Active = false; } catch { /* best-effort cleanup */ }
+        LoggingManager.Instance.CurrentMode = LoggingMode.Stream;
         foreach (var channel in LoggingManager.Instance.SubscribedChannels.ToList())
         {
             LoggingManager.Instance.Unsubscribe(channel);
@@ -170,5 +172,95 @@ public sealed class LiveGraphEmptyStateActionTests : IDisposable
         Assert.Empty(device.AddedChannels);
         Assert.Empty(LoggingManager.Instance.SubscribedChannels);
         Assert.True(_viewModel.IsLogging);
+    }
+
+    /// <summary>
+    /// A device the user set to Log to Device, with no session. The empty state's start buttons
+    /// promise live data, which only Stream to App delivers (review of #839).
+    /// </summary>
+    private RecordingStreamingDevice ALogToDeviceDevice(string serial, params int[] indexes)
+    {
+        var device = AConnectedDevice(serial, indexes);
+        _viewModel.SelectedLoggingMode = "Log to Device";
+        Assert.True(_viewModel.IsLogToDeviceMode);
+        device.Commands.Clear();
+        return device;
+    }
+
+    /// <summary>The checks shared by both start buttons in Log to Device mode: the app switched to
+    /// Stream to App the visible way, the device streams, and no SD recording started.</summary>
+    private void AssertSwitchedToStreamAndStreaming(RecordingStreamingDevice device)
+    {
+        Assert.Equal(["SwitchMode(StreamToApp)", "InitializeStreaming"], device.Commands);
+        Assert.False(_viewModel.IsLogToDeviceMode);
+        Assert.Equal(DaqifiViewModel.StreamToAppMode, _viewModel.SelectedLoggingMode);
+        Assert.Equal(LoggingMode.Stream, LoggingManager.Instance.CurrentMode);
+        Assert.True(_viewModel.IsLogging);
+        Assert.True(LoggingManager.Instance.Active);
+    }
+
+    [Fact]
+    public void StartLiveView_InLogToDeviceMode_SwitchesToStreamToAppAndNeverStartsAnSdRecording()
+    {
+        var device = ALogToDeviceDevice("Nq1-SD-START", 0);
+
+        _viewModel.StartLiveViewCommand.Execute(null);
+
+        AssertSwitchedToStreamAndStreaming(device);
+    }
+
+    [Fact]
+    public void StartWithFirstChannel_InLogToDeviceMode_SwitchesToStreamToAppAndNeverStartsAnSdRecording()
+    {
+        var device = ALogToDeviceDevice("Nq1-SD-AI0", 0);
+
+        _viewModel.StartWithFirstChannelCommand.Execute(null);
+
+        AssertSwitchedToStreamAndStreaming(device);
+        Assert.Equal([device.DataChannels[0]], device.AddedChannels);
+    }
+
+    /// <summary>A device that refuses the switch: the app stays in Log to Device and nothing starts.</summary>
+    [Fact]
+    public void StartLiveView_WhenTheSwitchIsRefused_StartsNothing()
+    {
+        var device = ALogToDeviceDevice("Nq1-SD-REFUSES", 0);
+        device.Refusals["SwitchMode(StreamToApp)"] = new InvalidOperationException("refused");
+
+        _viewModel.StartLiveViewCommand.Execute(null);
+
+        Assert.DoesNotContain("StartSdCardLogging", device.Commands);
+        Assert.DoesNotContain("InitializeStreaming", device.Commands);
+        Assert.True(_viewModel.IsLogToDeviceMode);
+        Assert.False(_viewModel.IsLogging);
+        Assert.False(LoggingManager.Instance.Active);
+    }
+
+    [Fact]
+    public void StartWithFirstChannel_WhenTheSwitchIsRefused_ChangesNoChannelAndStartsNothing()
+    {
+        var device = ALogToDeviceDevice("Nq1-SD-REFUSES-AI0", 0);
+        device.Refusals["SwitchMode(StreamToApp)"] = new InvalidOperationException("refused");
+
+        _viewModel.StartWithFirstChannelCommand.Execute(null);
+
+        Assert.Empty(device.AddedChannels);
+        Assert.Empty(LoggingManager.Instance.SubscribedChannels);
+        Assert.DoesNotContain("StartSdCardLogging", device.Commands);
+        Assert.True(_viewModel.IsLogToDeviceMode);
+        Assert.False(_viewModel.IsLogging);
+    }
+
+    /// <summary>With no AI0 the button only opens the Channels tab: it must not change the mode either.</summary>
+    [Fact]
+    public void StartWithFirstChannel_WithNoAi0_LeavesLogToDeviceAlone()
+    {
+        var device = ALogToDeviceDevice("Nq1-SD-AI5", 5);
+
+        _viewModel.StartWithFirstChannelCommand.Execute(null);
+
+        Assert.Empty(device.Commands);
+        Assert.True(_viewModel.IsLogToDeviceMode);
+        Assert.Equal(DaqifiViewModel.ChannelsTabIndex, _viewModel.SelectedIndex);
     }
 }

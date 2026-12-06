@@ -1561,24 +1561,50 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     [RelayCommand]
     private void ChooseChannels() => SelectedIndex = ChannelsTabIndex;
 
-    /// <summary>START: what turning the LOGGING switch on does.</summary>
+    /// <summary>The <see cref="SelectedLoggingMode"/> in which samples reach the live plot.</summary>
+    internal const string StreamToAppMode = "Stream to App";
+
+    /// <summary>
+    /// START: what turning the LOGGING switch on does, in Stream to App mode.
+    /// </summary>
+    /// <remarks>
+    /// The button promises live data. In Log to Device mode the LOGGING switch records on the SD
+    /// card, and nothing reaches the plot or Logged Data, so the mode is switched first (review of
+    /// #839). The empty state says it will do that.
+    /// </remarks>
     [RelayCommand]
     private void StartLiveView()
     {
-        if (!IsLogging)
+        if (!IsLogging && SwitchToStreamToApp())
         {
             IsLogging = true;
         }
     }
 
     /// <summary>
+    /// Puts the app in Stream to App mode through <see cref="SelectedLoggingMode"/>, the setter the
+    /// LOGGING MODE buttons write, so the header MODE chip and the drawer show the change and a
+    /// device that refuses it is reported. Returns <c>false</c> when the app is still in Log to Device.
+    /// </summary>
+    private bool SwitchToStreamToApp()
+    {
+        if (IsLogToDeviceMode)
+        {
+            SelectedLoggingMode = StreamToAppMode;
+        }
+
+        return !IsLogToDeviceMode;
+    }
+
+    /// <summary>
     /// START WITH AI0: turns on analog input 0 of the first connected device that has one, the way
     /// a click on its Channels tile does, and then starts the live view. With no such input it opens
-    /// the Channels tab instead.
+    /// the Channels tab instead, and changes nothing.
     /// </summary>
     /// <remarks>
     /// Never while logging: the Channels pane refuses channel changes during a session, and so does
-    /// this.
+    /// this. In Log to Device mode it switches to Stream to App first, as <see cref="StartLiveView"/>
+    /// does, and changes no channel when the switch is refused.
     /// </remarks>
     [RelayCommand]
     private void StartWithFirstChannel()
@@ -1588,26 +1614,28 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             return;
         }
 
-        foreach (var device in ConnectedDevices.ToList())
+        var (device, ai0) = ConnectedDevices
+            .Select(d => (Device: d, Channel: d.DataChannels.FirstOrDefault(
+                c => c.Type == ChannelType.Analog && !c.IsOutput && c.Index == 0)))
+            .FirstOrDefault(found => found.Channel != null);
+        if (device == null || ai0 == null)
         {
-            var ai0 = device.DataChannels.FirstOrDefault(
-                c => c.Type == ChannelType.Analog && !c.IsOutput && c.Index == 0);
-            if (ai0 == null)
-            {
-                continue;
-            }
-
-            if (!ai0.IsActive)
-            {
-                device.AddChannel(ai0);
-            }
-
-            LoggingManager.Instance.Subscribe(ai0);
-            IsLogging = true;
+            ChooseChannels();
             return;
         }
 
-        ChooseChannels();
+        if (!SwitchToStreamToApp())
+        {
+            return;
+        }
+
+        if (!ai0.IsActive)
+        {
+            device.AddChannel(ai0);
+        }
+
+        LoggingManager.Instance.Subscribe(ai0);
+        IsLogging = true;
     }
     #endregion
 
