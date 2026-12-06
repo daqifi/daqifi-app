@@ -769,7 +769,7 @@
                                         VerticalAlignment="Center"
                                         Value="{Binding FrequencySliderPosition, Delay=500}"/>
                             </Grid>
-                            <TextBlock Text="Stop logging to change the rate."
+                            <TextBlock Text="Stop streaming to change the rate."
                                        IsVisible="{Binding IsFrequencyLockedByLogging}"
                                        FontSize="11"
                                        Margin="0,4,0,0"

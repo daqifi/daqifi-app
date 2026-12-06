@@ -623,7 +623,7 @@
                             <TextBlock FontSize="10"
                                        FontWeight="SemiBold"
                                        Foreground="#F59E0B"
-                                       Text="LOGGING · SELECTION LOCKED"/>
+                                       Text="STREAMING · SELECTION LOCKED"/>
                         </Border>
                     </StackPanel>
                     <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">

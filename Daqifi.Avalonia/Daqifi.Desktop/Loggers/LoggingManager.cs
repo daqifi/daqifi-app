@@ -52,8 +52,10 @@ public partial class LoggingManager : ObservableObject
     /// </summary>
     private readonly object _subscribedChannelsSync = new();
 
-    private bool _hasActiveApplicationSession;
-    private bool _hasActiveApplicationSamples;
+    // Volatile: the transport thread reads them for every sample, and since #845 a session can open
+    // and close while the stream runs, so a sample must see the Session written before the flag.
+    private volatile bool _hasActiveApplicationSession;
+    private volatile bool _hasActiveApplicationSamples;
     #endregion
 
     #region Properties
@@ -82,8 +84,38 @@ public partial class LoggingManager : ObservableObject
     /// </remarks>
     public IReadOnlyList<IChannel> SubscribedChannels => Volatile.Read(ref _subscribedChannels);
 
+    /// <summary>
+    /// True while a run is on: the subscribed channels feed the loggers (Stream mode), or the
+    /// devices log to their SD cards (SD-card mode).
+    /// </summary>
+    /// <remarks>
+    /// A run records unless <see cref="IsPreview"/> is set; <see cref="IsRecording"/> answers "is a
+    /// session open". Readers that lock the channel set, the rate or the profile read this one,
+    /// because the device streams in a preview too (#845).
+    /// </remarks>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsRecording))]
     private bool _active;
+
+    /// <summary>
+    /// When true, a Stream-mode run feeds the live plot only: it opens no session and sends nothing
+    /// to the <see cref="DatabaseLogger"/> (#845). It can change while the run streams: false opens
+    /// a session from that moment, true closes it and the stream continues.
+    /// </summary>
+    /// <remarks>
+    /// Put back to false when the run stops, so every start records unless its caller asks for a
+    /// preview. The phone's recorder and every older caller of <see cref="Active"/> therefore keep
+    /// the behaviour they had before the preview existed.
+    /// </remarks>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsRecording))]
+    private bool _isPreview;
+
+    /// <summary>
+    /// True while a run records: a Stream-mode run that is not a preview, or an SD-card run (the
+    /// device records). Readers that guard the logged data (delete, update) read this one.
+    /// </summary>
+    public bool IsRecording => Active && !IsPreview;
 
     [ObservableProperty]
     private LoggingMode _currentMode;
@@ -125,43 +157,10 @@ public partial class LoggingManager : ObservableObject
     {
         if (!newValue && oldValue) // Was active, now stopping
         {
-            if (_hasActiveApplicationSession && Session != null)
-            {
-                if (_hasActiveApplicationSamples)
-                {
-                    if (!LoggingSessions.Any(s => s.ID == Session.ID))
-                    {
-                        LoggingSessions.Add(Session);
-                    }
+            CloseApplicationSession();
 
-                    // Finalize the session by recording its sample count so the
-                    // list view never has to count rows. Runs on a background
-                    // thread because COUNT(*) on a multi-million-row session
-                    // would otherwise block the UI thread that toggled Active.
-                    // The list row updates automatically when SampleCount is
-                    // set, since LoggingSession is INotifyPropertyChanged.
-                    var sessionToFinalize = Session;
-                    Interlocked.Increment(ref _sessionsBeingSaved);
-                    _ = Task.Run(() =>
-                    {
-                        try
-                        {
-                            PersistSessionSampleCount(sessionToFinalize);
-                        }
-                        finally
-                        {
-                            Interlocked.Decrement(ref _sessionsBeingSaved);
-                        }
-                    });
-                }
-                else
-                {
-                    DeleteLoggingSessionIfPresent(Session.ID);
-                }
-            }
-
-            _hasActiveApplicationSession = false;
-            _hasActiveApplicationSamples = false;
+            // The next start records unless its caller asks for a preview again.
+            IsPreview = false;
         }
         else if (newValue && !oldValue) // Was inactive, now starting
         {
@@ -193,12 +192,22 @@ public partial class LoggingManager : ObservableObject
                 return;
             }
 
-            // Before the channels are wired back up below, so no sample of this session can carry
-            // another name.
+            // Before the channels are wired back up below, so no sample of this run can carry
+            // another name. Once per run, preview or not: the live plot groups by the same name, so
+            // a session opened later in the run records the names the plot already shows.
             FixRecordedNames(SubscribedChannels);
 
-            _hasActiveApplicationSession = TryCreateApplicationSession();
-            _hasActiveApplicationSamples = false;
+            if (IsPreview)
+            {
+                // A preview opens no session, so nothing can fail here.
+                SessionStartFailure = null;
+                _hasActiveApplicationSession = false;
+                _hasActiveApplicationSamples = false;
+            }
+            else
+            {
+                OpenApplicationSession();
+            }
 
             // Resubscribe channels. Reached whether or not the session was created, so a failed
             // start leaves the channel wiring exactly as it found it; HandleChannelUpdate's own
@@ -208,6 +217,94 @@ public partial class LoggingManager : ObservableObject
                 channel.OnChannelUpdated += HandleChannelUpdate;
             }
         }
+    }
+
+    /// <summary>
+    /// Opens or closes the session while a Stream-mode run continues (#845): Record on during a
+    /// preview, or Record off during a recording. Outside a run it only sets what the next start
+    /// does.
+    /// </summary>
+    partial void OnIsPreviewChanged(bool value)
+    {
+        if (!Active || CurrentMode != LoggingMode.Stream)
+        {
+            return;
+        }
+
+        if (value)
+        {
+            CloseApplicationSession();
+            return;
+        }
+
+        // What a start does for the database side, without the live plot: the stream continues and
+        // the trace on the screen stays.
+        foreach (var dbLogger in Loggers.OfType<DatabaseLogger>())
+        {
+            dbLogger.ClearPlot();
+        }
+
+        OpenApplicationSession();
+    }
+
+    /// <summary>
+    /// Creates the run's session row. On failure <see cref="SessionStartFailure"/> says why, and no
+    /// sample goes anywhere until the caller ends the run or goes back to a preview.
+    /// </summary>
+    private void OpenApplicationSession()
+    {
+        _hasActiveApplicationSamples = false;
+        _hasActiveApplicationSession = TryCreateApplicationSession();
+    }
+
+    /// <summary>
+    /// Ends the open session, if there is one. A session with samples is listed and its sample count
+    /// is saved in the background; a session with none is deleted. Idempotent.
+    /// </summary>
+    private void CloseApplicationSession()
+    {
+        // The flag first, so HandleChannelUpdate stops sending samples to this session before it is
+        // finalised. A sample already past that check is still written: the count waits for the
+        // writer to be idle.
+        var hadSession = _hasActiveApplicationSession;
+        _hasActiveApplicationSession = false;
+
+        if (hadSession && Session != null)
+        {
+            if (_hasActiveApplicationSamples)
+            {
+                if (!LoggingSessions.Any(s => s.ID == Session.ID))
+                {
+                    LoggingSessions.Add(Session);
+                }
+
+                // Finalize the session by recording its sample count so the
+                // list view never has to count rows. Runs on a background
+                // thread because COUNT(*) on a multi-million-row session
+                // would otherwise block the UI thread that toggled Active.
+                // The list row updates automatically when SampleCount is
+                // set, since LoggingSession is INotifyPropertyChanged.
+                var sessionToFinalize = Session;
+                Interlocked.Increment(ref _sessionsBeingSaved);
+                _ = Task.Run(() =>
+                {
+                    try
+                    {
+                        PersistSessionSampleCount(sessionToFinalize);
+                    }
+                    finally
+                    {
+                        Interlocked.Decrement(ref _sessionsBeingSaved);
+                    }
+                });
+            }
+            else
+            {
+                DeleteLoggingSessionIfPresent(Session.ID);
+            }
+        }
+
+        _hasActiveApplicationSamples = false;
     }
 
     /// <summary>
@@ -1075,13 +1172,27 @@ public partial class LoggingManager : ObservableObject
     // @port: Daqifi.Desktop.Logger.LoggingManager.HandleChannelUpdate
     public void HandleChannelUpdate(object sender, DataSample sample)
     {
-        if (!Active || CurrentMode != LoggingMode.Stream || !_hasActiveApplicationSession)
+        if (!Active || CurrentMode != LoggingMode.Stream || sample == null)
         {
             return;
         }
 
-        if (sample == null)
+        if (!_hasActiveApplicationSession)
         {
+            // A preview (#845): the live plot and the other display loggers get the sample, the
+            // database does not, and it carries no session. Outside a preview no session means a
+            // start that failed, and the sample goes nowhere, as it always did.
+            if (IsPreview)
+            {
+                foreach (var logger in Loggers)
+                {
+                    if (logger is not DatabaseLogger)
+                    {
+                        logger.Log(sample);
+                    }
+                }
+            }
+
             return;
         }
 

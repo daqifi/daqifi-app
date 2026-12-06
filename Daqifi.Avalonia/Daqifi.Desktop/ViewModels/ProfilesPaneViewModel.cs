@@ -180,7 +180,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
 
     /// <summary>What the pane says when a profile is clicked while logging is on.</summary>
     // Downstream-only: no upstream counterpart.
-    public const string LoggingActiveNotice = "Stop logging to change the active profile.";
+    public const string LoggingActiveNotice = "Stop streaming to change the active profile.";
 
     /// <summary>
     /// What the pane says when a profile is turned off and a device that it turned on is no longer
