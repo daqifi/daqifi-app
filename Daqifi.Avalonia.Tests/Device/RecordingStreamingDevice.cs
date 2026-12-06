@@ -249,7 +249,10 @@ internal sealed class RecordingStreamingDevice : IStreamingDevice
         FriendlyNameWrites.Add(name);
     }
 
-    public void AddChannel(IChannel channel) { }
+    /// <summary>Channels this device was told to enable, in order.</summary>
+    internal List<IChannel> AddedChannels { get; } = [];
+
+    public void AddChannel(IChannel channel) => AddedChannels.Add(channel);
 
     public void RemoveChannel(IChannel channel) { }
 

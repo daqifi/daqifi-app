@@ -1203,7 +1203,8 @@ internal static partial class HeadlessBench
     private static readonly string[] ScriptedStates =
         [StateSessions500, StateSession10H, StateExportReadonly, StateSdEmpty, StateDropMidStream,
          StateDisconnectMidStream, StateModeChangeMidSession, StateNameRefused, StatePlotIngest,
-         StateSessionNameBox, StateSessionIdReuse, StateSessionListKeys, StateLegendChipTrim];
+         StateSessionNameBox, StateSessionIdReuse, StateSessionListKeys, StateLegendChipTrim,
+         StateFirstLiveTrace];
 
     /// <summary>Serial number the two device states give their <see cref="ScriptedDevice"/>. It
     /// reaches the UI — the drop notification names the device by it — so the rows assert against
@@ -1263,7 +1264,7 @@ internal static partial class HeadlessBench
         // creates and migrates for itself at boot, under <out>/appdata.
         if (_scripted is StateNameRefused) { return; }
         if (_scripted is StateSdEmpty or StateDropMidStream or StateDisconnectMidStream
-            or StateModeChangeMidSession or StatePlotIngest) { return; }
+            or StateModeChangeMidSession or StatePlotIngest or StateFirstLiveTrace) { return; }
 
         var sw = Stopwatch.StartNew();
         var factory = new SeedContextFactory(DesktopApp.DatabasePath);
@@ -1401,6 +1402,7 @@ internal static partial class HeadlessBench
             case StateSessionIdReuse: UiProbe = (1, "LOGGED-DEL"); RunSessionIdReuseRow(main, shell); break;
             case StateSessionListKeys: UiProbe = (1, "LOGGED-KEYS"); RunSessionListKeysRow(main, shell); break;
             case StateLegendChipTrim: UiProbe = (1, "LOGGED-LEGEND"); RunLegendChipTrimRow(main, shell); break;
+            case StateFirstLiveTrace: UiProbe = (1, "LIVE-FIRST"); RunFirstLiveTraceRow(main, shell); break;
             default: throw new ArgumentException($"unknown --scripted state '{_scripted}'");
         }
     }
@@ -2058,7 +2060,7 @@ internal static partial class HeadlessBench
             // empty state stays (#616 review). The plot follows its points, not the channel count.
             var pointsChannelOn = shell.Plotter.LoggedPoints.Values.Sum(l => l.Count);
             var plotShownChannelOn = PlotShown(main, livePlot);
-            var emptyShownChannelOn = TextShown(main, "Turn on logging to see live data.");
+            var emptyShownChannelOn = TextShown(main, "Start streaming to see live data.");
             Capture(main, "t1-connlost-channel-on");
 
             // The LOGGING toggle — disk-space check, session creation, LoggingFleet.Start.

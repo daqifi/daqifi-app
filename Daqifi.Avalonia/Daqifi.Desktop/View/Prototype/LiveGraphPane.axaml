@@ -523,17 +523,65 @@
                         <TextBlock Text="NO CHANNELS STREAMING"
                                    Classes="emptyTitle"
                                    Margin="0,0,0,10"/>
-                        <TextBlock Text="Enable channels in the Channels tab to see live data."
-                                   Classes="emptyBody"
-                                   IsVisible="{Binding !ActiveInputChannels.Count}"/>
-                        <StackPanel IsVisible="{Binding !!ActiveInputChannels.Count}">
-                            <TextBlock Text="Turn on logging to see live data."
+                        <!-- No input channel on (#835): the next step is a button on this pane, not a
+                             trip to the Channels tab. The live view needs a logging session, so the
+                             buttons that start it say that they record one. -->
+                        <StackPanel IsVisible="{Binding !ActiveInputChannels.Count}">
+                            <TextBlock Text="Choose the channels to stream, or start now with AI0."
                                        Classes="emptyBody"
+                                       Margin="0,0,0,20"/>
+                            <StackPanel Orientation="Horizontal"
+                                        HorizontalAlignment="Center"
+                                        Spacing="10"
+                                        IsVisible="{Binding !IsLogging}">
+                                <Button Theme="{StaticResource AccentPillButton}"
+                                        AutomationProperties.AutomationId="ChooseChannelsButtonLiveGraph"
+                                        Content="CHOOSE CHANNELS"
+                                        Command="{Binding ChooseChannelsCommand}"/>
+                                <Button Theme="{StaticResource PillButton}"
+                                        AutomationProperties.AutomationId="StartWithAi0ButtonLiveGraph"
+                                        AutomationProperties.Name="Start with AI0. Records a session."
+                                        Content="START WITH AI0"
+                                        Command="{Binding StartWithFirstChannelCommand}"/>
+                            </StackPanel>
+                            <TextBlock Text="Start with AI0 records a session to Logged Data."
+                                       Classes="emptyBody"
+                                       FontSize="{DynamicResource FontSizeSmall}"
+                                       Foreground="{DynamicResource TextTertiary}"
+                                       Margin="0,12,0,0"
                                        IsVisible="{Binding !IsLogging}"/>
+                        </StackPanel>
+                        <StackPanel IsVisible="{Binding !!ActiveInputChannels.Count}">
+                            <StackPanel IsVisible="{Binding !IsLogging}">
+                                <TextBlock Text="Start streaming to see live data."
+                                           Classes="emptyBody"
+                                           Margin="0,0,0,20"/>
+                                <Button Theme="{StaticResource AccentPillButton}"
+                                        AutomationProperties.AutomationId="StartLiveViewButtonLiveGraph"
+                                        AutomationProperties.Name="Start. Records a session."
+                                        Content="START — RECORDS A SESSION"
+                                        HorizontalAlignment="Center"
+                                        Command="{Binding StartLiveViewCommand}"/>
+                            </StackPanel>
                             <TextBlock Text="Waiting for the first sample from the device."
                                        Classes="emptyBody"
                                        IsVisible="{Binding IsLogging}"/>
                         </StackPanel>
+                        <!-- In Log to Device mode the start buttons first switch to Stream to App,
+                             because only that mode sends samples to this plot (review of #839).
+                             Said here so the mode change is not a surprise. -->
+                        <TextBlock Text="Logging mode is Log to Device. Start switches it to Stream to App."
+                                   Classes="emptyBody"
+                                   FontSize="{DynamicResource FontSizeSmall}"
+                                   Foreground="{DynamicResource TextTertiary}"
+                                   Margin="0,12,0,0">
+                            <TextBlock.IsVisible>
+                                <MultiBinding Converter="{StaticResource BoolAndToVis}">
+                                    <Binding Path="IsLogToDeviceMode"/>
+                                    <Binding Path="!IsLogging"/>
+                                </MultiBinding>
+                            </TextBlock.IsVisible>
+                        </TextBlock>
                     </StackPanel>
                 </StackPanel>
 
