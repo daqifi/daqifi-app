@@ -692,6 +692,33 @@ public sealed class FirmwareUpdateConfirmationTests : IDisposable
     }
 
     /// <summary>
+    /// Issue #699: UPDATE during a run opened the prompt, and a "yes" stopped the device's stream
+    /// while the toggle kept reading LOGGING ON. Now the command is disabled and refuses with a
+    /// message; no prompt opens and nothing is written. The run here is a second device that logs
+    /// to its SD card, which <see cref="DaqifiViewModel.IsLogging"/> reads as ON without the app
+    /// host that a recording needs. A manual upload, so without the refusal the prompt opens at once.
+    /// </summary>
+    [Fact]
+    public async Task Update_during_a_run_opens_no_prompt_on_the_real_view_model()
+    {
+        var shell = ShellOnDevicesTab();
+        shell.FirmwareFilePath = FirmwareFile();
+        var logging = new RecordingStreamingDevice("Nq1-699-SD", Daqifi.Desktop.Device.ConnectionType.Usb);
+        shell.ConnectedDevices.Add(logging);
+        logging.StartSdCardLogging();
+        Assert.True(shell.IsLogging);
+
+        Assert.False(shell.UploadFirmwareCommand.CanExecute(null));
+        await shell.UploadFirmwareCommand.ExecuteAsync(null).WaitAsync(Timeout);
+
+        Assert.False(shell.FirmwareUpdateConfirm.IsOpen);
+        Assert.False(shell.IsFirmwareUploading);
+        Assert.Equal(0, _updates.Pic32FlashCount);
+        Assert.Contains(shell.NotificationList, n => n.Message == DaqifiViewModel.FirmwareLockedByRunMessage);
+        Assert.True(logging.IsLoggingToSdCard);
+    }
+
+    /// <summary>
     /// A shell over this test's services, with the device selected and the Devices tab showing —
     /// the state the drawer's UPDATE button is clicked in. An auto-update, so the lookup runs.
     /// </summary>

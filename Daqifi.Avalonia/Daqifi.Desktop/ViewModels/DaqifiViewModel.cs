@@ -1692,9 +1692,21 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
     #region Updload firmware and update processes
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanUploadFirmware))]
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.UploadFirmware
-    private Task UploadFirmware() => _firmwareCoordinator.UploadFirmwareAsync();
+    private Task UploadFirmware()
+    {
+        // The button is disabled during a run (#699); this is the backstop for any other route.
+        if (RefusedDuringRun("Cannot Update Firmware", FirmwareLockedByRunMessage))
+        {
+            return Task.CompletedTask;
+        }
+
+        return _firmwareCoordinator.UploadFirmwareAsync();
+    }
+
+    // Downstream-only: no upstream counterpart.
+    private bool CanUploadFirmware() => !IsDeviceSetupLockedByRun;
 
     [RelayCommand(CanExecute = nameof(CanCancelFirmwareUpload))]
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.CancelFirmwareUpload
@@ -2078,11 +2090,20 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         }
     }
 
-    [RelayCommand(CanExecute = nameof(CanUseDeviceCommands))]
+    [RelayCommand(CanExecute = nameof(CanUpdateNetworkConfiguration))]
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.UpdateNetworkConfiguration
     public async Task UpdateNetworkConfiguration()
     {
         ResetNetworkSettingsStatus();
+
+        // The button is disabled during a run (#699); this is the backstop for any other route. The
+        // apply stops the device's stream first and nothing starts it again, so it would end the
+        // recording while the toggle still read LOGGING ON.
+        if (IsDeviceSetupLockedByRun)
+        {
+            NetworkSettingsError = NetworkSettingsLockedByRunMessage;
+            return;
+        }
 
         // Guard the happy-path below: a device can disappear while the drawer
         // is open (disconnect, tab switch, etc.), and the underlying
@@ -2244,6 +2265,50 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// </summary>
     // Downstream-only: no upstream counterpart.
     private bool CanUseDeviceCommands() => DeviceCommandAvailability.IsAvailable(SelectedDevice);
+
+    /// <summary>APPLY NETWORK SETTINGS: <see cref="CanUseDeviceCommands"/>, and no run (#699).</summary>
+    // Downstream-only: no upstream counterpart.
+    private bool CanUpdateNetworkConfiguration() => CanUseDeviceCommands() && !IsDeviceSetupLockedByRun;
+
+    /// <summary>
+    /// True while a run is ON or starting (issue #699): a recording, a live preview, a device that
+    /// logs to its SD card, or a start that waits for the devices. APPLY NETWORK SETTINGS, the
+    /// firmware UPDATE and FLASH WIFI each stop the device's stream or SD log first, and nothing
+    /// starts it again, so during a run they would end the recording while the toggle still read
+    /// LOGGING ON. They are disabled, as the logging mode is (#536). The drawer shows the reason.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    public bool IsDeviceSetupLockedByRun => IsLogging || IsStartingRun;
+
+    /// <summary>Why APPLY NETWORK SETTINGS is refused during a run (#699).</summary>
+    internal const string NetworkSettingsLockedByRunMessage = "Stop streaming before you change the network settings.";
+
+    /// <summary>Why the firmware UPDATE and FLASH WIFI are refused during a run (#699).</summary>
+    internal const string FirmwareLockedByRunMessage = "Stop streaming before you update the firmware.";
+
+    /// <summary>
+    /// Refuses a firmware command during a run (#699) and says why, as the logging mode does (#536).
+    /// Returns true when it refused.
+    /// </summary>
+    private bool RefusedDuringRun(string title, string message)
+    {
+        if (!IsDeviceSetupLockedByRun) return false;
+        ReportLoggingProblem(title, message);
+        return true;
+    }
+
+    /// <summary>
+    /// Tells the commands and the drawer that read <see cref="IsDeviceSetupLockedByRun"/> to read it
+    /// again. Called for every announcement of <see cref="IsLogging"/> and of
+    /// <see cref="IsStartingRun"/>, which is the only place both are seen to change.
+    /// </summary>
+    private void RaiseDeviceSetupLockChanged()
+    {
+        OnPropertyChanged(nameof(IsDeviceSetupLockedByRun));
+        UpdateNetworkConfigurationCommand.NotifyCanExecuteChanged();
+        UploadFirmwareCommand.NotifyCanExecuteChanged();
+        UpdateWifiFirmwareOnlyCommand.NotifyCanExecuteChanged();
+    }
 
     /// <summary>The last firmware-update state that <see cref="ApplyFirmwareUpdateState"/> saw.</summary>
     private bool _firmwareUpdateWasInProgress;
@@ -3388,6 +3453,11 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     protected override void OnPropertyChanged(PropertyChangedEventArgs e)
     {
         base.OnPropertyChanged(e);
+        if (e.PropertyName is nameof(IsLogging) or nameof(IsStartingRun))
+        {
+            RaiseDeviceSetupLockChanged();
+        }
+
         if (e.PropertyName == nameof(IsLogging))
         {
             // Both derive from IsLogging, so every path that announces it announces them too.
@@ -4043,6 +4113,12 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             return;
         }
 
+        // Disabled during a run (#699); this is the backstop for any other route.
+        if (RefusedDuringRun("Cannot Update WiFi Firmware", FirmwareLockedByRunMessage))
+        {
+            return;
+        }
+
         if (SelectedDevice?.ConnectionType != Device.ConnectionType.Usb ||
             SelectedDevice is not SerialStreamingDevice serialStreamingDevice)
         {
@@ -4156,6 +4232,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         // announced as "WiFi firmware update completed successfully" (issue #330). Same shape as the
         // HasWincWifiModule term above, which the body likewise does not re-check.
         return !IsFirmwareUploading
+            && !IsDeviceSetupLockedByRun
             && SelectedDevice?.ConnectionType == Device.ConnectionType.Usb
             && SelectedDevice.HasWincWifiModule
             && FirmwareUpdateCoordinator.CanFlashWifiModule;

@@ -301,7 +301,14 @@ internal sealed class RecordingStreamingDevice : IStreamingDevice
 
     public void SetChannelPwmDutyCycle(IChannel channel, int dutyCyclePercent) { }
 
-    public Task UpdateNetworkConfiguration() => Task.CompletedTask;
+    /// <summary>How many times <see cref="UpdateNetworkConfiguration"/> ran (issue #699).</summary>
+    internal int NetworkConfigurationUpdates { get; private set; }
+
+    public Task UpdateNetworkConfiguration()
+    {
+        NetworkConfigurationUpdates++;
+        return Task.CompletedTask;
+    }
 
     /// <summary>
     /// What <see cref="DownloadSdCardFileAsync"/> does. Unset, the download is not supported. Issue
