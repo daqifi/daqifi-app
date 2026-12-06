@@ -127,6 +127,46 @@ public sealed class DeviceLogsImportOutcomeTests : IDisposable
     }
 
     /// <summary>
+    /// Issue #890: the device dropped during the import. The connection-lost notice already
+    /// reports the drop, so the import shows no second dialog. The inline notice still says that
+    /// the connection dropped, and nothing asks for a power cycle.
+    /// </summary>
+    [Fact]
+    public async Task A_failure_from_a_device_that_dropped_shows_no_second_dialog()
+    {
+        var (vm, importer) = await PaneWithOneFile();
+        var device = (RecordingStreamingDevice)vm.SelectedDevice;
+        importer.Failures[TheFile] = new SdCardTransferStalledException(
+            TheFile, bytesReceived: 0, SdCardTransferStallReason.TransportClosed, TimeSpan.FromSeconds(1));
+        importer.OnImport = _ => device.IsConnected = false;
+
+        await vm.ImportFileCommand.ExecuteAsync(vm.DeviceFiles[0]);
+
+        Assert.Empty(_dialogs.Shown);
+        Assert.False(vm.IsBusy);
+        Assert.True(vm.ImportOutcomeIsFailure);
+        Assert.Contains(SdCardFailureClassifier.TRANSPORT_CLOSED_GUIDANCE, vm.ImportOutcomeMessage);
+        Assert.DoesNotContain("Power-cycle", vm.ImportOutcomeMessage, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// The control: the same failure from a device that is still connected has no other dialog
+    /// to speak for it, so the import shows its own.
+    /// </summary>
+    [Fact]
+    public async Task The_same_failure_from_a_connected_device_still_shows_its_dialog()
+    {
+        var (vm, importer) = await PaneWithOneFile();
+        importer.Failures[TheFile] = new SdCardTransferStalledException(
+            TheFile, bytesReceived: 0, SdCardTransferStallReason.TransportClosed, TimeSpan.FromSeconds(1));
+
+        await vm.ImportFileCommand.ExecuteAsync(vm.DeviceFiles[0]);
+
+        var dialog = Assert.Single(_dialogs.Shown);
+        Assert.Equal("Import Failed", dialog.Caption);
+    }
+
+    /// <summary>
     /// A per-file failure must not paint the card-wide error panel — that is
     /// <c>HandleImportFailure</c>'s existing rule, and it is why the notice had to be a surface of
     /// its own rather than a reuse of <c>SdCardErrorMessage</c>. Binding the notice to the error

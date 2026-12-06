@@ -122,9 +122,22 @@ internal sealed class RecordingStreamingDevice : IStreamingDevice
     #endregion
 
     #region The rest of the interface, which no test here touches
-#pragma warning disable CS0067 // Part of IDevice; nothing in these tests raises them.
     public event EventHandler<ConnectionLostEventArgs>? ConnectionLost;
 
+    /// <summary>
+    /// What a USB unplug does to a real device (#890): <see cref="IsConnected"/> goes false, then
+    /// <see cref="ConnectionLost"/> is raised on the caller's thread, as Core raises it on its own.
+    /// </summary>
+    internal void LoseConnection()
+    {
+        IsConnected = false;
+        ConnectionLost?.Invoke(this, new ConnectionLostEventArgs("connection lost"));
+    }
+
+    /// <summary>How many handlers <see cref="ConnectionLost"/> has, so a test can see one was removed.</summary>
+    internal int ConnectionLostHandlerCount => ConnectionLost?.GetInvocationList().Length ?? 0;
+
+#pragma warning disable CS0067 // Part of IDevice; nothing in these tests raises them.
     public event EventHandler<CoreDeviceErrorEventArgs>? ErrorOccurred;
 
     public event EventHandler<CoreSendFailedEventArgs>? SendFailed;
