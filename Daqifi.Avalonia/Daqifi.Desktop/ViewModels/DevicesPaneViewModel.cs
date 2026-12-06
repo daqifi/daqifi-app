@@ -113,14 +113,24 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
             // be reached carrying the rate the device already holds. That is not a change the user
             // asked for.
             if (value == SelectedDevice.StreamingFrequency) return;
-            _shell.SelectedStreamingFrequency = value;
+            // The device takes the rate when its stream starts, so in a live preview the shell
+            // stops the stream, writes the rate and starts the preview again (#876).
+            if (_shell.IsPreviewing)
+            {
+                _shell.RestartPreview(() => _shell.SelectedStreamingFrequency = value);
+            }
+            else
+            {
+                _shell.SelectedStreamingFrequency = value;
+            }
             RaiseFrequencyChanged();
         }
     }
 
     /// <summary>
     /// Whether the FREQUENCY slider and box accept a change: a device can take commands (no
-    /// firmware update runs) and no logging session is active.
+    /// firmware update runs) and no recording is active. A live preview does not lock the rate: a
+    /// change restarts the preview (#876).
     /// </summary>
     /// <remarks>
     /// The rate cannot change while logging, and the shell refused it only after the slider had
@@ -130,9 +140,12 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
     // Downstream-only: no upstream counterpart.
     public bool CanChangeFrequency => CanUseDeviceActions() && !IsFrequencyLockedByLogging;
 
-    /// <summary>True while a run (a preview or a recording) holds the rate; shows "Stop streaming to change the rate."</summary>
+    /// <summary>
+    /// True while a recording (or a device logging to its SD card) holds the rate; shows "Stop
+    /// recording to change the rate." A session keeps one rate. A live preview is not locked (#876).
+    /// </summary>
     // Downstream-only: no upstream counterpart.
-    public bool IsFrequencyLockedByLogging => _shell?.IsLogging == true;
+    public bool IsFrequencyLockedByLogging => _shell is { IsLogging: true, IsPreviewing: false };
 
     /// <summary>
     /// The drawer slider's position: the index of a <see cref="FrequencySliderStops"/> stop, from 0
@@ -599,6 +612,7 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
                 RefreshWifiStatus(SelectedDevice, untilLinked: true);
                 break;
             case nameof(DaqifiViewModel.IsLogging):
+            case nameof(DaqifiViewModel.IsPreviewing):
                 RaiseFrequencyAvailabilityChanged();
                 break;
         }

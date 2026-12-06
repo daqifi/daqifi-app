@@ -665,7 +665,8 @@
           <TextBlock Text="Scan for a device on the Live Graph tab to get started"
                      FontSize="{DynamicResource FontSizeSmall}"
                      Foreground="{DynamicResource TextTertiary}"
-                     HorizontalAlignment="Center" />
+                     TextAlignment="Center"
+                     TextWrapping="Wrap" />
         </StackPanel>
 
       </StackPanel>

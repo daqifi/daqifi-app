@@ -417,16 +417,69 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
     }
 
     // A rate the user picks is the rate the next start asks for, and it is remembered for the
-    // connected device and as the rate for a device with none remembered (#770).
+    // connected device and as the rate for a device with none remembered (#770). During a stream
+    // that does not record, the pick restarts the stream at the new rate, because the device takes
+    // the rate only when a stream starts (#876). A recording keeps one rate: the picker is disabled.
     partial void OnSampleRateChanged(int value)
     {
         if (_applyingRememberedRate) { return; }
+        if (IsStartingStream)
+        {
+            // The start already chose its rate, and both pickers are disabled or hidden then (#887).
+            // A rate that arrives anyway is not applied: the picker goes back to the starting rate.
+            var startingRate = _requestedRate;
+            PostToUiThread(() => ShowRateOnPicker(startingRate));
+            return;
+        }
+        var restart = IsStreaming && !IsRecording && _connected != null;
+        if (restart)
+        {
+            AppLogger.Instance.AddBreadcrumb("ui", $"Picked {value} Hz while streaming — restarting the stream");
+            if (!TryStopStreamForRateChange(_connected!)) { return; }
+        }
+
         _requestedRate = value;
         StreamingFrequencyMemory.RememberStreamingFrequency(_connected?.DeviceSerialNo, value);
-        if (_connected is { } device && !IsStreaming)
+        if (_connected is not { } device) { return; }
+        if (!IsStreaming)
         {
             WriteDeviceRate(device, value);
         }
+        if (restart)
+        {
+            StreamToggle();
+        }
+    }
+
+    /// <summary>
+    /// Stops the stream so that a new rate can start it again (#876). True when the device stopped.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="StopStream"/> ends the stream in the app even when the device refuses, because a
+    /// user Stop must always end it. A rate change must not: a device that still streams ignores
+    /// the next start, and the app would then report a rate the device does not have (review of
+    /// #883). So a refused stop keeps the stream, the sample count and the old rate, puts the old
+    /// rate back on the picker, and says why.
+    /// </remarks>
+    private bool TryStopStreamForRateChange(AbstractStreamingDevice device)
+    {
+        string? failure = null;
+        try { device.StopStreaming(); }
+        catch (Exception ex) { failure = ex.Message; }
+        if (failure == null && device.IsStreaming) { failure = "the device is still streaming."; }
+
+        if (failure == null)
+        {
+            StopStream();
+            return true;
+        }
+
+        AppLogger.Instance.AddBreadcrumb(
+            "streaming", "Rate change refused: the stream did not stop", BreadcrumbLevel.Warning);
+        Status = $"The rate did not change, because the stream did not stop. {failure}";
+        var runningRate = _requestedRate;
+        PostToUiThread(() => ShowRateOnPicker(runningRate));
+        return false;
     }
 
     /// <summary>

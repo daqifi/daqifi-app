@@ -218,6 +218,56 @@ public sealed class MobileShellStartOffUiThreadTests : IDisposable
     }
 
     /// <summary>
+    /// #876 / #883: a rate picked during a stream restarts the stream. The restart must go through
+    /// the same start off the UI thread, so the pick does not freeze the app either.
+    /// </summary>
+    [Fact]
+    public void A_rate_change_during_a_stream_restarts_it_off_the_ui_thread()
+    {
+        using var uiThread = _uiThread.MakeCurrent();
+        _shell.StreamToggleCommand.Execute(null);
+        AssertTheDeviceIsInsideItsRead();
+        FinishTheRead();
+        Assert.Equal($"Streaming {AnalogPorts} channels @ 100 Hz", _shell.Status);
+        _core.ReadEntered.Reset();
+        _core.ReadEnds.Reset();
+
+        _shell.SampleRate = 10;
+
+        AssertTheDeviceIsInsideItsRead();
+        Assert.True(_shell.IsStartingStream);
+        Assert.False(_shell.IsStreaming);
+        Assert.Equal(2, _core.Reads);
+
+        FinishTheRead();
+
+        Assert.True(_shell.IsStreaming, _shell.Status);
+        Assert.Equal($"Streaming {AnalogPorts} channels @ 10 Hz", _shell.Status);
+    }
+
+    /// <summary>
+    /// The rate pickers are disabled or hidden during the start, but a rate that arrives anyway must
+    /// not reach the device after the start chose its rate: the picker goes back to the start's rate.
+    /// </summary>
+    [Fact]
+    public void A_rate_set_during_the_start_is_not_applied()
+    {
+        using var uiThread = _uiThread.MakeCurrent();
+        _shell.StreamToggleCommand.Execute(null);
+        AssertTheDeviceIsInsideItsRead();
+
+        _shell.SampleRate = 10;
+
+        Assert.Equal(1, _core.Reads);
+        FinishTheRead();
+
+        Assert.True(_shell.IsStreaming, _shell.Status);
+        Assert.Equal(100, _shell.SampleRate);
+        Assert.Equal($"Streaming {AnalogPorts} channels @ 100 Hz", _shell.Status);
+        Assert.Equal(100, _device.StreamingFrequency);
+    }
+
+    /// <summary>
     /// A second tap during the start (the button is disabled, but the connect default can also post
     /// a start) must not start the device a second time.
     /// </summary>

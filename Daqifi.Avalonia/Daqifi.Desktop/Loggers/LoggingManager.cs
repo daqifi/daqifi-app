@@ -484,14 +484,20 @@ public partial class LoggingManager : ObservableObject
     }
 
     #region Singleton Constructor / Initalization
-    // Lazy rather than an eager static field initializer -- the same shape upstream uses. The
-    // private constructor below resolves its dependency off App.ServiceProvider, and an eager
-    // initializer runs that resolve the first time ANY static member of this type is touched,
-    // which is not necessarily a moment the host has finished composing. Deferring it to the
-    // first real Instance read keeps the app behaviour identical while letting the test-only
-    // constructor create an instance without an App at all. Lazy<T>'s default mode is
-    // ExecutionAndPublication, so the one-instance guarantee is unchanged.
-    private static readonly Lazy<LoggingManager> _instance = new(() => new LoggingManager());
+    // Created on the first Instance read, not by an eager static field initializer. The private
+    // constructor below resolves its dependency off App.ServiceProvider, and an eager initializer
+    // runs that resolve the first time ANY static member of this type is touched, which is not
+    // necessarily a moment the host has finished composing. Deferring it to the first real
+    // Instance read also lets the test-only constructor create an instance without an App at all.
+    //
+    // LazyInitializer, not Lazy<T> (#886). Lazy<T>'s default mode caches an exception from the
+    // factory and throws it again on every later read, so ONE read before the host existed made
+    // Instance throw for the rest of the process, even after the host was set up. In the unit
+    // suite that turned one early read into about 400 failed tests. LazyInitializer with a lock
+    // still runs the constructor at most once successfully, but a constructor that throws leaves
+    // the field null, so the next read tries again.
+    private static LoggingManager? _instance;
+    private static object? _instanceLock;
 
     private int _sessionsBeingSaved;
 
@@ -542,7 +548,8 @@ public partial class LoggingManager : ObservableObject
         _profileStore = new ProfileXmlStore(profileSettingsPath ?? ProfileSettingsXmlPath);
     }
 
-    public static LoggingManager Instance => _instance.Value;
+    public static LoggingManager Instance =>
+        LazyInitializer.EnsureInitialized(ref _instance, ref _instanceLock, static () => new LoggingManager());
 
     #endregion
 

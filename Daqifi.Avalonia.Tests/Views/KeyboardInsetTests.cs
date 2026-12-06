@@ -161,12 +161,19 @@ public sealed class KeyboardInsetTests
         Assert.Contains("status", ((string?)status.Attribute("Classes"))?.Split(' ') ?? []);
         Assert.Equal("{Binding !IsConnected}", (string?)status.Attribute("Classes.noDevice"));
         Assert.Null(status.Attribute("MinHeight"));
-        var lineHeight = double.Parse((string?)status.Attribute("LineHeight") ?? "NaN", CultureInfo.InvariantCulture);
+        // Both values are tokens, so that they follow the Android font size (#865).
+        Assert.Equal("{DynamicResource LineHeightLabel}", (string?)status.Attribute("LineHeight"));
 
         var style = Assert.Single(ShellElements(), e => e.Name.LocalName == "Style"
             && (string?)e.Attribute("Selector") == "TextBlock.status.noDevice");
         var setter = Assert.Single(style.Elements(), e => (string?)e.Attribute("Property") == "MinHeight");
-        Assert.Equal(3 * lineHeight, double.Parse((string?)setter.Attribute("Value") ?? "NaN", CultureInfo.InvariantCulture));
+        Assert.Equal("{DynamicResource MinHeightStatus}", (string?)setter.Attribute("Value"));
+
+        var tokens = XDocument.Parse(BindingFacts.Source("Daqifi.Avalonia/Daqifi.Desktop/Resources/DesignTokens.axaml"))
+            .Descendants().Where(e => e.Name.LocalName == "Double")
+            .ToDictionary(e => e.Attributes().Single(a => a.Name.LocalName == "Key").Value,
+                          e => double.Parse(e.Value, CultureInfo.InvariantCulture));
+        Assert.Equal(3 * tokens["LineHeightLabel"], tokens["MinHeightStatus"]);
     }
 
     /// <summary>

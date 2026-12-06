@@ -742,7 +742,8 @@
                             </Border>
 
                             <TextBlock Text="FREQUENCY (Hz)" Classes="infoLabel" Margin="0,16,0,6"/>
-                            <!-- Disabled while logging (issue #773): the rate cannot change during a session.
+                            <!-- Disabled while recording (issue #773): the rate cannot change during a session.
+                                 In a live preview a change restarts the preview (#876).
                                  The slider moves through stops (1, 2, 5 ... 10k Hz, then the device maximum);
                                  the box takes any exact rate. -->
                             <Grid ColumnDefinitions="Auto,*"
@@ -769,7 +770,7 @@
                                         VerticalAlignment="Center"
                                         Value="{Binding FrequencySliderPosition, Delay=500}"/>
                             </Grid>
-                            <TextBlock Text="Stop streaming to change the rate."
+                            <TextBlock Text="Stop recording to change the rate."
                                        IsVisible="{Binding IsFrequencyLockedByLogging}"
                                        FontSize="11"
                                        Margin="0,4,0,0"
