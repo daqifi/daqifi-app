@@ -395,15 +395,24 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
     }
 
     // A rate the user picks is the rate the next start asks for, and it is remembered for the
-    // connected device and as the rate for a device with none remembered (#770).
+    // connected device and as the rate for a device with none remembered (#770). During a stream
+    // that does not record, the pick restarts the stream at the new rate, because the device takes
+    // the rate only when a stream starts (#876). A recording keeps one rate: the picker is disabled.
     partial void OnSampleRateChanged(int value)
     {
         if (_applyingRememberedRate) { return; }
         _requestedRate = value;
         StreamingFrequencyMemory.RememberStreamingFrequency(_connected?.DeviceSerialNo, value);
-        if (_connected is { } device && !IsStreaming)
+        if (_connected is not { } device) { return; }
+        if (!IsStreaming)
         {
             WriteDeviceRate(device, value);
+        }
+        else if (!IsRecording)
+        {
+            AppLogger.Instance.AddBreadcrumb("ui", $"Picked {value} Hz while streaming — restarting the stream");
+            StopStream();
+            StreamToggle();
         }
     }
 

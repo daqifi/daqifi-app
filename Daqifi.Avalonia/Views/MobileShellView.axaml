@@ -294,6 +294,25 @@
 					</Grid>
 				</Border>
 
+				<!-- The rate during a stream (#876). A pick restarts a stream that does not record, at
+				     the new rate. A recording keeps one rate, so the picker is disabled and says why. -->
+				<Grid IsVisible="{Binding IsStreaming}" ColumnDefinitions="Auto,Auto,*"
+				      VerticalAlignment="Center" Margin="0,0,0,10">
+					<TextBlock Grid.Column="0" Text="Rate (Hz):"
+					           VerticalAlignment="Center" FontSize="{DynamicResource FontSizeBody}"
+					           Foreground="{DynamicResource TextSecondary}" Margin="0,0,10,0" />
+					<ComboBox Grid.Column="1" MinWidth="90"
+					          AutomationProperties.Name="Rate (Hz)"
+					          ItemsSource="{Binding AvailableRates}"
+					          SelectedItem="{Binding SampleRate}"
+					          IsEnabled="{Binding !IsRecording}" />
+					<TextBlock Grid.Column="2" Text="Stop recording to change the rate."
+					           IsVisible="{Binding IsRecording}"
+					           VerticalAlignment="Center" TextWrapping="Wrap" Margin="10,0,0,0"
+					           FontSize="{DynamicResource FontSizeCaption}"
+					           Foreground="{DynamicResource TextTertiary}" />
+				</Grid>
+
 				<!-- Channel + sample-rate picker: shown once connected, before streaming -->
 				<Border IsVisible="{Binding ShowChannelSelector}"
 				        Background="{DynamicResource SurfaceRaised}"
