@@ -490,11 +490,6 @@ public static class DatabaseMigrator
     /// </remarks>
     private static void DeleteLeftBehindMigrationLockRow(string databasePath)
     {
-        if (!File.Exists(databasePath))
-        {
-            return;
-        }
-
         try
         {
             using var connection = new SqliteConnection(UnpooledConnectionString(databasePath));
