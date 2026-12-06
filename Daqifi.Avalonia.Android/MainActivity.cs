@@ -70,6 +70,12 @@ public class MainActivity : AvaloniaMainActivity
         base.OnCreate(savedInstanceState);
         StartupTimeline.Mark("MainActivity.OnCreate: view attached");
 
+        // Avalonia's TopLevel, built in base.OnCreate, sets the window background to white
+        // (Avalonia.Android TopLevelImpl.SetTransparencyLevelHint). That white shows wherever the
+        // dark Avalonia surface does not reach: in landscape, a full-height band along the display
+        // cutout on Android 14 and earlier (#357). Put the app's own surface colour back.
+        Window?.SetBackgroundDrawableResource(Resource.Color.daqifi_surface);
+
         RequestNotificationPermissionIfNeeded();
     }
 
