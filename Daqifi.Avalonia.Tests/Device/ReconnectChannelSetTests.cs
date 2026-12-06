@@ -1,0 +1,282 @@
+using Daqifi.Core.Device;
+using Daqifi.Desktop;
+using Daqifi.Desktop.Channel;
+using Daqifi.Desktop.Logger;
+using Daqifi.Desktop.Models;
+using Daqifi.Desktop.ViewModels;
+using Xunit;
+using IStreamingDevice = Daqifi.Desktop.Device.IStreamingDevice;
+
+namespace Daqifi.Avalonia.Tests.Device;
+
+/// <summary>
+/// Issue #878: a board that disconnected and connected again in the same session came back with
+/// no active channel, so the user had to select every channel again before START. The connect
+/// still clears the set the board reports (#165); the app now turns on again the set that was
+/// active when the same board (same serial number) last left this run.
+/// </summary>
+/// <remarks>
+/// A reconnect makes a new device object for the same board, so each test connects a second
+/// <see cref="ReconnectingBenchDevice"/> with the same serial number. Most tests use their own
+/// <see cref="ConnectionManager"/>, which is one run of the app. The profile test needs the
+/// production singletons, because the #829 reapply listens to <c>ConnectionManager.Instance</c>.
+/// </remarks>
+[Collection(ConnectionManagerSingletonCollection.Name)]
+public sealed class ReconnectChannelSetTests : IDisposable
+{
+    private readonly List<IChannel> _subscribed = [];
+    private readonly List<ReconnectingBenchDevice> _created = [];
+
+    public void Dispose()
+    {
+        foreach (var device in _created)
+        {
+            device.Dispose();
+        }
+    }
+
+    /// <summary>A bench device whose connect and disconnect touch no transport.</summary>
+    /// <remarks>
+    /// <c>Disconnect</c> clears the channels, as the production one does, so a set read after it
+    /// would be empty. The Core device stays alive for <see cref="CoreBackedBenchDevice.Dispose"/>.
+    /// </remarks>
+    private sealed class ReconnectingBenchDevice(int analogInputs) : CoreBackedBenchDevice(analogInputs)
+    {
+        public override bool Connect() => true;
+
+        public override bool Disconnect()
+        {
+            DataChannels.Clear();
+            return true;
+        }
+
+        /// <summary>What Core reports when the cable is pulled.</summary>
+        public void Drop() =>
+            OnCoreStatusChanged(this, new DeviceStateChangedEventArgs(DeviceState.Ready, DeviceState.Lost));
+    }
+
+    private ConnectionManager NewRun() =>
+        new(() => _subscribed.ToList(), c => _subscribed.Remove(c), action => action(),
+            rateSettings: null, subscribeChannel: c => _subscribed.Add(c));
+
+    private ReconnectingBenchDevice Board(string serial, int inputs = 8)
+    {
+        var device = new ReconnectingBenchDevice(inputs) { Name = serial, DeviceSerialNo = serial, MacAddress = "" };
+        _created.Add(device);
+        device.Metadata = device.Metadata with { Capabilities = new DeviceCapabilities { MaximumSampleRateHz = 1000 } };
+        for (var i = 0; i < inputs; i++)
+        {
+            device.AddAnalogInput(i, $"AI{i}");
+        }
+        return device;
+    }
+
+    private static async Task Connect(ConnectionManager manager, IStreamingDevice device)
+    {
+        var result = await manager.Connect(device);
+        Assert.True(result.IsConnected);
+    }
+
+    /// <summary>What a click on a tile does: on the device, then in the logger.</summary>
+    private static void Select(IStreamingDevice device, Action<IChannel> subscribe, params string[] names)
+    {
+        foreach (var name in names)
+        {
+            var channel = device.DataChannels.Single(c => c.Name == name);
+            device.AddChannel(channel);
+            subscribe(channel);
+        }
+    }
+
+    /// <summary>What the drawer's DISCONNECT does: the active channels leave the logger, then the manager disconnects.</summary>
+    private void UserDisconnect(ConnectionManager manager, IStreamingDevice device)
+    {
+        foreach (var channel in device.DataChannels.Where(c => c.IsActive).ToList())
+        {
+            _subscribed.Remove(channel);
+        }
+        manager.Disconnect(device);
+    }
+
+    private static string[] ActiveNames(IStreamingDevice device) =>
+        device.DataChannels.Where(c => c.IsActive).Select(c => c.Name).Order().ToArray();
+
+    private string[] SubscribedNames(IStreamingDevice device) =>
+        _subscribed.Where(c => device.DataChannels.Any(d => ReferenceEquals(d, c)))
+            .Select(c => c.Name).Order().ToArray();
+
+    [Fact]
+    public async Task The_same_board_connected_again_gets_its_active_channels_back()
+    {
+        var manager = NewRun();
+        var first = Board("SN-878-SAME");
+        await Connect(manager, first);
+        Assert.Empty(ActiveNames(first)); // a board this run has not seen starts empty (#165)
+        Select(first, _subscribed.Add, "AI0", "AI1", "AI2", "AI3");
+
+        UserDisconnect(manager, first);
+        var again = Board("SN-878-SAME");
+        await Connect(manager, again);
+
+        Assert.Equal(["AI0", "AI1", "AI2", "AI3"], ActiveNames(again));
+        Assert.Equal(["AI0", "AI1", "AI2", "AI3"], SubscribedNames(again));
+        Assert.Equal("15", again.LastAdcMask()); // AI0..AI3 reached the board
+    }
+
+    [Fact]
+    public async Task A_board_that_dropped_gets_its_active_channels_back()
+    {
+        var manager = NewRun();
+        var first = Board("SN-878-DROP");
+        await Connect(manager, first);
+        Select(first, _subscribed.Add, "AI1", "AI3");
+
+        first.Drop();
+        Assert.DoesNotContain(first, manager.ConnectedDevices);
+        var again = Board("SN-878-DROP");
+        await Connect(manager, again);
+
+        Assert.Equal(["AI1", "AI3"], ActiveNames(again));
+        Assert.Equal(["AI1", "AI3"], SubscribedNames(again));
+    }
+
+    [Fact]
+    public async Task A_different_board_starts_with_no_active_channel()
+    {
+        var manager = NewRun();
+        var first = Board("SN-878-FIRST");
+        await Connect(manager, first);
+        Select(first, _subscribed.Add, "AI0", "AI1");
+        UserDisconnect(manager, first);
+
+        var other = Board("SN-878-OTHER");
+        await Connect(manager, other);
+
+        Assert.Empty(ActiveNames(other));
+        Assert.Empty(SubscribedNames(other));
+    }
+
+    [Fact]
+    public async Task A_board_cleared_before_it_left_comes_back_cleared()
+    {
+        var manager = NewRun();
+        var first = Board("SN-878-CLEAR");
+        await Connect(manager, first);
+        Select(first, _subscribed.Add, "AI0", "AI1");
+        UserDisconnect(manager, first);
+        var second = Board("SN-878-CLEAR");
+        await Connect(manager, second);
+        Assert.Equal(["AI0", "AI1"], ActiveNames(second));
+
+        foreach (var channel in second.DataChannels) { _subscribed.Remove(channel); }
+        second.RemoveAllChannels();
+        UserDisconnect(manager, second);
+        var third = Board("SN-878-CLEAR");
+        await Connect(manager, third);
+
+        Assert.Empty(ActiveNames(third));
+        Assert.Empty(SubscribedNames(third));
+    }
+
+    /// <summary>
+    /// The decision of the PR: the set is kept in memory, so a new run of the app starts the board
+    /// from the empty set again (#165). A set that must survive a restart is a profile.
+    /// </summary>
+    [Fact]
+    public async Task A_new_run_of_the_app_starts_the_same_board_with_no_active_channel()
+    {
+        var firstRun = NewRun();
+        var first = Board("SN-878-RUN");
+        await Connect(firstRun, first);
+        Select(first, _subscribed.Add, "AI0", "AI1");
+        UserDisconnect(firstRun, first);
+
+        var again = Board("SN-878-RUN");
+        await Connect(NewRun(), again);
+
+        Assert.Empty(ActiveNames(again));
+    }
+
+    [Fact]
+    public async Task An_input_the_board_no_longer_has_is_skipped()
+    {
+        var manager = NewRun();
+        var first = Board("SN-878-FEWER", inputs: 8);
+        await Connect(manager, first);
+        Select(first, _subscribed.Add, "AI1", "AI6");
+        UserDisconnect(manager, first);
+
+        var again = Board("SN-878-FEWER", inputs: 4);
+        await Connect(manager, again);
+
+        Assert.Equal(["AI1"], ActiveNames(again));
+        Assert.Equal(["AI1"], SubscribedNames(again));
+    }
+
+    /// <summary>
+    /// #829: an active profile is applied again when its board connects again. The remembered set
+    /// goes on before the device is listed and the profile after it, so the profile wins.
+    /// </summary>
+    [Fact]
+    public async Task An_active_profile_wins_over_the_remembered_set()
+    {
+        Daqifi.Desktop.App.InitializeMobile();
+        var pane = new ProfilesPaneViewModel();
+        var manager = ConnectionManager.Instance;
+        Action<IChannel> subscribe = LoggingManager.Instance.Subscribe;
+        Profile? profile = null;
+        IStreamingDevice? connected = null;
+        try
+        {
+            var first = Board("SN-878-PROFILE");
+            await Connect(manager, first);
+            connected = first;
+            Select(first, subscribe, "AI1", "AI3");
+            var before = LoggingManager.Instance.SubscribedProfiles.ToList();
+            pane.NewProfileName = "Reconnect profile 878";
+            pane.SaveCurrentSettingsCommand.Execute(null);
+            profile = LoggingManager.Instance.SubscribedProfiles.Except(before).Single();
+            await pane.ActivateProfileCommand.ExecuteAsync(profile);
+            Assert.True(profile.IsProfileActive);
+
+            // The user changes the set while the profile is active, then the board leaves.
+            foreach (var channel in first.DataChannels) { LoggingManager.Instance.Unsubscribe(channel); }
+            first.RemoveAllChannels();
+            Select(first, subscribe, "AI0", "AI2");
+            foreach (var channel in first.DataChannels.Where(c => c.IsActive).ToList())
+            {
+                LoggingManager.Instance.Unsubscribe(channel);
+            }
+            manager.Disconnect(first);
+            connected = null;
+
+            var again = Board("SN-878-PROFILE");
+            await Connect(manager, again);
+            connected = again;
+
+            Assert.Equal(["AI1", "AI3"], ActiveNames(again));
+            Assert.Equal(["AI1", "AI3"],
+                LoggingManager.Instance.SubscribedChannels
+                    .Where(c => again.DataChannels.Any(d => ReferenceEquals(d, c)))
+                    .Select(c => c.Name).Order().ToArray());
+        }
+        finally
+        {
+            if (profile != null)
+            {
+                profile.IsProfileActive = false;
+                profile.ActivatedDevices.Clear();
+                try { LoggingManager.Instance.UnsubscribeProfile(profile); } catch { /* best-effort cleanup */ }
+            }
+            if (connected != null)
+            {
+                foreach (var channel in connected.DataChannels.ToList())
+                {
+                    try { LoggingManager.Instance.Unsubscribe(channel); } catch { /* best-effort cleanup */ }
+                }
+                try { manager.Disconnect(connected); } catch { /* best-effort cleanup */ }
+            }
+            pane.Cleanup();
+        }
+    }
+}

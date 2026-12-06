@@ -16,6 +16,7 @@ using CoreDeviceErrorEventArgs = Daqifi.Core.Device.DeviceErrorEventArgs;
 using CoreSendFailedEventArgs = Daqifi.Core.Communication.Producers.MessageSendFailedEventArgs<string>;
 using DeviceErrorSource = Daqifi.Core.Device.DeviceErrorSource;
 using DeviceIdentity = Daqifi.Core.Device.DeviceIdentity;
+using ChannelType = Daqifi.Core.Channel.ChannelType;
 
 namespace Daqifi.Desktop;
 
@@ -69,6 +70,26 @@ public partial class ConnectionManager : ObservableObject
     /// constructor reads a file; the test constructor reads the settings it is given, or none.
     /// </summary>
     private readonly Func<DaqifiSettings?> _rateSettings = static () => DaqifiSettings.Instance;
+
+    /// <summary>
+    /// How <see cref="Connect"/> gives a restored channel back to the logger. Null in the
+    /// singleton, which calls <see cref="LoggingManager"/> (see <see cref="_subscribedChannels"/>
+    /// for why that is indirect); set by the test constructor.
+    /// </summary>
+    private readonly Action<IChannel>? _subscribeChannel;
+
+    /// <summary>
+    /// The inputs that were active on each board when it last left this run, by serial number
+    /// (#878). <see cref="Connect"/> turns them on again when the same board connects again.
+    /// </summary>
+    /// <remarks>
+    /// In memory only, on purpose. The first connect of a board in a run still starts from the
+    /// app's own empty set (#165), so a new run never inherits a set that nobody chose in it. A
+    /// channel set that must survive a restart is a profile, and an active profile is applied again
+    /// after this restore (#829), so the profile wins. Guarded by itself.
+    /// </remarks>
+    private readonly Dictionary<string, List<(ChannelType Type, int Index)>> _channelSetsBySerial =
+        new(StringComparer.OrdinalIgnoreCase);
     #endregion
 
     #region Properties
@@ -261,7 +282,8 @@ public partial class ConnectionManager : ObservableObject
         Func<IReadOnlyList<IChannel>> subscribedChannels,
         Action<IChannel> unsubscribeChannel,
         Action<Action> postToUiThread,
-        DaqifiSettings? rateSettings = null)
+        DaqifiSettings? rateSettings = null,
+        Action<IChannel>? subscribeChannel = null)
     {
         ArgumentNullException.ThrowIfNull(subscribedChannels);
         ArgumentNullException.ThrowIfNull(unsubscribeChannel);
@@ -272,6 +294,7 @@ public partial class ConnectionManager : ObservableObject
         _unsubscribeChannel = unsubscribeChannel;
         _postToUiThread = postToUiThread;
         _rateSettings = () => rateSettings;
+        _subscribeChannel = subscribeChannel ?? (_ => { });
     }
 
     // @port: Daqifi.Desktop.ConnectionManager.Instance
@@ -291,6 +314,18 @@ public partial class ConnectionManager : ObservableObject
         }
 
         LoggingManager.Instance.Unsubscribe(channel);
+    }
+
+    /// <summary>Gives a channel back to the logger. See <see cref="_subscribeChannel"/>.</summary>
+    private void SubscribeChannel(IChannel channel)
+    {
+        if (_subscribeChannel != null)
+        {
+            _subscribeChannel(channel);
+            return;
+        }
+
+        LoggingManager.Instance.Subscribe(channel);
     }
 
     /// <summary>
@@ -426,6 +461,10 @@ public partial class ConnectionManager : ObservableObject
 
             // Before the device is listed, so nothing shows the default rate first.
             ApplyRememberedStreamingFrequency(device, _rateSettings());
+
+            // Before the device is listed too, so an active profile that the listing applies
+            // again (#829) comes after this and wins.
+            RestoreChannelSet(device);
 
             ConnectedDevices.Add(device);
 
@@ -591,6 +630,9 @@ public partial class ConnectionManager : ObservableObject
         var connectionType = device.ConnectionType == ConnectionType.Usb ? "usb" : "wifi";
         try
         {
+            // Before the device's own teardown, which clears its channels.
+            RememberChannelSet(device);
+
             // Before the device's own teardown, while the Core device these events bridge to is
             // still alive to detach from.
             UnsubscribeDeviceEvents(device);
@@ -620,6 +662,86 @@ public partial class ConnectionManager : ObservableObject
         {
             AppLogger.Instance.AddBreadcrumb("device", $"Device disconnect failed: {device.Name} (S/N: {device.DeviceSerialNo}) via {connectionType}", Common.Loggers.BreadcrumbLevel.Error);
             AppLogger.Instance.Error(ex, "Failed in Disconnect");
+        }
+    }
+
+    /// <summary>
+    /// Records which inputs are active on <paramref name="device"/> as it leaves, so a connect of
+    /// the same board later in this run can turn them on again (#878). An empty set is recorded
+    /// too: a board the user cleared comes back cleared.
+    /// </summary>
+    /// <remarks>
+    /// Reads the channels' own active state, which the logger's release of a channel does not
+    /// change, so it holds after the drawer's DISCONNECT and after a drop alike. A board with no
+    /// serial number cannot be told from another one, so nothing is recorded for it. Best effort:
+    /// a failure is logged and the disconnect goes on.
+    /// </remarks>
+    // Downstream-only: no upstream counterpart.
+    private void RememberChannelSet(IStreamingDevice device)
+    {
+        try
+        {
+            var serial = device.DeviceSerialNo;
+            if (string.IsNullOrWhiteSpace(serial)) { return; }
+
+            var active = device.DataChannels.ToList()
+                .Where(c => c.IsActive)
+                .Select(c => (c.Type, c.Index))
+                .ToList();
+            lock (_channelSetsBySerial)
+            {
+                _channelSetsBySerial[serial] = active;
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Instance.Warning(ex, $"Could not record the active channels of {device.DeviceDisplayName}.");
+        }
+    }
+
+    /// <summary>
+    /// Turns on again the inputs that were active when this board last left this run (#878), the
+    /// way the Channels pane turns one on: on the device and in the logger. A board this run has
+    /// not seen keeps the empty set the connect left it with (#165).
+    /// </summary>
+    /// <remarks>
+    /// An input the board no longer has is skipped. Best effort: a failure is logged and the connect
+    /// goes on with no channel on, which the user can fix by hand.
+    /// </remarks>
+    // Downstream-only: no upstream counterpart.
+    private void RestoreChannelSet(IStreamingDevice device)
+    {
+        try
+        {
+            var serial = device.DeviceSerialNo;
+            if (string.IsNullOrWhiteSpace(serial)) { return; }
+
+            List<(ChannelType Type, int Index)>? remembered;
+            lock (_channelSetsBySerial)
+            {
+                _channelSetsBySerial.TryGetValue(serial, out remembered);
+            }
+
+            if (remembered is not { Count: > 0 }) { return; }
+
+            var channels = device.DataChannels.ToList()
+                .Where(c => remembered.Contains((c.Type, c.Index)))
+                .ToList();
+            if (channels.Count == 0) { return; }
+
+            device.AddChannels(channels);
+            foreach (var channel in channels)
+            {
+                SubscribeChannel(channel);
+            }
+
+            AppLogger.Instance.Information(
+                $"Turned on {channels.Count} channel(s) of {device.DeviceDisplayName} again, the set that was " +
+                "active when it last disconnected in this session (issue #878).");
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Instance.Warning(ex, $"Could not turn on the remembered channels of {device.DeviceDisplayName}.");
         }
     }
 
@@ -753,6 +875,8 @@ public partial class ConnectionManager : ObservableObject
 
         try
         {
+            // The board comes back as a new connect, so its set is kept as for a disconnect.
+            RememberChannelSet(device);
             UnsubscribeDeviceEvents(device);
             device.Reboot();
             ConnectedDevices.Remove(device);
