@@ -58,6 +58,14 @@ public class SerialStreamingDevice : AbstractStreamingDevice, IWifiChipInfoProvi
 
     // @port: Daqifi.Desktop.Device.SerialDevice.SerialStreamingDevice.CoreDeviceForSd
     protected override CoreStreamingDevice? CoreDeviceForSd => CoreDevice;
+
+    /// <summary>
+    /// Finds the other programs that have this device's port open, before the connect opens it
+    /// (#885). Settable only so a test can stand in for <c>lsof</c>.
+    /// </summary>
+    // @port-divergence: upstream is Windows-only, where the open itself refuses a held port.
+    internal Func<string, IReadOnlyList<string>> FindOtherPortHolders { get; set; } =
+        SerialPortHolderCheck.FindOtherHolders;
     #endregion
 
     #region Constructor
@@ -99,6 +107,15 @@ public class SerialStreamingDevice : AbstractStreamingDevice, IWifiChipInfoProvi
     // @port: Daqifi.Desktop.Device.SerialDevice.SerialStreamingDevice.CreateCoreDevice
     protected override CoreStreamingDevice CreateCoreDevice()
     {
+        // On macOS and Linux the open below succeeds even when another program has the port, unless
+        // that program asked for exclusive use. The two programs then split the board's bytes, and
+        // most samples are lost (#885). So look first, and stop with a message that names the program.
+        var holders = FindOtherPortHolders(PortName);
+        if (holders.Count > 0)
+        {
+            throw new SerialPortInUseException(PortName, holders);
+        }
+
         // Use Core's transport for unified message handling (both send and receive).
         // The transport manages the actual SerialPort connection internally; DTR must stay
         // enabled or the device will not stream over USB.
@@ -128,7 +145,9 @@ public class SerialStreamingDevice : AbstractStreamingDevice, IWifiChipInfoProvi
                 break;
             case UnauthorizedAccessException:
                 // SerialPort.Open throws UnauthorizedAccessException when another process
-                // already holds the port open. Same classification as above.
+                // already holds the port open (on Windows), and CreateCoreDevice throws its
+                // SerialPortInUseException subtype when lsof finds a holder (macOS, Linux; #885).
+                // Same classification as above.
                 AppLogger.Warning(ex, $"Cannot connect on {PortName}: port is in use by another process");
                 break;
             case TimeoutException:
