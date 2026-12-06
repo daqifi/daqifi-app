@@ -211,11 +211,11 @@ public class DeviceLogsViewBindingTests
     /// </summary>
     [Theory]
     [InlineData("DeviceLogsNoFilesTitle", "{Binding HasNoFiles}")]
-    [InlineData("DeviceLogsNoDeviceTitle", "{Binding !CanAccessSdCard}")]
     [InlineData("DeviceLogsNoSdCardTitle", "{Binding HasSdCardNotPresent}")]
     [InlineData("DeviceLogsBusyTitle", "{Binding HasSdCardBusy}")]
     [InlineData("DeviceLogsErrorTitle", "{Binding HasSdCardError}")]
     [InlineData("DeviceLogsWifiRefreshTitle", "{Binding HasWifiRefreshPrompt}")]
+    [InlineData("DeviceLogsWifiNeedsUsbTitle", "{Binding NeedsUsbForSdCard}")]
     [InlineData("SdCardFileList", "{Binding HasFiles}")]
     public void Each_state_panel_is_gated_on_the_member_that_selects_it(string automationId, string gate)
     {
@@ -229,6 +229,31 @@ public class DeviceLogsViewBindingTests
             + "always showing.");
 
         Assert.Equal(gate, gated!.Attribute("IsVisible")!.Value);
+    }
+
+    /// <summary>
+    /// The NO DEVICE panel shows when the pane has no SD access, except for a WiFi device on a
+    /// firmware with the WiFi SD defect: the CONNECT BY USB panel shows then, in the same cell (#857).
+    /// The gate is a MultiBinding, so the theory above cannot read it from one attribute.
+    /// </summary>
+    [Fact]
+    public void The_no_device_panel_steps_aside_for_the_USB_panel()
+    {
+        var panel = ElementWithAutomationId(Root(), "DeviceLogsNoDeviceTitle").Parent!;
+        var multi = Assert.Single(panel.Elements(), e => e.Name.LocalName == "StackPanel.IsVisible")
+            .Elements().Single();
+
+        Assert.Equal("MultiBinding", multi.Name.LocalName);
+        Assert.Equal("{x:Static BoolConverters.And}", multi.Attribute("Converter")?.Value);
+        Assert.Equal(
+            ["!CanAccessSdCard", "!NeedsUsbForSdCard"],
+            multi.Elements().Select(binding => binding.Attribute("Path")?.Value));
+        Assert.Null(panel.Attribute("IsVisible"));
+
+        var usbPanel = ElementWithAutomationId(Root(), "DeviceLogsWifiNeedsUsbTitle").Parent!;
+        Assert.Contains(usbPanel.Elements(), e =>
+            e.Attribute("Text")?.Value ==
+            "Reading the SD card over WiFi is not supported on this firmware. Connect the device by USB to read its SD card.");
     }
 
     /// <summary>
@@ -309,22 +334,30 @@ public class DeviceLogsViewBindingTests
     /// 39 since issue #815 added the WiFi refresh prompt: its <c>IsVisible</c> gate and its REFRESH
     /// button's command, both in the view model's own scope.
     /// </para>
+    ///
+    /// <para>
+    /// 41 since issue #857 added the CONNECT BY USB panel's gate and moved the NO DEVICE gate into
+    /// a <c>MultiBinding</c> of two <c>Binding</c> elements, all in the view model's own scope. The
+    /// count takes <c>Binding</c> elements as well as <c>{Binding}</c> attributes for that reason.
+    /// </para>
     /// </summary>
     [Fact]
-    public void All_thirty_nine_bindings_are_compile_checked()
+    public void All_forty_one_bindings_are_compile_checked()
     {
-        var bindings = Root().DescendantsAndSelf()
+        var root = Root();
+        var attributeBindings = root.DescendantsAndSelf()
             .SelectMany(element => element.Attributes())
             .Count(attribute => attribute.Value.TrimStart().StartsWith("{Binding", StringComparison.Ordinal));
+        var elementBindings = root.Descendants().Count(element => element.Name.LocalName == "Binding");
 
-        Assert.Equal(39, bindings);
+        Assert.Equal(41, attributeBindings + elementBindings);
     }
 
     /// <summary>
     /// The hole the two tests above leave between them, found by Qodo on this PR and confirmed by
     /// measurement: <c>x:CompileBindings</c> is <b>inherited and overridable per subtree</b>, and
     /// neither guard looks below the root. <see cref="The_view_declares_its_data_type"/> reads the
-    /// root attribute only, and <see cref="All_thirty_nine_bindings_are_compile_checked"/> counts
+    /// root attribute only, and <see cref="All_forty_one_bindings_are_compile_checked"/> counts
     /// binding text, which an opted-out binding still contributes to.
     ///
     /// <para>

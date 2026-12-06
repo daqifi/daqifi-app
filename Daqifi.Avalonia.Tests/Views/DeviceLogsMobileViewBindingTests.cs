@@ -39,6 +39,8 @@ public class DeviceLogsMobileViewBindingTests
     [Theory]
     [InlineData("Button", "Command", "{Binding ImportAllFilesCommand}", "IsEnabled", "{Binding HasFiles}")]
     [InlineData("Border", "IsVisible", "{Binding HasWifiRefreshPrompt}", "IsVisible", "{Binding HasWifiRefreshPrompt}")]
+    // #857: Refresh is disabled with the SD gate, which is closed over WiFi on an affected firmware.
+    [InlineData("Button", "Command", "{Binding RefreshFilesCommand}", "IsEnabled", "{Binding CanAccessSdCard}")]
     public void The_SD_controls_are_gated_on_the_members_that_select_them(
         string element, string keyAttribute, string keyValue, string attribute, string binding)
     {
@@ -47,6 +49,24 @@ public class DeviceLogsMobileViewBindingTests
             e.Name.LocalName == element && e.Attribute(keyAttribute)?.Value == keyValue);
 
         Assert.Equal(binding, match.Attribute(attribute)?.Value);
+    }
+
+    /// <summary>
+    /// #857 on the phone: a WiFi device on a firmware with the WiFi SD defect gets a card that says
+    /// to connect by USB, and the tap-Refresh prompt is a different card with its own gate.
+    /// </summary>
+    [Fact]
+    public void The_USB_hint_shows_on_its_own_gate()
+    {
+        var root = XDocument.Parse(BindingFacts.Source(View)).Root!;
+        var card = Assert.Single(root.Descendants(), e =>
+            e.Name.LocalName == "Border" && e.Attribute("IsVisible")?.Value == "{Binding NeedsUsbForSdCard}");
+
+        var hint = Assert.Single(card.Descendants(), e => e.Name.LocalName == "TextBlock");
+        Assert.Equal(
+            "Reading the SD card over WiFi is not supported on this firmware. Connect the device by USB to read its SD card.",
+            hint.Attribute("Text")?.Value);
+        Assert.DoesNotContain(card.Descendants(), e => e.Name.LocalName == "Button");
     }
 
     /// <summary>The error card shows what to do, not only the terse message (#815).</summary>
