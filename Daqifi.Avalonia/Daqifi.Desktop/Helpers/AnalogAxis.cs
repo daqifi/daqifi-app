@@ -41,6 +41,17 @@ public sealed class AnalogAxis : LinearAxis
     /// <inheritdoc />
     protected override string FormatValueOverride(double x) => Format(x, ActualMajorStep, ActualCulture);
 
+    /// <summary>The gap, in device-independent pixels, between the title and the widest tick label.</summary>
+    public const double TITLE_GAP = 4;
+
+    /// <summary>Sets <see cref="Axis.AxisTitleDistance"/> so the title stays <see cref="TITLE_GAP"/> clear of the labels.</summary>
+    /// <remarks>
+    /// Issue #872: OxyPlot draws the title of a left axis <see cref="OxyPlot.PlotModel.AxisTierDistance"/>
+    /// (4 by default) inside the margin it measures for it, so the default <see cref="Axis.AxisTitleDistance"/>
+    /// of 4 left no gap at all, whatever the label width: "Analog (V)" ran into the label <c>0.010</c>.
+    /// </remarks>
+    public AnalogAxis() => AxisTitleDistance = TITLE_GAP + 4;
+
     /// <summary>
     /// The major step for the visible range <paramref name="minimum"/> to <paramref name="maximum"/>:
     /// <paramref name="preferredMinimumStep"/> when it is coarser than <paramref name="automaticStep"/>
