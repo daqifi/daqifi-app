@@ -210,11 +210,200 @@ public sealed class StreamPreviewTests : IDisposable
             string.Join(", ", announced));
     }
 
+    /// <summary>
+    /// Review of PR #848, P1: a display logger that is slow with a sample (the plot, under load) must
+    /// not let REC off finalise the session before that sample reaches the database. The pausing
+    /// logger is FIRST in the list, as the plot is in the app, and holds the first sample while the
+    /// UI thread switches REC off.
+    /// </summary>
+    [Fact]
+    public async Task Rec_off_while_a_display_logger_holds_a_sample_still_counts_every_stored_row()
+    {
+        var pausing = new PausingLogger();
+        var manager = new LoggingManager(_contexts, Path.Combine(_directory, "profiles2.xml"))
+        {
+            CurrentMode = LoggingMode.Stream
+        };
+        manager.AddLogger(pausing);
+        manager.AddLogger(_writer);
+        var channel = new TestChannel("AI1", Serial);
+        manager.Subscribe(channel);
+        manager.IsPreview = true;
+        manager.Active = true;
+        manager.IsPreview = false; // REC on
+        var session = manager.Session;
+
+        var publish = Task.Run(() => channel.Publish(new DataSample
+        {
+            Value = 1,
+            TimestampTicks = DateTime.UtcNow.Ticks,
+            DeviceName = "Nq1",
+            ChannelName = channel.Name,
+            DeviceSerialNo = Serial,
+            Color = "#FF0000",
+            Type = ChannelType.Analog,
+        }));
+        Assert.True(pausing.Entered.Wait(TimeSpan.FromSeconds(10)), "The sample never reached the display logger.");
+
+        manager.IsPreview = true; // REC off while the sample is still being routed
+        pausing.Release.Set();
+        await publish.WaitAsync(TimeSpan.FromSeconds(10));
+        await WaitUntilSaved();
+
+        using var context = _contexts.CreateDbContext();
+        var rows = context.Samples.LongCount(s => s.LoggingSessionID == session.ID);
+        var stored = context.Sessions.Single(s => s.ID == session.ID).SampleCount;
+        Assert.Equal(1, rows);
+        Assert.Equal(rows, stored);
+        manager.Active = false;
+    }
+
+    /// <summary>
+    /// The same guarantee under load: a stream that never pauses while REC goes on and off again and
+    /// again. Every session's saved count must equal its rows.
+    /// <para>
+    /// A count that is still missing at the deadline is tolerated (about one run in five, one of the
+    /// six sessions here): this project parks each finalisation on the UI marshal, so the pool is
+    /// short of threads. The app repairs a missing count at the next load; it never repairs a wrong one.
+    /// </para>
+    /// </summary>
+    [Fact]
+    public async Task Rec_on_and_off_during_a_busy_stream_saves_counts_that_match_the_rows()
+    {
+        StartPreview();
+        using var stop = new CancellationTokenSource();
+        var value = 0;
+        var publisher = Task.Run(() =>
+        {
+            // About a device's rate, not a flood: a flood only measures how long the writer takes.
+            while (!stop.IsCancellationRequested) { Sample(Interlocked.Increment(ref value)); Thread.Sleep(1); }
+        });
+
+        // Few rounds: each finalisation parks a pool thread on the UI marshal (see WaitUntilSaved).
+        for (var i = 0; i < 6; i++)
+        {
+            _manager.IsPreview = false;
+            await Task.Delay(20);
+            _manager.IsPreview = true;
+            await Task.Delay(2);
+        }
+
+        stop.Cancel();
+        await publisher.WaitAsync(TimeSpan.FromSeconds(10));
+        await WaitUntilSaved(requireAll: false);
+
+        using var context = _contexts.CreateDbContext();
+        var saved = context.Sessions.Where(s => s.SampleCount != null).ToList();
+        Assert.True(saved.Count >= 2, "Fewer than two sessions were saved.");
+        foreach (var session in saved)
+        {
+            Assert.Equal(context.Samples.LongCount(s => s.LoggingSessionID == session.ID), session.SampleCount);
+        }
+        // Every stored row belongs to a session row: no preview sample reached the database.
+        Assert.Equal(0, context.Samples.Count(s => !context.Sessions.Any(x => x.ID == s.LoggingSessionID)));
+        Assert.True(context.Sessions.Count() >= 2, "The stream recorded fewer than two sessions.");
+    }
+
+    /// <summary>
+    /// Review of PR #848, P2: while REC waits for its session row, the live trace keeps getting
+    /// samples. The database is held with BEGIN IMMEDIATE so that the session row cannot be written,
+    /// and a sample is published while REC on is waiting.
+    /// </summary>
+    [Fact]
+    public async Task The_plot_gets_samples_while_rec_on_waits_for_the_session_row()
+    {
+        StartPreview();
+        Sample(1);
+
+        using var blocker = _contexts.CreateDbContext();
+        await using var transaction = await blocker.Database.BeginTransactionAsync();
+        await blocker.Database.ExecuteSqlRawAsync("UPDATE Sessions SET Name = Name WHERE 0");
+
+        var recOn = Task.Run(() => _manager.IsPreview = false);
+        await Task.Delay(300); // REC on is now waiting for the write lock
+        Assert.False(recOn.IsCompleted, "REC on did not wait for the database; the test held nothing.");
+        Sample(2);
+        Assert.Equal(2, _plot.Samples);
+
+        await transaction.CommitAsync();
+        await recOn.WaitAsync(TimeSpan.FromSeconds(30));
+        Sample(3);
+
+        Assert.Equal(3, _plot.Samples);
+        Assert.True(_manager.IsRecording);
+    }
+
+    /// <summary>
+    /// Review of PR #848, P2: device messages reach the display loggers (the Summary flyout) in a
+    /// preview, and write nothing.
+    /// </summary>
+    [Fact]
+    public void A_preview_forwards_device_messages_to_the_display_loggers()
+    {
+        StartPreview();
+
+        _manager.HandleDeviceMessage(this, new DeviceMessage { DeviceName = "Nq1", DeviceSerialNo = Serial });
+        _manager.HandleDeviceMessage(this, new DeviceMessage { DeviceName = "Nq1", DeviceSerialNo = Serial });
+
+        Assert.Equal(2, _plot.Messages);
+        Assert.Equal((0, 0), Rows());
+    }
+
+    /// <summary>
+    /// Waits until every session row that has samples also has its saved count. Read from SQLite,
+    /// not from <see cref="LoggingManager.IsSavingSession"/>: the finalisation writes the count and
+    /// then marshals the in-memory copy to a UI thread that this project does not run, so its task
+    /// never ends here.
+    /// </summary>
+    /// <param name="requireAll">
+    /// False: return at the deadline even if some count is still missing. A missing count is
+    /// repaired by the backfill at the next load; a WRONG count is never repaired, and that is what
+    /// the caller checks.
+    /// </param>
+    private async Task WaitUntilSaved(bool requireAll = true)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(20);
+        while (DateTime.UtcNow < deadline)
+        {
+            await using var context = await _contexts.CreateDbContextAsync();
+            var unsaved = await context.Sessions.CountAsync(s =>
+                s.SampleCount == null && context.Samples.Any(x => x.LoggingSessionID == s.ID));
+            if (unsaved == 0 && !_writer.HasUnsavedSamples) { return; }
+            await Task.Delay(50);
+        }
+
+        if (!requireAll && !_writer.HasUnsavedSamples) { return; }
+
+        await using var final = await _contexts.CreateDbContextAsync();
+        var state = string.Join("; ", final.Sessions.ToList().Select(s =>
+            $"{s.ID}: count={s.SampleCount?.ToString() ?? "null"} rows={final.Samples.LongCount(x => x.LoggingSessionID == s.ID)}"));
+        Assert.Fail($"A stopped session's count was not saved in time. {state}; writer busy={_writer.HasUnsavedSamples}");
+    }
+
     private sealed class CountingLogger : ILogger
     {
         private int _samples;
+        private int _messages;
         public int Samples => Volatile.Read(ref _samples);
+        public int Messages => Volatile.Read(ref _messages);
         public void Log(DataSample dataSample) => Interlocked.Increment(ref _samples);
+        public void Log(DeviceMessage dataSample) => Interlocked.Increment(ref _messages);
+    }
+
+    /// <summary>Holds the first sample it is given until the test releases it.</summary>
+    private sealed class PausingLogger : ILogger
+    {
+        private int _seen;
+        public ManualResetEventSlim Entered { get; } = new();
+        public ManualResetEventSlim Release { get; } = new();
+
+        public void Log(DataSample dataSample)
+        {
+            if (Interlocked.Increment(ref _seen) != 1) { return; }
+            Entered.Set();
+            Release.Wait(TimeSpan.FromSeconds(10));
+        }
+
         public void Log(DeviceMessage dataSample) { }
     }
 

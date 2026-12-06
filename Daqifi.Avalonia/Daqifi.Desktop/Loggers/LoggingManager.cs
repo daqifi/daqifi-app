@@ -52,10 +52,14 @@ public partial class LoggingManager : ObservableObject
     /// </summary>
     private readonly object _subscribedChannelsSync = new();
 
-    // Volatile: the transport thread reads them for every sample, and since #845 a session can open
-    // and close while the stream runs, so a sample must see the Session written before the flag.
-    private volatile bool _hasActiveApplicationSession;
-    private volatile bool _hasActiveApplicationSamples;
+    /// <summary>
+    /// Guards the two flags below and the database side of each sample (#845). The transport thread
+    /// takes it once per sample to decide and enqueue; the session open and close take it to change
+    /// the flags. Never held across database work or a call into a display logger.
+    /// </summary>
+    private readonly object _sessionGate = new();
+    private bool _hasActiveApplicationSession;
+    private bool _hasActiveApplicationSamples;
     #endregion
 
     #region Properties
@@ -185,10 +189,8 @@ public partial class LoggingManager : ObservableObject
             if (CurrentMode != LoggingMode.Stream)
             {
                 // SD-card mode records on the device, so there is no application session to create
-                // and nothing that can fail here.
+                // and nothing that can fail here. No session is open: the last stop closed it.
                 SessionStartFailure = null;
-                _hasActiveApplicationSession = false;
-                _hasActiveApplicationSamples = false;
                 return;
             }
 
@@ -201,8 +203,6 @@ public partial class LoggingManager : ObservableObject
             {
                 // A preview opens no session, so nothing can fail here.
                 SessionStartFailure = null;
-                _hasActiveApplicationSession = false;
-                _hasActiveApplicationSamples = false;
             }
             else
             {
@@ -211,7 +211,7 @@ public partial class LoggingManager : ObservableObject
 
             // Resubscribe channels. Reached whether or not the session was created, so a failed
             // start leaves the channel wiring exactly as it found it; HandleChannelUpdate's own
-            // _hasActiveApplicationSession guard is what stops samples going anywhere.
+            // _hasActiveApplicationSession guard is what keeps samples out of the database.
             foreach (var channel in SubscribedChannels.ToList())
             {
                 channel.OnChannelUpdated += HandleChannelUpdate;
@@ -253,8 +253,14 @@ public partial class LoggingManager : ObservableObject
     /// </summary>
     private void OpenApplicationSession()
     {
-        _hasActiveApplicationSamples = false;
-        _hasActiveApplicationSession = TryCreateApplicationSession();
+        // The row first, outside the gate: it is database work, and the transport thread must not
+        // wait for it. Samples meanwhile still reach the live plot, and none reaches the database.
+        var created = TryCreateApplicationSession();
+        lock (_sessionGate)
+        {
+            _hasActiveApplicationSamples = false;
+            _hasActiveApplicationSession = created;
+        }
     }
 
     /// <summary>
@@ -263,15 +269,21 @@ public partial class LoggingManager : ObservableObject
     /// </summary>
     private void CloseApplicationSession()
     {
-        // The flag first, so HandleChannelUpdate stops sending samples to this session before it is
-        // finalised. A sample already past that check is still written: the count waits for the
-        // writer to be idle.
-        var hadSession = _hasActiveApplicationSession;
-        _hasActiveApplicationSession = false;
+        // Under the gate: once it is held, every sample admitted to this session is already in the
+        // writer's queue, and no later one can be admitted. The count below waits for the writer
+        // to be idle, so it sees all of them (review of PR #848).
+        bool hadSession, hadSamples;
+        lock (_sessionGate)
+        {
+            hadSession = _hasActiveApplicationSession;
+            hadSamples = _hasActiveApplicationSamples;
+            _hasActiveApplicationSession = false;
+            _hasActiveApplicationSamples = false;
+        }
 
         if (hadSession && Session != null)
         {
-            if (_hasActiveApplicationSamples)
+            if (hadSamples)
             {
                 if (!LoggingSessions.Any(s => s.ID == Session.ID))
                 {
@@ -303,8 +315,6 @@ public partial class LoggingManager : ObservableObject
                 DeleteLoggingSessionIfPresent(Session.ID);
             }
         }
-
-        _hasActiveApplicationSamples = false;
     }
 
     /// <summary>
@@ -1159,21 +1169,46 @@ public partial class LoggingManager : ObservableObject
     // @port: Daqifi.Desktop.Logger.LoggingManager.HandleDeviceMessage
     public void HandleDeviceMessage(object sender, DeviceMessage sample)
     {
-        if (!Active || CurrentMode != LoggingMode.Stream || !_hasActiveApplicationSession)
+        if (!Active || CurrentMode != LoggingMode.Stream || sample == null)
         {
             return;
         }
 
-        sample.LoggingSessionID = Session.ID;
+        // The same split as HandleChannelUpdate (#845): the database only while a session is open,
+        // the Summary always, so its flyout refreshes in a preview too.
+        lock (_sessionGate)
+        {
+            if (_hasActiveApplicationSession)
+            {
+                sample.LoggingSessionID = Session.ID;
+                foreach (var logger in Loggers)
+                {
+                    if (logger is DatabaseLogger) { logger.Log(sample); }
+                }
+            }
+        }
 
-        //Log channel value to whatever loggers are being managed
         foreach (var logger in Loggers)
         {
-            logger.Log(sample);
+            if (logger is not DatabaseLogger) { logger.Log(sample); }
         }
     }
 
     // @port: Daqifi.Desktop.Logger.LoggingManager.HandleChannelUpdate
+    /// <remarks>
+    /// <para>
+    /// Since #845 a session can open and close while the stream runs, so the database side is
+    /// decided and enqueued under <see cref="_sessionGate"/>, which the open and the close also
+    /// take. A close therefore never finalises a session while a sample admitted to it is still on
+    /// its way to the writer, and <see cref="Session"/> cannot change under an admitted sample.
+    /// The enqueue does not block (the writer's queue is unbounded), so the lock is short.
+    /// </para>
+    /// <para>
+    /// The live plot and the other display loggers get every sample of a Stream-mode run, outside
+    /// the lock and whether or not a session is open: a preview, the moment REC opens a session,
+    /// and a recording all draw one continuous trace.
+    /// </para>
+    /// </remarks>
     public void HandleChannelUpdate(object sender, DataSample sample)
     {
         if (!Active || CurrentMode != LoggingMode.Stream || sample == null)
@@ -1181,32 +1216,22 @@ public partial class LoggingManager : ObservableObject
             return;
         }
 
-        if (!_hasActiveApplicationSession)
+        lock (_sessionGate)
         {
-            // A preview (#845): the live plot and the other display loggers get the sample, the
-            // database does not, and it carries no session. Outside a preview no session means a
-            // start that failed, and the sample goes nowhere, as it always did.
-            if (IsPreview)
+            if (_hasActiveApplicationSession)
             {
+                _hasActiveApplicationSamples = true;
+                sample.LoggingSessionID = Session.ID;
                 foreach (var logger in Loggers)
                 {
-                    if (logger is not DatabaseLogger)
-                    {
-                        logger.Log(sample);
-                    }
+                    if (logger is DatabaseLogger) { logger.Log(sample); }
                 }
             }
-
-            return;
         }
 
-        _hasActiveApplicationSamples = true;
-        sample.LoggingSessionID = Session.ID;
-
-        // Log channel value to whatever loggers are being managed
         foreach (var logger in Loggers)
         {
-            logger.Log(sample);
+            if (logger is not DatabaseLogger) { logger.Log(sample); }
         }
     }
 
