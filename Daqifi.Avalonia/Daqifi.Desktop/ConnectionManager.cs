@@ -5,7 +5,9 @@
 
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Common.Loggers;
+using System.Net;
 using Daqifi.Desktop.Device;
+using Daqifi.Desktop.Device.WiFiDevice;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Models;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -487,6 +489,8 @@ public partial class ConnectionManager : ObservableObject
                 ActiveChannelCount(device));
             AppLogger.Instance.AddBreadcrumb("device", $"Device connected: {device.Name} (S/N: {device.DeviceSerialNo}) via {connectionType}");
 
+            RememberWifiDevice(device, _rateSettings());
+
             return DAQiFiConnectionStatus.Connected;
         }
         catch (Exception ex)
@@ -536,6 +540,38 @@ public partial class ConnectionManager : ObservableObject
         catch (Exception ex)
         {
             AppLogger.Instance.Warning(ex, $"Could not apply the remembered rate to {device.DeviceDisplayName}.");
+        }
+    }
+
+    /// <summary>
+    /// Remembers a WiFi device that has just connected, so the next WiFi scan also asks its address
+    /// by unicast and finds it on a network that drops broadcast (issue #837). A USB device, or a
+    /// WiFi device without a serial number or an IP address, is not remembered.
+    /// </summary>
+    /// <remarks>
+    /// Best effort: a failure here is logged and the connect goes on. Downstream addition, so no
+    /// <c>@port</c> marker.
+    /// </remarks>
+    /// <param name="device">The device that has just connected.</param>
+    /// <param name="settings">Where the recent devices are remembered; <c>null</c> for nowhere.</param>
+    public static void RememberWifiDevice(IStreamingDevice device, DaqifiSettings? settings)
+    {
+        try
+        {
+            if (settings is null
+                || device is not DaqifiStreamingDevice wifi
+                || string.IsNullOrWhiteSpace(wifi.DeviceSerialNo)
+                || !IPAddress.TryParse(wifi.IpAddress, out _))
+            {
+                return;
+            }
+
+            settings.RememberRecentWifiDevice(new RecentWifiDevice(
+                wifi.DeviceSerialNo, wifi.ShortLabel, wifi.IpAddress, wifi.Port, DateTime.UtcNow));
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Instance.Warning(ex, $"Could not remember {device.DeviceDisplayName} as a recent WiFi device.");
         }
     }
 

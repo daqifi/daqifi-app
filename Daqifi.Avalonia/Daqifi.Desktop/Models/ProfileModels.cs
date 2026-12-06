@@ -66,11 +66,23 @@ public partial class ProfileDevice : ObservableObject
     public const int DefaultMaxSamplingFrequency = 1000;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DeviceLabel))]
     private string deviceName;
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DeviceLabel))]
     private string devicePartName;
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DeviceLabel))]
     private string deviceSerialNo;
+
+    /// <summary>
+    /// The label the profile editor shows for this entry ("Nyquist 1 E898"), the rule the other
+    /// screens use (<see cref="Daqifi.Desktop.Device.DeviceLabels.ForStored"/>, issue #836). The
+    /// stored part number gives the type; an entry without one uses its stored device name.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    public string DeviceLabel => Daqifi.Desktop.Device.DeviceLabels.ForStored(
+        string.IsNullOrWhiteSpace(DevicePartName) ? DeviceName : DevicePartName, DeviceSerialNo);
     [ObservableProperty]
     private string macAddress;
     [ObservableProperty]

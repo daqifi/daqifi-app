@@ -1,6 +1,5 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
-using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Runtime.CompilerServices;
@@ -25,6 +24,7 @@ using BreadcrumbLevel = Daqifi.Desktop.Common.Loggers.BreadcrumbLevel;
 using CoreDeviceFactory = Daqifi.Core.Device.DaqifiDeviceFactory;
 // Aliased for the same reason: Daqifi.Core.Device.Discovery declares a ConnectionType that would
 // be ambiguous with Daqifi.Desktop.Device's.
+using IDeviceFinder = Daqifi.Core.Device.Discovery.IDeviceFinder;
 using IDeviceInfo = Daqifi.Core.Device.Discovery.IDeviceInfo;
 using WifiDeviceFinder = Daqifi.Core.Device.Discovery.WifiDeviceFinder;
 
@@ -76,6 +76,14 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
     /// and a test must not sweep a developer's attached board.
     /// </remarks>
     internal Func<WifiDeviceFinder> CreateWifiFinder = static () => new WifiDeviceFinder();
+
+    /// <summary>
+    /// How a sweep asks one recent WiFi device by unicast (issue #837). The recent devices come from
+    /// <see cref="StreamingFrequencyMemory"/>. A seam for the same reason as
+    /// <see cref="CreateWifiFinder"/>: a test must not send a datagram to a real address.
+    /// </summary>
+    internal Func<IPAddress, TimeSpan, CancellationToken, Task<IDeviceInfo?>> ProbeWifiDevice =
+        RecentWifiDeviceFinder.ProbeAsync;
     internal TimeSpan WifiPassWindow = TimeSpan.FromSeconds(3);
     internal TimeSpan WifiPassPause = TimeSpan.FromMilliseconds(1500);
     internal TimeSpan WifiSweepLimit = TimeSpan.FromSeconds(30);
@@ -97,6 +105,22 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
         // Static, so this subscription outlives the view-model unless Dispose runs — which it
         // does when MobileShellView is detached (ViewAttachmentLifetime, #763).
         MobileUsbConnector.AvailabilityChanged += OnUsbAvailabilityChanged;
+        PrefillManualEndpointFromRecentDevice();
+    }
+
+    /// <summary>
+    /// Fills "Or connect by IP" with the last IP address and port of the WiFi device that connected
+    /// last, from <see cref="StreamingFrequencyMemory"/> (#837). The box used to start empty after
+    /// every restart, so the user typed the address again on every launch. Leaves the box alone when
+    /// no WiFi device connected before, or when it already holds an address.
+    /// </summary>
+    internal void PrefillManualEndpointFromRecentDevice()
+    {
+        if (!string.IsNullOrWhiteSpace(ManualIp)) { return; }
+        if (StreamingFrequencyMemory.RecentWifiDevices is not [var last, ..]) { return; }
+
+        ManualIp = last.IpAddress;
+        ManualPort = last.Port.ToString(System.Globalization.CultureInfo.InvariantCulture);
     }
 
     [ObservableProperty]
@@ -222,17 +246,19 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
     // Rolling per-channel buffers the LivePlot renders. Each one is drawn in its
     // channel's OWN colour — see SeriesColorArgb.
     public ObservableCollection<ChannelSeries> Series { get; } = [];
-    // Keyed by analog input INDEX, NOT instance: enabling channels makes the device
-    // re-sync DataChannels with fresh instances, so an instance-keyed map (or a
-    // PropertyChanged subscription on the originals) would miss every sample. The
-    // render timer polls the CURRENT DataChannels each tick — immune to that
-    // instance churn. Not by name either: the user can rename a channel in the
-    // Channels pane at any time, and give two channels one name (#668, #670).
-    private readonly Dictionary<int, ChannelSeries> _seriesByIndex = [];
-    private readonly Dictionary<int, long> _lastTicksByIndex = [];
-    // When the current stream started (Stopwatch ticks). Each plotted point carries its time since
-    // then, for the live plot's time axis (#796).
-    private long _streamStartTimestamp;
+    /// <summary>
+    /// The seconds of data the live plot holds (#799). Every sample is plotted now, so the series
+    /// capacity follows the rate: 3,000 points at 100 Hz, the same 30 s window the 20 Hz poll gave
+    /// with 600 points.
+    /// </summary>
+    private const int PlotWindowSeconds = 30;
+
+    /// <summary>
+    /// The most points one series holds, so 16 channels at 1 kHz do not hold 480,000 points. At
+    /// 1 kHz the window is then 15 s. The plot draws at most two points per 2 px column
+    /// (LivePlot.Decimate), so this limits the copy, not the stroke.
+    /// </summary>
+    private const int MaximumPlotPoints = 15_000;
 
     // Channels whose samples are being counted. REFERENCE identity, not AbstractChannel.Equals
     // — that compares the input, so a replacement instance for the same channel would look like
@@ -248,6 +274,7 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
     // _countedChannels; the generation is also read unlocked from the receive thread.
     private int _countingGeneration;
     private EventHandler? _sampleHandler;
+    private OnChannelUpdatedHandler? _plotHandler;
     private long _totalSamples;
 
     /// <summary>
@@ -349,8 +376,8 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
     private DaqifiSettings? _streamingFrequencyMemory;
 
     /// <summary>
-    /// Where the rate the user picks is remembered for the next connect (#770), as on the desktop.
-    /// <see cref="DaqifiSettings.Instance"/>, resolved on first use because its constructor reads a
+    /// Where the rate the user picks is remembered for the next connect (#770), as on the desktop,
+    /// and the WiFi devices that connected last (#837). <see cref="DaqifiSettings.Instance"/>, resolved on first use because its constructor reads a
     /// file; a test sets its own.
     /// </summary>
     internal DaqifiSettings StreamingFrequencyMemory
@@ -505,6 +532,8 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
         _cts = cts;
         var token = cts.Token;
         var createFinder = CreateWifiFinder;
+        var recentDevices = StreamingFrequencyMemory.RecentWifiDevices;
+        var probe = ProbeWifiDevice;
         var window = WifiPassWindow;
         var pause = WifiPassPause;
         var limit = WifiSweepLimit;
@@ -517,7 +546,9 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
             using var scope = NetworkDiscoveryScope.Enter();
             try
             {
-                using var finder = createFinder();
+                // The broadcast pass, plus a unicast query to each WiFi device that connected
+                // before, so a board on a network that drops broadcast is still listed (#837).
+                using var finder = new RecentWifiDeviceFinder(createFinder(), recentDevices, probe);
                 finder.DeviceDiscovered += (_, e) => OnDeviceFound(e.DeviceInfo, cts);
                 // A sweep has a time limit (#591). It used to run until the user tapped Stop, so
                 // a scan on a network with no device never gave a result, and it kept the
@@ -625,7 +656,7 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
     /// </para>
     /// </remarks>
     internal static async Task RunDiscoveryPassesAsync(
-        WifiDeviceFinder finder, TimeSpan window, TimeSpan pause, CancellationToken token)
+        IDeviceFinder finder, TimeSpan window, TimeSpan pause, CancellationToken token)
     {
         while (true)
         {
@@ -862,6 +893,8 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
         // observe this device. Best-effort + idempotent (a USB device the connector
         // already registered is a no-op here).
         try { ConnectionManager.Instance.RegisterConnectedDevice(device); } catch { /* best-effort */ }
+        // A WiFi device is remembered so the next Scan also asks its address by unicast (#837).
+        ConnectionManager.RememberWifiDevice(device, StreamingFrequencyMemory);
         TakeRequestedRateFromDevice(device);
 
         // Populate the per-channel selection list (all on by default) before flipping
@@ -925,13 +958,20 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
         try { device.TurnDeviceOn(); }
         catch { /* best-effort; InitializeStreaming still gates on IsStreaming */ }
 
+        // One series per selected input, keyed by analog input INDEX, not by instance: enabling
+        // channels makes the device re-sync DataChannels with fresh instances, and the render tick
+        // re-subscribes the CURRENT ones (see CountSamplesFrom). Not by name either: the user can
+        // rename a channel in the Channels pane at any time, and give two channels one name (#668,
+        // #670). The map is built before counting is armed, so the receive thread only ever reads a
+        // finished map; each series is shown (added to Series) as its channel is enabled below.
         Series.Clear();
-        _seriesByIndex.Clear();
-        _lastTicksByIndex.Clear();
-        _streamStartTimestamp = Stopwatch.GetTimestamp();
+        var capacity = Math.Clamp(SampleRate * PlotWindowSeconds, 600, MaximumPlotPoints);
+        var seriesByIndex = analog.ToDictionary(
+            channel => channel.Index,
+            channel => new ChannelSeries(channel.Name, SeriesColorArgb(channel), capacity));
         StopCountingSamples();
         Interlocked.Exchange(ref _totalSamples, 0);
-        BeginCountingSamples();
+        BeginCountingSamples(seriesByIndex);
 
         // Everything that arms the device is inside one try, so a failure anywhere in it lands on
         // the same cleanup: StopStream disarms counting and detaches every subscription. Each
@@ -957,9 +997,7 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
             foreach (var channel in analog)
             {
                 device.AddChannel(channel);
-                var s = new ChannelSeries(channel.Name, SeriesColorArgb(channel), 600);
-                Series.Add(s);
-                _seriesByIndex[channel.Index] = s;
+                Series.Add(seriesByIndex[channel.Index]);
             }
 
             // Count every channel the device will actually stream: each one active, and each
@@ -1170,44 +1208,34 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
-    /// Pull the latest sample off each active analog channel into its series.
-    /// Called on the UI thread by the render timer — reads the CURRENT
-    /// DataChannels (immune to the enable-time instance re-sync) and appends
-    /// only genuinely-new samples (dedup by the sample's device timestamp).
+    /// Re-arms the sample subscriptions on each active analog channel and judges the stream for
+    /// silence. Called on the UI thread by the render timer; reads the CURRENT DataChannels (immune
+    /// to the enable-time instance re-sync).
     /// </summary>
     /// <remarks>
-    /// This feeds the PLOT, and only the plot: it draws one point per channel per tick, so it
-    /// sees whatever value happened to be latest when the tick ran. <see cref="TotalSamples"/>
-    /// is no longer derived from it — see that property, and #120.
+    /// It no longer feeds the plot (#799). It used to append the LATEST sample of each channel per
+    /// 50 ms tick, timed by the tick. WiFi delivers frames in bursts, so a pause of more than five
+    /// ticks between bursts left no new point and the plot drew a false gap, and a UI stall drew a
+    /// diagonal. Each sample now goes into its series as it arrives, at its device time (see
+    /// <see cref="BeginCountingSamples"/>).
     /// </remarks>
     public void PollActiveSamples()
     {
         var device = _connected;
         if (device == null || !IsStreaming) { return; }
-        var seconds = Stopwatch.GetElapsedTime(_streamStartTimestamp).TotalSeconds;
         var monitored = 0;
         foreach (var channel in device.DataChannels)
         {
             if (channel.Type != ChannelType.Analog || channel.IsOutput) { continue; }
             if (!channel.IsActive) { continue; }
             monitored++;
-            // Re-arm the sample count against the CURRENT instance. Same reasoning as reading
-            // DataChannels fresh each tick: if the device re-synced its channel list, the
-            // subscription taken at stream start is on an object nothing writes to any more,
-            // and the count would silently stop. Idempotent, so this is a set lookup per
-            // channel per tick in the steady state. Ahead of the series lookup on purpose —
-            // an active channel is streaming and must be counted whether or not it is plotted.
+            // Re-arm the sample count and the plot feed against the CURRENT instance. Same
+            // reasoning as reading DataChannels fresh each tick: if the device re-synced its
+            // channel list, the subscriptions taken at stream start are on an object nothing
+            // writes to any more, and the count and the trace would silently stop. Idempotent, so
+            // this is a set lookup per channel per tick in the steady state. Every active channel
+            // is counted, whether or not it is plotted.
             CountSamplesFrom(channel);
-            if (!_seriesByIndex.TryGetValue(channel.Index, out var series)) { continue; }
-            var sample = channel.ActiveSample;
-            if (sample == null) { continue; }
-            var ticks = sample.TimestampTicks;
-            if (_lastTicksByIndex.TryGetValue(channel.Index, out var last) && last == ticks)
-            {
-                continue;   // same frame as last poll — don't plot it twice
-            }
-            _lastTicksByIndex[channel.Index] = ticks;
-            series.Append(sample.Value, seconds);
         }
 
         // Judge silence on EVERY poll, including ones that found no active channel (#358). This
@@ -1236,12 +1264,29 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
     /// lets that callback tell it is stale and drop its sample instead of crediting it to a
     /// stream it did not belong to.
     /// </remarks>
-    private void BeginCountingSamples()
+    private void BeginCountingSamples(IReadOnlyDictionary<int, ChannelSeries> seriesByIndex)
     {
         lock (_countedChannels)
         {
             var generation = Interlocked.Increment(ref _countingGeneration);
             var watchdog = _watchdog;
+            // Every published sample goes into its channel's series, at its DEVICE time since the
+            // first sample of this stream (#799). Device time, not arrival time: WiFi delivers in
+            // bursts, and a UI stall delays nothing here, so the plot's gap rule sees the real
+            // spacing of the samples. Published samples only (OnChannelUpdated): a sample the scale
+            // expression drops is not drawn, as it is not logged (#540). The map and the origin
+            // belong to this stream, so a stale callback cannot draw into the next one.
+            var origin = long.MinValue;
+            _plotHandler = (sender, sample) =>
+            {
+                if (Volatile.Read(ref _countingGeneration) != generation) { return; }
+                if (sender is not IChannel { Type: ChannelType.Analog } channel
+                    || !seriesByIndex.TryGetValue(channel.Index, out var series)) { return; }
+                var ticks = sample.TimestampTicks;
+                var start = Interlocked.CompareExchange(ref origin, ticks, long.MinValue);
+                if (start == long.MinValue) { start = ticks; }
+                series.Append(sample.Value, TimeSpan.FromTicks(ticks - start).TotalSeconds);
+            };
             _sampleHandler = (_, _) =>
             {
                 // Raised on the Core receive thread, once per channel per streaming frame —
@@ -1298,6 +1343,7 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
             if (_countedChannels.Add(channel))
             {
                 channel.SampleReceived += _sampleHandler;
+                if (_plotHandler != null) { channel.OnChannelUpdated += _plotHandler; }
             }
         }
     }
@@ -1316,12 +1362,15 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
             Interlocked.Increment(ref _countingGeneration);
             _watchdog.Stop();
             var handler = _sampleHandler;
+            var plotHandler = _plotHandler;
             _sampleHandler = null;
+            _plotHandler = null;
             if (handler != null)
             {
                 foreach (var channel in _countedChannels)
                 {
                     channel.SampleReceived -= handler;
+                    if (plotHandler != null) { channel.OnChannelUpdated -= plotHandler; }
                 }
             }
             _countedChannels.Clear();

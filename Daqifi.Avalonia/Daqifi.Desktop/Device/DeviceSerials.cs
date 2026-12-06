@@ -114,14 +114,23 @@ public static class DeviceSerials
     /// Only a value that is a plain base-10 number — the form of every serial Core reads from a
     /// connected device — is converted. Anything else (a USB descriptor string, a placeholder such
     /// as "Unknown", a test fixture) is returned unchanged. Null becomes the empty string, so a
-    /// binding shows a blank cell rather than nothing at all. Use it for the serial of a live device
-    /// or a profile only: the text alone does not show its format, so a logged session's serial is
-    /// shown as stored (see the class remarks).
+    /// binding shows a blank cell rather than nothing at all.
+    /// <para>
+    /// One digit-only form is hex already: 16 characters with a leading zero, as the firmware writes
+    /// an SD log's header serial (<c>"%016llX"</c>). A session imported before Core 2.0 stored that
+    /// text (<c>0000000000000400</c>). Core writes a decimal serial with no leading zero, so this form
+    /// is never a decimal serial, and it is shown unchanged (issue #836 review).
+    /// </para>
     /// </remarks>
     /// <param name="serial">The stored serial, normally decimal.</param>
     /// <returns>The display form of <paramref name="serial"/>.</returns>
     public static string ToDisplay(string? serial)
     {
+        if (serial is { Length: HexWidth } && serial[0] == '0' && serial.All(Uri.IsHexDigit))
+        {
+            return serial.ToUpperInvariant();
+        }
+
         if (ulong.TryParse(serial, NumberStyles.None, CultureInfo.InvariantCulture, out var value))
         {
             return value.ToString("X" + HexWidth, CultureInfo.InvariantCulture);

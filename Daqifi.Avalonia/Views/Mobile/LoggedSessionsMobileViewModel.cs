@@ -123,6 +123,14 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     /// single-timestamp value-spread helper (which takes the factory directly).</summary>
     private IDbContextFactory<LoggingContext>? _factory;
 
+    /// <summary>
+    /// Orders the list newest first, so the recording just made is the top row (issue #836): the
+    /// latest start first, and of two with the same start the one stored last. The snapshot comes
+    /// in ID order, which put the oldest session at the top and the new one under all the others.
+    /// </summary>
+    internal static IEnumerable<LoggingSession> SortNewestFirst(IEnumerable<LoggingSession> sessions) =>
+        sessions.OrderByDescending(s => s.SessionStart).ThenByDescending(s => s.ID);
+
     /// <summary>Reads the committed session list. A pure SELECT; see <see cref="LoadSessionsAsync"/>.</summary>
     private readonly Func<IReadOnlyList<LoggingSession>> _loadSnapshot;
 
@@ -242,7 +250,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             await _invokeOnUiAsync(() =>
             {
                 Sessions.Clear();
-                foreach (var session in loaded)
+                foreach (var session in SortNewestFirst(loaded))
                 {
                     Sessions.Add(session);
                 }

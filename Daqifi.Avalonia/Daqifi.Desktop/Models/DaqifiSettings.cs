@@ -14,8 +14,8 @@ using System.Xml.Linq;
 namespace Daqifi.Desktop.Models;
 
 /// <summary>
-/// The app's own settings — the CSV delimiter and the last streaming rate the user chose (#770) —
-/// and the file they live in.
+/// The app's own settings — the CSV delimiter, the last streaming rate the user chose (#770) and
+/// the WiFi devices that connected last (#837) — and the file they live in.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -114,6 +114,15 @@ public class DaqifiSettings
     /// the rule <see cref="Daqifi.Desktop.Device.DeviceSerials.SameDevice"/> uses.
     /// </summary>
     private readonly Dictionary<string, int> _streamingFrequencyBySerial = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>How many WiFi devices <see cref="RecentWifiDevices"/> keeps (issue #837).</summary>
+    internal const int MaxRecentWifiDevices = 5;
+
+    /// <summary>
+    /// The WiFi devices that connected last, the most recent first, one entry per serial number.
+    /// Guarded by itself, for the same reason as <see cref="_streamingFrequencyLock"/>.
+    /// </summary>
+    private readonly List<RecentWifiDevice> _recentWifiDevices = [];
     #endregion
 
     #region Properties
@@ -318,6 +327,47 @@ public class DaqifiSettings
         SaveSettings();
     }
 
+    /// <summary>
+    /// The WiFi devices that connected last, the most recent first, at most
+    /// <see cref="MaxRecentWifiDevices"/> (issue #837). A WiFi scan probes each one by unicast.
+    /// </summary>
+    /// <remarks>Downstream addition, so no <c>@port</c> marker.</remarks>
+    internal IReadOnlyList<RecentWifiDevice> RecentWifiDevices
+    {
+        get
+        {
+            lock (_recentWifiDevices)
+            {
+                return [.. _recentWifiDevices];
+            }
+        }
+    }
+
+    /// <summary>
+    /// Records a WiFi device that has just connected, in place of an older entry with the same
+    /// serial number, drops the oldest entry past <see cref="MaxRecentWifiDevices"/>, and saves
+    /// (issue #837). Best effort: a failed save is logged, and the entry is still used for this
+    /// session.
+    /// </summary>
+    /// <remarks>Downstream addition, so no <c>@port</c> marker.</remarks>
+    internal void RememberRecentWifiDevice(RecentWifiDevice device)
+    {
+        ArgumentNullException.ThrowIfNull(device);
+
+        lock (_recentWifiDevices)
+        {
+            _recentWifiDevices.RemoveAll(entry =>
+                string.Equals(entry.SerialNumber, device.SerialNumber, StringComparison.OrdinalIgnoreCase));
+            _recentWifiDevices.Insert(0, device);
+            if (_recentWifiDevices.Count > MaxRecentWifiDevices)
+            {
+                _recentWifiDevices.RemoveRange(MaxRecentWifiDevices, _recentWifiDevices.Count - MaxRecentWifiDevices);
+            }
+        }
+
+        SaveSettings();
+    }
+
     private void RaiseIfChanged(string previous)
     {
         if (_csvDelimiter != previous)
@@ -376,7 +426,9 @@ public class DaqifiSettings
                 _csvDelimiterIsFirstLaunchDefault = stored.ChosenByUser == false;
             }
 
-            LoadStreamingFrequencies(LoadSettingsElement(_settingsXmlPath));
+            var settings = LoadSettingsElement(_settingsXmlPath);
+            LoadStreamingFrequencies(settings);
+            LoadRecentWifiDevices(settings);
         }
         catch (Exception ex) when (IsUnreadableContent(ex))
         {
@@ -593,6 +645,74 @@ public class DaqifiSettings
         }
     }
 
+    /// <summary>
+    /// Reads the recent WiFi devices (issue #837) from a settings file's root element. A file from
+    /// an earlier build has none, which is not damage. An entry without a serial number, a valid IP
+    /// address, a TCP port or a time is skipped, so a hand-edited entry cannot make the file
+    /// unreadable or send a probe to an address that is not one.
+    /// </summary>
+    private void LoadRecentWifiDevices(XElement? settings)
+    {
+        if (settings?.Element(RecentWifiDevicesElement) is not { } recent)
+        {
+            return;
+        }
+
+        var loaded = new List<RecentWifiDevice>();
+        foreach (var device in recent.Elements(DeviceElement))
+        {
+            var serial = (string?)device.Attribute(SerialAttribute);
+            var ip = (string?)device.Attribute(IpAttribute);
+            if (string.IsNullOrWhiteSpace(serial)
+                || !System.Net.IPAddress.TryParse(ip, out _)
+                || !int.TryParse((string?)device.Attribute(PortAttribute), NumberStyles.None, CultureInfo.InvariantCulture, out var port)
+                || port is < 1 or > 65535
+                || !DateTime.TryParse((string?)device.Attribute(LastConnectedAttribute), CultureInfo.InvariantCulture,
+                    DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var lastConnected)
+                || loaded.Any(entry => string.Equals(entry.SerialNumber, serial, StringComparison.OrdinalIgnoreCase)))
+            {
+                continue;
+            }
+
+            loaded.Add(new RecentWifiDevice(serial, (string?)device.Attribute(LabelAttribute) ?? string.Empty, ip!, port, lastConnected));
+        }
+
+        lock (_recentWifiDevices)
+        {
+            _recentWifiDevices.Clear();
+            _recentWifiDevices.AddRange(loaded.OrderByDescending(entry => entry.LastConnectedUtc).Take(MaxRecentWifiDevices));
+        }
+    }
+
+    /// <summary>
+    /// The recent WiFi devices as the element <see cref="LoadRecentWifiDevices"/> reads; <c>null</c>
+    /// when there are none, so a file stays as it was until a WiFi device connects.
+    /// </summary>
+    private XElement? RecentWifiDevicesToXml()
+    {
+        lock (_recentWifiDevices)
+        {
+            if (_recentWifiDevices.Count == 0)
+            {
+                return null;
+            }
+
+            return new XElement(RecentWifiDevicesElement,
+                _recentWifiDevices.Select(entry => new XElement(DeviceElement,
+                    new XAttribute(SerialAttribute, entry.SerialNumber),
+                    new XAttribute(LabelAttribute, entry.Label),
+                    new XAttribute(IpAttribute, entry.IpAddress),
+                    new XAttribute(PortAttribute, entry.Port.ToString(CultureInfo.InvariantCulture)),
+                    new XAttribute(LastConnectedAttribute, entry.LastConnectedUtc.ToString("O", CultureInfo.InvariantCulture)))));
+        }
+    }
+
+    private const string RecentWifiDevicesElement = "RecentWifiDevices";
+    private const string LabelAttribute = "label";
+    private const string IpAttribute = "ip";
+    private const string PortAttribute = "port";
+    private const string LastConnectedAttribute = "lastConnectedUtc";
+
     private const string StreamingFrequenciesElement = "StreamingFrequencies";
     private const string LastChosenAttribute = "lastChosenHz";
     private const string DeviceElement = "Device";
@@ -681,6 +801,7 @@ public class DaqifiSettings
         var xml = new XElement("DAQifiSettings");
         xml.Add(new XElement("CsvDelimiter", new XAttribute(ChosenByUserAttribute, chosenByUser), delimiter));
         xml.Add(StreamingFrequenciesToXml());
+        xml.Add(RecentWifiDevicesToXml());
 
         // Through a temporary file, because XElement.Save truncates its target first: a power
         // cut, a full disk or a crash part-way through that write is exactly how the unreadable

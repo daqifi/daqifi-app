@@ -397,7 +397,9 @@ public partial class LoggingManager : ObservableObject
                 // Shared with SdCardSessionImporter — see SessionIdAllocator for why the ID has to
                 // clear all three related tables and not just Sessions.
                 var newId = SessionIdAllocator.NextSessionId(context);
-                var name = $"Session_{newId}";
+                // "Session 1", "Session 2" …, not the ID: the first ID is 0 and an SD import takes
+                // IDs too (issue #836).
+                var name = DefaultSessionName.Next(context);
 
                 // A fresh object, assigned to Session only once it is saved (#519). Adding the
                 // previous run's object instead would attach that run's metadata, which collides
@@ -1140,6 +1142,8 @@ public partial class LoggingManager : ObservableObject
                 LoggingSessionID = sessionId,
                 DeviceSerialNo = device.DeviceSerialNo,
                 DeviceName = device.Name ?? string.Empty,
+                // The name the live screens show, kept for Logged Data (issue #836).
+                DeviceLabel = device.ShortLabel,
                 SamplingFrequencyHz = device.StreamingFrequency,
                 // After FixRecordedNames, so each name is the one this device's samples will carry.
                 Channels = SessionDeviceMetadata.SerializeChannels(subscribedChannelsSnapshot

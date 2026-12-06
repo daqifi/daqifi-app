@@ -748,7 +748,7 @@
                                                                        FontSize="11"
                                                                        Foreground="{DynamicResource TextSecondary}"
                                                                        VerticalAlignment="Center"/>
-                                                            <TextBlock Text="{Binding TruncatedSerialNo}"
+                                                            <TextBlock Text="{Binding DeviceLabel}"
                                                                        FontSize="9"
                                                                        Margin="5,0,0,0"
                                                                        Foreground="{DynamicResource TextTertiary}"
@@ -805,8 +805,8 @@
                                                        FontWeight="SemiBold"
                                                        Foreground="{DynamicResource TextTertiary}"
                                                        Margin="0,0,0,4"
-                                                       ToolTip.Tip="{Binding DeviceSerialNo}">
-                                                <Run Text="{Binding TruncatedSerialNo, Mode=OneWay}"/>
+                                                       ToolTip.Tip="{Binding SerialDisplay}">
+                                                <Run Text="{Binding DeviceLabel, Mode=OneWay}"/>
                                             </TextBlock>
                                             <ItemsControl ItemsSource="{Binding Channels}">
                                                 <ItemsControl.ItemsPanel>

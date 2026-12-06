@@ -1,3 +1,4 @@
+using System.Xml.Linq;
 using Xunit;
 
 namespace Daqifi.Avalonia.Tests.Views;
@@ -33,4 +34,74 @@ public class LiveGraphPaneBindingTests
 
     [Fact]
     public void The_view_opens_no_escape_hatch() => BindingFacts.AssertNoEscapeHatch(View);
+
+    /// <summary>
+    /// Issue #835: each empty-state button runs its command and sits under the visibility gates of
+    /// its own state, and only that state. CHOOSE CHANNELS and START WITH AI0 show when no input
+    /// channel is on; START shows when one is on; none of them shows during a session. The rendered
+    /// result is checked end to end by the HeadlessBench LIVE-FIRST row; this pins the markup, so a
+    /// button moved into the wrong panel fails here without a run of the rig.
+    /// </summary>
+    [Theory]
+    [InlineData("ChooseChannelsButtonLiveGraph", "{Binding ChooseChannelsCommand}", "{Binding !ActiveInputChannels.Count}")]
+    [InlineData("StartWithAi0ButtonLiveGraph", "{Binding StartWithFirstChannelCommand}", "{Binding !ActiveInputChannels.Count}")]
+    [InlineData("StartLiveViewButtonLiveGraph", "{Binding StartLiveViewCommand}", "{Binding !!ActiveInputChannels.Count}")]
+    public void Each_empty_state_button_runs_its_command_in_its_own_state(string automationId, string command, string channelGate)
+    {
+        var button = EmptyStateButton(automationId);
+        Assert.Equal(command, (string?)button.Attribute("Command"));
+
+        var gates = button.Ancestors()
+            .Select(a => (string?)a.Attribute("IsVisible"))
+            .OfType<string>()
+            .ToList();
+        Assert.Contains(channelGate, gates);
+        Assert.Contains("{Binding !IsLogging}", gates);
+        Assert.Contains("{Binding !!ConnectedDevices.Count}", gates);
+    }
+
+    /// <summary>
+    /// The live view needs a logging session, so a button that starts it must say that it records
+    /// one (#835): the START label, and the accessible name of both start buttons.
+    /// </summary>
+    [Theory]
+    [InlineData("StartWithAi0ButtonLiveGraph")]
+    [InlineData("StartLiveViewButtonLiveGraph")]
+    public void A_button_that_starts_the_live_view_says_it_records_a_session(string automationId)
+    {
+        var name = (string?)EmptyStateButton(automationId).Attribute(AutomationName);
+        Assert.NotNull(name);
+        Assert.Contains("Records a session", name, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_start_label_says_it_records_a_session() =>
+        Assert.Contains("RECORDS A SESSION",
+            (string?)EmptyStateButton("StartLiveViewButtonLiveGraph").Attribute("Content"),
+            StringComparison.Ordinal);
+
+    /// <summary>
+    /// In Log to Device mode the start buttons switch the mode first (review of #839), and the
+    /// empty state says so, only in that mode and only while no session runs.
+    /// </summary>
+    [Fact]
+    public void The_mode_switch_is_announced_only_in_Log_to_Device_mode()
+    {
+        var note = XDocument.Parse(BindingFacts.Source(View)).Descendants()
+            .Single(e => e.Name.LocalName == "TextBlock"
+                         && ((string?)e.Attribute("Text"))?.StartsWith("Logging mode is Log to Device.", StringComparison.Ordinal) == true);
+        var paths = note.Descendants().Where(e => e.Name.LocalName == "Binding")
+            .Select(b => (string?)b.Attribute("Path"))
+            .ToList();
+        Assert.Equal(["IsLogToDeviceMode", "!IsLogging"], paths);
+        Assert.Contains("{Binding !!ConnectedDevices.Count}",
+            note.Ancestors().Select(a => (string?)a.Attribute("IsVisible")).OfType<string>());
+    }
+
+    private static readonly XName AutomationName = "AutomationProperties.Name";
+
+    private static XElement EmptyStateButton(string automationId) =>
+        XDocument.Parse(BindingFacts.Source(View)).Descendants()
+            .Single(e => e.Name.LocalName == "Button"
+                         && (string?)e.Attribute("AutomationProperties.AutomationId") == automationId);
 }
