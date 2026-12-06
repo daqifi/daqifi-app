@@ -183,6 +183,13 @@ public partial class ProfilesPaneViewModel : ObservableObject
     public const string LoggingActiveNotice = "Stop streaming to change the active profile.";
 
     /// <summary>
+    /// What the pane says when a profile is clicked while the phone shell starts a device off the
+    /// UI thread (#887, review of PR #891).
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    public const string StreamStartingNotice = "The stream is starting. Stop it to change the active profile.";
+
+    /// <summary>
     /// What the pane says when a profile is turned off and a device that it turned on is no longer
     /// connected. Nothing else is changed in that device's place (PR #678 review).
     /// </summary>
@@ -566,9 +573,23 @@ public partial class ProfilesPaneViewModel : ObservableObject
     /// to be a breadcrumb and nothing else, so a click mid-session looked like a broken profile
     /// (#520).
     /// </summary>
+    /// <remarks>
+    /// Also refused while the phone shell starts a device (<see cref="StreamStartInProgress"/>): the
+    /// shell has already chosen the channels and the rate it streams, so a profile that changed them
+    /// then would make the stream differ from what the shell shows (review of PR #891). A phone
+    /// stream without a recording does not set <see cref="LoggingManager.Active"/>.
+    /// </remarks>
     // Downstream-only: no upstream counterpart.
     private bool RefusedWhileLogging()
     {
+        if (StreamStartInProgress.IsActive)
+        {
+            _logger.AddBreadcrumb("profile", "Blocked activate while a stream starts");
+            Notice = StreamStartingNotice;
+            if (IsDrawerOpen) DrawerError = StreamStartingNotice;
+            return true;
+        }
+
         if (!LoggingManager.Instance.Active) return false;
 
         _logger.AddBreadcrumb("profile", "Blocked activate while logging active");

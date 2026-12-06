@@ -314,8 +314,10 @@
 					           Foreground="{DynamicResource TextTertiary}" />
 				</Grid>
 
-				<!-- Channel + sample-rate picker: shown once connected, before streaming -->
+				<!-- Channel + sample-rate picker: shown once connected, before streaming. Disabled
+				     while the device starts (#887): a change then would race the start. -->
 				<Border IsVisible="{Binding ShowChannelSelector}"
+				        IsEnabled="{Binding !IsStartingStream}"
 				        Background="{DynamicResource SurfaceRaised}"
 				        BorderBrush="{DynamicResource BorderDim}" BorderThickness="1"
 				        CornerRadius="12" Padding="14,12" Margin="0,0,0,10">
@@ -419,10 +421,10 @@
 					<StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8">
 						<i:Icon Value="mdi-chart-line-variant" FontSize="34"
 						        Foreground="{DynamicResource TextTertiary}" HorizontalAlignment="Center" />
-						<TextBlock Text="No channels streaming"
+						<TextBlock Text="{Binding PlotPlaceholderTitle}"
 						           FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold"
 						           Foreground="{DynamicResource TextSecondary}" HorizontalAlignment="Center" />
-						<TextBlock Text="Connect a device and start streaming to see live data."
+						<TextBlock Text="{Binding PlotPlaceholderDetail}"
 						           FontSize="{DynamicResource FontSizeCaption}"
 						           Foreground="{DynamicResource TextTertiary}"
 						           HorizontalAlignment="Center" TextAlignment="Center"
