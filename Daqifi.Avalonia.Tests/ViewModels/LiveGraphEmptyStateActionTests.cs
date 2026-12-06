@@ -66,16 +66,22 @@ public sealed class LiveGraphEmptyStateActionTests : IDisposable
         Assert.Equal(DaqifiViewModel.ChannelsTabIndex, _viewModel.SelectedIndex);
     }
 
-    /// <summary>START does what the LOGGING switch does: a session opens and the device streams.</summary>
+    /// <summary>
+    /// START does what the header's START does (#845): the device streams to the live plot, and no
+    /// session opens.
+    /// </summary>
     [Fact]
-    public void StartLiveView_StartsTheSessionAndTheStream()
+    public void StartLiveView_StartsAPreviewThatRecordsNothing()
     {
         var device = AConnectedDevice("Nq1-START", 0);
 
         _viewModel.StartLiveViewCommand.Execute(null);
 
         Assert.True(_viewModel.IsLogging);
+        Assert.True(_viewModel.IsPreviewing);
+        Assert.False(_viewModel.IsRecording);
         Assert.True(LoggingManager.Instance.Active);
+        Assert.False(LoggingManager.Instance.IsRecording);
         Assert.Contains("InitializeStreaming", device.Commands);
     }
 
@@ -95,7 +101,8 @@ public sealed class LiveGraphEmptyStateActionTests : IDisposable
 
     /// <summary>
     /// The one-click path. AI0 alone is enabled on the device and subscribed, the way a click on its
-    /// Channels tile does it, and then the session starts — so its samples reach the live plot.
+    /// Channels tile does it, and then a live preview starts (#845) — so its samples reach the live
+    /// plot and no session is recorded.
     /// </summary>
     [Fact]
     public void StartWithFirstChannel_TurnsOnAi0OnlyAndStarts()
@@ -108,7 +115,9 @@ public sealed class LiveGraphEmptyStateActionTests : IDisposable
         Assert.Equal([ai0], device.AddedChannels);
         Assert.Equal([ai0], LoggingManager.Instance.SubscribedChannels);
         Assert.True(_viewModel.IsLogging);
+        Assert.True(_viewModel.IsPreviewing);
         Assert.True(LoggingManager.Instance.Active);
+        Assert.False(LoggingManager.Instance.IsRecording);
         Assert.Contains("InitializeStreaming", device.Commands);
         Assert.Equal(DaqifiViewModel.LiveGraphTabIndex, _viewModel.SelectedIndex);
     }

@@ -25,9 +25,9 @@ internal static partial class HeadlessBench
 
     /// <summary>
     /// LIVE-FIRST, three checks, all on Live Graph with a fresh connect:
-    /// <c>works</c> — one click on START WITH AI0 turns AI0 (and only AI0) on, starts the session,
+    /// <c>works</c> — one click on START WITH AI0 turns AI0 (and only AI0) on, starts a live preview (no session, #845),
     /// and the samples that follow are drawn; <c>start</c> — with a channel on and no session, the
-    /// empty state offers START and hides the no-channel buttons, and one click starts the session;
+    /// empty state offers START and hides the no-channel buttons, and one click starts a preview;
     /// <c>choose</c> — CHOOSE CHANNELS opens the Channels tab.
     /// </summary>
     /// <remarks>
@@ -80,12 +80,12 @@ internal static partial class HeadlessBench
 
             Step(1, "LIVE-FIRST", "works",
                  noChannel is { Choose: true, StartWithAi0: true, Start: false } && plotShownNoChannel == false
-                     && clicks == 1 && started && onlyAi0 && shell.IsLogging && shell.SelectedIndex == LiveGraphTabIndex
+                     && clicks == 1 && started && onlyAi0 && shell.IsLogging && shell.IsPreviewing && shell.SelectedIndex == LiveGraphTabIndex
                      && points > 0 && plotShownStreaming == true
                      && streamingButtons is { Choose: false, StartWithAi0: false, Start: false },
                  $"after connect, no channel on: {noChannel} (plot shown={Shown(plotShownNoChannel)}, " +
                  $"shot {noChannelShot}); START WITH AI0 click {landed}; {clicks} click(s); " +
-                 $"session started={started}; AI0 active={ai0.IsActive}, AI1 active={ai1.IsActive}, " +
+                 $"stream started={started}, preview (no session)={shell.IsPreviewing}; AI0 active={ai0.IsActive}, AI1 active={ai1.IsActive}, " +
                  $"{subscribed.Count} subscribed channel(s); still on tab {shell.SelectedIndex}; " +
                  $"{points} live plot point(s), plot shown={Shown(plotShownStreaming)}; " +
                  $"empty-state buttons while streaming: {streamingButtons}",
@@ -113,10 +113,10 @@ internal static partial class HeadlessBench
 
             Step(1, "LIVE-FIRST", "start",
                  channelOn is { Choose: false, StartWithAi0: false, Start: true }
-                     && restarted && shell.IsLogging && ai0.IsActive && !ai1.IsActive
+                     && restarted && shell.IsLogging && shell.IsPreviewing && ai0.IsActive && !ai1.IsActive
                      && afterStart is { Start: false } && waitingShown == true,
                  $"channel on, no session: {channelOn} (shot {channelOnShot}); START click {startLanded}; " +
-                 $"session started={restarted}; then {afterStart}, 'waiting' shown={Shown(waitingShown)}",
+                 $"stream started={restarted}, preview (no session)={shell.IsPreviewing}; then {afterStart}, 'waiting' shown={Shown(waitingShown)}",
                  Capture(main, "t1-firsttrace-started"));
 
             // ---- choose: back to "no channel on", then CHOOSE CHANNELS.

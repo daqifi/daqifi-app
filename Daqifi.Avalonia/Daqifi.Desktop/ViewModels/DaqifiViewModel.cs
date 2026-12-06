@@ -365,7 +365,13 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     public SummaryLogger SummaryLogger { get; private set; }
 
     /// <summary>
-    /// Gets or sets whether a logging session is active.
+    /// Gets or sets whether a run is on: the devices stream to the app (a preview or a recording,
+    /// see <see cref="IsRecording"/>), or log to their SD cards. The channel, rate, mode and profile
+    /// locks read this, because the device streams in a preview too (#845).
+    /// <para>
+    /// A start records unless <see cref="ToggleStreamCommand"/> asked for a preview, so every
+    /// older writer of this property (the bench rig, the tests) still starts a recording.
+    /// </para>
     /// <para>
     /// The getter returns true if the user has toggled logging on, OR if any connected
     /// device reports it is actively logging to its SD card. Reading from device state
@@ -393,8 +399,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         {
             // Pre-logging disk-space gate lives in the coordinator: it blocks the start (and shows the
             // appropriate dialog) when the disk is critically low, or warns when low-but-not-critical.
+            // A preview writes nothing to the disk, so only a recording start is gated (#845).
             var preSessionWarningShown = false;
-            if (value && _diskSpaceCoordinator != null)
+            if (value && !_isPreview && _diskSpaceCoordinator != null)
             {
                 var decision = _diskSpaceCoordinator.EvaluateStartLogging();
                 if (!decision.CanStart)
@@ -414,6 +421,12 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             // change notification — without it the label goes stale (toggle reads On
             // while the label still says "LOGGING OFF").
             OnPropertyChanged(nameof(IsLogging));
+            if (value)
+            {
+                // Before Active: the start reads it to decide whether to open a session (#845).
+                // A stop needs no write, because LoggingManager puts it back to false itself.
+                LoggingManager.Instance.IsPreview = _isPreview;
+            }
             LoggingManager.Instance.Active = value;
 
             // A start that could not create its session row reports it here rather than throwing,
@@ -425,6 +438,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             {
                 LoggingManager.Instance.Active = false;
                 _isLogging = false;
+                EndRunState();
                 OnPropertyChanged(nameof(IsLogging));
                 ReportLoggingCouldNotStart(sessionStartFailure);
                 return;
@@ -439,7 +453,10 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             // mid-session. Same ground as #183, one loop further down.
             if (_isLogging)
             {
-                _diskSpaceCoordinator?.StartMonitoring(suppressInitialWarning: preSessionWarningShown);
+                if (!_isPreview)
+                {
+                    _diskSpaceCoordinator?.StartMonitoring(suppressInitialWarning: preSessionWarningShown);
+                }
 
                 var start = LoggingFleet.Start(ConnectedDevices, _appLogger);
 
@@ -471,6 +488,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                     _diskSpaceCoordinator?.StopMonitoring();
                     LoggingManager.Instance.Active = false;
                     _isLogging = false;
+                    EndRunState();
                     OnPropertyChanged(nameof(IsLogging));
                     OnPropertyChanged(nameof(IsSdCardLoggingActive));
                     ReportLoggingProblem(
@@ -493,6 +511,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             else
             {
                 _diskSpaceCoordinator?.StopMonitoring();
+                EndRunState();
 
                 var stop = LoggingFleet.Stop(ConnectedDevices, _appLogger);
 
@@ -525,6 +544,157 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             OnPropertyChanged(nameof(IsSdCardLoggingActive));
             RefreshCanToggleLogging();
         }
+    }
+
+    /// <summary>
+    /// The current or next stream run is a preview: it feeds the live plot and records nothing
+    /// (#845). Mirrors <see cref="LoggingManager.IsPreview"/>, which this view model is the desktop's
+    /// only writer of; kept here so the getters below never reach the singleton.
+    /// </summary>
+    private bool _isPreview;
+
+    /// <summary>
+    /// The recording was switched on during a preview, so switching it off goes back to that
+    /// preview. A recording started from idle stops the stream when it ends, as LOGGING always did.
+    /// </summary>
+    private bool _recordingReturnsToPreview;
+
+    /// <summary>Clears the run's preview state. Every path that ends a run calls it.</summary>
+    private void EndRunState()
+    {
+        _isPreview = false;
+        _recordingReturnsToPreview = false;
+    }
+
+    /// <summary>
+    /// True while the run records (#845): a stream with a session open, or a device logging to its
+    /// SD card. The REC switch in the Live Graph header and Ctrl/Cmd+L write it.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Switching it on from idle starts the stream and records from the first sample: what the
+    /// LOGGING switch always did. Switching that recording off stops the stream as well, so a user
+    /// who never presses START sees the same app as before.
+    /// </para>
+    /// <para>
+    /// Switching it on during a preview opens a session from that moment, and switching it off
+    /// again closes the session and goes back to the preview. The stream does not stop.
+    /// </para>
+    /// </remarks>
+    public bool IsRecording
+    {
+        get => IsLogging && !_isPreview;
+        set
+        {
+            if (value == IsRecording)
+            {
+                OnPropertyChanged();
+                return;
+            }
+
+            if (!IsLogging)
+            {
+                // From idle: the stream and the session start together.
+                EndRunState();
+                IsLogging = true;
+                return;
+            }
+
+            if (value)
+            {
+                StartRecordingDuringPreview();
+            }
+            else if (_recordingReturnsToPreview)
+            {
+                StopRecordingKeepStreaming();
+            }
+            else
+            {
+                IsLogging = false;
+            }
+        }
+    }
+
+    /// <summary>
+    /// True while a stream runs as a preview, with nothing recorded. The header's LIVE chip.
+    /// </summary>
+    public bool IsPreviewing => IsLogging && _isPreview;
+
+    /// <summary>
+    /// Opens a session in the stream that is running, from this moment (#845). The same disk-space
+    /// gate and monitor as a recording start from idle; the same report when the session row
+    /// cannot be written, after which the preview continues.
+    /// </summary>
+    private void StartRecordingDuringPreview()
+    {
+        var suppressInitialWarning = false;
+        if (_diskSpaceCoordinator != null)
+        {
+            var decision = _diskSpaceCoordinator.EvaluateStartLogging();
+            if (!decision.CanStart)
+            {
+                OnPropertyChanged(nameof(IsRecording));
+                return;
+            }
+
+            suppressInitialWarning = decision.SuppressInitialWarning;
+        }
+
+        _isPreview = false;
+        LoggingManager.Instance.IsPreview = false;
+        if (LoggingManager.Instance.SessionStartFailure is { } failure)
+        {
+            _isPreview = true;
+            LoggingManager.Instance.IsPreview = true;
+            RaiseRunStateChanged();
+            ReportLoggingCouldNotStart(failure);
+            return;
+        }
+
+        _recordingReturnsToPreview = true;
+        _diskSpaceCoordinator?.StartMonitoring(suppressInitialWarning);
+        RaiseRunStateChanged();
+    }
+
+    /// <summary>Closes the session and keeps the stream running as a preview (#845).</summary>
+    private void StopRecordingKeepStreaming()
+    {
+        _diskSpaceCoordinator?.StopMonitoring();
+        _isPreview = true;
+        _recordingReturnsToPreview = false;
+        LoggingManager.Instance.IsPreview = true;
+        RaiseRunStateChanged();
+    }
+
+    private void RaiseRunStateChanged()
+    {
+        OnPropertyChanged(nameof(IsRecording));
+        OnPropertyChanged(nameof(IsPreviewing));
+    }
+
+    /// <summary>
+    /// The Live Graph header's START/STOP button (#845). START streams to the live plot with no
+    /// session; STOP ends the run, and closes the session if one is recording.
+    /// </summary>
+    /// <remarks>
+    /// Not in Log to Device mode: the samples stay on the device's SD card, so there is nothing to
+    /// preview, and the header hides the button.
+    /// </remarks>
+    [RelayCommand]
+    private void ToggleStream()
+    {
+        if (IsLogging)
+        {
+            IsLogging = false;
+            return;
+        }
+
+        if (IsLogToDeviceMode)
+        {
+            return;
+        }
+
+        StartPreview();
     }
 
     /// <summary>
@@ -989,7 +1159,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                     OnPropertyChanged(nameof(IsLogToDeviceMode));
                     ReportLoggingProblem(
                         "Cannot Change Logging Mode",
-                        "Stop logging before you change the logging mode.");
+                        "Stop streaming before you change the logging mode.");
                     return;
                 }
 
@@ -1501,7 +1671,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     [RelayCommand(CanExecute = nameof(CanUseShortcut))]
     private void OpenAppSettings() => IsAppSettingsOpen = true;
 
-    /// <summary>Ctrl/Cmd+L: what a click on the logging toggle does, and only when it is enabled.</summary>
+    /// <summary>Ctrl/Cmd+L: what a click on the REC switch does, and only when it is enabled.</summary>
     /// <remarks>
     /// Once per press. A held key repeats its key-down, and each repeat would flip the run again: a
     /// held shortcut could end with logging off, or split one run into several sessions. So the
@@ -1511,7 +1681,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     private void ToggleLogging()
     {
         _toggleLoggingKeyHeld = true;
-        IsLogging = !IsLogging;
+        IsRecording = !IsRecording;
     }
 
     private bool _toggleLoggingKeyHeld;
@@ -1550,9 +1720,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
     #region Live Graph empty-state actions (issue #835)
     // Downstream-only: upstream's empty states are text. Each button does what the user would
-    // otherwise do on another tab or with the LOGGING switch, so a new user gets from "connected"
-    // to a live trace without leaving Live Graph. The live view needs a logging session (the plot
-    // is fed by LoggingManager's session), so the buttons that start it say that they record one.
+    // otherwise do on another tab or with the header's START button, so a new user gets from
+    // "connected" to a live trace without leaving Live Graph. Since #845 the buttons start a live
+    // preview, which records nothing; the REC switch records.
 
     /// <summary>The <see cref="SelectedIndex"/> of the Channels tab in <c>MainWindow.axaml</c>.</summary>
     internal const int ChannelsTabIndex = 2;
@@ -1565,20 +1735,26 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     internal const string StreamToAppMode = "Stream to App";
 
     /// <summary>
-    /// START: what turning the LOGGING switch on does, in Stream to App mode.
+    /// START LIVE PREVIEW: what the header's START button does, in Stream to App mode (#845).
     /// </summary>
     /// <remarks>
-    /// The button promises live data. In Log to Device mode the LOGGING switch records on the SD
-    /// card, and nothing reaches the plot or Logged Data, so the mode is switched first (review of
-    /// #839). The empty state says it will do that.
+    /// The button promises live data. In Log to Device mode no sample reaches the plot, so the mode
+    /// is switched first (review of #839). The empty state says it will do that.
     /// </remarks>
     [RelayCommand]
     private void StartLiveView()
     {
         if (!IsLogging && SwitchToStreamToApp())
         {
-            IsLogging = true;
+            StartPreview();
         }
+    }
+
+    /// <summary>Starts a stream that feeds the live plot and records nothing (#845).</summary>
+    private void StartPreview()
+    {
+        _isPreview = true;
+        IsLogging = true;
     }
 
     /// <summary>
@@ -1598,7 +1774,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
     /// <summary>
     /// START WITH AI0: turns on analog input 0 of the first connected device that has one, the way
-    /// a click on its Channels tile does, and then starts the live view. With no such input it opens
+    /// a click on its Channels tile does, and then starts a live preview. With no such input it opens
     /// the Channels tab instead, and changes nothing.
     /// </summary>
     /// <remarks>
@@ -1635,7 +1811,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         }
 
         LoggingManager.Instance.Subscribe(ai0);
-        IsLogging = true;
+        StartPreview();
     }
     #endregion
 
@@ -2991,9 +3167,18 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         base.OnPropertyChanged(e);
         if (e.PropertyName == nameof(IsLogging))
         {
+            // Both derive from IsLogging, so every path that announces it announces them too.
+            RaiseRunStateChanged();
+            UpdateLoggingElapsedTimer();
+        }
+        else if (e.PropertyName == nameof(IsRecording))
+        {
             UpdateLoggingElapsedTimer();
         }
     }
+
+    /// <summary>Whether the elapsed clock counts a recording (true) or a preview (false).</summary>
+    private bool _elapsedCountsRecording;
 
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.UpdateSdLoggingTimer
     private void UpdateLoggingElapsedTimer()
@@ -3002,9 +3187,18 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         if (active && _loggingElapsedTimer == null)
         {
             _loggingStartedAt = LoggingClock.GetTimestamp();
+            _elapsedCountsRecording = IsRecording;
             _loggingElapsedTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
             _loggingElapsedTimer.Tick += OnLoggingElapsedTimerTick;
             _loggingElapsedTimer.Start();
+            OnPropertyChanged(nameof(LoggingElapsed));
+        }
+        else if (active && IsRecording != _elapsedCountsRecording)
+        {
+            // Record on or off during a stream (#845): ELAPSED counts the state the header shows,
+            // so a recording's clock starts at zero, as its session does.
+            _loggingStartedAt = LoggingClock.GetTimestamp();
+            _elapsedCountsRecording = IsRecording;
             OnPropertyChanged(nameof(LoggingElapsed));
         }
         else if (!active && _loggingElapsedTimer != null)
@@ -3233,7 +3427,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     internal UpdateBlocker CurrentUpdateBlocker()
     {
         // A stopped session is still being saved for a moment afterwards, in the background.
-        if (IsLogging || LoggingManager.Instance.IsSavingSession)
+        // IsRecording, not IsLogging (#845): a restart loses nothing of a preview.
+        if (IsRecording || LoggingManager.Instance.IsSavingSession)
         {
             return UpdateBlocker.Logging;
         }
@@ -3699,7 +3894,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
     /// <summary>True while logging is active. Sourced from <see cref="LoggingManager"/>.</summary>
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ILoggingSessionListHost.IsLoggingActive
-    bool ILoggingSessionListHost.IsLoggingActive => LoggingManager.Instance.Active;
+    // IsRecording, not Active (#845): a preview writes no row, so DELETE ALL cannot race it.
+    bool ILoggingSessionListHost.IsLoggingActive => LoggingManager.Instance.IsRecording;
 
     /// <summary>True while a stopped session is still being saved. Sourced from <see cref="LoggingManager"/>.</summary>
     bool ILoggingSessionListHost.IsSavingSession => LoggingManager.Instance.IsSavingSession;
@@ -3904,13 +4100,15 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     {
         // Avalonia's Dispatcher.UIThread always exists; in a headless host Post() lands on an
         // unpumped loop, matching the original BeginInvoke's no-op when the dispatcher was gone.
+        // The recording, not the stream (#845): the monitor runs only while a run records, and a
+        // preview writes nothing. A recording started from idle stops its stream with it, as before.
         if (Dispatcher.UIThread.CheckAccess())
         {
-            IsLogging = false;
+            IsRecording = false;
             return;
         }
 
-        Dispatcher.UIThread.Post(() => IsLogging = false);
+        Dispatcher.UIThread.Post(() => IsRecording = false);
     }
 
     /// <summary>
