@@ -43,12 +43,17 @@ public abstract partial class AbstractStreamingDevice
     internal TimeProvider HeartbeatClock { get; set; } = TimeProvider.System;
 
     /// <summary>
-    /// Longest time a stream start waits for a heartbeat that is already on the wire. Longer than
-    /// <see cref="HeartbeatTimeout"/>, so a heartbeat that runs to its timeout still ends first.
+    /// Longest time a stream start waits for a heartbeat that is already on the wire to end, after
+    /// it has cancelled that heartbeat. Short, because the phone and the desktop call the start on
+    /// the UI thread, and Android reports "App isn't responding" after 5 s. Core ends a cancelled
+    /// text exchange at once, so the wait is normally a few milliseconds. Tests change it.
     /// </summary>
-    internal static readonly TimeSpan StreamStartHeartbeatWait = TimeSpan.FromSeconds(15);
+    internal TimeSpan StreamStartHeartbeatWait { get; set; } = TimeSpan.FromMilliseconds(250);
 
     private readonly Lock _heartbeatGate = new();
+
+    /// <summary>Cancels the heartbeat that is on the wire, or null when none is.</summary>
+    private CancellationTokenSource? _heartbeatCancel;
 
     /// <summary>
     /// Held by a heartbeat for its whole text exchange, and by a stream start for the whole start.
@@ -151,33 +156,38 @@ public abstract partial class AbstractStreamingDevice
     /// started, the first frames of the recording would be read as text and lost. So the
     /// heartbeat takes the gate before it sends and checks again under it, and the stream start
     /// (<see cref="HoldHeartbeatForStreamStart"/>) takes the same gate: a start that comes first
-    /// makes the heartbeat skip, and a heartbeat that comes first ends before the start sends.
+    /// makes the heartbeat skip, and a heartbeat that comes first is cancelled and ends before the
+    /// start sends.
     /// </remarks>
     private async Task SendHeartbeatAsync(CoreStreamingDevice coreDevice)
     {
         var admitted = false;
+        // Published before the gate is taken, so a start that finds the gate taken always finds
+        // the heartbeat's cancel too.
+        using var cancel = new CancellationTokenSource(HeartbeatTimeout, HeartbeatClock);
+        Volatile.Write(ref _heartbeatCancel, cancel);
         try
         {
             BeforeHeartbeatAdmission?.Invoke();
             admitted = _quietGate.Wait(0);
-            if (!admitted || !ShouldSendHeartbeat)
+            if (!admitted || !ShouldSendHeartbeat || cancel.IsCancellationRequested)
             {
                 return;
             }
 
-            using var timeout = new CancellationTokenSource(HeartbeatTimeout, HeartbeatClock);
             // Off the timer thread: the query's synchronous part can wait for Core's text-exchange
             // lock.
-            await Task.Run(() => coreDevice.GetSystemErrorCountAsync(timeout.Token));
+            await Task.Run(() => SendHeartbeatQueryAsync(coreDevice, cancel.Token));
         }
         catch (Exception ex)
         {
-            // Not an app defect. The link is going, or the board is busy; a link that is really
-            // gone arrives separately as a lost connection.
+            // Not an app defect. The link is going, the board is busy, or a stream start cancelled
+            // it; a link that is really gone arrives separately as a lost connection.
             AppLogger.Warning(ex, $"Heartbeat to device {DisplayIdentifier} got no answer.");
         }
         finally
         {
+            Interlocked.CompareExchange(ref _heartbeatCancel, null, cancel);
             if (admitted)
             {
                 _quietGate.Release();
@@ -188,26 +198,53 @@ public abstract partial class AbstractStreamingDevice
     }
 
     /// <summary>
-    /// Keeps the heartbeat off the link until the result is disposed. A stream start holds it from
-    /// before it sends anything until <see cref="IsStreaming"/> is set, and it first waits for a
-    /// heartbeat that is already on the wire to end.
+    /// The heartbeat query itself: <c>SYSTem:ERRor:COUNt?</c>, which pops nothing.
     /// </summary>
+    /// <remarks>
+    /// Virtual only so that a test can supply a query that does not end when it is cancelled, the
+    /// case that <see cref="HoldHeartbeatForStreamStart"/> must refuse.
+    /// </remarks>
+    protected virtual Task SendHeartbeatQueryAsync(CoreStreamingDevice coreDevice, CancellationToken cancellationToken) =>
+        coreDevice.GetSystemErrorCountAsync(cancellationToken);
+
+    /// <summary>
+    /// Keeps the heartbeat off the link until the result is disposed. A stream start holds it from
+    /// before it sends anything until <see cref="IsStreaming"/> is set.
+    /// </summary>
+    /// <remarks>
+    /// A heartbeat already on the wire is cancelled, and the start waits at most
+    /// <see cref="StreamStartHeartbeatWait"/> for its text exchange to end. If it has not ended,
+    /// the exchange still owns the reader, so the start sends nothing and throws
+    /// <see cref="DeviceBusyException"/>, which the user can retry. It never starts a stream that a
+    /// text exchange could read as text.
+    /// </remarks>
+    /// <exception cref="DeviceBusyException">The heartbeat did not end in time.</exception>
     private IDisposable HoldHeartbeatForStreamStart()
     {
-        if (_quietGate.Wait(StreamStartHeartbeatWait))
+        if (!_quietGate.Wait(0))
         {
-            return new QuietGateHold(_quietGate);
+            try
+            {
+                Volatile.Read(ref _heartbeatCancel)?.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                // The heartbeat ended between the read and the cancel.
+            }
+
+            if (!_quietGate.Wait(StreamStartHeartbeatWait))
+            {
+                AppLogger.Warning(
+                    $"A heartbeat to device {DisplayIdentifier} did not end within " +
+                    $"{StreamStartHeartbeatWait.TotalSeconds:0.#} s of its cancel; the stream was not started.");
+                throw new DeviceBusyException(StreamStartHeartbeatWait);
+            }
         }
 
-        // Not expected: the heartbeat has its own shorter timeout. Start anyway rather than hang
-        // the user's Start on a heartbeat that did not end.
-        AppLogger.Warning(
-            $"A heartbeat to device {DisplayIdentifier} did not end within " +
-            $"{StreamStartHeartbeatWait.TotalSeconds:0} s; starting the stream anyway.");
-        return new QuietGateHold(null);
+        return new QuietGateHold(_quietGate);
     }
 
-    private sealed class QuietGateHold(SemaphoreSlim? gate) : IDisposable
+    private sealed class QuietGateHold(SemaphoreSlim gate) : IDisposable
     {
         private SemaphoreSlim? _gate = gate;
 

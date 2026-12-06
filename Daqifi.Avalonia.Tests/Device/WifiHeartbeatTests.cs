@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using Daqifi.Core.Communication.Messages;
 using Daqifi.Core.Communication.Producers;
@@ -102,37 +103,42 @@ public class WifiHeartbeatTests
     }
 
     [Fact]
-    public async Task A_heartbeat_on_the_wire_ends_before_a_stream_start_sends_anything()
+    public async Task A_heartbeat_on_the_wire_is_cancelled_and_ends_before_a_stream_start_sends_anything()
     {
         var clock = new SteppingClock();
-        var board = RacingBoard.Create(holdHeartbeatAnswer: true);
-        var device = new ScriptedWifiDevice(board) { HeartbeatClock = clock };
+        var board = new RacingBoard(holdHeartbeatAnswer: true);
+        var device = new ScriptedWifiDevice(board.Transport)
+        {
+            HeartbeatClock = clock,
+            // The order below comes from the gate, not from this wait; a long wait only keeps a
+            // slow machine from turning the cancel into a refusal.
+            StreamStartHeartbeatWait = HangCeiling
+        };
         try
         {
             Assert.True(device.Connect(), device.LastConnectError?.ToString());
-            var frames = CountStreamFrames(device);
+            var framesDecoded = StreamFramesDecoded(device, RacingBoard.FramesPerStart);
 
-            // The heartbeat goes out, and the board holds its answer: the text exchange is open.
+            // The heartbeat goes out, and the board never answers it: the text exchange stays
+            // open until something ends it, however slow the machine is.
             clock.Advance(AbstractStreamingDevice.HeartbeatInterval);
-            WaitUntil(() => HeartbeatsSent(board) == 1);
+            await board.HeartbeatReceived.Task.WaitAsync(HangCeiling);
             Assert.True(device.IsHeartbeatInFlight);
 
-            // The user taps Start during the exchange. The start must wait for it.
-            var start = Task.Run(device.InitializeStreaming);
-            Assert.NotSame(start, await Task.WhenAny(start, Task.Delay(500)));
-            Assert.Equal(0, StartCommandsSent(board));
-
-            // The board answers. The exchange ends, then the start goes out.
-            board.Answer(Ascii("0\r\n"));
-            await start.WaitAsync(TimeSpan.FromSeconds(10));
+            // The user taps Start during the exchange. The start cancels the heartbeat, waits for
+            // its exchange to end, and only then sends.
+            await Task.Run(device.InitializeStreaming).WaitAsync(HangCeiling);
             Assert.True(device.IsStreaming);
+            Assert.False(device.IsHeartbeatInFlight);
 
-            var commands = board.Commands.ToList();
+            // Core writes the start from its producer thread, so it can reach the wire just after
+            // InitializeStreaming returns.
+            await board.StartReceived.Task.WaitAsync(HangCeiling);
+            var commands = board.Transport.Commands.ToList();
             Assert.True(commands.IndexOf(ErrorCountQuery) < commands.FindIndex(IsStartCommand));
 
             // Every frame the board sends after the start reaches the app as a frame.
-            WaitUntil(() => frames.Count == RacingBoard.FramesPerStart);
-            Assert.Equal(RacingBoard.FramesPerStart, frames.Count);
+            await framesDecoded.WaitAsync(HangCeiling);
         }
         finally
         {
@@ -141,28 +147,107 @@ public class WifiHeartbeatTests
     }
 
     [Fact]
-    public void A_stream_start_that_wins_the_race_to_a_queued_heartbeat_sends_no_heartbeat()
+    public async Task A_start_during_a_heartbeat_the_board_never_answers_does_not_freeze_the_caller()
     {
+        // A "mute" board (firmware #881): TCP accepts, nothing answers. The heartbeat would wait
+        // its full 10 s. The start runs on the UI thread on the phone, where Android reports
+        // "App isn't responding" after 5 s, so it must cancel the heartbeat, not wait it out. The
+        // wait is the production one.
         var clock = new SteppingClock();
-        var board = RacingBoard.Create(holdHeartbeatAnswer: false);
-        var device = new ScriptedWifiDevice(board) { HeartbeatClock = clock };
+        var board = new RacingBoard(holdHeartbeatAnswer: true);
+        var device = new ScriptedWifiDevice(board.Transport) { HeartbeatClock = clock };
         try
         {
             Assert.True(device.Connect(), device.LastConnectError?.ToString());
-            var frames = CountStreamFrames(device);
+            var framesDecoded = StreamFramesDecoded(device, RacingBoard.FramesPerStart);
 
-            // The tick has found the device quiet and decided to send. Before the heartbeat is
-            // admitted, the user's Start runs to the end.
-            device.BeforeHeartbeatAdmission = device.InitializeStreaming;
             clock.Advance(AbstractStreamingDevice.HeartbeatInterval);
-            WaitUntil(() => !device.IsHeartbeatInFlight);
+            await board.HeartbeatReceived.Task.WaitAsync(HangCeiling);
+            Assert.True(device.IsHeartbeatInFlight);
+
+            var elapsed = Stopwatch.StartNew();
+            device.InitializeStreaming();
+            elapsed.Stop();
 
             Assert.True(device.IsStreaming);
-            Assert.Equal(1, StartCommandsSent(board));
-            Assert.Equal(0, HeartbeatsSent(board));
+            Assert.True(elapsed.Elapsed < StartBudget, $"The start took {elapsed.ElapsedMilliseconds} ms.");
+            await framesDecoded.WaitAsync(HangCeiling);
+        }
+        finally
+        {
+            device.Disconnect();
+        }
+    }
 
-            WaitUntil(() => frames.Count == RacingBoard.FramesPerStart);
-            Assert.Equal(RacingBoard.FramesPerStart, frames.Count);
+    [Fact]
+    public async Task A_heartbeat_that_does_not_end_refuses_the_start_and_a_retry_works_once_it_ends()
+    {
+        var clock = new SteppingClock();
+        var board = new RacingBoard(holdHeartbeatAnswer: false);
+        // A query that ignores its cancel: the exchange stays open past the start's wait.
+        var queryStarted = NewSignal();
+        var queryEnd = NewSignal();
+        var device = new ScriptedWifiDevice(board.Transport, _ =>
+        {
+            queryStarted.TrySetResult();
+            return queryEnd.Task;
+        })
+        {
+            HeartbeatClock = clock,
+            StreamStartHeartbeatWait = TimeSpan.FromMilliseconds(100)
+        };
+        try
+        {
+            Assert.True(device.Connect(), device.LastConnectError?.ToString());
+            var framesDecoded = StreamFramesDecoded(device, RacingBoard.FramesPerStart);
+
+            clock.Advance(AbstractStreamingDevice.HeartbeatInterval);
+            await queryStarted.Task.WaitAsync(HangCeiling);
+
+            // The exchange still owns the reader, so the start is refused and sends nothing.
+            Assert.Throws<DeviceBusyException>(device.InitializeStreaming);
+            Assert.False(device.IsStreaming);
+            Assert.DoesNotContain(board.Transport.Commands, IsStartCommand);
+
+            // The exchange ends. A retry starts the stream, and every frame arrives as a frame.
+            queryEnd.TrySetResult();
+            device.StreamStartHeartbeatWait = HangCeiling;
+            await Task.Run(device.InitializeStreaming).WaitAsync(HangCeiling);
+            Assert.True(device.IsStreaming);
+            await board.StartReceived.Task.WaitAsync(HangCeiling);
+            await framesDecoded.WaitAsync(HangCeiling);
+        }
+        finally
+        {
+            queryEnd.TrySetResult();
+            device.Disconnect();
+        }
+    }
+
+    [Fact]
+    public async Task A_stream_start_that_wins_the_race_to_a_queued_heartbeat_sends_no_heartbeat()
+    {
+        var clock = new SteppingClock();
+        var board = new RacingBoard(holdHeartbeatAnswer: false);
+        var device = new ScriptedWifiDevice(board.Transport) { HeartbeatClock = clock };
+        try
+        {
+            Assert.True(device.Connect(), device.LastConnectError?.ToString());
+            var framesDecoded = StreamFramesDecoded(device, RacingBoard.FramesPerStart);
+
+            // The tick has found the device quiet and decided to send. Before the heartbeat is
+            // admitted, the user's Start runs to the end. All of it runs on this thread inside
+            // Advance: the tick, the start, and the heartbeat's decision not to send, which comes
+            // before the heartbeat's first await.
+            device.BeforeHeartbeatAdmission = device.InitializeStreaming;
+            clock.Advance(AbstractStreamingDevice.HeartbeatInterval);
+
+            Assert.True(device.IsStreaming);
+            Assert.False(device.IsHeartbeatInFlight);
+
+            await board.StartReceived.Task.WaitAsync(HangCeiling);
+            await framesDecoded.WaitAsync(HangCeiling);
+            Assert.Equal(0, HeartbeatsSent(board.Transport));
         }
         finally
         {
@@ -307,7 +392,7 @@ public class WifiHeartbeatTests
             // for the status again as a new connect does.
             transport.Disconnect();
 
-            var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(20);
+            var deadline = DateTime.UtcNow + HangCeiling;
             while (device.Core.State != DeviceState.Ready && DateTime.UtcNow < deadline)
             {
                 Thread.Sleep(20);
@@ -362,54 +447,90 @@ public class WifiHeartbeatTests
     private static bool IsStartCommand(string command) =>
         command.StartsWith("SYSTem:StartStreamData", StringComparison.Ordinal);
 
-    private static int StartCommandsSent(ScriptedReplyTransport transport) =>
-        transport.Commands.Count(IsStartCommand);
-
     private static byte[] Ascii(string text) => System.Text.Encoding.ASCII.GetBytes(text);
 
-    private static void WaitUntil(Func<bool> condition)
-    {
-        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
-        while (!condition() && DateTime.UtcNow < deadline)
-        {
-            Thread.Sleep(10);
-        }
-    }
+    /// <summary>
+    /// A ceiling for an await that the test expects to complete. It is not a timing assertion:
+    /// the order the race rows check comes from signals, and this only stops a broken build from
+    /// hanging the run.
+    /// </summary>
+    private static readonly TimeSpan HangCeiling = TimeSpan.FromSeconds(60);
 
-    /// <summary>Counts the stream frames that Core decodes as frames, not as text.</summary>
-    private static List<uint> CountStreamFrames(ScriptedWifiDevice device)
+    /// <summary>
+    /// What a start during a stuck heartbeat may cost the calling (UI) thread: the 250 ms wait plus
+    /// slack, and far under Android's 5 s "not responding" limit.
+    /// </summary>
+    private static readonly TimeSpan StartBudget = TimeSpan.FromMilliseconds(500);
+
+    private static TaskCompletionSource NewSignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>
+    /// Completes when Core has decoded <paramref name="count"/> stream frames as frames (not as
+    /// text). Fails if it decodes more.
+    /// </summary>
+    private static Task StreamFramesDecoded(ScriptedWifiDevice device, int count)
     {
-        var frames = new List<uint>();
+        var decoded = NewSignal();
+        var frames = 0;
         device.Core.MessageReceived += (_, e) =>
         {
-            if (e.Message is { MsgTimeStamp: > 0 } frame)
+            if (e.Message is not { MsgTimeStamp: > 0 })
             {
-                lock (frames) { frames.Add(frame.MsgTimeStamp); }
+                return;
+            }
+
+            var seen = Interlocked.Increment(ref frames);
+            if (seen == count)
+            {
+                decoded.TrySetResult();
+            }
+            else if (seen > count)
+            {
+                decoded.TrySetException(new InvalidOperationException($"{seen} frames decoded, {count} sent."));
             }
         };
-        return frames;
+        return decoded.Task;
     }
 
     /// <summary>
     /// A board for the heartbeat-against-start races. It answers a stream start with
     /// <see cref="FramesPerStart"/> stream frames at once, so a text exchange that is open at
     /// that moment would read them as text. It can hold back the answer to the heartbeat, which
-    /// keeps the heartbeat's text exchange open until the test gives the answer.
+    /// keeps the heartbeat's text exchange open until the test gives the answer. Its signals
+    /// complete when a command reaches it; the transport records the command first.
     /// </summary>
-    private static class RacingBoard
+    private sealed class RacingBoard
     {
         public const int FramesPerStart = 3;
 
-        public static ScriptedReplyTransport Create(bool holdHeartbeatAnswer)
+        public RacingBoard(bool holdHeartbeatAnswer)
         {
             var errorQuery = ScpiMessageProducer.GetSystemError.Data.Trim();
-            return new ScriptedReplyTransport(command =>
-                command == errorQuery ? Ascii("0,\"No error\"\r\n")
-                : command == ErrorCountQuery ? (holdHeartbeatAnswer ? null : Ascii("0\r\n"))
-                : command == StatusQuery ? Delimited(BoardStatus())
-                : IsStartCommand(command) ? StreamFrames()
-                : null);
+            Transport = new ScriptedReplyTransport(command =>
+            {
+                if (command == errorQuery) { return Ascii("0,\"No error\"\r\n"); }
+                if (command == StatusQuery) { return Delimited(BoardStatus()); }
+                if (command == ErrorCountQuery)
+                {
+                    HeartbeatReceived.TrySetResult();
+                    return holdHeartbeatAnswer ? null : Ascii("0\r\n");
+                }
+
+                if (IsStartCommand(command))
+                {
+                    StartReceived.TrySetResult();
+                    return StreamFrames();
+                }
+
+                return null;
+            });
         }
+
+        public ScriptedReplyTransport Transport { get; }
+
+        public TaskCompletionSource HeartbeatReceived { get; } = NewSignal();
+
+        public TaskCompletionSource StartReceived { get; } = NewSignal();
 
         private static byte[] StreamFrames()
         {
@@ -446,7 +567,7 @@ public class WifiHeartbeatTests
             return;
         }
 
-        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+        var deadline = DateTime.UtcNow + HangCeiling;
         while ((HeartbeatsSent(transport) < expected || device.IsHeartbeatInFlight) && DateTime.UtcNow < deadline)
         {
             Thread.Sleep(10);
@@ -473,10 +594,16 @@ public class WifiHeartbeatTests
     /// The WiFi wrapper over a scripted board instead of a socket. Everything but the transport is
     /// the real WiFi device.
     /// </summary>
-    private sealed class ScriptedWifiDevice(IStreamTransport transport)
+    private sealed class ScriptedWifiDevice(
+        IStreamTransport transport,
+        Func<CancellationToken, Task>? heartbeatQuery = null)
         : WifiStreamingDevice(IPAddress.Loopback, DaqifiDeviceFactory.DefaultTcpDataPort, "DAQiFi Nq1")
     {
         public CoreStreamingDevice Core => CoreDevice ?? throw new InvalidOperationException("Not connected.");
+
+        /// <summary>The real query, unless the test gave its own.</summary>
+        protected override Task SendHeartbeatQueryAsync(CoreStreamingDevice coreDevice, CancellationToken cancellationToken) =>
+            heartbeatQuery?.Invoke(cancellationToken) ?? base.SendHeartbeatQueryAsync(coreDevice, cancellationToken);
 
         protected override CoreStreamingDevice CreateCoreDevice()
         {
