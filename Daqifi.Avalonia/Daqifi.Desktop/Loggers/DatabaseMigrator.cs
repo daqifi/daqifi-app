@@ -214,7 +214,7 @@ public static class DatabaseMigrator
             {
                 // A DAQiFi build from before #740 writes without the lock file. The backup does not
                 // have what it wrote after the backup was made, so a restore would delete it (#740).
-                AppLogger.Instance.Error(null,
+                AppLogger.Instance.Error(
                     "The failed migration was not rolled back, because another DAQiFi window was open and "
                     + $"can have written to the database since the backup. The backup is at '{backupPath}'.");
             }
