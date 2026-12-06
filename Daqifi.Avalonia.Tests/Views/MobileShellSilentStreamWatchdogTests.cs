@@ -235,7 +235,7 @@ public sealed class MobileShellSilentStreamWatchdogTests : IDisposable
         Assert.All(_shell.Channels, toggle => Assert.False(toggle.IsSelected));
         _shell.SelectAllChannelsCommand.Execute(null);
         StartStreaming();
-        Assert.StartsWith($"Streaming {AnalogPorts} channel(s)", _shell.Status, StringComparison.Ordinal);
+        Assert.StartsWith($"Streaming {AnalogPorts} channels @", _shell.Status, StringComparison.Ordinal);
 
         Poll(WatchdogPolls);
         Assert.False(_shell.IsConnected, "The restarted stream's watchdog was not re-armed.");

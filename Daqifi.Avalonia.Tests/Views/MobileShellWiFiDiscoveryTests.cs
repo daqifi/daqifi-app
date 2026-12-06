@@ -171,7 +171,7 @@ public sealed class MobileShellWiFiDiscoveryTests : IDisposable
         // name the board sent moves to the grey line.
         Assert.Equal("Nyquist 1 E898", item.Name);
         Assert.Equal("192.168.1.30", item.Ip);
-        Assert.Equal("DAQiFi-95AC · 192.168.1.30:9761  •  tap to connect", item.Detail);
+        Assert.Equal("DAQiFi-95AC · 192.168.1.30:9761", item.Detail);
         Assert.Equal("9090539562006014104", item.Device.SerialNumber);
         Assert.Equal(9761, item.Device.Port);
     }
@@ -199,7 +199,7 @@ public sealed class MobileShellWiFiDiscoveryTests : IDisposable
         }, "key");
 
         Assert.Equal(expectedName, item.Name);
-        Assert.Equal("192.168.1.30:9761  •  tap to connect", item.Detail);
+        Assert.Equal("192.168.1.30:9761", item.Detail);
     }
 
     /// <summary>
@@ -307,7 +307,7 @@ public sealed class MobileShellWiFiDiscoveryTests : IDisposable
         lock (_uiGate)
         {
             Assert.Single(_shell.Devices);
-            Assert.Equal("Scan finished — 1 device(s) found — tap one to connect.", _shell.Status);
+            Assert.Equal("Scan finished — 1 device found — tap one to connect.", _shell.Status);
         }
         Assert.True(WaitUntil(() => _scope.Disposed == _scope.Entered), "The ended sweep left the discovery scope held.");
     }
