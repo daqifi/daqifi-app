@@ -222,6 +222,34 @@ public sealed class ChannelsPanePreviewRestartTests : IDisposable
     }
 
     /// <summary>
+    /// Review of #870: a selected output feeds no point to the Live Graph, so turning off the last
+    /// input must not start a preview that plots nothing. The output stays selected.
+    /// </summary>
+    [Fact]
+    public void Turning_off_the_last_input_with_an_output_selected_leaves_the_run_stopped()
+    {
+        var output = new PaneTestChannel("DIO0", ChannelType.Digital, ChannelDirection.Output, isActive: true)
+        {
+            DeviceSerialNo = _device.DeviceSerialNo,
+        };
+        output.IsOutput = true;
+        _device.DataChannels.Add(output);
+        LoggingManager.Instance.Subscribe(output);
+        var shell = Shell();
+        shell.StartWithFirstChannelCommand.Execute(null);
+        var pane = Pane(shell);
+
+        pane.ToggleChannelCommand.Execute(Tile(pane, "AI0"));
+
+        Assert.Contains(LoggingManager.Instance.SubscribedChannels, c => ReferenceEquals(c, output));
+        Assert.DoesNotContain(LoggingManager.Instance.SubscribedChannels, c => ReferenceEquals(c, _ai0));
+        Assert.False(shell.IsLogging);
+        Assert.False(shell.IsPreviewing);
+        Assert.Equal(1, Stops);
+        Assert.Equal(1, Starts);
+    }
+
+    /// <summary>
     /// Review of #870: when the device refuses the stop it can still stream and ignore the change,
     /// so the change is not applied and the preview is not started again. The setter reports the
     /// refusal.
