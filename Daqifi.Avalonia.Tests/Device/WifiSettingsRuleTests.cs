@@ -71,7 +71,8 @@ public class WifiSettingsRuleTests
     [Theory]
     [InlineData("Lab B 2.4")]
     [InlineData("Lab's net")]
-    [InlineData("a-b_c.d!@#$%^&*()+=[]{};:,<>/?\\|`~")]
+    [InlineData("a-b_c.d!@#$%^&*()+=")]
+    [InlineData("[]{};:,<>/?\\|`~ ")]
     public void An_ssid_of_keyboard_symbols_is_accepted(string ssid)
     {
         Assert.Null(WifiSettingsRule.DescribeSsid(ssid));
