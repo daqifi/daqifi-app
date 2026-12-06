@@ -1,0 +1,22 @@
+namespace Daqifi.Desktop.ViewModels;
+
+/// <summary>
+/// The run controls the Channels pane needs from the shell, which owns the run (#859).
+/// </summary>
+/// <remarks>
+/// The device refuses a channel change while it streams. In a live preview the pane therefore
+/// asks the shell to stop the stream, apply the change and start the preview again. While a run
+/// records, the channel set stays locked, and the pane offers to stop the recording.
+/// </remarks>
+// Downstream-only: no upstream counterpart.
+public interface IChannelSelectionHost
+{
+    /// <summary>
+    /// Stops the live preview, runs <paramref name="applyChannelChange"/>, and starts the preview
+    /// again. Does nothing when the run is not a preview.
+    /// </summary>
+    void RestartPreview(Action applyChannelChange);
+
+    /// <summary>Ends the recording, as the REC switch does when it goes off.</summary>
+    void StopRecording();
+}

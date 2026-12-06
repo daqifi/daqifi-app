@@ -252,7 +252,14 @@ internal sealed class RecordingStreamingDevice : IStreamingDevice
     /// <summary>Channels this device was told to enable, in order.</summary>
     internal List<IChannel> AddedChannels { get; } = [];
 
-    public void AddChannel(IChannel channel) => AddedChannels.Add(channel);
+    /// <summary>Runs when a channel is enabled, so a test can see the run state at that moment.</summary>
+    internal Action<IChannel>? OnAddChannel { get; set; }
+
+    public void AddChannel(IChannel channel)
+    {
+        OnAddChannel?.Invoke(channel);
+        AddedChannels.Add(channel);
+    }
 
     public void RemoveChannel(IChannel channel) { }
 

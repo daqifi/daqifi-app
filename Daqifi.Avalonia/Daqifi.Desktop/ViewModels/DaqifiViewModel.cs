@@ -42,7 +42,7 @@ using ChannelType = Daqifi.Core.Channel.ChannelType;
 namespace Daqifi.Desktop.ViewModels;
 
 // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel
-public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, ILoggingSessionListHost, IDiskSpaceMonitorHost, IDisposable
+public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, ILoggingSessionListHost, IDiskSpaceMonitorHost, IChannelSelectionHost, IDisposable
 {
     private readonly AppLogger _appLogger = AppLogger.Instance;
 
@@ -1756,6 +1756,26 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         _isPreview = true;
         IsLogging = true;
     }
+
+    /// <summary>
+    /// A channel change during a live preview (#859): the device refuses it while it streams, so
+    /// stop the stream, apply the change, and start the preview again. The plot clears, because
+    /// the channel set is new. A start that fails reports it as START does.
+    /// </summary>
+    void IChannelSelectionHost.RestartPreview(Action applyChannelChange)
+    {
+        if (!IsPreviewing)
+        {
+            return;
+        }
+
+        IsLogging = false;
+        applyChannelChange();
+        StartPreview();
+    }
+
+    /// <summary>STOP RECORDING in the Channels footer: the REC switch going off (#859).</summary>
+    void IChannelSelectionHost.StopRecording() => IsRecording = false;
 
     /// <summary>
     /// Puts the app in Stream to App mode through <see cref="SelectedLoggingMode"/>, the setter the
