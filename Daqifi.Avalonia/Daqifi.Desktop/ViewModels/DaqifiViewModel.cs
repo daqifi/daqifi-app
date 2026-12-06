@@ -3452,17 +3452,25 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             "The last connected device went away while logging; closing the session.");
 
         // Read before the stop: the stop ends the preview state and closes the session.
-        _runClosedByDeviceLoss = new ClosedRun(IsRecording, LoggingManager.Instance.CurrentMode == LoggingMode.Stream
-            ? LoggingManager.Instance.Session
-            : null);
+        var wasRecording = IsRecording;
+        var session = LoggingManager.Instance.CurrentMode == LoggingMode.Stream ? LoggingManager.Instance.Session : null;
 
         IsLogging = false;
+
+        // After the stop: a session with samples is listed when it closes, and its save starts.
+        var listed = wasRecording && session is not null
+            && LoggingManager.Instance.LoggingSessions.Any(s => s.ID == session.ID);
+        _runClosedByDeviceLoss = new ClosedRun(wasRecording, session, listed ? LoggingManager.Instance.LastSessionSave : null);
     }
 
     /// <summary>A run that <see cref="CloseSessionIfNoDeviceIsLeft"/> closed.</summary>
     /// <param name="WasRecording">True for a recording, false for a live preview.</param>
     /// <param name="Session">The stream session of a recording; null in SD-card mode.</param>
-    private sealed record ClosedRun(bool WasRecording, LoggingSession? Session);
+    /// <param name="Save">
+    /// The background save of that session (<see cref="LoggingManager.LastSessionSave"/>); null when
+    /// the session had no samples and was deleted.
+    /// </param>
+    private sealed record ClosedRun(bool WasRecording, LoggingSession? Session, Task<long?>? Save);
 
     /// <summary>
     /// The run the last device's removal closed, for the connection-lost notice (issue #888). Reset
@@ -3486,47 +3494,97 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
     /// <summary>
     /// Shows the connection-lost notice: the device by its label, what happened to the run, and
-    /// what to do next. For a USB board it also starts the replug watch, and when the same board is
-    /// connected again the notice says so, if it is still open.
+    /// what to do next. It always shows for a drop. For a recording it says "saving" until the save
+    /// is confirmed, then the committed sample count. For a USB board it also starts the replug
+    /// watch, and when the same board is connected again the open notice says so.
     /// </summary>
     private void ShowDeviceLostNotice(string reason, IStreamingDevice? dropped)
     {
-        var outcome = RunOutcomeOfDeviceLoss();
-        var sessionName = outcome == DeviceLostNotice.RunOutcome.RecordingSaved
-            ? _runClosedByDeviceLoss?.Session?.Name
-            : null;
+        var closed = _runClosedByDeviceLoss;
         _runClosedByDeviceLoss = null;
 
-        var notice = new ErrorDialogViewModel(string.Empty, DeviceLostNotice.Title);
-        var reconnects = dropped is not null && ReplugReconnector.Watch(dropped, reconnected =>
-        {
-            notice.Title = DeviceLostNotice.ReconnectedTitle;
-            notice.ErrorMessage = DeviceLostNotice.Reconnected(DeviceLabels.For(reconnected));
-        });
-        notice.ErrorMessage = DeviceLostNotice.Compose(reason, outcome, sessionName, reconnects);
+        ShowDeviceLostNotice(reason, dropped, RunOutcomeOfDeviceLoss(closed), closed?.Session?.Name, closed?.Save);
+    }
 
-        _appLogger.Information($"Connection-lost notice: {notice.ErrorMessage.ReplaceLineEndings(" ")}");
+    /// <summary>
+    /// The notice itself, from what the drop did to the run. Internal so a test can hand it a save
+    /// that is still pending, or one that fails.
+    /// </summary>
+    /// <returns>The notice's view model, which keeps changing while the notice is open.</returns>
+    internal ErrorDialogViewModel ShowDeviceLostNotice(
+        string reason,
+        IStreamingDevice? dropped,
+        DeviceLostNotice.RunOutcome outcome,
+        string? sessionName,
+        Task<long?>? save)
+    {
+        var state = new DeviceLostNotice.State(reason, outcome, sessionName, null, ReconnectsOnReplug: false);
+        var notice = new ErrorDialogViewModel(string.Empty, DeviceLostNotice.Title);
+        void Show(DeviceLostNotice.State next)
+        {
+            state = next;
+            notice.Title = DeviceLostNotice.TitleOf(state);
+            notice.ErrorMessage = DeviceLostNotice.Compose(state);
+            _appLogger.Information($"Connection-lost notice: {notice.ErrorMessage.ReplaceLineEndings(" ")}");
+        }
+
+        var reconnects = dropped is not null && ReplugReconnector.Watch(dropped, reconnected =>
+            Show(state with { ReconnectedLabel = DeviceLabels.For(reconnected) }));
+        Show(state with { ReconnectsOnReplug = reconnects });
         _ = _dialogService.ShowDialogAsync<ErrorDialog>(this, notice);
+
+        if (state.Outcome == DeviceLostNotice.RunOutcome.RecordingSaving && save is not null)
+        {
+            _ = FollowRecordingSaveAsync(save, count => Show(state with
+            {
+                Outcome = count is null
+                    ? DeviceLostNotice.RunOutcome.RecordingSaveNotConfirmed
+                    : DeviceLostNotice.RunOutcome.RecordingSaved,
+                SampleCount = count,
+            }));
+        }
+
+        return notice;
+    }
+
+    /// <summary>
+    /// Waits for the background save of a recording and hands its committed count to
+    /// <paramref name="onSaved"/>, or null when the save could not be confirmed. Never throws: it
+    /// runs unawaited. The continuation comes back to the caller's thread (the UI thread in the app).
+    /// </summary>
+    private static async Task FollowRecordingSaveAsync(Task<long?> save, Action<long?> onSaved)
+    {
+        long? count;
+        try
+        {
+            count = await save;
+        }
+        catch (Exception)
+        {
+            count = null;
+        }
+
+        onSaved(count);
     }
 
     /// <summary>What the drop did to the run, for the connection-lost notice.</summary>
-    private DeviceLostNotice.RunOutcome RunOutcomeOfDeviceLoss()
+    private DeviceLostNotice.RunOutcome RunOutcomeOfDeviceLoss(ClosedRun? closed)
     {
-        if (_runClosedByDeviceLoss is { } closed)
+        if (closed is not null)
         {
             if (!closed.WasRecording)
             {
                 return DeviceLostNotice.RunOutcome.PreviewStopped;
             }
 
-            if (closed.Session is not { } session)
+            if (closed.Session is null)
             {
                 return DeviceLostNotice.RunOutcome.None;
             }
 
-            // A session with samples is listed when it closes; one with none is deleted.
-            return LoggingManager.Instance.LoggingSessions.Any(s => s.ID == session.ID)
-                ? DeviceLostNotice.RunOutcome.RecordingSaved
+            // A session with samples is listed when it closes and its save starts; one with none is deleted.
+            return closed.Save is not null
+                ? DeviceLostNotice.RunOutcome.RecordingSaving
                 : DeviceLostNotice.RunOutcome.RecordingNotSaved;
         }
 

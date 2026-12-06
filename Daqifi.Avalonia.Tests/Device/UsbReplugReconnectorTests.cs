@@ -9,10 +9,10 @@ namespace Daqifi.Avalonia.Tests.Device;
 /// Issue #888: a USB board that dropped is connected again when its cable comes back.
 /// </summary>
 /// <remarks>
-/// Every outside dependency is scripted: the port list, the board that answers on a port, the
-/// connect and the clock. The loop's delay never completes, so each test drives the passes itself
-/// through <see cref="UsbReplugReconnector.PollOnceAsync"/>, except the one test that checks the
-/// loop.
+/// Every outside dependency is scripted: the port list, the board that discovery finds on a port,
+/// the connect and the clock. The loop's delay never completes, so each test drives the passes
+/// itself through <see cref="UsbReplugReconnector.PollOnceAsync"/>, except the one test that checks
+/// the loop.
 /// </remarks>
 public sealed class UsbReplugReconnectorTests
 {
@@ -21,26 +21,40 @@ public sealed class UsbReplugReconnectorTests
 
     private readonly List<string> _ports = [];
     private readonly List<IStreamingDevice> _connected = [];
+    private readonly List<string> _identified = [];
     private readonly List<IStreamingDevice> _connectAttempts = [];
     private readonly List<IStreamingDevice> _disconnected = [];
     private readonly List<IStreamingDevice> _reconnected = [];
     private DateTime _now = new(2026, 12, 6, 12, 0, 0, DateTimeKind.Utc);
 
-    /// <summary>The serial number of the board that answers on <see cref="Port"/>.</summary>
-    private string _boardOnPort = Serial;
+    /// <summary>The serial number discovery reads on <see cref="Port"/>; null when nothing answers.</summary>
+    private string? _boardOnPort = Serial;
+
+    /// <summary>The serial number the connect reads from the device itself; null keeps discovery's.</summary>
+    private string? _serialAfterConnect;
 
     /// <summary>What the next connect reports.</summary>
     private DAQiFiConnectionStatus _connectStatus = DAQiFiConnectionStatus.Connected;
 
-    private UsbReplugReconnector NewReconnector(Func<TimeSpan, Task>? delay = null) => new(
+    private UsbReplugReconnector NewReconnector() => new(
         () => _ports.ToList(),
-        port => new SerialStreamingDevice(port),
+        port =>
+        {
+            _identified.Add(port);
+            return Task.FromResult<IStreamingDevice?>(_boardOnPort is null
+                ? null
+                : new SerialStreamingDevice(port) { DeviceSerialNo = _boardOnPort });
+        },
         device =>
         {
             _connectAttempts.Add(device);
             if (_connectStatus == DAQiFiConnectionStatus.Connected)
             {
-                ((SerialStreamingDevice)device).DeviceSerialNo = _boardOnPort;
+                if (_serialAfterConnect is not null)
+                {
+                    ((SerialStreamingDevice)device).DeviceSerialNo = _serialAfterConnect;
+                }
+
                 _connected.Add(device);
             }
 
@@ -53,7 +67,7 @@ public sealed class UsbReplugReconnectorTests
         },
         () => _connected,
         () => _now,
-        delay ?? (_ => new TaskCompletionSource().Task));
+        _ => new TaskCompletionSource().Task);
 
     private static SerialStreamingDevice DroppedBoard(string serial = Serial, string port = Port) =>
         new(port) { DeviceSerialNo = serial };
@@ -66,17 +80,35 @@ public sealed class UsbReplugReconnectorTests
 
         // The cable is out: the port is gone.
         await reconnector.PollOnceAsync();
-        Assert.Empty(_connectAttempts);
+        Assert.Empty(_identified);
 
         // The cable is back.
         _ports.Add(Port);
         await reconnector.PollOnceAsync();
 
+        Assert.Equal([Port], _identified);
         var device = Assert.Single(_connectAttempts);
         Assert.Equal(Port, ((SerialStreamingDevice)device).PortName);
         Assert.Same(device, Assert.Single(_reconnected));
         Assert.Empty(_disconnected);
         Assert.False(reconnector.IsWatching);
+    }
+
+    /// <summary>
+    /// Review of PR #894: the user plugs the cable in again at once, before the first pass. The port
+    /// was absent when the watch started, and that is enough to count as a replug.
+    /// </summary>
+    [Fact]
+    public async Task A_cable_plugged_in_again_before_the_first_pass_is_connected()
+    {
+        var reconnector = NewReconnector();
+        reconnector.Watch(DroppedBoard(), _reconnected.Add);
+
+        _ports.Add(Port);
+        await reconnector.PollOnceAsync();
+
+        Assert.Single(_connectAttempts);
+        Assert.Single(_reconnected);
     }
 
     /// <summary>
@@ -93,6 +125,7 @@ public sealed class UsbReplugReconnectorTests
         await reconnector.PollOnceAsync();
         await reconnector.PollOnceAsync();
 
+        Assert.Empty(_identified);
         Assert.Empty(_connectAttempts);
         Assert.True(reconnector.IsWatching);
     }
@@ -102,7 +135,6 @@ public sealed class UsbReplugReconnectorTests
     {
         var reconnector = NewReconnector();
         reconnector.Watch(DroppedBoard(), _reconnected.Add);
-        await reconnector.PollOnceAsync();
 
         _now += UsbReplugReconnector.Window + TimeSpan.FromSeconds(1);
         _ports.Add(Port);
@@ -113,35 +145,55 @@ public sealed class UsbReplugReconnectorTests
     }
 
     /// <summary>
-    /// The connect is the only way to read the serial number, so a different board on the port is
-    /// found after it connects. It must not stay connected: the user did not ask for it.
+    /// Review of PR #894: a different board on the port is identified first and never connected,
+    /// so the connect cannot clear its channels or list it.
     /// </summary>
     [Fact]
-    public async Task A_different_board_on_the_port_is_disconnected_again()
+    public async Task A_different_board_on_the_port_is_not_connected()
     {
         var reconnector = NewReconnector();
         reconnector.Watch(DroppedBoard(), _reconnected.Add);
-        await reconnector.PollOnceAsync();
 
         _boardOnPort = "SN-USB-888-B";
         _ports.Add(Port);
         await reconnector.PollOnceAsync();
 
-        Assert.Same(Assert.Single(_connectAttempts), Assert.Single(_disconnected));
-        Assert.Empty(_connected);
+        Assert.Single(_identified);
+        Assert.Empty(_connectAttempts);
+        Assert.Empty(_disconnected);
         Assert.Empty(_reconnected);
         Assert.False(reconnector.IsWatching);
     }
 
-    /// <summary>A board that is still starting up when its port comes back is tried again.</summary>
+    /// <summary>The safety net: a board that reports another serial once connected is not kept.</summary>
     [Fact]
-    public async Task A_failed_connect_is_tried_again_on_the_next_pass()
+    public async Task A_board_that_reports_another_serial_once_connected_is_disconnected()
     {
         var reconnector = NewReconnector();
         reconnector.Watch(DroppedBoard(), _reconnected.Add);
+
+        _serialAfterConnect = "SN-USB-888-B";
+        _ports.Add(Port);
         await reconnector.PollOnceAsync();
+
+        Assert.Same(Assert.Single(_connectAttempts), Assert.Single(_disconnected));
+        Assert.Empty(_reconnected);
+    }
+
+    /// <summary>A board that does not answer discovery yet, or does not connect yet, is tried again.</summary>
+    [Fact]
+    public async Task A_board_that_is_not_ready_is_tried_again_on_the_next_pass()
+    {
+        var reconnector = NewReconnector();
+        reconnector.Watch(DroppedBoard(), _reconnected.Add);
         _ports.Add(Port);
 
+        _boardOnPort = null;
+        await reconnector.PollOnceAsync();
+        Assert.Empty(_connectAttempts);
+        Assert.True(reconnector.IsWatching);
+
+        _boardOnPort = Serial;
         _connectStatus = DAQiFiConnectionStatus.Error;
         await reconnector.PollOnceAsync();
         Assert.Single(_connectAttempts);
@@ -159,13 +211,12 @@ public sealed class UsbReplugReconnectorTests
     {
         var reconnector = NewReconnector();
         reconnector.Watch(DroppedBoard(), _reconnected.Add);
-        await reconnector.PollOnceAsync();
 
         _connected.Add(DroppedBoard(port: "/dev/cu.usbmodem-other"));
         _ports.Add(Port);
         await reconnector.PollOnceAsync();
 
-        Assert.Empty(_connectAttempts);
+        Assert.Empty(_identified);
         Assert.False(reconnector.IsWatching);
     }
 
@@ -181,25 +232,21 @@ public sealed class UsbReplugReconnectorTests
 
     /// <summary>
     /// The loop itself, with a delay that completes at once: it polls until the board is back,
-    /// connects it, and stops. The clock moves one second a pass, so a loop that never stops ends
+    /// connects it, and stops. The clock moves one second a read, so a loop that never stops ends
     /// at the window instead of hanging the test run.
     /// </summary>
     [Fact]
     public void The_loop_polls_until_the_board_is_back_then_stops()
     {
-        var passes = 0;
+        var reads = 0;
         var reconnector = new UsbReplugReconnector(
             () =>
             {
                 _now += UsbReplugReconnector.PollInterval;
-                return ++passes >= 3 ? [Port] : [];
+                return ++reads >= 3 ? [Port] : [];
             },
-            port => new SerialStreamingDevice(port),
-            device =>
-            {
-                ((SerialStreamingDevice)device).DeviceSerialNo = Serial;
-                return Task.FromResult(new ConnectionAttemptResult(device, DAQiFiConnectionStatus.Connected));
-            },
+            port => Task.FromResult<IStreamingDevice?>(new SerialStreamingDevice(port) { DeviceSerialNo = Serial }),
+            device => Task.FromResult(new ConnectionAttemptResult(device, DAQiFiConnectionStatus.Connected)),
             _disconnected.Add,
             () => _connected,
             () => _now,
@@ -207,7 +254,8 @@ public sealed class UsbReplugReconnectorTests
 
         reconnector.Watch(DroppedBoard(), _reconnected.Add);
 
-        Assert.Equal(3, passes);
+        // One read when the watch starts, then one per pass.
+        Assert.Equal(3, reads);
         Assert.Single(_reconnected);
         Assert.False(reconnector.IsWatching);
     }

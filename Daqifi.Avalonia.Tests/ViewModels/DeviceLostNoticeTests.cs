@@ -18,39 +18,53 @@ namespace Daqifi.Avalonia.Tests.ViewModels;
 public sealed class DeviceLostNoticeTextTests
 {
     private const string Reason = "Nyquist 1 0441 disconnected (connection lost).";
+    private static readonly string Gap = Environment.NewLine + Environment.NewLine;
 
     [Theory]
     [InlineData(RunOutcome.PreviewStopped, "The live view stopped. Nothing was recorded.")]
-    [InlineData(RunOutcome.RecordingSaved, "The recording \"Session 7\" was saved. Open it in Logged Data.")]
+    [InlineData(RunOutcome.RecordingSaving, "The app is saving the recording \"Session 7\".")]
+    [InlineData(RunOutcome.RecordingSaved, "The recording \"Session 7\" was saved with 497 samples. Open it in Logged Data.")]
+    [InlineData(RunOutcome.RecordingSaveNotConfirmed, "The app could not confirm that all samples of the recording \"Session 7\" were saved. Look for it in Logged Data.")]
     [InlineData(RunOutcome.RecordingNotSaved, "The recording stopped before it got samples. Nothing was saved.")]
     [InlineData(RunOutcome.PreviewContinues, "The live view continues on the other connected devices.")]
     [InlineData(RunOutcome.RecordingContinues, "The recording continues on the other connected devices.")]
     public void The_notice_says_what_happened_to_the_run(RunOutcome outcome, string line)
     {
-        var text = DeviceLostNotice.Compose(Reason, outcome, "Session 7", reconnectsOnReplug: true);
+        var state = new DeviceLostNotice.State(Reason, outcome, "Session 7", 497, ReconnectsOnReplug: true);
 
+        Assert.Equal(DeviceLostNotice.Title, DeviceLostNotice.TitleOf(state));
         Assert.Equal(
-            string.Join(Environment.NewLine + Environment.NewLine,
-                Reason, line, "Plug the cable in again. The app then connects the device again."),
-            text);
+            string.Join(Gap, Reason, line, "Plug the cable in again. The app then connects the device again."),
+            DeviceLostNotice.Compose(state));
     }
 
     [Fact]
-    public void Nothing_running_gives_no_run_line_and_a_device_that_is_not_watched_is_connected_by_hand()
-    {
-        var text = DeviceLostNotice.Compose(Reason, RunOutcome.None, null, reconnectsOnReplug: false);
-
+    public void Nothing_running_gives_no_run_line_and_a_device_that_is_not_watched_is_connected_by_hand() =>
         Assert.Equal(
-            Reason + Environment.NewLine + Environment.NewLine
-                   + "To use the device again, connect it from the Devices tab.",
-            text);
-    }
+            Reason + Gap + "To use the device again, connect it from the Devices tab.",
+            DeviceLostNotice.Compose(new DeviceLostNotice.State(Reason, RunOutcome.None, null, null, false)));
 
     [Fact]
     public void An_empty_reason_falls_back_to_the_generic_sentence() =>
         Assert.StartsWith(
             "Device disconnected unexpectedly.",
-            DeviceLostNotice.Compose(string.Empty, RunOutcome.None, null, reconnectsOnReplug: false));
+            DeviceLostNotice.Compose(new DeviceLostNotice.State(string.Empty, RunOutcome.None, null, null, false)));
+
+    /// <summary>A reconnect keeps what the notice says about the recording.</summary>
+    [Fact]
+    public void A_reconnected_board_keeps_the_run_line()
+    {
+        var state = new DeviceLostNotice.State(
+            Reason, RunOutcome.RecordingSaved, "Session 7", 497, true, ReconnectedLabel: "Nyquist 1 0441");
+
+        Assert.Equal(DeviceLostNotice.ReconnectedTitle, DeviceLostNotice.TitleOf(state));
+        Assert.Equal(
+            string.Join(Gap,
+                "Nyquist 1 0441 is connected again.",
+                "The recording \"Session 7\" was saved with 497 samples. Open it in Logged Data.",
+                "The app does not start a stream. Push START when you are ready."),
+            DeviceLostNotice.Compose(state));
+    }
 }
 
 /// <summary>
@@ -225,12 +239,8 @@ public sealed class DeviceLostNoticeShellTests : IDisposable
         var ports = new List<string>();
         var reconnector = new UsbReplugReconnector(
             () => ports.ToList(),
-            p => new SerialStreamingDevice(p),
-            d =>
-            {
-                ((SerialStreamingDevice)d).DeviceSerialNo = serial;
-                return Task.FromResult(new ConnectionAttemptResult(d, DAQiFiConnectionStatus.Connected));
-            },
+            p => Task.FromResult<IStreamingDevice?>(new SerialStreamingDevice(p) { DeviceSerialNo = serial }),
+            d => Task.FromResult(new ConnectionAttemptResult(d, DAQiFiConnectionStatus.Connected)),
             _ => { },
             () => ConnectionManager.Instance.ConnectedDevices,
             () => DateTime.UtcNow,
@@ -251,6 +261,82 @@ public sealed class DeviceLostNoticeShellTests : IDisposable
         Assert.Equal(DeviceLostNotice.ReconnectedTitle, notice.Title);
         Assert.StartsWith($"{DeviceLabels.For(dropped)} is connected again.", notice.ErrorMessage);
         Assert.False(reconnector.IsWatching);
+    }
+
+    /// <summary>
+    /// Review of PR #894: a recording is not reported as saved until its save is confirmed. The
+    /// notice says "saving" while the writer is still busy (here: a save that has not completed),
+    /// then the committed count.
+    /// </summary>
+    [Fact]
+    public void A_recording_is_reported_saved_only_with_its_committed_count()
+    {
+        var save = new TaskCompletionSource<long?>();
+
+        var notice = _viewModel.ShowDeviceLostNotice(
+            "Nyquist 1 0441 disconnected (connection lost).", null, RunOutcome.RecordingSaving, "Session 9", save.Task);
+
+        Assert.Contains("The app is saving the recording \"Session 9\".", notice.ErrorMessage);
+        Assert.DoesNotContain("was saved", notice.ErrorMessage);
+
+        save.SetResult(497);
+
+        Assert.Contains("The recording \"Session 9\" was saved with 497 samples.", notice.ErrorMessage);
+        Assert.Equal(DeviceLostNotice.Title, notice.Title);
+    }
+
+    /// <summary>
+    /// A save that cannot be confirmed (the writer still held samples, or the count failed) and a
+    /// save that throws both say so, and never say "saved".
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_save_that_is_not_confirmed_is_reported_as_not_confirmed(bool throws)
+    {
+        var save = new TaskCompletionSource<long?>();
+        var notice = _viewModel.ShowDeviceLostNotice(
+            "Nyquist 1 0441 disconnected (connection lost).", null, RunOutcome.RecordingSaving, "Session 9", save.Task);
+
+        if (throws) { save.SetException(new IOException("disk full")); } else { save.SetResult(null); }
+
+        Assert.Contains("could not confirm that all samples of the recording \"Session 9\" were saved", notice.ErrorMessage);
+        Assert.DoesNotContain("was saved", notice.ErrorMessage);
+    }
+
+    /// <summary>
+    /// The notice always shows for a drop (#893 relies on it), and a quick reconnect and a late save
+    /// do not hide each other: the open notice ends with both.
+    /// </summary>
+    [Fact]
+    public async Task A_quick_reconnect_and_a_late_save_both_reach_the_open_notice()
+    {
+        const string port = "/dev/cu.usbmodem-test-888b";
+        const string serial = "SN-USB-888-SAVE";
+        var ports = new List<string>();
+        var reconnector = new UsbReplugReconnector(
+            () => ports.ToList(),
+            p => Task.FromResult<IStreamingDevice?>(new SerialStreamingDevice(p) { DeviceSerialNo = serial }),
+            d => Task.FromResult(new ConnectionAttemptResult(d, DAQiFiConnectionStatus.Connected)),
+            _ => { },
+            () => ConnectionManager.Instance.ConnectedDevices,
+            () => DateTime.UtcNow,
+            _ => new TaskCompletionSource().Task);
+        _viewModel.ReplugReconnector = reconnector;
+        var dropped = new SerialStreamingDevice(port) { DeviceSerialNo = serial };
+        var save = new TaskCompletionSource<long?>();
+
+        var notice = _viewModel.ShowDeviceLostNotice(
+            "Device -AVE disconnected (connection lost).", dropped, RunOutcome.RecordingSaving, "Session 9", save.Task);
+        Assert.IsType<ErrorDialogViewModel>(Assert.Single(_dialogs.Shown));
+
+        ports.Add(port);
+        await reconnector.PollOnceAsync();
+        save.SetResult(12);
+
+        Assert.Equal(DeviceLostNotice.ReconnectedTitle, notice.Title);
+        Assert.Contains("is connected again.", notice.ErrorMessage);
+        Assert.Contains("was saved with 12 samples.", notice.ErrorMessage);
     }
 
     /// <summary>Records each dialog view model the shell shows, and shows nothing.</summary>

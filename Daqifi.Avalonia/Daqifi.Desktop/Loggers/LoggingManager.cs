@@ -298,11 +298,11 @@ public partial class LoggingManager : ObservableObject
                 // set, since LoggingSession is INotifyPropertyChanged.
                 var sessionToFinalize = Session;
                 Interlocked.Increment(ref _sessionsBeingSaved);
-                _ = Task.Run(() =>
+                LastSessionSave = Task.Run(() =>
                 {
                     try
                     {
-                        PersistSessionSampleCount(sessionToFinalize);
+                        return PersistSessionSampleCount(sessionToFinalize);
                     }
                     finally
                     {
@@ -500,6 +500,15 @@ public partial class LoggingManager : ObservableObject
     /// its sample count recorded, both of which run in the background. An app update waits on this,
     /// since restarting would lose that data (#503).
     /// </summary>
+    /// <summary>
+    /// The background save of the last session a stop closed with samples: it completes with the
+    /// sample count committed to the database, or with null when the save could not be confirmed
+    /// (the writer still held samples after its wait, or the count failed). The connection-lost
+    /// notice waits on it before it says a recording was saved (issue #888). Set on the thread
+    /// that stopped the session, before the stop returns.
+    /// </summary>
+    public Task<long?> LastSessionSave { get; private set; } = Task.FromResult<long?>(null);
+
     public bool IsSavingSession =>
         Volatile.Read(ref _sessionsBeingSaved) > 0
         || Loggers?.OfType<DatabaseLogger>().Any(l => l.HasUnsavedSamples) == true;
@@ -1418,7 +1427,11 @@ public partial class LoggingManager : ObservableObject
     /// session ends so the list view can surface the count without a query.
     /// </summary>
     // @port: Daqifi.Desktop.Logger.LoggingManager.PersistSessionSampleCount
-    private void PersistSessionSampleCount(LoggingSession session)
+    /// <returns>
+    /// The committed count, or null when it is not confirmed: the writer still held samples after
+    /// the wait (slow or failing writes), or the count itself failed.
+    /// </returns>
+    private long? PersistSessionSampleCount(LoggingSession session)
     {
         try
         {
@@ -1428,6 +1441,7 @@ public partial class LoggingManager : ObservableObject
             // BackfillMissingSampleCounts only repairs null values.
             var dbLogger = Loggers?.OfType<DatabaseLogger>().FirstOrDefault();
             dbLogger?.WaitForIdle(TimeSpan.FromSeconds(10));
+            var confirmed = dbLogger?.HasUnsavedSamples != true;
 
             using var context = _loggingContext.CreateDbContext();
             var count = context.Samples.LongCount(s => s.LoggingSessionID == session.ID);
@@ -1474,10 +1488,13 @@ public partial class LoggingManager : ObservableObject
             {
                 session.SampleCount = count;
             }
+
+            return confirmed ? count : null;
         }
         catch (Exception ex)
         {
             AppLogger.Error(ex, $"Failed to persist sample count for session {session?.ID}");
+            return null;
         }
     }
 

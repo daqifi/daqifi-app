@@ -6,6 +6,11 @@ namespace Daqifi.Desktop;
 /// The words of the notice the desktop shows when a device drops (issue #888): what went away, what
 /// happened to the run, and what to do next.
 /// </summary>
+/// <remarks>
+/// The notice can change while it is open: a recording's save is confirmed in the background, and a
+/// USB board can be connected again. <see cref="State"/> holds what is known now, and the notice is
+/// drawn again from it after each change, so neither change hides the other.
+/// </remarks>
 public static class DeviceLostNotice
 {
     /// <summary>The window title of the notice. It used to be the generic "Error".</summary>
@@ -23,8 +28,14 @@ public static class DeviceLostNotice
         /// <summary>The last device went away during a live preview, so the preview stopped.</summary>
         PreviewStopped,
 
-        /// <summary>The last device went away during a recording, and the session was saved.</summary>
+        /// <summary>The last device went away during a recording with samples; the save is not confirmed yet.</summary>
+        RecordingSaving,
+
+        /// <summary>The recording's samples are committed; <see cref="State.SampleCount"/> says how many.</summary>
         RecordingSaved,
+
+        /// <summary>The save of the recording could not be confirmed.</summary>
+        RecordingSaveNotConfirmed,
 
         /// <summary>The last device went away during a recording that had no samples yet.</summary>
         RecordingNotSaved,
@@ -36,25 +47,45 @@ public static class DeviceLostNotice
         RecordingContinues,
     }
 
-    /// <summary>The text of the notice.</summary>
-    /// <param name="reason">
+    /// <summary>What the notice knows now.</summary>
+    /// <param name="Reason">
     /// The sentence that names the device and the cause, from
     /// <see cref="ConnectionManager.LastDisconnectReason"/>. Empty gives a generic sentence.
     /// </param>
-    /// <param name="outcome">What the drop did to the run.</param>
-    /// <param name="sessionName">The name of the saved session, for <see cref="RunOutcome.RecordingSaved"/>.</param>
-    /// <param name="reconnectsOnReplug">True when the app connects the device again when its cable comes back.</param>
-    public static string Compose(string reason, RunOutcome outcome, string? sessionName, bool reconnectsOnReplug)
+    /// <param name="Outcome">What the drop did to the run.</param>
+    /// <param name="SessionName">The name of the recording's session, for the recording outcomes.</param>
+    /// <param name="SampleCount">The committed sample count, for <see cref="RunOutcome.RecordingSaved"/>.</param>
+    /// <param name="ReconnectsOnReplug">True when the app connects the device again when its cable comes back.</param>
+    /// <param name="ReconnectedLabel">The board's label once it is connected again; null before.</param>
+    public sealed record State(
+        string Reason,
+        RunOutcome Outcome,
+        string? SessionName,
+        long? SampleCount,
+        bool ReconnectsOnReplug,
+        string? ReconnectedLabel = null);
+
+    /// <summary>The window title for <paramref name="state"/>.</summary>
+    public static string TitleOf(State state) => state.ReconnectedLabel is null ? Title : ReconnectedTitle;
+
+    /// <summary>The text of the notice for <paramref name="state"/>.</summary>
+    public static string Compose(State state)
     {
         var lines = new List<string>
         {
-            string.IsNullOrWhiteSpace(reason) ? "Device disconnected unexpectedly." : reason,
+            state.ReconnectedLabel is { } label
+                ? $"{label} is connected again."
+                : string.IsNullOrWhiteSpace(state.Reason) ? "Device disconnected unexpectedly." : state.Reason,
         };
 
-        var run = outcome switch
+        var run = state.Outcome switch
         {
             RunOutcome.PreviewStopped => "The live view stopped. Nothing was recorded.",
-            RunOutcome.RecordingSaved => $"The recording \"{sessionName}\" was saved. Open it in Logged Data.",
+            RunOutcome.RecordingSaving => $"The app is saving the recording \"{state.SessionName}\".",
+            RunOutcome.RecordingSaved =>
+                $"The recording \"{state.SessionName}\" was saved with {state.SampleCount:N0} samples. Open it in Logged Data.",
+            RunOutcome.RecordingSaveNotConfirmed =>
+                $"The app could not confirm that all samples of the recording \"{state.SessionName}\" were saved. Look for it in Logged Data.",
             RunOutcome.RecordingNotSaved => "The recording stopped before it got samples. Nothing was saved.",
             RunOutcome.PreviewContinues => "The live view continues on the other connected devices.",
             RunOutcome.RecordingContinues => "The recording continues on the other connected devices.",
@@ -65,16 +96,12 @@ public static class DeviceLostNotice
             lines.Add(run);
         }
 
-        lines.Add(reconnectsOnReplug
-            ? "Plug the cable in again. The app then connects the device again."
-            : "To use the device again, connect it from the Devices tab.");
+        lines.Add(state.ReconnectedLabel is not null
+            ? "The app does not start a stream. Push START when you are ready."
+            : state.ReconnectsOnReplug
+                ? "Plug the cable in again. The app then connects the device again."
+                : "To use the device again, connect it from the Devices tab.");
 
         return string.Join(Environment.NewLine + Environment.NewLine, lines);
     }
-
-    /// <summary>The text of the notice after the same board was connected again.</summary>
-    /// <param name="deviceLabel">The board's label (<see cref="Device.DeviceLabels.For"/>).</param>
-    public static string Reconnected(string deviceLabel) =>
-        $"{deviceLabel} is connected again." + Environment.NewLine + Environment.NewLine
-        + "The app does not start a stream. Push START when you are ready.";
 }
