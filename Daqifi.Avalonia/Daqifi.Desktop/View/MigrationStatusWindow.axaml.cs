@@ -15,9 +15,12 @@ namespace Daqifi.Desktop.View;
 // @port: Daqifi.Desktop.View.MigrationStatusWindow
 public partial class MigrationStatusWindow : Window
 {
-    /// <summary>What the window says while another DAQiFi process migrates the same database (#849).</summary>
+    /// <summary>
+    /// What the window says while it waits for another DAQiFi window: one that migrates the same
+    /// database, or one (perhaps an older version) that must close first (#849).
+    /// </summary>
     internal const string WaitingForOtherProcessText =
-        "Another DAQiFi window is updating the database. Waiting for it to finish...";
+        "Another DAQiFi window is using the database. Waiting for it...\nIf this does not end, close the other DAQiFi window.";
 
     public MigrationStatusWindow()
     {

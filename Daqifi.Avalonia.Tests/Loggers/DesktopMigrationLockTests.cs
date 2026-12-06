@@ -28,6 +28,10 @@ public sealed class DesktopMigrationLockTests : IDisposable
     // regression (a migration that waits for ever) from hanging the test run.
     private static readonly TimeSpan MustFinishWithin = TimeSpan.FromSeconds(60);
 
+    // The lone relaunch: no other DAQiFi desktop process. Explicit, so that a DAQiFi app that runs on
+    // the test machine does not change the result.
+    private static readonly Func<bool> NoOtherApp = () => false;
+
     private readonly string _directory =
         Path.Combine(Path.GetTempPath(), "daqifi-avalonia-tests", "desktop-migration-lock-" + Guid.NewGuid().ToString("N"));
 
@@ -45,7 +49,8 @@ public sealed class DesktopMigrationLockTests : IDisposable
     {
         var contexts = DatabaseWithAPendingMigrationAndALockRow();
 
-        await Task.Run(() => DatabaseMigrator.ApplyMigrations(contexts, DatabasePath)).WaitAsync(MustFinishWithin);
+        await Task.Run(() => DatabaseMigrator.ApplyMigrations(
+            contexts, DatabasePath, otherDesktopAppIsRunning: NoOtherApp)).WaitAsync(MustFinishWithin);
 
         Assert.False(DatabaseMigrator.PrepareMigration(contexts, DatabasePath));
         Assert.Equal(0, LockRowCount());
@@ -82,7 +87,8 @@ public sealed class DesktopMigrationLockTests : IDisposable
             contexts,
             DatabasePath,
             waitingForOtherProcess: otherProcess.Dispose,
-            otherProcessWaitLimit: MustFinishWithin)).WaitAsync(MustFinishWithin);
+            otherProcessWaitLimit: MustFinishWithin,
+            otherDesktopAppIsRunning: NoOtherApp)).WaitAsync(MustFinishWithin);
 
         Assert.False(DatabaseMigrator.PrepareMigration(contexts, DatabasePath));
         Assert.Equal(0, LockRowCount());
@@ -100,7 +106,7 @@ public sealed class DesktopMigrationLockTests : IDisposable
         using var writer = BeginWriting();
 
         var migrate = Task.Run(() => DatabaseMigrator.ApplyMigrations(
-            contexts, DatabasePath, otherProcessWaitLimit: TimeSpan.FromSeconds(1)));
+            contexts, DatabasePath, otherProcessWaitLimit: TimeSpan.FromSeconds(1), otherDesktopAppIsRunning: NoOtherApp));
 
         // 20 s is far above the 1 s limit, and below SQLite's own 30 s default, so it also checks
         // that the limit reaches SQLite's retries.
@@ -118,10 +124,69 @@ public sealed class DesktopMigrationLockTests : IDisposable
         var writer = BeginWriting();
 
         var migrate = Task.Run(() => DatabaseMigrator.ApplyMigrations(
-            contexts, DatabasePath, otherProcessWaitLimit: MustFinishWithin));
+            contexts, DatabasePath, otherProcessWaitLimit: MustFinishWithin, otherDesktopAppIsRunning: NoOtherApp));
         await Task.Delay(TimeSpan.FromSeconds(1));
         writer.Dispose();
         await migrate.WaitAsync(MustFinishWithin);
+
+        Assert.False(DatabaseMigrator.PrepareMigration(contexts, DatabasePath));
+        Assert.Equal(0, LockRowCount());
+    }
+
+    /// <summary>
+    /// A build from before #849 migrates without the file lock, so a row can be live although no
+    /// process holds the file lock (review of #852: an older build paused inside <c>Migrate()</c>).
+    /// While another DAQiFi process runs, the row stays, and the wait ends with a message that tells
+    /// the user to close the other windows.
+    /// </summary>
+    [Fact]
+    public async Task A_lock_row_stays_while_another_DAQiFi_process_runs_and_the_wait_is_bounded()
+    {
+        var contexts = DatabaseWithAPendingMigrationAndALockRow();
+        var waitingCalls = 0;
+
+        var migrate = Task.Run(() => DatabaseMigrator.ApplyMigrations(
+            contexts,
+            DatabasePath,
+            waitingForOtherProcess: () => Interlocked.Increment(ref waitingCalls),
+            otherProcessWaitLimit: TimeSpan.FromSeconds(1),
+            otherDesktopAppIsRunning: () => true));
+
+        await Assert.ThrowsAsync<TimeoutException>(() => migrate.WaitAsync(MustFinishWithin));
+        Assert.Equal(1, waitingCalls);
+        Assert.Equal(1, LockRowCount());
+        Assert.True(DatabaseMigrator.PrepareMigration(contexts, DatabasePath));
+    }
+
+    /// <summary>The older build's migration ends and deletes its own row: this one goes on.</summary>
+    [Fact]
+    public async Task The_migration_goes_on_when_the_other_DAQiFi_process_deletes_its_own_lock_row()
+    {
+        var contexts = DatabaseWithAPendingMigrationAndALockRow();
+
+        await Task.Run(() => DatabaseMigrator.ApplyMigrations(
+            contexts,
+            DatabasePath,
+            waitingForOtherProcess: () => Execute("DELETE FROM \"__EFMigrationsLock\";"),
+            otherProcessWaitLimit: MustFinishWithin,
+            otherDesktopAppIsRunning: () => true)).WaitAsync(MustFinishWithin);
+
+        Assert.False(DatabaseMigrator.PrepareMigration(contexts, DatabasePath));
+    }
+
+    /// <summary>The other DAQiFi process ends and leaves its row: the row is stale now and goes.</summary>
+    [Fact]
+    public async Task A_lock_row_is_deleted_once_no_other_DAQiFi_process_runs()
+    {
+        var contexts = DatabaseWithAPendingMigrationAndALockRow();
+        var otherAppRuns = true;
+
+        await Task.Run(() => DatabaseMigrator.ApplyMigrations(
+            contexts,
+            DatabasePath,
+            waitingForOtherProcess: () => otherAppRuns = false,
+            otherProcessWaitLimit: MustFinishWithin,
+            otherDesktopAppIsRunning: () => otherAppRuns)).WaitAsync(MustFinishWithin);
 
         Assert.False(DatabaseMigrator.PrepareMigration(contexts, DatabasePath));
         Assert.Equal(0, LockRowCount());

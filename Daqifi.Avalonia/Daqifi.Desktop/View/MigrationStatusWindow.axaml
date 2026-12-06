@@ -25,6 +25,7 @@
                    RenderOptions.BitmapInterpolationMode="HighQuality" />
             <TextBlock x:Name="StatusText"
                        Text="Upgrading database, please wait..."
+                       TextAlignment="Center"
                        FontSize="14"
                        Foreground="{StaticResource TextSecondary}"
                        HorizontalAlignment="Center"
