@@ -86,7 +86,14 @@
     <x:Double x:Key="FontSizeCaption">13</x:Double>
     <x:Double x:Key="FontSizeSmall">12</x:Double>
     <x:Double x:Key="FontSizeFootnote">11</x:Double>
+    <x:Double x:Key="FontSizeMicro">10</x:Double>
     <x:Double x:Key="FontSizeOverline">9</x:Double>
+    <!-- The line pitch of wrapped FontSizeLabel text. It follows the font size: a fixed pitch
+         draws larger lines on top of each other. -->
+    <x:Double x:Key="LineHeightLabel">18</x:Double>
+    <!-- Three lines of LineHeightLabel: the height the phone's connection status keeps (#783).
+         FontScale.Apply writes more lines at a larger font size. -->
+    <x:Double x:Key="MinHeightStatus">54</x:Double>
 
     <!-- Monospace family for numeric readouts / serial numbers / values. One name, not a
          list: Services/AppFonts.cs maps Consolas to Menlo on macOS/iOS and to the system

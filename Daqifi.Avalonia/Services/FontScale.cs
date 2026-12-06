@@ -21,12 +21,14 @@ public static class FontScale
     public const double Min = 1.0;
 
     /// <summary>
-    /// The largest scale applied. Above it the fixed-width phone layouts start to clip.
+    /// The largest scale applied, Android's largest preset before Android 14. Above it the
+    /// phone layouts start to clip: measured headless at 1.5, the top command bar needs about
+    /// 368 px, more than a 360 dp phone has.
     /// </summary>
-    public const double Max = 1.5;
+    public const double Max = 1.3;
 
     /// <summary>
-    /// The designed size of each scaled resource. The <c>FontSize*</c> values must match
+    /// The designed size of each scaled font size. All but the last must match
     /// <c>Resources/DesignTokens.axaml</c> (a test pins them). <c>ControlContentThemeFontSize</c>
     /// is the Fluent theme's size for buttons, text boxes and text that sets no size.
     /// </summary>
@@ -41,6 +43,7 @@ public static class FontScale
         ["FontSizeCaption"] = 13,
         ["FontSizeSmall"] = 12,
         ["FontSizeFootnote"] = 11,
+        ["FontSizeMicro"] = 10,
         ["FontSizeOverline"] = 9,
         ["ControlContentThemeFontSize"] = 14,
     };
@@ -53,6 +56,12 @@ public static class FontScale
         double.IsFinite(systemScale) ? Math.Clamp(systemScale, Min, Max) : Min;
 
     /// <summary>
+    /// The designed line pitch of wrapped <c>FontSizeLabel</c> text, the <c>LineHeightLabel</c>
+    /// token. A fixed pitch draws larger lines on top of each other, so it scales too.
+    /// </summary>
+    public const double LineHeightLabel = 18;
+
+    /// <summary>
     /// Writes each designed size multiplied by the clamped scale into <paramref name="resources"/>.
     /// </summary>
     public static void Apply(IResourceDictionary resources, double systemScale)
@@ -62,6 +71,16 @@ public static class FontScale
         {
             resources[key] = size * scale;
         }
+
+        // A whole-pixel pitch, so that a block of lines is exactly lines x pitch. With 23.4 the
+        // layout rounded five lines to one pixel more than the reserved height below.
+        var lineHeight = Math.Round(LineHeightLabel * scale);
+        resources["LineHeightLabel"] = lineHeight;
+
+        // The phone's connection status keeps the height of its longest message, so the IP row
+        // above it does not move when the message changes (#783). Larger text wraps into more
+        // lines: measured headless, the longest connect error takes 3 lines at 1.0 and 5 at 1.3.
+        resources["MinHeightStatus"] = (scale > Min ? 5 : 3) * lineHeight;
     }
 
     /// <summary>

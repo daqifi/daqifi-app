@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Avalonia.Controls;
 using Avalonia.Styling;
@@ -35,7 +36,7 @@ public class FontScaleTests
     {
         var resources = new ResourceDictionary();
 
-        FontScale.Apply(resources, 1.5);
+        FontScale.Apply(resources, 1.3);
         FontScale.Apply(resources, 1.2);
 
         Assert.Equal(15 * 1.2, (double)resources["FontSizeBody"]!, 9);
@@ -44,8 +45,9 @@ public class FontScaleTests
     [Theory]
     [InlineData(1.0, 1.0)]
     [InlineData(1.3, 1.3)]
-    [InlineData(1.5, 1.5)]
-    [InlineData(2.0, 1.5)]   // Android 14+ offers up to 2.0; the phone layouts clip above 1.5.
+    [InlineData(1.15, 1.15)]
+    [InlineData(1.5, 1.3)]   // The phone layouts clip above 1.3.
+    [InlineData(2.0, 1.3)]   // Android 14+ offers up to 2.0.
     [InlineData(0.85, 1.0)]  // Android's "small"; the layouts are designed at 1.0.
     [InlineData(0.0, 1.0)]
     [InlineData(double.NaN, 1.0)]
@@ -59,26 +61,47 @@ public class FontScaleTests
         var resources = new ResourceDictionary();
 
         FontScale.Apply(resources, 2.0);
-        Assert.Equal(15 * 1.5, (double)resources["FontSizeBody"]!, 9);
+        Assert.Equal(15 * 1.3, (double)resources["FontSizeBody"]!, 9);
 
         FontScale.Apply(resources, 0.85);
         Assert.Equal(15.0, (double)resources["FontSizeBody"]!, 9);
     }
 
+    [Theory]
+    [InlineData(1.0, 18.0, 54.0)]   // The designed tokens: three lines of 18.
+    [InlineData(1.15, 21.0, 105.0)] // Round(20.7), five lines.
+    [InlineData(1.3, 23.0, 115.0)]  // Round(23.4), five lines.
+    public void Apply_ScalesTheStatusLinePitchAndItsReservedHeight(double scale, double lineHeight, double minHeight)
+    {
+        var resources = new ResourceDictionary();
+
+        FontScale.Apply(resources, scale);
+
+        Assert.Equal(lineHeight, (double)resources["LineHeightLabel"]!);
+        Assert.Equal(minHeight, (double)resources["MinHeightStatus"]!);
+    }
+
     [Fact]
-    public void DesignedSizes_MatchTheFontSizeTokens()
+    public void DesignedSizes_MatchTheTokens()
     {
         var tokens = XDocument.Parse(BindingFacts.Source(TokensPath)).Descendants()
             .Where(e => e.Name.LocalName == "Double")
-            .Select(e => (Key: e.Attributes().Single(a => a.Name.LocalName == "Key").Value, e.Value))
-            .Where(t => t.Key.StartsWith("FontSize", StringComparison.Ordinal))
-            .ToDictionary(t => t.Key, t => double.Parse(t.Value, CultureInfo.InvariantCulture));
+            .ToDictionary(
+                e => e.Attributes().Single(a => a.Name.LocalName == "Key").Value,
+                e => double.Parse(e.Value, CultureInfo.InvariantCulture));
 
-        var designed = FontScale.DesignedSizes
-            .Where(kv => kv.Key.StartsWith("FontSize", StringComparison.Ordinal))
-            .ToDictionary(kv => kv.Key, kv => kv.Value);
+        foreach (var (key, size) in FontScale.DesignedSizes.Where(kv => kv.Key != "ControlContentThemeFontSize"))
+        {
+            Assert.True(tokens.TryGetValue(key, out var token), $"{key} is not in DesignTokens.axaml");
+            Assert.Equal(token, size);
+        }
 
-        Assert.Equal(tokens.OrderBy(kv => kv.Key), designed.OrderBy(kv => kv.Key));
+        Assert.Equal(FontScale.LineHeightLabel, tokens["LineHeightLabel"]);
+        Assert.Equal(3 * FontScale.LineHeightLabel, tokens["MinHeightStatus"]);
+
+        // A new step in the type ramp that is not scaled would stay small.
+        Assert.All(tokens.Keys.Where(k => k.StartsWith("FontSize", StringComparison.Ordinal)),
+            k => Assert.True(FontScale.DesignedSizes.ContainsKey(k), $"{k} is not in FontScale.DesignedSizes"));
     }
 
     [Fact]
@@ -115,6 +138,34 @@ public class FontScaleTests
             .SelectMany(f => XDocument.Parse(File.ReadAllText(f)).Descendants()
                 .Where(IsFixedSizeText)
                 .Select(e => $"{Path.GetFileName(f)}: {e.ToString().Split('\n')[0]}"))
+            .ToList();
+
+        Assert.Empty(offenders);
+    }
+
+    /// <summary>
+    /// The pill buttons and segmented toggles in the phone views take their size from the shared
+    /// control themes, so a fixed size there does not scale either.
+    /// </summary>
+    [Fact]
+    public void SharedThemesUsedByPhoneViews_UseTokensNotFixedSizes()
+    {
+        var used = PhoneViews()
+            .SelectMany(f => Regex.Matches(File.ReadAllText(f), @"Theme=""\{StaticResource (\w+)\}""").Select(m => m.Groups[1].Value))
+            .ToHashSet();
+        var resources = Path.Combine(BindingFacts.RepoRoot(), "Daqifi.Avalonia", "Daqifi.Desktop", "Resources");
+
+        var themes = Directory.EnumerateFiles(resources, "*.axaml")
+            .SelectMany(f => XDocument.Parse(File.ReadAllText(f)).Descendants().Where(e => e.Name.LocalName == "ControlTheme"))
+            .Where(t => used.Contains(t.Attributes().SingleOrDefault(a => a.Name.LocalName == "Key")?.Value ?? ""))
+            .ToList();
+        Assert.Contains(themes, t => t.Attributes().Any(a => a.Value == "PillButton"));
+
+        var offenders = themes
+            .SelectMany(t => t.Descendants().Where(e => e.Name.LocalName == "Setter"
+                                                        && e.Attribute("Property")?.Value == "FontSize"
+                                                        && IsNumber(e.Attribute("Value")?.Value))
+                .Select(_ => t.Attributes().Single(a => a.Name.LocalName == "Key").Value))
             .ToList();
 
         Assert.Empty(offenders);

@@ -134,8 +134,12 @@
     <Style Selector="Button.rail.active /template/ Rectangle#Stripe">
       <Setter Property="Opacity" Value="1" />
     </Style>
+    <!-- Wraps for the same reason as navLabel: at a large system font "Logged Data" is wider
+         than the 88 px rail (#865). -->
     <Style Selector="Button.rail TextBlock.railLabel">
       <Setter Property="TextAlignment" Value="Center" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+      <Setter Property="TextTrimming" Value="CharacterEllipsis" />
       <Setter Property="FontSize" Value="{DynamicResource FontSizeSmall}" />
       <Setter Property="Margin" Value="0,6,0,0" />
     </Style>
