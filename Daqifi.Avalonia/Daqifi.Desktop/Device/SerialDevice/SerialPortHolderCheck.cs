@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using Daqifi.Core.Communication.Transport;
 using Daqifi.Desktop.Common.Loggers;
 
 namespace Daqifi.Desktop.Device.SerialDevice;
@@ -74,6 +75,81 @@ internal static class SerialPortHolderCheck
             .Distinct(StringComparer.Ordinal)
             .ToList();
     }
+
+    /// <summary>
+    /// A hint for the USB tab of the connection dialog while its search finds no device: the first
+    /// USB modem port that another program has open, and that program. Null when there is none, on
+    /// Windows and mobile, and when <c>lsof</c> is not installed (#885).
+    /// </summary>
+    /// <remarks>
+    /// The search opens each port and asks the device who it is. On macOS and Linux that open does not
+    /// fail when another program has the port, so the two programs share the reply, and the search
+    /// finds the device only some of the time. Without this hint, the tab shows "Scanning…" and
+    /// nothing else. Starts a process for each USB modem port, so do not call this on the UI thread.
+    /// </remarks>
+    internal static string? DescribeBusyUsbModemPorts()
+    {
+        if (!(OperatingSystem.IsMacOS() || OperatingSystem.IsLinux()) || !LsofPaths.Any(File.Exists))
+        {
+            // No lsof, no answer: the per-port check would only log the same warning on every pass.
+            return null;
+        }
+
+        string[] portNames;
+        try
+        {
+            portNames = SerialStreamTransport.GetAvailablePortNames();
+        }
+        catch (Exception)
+        {
+            // The search enumerates the same ports, and reports its own failure.
+            return null;
+        }
+
+        return DescribeBusyUsbModemPorts(portNames, FindOtherHolders);
+    }
+
+    /// <summary>
+    /// The decision behind <see cref="DescribeBusyUsbModemPorts()"/>, with the port list and the
+    /// holder lookup given, so that a test can supply both.
+    /// </summary>
+    internal static string? DescribeBusyUsbModemPorts(
+        IReadOnlyList<string> portNames,
+        Func<string, IReadOnlyList<string>> findOtherHolders)
+    {
+        foreach (var port in UsbModemPortsOf(portNames))
+        {
+            var holders = findOtherHolders(port);
+            if (holders.Count > 0)
+            {
+                var names = JoinNames(holders);
+                return $"{names} {(holders.Count == 1 ? "has" : "have")} {port} open. " +
+                       $"If your DAQiFi device is on this port, close {names} to find the device.";
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// The ports that can be a DAQiFi device: USB CDC ports, which macOS names
+    /// <c>/dev/cu.usbmodem*</c> and Linux names <c>/dev/ttyACM*</c>. A <c>/dev/tty.</c> twin is left
+    /// out when its <c>/dev/cu.</c> node is listed, because <see cref="DeviceNodesOf"/> checks both.
+    /// </summary>
+    internal static IEnumerable<string> UsbModemPortsOf(IReadOnlyList<string> portNames) =>
+        portNames.Where(port =>
+            port.StartsWith("/dev/cu.usbmodem", StringComparison.Ordinal) ||
+            port.StartsWith("/dev/ttyACM", StringComparison.Ordinal) ||
+            (port.StartsWith("/dev/tty.usbmodem", StringComparison.Ordinal) &&
+             !portNames.Contains("/dev/cu." + port["/dev/tty.".Length..], StringComparer.Ordinal)));
+
+    /// <summary>"cat", "cat and screen", "cat, screen and minicom".</summary>
+    internal static string JoinNames(IReadOnlyList<string> names) => names.Count switch
+    {
+        0 => "Another program",
+        1 => names[0],
+        _ => $"{string.Join(", ", names.Take(names.Count - 1))} and {names[^1]}",
+    };
 
     /// <summary>
     /// The device nodes of <paramref name="portName"/>. macOS gives each serial port two nodes,

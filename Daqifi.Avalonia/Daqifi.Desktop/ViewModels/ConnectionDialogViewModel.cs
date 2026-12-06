@@ -114,6 +114,21 @@ public partial class ConnectionDialogViewModel : ObservableObject
         static () => new Daqifi.Core.Device.Discovery.SerialDeviceFinder();
 
     /// <summary>
+    /// How the USB tab learns that another program has a USB modem port open (#885). The same
+    /// test-only seam as <see cref="_createSerialFinder"/>: a test must not start <c>lsof</c>.
+    /// </summary>
+    private Func<string?> _describeBusySerialPorts = SerialPortHolderCheck.DescribeBusyUsbModemPorts;
+
+    /// <summary>
+    /// The shortest time between two busy-port checks. Each check starts <c>lsof</c>, and the scan
+    /// cadence is not a safe limit by itself (the tests run it at milliseconds).
+    /// </summary>
+    private static readonly TimeSpan BusySerialPortCheckInterval = TimeSpan.FromSeconds(2);
+
+    /// <summary>When the last busy-port check ran (<see cref="Environment.TickCount64"/>), or null.</summary>
+    private long? _lastBusySerialPortCheck;
+
+    /// <summary>
     /// The WiFi counterpart of <see cref="_createSerialFinder"/>, and the same test-only seam. A real
     /// <c>WifiDeviceFinder</c> binds a UDP socket on every NIC, so the discovery-failure tests used to
     /// reach past this by installing a finder into the field and invoking the loop by hand; with the
@@ -254,6 +269,16 @@ public partial class ConnectionDialogViewModel : ObservableObject
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsSerialDiscoveryScanning))]
     private string? _serialDiscoveryError;
+
+    /// <summary>
+    /// Which program has a USB modem port open while the USB search finds no device, or null (#885).
+    /// On macOS and Linux the search shares such a port with that program and finds the device only
+    /// some of the time, so the tab says why under its "Scanning…" text. Set from a completed pass
+    /// with no device, cleared by a pass that has one and when discovery starts again.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    [ObservableProperty]
+    private string? _serialPortBusyHint;
 
     /// <summary>
     /// The WiFi counterpart of <see cref="SerialDiscoveryError"/>: why WiFi discovery is no longer
@@ -623,6 +648,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
         _marshalToUiThread(() =>
         {
             SerialDiscoveryError = null;
+            SerialPortBusyHint = null;
             if (clearDiscoveredDevices)
             {
                 AvailableSerialDevices.Clear();
@@ -631,6 +657,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
         });
 
         _serialConsecutiveFaults = 0;
+        _lastBusySerialPortCheck = null;
 
         var inner = _createSerialFinder();
 
@@ -648,6 +675,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
                     if (report.Outcome == DiscoveryPassOutcome.Completed && ReferenceEquals(finder, _serialFinder))
                     {
                         _serialConsecutiveFaults = 0;
+                        UpdateSerialPortBusyHint(report.LiveDeviceCount);
                     }
                 }),
 
@@ -670,6 +698,34 @@ public partial class ConnectionDialogViewModel : ObservableObject
         finder.ScanError += HandleSerialScanError;
         _serialFinder = finder;
         finder.Start();
+    }
+
+    /// <summary>
+    /// After a completed serial pass: with no device listed, names the program that has a USB modem
+    /// port open, if one does; with a device listed, clears the hint (#885). Runs on Core's scan
+    /// thread, so <c>lsof</c> never blocks the UI thread.
+    /// </summary>
+    private void UpdateSerialPortBusyHint(int liveDeviceCount)
+    {
+        if (liveDeviceCount > 0)
+        {
+            if (SerialPortBusyHint is not null)
+            {
+                _marshalToUiThread(() => SerialPortBusyHint = null);
+            }
+
+            return;
+        }
+
+        var now = Environment.TickCount64;
+        if (now - _lastBusySerialPortCheck < (long)BusySerialPortCheckInterval.TotalMilliseconds)
+        {
+            return;
+        }
+
+        _lastBusySerialPortCheck = now;
+        var hint = _describeBusySerialPorts();
+        _marshalToUiThread(() => SerialPortBusyHint = hint);
     }
 
     /// <summary>

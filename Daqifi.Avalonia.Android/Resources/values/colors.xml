@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+	<!-- The app's own Surface colour (DesignTokens.axaml); the app is always dark. The theme uses
+	     it as the window background, and MainActivity sets it again after Avalonia starts. -->
+	<color name="daqifi_surface">#FF0D0F12</color>
+</resources>

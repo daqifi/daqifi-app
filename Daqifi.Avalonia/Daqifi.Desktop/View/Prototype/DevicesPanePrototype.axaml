@@ -887,6 +887,15 @@
                                     ToolTip.Tip="{Binding DeviceActionsToolTip}"
                                     ToolTip.ShowOnDisabled="True"
                                     Command="{Binding Shell.UpdateNetworkConfigurationCommand}"/>
+                            <!-- Issue #699: APPLY stops the device's stream, so it is disabled during a run.
+                                 Same shape as the FREQUENCY hint. -->
+                            <TextBlock Text="Stop streaming to change the network settings."
+                                       IsVisible="{Binding Shell.IsDeviceSetupLockedByRun}"
+                                       HorizontalAlignment="Right"
+                                       FontSize="11"
+                                       Margin="0,4,0,0"
+                                       Foreground="{DynamicResource TextSecondary}"
+                                       TextWrapping="Wrap"/>
 
                             <StackPanel Orientation="Horizontal"
                                         Margin="0,10,0,0"
@@ -991,6 +1000,14 @@
                                             IsVisible="{Binding !ShowsFirmwareUpdateButton}"
                                             Command="{Binding Shell.UploadFirmwareCommand}"/>
                                 </Grid>
+                                <!-- Issue #699: an update stops the device's stream and restarts the device,
+                                     so UPDATE (and FLASH WIFI) are disabled during a run. -->
+                                <TextBlock Text="Stop streaming to update the firmware."
+                                           IsVisible="{Binding Shell.IsDeviceSetupLockedByRun}"
+                                           FontSize="11"
+                                           Margin="0,4,0,0"
+                                           Foreground="{DynamicResource TextSecondary}"
+                                           TextWrapping="Wrap"/>
 
                                 <!-- Issue #569: below the button and marked optional, because an empty box
                                      is the usual path - it downloads the newest release. -->

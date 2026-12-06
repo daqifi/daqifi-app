@@ -413,6 +413,16 @@
                                        Foreground="{StaticResource TextSecondary}"
                                        FontSize="11" Margin="0,10,0,0"
                                        HorizontalAlignment="Center"/>
+                            <!-- Another program has a USB modem port open, so the search
+                                 cannot read the device on it reliably (#885). -->
+                            <TextBlock Text="{Binding SerialPortBusyHint}"
+                                       AutomationProperties.AutomationId="SerialPortBusyHint"
+                                       IsVisible="{Binding SerialPortBusyHint, Converter={StaticResource NotNullToVis}}"
+                                       Foreground="{StaticResource StatusAmber}"
+                                       FontSize="11" Margin="0,10,0,0"
+                                       MaxWidth="320" TextWrapping="Wrap"
+                                       TextAlignment="Center"
+                                       HorizontalAlignment="Center"/>
                         </StackPanel>
                     </Grid>
 

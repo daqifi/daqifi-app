@@ -24,11 +24,7 @@ public sealed class SerialPortInUseException : UnauthorizedAccessException
     /// <summary>The names of the programs that have the port open.</summary>
     public IReadOnlyList<string> HolderNames { get; }
 
-    private static string Describe(IReadOnlyList<string> names) => names.Count switch
-    {
-        0 => "Another program has this port open. Close it, then connect again.",
-        1 => $"{names[0]} has this port open. Close it, then connect again.",
-        _ => $"{string.Join(", ", names.Take(names.Count - 1))} and {names[^1]} have this port open. " +
-             "Close them, then connect again.",
-    };
+    private static string Describe(IReadOnlyList<string> names) => names.Count > 1
+        ? $"{SerialPortHolderCheck.JoinNames(names)} have this port open. Close them, then connect again."
+        : $"{SerialPortHolderCheck.JoinNames(names)} has this port open. Close it, then connect again.";
 }
