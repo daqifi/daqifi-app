@@ -78,6 +78,11 @@ public static class DatabaseMigrator
 
     // The window lock file of this process, by full database path (see RegisterWindow).
     private static readonly Dictionary<string, FileStream> RegisteredWindows = new(StringComparer.Ordinal);
+
+    // The migration file locks this process holds, by full database path, with their holder count
+    // (see AcquireMigrationFileLock).
+    private static readonly Dictionary<string, (FileStream Lock, int Holders)> HeldMigrationLocks =
+        new(StringComparer.Ordinal);
     #endregion
 
     #region Public Properties
@@ -205,7 +210,8 @@ public static class DatabaseMigrator
     /// a DAQiFi build from before #740 neither registers nor takes the lock, and can write, close and
     /// exit between any two checks (#740). EF Core applies each migration in a transaction, so a
     /// failed migration leaves the database at the last migration that completed. The backup stays
-    /// beside it at <c>&lt;database&gt;.migration-backup</c>, and the log names it.
+    /// beside it at <c>&lt;database&gt;.migration-backup-&lt;time&gt;</c>, and the log names it. Each
+    /// attempt makes a new backup, so a retry keeps the copy from an earlier failed attempt.
     /// </para>
     /// </remarks>
     /// <param name="contextFactory">The DbContext factory registered in DI.</param>
@@ -631,8 +637,66 @@ public static class DatabaseMigrator
     /// the same name. It is opened for reading only, so a lock file that another user created (an
     /// elevated run, for example) does not stop the next run.
     /// </para>
+    /// <para>
+    /// The lock belongs to the process, not to a thread, and a process that holds it gets it again
+    /// at once. The desktop startup holds it from <see cref="RegisterWindow"/> to the end of its
+    /// migration, which runs on a pool thread, and the quarantine and the migration in that time
+    /// take it again (#740). The file is released when the last holder disposes it.
+    /// </para>
     /// </remarks>
-    private static FileStream AcquireMigrationFileLock(
+    private static IDisposable AcquireMigrationFileLock(
+        string databasePath, Action? waitingForOtherProcess, TimeSpan waitLimit)
+    {
+        var key = Path.GetFullPath(databasePath);
+        lock (HeldMigrationLocks)
+        {
+            if (HeldMigrationLocks.TryGetValue(key, out var held))
+            {
+                HeldMigrationLocks[key] = (held.Lock, held.Holders + 1);
+                return new MigrationLockHolder(key);
+            }
+        }
+
+        var migrationFileLock = OpenMigrationFileLock(databasePath, waitingForOtherProcess, waitLimit);
+        lock (HeldMigrationLocks)
+        {
+            HeldMigrationLocks[key] = (migrationFileLock, 1);
+        }
+
+        return new MigrationLockHolder(key);
+    }
+
+    /// <summary>One holder of a migration file lock that this process holds.</summary>
+    private sealed class MigrationLockHolder(string key) : IDisposable
+    {
+        private bool _disposed;
+
+        public void Dispose()
+        {
+            lock (HeldMigrationLocks)
+            {
+                if (_disposed)
+                {
+                    return;
+                }
+
+                _disposed = true;
+                var held = HeldMigrationLocks[key];
+                if (held.Holders > 1)
+                {
+                    HeldMigrationLocks[key] = (held.Lock, held.Holders - 1);
+                }
+                else
+                {
+                    HeldMigrationLocks.Remove(key);
+                    held.Lock.Dispose();
+                }
+            }
+        }
+    }
+
+    /// <summary>The wait loop of <see cref="AcquireMigrationFileLock"/>.</summary>
+    private static FileStream OpenMigrationFileLock(
         string databasePath, Action? waitingForOtherProcess, TimeSpan waitLimit)
     {
         var lockPath = MigrationFileLockPath(databasePath);
@@ -674,7 +738,8 @@ public static class DatabaseMigrator
 
     /// <summary>
     /// Registers this process as a window that uses the database, until the process ends (#740).
-    /// Call it once at desktop startup, before any other access to the database.
+    /// Call it once at desktop startup, before any other access to the database, and keep the
+    /// result until the startup migration is done.
     /// </summary>
     /// <remarks>
     /// The registration is a file in <see cref="WindowLocksDirectory"/> that this process keeps open
@@ -682,12 +747,15 @@ public static class DatabaseMigrator
     /// and its <see cref="ReplaceWithEmptyDatabase"/> and corruption quarantine refuse. Each window has
     /// its own file, so no window ever releases its registration to let another operation run.
     /// <para>
-    /// It registers only while it holds the migration file lock, so it waits while another process
-    /// migrates or replaces the database, and those operations, which hold the lock from their check
-    /// to their end, cannot miss a window that starts during them.
+    /// It registers while it holds the migration file lock, and returns that lock. The caller keeps
+    /// it through <see cref="PrepareMigration"/> and <see cref="ApplyMigrations"/>, which take it
+    /// again at once. So two launches do not both register and then wait for each other's migration:
+    /// the second one waits for the lock until the first has migrated, and then finds nothing to do.
+    /// An operation that holds the lock from its check to its end cannot miss a window that starts
+    /// during it.
     /// </para>
     /// <para>
-    /// The OS releases the lock when the process ends, also after a crash or a force quit. A file
+    /// The OS releases the locks when the process ends, also after a crash or a force quit. A file
     /// whose lock is gone belongs to no running window, and the next check deletes it. Windows on
     /// different data directories use different folders and do not wait for each other.
     /// </para>
@@ -699,47 +767,43 @@ public static class DatabaseMigrator
     /// <param name="otherProcessWaitLimit">
     /// How long to wait for that process. The default is <see cref="OtherProcessWaitLimit"/>.
     /// </param>
-    /// <returns>
-    /// <c>true</c> if this process is registered. <c>false</c> if a file could not be made (a
-    /// read-only folder, for example): this process then runs unregistered, as builds before #740 did.
-    /// </returns>
+    /// <returns>The migration file lock. Dispose it when the startup migration is done.</returns>
     /// <exception cref="TimeoutException">The other process did not finish within the limit.</exception>
-    public static bool RegisterWindow(
+    /// <exception cref="IOException">
+    /// The registration could not be made (a read-only folder, or a file where the folder must be).
+    /// A window that is not registered must not open the database, because another window could
+    /// then replace it, so startup stops; the message names the path.
+    /// </exception>
+    public static IDisposable RegisterWindow(
         string databasePath, Action? waitingForOtherProcess = null, TimeSpan? otherProcessWaitLimit = null)
     {
-        var key = Path.GetFullPath(databasePath);
-        lock (RegisteredWindows)
-        {
-            if (RegisteredWindows.ContainsKey(key))
-            {
-                return true;
-            }
-        }
+        var migrationFileLock = AcquireMigrationFileLock(
+            databasePath, waitingForOtherProcess, otherProcessWaitLimit ?? OtherProcessWaitLimit);
 
+        var key = Path.GetFullPath(databasePath);
+        var directory = WindowLocksDirectory(databasePath);
         try
         {
-            using var migrationFileLock = AcquireMigrationFileLock(
-                databasePath, waitingForOtherProcess, otherProcessWaitLimit ?? OtherProcessWaitLimit);
-
-            var directory = WindowLocksDirectory(databasePath);
-            Directory.CreateDirectory(directory);
-            var window = new FileStream(
-                Path.Combine(directory, Guid.NewGuid().ToString("N") + ".lock"),
-                FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, bufferSize: 1, FileOptions.DeleteOnClose);
-
             lock (RegisteredWindows)
             {
-                RegisteredWindows[key] = window;
+                if (!RegisteredWindows.ContainsKey(key))
+                {
+                    Directory.CreateDirectory(directory);
+                    RegisteredWindows[key] = new FileStream(
+                        Path.Combine(directory, Guid.NewGuid().ToString("N") + ".lock"),
+                        FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, bufferSize: 1, FileOptions.DeleteOnClose);
+                }
             }
 
-            return true;
+            return migrationFileLock;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            AppLogger.Instance.Warning(ex,
-                $"Could not register this window on '{databasePath}'. Another DAQiFi window can migrate or "
-                + "replace this database while this one runs.");
-            return false;
+            migrationFileLock.Dispose();
+            throw new IOException(
+                $"DAQiFi cannot start, because it could not make its lock file in '{directory}'. Make sure that "
+                + "this is a folder that you can write to, and start DAQiFi again.",
+                ex);
         }
     }
 
@@ -1314,8 +1378,9 @@ public static class DatabaseMigrator
                 return null;
             }
 
-            var backupPath = databasePath + ".migration-backup";
-            File.Delete(backupPath);
+            // A new name for each attempt, so a retry never replaces the copy that an earlier failed
+            // attempt kept: that one can be the only copy from before the update (#740).
+            var backupPath = $"{databasePath}.migration-backup-{DateTime.UtcNow:yyyyMMdd-HHmmssfff}";
 
             using var source = new SqliteConnection(UnpooledConnectionString(databasePath));
             using var destination = new SqliteConnection(UnpooledConnectionString(backupPath));

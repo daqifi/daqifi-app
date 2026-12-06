@@ -217,22 +217,32 @@ public static class App
         // Register this window on the database before any database access (#740). From then on,
         // another window does not migrate, replace or quarantine the database while this one runs.
         // The registration waits while another window migrates or replaces it: at once in the usual
-        // case, and with the status window when it must wait.
+        // case, and with the status window when it must wait. It returns the migration file lock,
+        // held to the end of the startup migration, so a second launch waits for this one's
+        // migration and does not register before it. A registration that cannot be made stops
+        // startup with an IOException that names the folder.
+        IDisposable startupLock;
         try
         {
-            DatabaseMigrator.RegisterWindow(DatabasePath, otherProcessWaitLimit: TimeSpan.Zero);
+            startupLock = DatabaseMigrator.RegisterWindow(DatabasePath, otherProcessWaitLimit: TimeSpan.Zero);
         }
         catch (TimeoutException)
         {
-            RunWithStatusWindow(desktop, waiting => DatabaseMigrator.RegisterWindow(DatabasePath, waiting));
+            startupLock = RunWithStatusWindow(desktop, waiting => DatabaseMigrator.RegisterWindow(DatabasePath, waiting));
         }
 
-        // Apply database migrations before any DB access.
-        var contextFactory = ServiceProvider.GetRequiredService<IDbContextFactory<LoggingContext>>();
-        if (DatabaseMigrator.PrepareMigration(contextFactory, DatabasePath))
+        using (startupLock)
         {
-            RunWithStatusWindow(desktop, waiting => DatabaseMigrator.ApplyMigrations(
-                contextFactory, DatabasePath, waitingForOtherProcess: waiting));
+            // Apply database migrations before any DB access.
+            var contextFactory = ServiceProvider.GetRequiredService<IDbContextFactory<LoggingContext>>();
+            if (DatabaseMigrator.PrepareMigration(contextFactory, DatabasePath))
+            {
+                RunWithStatusWindow(desktop, waiting =>
+                {
+                    DatabaseMigrator.ApplyMigrations(contextFactory, DatabasePath, waitingForOtherProcess: waiting);
+                    return true;
+                });
+            }
         }
 
         // So an export or the Logged Data pane can read while the logger writes. Never throws.
@@ -253,13 +263,13 @@ public static class App
     /// <summary>
     /// Runs <paramref name="work"/> off the UI thread while the migration status window shows, so the
     /// window keeps drawing and can say why it waits (#849). The work gets the action that switches
-    /// the window to its "waiting for another DAQiFi window" text.
+    /// the window to its "waiting for another DAQiFi window" text, and its result is returned.
     /// </summary>
     /// <remarks>
     /// The shutdown mode is <see cref="ShutdownMode.OnExplicitShutdown"/> meanwhile, so closing the
     /// status window does not end the application.
     /// </remarks>
-    private static void RunWithStatusWindow(IClassicDesktopStyleApplicationLifetime desktop, Action<Action> work)
+    private static T RunWithStatusWindow<T>(IClassicDesktopStyleApplicationLifetime desktop, Func<Action, T> work)
     {
         desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
 
@@ -269,11 +279,12 @@ public static class App
         var statusWindow = new MigrationStatusWindow();
         statusWindow.Show();
 
+        T result;
         try
         {
             var task = Task.Run(() => work(() => Dispatcher.UIThread.Post(statusWindow.ShowWaitingForOtherProcess)));
             MigrationStatusWindow.WaitWhileResponsive(task);
-            task.GetAwaiter().GetResult();
+            result = task.GetAwaiter().GetResult();
         }
         finally
         {
@@ -282,6 +293,7 @@ public static class App
         }
 
         desktop.ShutdownMode = ShutdownMode.OnLastWindowClose;
+        return result;
     }
 
     /// <summary>

@@ -70,8 +70,8 @@ public sealed class MigrationWhileAnotherWindowWritesTests : IDisposable
 
         Assert.True(migration.Wrote);
         Assert.Equal(SamplesInTheBackup + 1, SampleCount());
-        Assert.True(File.Exists(DatabasePath + ".migration-backup"), "The backup must stay for manual recovery.");
-        Assert.Equal(SamplesInTheBackup, SampleCount(DatabasePath + ".migration-backup"));
+        var backup = Assert.Single(Backups());
+        Assert.Equal(SamplesInTheBackup, SampleCount(backup));
     }
 
     /// <summary>
@@ -101,7 +101,7 @@ public sealed class MigrationWhileAnotherWindowWritesTests : IDisposable
         Assert.Equal(SamplesInTheBackup, SampleCount());
         Assert.Equal(0L, Scalar($"SELECT COUNT(*) FROM __EFMigrationsHistory WHERE MigrationId = '{lastMigration}';"));
         Assert.True(DatabaseMigrator.PrepareMigration(TestDatabase.Contexts(DatabasePath), DatabasePath));
-        Assert.True(File.Exists(DatabasePath + ".migration-backup"));
+        Assert.Single(Backups());
     }
 
     /// <summary>
@@ -127,7 +127,7 @@ public sealed class MigrationWhileAnotherWindowWritesTests : IDisposable
         Assert.Contains("Close the other DAQiFi window", timeout.Message);
         Assert.Equal(1, waitingCalls);
         Assert.False(migration.Wrote);
-        Assert.False(File.Exists(DatabasePath + ".migration-backup"));
+        Assert.Empty(Backups());
         Assert.Equal(SamplesInTheBackup, SampleCount());
     }
 
@@ -173,7 +173,7 @@ public sealed class MigrationWhileAnotherWindowWritesTests : IDisposable
     [Fact]
     public async Task The_own_registration_does_not_stop_the_own_migration()
     {
-        Assert.True(DatabaseMigrator.RegisterWindow(DatabasePath));
+        DatabaseMigrator.RegisterWindow(DatabasePath).Dispose();
 
         await Task.Run(() => DatabaseMigrator.ApplyMigrations(
             TestDatabase.Contexts(DatabasePath),
@@ -191,7 +191,7 @@ public sealed class MigrationWhileAnotherWindowWritesTests : IDisposable
     [Fact]
     public void A_registration_holds_its_file_until_it_ends()
     {
-        Assert.True(DatabaseMigrator.RegisterWindow(DatabasePath));
+        DatabaseMigrator.RegisterWindow(DatabasePath).Dispose();
         var own = Assert.Single(Directory.GetFiles(DatabaseMigrator.WindowLocksDirectory(DatabasePath)));
 
         Assert.ThrowsAny<IOException>(() => new FileStream(own, FileMode.Open, FileAccess.ReadWrite, FileShare.None).Dispose());
@@ -214,10 +214,11 @@ public sealed class MigrationWhileAnotherWindowWritesTests : IDisposable
         Assert.False(Directory.Exists(DatabaseMigrator.WindowLocksDirectory(DatabasePath))
             && Directory.GetFiles(DatabaseMigrator.WindowLocksDirectory(DatabasePath)).Length > 0);
 
-        var registered = await Task.Run(() => DatabaseMigrator.RegisterWindow(
+        var startupLock = await Task.Run(() => DatabaseMigrator.RegisterWindow(
             DatabasePath, waitingForOtherProcess: migrating.Dispose, otherProcessWaitLimit: MustFinishWithin))
             .WaitAsync(MustFinishWithin);
-        Assert.True(registered);
+        startupLock.Dispose();
+        Assert.Single(Directory.GetFiles(DatabaseMigrator.WindowLocksDirectory(DatabasePath)));
     }
 
     /// <summary>
@@ -229,7 +230,7 @@ public sealed class MigrationWhileAnotherWindowWritesTests : IDisposable
     {
         Directory.CreateDirectory(Path.GetDirectoryName(OtherDataDirectoryDatabasePath)!);
         using var otherWindow = RegisterAsAnotherWindow(OtherDataDirectoryDatabasePath);
-        Assert.True(DatabaseMigrator.RegisterWindow(OtherDataDirectoryDatabasePath));
+        DatabaseMigrator.RegisterWindow(OtherDataDirectoryDatabasePath).Dispose();
 
         await Task.Run(() => DatabaseMigrator.ApplyMigrations(
             TestDatabase.Contexts(DatabasePath),
@@ -237,7 +238,7 @@ public sealed class MigrationWhileAnotherWindowWritesTests : IDisposable
             otherProcessWaitLimit: TimeSpan.FromSeconds(1),
             otherDesktopAppIsRunning: NoOtherApp)).WaitAsync(MustFinishWithin);
 
-        Assert.True(DatabaseMigrator.RegisterWindow(DatabasePath));
+        DatabaseMigrator.RegisterWindow(DatabasePath).Dispose();
     }
 
     /// <summary>Delete All Sessions changes nothing while another window is registered.</summary>
@@ -245,7 +246,7 @@ public sealed class MigrationWhileAnotherWindowWritesTests : IDisposable
     public void Delete_all_sessions_changes_nothing_while_another_window_is_registered()
     {
         StartUpWithSamples();
-        Assert.True(DatabaseMigrator.RegisterWindow(DatabasePath));
+        DatabaseMigrator.RegisterWindow(DatabasePath).Dispose();
         using var otherWindow = RegisterAsAnotherWindow(DatabasePath);
 
         var refused = Assert.Throws<DatabaseReplacementException>(
@@ -261,7 +262,7 @@ public sealed class MigrationWhileAnotherWindowWritesTests : IDisposable
     public void Delete_all_sessions_in_the_only_window_works()
     {
         StartUpWithSamples();
-        Assert.True(DatabaseMigrator.RegisterWindow(DatabasePath));
+        DatabaseMigrator.RegisterWindow(DatabasePath).Dispose();
 
         DatabaseMigrator.ReplaceWithEmptyDatabase(TestDatabase.Contexts(DatabasePath), DatabasePath);
 
@@ -282,6 +283,67 @@ public sealed class MigrationWhileAnotherWindowWritesTests : IDisposable
 
         Assert.True(File.Exists(DatabasePath));
         Assert.Empty(Directory.GetFiles(_directory, "DAQiFiDatabase.db.corrupt-*"));
+    }
+
+    /// <summary>
+    /// A retry after a failed attempt must keep the copy that the first attempt kept: it can be the
+    /// only copy from before the update.
+    /// </summary>
+    [Fact]
+    public void A_second_failed_attempt_keeps_the_backup_of_the_first()
+    {
+        StartUpWithSamples();
+
+        Assert.Throws<IOException>(() => DatabaseMigrator.ApplyMigrations(
+            new WriteThenFailContexts(this), DatabasePath, otherDesktopAppIsRunning: NoOtherApp));
+        var first = Assert.Single(Backups());
+        Thread.Sleep(5); // the backup name has millisecond precision
+        Assert.Throws<IOException>(() => DatabaseMigrator.ApplyMigrations(
+            new WriteThenFailContexts(this), DatabasePath, otherDesktopAppIsRunning: NoOtherApp));
+
+        Assert.Equal(SamplesInTheBackup + 2, SampleCount());
+        Assert.Equal(2, Backups().Length);
+        Assert.Equal(SamplesInTheBackup, SampleCount(first));
+    }
+
+    /// <summary>
+    /// A registration that cannot be made (here a file where the folder must be) stops startup with
+    /// an error that names the path. It must not let the window run unregistered, and it releases
+    /// the migration file lock.
+    /// </summary>
+    [Fact]
+    public void A_registration_that_cannot_be_made_stops_startup_and_names_the_path()
+    {
+        File.WriteAllText(DatabaseMigrator.WindowLocksDirectory(DatabasePath), "not a folder");
+
+        var failure = Assert.Throws<IOException>(() => DatabaseMigrator.RegisterWindow(DatabasePath));
+
+        Assert.Contains(DatabaseMigrator.WindowLocksDirectory(DatabasePath), failure.Message);
+        MigrateAsAnotherProcess(DatabasePath).Dispose();
+    }
+
+    /// <summary>
+    /// A launch holds the migration file lock from its registration to the end of its migration, so
+    /// a second launch cannot register before the first has migrated. If both registered first,
+    /// each would wait for the other until the limit. The migration takes the lock again at once.
+    /// </summary>
+    [Fact]
+    public async Task A_launch_holds_the_lock_from_its_registration_to_the_end_of_its_migration()
+    {
+        var startupLock = DatabaseMigrator.RegisterWindow(DatabasePath);
+
+        Assert.Throws<IOException>(() => MigrateAsAnotherProcess(DatabasePath).Dispose());
+        Assert.True(DatabaseMigrator.PrepareMigration(TestDatabase.Contexts(DatabasePath), DatabasePath));
+        await Task.Run(() => DatabaseMigrator.ApplyMigrations(
+            TestDatabase.Contexts(DatabasePath),
+            DatabasePath,
+            otherProcessWaitLimit: TimeSpan.FromSeconds(1),
+            otherDesktopAppIsRunning: NoOtherApp)).WaitAsync(MustFinishWithin);
+        Assert.Throws<IOException>(() => MigrateAsAnotherProcess(DatabasePath).Dispose());
+
+        startupLock.Dispose();
+        MigrateAsAnotherProcess(DatabasePath).Dispose();
+        Assert.False(DatabaseMigrator.PrepareMigration(TestDatabase.Contexts(DatabasePath), DatabasePath));
     }
 
     /// <summary>The desktop startup sequence, then one session with the samples the backup gets.</summary>
@@ -305,6 +367,10 @@ public sealed class MigrationWhileAnotherWindowWritesTests : IDisposable
     }
 
     private int SampleCount() => SampleCount(DatabasePath);
+
+    private string[] Backups() => Directory.GetFiles(_directory, "DAQiFiDatabase.db.migration-backup-*")
+        .Where(path => !path.EndsWith("-wal") && !path.EndsWith("-shm") && !path.EndsWith("-journal"))
+        .ToArray();
 
     private static int SampleCount(string databasePath)
     {
