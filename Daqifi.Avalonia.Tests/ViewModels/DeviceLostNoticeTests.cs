@@ -276,6 +276,7 @@ public sealed class DeviceLostNoticeShellTests : IDisposable
 
         Assert.Equal(DeviceLostNotice.Title, notice.Title);
         Assert.EndsWith("Plug the cable in again. The app then connects the device again.", notice.ErrorMessage);
+        Assert.False(notice.IsGoodNews);
         Assert.True(reconnector.IsWatching);
 
         await reconnector.PollOnceAsync();
@@ -284,7 +285,39 @@ public sealed class DeviceLostNoticeShellTests : IDisposable
 
         Assert.Equal(DeviceLostNotice.ReconnectedTitle, notice.Title);
         Assert.StartsWith($"{DeviceLabels.For(dropped)} is connected again.", notice.ErrorMessage);
+        Assert.True(notice.IsGoodNews);
         Assert.False(reconnector.IsWatching);
+    }
+
+    /// <summary>
+    /// Real-board check of PR #894: when the 2-minute window ends, the open notice stops promising
+    /// a reconnect and says to connect the device from the Devices tab.
+    /// </summary>
+    [Fact]
+    public async Task When_the_window_ends_the_notice_stops_promising_a_reconnect()
+    {
+        const string port = "/dev/cu.usbmodem-test-888";
+        var now = DateTime.UtcNow;
+        var reconnector = new UsbReplugReconnector(
+            () => [],
+            _ => Task.FromResult<IStreamingDevice?>(null),
+            d => Task.FromResult(new ConnectionAttemptResult(d, DAQiFiConnectionStatus.Connected)),
+            _ => { },
+            () => ConnectionManager.Instance.ConnectedDevices,
+            () => now,
+            _ => new TaskCompletionSource().Task);
+        _viewModel.ReplugReconnector = reconnector;
+
+        var notice = DropDevice(new SerialStreamingDevice(port) { DeviceSerialNo = "SN-USB-888-VM" });
+        Assert.EndsWith("Plug the cable in again. The app then connects the device again.", notice.ErrorMessage);
+
+        now += UsbReplugReconnector.Window + TimeSpan.FromSeconds(1);
+        await reconnector.PollOnceAsync();
+
+        Assert.Equal(DeviceLostNotice.Title, notice.Title);
+        Assert.EndsWith("To use the device again, connect it from the Devices tab.", notice.ErrorMessage);
+        Assert.DoesNotContain("Plug the cable in again", notice.ErrorMessage);
+        Assert.False(notice.IsGoodNews);
     }
 
     /// <summary>
