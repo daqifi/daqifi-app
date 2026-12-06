@@ -306,6 +306,7 @@ internal sealed class ProfileXmlStore
                 DevicePartName = (string)d.Element("DevicePartNumber"),
                 MacAddress = (string)d.Element("MACAddress"),
                 DeviceSerialNo = ReadDeviceSerial(d),
+                InvalidSerialHex = ReadInvalidSerialHex(d),
                 SamplingFrequency = (int)d.Element("SamplingFrequency"),
                 // Files written before #184 omitted <Channels> entirely when a device had no
                 // active channels (the two writers disagreed about it; they are now one). Default
@@ -346,13 +347,26 @@ internal sealed class ProfileXmlStore
     /// When the two elements do not agree, <c>&lt;DeviceSerialHex&gt;</c> wins: the screen shows
     /// no decimal serial to copy, so a hand edit is the hex one. A file from before #553 has no
     /// <c>&lt;DeviceSerialHex&gt;</c> and reads as before. A blank or damaged
-    /// <c>&lt;DeviceSerialHex&gt;</c> is ignored, not a damaged file. An older version of the app
-    /// ignores the element.
+    /// <c>&lt;DeviceSerialHex&gt;</c> is ignored here, and a blank one is the same as none. A
+    /// damaged one is not a damaged file: <see cref="ReadInvalidSerialHex"/> keeps its text, and
+    /// activation refuses that profile with the reason. An older version of the app ignores the
+    /// element.
     /// </para>
     /// </remarks>
     private static string? ReadDeviceSerial(XElement device) =>
         DeviceSerials.HexToDecimal((string?)device.Element(DeviceSerialHexElement))
         ?? (string?)device.Element("DeviceSerialNo");
+
+    /// <summary>
+    /// The text of a <c>&lt;DeviceSerialHex&gt;</c> that is not blank and is not a hex serial, or
+    /// <see langword="null"/> (<see cref="ProfileDevice.InvalidSerialHex"/>, issue #553 review).
+    /// </summary>
+    private static string? ReadInvalidSerialHex(XElement device) =>
+        (string?)device.Element(DeviceSerialHexElement) is { } text
+        && !string.IsNullOrWhiteSpace(text)
+        && DeviceSerials.HexToDecimal(text) is null
+            ? text
+            : null;
 
     /// <summary>
     /// Whether an exception means the file's CONTENT is unusable — as opposed to the file being

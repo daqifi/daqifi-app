@@ -960,9 +960,10 @@ public partial class LoggingManager : ObservableObject
                     new XElement("DeviceSerialNo", XmlText(device.DeviceSerialNo)),
                     // The serial as the app shows it, for a person who edits the file (#553). Left
                     // out when the stored serial is not a decimal number, so it never names a
-                    // different board.
-                    DeviceSerials.DecimalToHex(device.DeviceSerialNo) is { } hex
-                        ? new XElement(ProfileXmlStore.DeviceSerialHexElement, hex)
+                    // different board. A hand edit the reader could not read is written back as
+                    // it is, so a save does not turn it into the board of the decimal serial.
+                    (device.InvalidSerialHex ?? DeviceSerials.DecimalToHex(device.DeviceSerialNo)) is { } hex
+                        ? new XElement(ProfileXmlStore.DeviceSerialHexElement, XmlText(hex))
                         : null,
                     new XElement("Channels",
                         from channel in device.Channels

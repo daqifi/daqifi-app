@@ -224,6 +224,17 @@ public partial class ProfilesPaneViewModel : ObservableObject
     }
 
     /// <summary>
+    /// Why a profile was refused when the profiles file holds a <c>&lt;DeviceSerialHex&gt;</c> that
+    /// is not a hex serial (<see cref="ProfileDevice.InvalidSerialHex"/>, issue #553 review). The
+    /// profile does not change any device: the decimal serial beside it can name the board that the
+    /// edit was meant to replace.
+    /// </summary>
+    internal static string InvalidSerialHexMessage(ProfileDevice pd) =>
+        $"This profile cannot tell which device to change. The profiles file gives the serial number \"{pd.InvalidSerialHex}\", " +
+        "which is not a serial number in the form the app shows. Write the 16-character serial number into DeviceSerialHex, " +
+        "or capture the profile again from the connected device.";
+
+    /// <summary>
     /// Why a profile was refused when a board it was saved from has no serial number and no MAC
     /// address, and the profile's devices and the connected devices of that model do not pair one
     /// to one: two connected devices for one saved board, or two saved boards for one device.
@@ -608,6 +619,12 @@ public partial class ProfilesPaneViewModel : ObservableObject
     // Downstream-only: no upstream counterpart.
     private bool RefusedMatches(Profile profile, Dictionary<ProfileDevice, IStreamingDevice> matches)
     {
+        if (profile.Devices.FirstOrDefault(pd => pd.InvalidSerialHex != null) is { } unreadable)
+        {
+            ShowError(profile, InvalidSerialHexMessage(unreadable));
+            return true;
+        }
+
         if (UnresolvedDevice(profile, matches) is { } unresolved)
         {
             ShowError(profile, unresolved);
@@ -1014,6 +1031,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
                 DeviceName = pd.DeviceName,
                 DevicePartName = pd.DevicePartName,
                 DeviceSerialNo = pd.DeviceSerialNo,
+                InvalidSerialHex = pd.InvalidSerialHex,
                 MacAddress = pd.MacAddress,
                 SamplingFrequency = pd.SamplingFrequency,
                 Channels = pd.Channels.Select(c => new ProfileChannel

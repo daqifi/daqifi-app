@@ -450,6 +450,41 @@ public sealed class ProfileActivationTests : IDisposable
     }
 
     /// <summary>
+    /// Issue #553 review: a person writes a <c>&lt;DeviceSerialHex&gt;</c> that is not a hex serial
+    /// into a profile saved from board 400. The decimal serial beside it still names board 400, which
+    /// the person edited away from. Activation must refuse the profile with the reason and send no
+    /// configuration to either board. A save (here DUPLICATE) keeps the edit, so it does not turn
+    /// back into board 400.
+    /// </summary>
+    [Theory]
+    [InlineData("0x400")]
+    [InlineData("10000000000000000")] // more than 64 bits; also a decimal number
+    [InlineData("7E28-1591")]
+    public async Task A_profile_with_an_unreadable_hex_serial_is_refused_and_changes_no_board(string text)
+    {
+        var board1024 = Connect("1024", name: "Nq1 1024");
+        var board400 = Connect("400", name: "Nq1 400");
+        var saved = SaveNewProfile("Unreadable serial", board400, board400.DataChannels[1]);
+        var sentBefore = (board1024.Sent.Count, board400.Sent.Count);
+
+        var profile = EditSavedDeviceAndReload(saved, d => d.SetElementValue("DeviceSerialHex", text));
+        await Activate(profile);
+
+        Assert.False(profile.IsProfileActive);
+        Assert.Contains(text, _pane.DrawerError, StringComparison.Ordinal);
+        Assert.Contains("cannot tell which device", _pane.DrawerError, StringComparison.Ordinal);
+        Assert.Equal(sentBefore, (board1024.Sent.Count, board400.Sent.Count));
+        Assert.DoesNotContain(board1024.DataChannels, c => c.IsActive);
+        Assert.DoesNotContain(board400.DataChannels, c => c.IsActive);
+
+        var before = LoggingManager.Instance.SubscribedProfiles.ToList();
+        _pane.DuplicateProfileCommand.Execute(profile);
+        var copy = LoggingManager.Instance.SubscribedProfiles.Except(before).Single();
+        var file = System.Xml.Linq.XDocument.Load(LoggingManager.Instance.ProfilesFilePath);
+        Assert.Equal(text, (string?)SavedDevice(file, copy).Element("DeviceSerialHex"));
+    }
+
+    /// <summary>
     /// Issue #553: a profiles file from before the fix holds the decimal <c>&lt;DeviceSerialNo&gt;</c>
     /// only. It still selects its board, and the board whose hex form has the same digits stays as it
     /// was.
