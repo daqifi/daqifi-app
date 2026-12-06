@@ -236,8 +236,8 @@ public abstract partial class AbstractStreamingDevice
             {
                 AppLogger.Warning(
                     $"A heartbeat to device {DisplayIdentifier} did not end within " +
-                    $"{StreamStartHeartbeatWait.TotalSeconds:0.#} s of its cancel; the stream was not started.");
-                throw new DeviceBusyException(StreamStartHeartbeatWait);
+                    $"{StreamStartHeartbeatWait.TotalMilliseconds:0} ms of its cancel; the stream was not started.");
+                throw DeviceBusyException.ForCommandInProgress();
             }
         }
 

@@ -205,7 +205,12 @@ public class WifiHeartbeatTests
             await queryStarted.Task.WaitAsync(HangCeiling);
 
             // The exchange still owns the reader, so the start is refused and sends nothing.
-            Assert.Throws<DeviceBusyException>(device.InitializeStreaming);
+            var refusal = Assert.Throws<DeviceBusyException>(device.InitializeStreaming);
+
+            // The phone shows this text as "Start streaming failed: …". It must be true for this
+            // cause: no SD card operation is running, and a sub-second wait means nothing to a user.
+            Assert.Equal("The device is busy with another command. Try again in a moment.", refusal.Message);
+            Assert.DoesNotContain("SD card", refusal.Message, StringComparison.OrdinalIgnoreCase);
             Assert.False(device.IsStreaming);
             Assert.DoesNotContain(board.Transport.Commands, IsStartCommand);
 
