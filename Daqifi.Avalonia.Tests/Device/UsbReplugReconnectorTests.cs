@@ -231,6 +231,68 @@ public sealed class UsbReplugReconnectorTests
         Assert.Equal(0, _gaveUp);
     }
 
+    /// <summary>
+    /// Issue #903: a second drop of the same board before the first watch ended. The new watch
+    /// keeps the callbacks of the first, so the first notice also gets the good news, once.
+    /// </summary>
+    [Fact]
+    public async Task A_second_drop_before_the_first_watch_ended_calls_both_reconnect_callbacks()
+    {
+        var reconnector = NewReconnector();
+        var first = new List<IStreamingDevice>();
+        var second = new List<IStreamingDevice>();
+        reconnector.Watch(DroppedBoard(), first.Add, GaveUp);
+        reconnector.Watch(DroppedBoard(), second.Add, GaveUp);
+
+        _ports.Add(Port);
+        await reconnector.PollOnceAsync();
+        await reconnector.PollOnceAsync();
+
+        var device = Assert.Single(_connectAttempts);
+        Assert.Same(device, Assert.Single(first));
+        Assert.Same(device, Assert.Single(second));
+        Assert.Equal(0, _gaveUp);
+        Assert.False(reconnector.IsWatching);
+    }
+
+    /// <summary>Issue #903: the same, when the window ends without the board.</summary>
+    [Fact]
+    public async Task A_second_drop_before_the_first_watch_ended_calls_both_give_up_callbacks()
+    {
+        var reconnector = NewReconnector();
+        var firstGaveUp = 0;
+        var secondGaveUp = 0;
+        reconnector.Watch(DroppedBoard(), _reconnected.Add, () => firstGaveUp++);
+        reconnector.Watch(DroppedBoard(), _reconnected.Add, () => secondGaveUp++);
+
+        _now += UsbReplugReconnector.Window + TimeSpan.FromSeconds(1);
+        await reconnector.PollOnceAsync();
+        await reconnector.PollOnceAsync();
+
+        Assert.Equal(1, firstGaveUp);
+        Assert.Equal(1, secondGaveUp);
+        Assert.Empty(_reconnected);
+        Assert.False(reconnector.IsWatching);
+    }
+
+    /// <summary>A drop of another board does not take the callbacks of a watch it does not replace.</summary>
+    [Fact]
+    public async Task A_drop_of_another_board_keeps_its_own_watch()
+    {
+        var reconnector = NewReconnector();
+        var first = new List<IStreamingDevice>();
+        var other = new List<IStreamingDevice>();
+        reconnector.Watch(DroppedBoard(), first.Add, GaveUp);
+        reconnector.Watch(DroppedBoard(serial: "SN-USB-888-B", port: "/dev/cu.usbmodem-other"), other.Add, GaveUp);
+
+        _ports.Add(Port);
+        await reconnector.PollOnceAsync();
+
+        Assert.Single(first);
+        Assert.Empty(other);
+        Assert.True(reconnector.IsWatching);
+    }
+
     /// <summary>A watch whose loop fails tells the caller, so the notice stops promising a reconnect.</summary>
     [Fact]
     public void A_loop_that_fails_tells_the_caller_it_gave_up()

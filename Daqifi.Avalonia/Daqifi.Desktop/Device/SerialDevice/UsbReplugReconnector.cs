@@ -130,7 +130,8 @@ public sealed class UsbReplugReconnector
 
     /// <summary>
     /// Starts to wait for <paramref name="dropped"/> to come back on its USB port. A second drop of
-    /// the same board replaces the first watch.
+    /// the same board replaces the first watch, but keeps its callbacks: when the board comes back or
+    /// the watch gives up, the callbacks of both drops are called, in the order of the drops.
     /// </summary>
     /// <param name="dropped">The device the drop teardown removed.</param>
     /// <param name="onReconnected">
@@ -154,6 +155,15 @@ public sealed class UsbReplugReconnector
             return false;
         }
 
+        // A loose cable can drop the board again before its first watch ended. The new watch takes
+        // over, and the first drop's notice must get the same final state (issue #903).
+        foreach (var replaced in _watches.Where(w => DeviceSerials.SameDevice(w.SerialNumber, serialDevice.DeviceSerialNo)).ToList())
+        {
+            _watches.Remove(replaced);
+            onReconnected = replaced.OnReconnected + onReconnected;
+            onGaveUp = replaced.OnGaveUp + onGaveUp;
+        }
+
         var watch = new PendingReplug(
             serialDevice.DeviceSerialNo, serialDevice.PortName, _utcNow() + Window, onReconnected, onGaveUp);
 
@@ -169,7 +179,6 @@ public sealed class UsbReplugReconnector
             AppLogger.Instance.Warning(ex, "Could not read the serial port names when a USB device dropped.");
         }
 
-        _watches.RemoveAll(w => DeviceSerials.SameDevice(w.SerialNumber, watch.SerialNumber));
         _watches.Add(watch);
 
         if (!_running)

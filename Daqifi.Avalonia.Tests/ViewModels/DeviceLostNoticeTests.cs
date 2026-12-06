@@ -290,6 +290,51 @@ public sealed class DeviceLostNoticeShellTests : IDisposable
     }
 
     /// <summary>
+    /// Issue #903: the user connects the board by hand, and it drops again before the reconnector's
+    /// next pass ends the first watch. When the board comes back, both open notices say so.
+    /// </summary>
+    [Fact]
+    public async Task A_board_that_drops_again_before_the_first_watch_ended_updates_both_notices()
+    {
+        const string port = "/dev/cu.usbmodem-test-903";
+        const string serial = "SN-USB-903-VM";
+        var ports = new List<string>();
+        var reconnector = new UsbReplugReconnector(
+            () => ports.ToList(),
+            p => Task.FromResult<IStreamingDevice?>(new SerialStreamingDevice(p) { DeviceSerialNo = serial }),
+            d => Task.FromResult(new ConnectionAttemptResult(d, DAQiFiConnectionStatus.Connected)),
+            _ => { },
+            () => ConnectionManager.Instance.ConnectedDevices,
+            () => DateTime.UtcNow,
+            _ => new TaskCompletionSource().Task);
+        _viewModel.ReplugReconnector = reconnector;
+
+        var first = DropDevice(new SerialStreamingDevice(port) { DeviceSerialNo = serial });
+        _dialogs.Shown.Clear();
+
+        // Connected by hand from the connect dialog, then dropped again before the next pass.
+        var byHand = new SerialStreamingDevice(port) { DeviceSerialNo = serial };
+        ConnectionManager.Instance.RegisterConnectedDevice(byHand);
+        _registered.Add(byHand);
+        _viewModel.ConnectedDevices.Add(byHand);
+        var second = DropDevice(byHand);
+        Assert.NotSame(first, second);
+
+        ports.Add(port);
+        await reconnector.PollOnceAsync();
+
+        foreach (var notice in new[] { first, second })
+        {
+            Assert.Equal(DeviceLostNotice.ReconnectedTitle, notice.Title);
+            Assert.StartsWith($"{DeviceLabels.For(byHand)} is connected again.", notice.ErrorMessage);
+            Assert.DoesNotContain("Plug the cable in again", notice.ErrorMessage);
+            Assert.True(notice.IsGoodNews);
+        }
+
+        Assert.False(reconnector.IsWatching);
+    }
+
+    /// <summary>
     /// Real-board check of PR #894: when the 2-minute window ends, the open notice stops promising
     /// a reconnect and says to connect the device from the Devices tab.
     /// </summary>
