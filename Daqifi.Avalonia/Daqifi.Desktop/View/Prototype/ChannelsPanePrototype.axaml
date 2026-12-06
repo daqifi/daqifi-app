@@ -186,7 +186,7 @@
             <Border Width="148" Height="88" Margin="0,0,10,10"
                     Classes="channelTile"
                     Classes.active="{Binding IsActive}"
-                    Classes.loggingLocked="{Binding $parent[UserControl].DataContext.IsLoggingActive}"
+                    Classes.loggingLocked="{Binding $parent[UserControl].DataContext.IsSelectionLocked}"
                     CornerRadius="4">
                 <Grid ColumnDefinitions="3,*">
                     <!-- The tile's click, Space, Enter, focus and accessible name. It is the
@@ -195,7 +195,7 @@
                          and stripe above it do not take the pointer, so a click on them reaches
                          it. Its name is AutomationName (issue #803): the name, the pin, the
                          type, the device when shown, and the state. While
-                         logging, the command cannot execute, so the toggle is disabled and reads
+                         recording, the command cannot execute, so the toggle is disabled and reads
                          as dimmed; the pointer then falls through to the Border, which shows the
                          locked cursor and tooltip. -->
                     <prototype:ChannelTileToggle Grid.ColumnSpan="2"
@@ -419,7 +419,7 @@
         <Style Selector="Border.channelTile.loggingLocked">
             <Setter Property="Opacity" Value="0.55"/>
             <Setter Property="Cursor" Value="No"/>
-            <Setter Property="ToolTip.Tip" Value="Channel selection is locked while logging is active."/>
+            <Setter Property="ToolTip.Tip" Value="Stop recording to change channels."/>
         </Style>
 
         <!-- A name the user typed (issue #779): smaller than the 20 px pin name, so a short
@@ -619,12 +619,21 @@
                                 Padding="8,3"
                                 Margin="16,0,0,0"
                                 VerticalAlignment="Center"
-                                IsVisible="{Binding IsLoggingActive}">
+                                IsVisible="{Binding IsSelectionLocked}">
                             <TextBlock FontSize="10"
                                        FontWeight="SemiBold"
                                        Foreground="#F59E0B"
-                                       Text="STREAMING · SELECTION LOCKED"/>
+                                       Text="RECORDING · SELECTION LOCKED"/>
                         </Border>
+                        <!-- The way out of the lock (#859). A live preview does not lock the
+                             selection, so stopping the recording is all the user needs. -->
+                        <Button Theme="{StaticResource PillButton}"
+                                Margin="10,0,0,0"
+                                VerticalAlignment="Center"
+                                Content="STOP RECORDING"
+                                AutomationProperties.AutomationId="StopRecordingFromChannels"
+                                IsVisible="{Binding CanStopRecording}"
+                                Command="{Binding StopRecordingCommand}"/>
                     </StackPanel>
                     <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                         <Button Theme="{StaticResource PillButton}"

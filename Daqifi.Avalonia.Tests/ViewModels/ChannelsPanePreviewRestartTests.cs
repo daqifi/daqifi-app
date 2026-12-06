@@ -1,0 +1,377 @@
+using System.Reflection;
+using Daqifi.Avalonia.Tests.Device;
+using Daqifi.Desktop;
+using Daqifi.Desktop.Channel;
+using Daqifi.Desktop.Logger;
+using Daqifi.Desktop.ViewModels;
+using Xunit;
+using ChannelDirection = Daqifi.Core.Channel.ChannelDirection;
+using ChannelType = Daqifi.Core.Channel.ChannelType;
+
+namespace Daqifi.Avalonia.Tests.ViewModels;
+
+/// <summary>
+/// #859: during a live preview (START, REC off) the Channels pane locked every tile, said "logging
+/// is active", and gave no way out. The device refuses a channel change while it streams, so in a
+/// preview the pane now asks the shell to stop the stream, apply the change and start the preview
+/// again. While a run records, the lock stays and the footer offers STOP RECORDING.
+/// </summary>
+/// <remarks>
+/// In <see cref="ConnectionManagerSingletonCollection"/>: the pane walks
+/// <c>ConnectionManager.Instance</c>, and the tests write <c>LoggingManager.Instance.Active</c>.
+/// </remarks>
+[Collection(ConnectionManagerSingletonCollection.Name)]
+public sealed class ChannelsPanePreviewRestartTests : IDisposable
+{
+    private readonly RecordingStreamingDevice _device = new("Nq1-859");
+    private readonly PaneTestChannel _ai0 = Analog("AI0", isActive: true);
+    private readonly PaneTestChannel _ai1 = Analog("AI1");
+    private readonly PaneTestChannel _ai2 = Analog("AI2");
+    private readonly PaneTestChannel _ai3 = Analog("AI3");
+    private readonly List<IDisposable> _disposables = [];
+
+    public ChannelsPanePreviewRestartTests()
+    {
+        Daqifi.Desktop.App.InitializeMobile();
+        _device.DataChannels = [_ai0, _ai1, _ai2, _ai3];
+        foreach (var channel in _device.DataChannels)
+        {
+            channel.DeviceSerialNo = _device.DeviceSerialNo;
+        }
+        ConnectionManager.Instance.RegisterConnectedDevice(_device);
+    }
+
+    public void Dispose()
+    {
+        foreach (var disposable in _disposables)
+        {
+            try { disposable.Dispose(); } catch { /* best-effort cleanup */ }
+        }
+        try { LoggingManager.Instance.Active = false; } catch { /* best-effort cleanup */ }
+        try { LoggingManager.Instance.IsPreview = false; } catch { /* best-effort cleanup */ }
+        foreach (var channel in _device.DataChannels)
+        {
+            try { LoggingManager.Instance.Unsubscribe(channel); } catch { /* best-effort cleanup */ }
+        }
+        try { ConnectionManager.Instance.UnregisterConnectedDevice(_device); } catch { /* best-effort cleanup */ }
+    }
+
+    #region With a fake shell
+
+    [Fact]
+    public void In_a_preview_a_click_restarts_the_preview_once_around_the_change()
+    {
+        StartRun(preview: true);
+        var host = new FakeHost(() => _device.AddedChannels.Count);
+        var pane = Pane(host);
+
+        Assert.False(pane.IsSelectionLocked);
+        Assert.True(pane.ToggleChannelCommand.CanExecute(Tile(pane, "AI1")));
+
+        pane.ToggleChannelCommand.Execute(Tile(pane, "AI1"));
+
+        Assert.Equal(new[] { "stop", "apply 0->1", "start" }, host.Log);
+        Assert.Equal(new[] { "AI1" }, AddedNames);
+        Assert.Contains(LoggingManager.Instance.SubscribedChannels, c => ReferenceEquals(c, _ai1));
+    }
+
+    [Fact]
+    public void Select_all_in_a_preview_restarts_the_preview_one_time_only()
+    {
+        StartRun(preview: true);
+        var host = new FakeHost(() => _device.AddedChannels.Count);
+        var pane = Pane(host);
+
+        pane.SelectAllCommand.Execute("AI");
+
+        Assert.Equal(new[] { "stop", "apply 0->3", "start" }, host.Log);
+        Assert.Equal(new[] { "AI1", "AI2", "AI3" }, AddedNames);
+    }
+
+    [Fact]
+    public void Clear_all_with_nothing_active_does_not_restart_the_preview()
+    {
+        _ai0.Active = false;
+        StartRun(preview: true);
+        var host = new FakeHost(() => _device.AddedChannels.Count);
+        var pane = Pane(host);
+
+        pane.ClearAllCommand.Execute(null);
+
+        Assert.Empty(host.Log);
+    }
+
+    [Fact]
+    public void While_recording_the_selection_is_locked_and_the_footer_can_stop_the_recording()
+    {
+        StartRun(preview: false);
+        var host = new FakeHost(() => _device.AddedChannels.Count);
+        var pane = Pane(host);
+
+        Assert.True(pane.IsSelectionLocked);
+        Assert.False(pane.ToggleChannelCommand.CanExecute(Tile(pane, "AI1")));
+        Assert.False(pane.SelectAllCommand.CanExecute("AI"));
+        Assert.False(pane.ClearAllCommand.CanExecute(null));
+        Assert.True(pane.CanStopRecording);
+
+        pane.StopRecordingCommand.Execute(null);
+
+        Assert.Equal(new[] { "stop recording" }, host.Log);
+    }
+
+    [Fact]
+    public void Without_a_shell_a_preview_still_locks_the_selection()
+    {
+        StartRun(preview: true);
+        var pane = Pane(host: null);
+
+        Assert.True(pane.IsSelectionLocked);
+        Assert.False(pane.ToggleChannelCommand.CanExecute(Tile(pane, "AI1")));
+        Assert.False(pane.CanStopRecording);
+        Assert.False(pane.StopRecordingCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public void When_idle_a_click_changes_the_channel_without_a_restart()
+    {
+        var host = new FakeHost(() => _device.AddedChannels.Count);
+        var pane = Pane(host);
+
+        Assert.False(pane.IsSelectionLocked);
+        Assert.False(pane.CanStopRecording);
+
+        pane.ToggleChannelCommand.Execute(Tile(pane, "AI1"));
+
+        Assert.Empty(host.Log);
+        Assert.Equal(new[] { "AI1" }, AddedNames);
+    }
+
+    /// <summary>
+    /// The lock follows the run as it changes: START leaves it open, REC on closes it, REC off opens
+    /// it again, STOP leaves it open.
+    /// </summary>
+    [Fact]
+    public void The_lock_follows_the_run_from_preview_to_recording_and_back()
+    {
+        var pane = Pane(new FakeHost(() => _device.AddedChannels.Count));
+
+        StartRun(preview: true);
+        Assert.False(pane.IsSelectionLocked);
+
+        LoggingManager.Instance.IsPreview = false; // REC on during the preview
+        Assert.True(pane.IsSelectionLocked);
+        Assert.True(pane.CanStopRecording);
+
+        LoggingManager.Instance.IsPreview = true; // REC off
+        Assert.False(pane.IsSelectionLocked);
+
+        LoggingManager.Instance.Active = false; // STOP
+        Assert.False(pane.IsSelectionLocked);
+    }
+
+    #endregion
+
+    #region With the real shell
+
+    /// <summary>
+    /// The issue's repro: START WITH AI0, then a click on AI1. The stream stops before the channel
+    /// change and starts again after it, and the run is still a preview.
+    /// </summary>
+    [Fact]
+    public void A_click_in_a_preview_stops_the_stream_changes_the_channel_and_streams_again()
+    {
+        var shell = Shell();
+        shell.StartWithFirstChannelCommand.Execute(null);
+        Assert.True(shell.IsPreviewing);
+        var pane = Pane(shell);
+        Assert.Equal(1, Starts);
+
+        var streamingAtChange = (bool?)null;
+        _device.OnAddChannel = _ => streamingAtChange = LoggingManager.Instance.Active;
+        pane.ToggleChannelCommand.Execute(Tile(pane, "AI1"));
+
+        Assert.False(streamingAtChange);
+        Assert.Contains(_device.AddedChannels, c => ReferenceEquals(c, _ai1));
+        Assert.Equal(1, Stops);
+        Assert.Equal(2, Starts);
+        Assert.True(shell.IsPreviewing);
+        Assert.False(shell.IsRecording);
+        Assert.True(LoggingManager.Instance.IsPreview);
+        Assert.False(pane.IsSelectionLocked);
+    }
+
+    /// <summary>
+    /// Review of #870: CLEAR ALL on the only selected input must not start a stream that no input
+    /// feeds. The run stops and stays stopped.
+    /// </summary>
+    [Fact]
+    public void Clearing_the_last_input_in_a_preview_leaves_the_run_stopped()
+    {
+        var shell = Shell();
+        shell.StartWithFirstChannelCommand.Execute(null);
+        var pane = Pane(shell);
+
+        pane.ClearAllCommand.Execute(null);
+
+        Assert.Empty(LoggingManager.Instance.SubscribedChannels);
+        Assert.False(shell.IsLogging);
+        Assert.False(shell.IsPreviewing);
+        Assert.False(LoggingManager.Instance.Active);
+        Assert.Equal(1, Stops);
+        Assert.Equal(1, Starts);
+    }
+
+    /// <summary>
+    /// Review of #870: a selected output feeds no point to the Live Graph, so turning off the last
+    /// input must not start a preview that plots nothing. The output stays selected.
+    /// </summary>
+    [Fact]
+    public void Turning_off_the_last_input_with_an_output_selected_leaves_the_run_stopped()
+    {
+        var output = new PaneTestChannel("DIO0", ChannelType.Digital, ChannelDirection.Output, isActive: true)
+        {
+            DeviceSerialNo = _device.DeviceSerialNo,
+        };
+        output.IsOutput = true;
+        _device.DataChannels.Add(output);
+        LoggingManager.Instance.Subscribe(output);
+        var shell = Shell();
+        shell.StartWithFirstChannelCommand.Execute(null);
+        var pane = Pane(shell);
+
+        pane.ToggleChannelCommand.Execute(Tile(pane, "AI0"));
+
+        Assert.Contains(LoggingManager.Instance.SubscribedChannels, c => ReferenceEquals(c, output));
+        Assert.DoesNotContain(LoggingManager.Instance.SubscribedChannels, c => ReferenceEquals(c, _ai0));
+        Assert.False(shell.IsLogging);
+        Assert.False(shell.IsPreviewing);
+        Assert.Equal(1, Stops);
+        Assert.Equal(1, Starts);
+    }
+
+    /// <summary>
+    /// Review of #870: when the device refuses the stop it can still stream and ignore the change,
+    /// so the change is not applied and the preview is not started again. The setter reports the
+    /// refusal.
+    /// </summary>
+    [Fact]
+    public void A_refused_stop_keeps_the_channel_selection_and_does_not_restart()
+    {
+        var shell = Shell();
+        shell.StartWithFirstChannelCommand.Execute(null);
+        var pane = Pane(shell);
+        _device.Refusals["StopStreaming"] = new InvalidOperationException("the device refused the stop");
+
+        pane.ToggleChannelCommand.Execute(Tile(pane, "AI1"));
+
+        Assert.DoesNotContain(_device.AddedChannels, c => ReferenceEquals(c, _ai1));
+        Assert.DoesNotContain(LoggingManager.Instance.SubscribedChannels, c => ReferenceEquals(c, _ai1));
+        Assert.Equal(1, Starts);
+        Assert.False(shell.IsLogging);
+    }
+
+    [Fact]
+    public void The_shell_does_not_restart_a_recording()
+    {
+        var shell = Shell();
+        shell.IsRecording = true;
+        var ran = false;
+
+        ((IChannelSelectionHost)shell).RestartPreview(() => ran = true);
+
+        Assert.False(ran);
+        Assert.Equal(0, Stops);
+        Assert.True(shell.IsRecording);
+    }
+
+    [Fact]
+    public void Stop_recording_from_the_footer_goes_back_to_the_preview_and_unlocks_the_tiles()
+    {
+        var shell = Shell();
+        shell.ToggleStreamCommand.Execute(null);
+        shell.IsRecording = true;
+        var pane = Pane(shell);
+        Assert.True(pane.IsSelectionLocked);
+
+        pane.StopRecordingCommand.Execute(null);
+
+        Assert.False(shell.IsRecording);
+        Assert.True(shell.IsPreviewing);
+        Assert.False(pane.IsSelectionLocked);
+        Assert.Equal(0, Stops);
+    }
+
+    #endregion
+
+    #region Helpers
+
+    private string[] AddedNames => [.. _device.AddedChannels.Select(c => c.Name)];
+
+    // Channel equality is type and index, and every test channel has index 0, so the tests compare
+    // channels by name or by reference.
+    private int Starts => _device.Commands.Count(c => c == "InitializeStreaming");
+    private int Stops => _device.Commands.Count(c => c == "StopStreaming");
+
+    private static void StartRun(bool preview)
+    {
+        LoggingManager.Instance.IsPreview = preview;
+        LoggingManager.Instance.Active = true;
+    }
+
+    private DaqifiViewModel Shell()
+    {
+        var shell = new DaqifiViewModel(new NullDialogService());
+        _disposables.Add(new Cleanup(() => shell.IsLogging = false));
+        _disposables.Add(shell);
+        shell.ConnectedDevices.Add(_device);
+        return shell;
+    }
+
+    /// <summary>
+    /// A pane whose lock updates run inline: the test project pumps no dispatcher, so a posted
+    /// update would never run.
+    /// </summary>
+    private ChannelsPaneViewModel Pane(IChannelSelectionHost? host)
+    {
+        var pane = new ChannelsPaneViewModel(host);
+        _disposables.Add(pane);
+        var field = typeof(ChannelsPaneViewModel).GetField(
+            "_marshalToUiThread", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(field);
+        field.SetValue(pane, (Action<Action>)(action => action()));
+        return pane;
+    }
+
+    private static ChannelTileViewModel Tile(ChannelsPaneViewModel pane, string name) =>
+        pane.AnalogInputs.Single(t => t.Name == name);
+
+    private static PaneTestChannel Analog(string name, bool isActive = false) =>
+        new(name, ChannelType.Analog, ChannelDirection.Input, isActive);
+
+    /// <summary>
+    /// Records the restarts the pane asks for, and how many channel changes the device saw before
+    /// and after the change ran, so a change made outside the restart cannot pass.
+    /// </summary>
+    private sealed class FakeHost(Func<int> changes) : IChannelSelectionHost
+    {
+        public List<string> Log { get; } = [];
+
+        public void RestartPreview(Action applyChannelChange)
+        {
+            Log.Add("stop");
+            var before = changes();
+            applyChannelChange();
+            Log.Add($"apply {before}->{changes()}");
+            Log.Add("start");
+        }
+
+        public void StopRecording() => Log.Add("stop recording");
+    }
+
+    private sealed class Cleanup(Action action) : IDisposable
+    {
+        public void Dispose() => action();
+    }
+
+    #endregion
+}
