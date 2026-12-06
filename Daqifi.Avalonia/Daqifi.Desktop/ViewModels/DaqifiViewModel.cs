@@ -626,7 +626,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// </remarks>
     private async Task StartRunAsync()
     {
-        if (!BeginStart())
+        // One start at a time: a second fan-out would race the first on the same devices.
+        if (IsStartingRun || !BeginStart())
         {
             return;
         }
