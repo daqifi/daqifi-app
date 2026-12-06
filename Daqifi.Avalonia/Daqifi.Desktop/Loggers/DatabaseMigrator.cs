@@ -51,7 +51,6 @@ public static class DatabaseMigrator
     // to come back.
     private static readonly string[] DatabaseFileSuffixes = ["-journal", "-wal", "-shm", ""];
 
-
     // How often AcquireMigrationFileLock tries again while another process holds the lock.
     private static readonly TimeSpan MigrationFileLockRetryInterval = TimeSpan.FromMilliseconds(250);
 
