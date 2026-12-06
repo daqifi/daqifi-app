@@ -65,12 +65,16 @@ public sealed class SdDownloadDropTeardownTests
 
     /// <summary>
     /// The release that went to the pool still owns the old link, so a new connect of the same
-    /// device waits for it and never races the port while it closes.
+    /// link waits for it and never races the port while it closes: from the same wrapper, and
+    /// from a new wrapper, which is what a reconnect builds.
     /// </summary>
-    [Fact]
-    public async Task A_new_connect_waits_for_the_release_that_runs_on_the_pool()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_new_connect_waits_for_the_release_that_runs_on_the_pool(bool newWrapper)
     {
         var (device, transport) = ConnectedBoard();
+        var reconnecting = newWrapper ? new UsbStreamingDevice(transport, "DAQiFi") : device;
         Task<bool>? reconnect = null;
         try
         {
@@ -84,7 +88,7 @@ public sealed class SdDownloadDropTeardownTests
 
             var commandsBefore = transport.Commands.Count;
             var linkBefore = transport.IsConnected;
-            reconnect = Task.Run(device.Connect);
+            reconnect = Task.Run(reconnecting.Connect);
             await Task.Delay(TimeSpan.FromMilliseconds(500));
 
             // Nothing of the new session reached the link: no connect, no command.
@@ -100,6 +104,70 @@ public sealed class SdDownloadDropTeardownTests
         // The release ends with the parked read; the connect then goes on. Its result does not
         // matter here: the scripted link is gone.
         await reconnect!.WaitAsync(TimeSpan.FromSeconds(60));
+    }
+
+    /// <summary>
+    /// A drop with no SD operation running is released off the calling thread too. On the bench
+    /// an unplug just after a download finished still froze the UI for 2.09 s: Core was still
+    /// busy with the link. Here closing the link blocks until the test lets it go.
+    /// </summary>
+    [Fact]
+    public async Task A_drop_with_no_SD_operation_running_does_not_block_the_teardown_either()
+    {
+        var (device, transport) = ConnectedBoard();
+        var letGo = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            var lost = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            device.ConnectionLost += (_, _) => lost.TrySetResult();
+            transport.OnDisconnectAsync = () => letGo.Task;
+
+            transport.Disconnect();
+            await lost.Task.WaitAsync(Promptly);
+
+            // On a worker, so a regression fails here instead of hanging on the held close.
+            var teardown = Task.Run(device.Disconnect);
+            var ended = await Task.WhenAny(teardown, Task.Delay(Promptly)) == teardown;
+
+            Assert.True(ended, "The teardown waited for the link to close.");
+            Assert.False(device.IsConnected);
+        }
+        finally
+        {
+            letGo.TrySetResult();
+            transport.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// A release on one link does not hold up a connect of another link.
+    /// </summary>
+    [Fact]
+    public async Task A_release_on_one_link_does_not_hold_up_another_link()
+    {
+        var (device, transport) = ConnectedBoard();
+        ScriptedReplyTransport? other = null;
+        try
+        {
+            using var cancel = new CancellationTokenSource();
+            device.ConnectionLost += (_, _) => cancel.Cancel();
+            var download = Task.Run(() => device.DownloadSdCardFileAsync(FileName, null, cancel.Token));
+            await UntilTheBoardWasAskedForTheFile(transport, download);
+            transport.Disconnect();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => download.WaitAsync(Promptly));
+            device.Disconnect();
+
+            // The first link's release is still parked; the second board connects all the same.
+            var (otherDevice, otherTransport) = ConnectedBoard();
+            other = otherTransport;
+            Assert.True(otherDevice.IsConnected);
+            otherDevice.Disconnect();
+        }
+        finally
+        {
+            transport.Dispose();
+            other?.Dispose();
+        }
     }
 
     /// <summary>

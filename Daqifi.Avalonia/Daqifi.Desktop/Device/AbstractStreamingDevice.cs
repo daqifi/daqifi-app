@@ -894,13 +894,16 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         LastConnectError = null;
 
         // A new session: its cleanup releases on the calling thread again (#890). And it must not
-        // open the link while a release from the last session still runs on the pool.
-        _lostDuringSdOperation = false;
-        if (!_releaseQueue.Wait(ReleaseWaitBeforeConnect))
+        // open the link while a release of the same endpoint still runs on the pool, from this
+        // wrapper or from the dropped wrapper of an earlier connect. If that release does not end
+        // in time, fail with a reason the user can retry rather than race the closing port.
+        _connectionLost = false;
+        if (!PendingReleaseOfThisEndpoint().Wait(ReleaseWaitBeforeConnect))
         {
-            AppLogger.Warning(
-                $"The release of the previous connection to {DisplayIdentifier} did not end within " +
-                $"{ReleaseWaitBeforeConnect.TotalSeconds:0} s; connecting anyway.");
+            LastConnectError = new TimeoutException(
+                $"The previous connection to {DisplayIdentifier} is still closing. Try again in a moment.");
+            LogConnectFailure(LastConnectError);
+            return false;
         }
 
         // Ensure any previous connection state is cleaned up first
@@ -1209,13 +1212,32 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     }
 
     /// <summary>
-    /// Set when Core reports the connection lost while an SD file operation runs, and cleared by
-    /// the next <see cref="Connect"/> (#890).
+    /// Set when Core reports the connection lost, and cleared by the next <see cref="Connect"/>
+    /// (#890).
     /// </summary>
-    private volatile bool _lostDuringSdOperation;
+    private volatile bool _connectionLost;
 
     /// <summary>The release steps that run off the calling thread, in order.</summary>
     private Task _releaseQueue = Task.CompletedTask;
+
+    /// <summary>
+    /// The release still running on the pool for each endpoint, across wrappers: a reconnect
+    /// builds a new wrapper for the same port, and it must wait for the old one's release too.
+    /// </summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Task> PendingReleases =
+        new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// What identifies the link this wrapper opens, so wrappers of the same port share one
+    /// pending release (#890). <c>null</c> when it has no identity beyond this wrapper.
+    /// </summary>
+    protected virtual string? ReleaseEndpoint => null;
+
+    /// <summary>The release that a connect of this wrapper must wait for.</summary>
+    private Task PendingReleaseOfThisEndpoint() =>
+        ReleaseEndpoint is { } endpoint && PendingReleases.TryGetValue(endpoint, out var shared)
+            ? Task.WhenAll(_releaseQueue, shared)
+            : _releaseQueue;
 
     /// <summary>
     /// How long <see cref="Connect"/> waits for a release still running on the pool. Longer than
@@ -1228,25 +1250,37 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// transport through this too, so it is closed after the Core device in every case.
     /// </summary>
     /// <remarks>
-    /// After a drop during an SD file operation the steps run in order on the pool, not on the
-    /// calling thread (#890). Core's <c>Disconnect</c> waits for the operation lock, and Core
-    /// leaves a cancelled download's worker holding it until its parked read returns. The drop
-    /// teardown runs on the UI thread, so a USB unplug during an SD import froze the app for
-    /// about 2 s (18.5 s before the import cancelled its download). The transport is gone, so
-    /// nothing is waiting on this release. Any other cleanup releases on the calling thread, as
-    /// before, so a reconnect never races a port that is still closing.
+    /// After Core reports the connection lost, the steps run in order on the pool, not on the
+    /// calling thread (#890). Core's <c>Disconnect</c> waits for the operation lock and joins its
+    /// writer, and a dead link can hold either for seconds: a cancelled download's worker keeps
+    /// the lock until its parked read returns, and a write queued just after a download (Core
+    /// restores the LAN interface then) waits out its timeout. The drop teardown runs on the UI
+    /// thread, so a USB unplug during or just after an SD import froze the app for about 2 s
+    /// (18.5 s before the import cancelled its download). The link is gone, so nothing waits on
+    /// this release except a new connect of the same endpoint, which waits for it (see
+    /// <see cref="Connect"/>). A cleanup the app starts on a live link releases on the calling
+    /// thread, as before.
     /// </remarks>
     /// <param name="release">The step. It must catch its own exceptions.</param>
     protected void ReleaseConnectionPart(Action release)
     {
-        if (!_lostDuringSdOperation)
+        if (!_connectionLost)
         {
             release();
             return;
         }
 
-        _releaseQueue = _releaseQueue.ContinueWith(
+        var tail = _releaseQueue.ContinueWith(
             _ => release(), CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+        _releaseQueue = tail;
+
+        if (ReleaseEndpoint is { } endpoint)
+        {
+            PendingReleases[endpoint] = tail;
+            _ = tail.ContinueWith(
+                _ => PendingReleases.TryRemove(new KeyValuePair<string, Task>(endpoint, tail)),
+                CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+        }
     }
 
     /// <summary>
@@ -1472,9 +1506,9 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             return;
         }
 
-        // Before ConnectionLost below: the SD operation ends when its subscriber cancels it, and
-        // the teardown that event starts must still know that one was running (#890).
-        _lostDuringSdOperation = Volatile.Read(ref _sdOperationsInFlight) > 0;
+        // Before ConnectionLost below: the teardown that event starts releases off the UI thread
+        // (#890, see ReleaseConnectionPart).
+        _connectionLost = true;
 
         OnConnectionLost();
 

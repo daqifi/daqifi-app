@@ -43,6 +43,9 @@ public class SerialStreamingDevice : AbstractStreamingDevice, IWifiChipInfoProvi
     // @port: Daqifi.Desktop.Device.SerialDevice.SerialStreamingDevice.PortName
     public string PortName => Port?.PortName ?? Name;
 
+    /// <summary>The serial port: every wrapper of it shares one pending release (#890).</summary>
+    protected override string? ReleaseEndpoint => "serial:" + PortName;
+
     /// <summary>
     /// USB physical-location key resolved by Core discovery for this device's port, or null if it
     /// couldn't be resolved (non-Windows, or the port couldn't be matched to a PnP instance). Stable

@@ -108,6 +108,9 @@ public class UsbStreamingDevice : AbstractStreamingDevice
     /// transport), so this device is single-use — the connector builds a fresh transport + device
     /// per connect attempt rather than reusing an instance.
     /// </remarks>
+    /// <summary>The USB link: every wrapper of it shares one pending release (#890).</summary>
+    protected override string? ReleaseEndpoint => "usb:" + _transport.ConnectionInfo;
+
     protected override void CleanupConnection()
     {
         // Unsubscribe Core device events and dispose the Core device first.

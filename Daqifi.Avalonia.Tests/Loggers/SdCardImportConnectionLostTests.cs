@@ -115,6 +115,43 @@ public sealed class SdCardImportConnectionLostTests : IDisposable
     }
 
     /// <summary>
+    /// The order the bench showed (#890): the DISCONNECT disposes the Core device, and the download
+    /// throws Core's DeviceNotConnectedException before the IsConnected change reaches the
+    /// importer. With no ConnectionLost, that is the user's disconnect too.
+    /// </summary>
+    [Fact]
+    public async Task A_disconnect_that_Core_reports_before_IsConnected_changes_is_still_a_disconnect()
+    {
+        var device = Nyquist();
+        device.OnDownload = (_, _) => throw new Daqifi.Core.Device.DeviceNotConnectedException(
+            "ExecuteRawCaptureAsync cannot run while the device is disposing or disconnecting.");
+
+        var stopped = await Assert.ThrowsAsync<SdCardImportDisconnectedException>(
+            () => Importer(LongStallTimeout).ImportFromDeviceAsync(device, FileName));
+
+        Assert.IsType<Daqifi.Core.Device.DeviceNotConnectedException>(stopped.InnerException);
+    }
+
+    /// <summary>
+    /// The same exception after a drop is the drop: ConnectionLost came first.
+    /// </summary>
+    [Fact]
+    public async Task The_same_exception_after_a_drop_is_reported_as_transport_closed()
+    {
+        var device = Nyquist();
+        device.OnDownload = (_, _) =>
+        {
+            device.LoseConnection();
+            throw new Daqifi.Core.Device.DeviceNotConnectedException();
+        };
+
+        var stalled = await Assert.ThrowsAsync<SdCardTransferStalledException>(
+            () => Importer(LongStallTimeout).ImportFromDeviceAsync(device, FileName));
+
+        Assert.Equal(SdCardTransferStallReason.TransportClosed, stalled.Reason);
+    }
+
+    /// <summary>
     /// The user chose to disconnect, so the message says the import stopped because the device
     /// was disconnected, not that the connection was lost.
     /// </summary>

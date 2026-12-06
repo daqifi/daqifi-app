@@ -483,8 +483,13 @@ public class SdCardSessionImporter : ISdCardSessionImporter
 
             return await device.DownloadSdCardFileAsync(fileName, transferProgress, linkedCts.Token);
         }
-        catch (Exception ex) when (connectionLostCts.IsCancellationRequested && !ct.IsCancellationRequested)
+        catch (Exception ex) when (!ct.IsCancellationRequested
+            && (connectionLostCts.IsCancellationRequested || ex is Daqifi.Core.Device.DeviceNotConnectedException))
         {
+            // DeviceNotConnectedException: the user's DISCONNECT disposes the Core device, and the
+            // download can throw this ("disposing or disconnecting") before the IsConnected change
+            // reaches the handler above. A drop raises ConnectionLost first, so `dropped` still
+            // tells the two apart.
             // Whatever the download threw after the device went away (the cancel above, a
             // transport fault, a stall), that is the cause. The user must be told that, not that
             // the device stopped responding. A user cancel still wins.
