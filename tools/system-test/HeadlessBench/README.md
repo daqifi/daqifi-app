@@ -124,7 +124,7 @@ dotnet run --project tools/system-test/HeadlessBench/HeadlessBench.csproj --no-r
   --scripted sessions-500 --out "/tmp/headlessbench-t1-$(date +%Y%m%d-%H%M%S)"
 ```
 
-Eleven states, one matrix row each. `--port` is not used and no serial port is opened, so these
+Twelve states, one matrix row each. `--port` is not used and no serial port is opened, so these
 are the only rows that can run on a machine with no hardware attached:
 
 | state | row | what it fabricates | what it checks |
@@ -140,6 +140,7 @@ are the only rows that can run on a machine with no hardware attached:
 | `drop-mid-stream` | `CONN-LOST` | a device that loses its transport while a logging session is streaming | the device leaves both lists, no channel is left subscribed to it, the session that drop ended is closed with it, and the app raises exactly one notification however many times the drop is reported. The Live Graph plot view follows its points, not the channel count (#616): hidden with no channel, still hidden (empty state shown) with the channel on and no sample, with its "waiting" sentence once logging is on, shown mid-stream (empty state hidden), and still shown after the drop, which keeps the recorded trace |
 | `disconnect-mid-stream` | `CONN-DISC` | a device the user removes with **DISCONNECT**, then (on a second connect) with **REBOOT**, while a logging session is streaming | for each command: the device leaves both lists, the session closes, and the toggle is not left reading ON while it is disabled (#537). The second half also shows that a new session can start after the first one closed. `ScriptedDevice.Reboot` does nothing, so no board is rebooted |
 | `mode-change-mid-session` | `LOG-MODE` | a device that streams into a session, then (after a stop) logs to its SD card in a session | with no session, a real headless click on LOG TO DEVICE changes the app's mode and the device's mode, and a click on STREAM TO APP changes them back (`click`, #578). With a WiFi device added, a click on LOG TO DEVICE is refused and the buttons show STREAM TO APP again (`refused`). The two LOGGING MODE buttons are enabled before each session, disabled during it with the mode in force still checked, a click on the disabled button changes nothing, and they are enabled again after the stop (#536). The setter's refusal is covered by `LoggingModeMidSessionTests`. The SD card is `ScriptedDevice`'s flag only; never run this half on a board |
+| `device-names` | `DEV-LABEL` | the bench Nq1 (no friendly name) as Core's own `SerialDeviceFinder.BuildDeviceInfo` and `WifiDeviceFinder.ParseDeviceInfo` report it, then a device built the same way that connects through `ConnectionManager.Connect` and the app's own `Connect` template, with only the transport posed (`DeviceNames.cs`, #816) | for `usb` and `wifi`: the TEXT the real windows render is `Nyquist 1 E898` in the connect dialog row, the Devices tile, the device drawer title and the Channels header, and never `Nq1` (USB) or `DAQiFi-95AC` (WiFi). The WiFi dialog row keeps the host name on its grey line. Against `main` before #821 the row fails in all four places while `ShortLabel` already reads `Nyquist 1 E898` |
 
 The first three, `session-name-box`, `session-id-reuse` and `session-list-keys` seed `<out>/appdata/DAQiFiDatabase.db` **before** the app boots, because the one
 caller of `LoggingManager.ReloadPersistedLoggingSessions` is `DaqifiViewModel`'s one-time init:
@@ -459,7 +460,7 @@ These are real limits of the current rig, not of the app.
 
 ## What CI does with it
 
-The `desktop` job in `.github/workflows/build.yml` builds it, and then **runs all eleven
+The `desktop` job in `.github/workflows/build.yml` builds it, and then **runs all twelve
 `--scripted` states** — one process and one `--out` per state under `RUNNER_TEMP`, because
 `results.jsonl` is truncated at startup and a shared `--out` would discard the previous state's
 verdicts. The hardware rows are not run and cannot be: they drive a real board over serial.
