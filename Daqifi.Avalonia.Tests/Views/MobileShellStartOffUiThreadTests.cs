@@ -224,6 +224,7 @@ public sealed class MobileShellStartOffUiThreadTests : IDisposable
     [Fact]
     public void A_rate_change_during_a_stream_restarts_it_off_the_ui_thread()
     {
+        _shell.SampleRate = 100;
         using var uiThread = _uiThread.MakeCurrent();
         _shell.StreamToggleCommand.Execute(null);
         AssertTheDeviceIsInsideItsRead();
@@ -252,6 +253,7 @@ public sealed class MobileShellStartOffUiThreadTests : IDisposable
     [Fact]
     public void A_rate_set_during_the_start_is_not_applied()
     {
+        _shell.SampleRate = 100;
         using var uiThread = _uiThread.MakeCurrent();
         _shell.StreamToggleCommand.Execute(null);
         AssertTheDeviceIsInsideItsRead();
