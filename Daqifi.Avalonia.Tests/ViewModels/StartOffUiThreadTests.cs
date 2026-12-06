@@ -153,6 +153,7 @@ public sealed class StartOffUiThreadTests : IDisposable
 
         _viewModel.IsLogging = false;
 
+        Assert.True(_viewModel.IsLogging);
         Assert.Equal(0, Count("StopStreaming"));
 
         FinishTheRead();
@@ -178,6 +179,25 @@ public sealed class StartOffUiThreadTests : IDisposable
         Assert.False(_viewModel.IsLogging);
         Assert.False(_viewModel.IsStartingRun);
         Assert.False(LoggingManager.Instance.Active);
+    }
+
+    /// <summary>
+    /// A stop that waited for a start every device refused has nothing left to stop: the refusal
+    /// already ended the run, so no device gets a second stop.
+    /// </summary>
+    [Fact]
+    public void A_stop_during_a_refused_start_sends_no_stop()
+    {
+        using var uiThread = _uiThread.MakeCurrent();
+        _device.Refusals["InitializeStreaming"] = new DeviceBusyException(TimeSpan.FromSeconds(5), new OperationCanceledException());
+        _viewModel.ToggleStreamCommand.Execute(null);
+        AssertDeviceIsStartingOnAnotherThread();
+
+        _viewModel.IsLogging = false;
+        FinishTheRead();
+
+        Assert.False(_viewModel.IsLogging);
+        Assert.Empty(_device.Commands);
     }
 
     /// <summary>
