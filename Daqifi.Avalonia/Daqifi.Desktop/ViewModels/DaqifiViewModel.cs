@@ -1931,9 +1931,10 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     }
 
     /// <summary>
-    /// A channel change during a live preview (#859): the device refuses it while it streams, so
-    /// stop the stream, apply the change, and start the preview again. The plot clears, because
-    /// the channel set is new. A start that fails reports it as START does.
+    /// A channel change (#859) or a rate change (#876) during a live preview: the device refuses a
+    /// channel change while it streams, and takes the rate only when a stream starts. So stop the
+    /// stream, apply the change, and start the preview again. The plot clears, because the stream
+    /// is new. A start that fails reports it as START does.
     /// </summary>
     /// <remarks>
     /// When a device refuses the stop, the setter reports it and the change is not applied: that
@@ -1943,7 +1944,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// only, the same <c>!IsOutput</c> test as <see cref="ActiveInputChannels"/> (review of #870).
     /// A selected output stays selected.
     /// </remarks>
-    void IChannelSelectionHost.RestartPreview(Action applyChannelChange)
+    public void RestartPreview(Action applyChange)
     {
         // Not while the preview is still starting (#871): the stop below would wait for the start,
         // the change would reach the devices while they start, and the restart would be dropped.
@@ -1958,7 +1959,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             return;
         }
 
-        applyChannelChange();
+        applyChange();
         if (LoggingManager.Instance.SubscribedChannels.Any(channel => !channel.IsOutput))
         {
             StartPreview();

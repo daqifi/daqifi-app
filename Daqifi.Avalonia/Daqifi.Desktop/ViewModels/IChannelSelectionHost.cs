@@ -12,11 +12,12 @@ namespace Daqifi.Desktop.ViewModels;
 public interface IChannelSelectionHost
 {
     /// <summary>
-    /// Stops the live preview, runs <paramref name="applyChannelChange"/>, and starts the preview
+    /// Stops the live preview, runs <paramref name="applyChange"/>, and starts the preview
     /// again. Does nothing when the run is not a preview. Does not run the change when a device
     /// refuses the stop, and does not start again when the change leaves no input selected.
+    /// The device drawer uses the same path for a rate change (#876).
     /// </summary>
-    void RestartPreview(Action applyChannelChange);
+    void RestartPreview(Action applyChange);
 
     /// <summary>Ends the recording, as the REC switch does when it goes off.</summary>
     void StopRecording();
