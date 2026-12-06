@@ -459,6 +459,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             // Load per-device sampling frequency from session metadata.
             // Built on this background thread; swapped to shared state on the UI thread.
             var localDeviceFrequency = _sessionDataRepository.LoadSessionDeviceFrequency(session.ID);
+            var storedLabels = _sessionDataRepository.LoadSessionDeviceLabels(session.ID);
 
             // ── Phase 1: Fast initial load (<1s) ──────────────────────────
             // Load a small initial batch for immediate display, discover the channels in it (#677),
@@ -492,7 +493,10 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             foreach (var chInfo in initial.Channels)
             {
                 var (series, legendItem) = _plotModelFactory.CreateChannelSeries(
-                    chInfo.ChannelName, chInfo.DeviceSerialNo, chInfo.Type, chInfo.Color, PlotModel, this);
+                    chInfo.ChannelName, chInfo.DeviceSerialNo, chInfo.Type, chInfo.Color, PlotModel, this,
+                    storedLabels.TryGetValue(chInfo.DeviceSerialNo, out var stored)
+                        ? stored
+                        : DeviceLabels.ForStored(chInfo.DeviceName, chInfo.DeviceSerialNo));
                 tempSeriesList.Add(series);
                 tempLegendItemsList.Add(legendItem);
             }
@@ -666,7 +670,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
         {
             if (!groupDict.TryGetValue(legendItem.DeviceSerialNo, out var group))
             {
-                group = new DeviceLegendGroup(legendItem.DeviceSerialNo);
+                group = new DeviceLegendGroup(legendItem.DeviceSerialNo, legendItem.DeviceLabel);
                 if (_sessionDeviceFrequencyHz.TryGetValue(legendItem.DeviceSerialNo, out var freqHz) && freqHz > 0)
                 {
                     group.SamplingFrequencyHz = freqHz;

@@ -28,10 +28,11 @@ public partial class NewProfileDeviceItem : ObservableObject
     public required IStreamingDevice Device { get; init; }
 
     /// <summary>
-    /// Display name of the underlying device.
+    /// Display name of the underlying device: its short label ("Nyquist 1 E898"), as on the
+    /// Devices tile and the Live Graph legend (<see cref="IStreamingDevice.ShortLabel"/>, issue #836).
     /// </summary>
     // @port: Daqifi.Desktop.ViewModels.NewProfileDeviceItem.Name
-    public string Name => Device.Name;
+    public string Name => Device.ShortLabel;
 
     /// <summary>
     /// Serial number of the underlying device (empty string when unknown).

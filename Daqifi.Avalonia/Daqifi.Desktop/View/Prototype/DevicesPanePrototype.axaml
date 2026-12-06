@@ -967,7 +967,7 @@
                                     <Border Grid.Column="0" Classes="drawerTextField" Margin="0,0,8,0">
                                         <TextBox Classes="drawerTextBox"
                                                  AutomationProperties.Name="Firmware file"
-                                                 PlaceholderText="Leave empty for the newest release"
+                                                 PlaceholderText="Newest release if empty"
                                                  Text="{Binding Shell.FirmwareFilePath, Mode=TwoWay}"/>
                                     </Border>
                                     <Button Grid.Column="1"

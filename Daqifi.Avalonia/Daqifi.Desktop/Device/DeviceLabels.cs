@@ -1,6 +1,7 @@
 // Avalonia-only: no upstream counterpart, so no @port marker.
 
 using DeviceType = Daqifi.Core.Device.DeviceType;
+using DeviceTypeDetector = Daqifi.Core.Device.DeviceTypeDetector;
 
 namespace Daqifi.Desktop.Device;
 
@@ -64,6 +65,21 @@ public static class DeviceLabels
         return !string.IsNullOrWhiteSpace(friendlyName) || (typeName is not null && !string.IsNullOrWhiteSpace(serial))
             ? Compose(friendlyName, typeName, serial)
             : reportedName;
+    }
+
+    /// <summary>
+    /// The short label of a device a logged session names, from the name and serial the session
+    /// stored (issue #836): the Logged Data legend, its statistics row, the session list's rate line
+    /// and the CSV export's column headers. A stored part number ("Nq1") gives its family name, so a
+    /// session of the bench board reads "Nyquist 1 E898", as the live screens do. Any other stored
+    /// name (an SD log's device name, a WiFi host name) stands in for the type. A session stores no
+    /// friendly name, so a renamed board is shown by type and serial here.
+    /// </summary>
+    public static string ForStored(string? deviceName, string? serial)
+    {
+        var typeName = TypeName(DeviceTypeDetector.DetectFromPartNumber(deviceName));
+        var label = Compose(null, typeName ?? deviceName, serial);
+        return label.Length > 0 ? label : "Device";
     }
 
     /// <summary>

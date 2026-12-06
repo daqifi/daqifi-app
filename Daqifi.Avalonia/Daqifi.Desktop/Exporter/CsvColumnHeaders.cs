@@ -131,7 +131,7 @@ internal static class CsvColumnHeaders
 
     /// <summary>
     /// The short label of each device, or an empty map when all the channels are from one device.
-    /// The label is the one the live graph legend uses (<see cref="DeviceLabels.Compose"/>) made from
+    /// The label is the one Logged Data shows (<see cref="DeviceLabels.ForStored"/>), made from
     /// the stored part number and serial: "Nyquist 1 E898". Two devices with the same label get
     /// their full serial after it, so no two devices share a header.
     /// </summary>
@@ -143,7 +143,7 @@ internal static class CsvColumnHeaders
             return [];
         }
 
-        var labels = devices.ToDictionary(d => d, d => DeviceLabel(d.DeviceName, d.DeviceSerialNumber));
+        var labels = devices.ToDictionary(d => d, d => DeviceLabels.ForStored(d.DeviceName, d.DeviceSerialNumber));
         var repeated = labels.Values.GroupBy(l => l, StringComparer.Ordinal)
             .Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
         foreach (var device in devices.Where(d => repeated.Contains(labels[d])))
@@ -152,17 +152,6 @@ internal static class CsvColumnHeaders
         }
 
         return labels;
-    }
-
-    /// <summary>
-    /// The short label of a stored device: the family name of its part number ("Nq1" is
-    /// "Nyquist 1") and the last four characters of its serial in hex.
-    /// </summary>
-    public static string DeviceLabel(string deviceName, string serial)
-    {
-        var typeName = DeviceLabels.TypeName(DeviceTypeDetector.DetectFromPartNumber(deviceName));
-        var label = DeviceLabels.Compose(null, typeName ?? deviceName, serial);
-        return label.Length > 0 ? label : "Device";
     }
 
     /// <summary>
