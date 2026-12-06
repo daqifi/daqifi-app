@@ -61,24 +61,24 @@ public class LiveGraphPaneBindingTests
     }
 
     /// <summary>
-    /// The live view needs a logging session, so a button that starts it must say that it records
-    /// one (#835): the START label, and the accessible name of both start buttons.
+    /// Since #845 the start buttons start a live preview, which records nothing, and each says so
+    /// to a screen reader; before, they recorded a session and said that.
     /// </summary>
     [Theory]
     [InlineData("StartWithAi0ButtonLiveGraph")]
     [InlineData("StartLiveViewButtonLiveGraph")]
-    public void A_button_that_starts_the_live_view_says_it_records_a_session(string automationId)
+    public void A_button_that_starts_the_live_view_says_it_records_nothing(string automationId)
     {
         var name = (string?)EmptyStateButton(automationId).Attribute(AutomationName);
         Assert.NotNull(name);
-        Assert.Contains("Records a session", name, StringComparison.Ordinal);
+        Assert.Contains("records nothing", name, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Records a session", name, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void The_start_label_says_it_records_a_session() =>
-        Assert.Contains("RECORDS A SESSION",
-            (string?)EmptyStateButton("StartLiveViewButtonLiveGraph").Attribute("Content"),
-            StringComparison.Ordinal);
+    public void The_start_label_says_it_is_a_preview() =>
+        Assert.Equal("START LIVE PREVIEW",
+            (string?)EmptyStateButton("StartLiveViewButtonLiveGraph").Attribute("Content"));
 
     /// <summary>
     /// In Log to Device mode the start buttons switch the mode first (review of #839), and the

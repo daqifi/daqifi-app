@@ -80,8 +80,8 @@
             Logging toggle. Custom ToggleButton instead of a stock ToggleSwitch
             because the default off-state has near-zero contrast on
             our dark surface. Off = dim track + gray thumb (visible but quiet);
-            on = StatusGreen track + white thumb so the active state matches
-            the LIVE pulse and "LOGGING ON" label color.
+            on = StatusRed track + white thumb so the active state matches
+            the REC chip and "REC ON" label color (#845; green is the LIVE preview's).
         -->
         <ControlTheme x:Key="LoggingToggle" TargetType="ToggleButton">
             <Setter Property="Width" Value="40"/>
@@ -106,8 +106,8 @@
                 </ControlTemplate>
             </Setter>
             <Style Selector="^:checked /template/ Border#Track">
-                <Setter Property="Background" Value="{DynamicResource StatusGreen}"/>
-                <Setter Property="BorderBrush" Value="{DynamicResource StatusGreen}"/>
+                <Setter Property="Background" Value="{DynamicResource StatusRed}"/>
+                <Setter Property="BorderBrush" Value="{DynamicResource StatusRed}"/>
             </Style>
             <Style Selector="^:checked /template/ Ellipse#Thumb">
                 <Setter Property="Fill" Value="White"/>
@@ -115,9 +115,9 @@
                 <Setter Property="Margin" Value="0,0,2,0"/>
             </Style>
             <!-- Upstream MultiTrigger (IsMouseOver && IsChecked==False) so the checked-state
-                 green border survives hover: a bare :pointerover style setting Track.BorderBrush
-                 would override the :checked setter when both apply, swapping the "logging on"
-                 green outline for TextSecondary. -->
+                 border survives hover: a bare :pointerover style setting Track.BorderBrush
+                 would override the :checked setter when both apply, swapping the "recording
+                 on" red outline for TextSecondary. -->
             <Style Selector="^:pointerover:not(:checked) /template/ Border#Track">
                 <Setter Property="BorderBrush" Value="{DynamicResource TextSecondary}"/>
             </Style>
@@ -155,20 +155,28 @@
 
     <UserControl.Styles>
 
-        <!-- LOGGING ON/OFF label (upstream Style.Triggers DataTrigger on IsLogging).
-             Keep the UIA Name in sync with the displayed Text so the logging state
-             is exposed to automation and screen readers. (A TextBlock's Name does
-             not track Text changes made by a style, so set Name explicitly
-             alongside Text.) -->
+        <!-- REC OFF/ON label beside the record switch (upstream's LOGGING ON/OFF DataTrigger on
+             IsLogging; since #845 it follows IsRecording, because the stream can run without a
+             recording). Keep the UIA Name in sync with the displayed Text so the state is exposed
+             to automation and screen readers. (A TextBlock's Name does not track Text changes made
+             by a style, so set Name explicitly alongside Text.) -->
         <Style Selector="TextBlock.loggingStatus">
-            <Setter Property="Text" Value="LOGGING OFF"/>
-            <Setter Property="(AutomationProperties.Name)" Value="LOGGING OFF"/>
+            <Setter Property="Text" Value="REC OFF"/>
+            <Setter Property="(AutomationProperties.Name)" Value="Recording off"/>
             <Setter Property="Foreground" Value="{DynamicResource TextTertiary}"/>
         </Style>
         <Style Selector="TextBlock.loggingStatus.on">
-            <Setter Property="Text" Value="LOGGING ON"/>
-            <Setter Property="(AutomationProperties.Name)" Value="LOGGING ON"/>
-            <Setter Property="Foreground" Value="{DynamicResource StatusGreen}"/>
+            <Setter Property="Text" Value="REC ON"/>
+            <Setter Property="(AutomationProperties.Name)" Value="Recording on"/>
+            <Setter Property="Foreground" Value="{DynamicResource StatusRed}"/>
+        </Style>
+
+        <!-- START/STOP (#845): the button's UIA Name says what a press does, as its label does. -->
+        <Style Selector="Button.streamToggle">
+            <Setter Property="(AutomationProperties.Name)" Value="Start live preview"/>
+        </Style>
+        <Style Selector="Button.streamToggle.running">
+            <Setter Property="(AutomationProperties.Name)" Value="Stop streaming"/>
         </Style>
 
         <!-- Legend item dimming when the channel is hidden on the plot
@@ -217,17 +225,38 @@
                             VerticalAlignment="Center"
                             IsVisible="{Binding IsLogging}">
 
-                    <!-- Live pulse indicator -->
-                    <Ellipse Width="7" Height="7"
-                             Fill="{DynamicResource StatusGreen}"
-                             Margin="0,0,6,0"
-                             VerticalAlignment="Center"/>
-                    <TextBlock Text="LIVE"
-                               FontSize="10"
-                               FontWeight="SemiBold"
-                               Foreground="{DynamicResource StatusGreen}"
-                               VerticalAlignment="Center"
-                               Margin="0,0,20,0"/>
+                    <!-- Run state (#845): LIVE in green while a preview streams and records
+                         nothing; REC in red while a session (or the device's SD card) records. -->
+                    <StackPanel Orientation="Horizontal"
+                                VerticalAlignment="Center"
+                                IsVisible="{Binding IsPreviewing}">
+                        <Ellipse Width="7" Height="7"
+                                 Fill="{DynamicResource StatusGreen}"
+                                 Margin="0,0,6,0"
+                                 VerticalAlignment="Center"/>
+                        <TextBlock Text="LIVE"
+                                   AutomationProperties.AutomationId="RunStateLiveText"
+                                   FontSize="10"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource StatusGreen}"
+                                   VerticalAlignment="Center"
+                                   Margin="0,0,20,0"/>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal"
+                                VerticalAlignment="Center"
+                                IsVisible="{Binding IsRecording}">
+                        <Ellipse Width="7" Height="7"
+                                 Fill="{DynamicResource StatusRed}"
+                                 Margin="0,0,6,0"
+                                 VerticalAlignment="Center"/>
+                        <TextBlock Text="REC"
+                                   AutomationProperties.AutomationId="RunStateRecText"
+                                   FontSize="10"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource StatusRed}"
+                                   VerticalAlignment="Center"
+                                   Margin="0,0,20,0"/>
+                    </StackPanel>
 
                     <!-- Mode -->
                     <TextBlock Text="MODE"
@@ -421,23 +450,48 @@
                     </StackPanel>
                 </Border>
 
-                <!-- Logging toggle -->
+                <!-- Run controls (#845). START streams to the plot and records nothing; STOP
+                     ends the run. The switch records: from idle it starts the stream too, as the
+                     LOGGING switch always did. In Log to Device mode no sample reaches the app,
+                     so there is nothing to preview and only the switch shows. -->
                 <StackPanel Grid.Column="2"
                             Orientation="Horizontal"
                             VerticalAlignment="Center">
+                    <Button Theme="{StaticResource PillButton}"
+                            Classes="streamToggle"
+                            Classes.running="{Binding IsLogging}"
+                            Command="{Binding ToggleStreamCommand}"
+                            IsEnabled="{Binding CanToggleLogging, Mode=OneWay}"
+                            IsVisible="{Binding !IsLogToDeviceMode}"
+                            AutomationProperties.AutomationId="StreamToggleButton"
+                            ToolTip.Tip="Start: show the live signal without recording. Stop: end the stream and any recording."
+                            Margin="0,0,16,0">
+                        <Panel>
+                            <StackPanel Orientation="Horizontal" Spacing="6"
+                                        IsVisible="{Binding !IsLogging}">
+                                <i:Icon Value="mdi-play" FontSize="13" VerticalAlignment="Center"/>
+                                <TextBlock Text="START" VerticalAlignment="Center"/>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Spacing="6"
+                                        IsVisible="{Binding IsLogging}">
+                                <i:Icon Value="mdi-stop" FontSize="13" VerticalAlignment="Center"/>
+                                <TextBlock Text="STOP" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Panel>
+                    </Button>
                     <TextBlock VerticalAlignment="Center"
                                AutomationProperties.AutomationId="LoggingStatusText"
                                FontSize="11"
                                FontWeight="SemiBold"
                                Margin="0,0,8,0"
                                Classes="loggingStatus"
-                               Classes.on="{Binding IsLogging}"/>
-                    <ToggleButton IsChecked="{Binding IsLogging, Mode=TwoWay}"
+                               Classes.on="{Binding IsRecording}"/>
+                    <ToggleButton IsChecked="{Binding IsRecording, Mode=TwoWay}"
                                   AutomationProperties.AutomationId="StartLoggingToggle"
                                   IsEnabled="{Binding CanToggleLogging, Mode=OneWay}"
                                   Theme="{StaticResource LoggingToggle}"
-                                  AutomationProperties.Name="Logging"
-                                  ToolTip.Tip="{OnPlatform 'Toggle logging (Ctrl+L)', macOS='Toggle logging (⌘L)'}"/>
+                                  AutomationProperties.Name="Record"
+                                  ToolTip.Tip="{OnPlatform 'Record a session (Ctrl+L)', macOS='Record a session (⌘L)'}"/>
                 </StackPanel>
             </Grid>
         </Border>
@@ -524,8 +578,8 @@
                                    Classes="emptyTitle"
                                    Margin="0,0,0,10"/>
                         <!-- No input channel on (#835): the next step is a button on this pane, not a
-                             trip to the Channels tab. The live view needs a logging session, so the
-                             buttons that start it say that they record one. -->
+                             trip to the Channels tab. Since #845 the buttons start a live preview,
+                             which records nothing, and they say so; REC in the header records. -->
                         <StackPanel IsVisible="{Binding !ActiveInputChannels.Count}">
                             <TextBlock Text="Choose the channels to stream, or start now with AI0."
                                        Classes="emptyBody"
@@ -540,11 +594,11 @@
                                         Command="{Binding ChooseChannelsCommand}"/>
                                 <Button Theme="{StaticResource PillButton}"
                                         AutomationProperties.AutomationId="StartWithAi0ButtonLiveGraph"
-                                        AutomationProperties.Name="Start with AI0. Records a session."
+                                        AutomationProperties.Name="Start with AI0. Live preview, records nothing."
                                         Content="START WITH AI0"
                                         Command="{Binding StartWithFirstChannelCommand}"/>
                             </StackPanel>
-                            <TextBlock Text="Start with AI0 records a session to Logged Data."
+                            <TextBlock Text="Start shows a live preview and records nothing. Turn on REC to record a session."
                                        Classes="emptyBody"
                                        FontSize="{DynamicResource FontSizeSmall}"
                                        Foreground="{DynamicResource TextTertiary}"
@@ -558,8 +612,8 @@
                                            Margin="0,0,0,20"/>
                                 <Button Theme="{StaticResource AccentPillButton}"
                                         AutomationProperties.AutomationId="StartLiveViewButtonLiveGraph"
-                                        AutomationProperties.Name="Start. Records a session."
-                                        Content="START — RECORDS A SESSION"
+                                        AutomationProperties.Name="Start live preview. Records nothing."
+                                        Content="START LIVE PREVIEW"
                                         HorizontalAlignment="Center"
                                         Command="{Binding StartLiveViewCommand}"/>
                             </StackPanel>

@@ -233,6 +233,63 @@ public static class DatabaseMigrator
     }
 
     /// <summary>
+    /// Removes a migration lock that a killed process left behind. Call it only where no other
+    /// process can be migrating the same file, and before migrating.
+    /// </summary>
+    /// <remarks>
+    /// EF Core (9 and later) takes a lock row in <c>__EFMigrationsLock</c> at the start of EVERY
+    /// <c>Migrate()</c>, also when no migration is pending, and SQLite's lock is released only when
+    /// EF disposes it (<c>LockReleaseBehavior.Explicit</c>). A process that is killed while it holds
+    /// the lock (an ANR kill, a swipe from the app switcher, a crash) leaves the row in the file.
+    /// Nothing expires it. Every later <c>Migrate()</c> then loops in <c>Thread.Sleep</c> (1 s, 2 s,
+    /// 4 s, up to 1 min) for ever (verified in EF Core 10.0.15, <c>SqliteHistoryRepository</c>). On
+    /// a phone the migration ran on the UI thread, so the app would hang at every launch until
+    /// Android killed it. That matches Sentry DAQIFI-AVALONIA-W: an ANR at startup, repeated on
+    /// one phone, whose main thread waits in <c>SystemNative_LowLevelMonitor_TimedWait</c>.
+    /// <para>
+    /// This never throws. It returns <c>true</c> when it removed a row.
+    /// </para>
+    /// </remarks>
+    /// <param name="databasePath">Full path to the SQLite database file.</param>
+    public static bool ReleaseStaleMigrationLock(string databasePath)
+    {
+        if (!File.Exists(databasePath))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var connection = new SqliteConnection(UnpooledConnectionString(databasePath));
+            connection.Open();
+
+            using var exists = connection.CreateCommand();
+            exists.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = '__EFMigrationsLock';";
+            if ((long)exists.ExecuteScalar()! == 0)
+            {
+                return false;
+            }
+
+            using var delete = connection.CreateCommand();
+            delete.CommandText = "DELETE FROM \"__EFMigrationsLock\";";
+            if (delete.ExecuteNonQuery() == 0)
+            {
+                return false;
+            }
+
+            AppLogger.Instance.Warning(
+                "Removed a database migration lock that an earlier run left behind. Without this, the "
+                + "migration would wait for it for ever (#844).");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Instance.Warning(ex, $"Could not check the database at '{databasePath}' for a stale migration lock.");
+            return false;
+        }
+    }
+
+    /// <summary>
     /// The one user-facing sentence describing this run's quarantine, or <c>null</c> when there was
     /// none. Lives here so the desktop notification list and the mobile notifications overlay say
     /// the same thing.

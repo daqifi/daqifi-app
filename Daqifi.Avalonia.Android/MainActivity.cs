@@ -60,7 +60,9 @@ public class MainActivity : AvaloniaMainActivity
         // discovery scope it is read lazily — off ConnectionManager's change notification — so
         // the ordering above does not reach it.
         ForegroundServiceCoordinator.Attach(this);
+        StartupTimeline.Mark("MainActivity.OnCreate");
         base.OnCreate(savedInstanceState);
+        StartupTimeline.Mark("MainActivity.OnCreate: view attached");
 
         RequestNotificationPermissionIfNeeded();
     }

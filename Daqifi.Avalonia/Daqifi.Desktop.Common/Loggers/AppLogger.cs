@@ -154,6 +154,10 @@ public class AppLogger : IAppLogger
             return;
         }
 
+        // The thread in this mark says who started the logger: a UI-thread start on a phone
+        // holds the first frame back (#844).
+        Daqifi.Avalonia.Services.StartupTimeline.Mark("AppLogger: start");
+
         // Step 1. Create configuration object
         var config = new LoggingConfiguration();
 
@@ -226,6 +230,7 @@ public class AppLogger : IAppLogger
         // logger still works.
         try
         {
+            Daqifi.Avalonia.Services.StartupTimeline.Mark("AppLogger: NLog ready, Sentry start");
             _sentryDisposable = InitializeSentry(dsn, version);
         }
         catch (Exception ex)

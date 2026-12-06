@@ -34,7 +34,7 @@ public class LoggingModeMidSessionTests : IDisposable
 {
     private const string StreamToApp = "Stream to App";
     private const string LogToDevice = "Log to Device";
-    private const string RefusalMessage = "Stop logging before you change the logging mode.";
+    private const string RefusalMessage = "Stop streaming before you change the logging mode.";
 
     private readonly DaqifiViewModel _viewModel;
 
