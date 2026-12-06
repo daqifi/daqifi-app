@@ -950,7 +950,14 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         catch (Exception ex)
         {
             var failure = HandleImportFailure(ex, file.FileName, device);
-            await ReportImportOutcome(DescribeImportFailure(file.FileName, failure));
+
+            // An import that failed because its device went away was announced already (#890): a
+            // drop by the connection-lost notice, a DISCONNECT by the user's own action. A second
+            // modal for the same event looks broken, so only the inline notice gets the import's
+            // sentence. Any other failure (a full disk, a bad file) keeps its dialog: the device
+            // going away does not explain it.
+            var announcedElsewhere = !device.IsConnected && IsConnectionLoss(ex);
+            await ReportImportOutcome(DescribeImportFailure(file.FileName, failure), showDialog: !announcedElsewhere);
         }
         finally
         {
@@ -1211,6 +1218,15 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         return failure;
     }
 
+    /// <summary>
+    /// Whether an import failed because its device went away: the importer's transport-closed
+    /// stall or its report of a DISCONNECT (#890), or the refusal of a device that is not connected.
+    /// </summary>
+    private static bool IsConnectionLoss(Exception ex) =>
+        ex is SdCardTransferStalledException { Reason: SdCardTransferStallReason.TransportClosed }
+            or SdCardImportDisconnectedException
+            or Daqifi.Core.Device.DeviceNotConnectedException;
+
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.ApplyFailureState
     private void ApplyFailureState(SdCardFailure failure)
     {
@@ -1319,7 +1335,9 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     /// for as long as a desktop dialog is open, and blank forever on a head where
     /// <see cref="AvaloniaMessageBoxService"/> never shows one.
     /// </remarks>
-    private async Task ReportImportOutcome(ImportOutcome outcome)
+    /// <param name="outcome">What to report.</param>
+    /// <param name="showDialog">False when another dialog already reports the same event (#890).</param>
+    private async Task ReportImportOutcome(ImportOutcome outcome, bool showDialog = true)
     {
         // The flag before the message: HasImportOutcome — what the notice's visibility binds to —
         // changes with the message, so setting the message last means the notice is never shown for
@@ -1327,7 +1345,10 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         ImportOutcomeIsFailure = outcome.IsFailure;
         ImportOutcomeMessage = outcome.Message;
 
-        await ShowMessage(outcome.Title, outcome.Message, MessageBoxButton.OK);
+        if (showDialog)
+        {
+            await ShowMessage(outcome.Title, outcome.Message, MessageBoxButton.OK);
+        }
     }
 
     /// <summary>Dismisses the inline import notice. The desktop dialog has its own OK button.</summary>

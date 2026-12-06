@@ -191,6 +191,10 @@ public static class SdCardFailureClassifier
         "Refresh to try again. If the listing keeps failing over WiFi, connect the device by USB " +
         "to read its SD card.";
 
+    /// <summary>Guidance when the user disconnected the device while a file downloaded (#890).</summary>
+    internal const string DISCONNECTED_DURING_IMPORT_GUIDANCE =
+        "The import stopped because the device was disconnected. Connect the device and import the file again.";
+
     /// <summary>Guidance when the link died out from under an in-flight SD operation.</summary>
     internal const string TRANSPORT_GONE_GUIDANCE =
         "The connection to the device was lost. Reconnect and try again.";
@@ -443,6 +447,15 @@ public static class SdCardFailureClassifier
                 State: SdCardState.Error,
                 StatusMessage: "The connection to the device was lost.",
                 Guidance: TRANSPORT_GONE_GUIDANCE,
+                IsExpectedDeviceCondition: true,
+                IsCardUnavailable: true),
+
+            // The user disconnected the device while a file downloaded (#890). The user chose
+            // this, so nothing was lost: say why the import stopped and how to finish it.
+            Daqifi.Desktop.Loggers.SdCardImportDisconnectedException => new SdCardFailure(
+                State: SdCardState.Error,
+                StatusMessage: "The device was disconnected during the transfer.",
+                Guidance: DISCONNECTED_DURING_IMPORT_GUIDANCE,
                 IsExpectedDeviceCondition: true,
                 IsCardUnavailable: true),
 

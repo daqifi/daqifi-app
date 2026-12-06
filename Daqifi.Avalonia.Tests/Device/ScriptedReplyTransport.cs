@@ -43,6 +43,9 @@ internal sealed class ScriptedReplyTransport(Func<string, byte[]?> reply) : Stre
             : null);
     }
 
+    /// <summary>What this transport answers to <paramref name="command"/>, so a test can extend a script.</summary>
+    public byte[]? ReplyFor(string command) => reply(command);
+
     /// <summary>Every command line written so far, in order.</summary>
     public IReadOnlyList<string> Commands
     {
@@ -70,7 +73,11 @@ internal sealed class ScriptedReplyTransport(Func<string, byte[]?> reply) : Stre
 
     public bool IsConnected { get; private set; }
 
-    public string ConnectionInfo => "scripted-reply-transport";
+    /// <summary>
+    /// Names this link. Each instance is its own link by default, so wrappers of different scripted
+    /// links never share a pending release (#890).
+    /// </summary>
+    public string ConnectionInfo { get; } = "scripted-reply-transport-" + Guid.NewGuid().ToString("N");
 
     public event EventHandler<TransportStatusEventArgs>? StatusChanged;
 
@@ -85,10 +92,20 @@ internal sealed class ScriptedReplyTransport(Func<string, byte[]?> reply) : Stre
         return Task.CompletedTask;
     }
 
-    public Task DisconnectAsync(CancellationToken cancellationToken = default)
+    /// <summary>
+    /// Runs when Core or a wrapper asks the link to disconnect, before it does. A test sets it to
+    /// make that slow, as closing a dead port can be (#890).
+    /// </summary>
+    public Func<Task>? OnDisconnectAsync { get; set; }
+
+    public async Task DisconnectAsync(CancellationToken cancellationToken = default)
     {
+        if (OnDisconnectAsync is { } hook)
+        {
+            await hook().ConfigureAwait(false);
+        }
+
         Disconnect();
-        return Task.CompletedTask;
     }
 
     public void Connect() => SetConnected(true);

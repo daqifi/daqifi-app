@@ -388,6 +388,9 @@ public class SdCardSessionImporter : ISdCardSessionImporter
     /// the download on its own hard deadline. Core's own stalls — a transport that returned an
     /// empty read or closed — already arrive as this type and pass through untouched, carrying the
     /// <see cref="SdCardTransferStalledException.Reason"/> that decides what the user is told.
+    /// The reason is <see cref="SdCardTransferStallReason.TransportClosed"/> when the device
+    /// reports its connection lost or is disconnected during the download, or is no longer
+    /// connected when the download runs out of time (#890).
     /// </exception>
     // @port: Daqifi.Desktop.Loggers.SdCardSessionImporter.DownloadWithStallWatchdogAsync
     internal async Task<SdCardDownloadResult> DownloadWithStallWatchdogAsync(
@@ -396,7 +399,50 @@ public class SdCardSessionImporter : ISdCardSessionImporter
         CancellationToken ct)
     {
         using var stallCts = new CancellationTokenSource();
-        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, stallCts.Token);
+
+        // Cancelled when the device goes away during the download (#890): Core reports the
+        // connection lost (a USB unplug, known in about 2 s), or the user disconnects it, which
+        // raises no ConnectionLost, only an IsConnected change. Before this nothing told the
+        // download, so it ran on to the stall deadline and then told the user to power-cycle a
+        // device whose cable came out. Core races the transfer against this token, so the
+        // download ends at once even when its worker is parked in serial I/O.
+        using var connectionLostCts = new CancellationTokenSource();
+        void CancelOnDrop()
+        {
+            // ConnectionLost is raised on Core's transport thread, and ConnectionManager's
+            // teardown handler is on the same event. CancelAsync runs the download's unwind on the
+            // pool, not here, and nothing may throw into the event: that would stop the teardown.
+            try
+            {
+                _ = connectionLostCts.CancelAsync();
+            }
+            catch (ObjectDisposedException)
+            {
+                // The download already ended; nothing is left to cancel.
+            }
+        }
+
+        // A drop raises ConnectionLost before anything cancels the download; the user's
+        // DISCONNECT never raises it. So this tells the two apart for the message.
+        var dropped = false;
+        void OnConnectionLost(object? sender, ConnectionLostEventArgs e)
+        {
+            Volatile.Write(ref dropped, true);
+            CancelOnDrop();
+        }
+
+        void OnPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName == nameof(IStreamingDevice.IsConnected) && !device.IsConnected)
+            {
+                CancelOnDrop();
+            }
+        }
+
+        var notifier = device as System.ComponentModel.INotifyPropertyChanged;
+
+        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(
+            ct, stallCts.Token, connectionLostCts.Token);
 
         // How much of the file arrived before it stalled, so the stall report carries the same
         // diagnostic Core's own stalls do. Written from the progress callback and read from the
@@ -420,9 +466,44 @@ public class SdCardSessionImporter : ISdCardSessionImporter
             }
         });
 
+        device.ConnectionLost += OnConnectionLost;
+        if (notifier != null)
+        {
+            notifier.PropertyChanged += OnPropertyChanged;
+        }
+
         try
         {
+            // A drop just before the subscriptions raised no event here, so ask once.
+            if (!device.IsConnected)
+            {
+                Volatile.Write(ref dropped, true);
+                connectionLostCts.Cancel();
+            }
+
             return await device.DownloadSdCardFileAsync(fileName, transferProgress, linkedCts.Token);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested
+            && (connectionLostCts.IsCancellationRequested || ex is Daqifi.Core.Device.DeviceNotConnectedException))
+        {
+            // DeviceNotConnectedException: the user's DISCONNECT disposes the Core device, and the
+            // download can throw this ("disposing or disconnecting") before the IsConnected change
+            // reaches the handler above. A drop raises ConnectionLost first, so `dropped` still
+            // tells the two apart.
+            // Whatever the download threw after the device went away (the cancel above, a
+            // transport fault, a stall), that is the cause. The user must be told that, not that
+            // the device stopped responding. A user cancel still wins.
+            if (!Volatile.Read(ref dropped))
+            {
+                throw new SdCardImportDisconnectedException(fileName, ex);
+            }
+
+            throw new SdCardTransferStalledException(
+                fileName,
+                Volatile.Read(ref bytesReceived),
+                SdCardTransferStallReason.TransportClosed,
+                elapsed.Elapsed,
+                ex);
         }
         catch (OperationCanceledException) when (stallCts.IsCancellationRequested && !ct.IsCancellationRequested)
         {
@@ -436,7 +517,7 @@ public class SdCardSessionImporter : ISdCardSessionImporter
             throw new SdCardTransferStalledException(
                 fileName,
                 Volatile.Read(ref bytesReceived),
-                SdCardTransferStallReason.TransferTimeout,
+                StallReasonFor(device),
                 _downloadStallTimeout);
         }
         catch (TimeoutException ex)
@@ -471,11 +552,28 @@ public class SdCardSessionImporter : ISdCardSessionImporter
             throw new SdCardTransferStalledException(
                 fileName,
                 Volatile.Read(ref bytesReceived),
-                SdCardTransferStallReason.TransferTimeout,
+                StallReasonFor(device),
                 elapsed.Elapsed,
                 ex);
         }
+        finally
+        {
+            device.ConnectionLost -= OnConnectionLost;
+            if (notifier != null)
+            {
+                notifier.PropertyChanged -= OnPropertyChanged;
+            }
+        }
     }
+
+    /// <summary>
+    /// Why a download that ran out of time stopped. A device that is no longer connected lost its
+    /// link (#890), and a power cycle does not fix that; a connected one stopped responding.
+    /// </summary>
+    private static SdCardTransferStallReason StallReasonFor(IStreamingDevice device) =>
+        device.IsConnected
+            ? SdCardTransferStallReason.TransferTimeout
+            : SdCardTransferStallReason.TransportClosed;
 
     /// <summary>
     /// An <see cref="IProgress{T}"/> that invokes its handler inline instead of posting to the

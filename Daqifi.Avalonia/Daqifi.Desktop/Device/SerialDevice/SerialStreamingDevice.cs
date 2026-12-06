@@ -43,6 +43,17 @@ public class SerialStreamingDevice : AbstractStreamingDevice, IWifiChipInfoProvi
     // @port: Daqifi.Desktop.Device.SerialDevice.SerialStreamingDevice.PortName
     public string PortName => Port?.PortName ?? Name;
 
+    /// <summary>The serial port: every wrapper of it shares one pending release (#890).</summary>
+    protected override string? ReleaseEndpoint => ReleaseKeyFor(PortName, OperatingSystem.IsWindows());
+
+    /// <summary>
+    /// The release key of a port. Windows port names ignore case (<c>com7</c> opens <c>COM7</c>,
+    /// and the connect dialog accepts either), so they share one key there. Device paths on macOS
+    /// and Linux keep their case.
+    /// </summary>
+    internal static string ReleaseKeyFor(string portName, bool windows) =>
+        "serial:" + (windows ? portName.ToUpperInvariant() : portName);
+
     /// <summary>
     /// USB physical-location key resolved by Core discovery for this device's port, or null if it
     /// couldn't be resolved (non-Windows, or the port couldn't be matched to a PnP instance). Stable
@@ -210,18 +221,22 @@ public class SerialStreamingDevice : AbstractStreamingDevice, IWifiChipInfoProvi
         base.CleanupConnection();
 
         // Clean up transport (this handles the actual serial port)
-        if (_transport != null)
+        var transport = _transport;
+        _transport = null;
+        if (transport != null)
         {
-            try
+            ReleaseConnectionPart(() =>
             {
-                // Dispose closes the port; Core 2.0 has no synchronous Disconnect on the transport.
-                _transport.Dispose();
-            }
-            catch (Exception ex)
-            {
-                AppLogger.Warning(ex, "Error disconnecting transport during cleanup");
-            }
-            _transport = null;
+                try
+                {
+                    // Dispose closes the port; Core 2.0 has no synchronous Disconnect on the transport.
+                    transport.Dispose();
+                }
+                catch (Exception ex)
+                {
+                    AppLogger.Warning(ex, "Error disconnecting transport during cleanup");
+                }
+            });
         }
 
         // Note: Port cleanup is now handled by transport
