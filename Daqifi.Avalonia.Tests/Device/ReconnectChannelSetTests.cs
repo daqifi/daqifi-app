@@ -88,9 +88,13 @@ public sealed class ReconnectChannelSetTests : IDisposable
         }
     }
 
-    /// <summary>What the drawer's DISCONNECT does: the active channels leave the logger, then the manager disconnects.</summary>
+    /// <summary>
+    /// What the drawer's DISCONNECT does (<c>DaqifiViewModel.DisconnectDevice</c>): the set is
+    /// recorded, the active channels leave the logger, then the manager disconnects.
+    /// </summary>
     private void UserDisconnect(ConnectionManager manager, IStreamingDevice device)
     {
+        manager.RememberChannelSet(device);
         foreach (var channel in device.DataChannels.Where(c => c.IsActive).ToList())
         {
             _subscribed.Remove(channel);
@@ -197,6 +201,88 @@ public sealed class ReconnectChannelSetTests : IDisposable
         Assert.Empty(ActiveNames(again));
     }
 
+    /// <summary>
+    /// Review of PR #884: Core records a channel as active only when its command goes out, and
+    /// right after a connect it can park the restore behind another operation. A board that leaves
+    /// again while the restore is parked (a bouncing USB link) must keep the selection, for a drop
+    /// and for the drawer's DISCONNECT alike.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_board_that_leaves_again_while_its_restore_is_parked_keeps_the_selection(bool drop)
+    {
+        var manager = NewRun();
+        var first = Board("SN-878-PARKED-" + drop);
+        await Connect(manager, first);
+        Select(first, _subscribed.Add, "AI1");
+        UserDisconnect(manager, first);
+
+        var second = Board("SN-878-PARKED-" + drop);
+        var (holding, release) = Hold(second);
+        await holding.WaitAsync(Patience);
+        await Connect(manager, second);
+        Assert.Empty(ActiveNames(second)); // the restore is parked
+        Assert.Equal(["AI1"], SubscribedNames(second));
+        if (drop) { second.Drop(); } else { UserDisconnect(manager, second); }
+        await release();
+
+        var third = Board("SN-878-PARKED-" + drop);
+        await Connect(manager, third);
+
+        Assert.Equal(["AI1"], ActiveNames(third));
+        Assert.Equal(["AI1"], SubscribedNames(third));
+    }
+
+    /// <summary>Review of PR #884: a clear by the user while the restore is parked is still a clear.</summary>
+    [Fact]
+    public async Task A_clear_while_the_restore_is_parked_comes_back_cleared()
+    {
+        var manager = NewRun();
+        var first = Board("SN-878-PARKED-CLEAR");
+        await Connect(manager, first);
+        Select(first, _subscribed.Add, "AI1");
+        UserDisconnect(manager, first);
+
+        var second = Board("SN-878-PARKED-CLEAR");
+        var (holding, release) = Hold(second);
+        await holding.WaitAsync(Patience);
+        await Connect(manager, second);
+        foreach (var channel in second.DataChannels) { _subscribed.Remove(channel); }
+        second.RemoveAllChannels();
+        UserDisconnect(manager, second);
+        await release();
+
+        var third = Board("SN-878-PARKED-CLEAR");
+        await Connect(manager, third);
+
+        Assert.Empty(ActiveNames(third));
+        Assert.Empty(SubscribedNames(third));
+    }
+
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
+
+    /// <summary>
+    /// Holds the device with a Core exclusive operation, as an SD listing or a status read does
+    /// right after a connect, so Core parks a channel command until <c>Release</c>.
+    /// </summary>
+    private static (Task Holding, Func<Task> Release) Hold(CoreBackedBenchDevice device)
+    {
+        var holding = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var operation = device.Core.RunExclusiveAsync(async _ =>
+        {
+            holding.TrySetResult();
+            await release.Task.ConfigureAwait(false);
+        });
+
+        return (holding.Task, async () =>
+        {
+            release.TrySetResult();
+            await operation.WaitAsync(Patience);
+        });
+    }
+
     /// <summary>A board with no serial number cannot be told from another one, so nothing is kept for it.</summary>
     [Fact]
     public async Task A_board_with_no_serial_number_starts_with_no_active_channel()
@@ -259,6 +345,7 @@ public sealed class ReconnectChannelSetTests : IDisposable
             foreach (var channel in first.DataChannels) { LoggingManager.Instance.Unsubscribe(channel); }
             first.RemoveAllChannels();
             Select(first, subscribe, "AI0", "AI2");
+            manager.RememberChannelSet(first);
             foreach (var channel in first.DataChannels.Where(c => c.IsActive).ToList())
             {
                 LoggingManager.Instance.Unsubscribe(channel);

@@ -79,7 +79,7 @@ public partial class ConnectionManager : ObservableObject
     private readonly Action<IChannel>? _subscribeChannel;
 
     /// <summary>
-    /// The inputs that were active on each board when it last left this run, by serial number
+    /// The inputs the app had selected on each board when it last left this run, by serial number
     /// (#878). <see cref="Connect"/> turns them on again when the same board connects again.
     /// </summary>
     /// <remarks>
@@ -90,6 +90,12 @@ public partial class ConnectionManager : ObservableObject
     /// </remarks>
     private readonly Dictionary<string, List<(ChannelType Type, int Index)>> _channelSetsBySerial =
         new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The device objects whose set <see cref="RememberChannelSet"/> has recorded since they last
+    /// connected, by reference. Weak, so a device that is gone is not kept alive.
+    /// </summary>
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<IStreamingDevice, object> _channelSetRecorded = new();
     #endregion
 
     #region Properties
@@ -463,7 +469,9 @@ public partial class ConnectionManager : ObservableObject
             ApplyRememberedStreamingFrequency(device, _rateSettings());
 
             // Before the device is listed too, so an active profile that the listing applies
-            // again (#829) comes after this and wins.
+            // again (#829) comes after this and wins. The same device object can connect again,
+            // so its next departure records again.
+            _channelSetRecorded.Remove(device);
             RestoreChannelSet(device);
 
             ConnectedDevices.Add(device);
@@ -630,7 +638,7 @@ public partial class ConnectionManager : ObservableObject
         var connectionType = device.ConnectionType == ConnectionType.Usb ? "usb" : "wifi";
         try
         {
-            // Before the device's own teardown, which clears its channels.
+            // For a caller that did not record the set before it released the channels.
             RememberChannelSet(device);
 
             // Before the device's own teardown, while the Core device these events bridge to is
@@ -666,32 +674,54 @@ public partial class ConnectionManager : ObservableObject
     }
 
     /// <summary>
-    /// Records which inputs are active on <paramref name="device"/> as it leaves, so a connect of
-    /// the same board later in this run can turn them on again (#878). An empty set is recorded
-    /// too: a board the user cleared comes back cleared.
+    /// Records which inputs of <paramref name="device"/> the app has selected as it leaves, so a
+    /// connect of the same board later in this run can turn them on again (#878). An empty set is
+    /// recorded too: a board the user cleared comes back cleared. Once per departure: the first
+    /// call after a connect records, and later calls for the same device object do nothing.
     /// </summary>
     /// <remarks>
-    /// Reads the channels' own active state, which the logger's release of a channel does not
-    /// change, so it holds after the drawer's DISCONNECT and after a drop alike. A board with no
-    /// serial number cannot be told from another one, so nothing is recorded for it. Best effort:
-    /// a failure is logged and the disconnect goes on.
+    /// <para>
+    /// The selection is the logger's set (the channels a tile click or a restore subscribed), not
+    /// the channels' active state. Core records a channel as active only when its command goes out,
+    /// and right after a connect it can park that command behind another operation. A board that
+    /// left while its restore was parked would otherwise record an empty set and lose the selection
+    /// on the next reconnect (review of PR #884). A clear by the user releases the channels from the
+    /// logger at once, so it is recorded even while its disable is parked.
+    /// </para>
+    /// <para>
+    /// So it must run before the channels are released: the drawer's DISCONNECT and REBOOT call it
+    /// first, and so does the drop teardown. <see cref="Disconnect(IStreamingDevice)"/> and
+    /// <see cref="Reboot"/> call it too, for every other caller; after an earlier call that does
+    /// nothing, so a set with its channels already released does not replace the real one.
+    /// </para>
+    /// <para>
+    /// A board with no serial number cannot be told from another one, so nothing is recorded for
+    /// it. With no app services there is no logger to read, and reading
+    /// <c>LoggingManager.Instance</c> then would make its lazy singleton keep the failure, so
+    /// nothing is recorded. Best effort: a failure is logged and the disconnect goes on.
+    /// </para>
     /// </remarks>
     // Downstream-only: no upstream counterpart.
-    private void RememberChannelSet(IStreamingDevice device)
+    internal void RememberChannelSet(IStreamingDevice device)
     {
+        if (_subscribedChannels == null && App.ServiceProvider is null) { return; }
+
         try
         {
             var serial = device.DeviceSerialNo;
-            if (string.IsNullOrWhiteSpace(serial)) { return; }
+            if (string.IsNullOrWhiteSpace(serial) || _channelSetRecorded.TryGetValue(device, out _)) { return; }
 
-            var active = device.DataChannels.ToList()
-                .Where(c => c.IsActive)
+            var channels = device.DataChannels.ToList();
+            var selected = SubscribedChannels()
+                .Where(s => channels.Any(c => ReferenceEquals(c, s)))
                 .Select(c => (c.Type, c.Index))
+                .Distinct()
                 .ToList();
             lock (_channelSetsBySerial)
             {
-                _channelSetsBySerial[serial] = active;
+                _channelSetsBySerial[serial] = selected;
             }
+            _channelSetRecorded.AddOrUpdate(device, new object());
         }
         catch (Exception ex)
         {
@@ -883,7 +913,8 @@ public partial class ConnectionManager : ObservableObject
 
         try
         {
-            // The board comes back as a new connect, so its set is kept as for a disconnect.
+            // The board comes back as a new connect, so its set is kept as for a disconnect. For a
+            // caller that did not record it before it released the channels.
             RememberChannelSet(device);
             UnsubscribeDeviceEvents(device);
             device.Reboot();
@@ -1065,6 +1096,9 @@ public partial class ConnectionManager : ObservableObject
     /// <param name="reason">User-facing sentence naming the device and what happened.</param>
     private void TearDownDroppedDevice(IStreamingDevice device, string reason)
     {
+        // Before the release below, which empties the logger's set for this device.
+        RememberChannelSet(device);
+
         foreach (var channel in ChannelsToRelease(device))
         {
             UnsubscribeChannel(channel);
