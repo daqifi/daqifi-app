@@ -20,16 +20,20 @@ public enum DeviceMode
 }
 
 // @port: Daqifi.Desktop.Device.ConnectionType
+// Each Description is the name the user reads ("WiFi", not "Wifi"); the EnumDescription converter
+// shows it in a binding (#850).
 public enum ConnectionType
 {
     /// <summary>
     /// Device is connected via USB
     /// </summary>
+    [System.ComponentModel.Description("USB")]
     Usb,
 
     /// <summary>
     /// Device is connected via WiFi
     /// </summary>
+    [System.ComponentModel.Description("WiFi")]
     Wifi
 }
 
