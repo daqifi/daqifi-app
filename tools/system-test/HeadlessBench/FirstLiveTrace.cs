@@ -50,6 +50,7 @@ internal static partial class HeadlessBench
 
             // ---- connected, no channel on: CHOOSE CHANNELS and START WITH AI0, no START.
             var noChannel = EmptyStateButtons(main);
+            var noChannelHeadline = EmptyStateHeadline(main);
             var plotShownNoChannel = PlotShown(main, livePlot);
             var noChannelShot = Capture(main, "t1-firsttrace-no-channel");
 
@@ -63,6 +64,10 @@ internal static partial class HeadlessBench
                 clicks++;
             }
             var started = PumpUntil(() => LoggingManager.Instance.Active, TimeSpan.FromSeconds(15));
+            // The stream runs and no sample has come: the headline says so, and no "NO CHANNELS"
+            // text shows next to the LIVE chip (#860).
+            var startingHeadline = EmptyStateHeadline(main);
+            var startingShot = Capture(main, "t1-firsttrace-starting");
             var subscribed = LoggingManager.Instance.SubscribedChannels;
             var onlyAi0 = ai0.IsActive && !ai1.IsActive
                           && subscribed.Count == 1 && ReferenceEquals(subscribed[0], ai0);
@@ -80,11 +85,14 @@ internal static partial class HeadlessBench
 
             Step(1, "LIVE-FIRST", "works",
                  noChannel is { Choose: true, StartWithAi0: true, Start: false } && plotShownNoChannel == false
+                     && noChannelHeadline is { NoChannels: true, Ready: false, Starting: false }
+                     && startingHeadline is { NoChannels: false, Ready: false, Starting: true, Progress: true }
                      && clicks == 1 && started && onlyAi0 && shell.IsLogging && shell.IsPreviewing && shell.SelectedIndex == LiveGraphTabIndex
                      && points > 0 && plotShownStreaming == true
                      && streamingButtons is { Choose: false, StartWithAi0: false, Start: false },
                  $"after connect, no channel on: {noChannel} (plot shown={Shown(plotShownNoChannel)}, " +
-                 $"shot {noChannelShot}); START WITH AI0 click {landed}; {clicks} click(s); " +
+                 $"{noChannelHeadline}, shot {noChannelShot}); START WITH AI0 click {landed}; {clicks} click(s); " +
+                 $"before the first sample: {startingHeadline} (shot {startingShot}); " +
                  $"stream started={started}, preview (no session)={shell.IsPreviewing}; AI0 active={ai0.IsActive}, AI1 active={ai1.IsActive}, " +
                  $"{subscribed.Count} subscribed channel(s); still on tab {shell.SelectedIndex}; " +
                  $"{points} live plot point(s), plot shown={Shown(plotShownStreaming)}; " +
@@ -100,6 +108,7 @@ internal static partial class HeadlessBench
             shell.Plotter.ClearPlot();
             PumpFor(TimeSpan.FromMilliseconds(300));
             var channelOn = EmptyStateButtons(main);
+            var channelOnHeadline = EmptyStateHeadline(main);
             var channelOnShot = Capture(main, "t1-firsttrace-channel-on");
             var start = ByAutomationId(main, StartLiveViewId);
             var startLanded = "no START button in the window";
@@ -109,14 +118,18 @@ internal static partial class HeadlessBench
             }
             var restarted = PumpUntil(() => LoggingManager.Instance.Active, TimeSpan.FromSeconds(15));
             var afterStart = EmptyStateButtons(main);
+            var afterStartHeadline = EmptyStateHeadline(main);
             var waitingShown = TextShown(main, "Waiting for the first sample from the device.");
 
             Step(1, "LIVE-FIRST", "start",
                  channelOn is { Choose: false, StartWithAi0: false, Start: true }
                      && restarted && shell.IsLogging && shell.IsPreviewing && ai0.IsActive && !ai1.IsActive
-                     && afterStart is { Start: false } && waitingShown == true,
-                 $"channel on, no session: {channelOn} (shot {channelOnShot}); START click {startLanded}; " +
-                 $"stream started={restarted}, preview (no session)={shell.IsPreviewing}; then {afterStart}, 'waiting' shown={Shown(waitingShown)}",
+                     && afterStart is { Start: false } && waitingShown == true
+                     && channelOnHeadline is { NoChannels: false, Ready: true, Starting: false }
+                     && afterStartHeadline is { NoChannels: false, Ready: false, Starting: true, Progress: true },
+                 $"channel on, no session: {channelOn}, {channelOnHeadline} (shot {channelOnShot}); START click {startLanded}; " +
+                 $"stream started={restarted}, preview (no session)={shell.IsPreviewing}; then {afterStart}, {afterStartHeadline}, " +
+                 $"'waiting' shown={Shown(waitingShown)}",
                  Capture(main, "t1-firsttrace-started"));
 
             // ---- choose: back to "no channel on", then CHOOSE CHANNELS.
@@ -168,6 +181,24 @@ internal static partial class HeadlessBench
         public override string ToString() =>
             $"CHOOSE CHANNELS shown={Choose}, START WITH AI0 shown={StartWithAi0}, START shown={Start}";
     }
+
+    /// <summary>
+    /// Which empty-state headline is on screen (#860), and the progress bar of the starting state.
+    /// A headline the window does not hold reads as not shown; each row asserts the shown one AND
+    /// the hidden ones, so a dead binding (which leaves a control visible) fails it.
+    /// </summary>
+    private sealed record EmptyStateHeadlineState(bool NoChannels, bool Ready, bool Starting, bool Progress)
+    {
+        public override string ToString() =>
+            $"headline NO CHANNELS STREAMING shown={NoChannels}, READY TO STREAM shown={Ready}, " +
+            $"STARTING STREAM shown={Starting}, progress shown={Progress}";
+    }
+
+    private static EmptyStateHeadlineState EmptyStateHeadline(Window main) => new(
+        TextShown(main, "NO CHANNELS STREAMING") == true,
+        TextShown(main, "READY TO STREAM") == true,
+        TextShown(main, "STARTING STREAM") == true,
+        ByAutomationId(main, "StartingStreamProgressLiveGraph")?.IsEffectivelyVisible == true);
 
     private static EmptyStateButtonState EmptyStateButtons(Window main) => new(
         ByAutomationId(main, ChooseChannelsId)?.IsEffectivelyVisible == true,

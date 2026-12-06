@@ -90,13 +90,70 @@ public class LiveGraphPaneBindingTests
         var note = XDocument.Parse(BindingFacts.Source(View)).Descendants()
             .Single(e => e.Name.LocalName == "TextBlock"
                          && ((string?)e.Attribute("Text"))?.StartsWith("Logging mode is Log to Device.", StringComparison.Ordinal) == true);
-        var paths = note.Descendants().Where(e => e.Name.LocalName == "Binding")
-            .Select(b => (string?)b.Attribute("Path"))
-            .ToList();
-        Assert.Equal(["IsLogToDeviceMode", "!IsLogging"], paths);
-        Assert.Contains("{Binding !!ConnectedDevices.Count}",
-            note.Ancestors().Select(a => (string?)a.Attribute("IsVisible")).OfType<string>());
+        Assert.Equal("{Binding IsLogToDeviceMode}", (string?)note.Attribute("IsVisible"));
+        var gates = Gates(note);
+        Assert.Contains("{Binding !IsLogging}", gates);
+        Assert.Contains("{Binding !!ConnectedDevices.Count}", gates);
     }
+
+    /// <summary>
+    /// Issue #860: each empty state with a device has its own headline, under the gates of that
+    /// state only. Before, one "NO CHANNELS STREAMING" headline covered all three states, so for
+    /// the 2-3 s before the first sample it showed next to the LIVE chip. The starting headline is
+    /// tied to <c>IsLogging</c> alone, not to the channel count, so no "NO CHANNELS" text can show
+    /// while a stream runs. The rendered result is checked by the HeadlessBench LIVE-FIRST row.
+    /// </summary>
+    [Theory]
+    [InlineData("NO CHANNELS STREAMING", "{Binding !IsLogging}", "{Binding !ActiveInputChannels.Count}")]
+    [InlineData("READY TO STREAM", "{Binding !IsLogging}", "{Binding !!ActiveInputChannels.Count}")]
+    [InlineData("STARTING STREAM", "{Binding IsLogging}", null)]
+    public void Each_empty_state_has_its_own_headline(string headline, string sessionGate, string? channelGate)
+    {
+        var title = EmptyStateText(headline);
+        Assert.Equal("emptyTitle", (string?)title.Attribute("Classes"));
+
+        var gates = Gates(title);
+        Assert.Contains("{Binding !!ConnectedDevices.Count}", gates);
+        Assert.Contains(sessionGate, gates);
+        Assert.DoesNotContain(sessionGate == "{Binding IsLogging}" ? "{Binding !IsLogging}" : "{Binding IsLogging}", gates);
+        if (channelGate is null)
+        {
+            Assert.DoesNotContain(gates, g => g.Contains("ActiveInputChannels", StringComparison.Ordinal));
+        }
+        else
+        {
+            Assert.Contains(channelGate, gates);
+        }
+    }
+
+    /// <summary>
+    /// Issue #860: the starting state shows a progress bar and the "waiting" line, in the same
+    /// panel as its headline, so all three show and hide together.
+    /// </summary>
+    [Fact]
+    public void The_starting_state_shows_progress_and_the_waiting_line()
+    {
+        var panel = EmptyStateText("STARTING STREAM").Parent!;
+        Assert.Equal("{Binding IsLogging}", (string?)panel.Attribute("IsVisible"));
+
+        var progress = panel.Elements().Single(e => e.Name.LocalName == "ProgressBar");
+        Assert.Equal("True", (string?)progress.Attribute("IsIndeterminate"));
+        Assert.Null(progress.Attribute("IsVisible"));
+
+        var waiting = panel.Elements().Single(e => e.Name.LocalName == "TextBlock"
+                                                   && (string?)e.Attribute("Text") == "Waiting for the first sample from the device.");
+        Assert.Null(waiting.Attribute("IsVisible"));
+    }
+
+    private static List<string> Gates(XElement element) =>
+        element.AncestorsAndSelf()
+            .Select(a => (string?)a.Attribute("IsVisible"))
+            .OfType<string>()
+            .ToList();
+
+    private static XElement EmptyStateText(string text) =>
+        XDocument.Parse(BindingFacts.Source(View)).Descendants()
+            .Single(e => e.Name.LocalName == "TextBlock" && (string?)e.Attribute("Text") == text);
 
     private static readonly XName AutomationName = "AutomationProperties.Name";
 
