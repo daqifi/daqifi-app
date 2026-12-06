@@ -114,6 +114,72 @@ public sealed class DrawerRatePreviewRestartTests : IDisposable
         Assert.Contains(nameof(DevicesPaneViewModel.CanChangeFrequency), announced);
     }
 
+    /// <summary>
+    /// #871 with #876: the restart's start runs off the UI thread, and the shell cannot restart a
+    /// preview that is still starting (<see cref="DaqifiViewModel.RestartPreview"/> returns). So the
+    /// control is disabled while STARTING shows, and a rate that reaches the drawer then changes
+    /// nothing. When the device has started, the control opens again.
+    /// </summary>
+    [Fact]
+    public void The_control_is_disabled_while_the_restart_waits_for_the_device()
+    {
+        // No context: the end of the start then runs on the thread that releases the device below.
+        var previous = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(null);
+        try
+        {
+            var (shell, pane) = PreviewWithDrawerOpen();
+            var deviceAnswers = new TaskCompletionSource<Daqifi.Desktop.Device.FleetCommandResult>();
+            Func<Daqifi.Desktop.Device.FleetCommandResult>? deviceStart = null;
+            shell.RunDeviceStart = work =>
+            {
+                deviceStart = work;
+                return deviceAnswers.Task;
+            };
+            var announced = new List<string?>();
+            pane.PropertyChanged += (_, e) => announced.Add(e.PropertyName);
+            // The pane subscribed to the shell first, so its answer to each shell change comes just
+            // before the shell change in this log. Other shell changes (IsLogging) also make the
+            // pane announce, so this checks that IsStartingRun itself does.
+            var order = new List<string>();
+            pane.PropertyChanged += (_, e) => order.Add("pane:" + e.PropertyName);
+            shell.PropertyChanged += (_, e) => order.Add("shell:" + e.PropertyName);
+            void AssertThePaneAnsweredEachStartingChange()
+            {
+                var changes = Enumerable.Range(0, order.Count).Where(i => order[i] == "shell:" + nameof(DaqifiViewModel.IsStartingRun)).ToList();
+                Assert.NotEmpty(changes);
+                Assert.All(changes, i => Assert.Equal("pane:" + nameof(DevicesPaneViewModel.CanChangeFrequency), order[i - 1]));
+            }
+
+            pane.FrequencyHz = 100;
+
+            Assert.True(shell.IsStartingRun);
+            Assert.False(pane.CanChangeFrequency);
+            Assert.False(pane.IsFrequencyLockedByLogging);
+            Assert.Contains(nameof(DevicesPaneViewModel.CanChangeFrequency), announced);
+            AssertThePaneAnsweredEachStartingChange();
+
+            pane.FrequencyHz = 200;
+
+            Assert.Equal(100, _device.StreamingFrequency);
+            Assert.Equal(["StopStreaming @ 10 Hz"], _commands);
+
+            announced.Clear();
+            deviceAnswers.SetResult(deviceStart!());
+
+            Assert.False(shell.IsStartingRun);
+            Assert.True(shell.IsPreviewing);
+            Assert.True(pane.CanChangeFrequency);
+            Assert.Contains(nameof(DevicesPaneViewModel.CanChangeFrequency), announced);
+            AssertThePaneAnsweredEachStartingChange();
+            Assert.Equal(["StopStreaming @ 10 Hz", "InitializeStreaming @ 100 Hz"], _commands);
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(previous);
+        }
+    }
+
     /// <summary>A write that reaches the drawer during a recording changes nothing and stops nothing.</summary>
     [Fact]
     public void A_rate_written_during_a_recording_does_not_stop_the_stream()
