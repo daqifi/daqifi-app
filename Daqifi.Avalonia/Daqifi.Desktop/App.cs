@@ -247,6 +247,11 @@ public static class App
             desktop.ShutdownMode = ShutdownMode.OnLastWindowClose;
         }
 
+        // From here until this process ends, another DAQiFi window does not migrate, roll back or
+        // replace this database while this one writes to it (#740). After the migration, because
+        // the migration needs the same lock exclusively. Never throws.
+        DatabaseMigrator.HoldDatabaseInUse(DatabasePath);
+
         // So an export or the Logged Data pane can read while the logger writes. Never throws.
         DatabaseMigrator.EnableWriteAheadLog(DatabasePath);
 
