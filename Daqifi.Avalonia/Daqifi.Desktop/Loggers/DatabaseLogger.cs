@@ -222,6 +222,12 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
 
     #region Visible-range statistics
     /// <summary>
+    /// The unit the statistics write for raw ADC counts (#801). Shorter than the CSV header's
+    /// "raw counts", so "≈2048 counts" still fits the card's 80 px column.
+    /// </summary>
+    internal const string RAW_COUNTS_STATS_UNIT = "counts";
+
+    /// <summary>
     /// Every plot update (pan, zoom, refined data arriving, a series shown or hidden) restarts the
     /// statistics timer, so the statistics are recomputed once the plot has been still for a moment
     /// rather than on every frame of a drag.
@@ -258,7 +264,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
         foreach (var item in LegendItems)
         {
             item.VisibleStats = item.IsVisible
-                ? ComputeVisibleStats(item.ActualSeries, xMin, xMax)
+                ? ComputeVisibleStats(item.ActualSeries, xMin, xMax) with { Unit = item.Unit }
                 : VisibleRangeStats.Empty;
         }
     }
@@ -460,6 +466,8 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             // Built on this background thread; swapped to shared state on the UI thread.
             var localDeviceFrequency = _sessionDataRepository.LoadSessionDeviceFrequency(session.ID);
             var storedLabels = _sessionDataRepository.LoadSessionDeviceLabels(session.ID);
+            var recordedChannels = _sessionDataRepository.LoadRecordedChannels(session.ID);
+            var analogUnit = session.AnalogValuesAreRawCounts ? RAW_COUNTS_STATS_UNIT : null;
 
             // ── Phase 1: Fast initial load (<1s) ──────────────────────────
             // Load a small initial batch for immediate display, discover the channels in it (#677),
@@ -497,6 +505,10 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
                     storedLabels.TryGetValue(chInfo.DeviceSerialNo, out var stored)
                         ? stored
                         : DeviceLabels.ForStored(chInfo.DeviceName, chInfo.DeviceSerialNo));
+                legendItem.Unit = RecordedChannel.UnitOf(
+                    chInfo.Type,
+                    recordedChannels.GetValueOrDefault((chInfo.DeviceSerialNo, chInfo.ChannelName)),
+                    analogUnit);
                 tempSeriesList.Add(series);
                 tempLegendItemsList.Add(legendItem);
             }

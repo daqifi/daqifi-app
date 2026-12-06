@@ -4,6 +4,7 @@ using Microsoft.Data.Sqlite;
 using OxyPlot;
 using OxyPlot.Axes;
 using Xunit;
+using ChannelType = Daqifi.Core.Channel.ChannelType;
 
 namespace Daqifi.Avalonia.Tests.Loggers;
 
@@ -141,7 +142,77 @@ public sealed class DatabaseLoggerVisibleRangeStatsTests : IDisposable
         Assert.False(CompleteFlag(logger));
     }
 
+    /// <summary>
+    /// Issue #862: each row writes the unit the CSV export writes for the same channel. Volts for an
+    /// analog channel with no scale expression, none for a scaled one, 0/1 for digital.
+    /// </summary>
+    [Fact]
+    public void Each_row_gets_the_unit_of_its_recorded_channel()
+    {
+        SeedSession();
+        SeedSamples("AI0", count: 10, value: i => i / 1000.0);
+        SeedSamples("Temp", count: 10, value: i => 20 + i);
+        SeedSamples("DIO0", count: 10, value: i => i % 2, ChannelType.Digital);
+        SeedRecordedChannels(new RecordedChannel("AI0", "AI0", Scaled: false), new RecordedChannel("Temp", "AI3", Scaled: true));
+
+        using var logger = Logger();
+        logger.DisplayLoggingSession(new LoggingSession(SessionId, "Session"));
+        Assert.True(Item(logger, "AI0").VisibleStats.IsPending);
+        ZoomTime(logger, 0, 9);
+
+        logger.RefreshVisibleRangeStats();
+
+        Assert.Equal(RecordedChannel.VOLTS, Item(logger, "AI0").VisibleStats.Unit);
+        Assert.EndsWith(" mV", Item(logger, "AI0").VisibleStats.MaxText);
+        Assert.Null(Item(logger, "Temp").VisibleStats.Unit);
+        Assert.Equal(RecordedChannel.DIGITAL_UNIT, Item(logger, "DIO0").VisibleStats.Unit);
+    }
+
+    /// <summary>A session recorded before the channels were stored is taken as volts, as the plot takes it.</summary>
+    [Fact]
+    public void A_session_with_no_recorded_channels_is_taken_as_volts()
+    {
+        SeedSession();
+        SeedSamples("AI0", count: 10, value: i => i);
+
+        using var logger = Logger();
+        logger.DisplayLoggingSession(new LoggingSession(SessionId, "Session"));
+        ZoomTime(logger, 0, 9);
+        logger.RefreshVisibleRangeStats();
+
+        Assert.Equal(RecordedChannel.VOLTS, Item(logger, "AI0").VisibleStats.Unit);
+    }
+
+    [Fact]
+    public void A_raw_counts_session_writes_counts()
+    {
+        SeedSession();
+        SeedSamples("AI0", count: 10, value: i => 2000 + i);
+
+        using var logger = Logger();
+        logger.DisplayLoggingSession(new LoggingSession(SessionId, "Session") { AnalogValuesAreRawCounts = true });
+        ZoomTime(logger, 0, 9);
+        logger.RefreshVisibleRangeStats();
+
+        Assert.Equal(DatabaseLogger.RAW_COUNTS_STATS_UNIT, Item(logger, "AI0").VisibleStats.Unit);
+        Assert.EndsWith(" counts", Item(logger, "AI0").VisibleStats.MaxText);
+    }
+
     #region Helpers
+
+    private void SeedRecordedChannels(params RecordedChannel[] channels)
+    {
+        using var context = TestDatabase.Contexts(DatabasePath).CreateDbContext();
+        context.SessionDeviceMetadata.Add(new SessionDeviceMetadata
+        {
+            LoggingSessionID = SessionId,
+            DeviceSerialNo = "SERIAL-A",
+            DeviceName = "Nq1",
+            SamplingFrequencyHz = 1000,
+            Channels = SessionDeviceMetadata.SerializeChannels(channels)
+        });
+        context.SaveChanges();
+    }
 
     private DatabaseLogger Logger()
     {
@@ -184,7 +255,7 @@ public sealed class DatabaseLoggerVisibleRangeStatsTests : IDisposable
     }
 
     /// <summary>One sample per millisecond for <paramref name="count"/> ms, starting at the session origin.</summary>
-    private void SeedSamples(string channel, int count, Func<int, double> value)
+    private void SeedSamples(string channel, int count, Func<int, double> value, ChannelType type = ChannelType.Analog)
     {
         using var connection = new SqliteConnection(TestDatabase.ConnectionString(DatabasePath));
         connection.Open();
@@ -193,9 +264,10 @@ public sealed class DatabaseLoggerVisibleRangeStatsTests : IDisposable
         insert.Transaction = transaction;
         insert.CommandText =
             "INSERT INTO Samples (LoggingSessionID, ChannelName, DeviceName, DeviceSerialNo, Color, Type, Value, TimestampTicks) " +
-            "VALUES ($session, $channel, 'Nq1', 'SERIAL-A', '#FFD32F2F', 0, $value, $ticks)";
+            "VALUES ($session, $channel, 'Nq1', 'SERIAL-A', '#FFD32F2F', $type, $value, $ticks)";
         insert.Parameters.AddWithValue("$session", SessionId);
         insert.Parameters.AddWithValue("$channel", channel);
+        insert.Parameters.AddWithValue("$type", (int)type);
         var valueParam = insert.Parameters.Add("$value", SqliteType.Real);
         var ticksParam = insert.Parameters.Add("$ticks", SqliteType.Integer);
         for (var i = 0; i < count; i++)

@@ -670,6 +670,38 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
 
     #endregion
 
+    #region Colours (#863)
+
+    /// <summary>
+    /// Issue #863: an import colours each channel as the live channel of the same number is
+    /// coloured, so AI0 has one colour in a recorded session and in the import beside it. The
+    /// importer took the next entry of the app-wide colour counter, so after a connect had built
+    /// the board's 32 channels the import's AI0 was blue and its AI1 yellow. Two imports in a row
+    /// must agree too.
+    /// </summary>
+    [Fact]
+    public async Task An_import_colours_each_channel_as_the_live_channel_of_that_number()
+    {
+        var device = new RecordingStreamingDevice(Serial);
+        var live = new Dictionary<string, string?>
+        {
+            ["AI0"] = new AnalogChannel(device, new CoreAnalogChannel(0)).ChannelColorText,
+            ["AI1"] = new AnalogChannel(device, new CoreAnalogChannel(1)).ChannelColorText,
+            ["DI3"] = new DigitalChannel(device, new CoreDigitalChannel(3)).ChannelColorText,
+        };
+        var recorded = new SdCardSessionImporter.ImportChannelHints(Analog: [0, 1], Digital: [3]);
+
+        var first = await Importer().ImportSessionAsync(
+            Session(TimePoints, analogPerEntry: 2, digital: _ => 0b1000u), null, CancellationToken.None, recorded);
+        var second = await Importer().ImportSessionAsync(
+            Session(TimePoints, analogPerEntry: 2, digital: _ => 0b1000u), null, CancellationToken.None, recorded);
+
+        Assert.Equal(live, ColoursOf(first.Session.ID));
+        Assert.Equal(live, ColoursOf(second.Session.ID));
+    }
+
+    #endregion
+
     #region Helpers
 
     /// <summary>
@@ -879,6 +911,18 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
             .AsEnumerable()
             .OrderBy(n => n, StringComparer.Ordinal)
             .ToList();
+    }
+
+    /// <summary>The one colour each channel of the session is stored with.</summary>
+    private Dictionary<string, string?> ColoursOf(int sessionId)
+    {
+        using var context = Factory().CreateDbContext();
+        return context.Samples.AsNoTracking()
+            .Where(s => s.LoggingSessionID == sessionId)
+            .Select(s => new { s.ChannelName, s.Color })
+            .Distinct()
+            .AsEnumerable()
+            .ToDictionary(s => s.ChannelName, s => (string?)s.Color);
     }
 
     private List<double> ValuesOf(int sessionId, string channelName)

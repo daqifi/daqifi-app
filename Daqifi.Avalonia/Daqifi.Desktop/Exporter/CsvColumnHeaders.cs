@@ -5,7 +5,6 @@ using Daqifi.Core.Device;
 using Daqifi.Core.Export;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Logger;
-using ChannelType = Daqifi.Core.Channel.ChannelType;
 
 namespace Daqifi.Desktop.Exporter;
 
@@ -25,9 +24,6 @@ internal static class CsvColumnHeaders
 {
     /// <summary>Between the device label and the channel, as the Device Logs picker writes it.</summary>
     private const string DeviceSeparator = " · ";
-
-    /// <summary>The analog unit when the source states none: the app records analog values in volts.</summary>
-    private const string Volts = "V";
 
     /// <summary>
     /// The whole header row, escaped for <paramref name="delimiter"/>, without the line break.
@@ -94,13 +90,9 @@ internal static class CsvColumnHeaders
     /// unit, and <paramref name="deviceLabel"/> in front when there is one.
     /// </summary>
     /// <remarks>
-    /// The unit is <paramref name="analogUnit"/> for analog, or <c>V</c> when that is null, and
-    /// <c>0/1</c> for digital. The source names a unit when its analog values are not volts: raw ADC
-    /// counts from an uncalibrated SD import, for one, must never read as volts. An analog channel whose scale
-    /// expression was on gets no unit: the expression can make anything of volts (°C, psi, %), and
-    /// the app does not know what. With no <paramref name="record"/> (an older session, or an
-    /// import), the input is not known and the values are taken as volts, as the Logged Data plot
-    /// takes them.
+    /// The unit is <see cref="RecordedChannel.UnitOf"/>, the rule the Logged Data statistics use
+    /// too. Raw ADC counts from an uncalibrated SD import, for one, must never read as volts. With
+    /// no <paramref name="record"/> (an older session, or an import), the input is not known.
     /// </remarks>
     public static string Channel(
         ChannelDescriptor channel, RecordedChannel? record, string? deviceLabel, string? analogUnit)
@@ -114,13 +106,7 @@ internal static class CsvColumnHeaders
             ? name
             : $"{name} [{input}]";
 
-        var unit = channel.ChannelType switch
-        {
-            ChannelType.Digital => "0/1",
-            ChannelType.Analog when record?.Scaled != true =>
-                string.IsNullOrWhiteSpace(analogUnit) ? Volts : analogUnit,
-            _ => null
-        };
+        var unit = RecordedChannel.UnitOf(channel.ChannelType, record, analogUnit);
         if (unit != null)
         {
             text = $"{text} ({unit})";

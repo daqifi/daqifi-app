@@ -208,7 +208,7 @@ public class DigitalChannel : AbstractChannel
         DeviceName = owner.DevicePartNumber;
         DeviceSerialNo = owner.DeviceSerialNo;
         IsBidirectional = true; // Digital channels are typically bidirectional
-        ChannelColorBrush = ChannelColorManager.Instance.NewColor();
+        ChannelColorBrush = ChannelColorManager.Instance.ColorFor(ChannelType.Digital, coreChannel.ChannelNumber);
 
         // Initialize derived desktop state based on core
         IsOutput = coreChannel.Direction == ChannelDirection.Output;
