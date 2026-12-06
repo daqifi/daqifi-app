@@ -6,6 +6,16 @@
 		<ImplicitUsings>enable</ImplicitUsings>
 		<!-- From Directory.Build.props, the single place the app's version is declared. -->
 		<Version>$(DaqifiAppVersion)</Version>
+		<!-- The Windows version resource of the exe (#874). Without these the SDK writes the
+		     AssemblyName into FileDescription, ProductName and CompanyName, and Windows then shows
+		     "Daqifi.Avalonia.Desktop" in the firewall prompt and in Task Manager. Velopack copies
+		     this resource into its DAQiFi.exe stub. Start-menu shortcuts take their name from
+		     vpk's packTitle, not from here. Do not change AssemblyName: the exe name, firewall
+		     rules and data paths depend on it. -->
+		<AssemblyTitle>DAQiFi</AssemblyTitle>
+		<Product>DAQiFi</Product>
+		<Company>DAQiFi, LLC</Company>
+		<Copyright>Copyright © DAQiFi, LLC</Copyright>
 		<!-- COM interop for the desktop windowing backend (upstream WinExe setting). -->
 		<BuiltInComInteropSupport>true</BuiltInComInteropSupport>
 		<ApplicationManifest>app.manifest</ApplicationManifest>

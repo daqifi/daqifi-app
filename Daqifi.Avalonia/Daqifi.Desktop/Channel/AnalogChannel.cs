@@ -130,7 +130,7 @@ public class AnalogChannel : AbstractChannel
         DeviceName = owner.DevicePartNumber;
         DeviceSerialNo = owner.DeviceSerialNo;
         IsBidirectional = false;
-        ChannelColorBrush = ChannelColorManager.Instance.NewColor();
+        ChannelColorBrush = ChannelColorManager.Instance.ColorFor(ChannelType.Analog, coreChannel.ChannelNumber);
 
         // Initialize derived desktop state based on core
         IsOutput = coreChannel.Direction == ChannelDirection.Output;
