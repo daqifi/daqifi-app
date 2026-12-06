@@ -93,7 +93,7 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
         _shell.StreamToggleCommand.Execute(null);
 
         Assert.True(_shell.IsStreaming, $"Streaming did not start ({_shell.Status}).");
-        Assert.StartsWith($"Streaming {AnalogPorts} channel(s)", _shell.Status, StringComparison.Ordinal);
+        Assert.StartsWith($"Streaming {AnalogPorts} channels @", _shell.Status, StringComparison.Ordinal);
     }
 
     /// <summary>The reported steps: change the set on the Channels tab, then Start on the Live Graph.</summary>
@@ -114,7 +114,7 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
 
         Assert.True(_shell.IsStreaming, $"Streaming did not start ({_shell.Status}).");
         Assert.Equal("AI1", Assert.Single(_shell.Series).Name);
-        Assert.StartsWith("Streaming 1 channel(s)", _shell.Status, StringComparison.Ordinal);
+        Assert.StartsWith("Streaming 1 channel @", _shell.Status, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -199,7 +199,7 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
         _shell.StreamToggleCommand.Execute(null);
 
         Assert.True(_shell.IsStreaming, $"Streaming did not start ({_shell.Status}).");
-        Assert.StartsWith("Streaming 1 channel(s)", _shell.Status, StringComparison.Ordinal);
+        Assert.StartsWith("Streaming 1 channel @", _shell.Status, StringComparison.Ordinal);
         Assert.Empty(_shell.Series);   // the live plot draws analog inputs only
         Digital(0).ActiveSample = new DataSample { Value = 1, TimestampTicks = 1 };
         Assert.Equal(1, _shell.TotalSamples);
@@ -225,7 +225,7 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
         _shell.StreamToggleCommand.Execute(null);
 
         Assert.True(_shell.IsStreaming, $"Streaming did not start ({_shell.Status}).");
-        Assert.StartsWith("Streaming 2 channel(s)", _shell.Status, StringComparison.Ordinal);
+        Assert.StartsWith("Streaming 2 channels @", _shell.Status, StringComparison.Ordinal);
         Assert.Equal("AI0", Assert.Single(_shell.Series).Name);
         Digital(0).ActiveSample = new DataSample { Value = 1, TimestampTicks = 1 };
         Analog(0).ActiveSample = new DataSample { Value = 2, TimestampTicks = 2 };
@@ -284,7 +284,7 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
 
         Assert.True(_shell.IsStreaming, $"Streaming did not start ({_shell.Status}).");
         Assert.Equal(["AI0", "AI1"], _shell.Series.Select(s => s.Name));
-        Assert.Equal("Streaming 2 channel(s) @ 10 Hz", _shell.Status);
+        Assert.Equal("Streaming 2 channels @ 10 Hz", _shell.Status);
     }
 
     /// <summary>
@@ -307,7 +307,7 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
 
         _shell.StreamToggleCommand.Execute(null);
 
-        Assert.Equal("Streaming 2 channel(s) @ 10 Hz", _shell.Status);
+        Assert.Equal("Streaming 2 channels @ 10 Hz", _shell.Status);
     }
 
     /// <summary>
@@ -345,7 +345,7 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
 
         await WaitUntil(() => _shell.IsStreaming);
         Assert.All(_shell.Channels, toggle => Assert.True(toggle.IsSelected));
-        Assert.StartsWith($"Streaming {AnalogPorts} channel(s)", _shell.Status, StringComparison.Ordinal);
+        Assert.StartsWith($"Streaming {AnalogPorts} channels @", _shell.Status, StringComparison.Ordinal);
     }
 
     /// <summary>

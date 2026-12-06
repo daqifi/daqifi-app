@@ -129,7 +129,7 @@ public sealed class MobileShellStartOffUiThreadTests : IDisposable
         Assert.False(_shell.IsStartingStream);
         Assert.True(_shell.StreamToggleCommand.CanExecute(null));
         Assert.Equal("Stop streaming", _shell.StreamButtonText);
-        Assert.StartsWith($"Streaming {AnalogPorts} channel(s) @ ", _shell.Status, StringComparison.Ordinal);
+        Assert.StartsWith($"Streaming {AnalogPorts} channels @ ", _shell.Status, StringComparison.Ordinal);
         Assert.Equal("No channels streaming", _shell.PlotPlaceholderTitle);
         Assert.True(
             _transport.WaitForSentText("SYSTem:StartStreamData", HangGuard),
@@ -213,7 +213,7 @@ public sealed class MobileShellStartOffUiThreadTests : IDisposable
         }
 
         Assert.True(_shell.IsStreaming, _shell.Status);
-        Assert.Equal($"Streaming {AnalogPorts} channel(s) @ 100 Hz", _shell.Status);
+        Assert.Equal($"Streaming {AnalogPorts} channels @ 100 Hz", _shell.Status);
         Assert.Equal(AnalogPorts, _device.DataChannels.Count(c => c.IsActive));
     }
 
