@@ -707,10 +707,18 @@ public partial class ConnectionManager : ObservableObject
     /// <remarks>
     /// An input the board no longer has is skipped. Best effort: a failure is logged and the connect
     /// goes on with no channel on, which the user can fix by hand.
+    /// <para>
+    /// With no app services there is no logger to give the channels to. That is checked first,
+    /// because reading <c>LoggingManager.Instance</c> then would fail and its lazy singleton would
+    /// keep the failure for the rest of the process (the same guard as the phone's connect default,
+    /// review of PR #841).
+    /// </para>
     /// </remarks>
     // Downstream-only: no upstream counterpart.
     private void RestoreChannelSet(IStreamingDevice device)
     {
+        if (_subscribeChannel == null && App.ServiceProvider is null) { return; }
+
         try
         {
             var serial = device.DeviceSerialNo;
