@@ -56,6 +56,13 @@ public sealed class AddSessionDeviceChannelsMigrationTests : IDisposable
             Assert.Equal(100, row.SamplingFrequencyHz);
             Assert.Null(row.Channels);
             Assert.Empty(row.ReadChannels());
+            // Issue #836: the later DeviceLabel column reads as no stored label, so the label is made
+            // from the stored name and serial.
+            Assert.Null(row.DeviceLabel);
+            Assert.Equal("Nyquist 1 E898", new SessionDeviceMetadata
+            {
+                DeviceName = row.DeviceName, DeviceSerialNo = "9090539562006014104", DeviceLabel = row.DeviceLabel,
+            }.ShownLabel);
         }
     }
 

@@ -10,15 +10,12 @@ namespace Daqifi.Avalonia.Views;
 public partial class MobileShellView : UserControl
 {
     /// <summary>
-    /// Polls per plot redraw. The poll runs at 50 ms and must stay there: it is what appends the
-    /// plot's points (so the trace's time resolution is the poll rate) and the stream watchdog
-    /// runs inside it (its 8 s deadline is elapsed time, #601). Redrawing is the expensive half — the
-    /// picture, not the data — and it is what was costing ~1.7 cores on a phone (#122). Drawing
-    /// every second poll halves that at no cost to the samples plotted: they are still captured
-    /// at 20 Hz, just shown 10 times a second. What it does cost is motion granularity — LivePlot
-    /// spaces the buffer across the full width, so at the 600-sample buffer the trace now steps
-    /// two samples per redraw instead of one: 2/599ths of the plot's width, about 2 px rather
-    /// than 1 px on a 700 px wide plot.
+    /// Polls per plot redraw. The poll runs at 50 ms and must stay there: the stream watchdog runs
+    /// inside it (its 8 s deadline is elapsed time, #601), and it re-arms the sample subscriptions
+    /// after a channel re-sync. It no longer adds the plot's points: each sample goes into its
+    /// series as it arrives (#799). Redrawing is the expensive half — the picture, not the data —
+    /// and it is what was costing ~1.7 cores on a phone (#122), so the plot is drawn on every
+    /// second poll, 10 times a second.
     /// </summary>
     private const int PollsPerRedraw = 2;
 
@@ -66,6 +63,8 @@ public partial class MobileShellView : UserControl
             if (_pollsSinceRedraw < PollsPerRedraw) { return; }
             _pollsSinceRedraw = 0;
             Plot.SampleCount = viewModel.TotalSamples;
+            // Every sample is plotted at its device time (#799), so points are one sample apart.
+            Plot.PointPeriod = 1.0 / Math.Max(1, viewModel.SampleRate);
             Plot.InvalidateVisual();
         };
 

@@ -229,6 +229,46 @@ public sealed class ChannelRenameDuringLoggingTests : IDisposable
         Assert.Equal(["AI0", "Light sensor [AI1]"], Export(session).Channels);
     }
 
+    /// <summary>
+    /// Issue #836 review: a board whose stored name is not its part number (a WiFi host name) and
+    /// that has a friendly name keeps the label the live screens showed, after it disconnects and
+    /// the session is opened again. The session start stores the label
+    /// (<see cref="SessionDeviceMetadata.DeviceLabel"/>); the stored host name alone would give
+    /// "DAQiFi-95AC N-668".
+    /// </summary>
+    [Fact]
+    public async Task A_recording_keeps_the_live_label_of_its_board_after_a_disconnect()
+    {
+        _device.Name = "DAQiFi-95AC";
+        _device.FriendlyName = "Kiln rig";
+        var liveLabel = _device.ShortLabel;
+        ConnectionManager.Instance.ConnectedDevices.Add(_device);
+        LoggingSession session;
+        try
+        {
+            session = await Record(() => Frames(5));
+        }
+        finally
+        {
+            ConnectionManager.Instance.ConnectedDevices.Remove(_device);
+        }
+
+        using (var context = _contexts.CreateDbContext())
+        {
+            var stored = Assert.Single(context.SessionDeviceMetadata.Where(m => m.LoggingSessionID == session.ID).ToList());
+            Assert.Equal("Kiln rig", stored.DeviceLabel);
+            Assert.Equal("DAQiFi-95AC", stored.DeviceName);
+        }
+
+        _device.FriendlyName = "Renamed later";
+        _writer.DisplayLoggingSession(session);
+
+        Assert.Equal("Kiln rig", liveLabel);
+        Assert.Equal("Kiln rig", Assert.Single(_writer.DeviceLegendGroups).DeviceLabel);
+        Assert.NotEmpty(_writer.LegendItems);
+        Assert.All(_writer.LegendItems, item => Assert.Equal("Kiln rig", item.DeviceLabel));
+    }
+
     // ---- helpers -------------------------------------------------------------------------------
 
     /// <summary>A wrapper with no transport. Nothing here reads what it would send.</summary>

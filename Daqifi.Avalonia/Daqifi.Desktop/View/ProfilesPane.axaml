@@ -574,7 +574,7 @@
                                                                 BorderThickness="1"
                                                                 CornerRadius="3"
                                                                 Padding="8,4">
-                                                            <TextBlock Text="{Binding DeviceName}"
+                                                            <TextBlock Text="{Binding DeviceLabel}"
                                                                        Foreground="{DynamicResource TextPrimary}"
                                                                        FontSize="11" FontWeight="SemiBold"/>
                                                         </Border>

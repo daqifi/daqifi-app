@@ -49,6 +49,25 @@ public class SessionDeviceMetadata
     public int SamplingFrequencyHz { get; set; }
 
     /// <summary>
+    /// The device's short label when the session started (<c>IStreamingDevice.ShortLabel</c>: the
+    /// friendly name, else "Nyquist 1 E898"), so Logged Data names the device as the live screens
+    /// did, also for a WiFi device, whose <see cref="DeviceName"/> is its host name (issue #836).
+    /// Null for a session recorded before this column existed, and for an import; Logged Data then
+    /// makes the label from the stored name and serial (<c>DeviceLabels.ForStored</c>).
+    /// </summary>
+    /// <remarks>Downstream addition (issue #836), no upstream counterpart.</remarks>
+    public string? DeviceLabel { get; set; }
+
+    /// <summary>
+    /// The label Logged Data shows for this device: <see cref="DeviceLabel"/>, or for an older
+    /// session the label made from the stored name and serial.
+    /// </summary>
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped]
+    public string ShownLabel => string.IsNullOrWhiteSpace(DeviceLabel)
+        ? Daqifi.Desktop.Device.DeviceLabels.ForStored(DeviceName, DeviceSerialNo)
+        : DeviceLabel;
+
+    /// <summary>
     /// The channels this device recorded, as JSON written by <see cref="SerializeChannels"/>: each
     /// channel's recorded name, its input ("AI5") and whether a scale expression was on when the
     /// session started. Null for a session recorded before this column existed, and for an import.

@@ -119,6 +119,9 @@ partial class LoggingContextModelSnapshot : ModelSnapshot
                 b.Property<string>("Channels")
                     .HasColumnType("TEXT");
 
+                b.Property<string>("DeviceLabel")
+                    .HasColumnType("TEXT");
+
                 b.Property<string>("DeviceName")
                     .IsRequired()
                     .HasColumnType("TEXT");

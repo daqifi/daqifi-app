@@ -1,5 +1,6 @@
 using System.Text;
 using Daqifi.Desktop.Channel;
+using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Loggers;
 using Microsoft.EntityFrameworkCore;
@@ -9,28 +10,24 @@ using Xunit;
 namespace Daqifi.Avalonia.Tests.Loggers;
 
 /// <summary>
-/// Pins the rule for serials in Logged Data (PR #551, issue #493): a logged session shows the serial
-/// text it stored, unchanged from <c>main</c>. Only a live device shows the <c>*IDN?</c> hex form.
+/// Pins the device label in Logged Data (issue #836): the legend group's header, the statistics
+/// row and the tracker name a device as the live screens do, "Nyquist 1 E898" (the type from the
+/// stored part number and the last four characters of the hex serial), not "...4104", the tail of
+/// the stored decimal serial.
 /// </summary>
 /// <remarks>
 /// <para>
-/// A logged session's stored serial does not show its format. A live-recorded session stores the
-/// decimal text Core makes from the protobuf <c>DeviceSn</c>. The firmware writes an SD-card CSV or
-/// JSON log's header serial with <c>"%016llX"</c> (<c>csv_encoder.c</c>). Up to Core 1.10.0 the
-/// parsers kept that hex text; Core 2.0 turns it into the same decimal a live session stores, so a
-/// session imported now matches a live one. Sessions imported before keep their hex text, and the
-/// session row keeps no record of its source (<c>0000000000000400</c> is valid hex and valid
-/// decimal). So Logged Data does not convert: it shows the stored text, the last four characters in
-/// the legend and the tracker.
-/// </para>
-/// <para>
-/// The user decided this on 2026-11-11 ("go with option 3 for #551"). Hex in Logged Data is open
-/// as #553.
+/// PR #551 (issue #493) kept the stored text in Logged Data, because an SD import could store the
+/// serial as hex and the row keeps no record of the format. Core 2.0 stores an imported serial as
+/// the same decimal a live session stores, so the hex form is now right for both. A session imported
+/// before Core 2.0 holds hex text with a letter, which is not a decimal number and so shows
+/// unchanged. Only an all-digit hex serial from such an old import shows a wrong tail.
 /// </para>
 /// <para>
 /// Each test goes from the real writer (the SD importer or the live sample writer) through the
-/// database to the three Logged Data display members: <see cref="DeviceLegendGroup.TruncatedSerialNo"/>,
-/// <see cref="LoggedSeriesLegendItem.TruncatedSerialNo"/> and the tracker text that
+/// database and <see cref="SessionDataRepository.LoadInitialSession"/>, which reads the stored device
+/// name, to the members Logged Data binds: <see cref="DeviceLegendGroup.DeviceLabel"/>,
+/// <see cref="LoggedSeriesLegendItem.DeviceLabel"/> and the tracker text that
 /// <see cref="PlotModelFactory.CreateChannelSeries"/> builds.
 /// </para>
 /// </remarks>
@@ -55,129 +52,159 @@ public sealed class LoggedDataSerialTextTests : IDisposable
         try { Directory.Delete(_directory, recursive: true); } catch { /* best-effort cleanup */ }
     }
 
-    /// <summary>
-    /// The reviewer's case on PR #551: an SD-card header serial made only of digits. It is hex, as
-    /// the firmware writes it, and Core 2.0 stores its decimal value (0x400 is 1024).
-    /// </summary>
+    /// <summary>The issue's case: a live recording of the bench board stores "Nq1" and the decimal serial.</summary>
     [Fact]
-    public async Task An_SD_card_session_with_an_all_digit_hex_serial_shows_the_stored_text()
+    public void A_live_recorded_session_names_the_device_as_the_live_screens_do()
     {
-        var stored = await ImportCsvWithSerial("0000000000000400");
+        AddLiveSample(1, "Nq1", BenchDecimal);
 
-        Assert.Equal("1024", stored);
-        AssertLoggedDataShows(stored, "1024");
+        AssertLoggedDataShows(1, "Nyquist 1 E898");
     }
 
     /// <summary>
-    /// The bench board's header serial. Core 2.0 stores the decimal serial, the same text a live
-    /// recording of that board stores, so the two sessions show the same tail.
+    /// The bench board's SD log. Core 2.0 stores the decimal serial, the same text a live recording
+    /// stores, so the two sessions show the same label.
     /// </summary>
     [Fact]
-    public async Task An_SD_card_session_with_a_hex_serial_that_has_a_letter_shows_the_stored_text()
+    public async Task An_SD_card_session_shows_the_label_a_live_session_of_the_board_shows()
     {
-        var stored = await ImportCsvWithSerial(BenchIdnHex);
+        var id = await ImportCsvWithSerial(BenchIdnHex);
 
-        Assert.Equal(BenchDecimal, stored);
-        AssertLoggedDataShows(stored, "...4104");
+        AssertLoggedDataShows(id, "Nyquist 1 E898");
     }
 
     /// <summary>
-    /// The other direction: a live-recorded session stores the decimal serial, and Logged Data shows
-    /// that decimal text, as on <c>main</c>. It does not convert it to the hex form.
+    /// The reviewer's case on PR #551: an SD-card header serial made only of digits. It is hex, as the
+    /// firmware writes it; Core 2.0 stores its decimal value (0x400 is 1024), and the label shows the
+    /// hex form again.
     /// </summary>
     [Fact]
-    public void A_live_recorded_session_shows_the_stored_decimal_text()
+    public async Task An_SD_card_session_with_an_all_digit_hex_serial_shows_that_hex_serial()
+    {
+        var id = await ImportCsvWithSerial("0000000000000400");
+
+        AssertLoggedDataShows(id, "Nyquist 1 0400");
+    }
+
+    /// <summary>A session imported before Core 2.0 holds the hex text with a letter; it shows unchanged.</summary>
+    [Fact]
+    public void A_session_that_stored_hex_text_shows_it_unchanged()
+    {
+        AddLiveSample(1, "Nq1", BenchIdnHex);
+
+        AssertLoggedDataShows(1, "Nyquist 1 E898");
+    }
+
+    /// <summary>
+    /// Issue #836 review: an SD import from before Core 2.0 stored the header's padded hex text
+    /// (<c>0000000000000400</c>). Read as decimal it would show <c>0190</c>; it shows its own tail,
+    /// as before, and the tooltip shows the stored hex unchanged.
+    /// </summary>
+    [Fact]
+    public void An_old_import_that_stored_a_padded_hex_serial_keeps_its_tail()
+    {
+        AddLiveSample(1, "Nyquist 1", "0000000000000400");
+
+        AssertLoggedDataShows(1, "Nyquist 1 0400");
+        Assert.Equal("0000000000000400", new DeviceLegendGroup("0000000000000400").SerialDisplay);
+    }
+
+    /// <summary>A label the session stored at its start wins over the one made from the stored name.</summary>
+    [Fact]
+    public void The_rate_line_prefers_the_label_the_session_stored()
+    {
+        var session = new LoggingSession
+        {
+            DeviceMetadata =
+            [
+                new SessionDeviceMetadata { DeviceSerialNo = BenchDecimal, DeviceName = "DAQiFi-95AC", DeviceLabel = "Kiln rig", SamplingFrequencyHz = 100 },
+                new SessionDeviceMetadata { DeviceSerialNo = "9090642310508636305", DeviceName = "Nq1", SamplingFrequencyHz = 1000 },
+            ],
+        };
+
+        Assert.Equal("Kiln rig: 100 Hz · Nyquist 1 E891: 1 kHz", session.FrequencyDisplay);
+    }
+
+    /// <summary>The session list's rate line names each device of a multi-device session by its label.</summary>
+    [Fact]
+    public void A_multi_device_session_names_each_rate_by_the_device_label()
+    {
+        var session = new LoggingSession
+        {
+            DeviceMetadata =
+            [
+                new SessionDeviceMetadata { DeviceSerialNo = BenchDecimal, DeviceName = "Nq1", SamplingFrequencyHz = 100 },
+                new SessionDeviceMetadata { DeviceSerialNo = "9090642310508636305", DeviceName = "Nq1", SamplingFrequencyHz = 1000 },
+            ],
+        };
+
+        Assert.Equal("Nyquist 1 E898: 100 Hz · Nyquist 1 E891: 1 kHz", session.FrequencyDisplay);
+    }
+
+    /// <summary>A legend item or group made with no stored device name still shows the hex tail.</summary>
+    [Fact]
+    public void A_label_with_no_stored_name_uses_the_serial_alone()
+    {
+        var (_, legendItem) = new PlotModelFactory().CreateChannelSeries(
+            "AI0", BenchDecimal, Daqifi.Core.Channel.ChannelType.Analog, "#FFD32F2F", new PlotModel(), null);
+
+        Assert.Equal("Device E898", legendItem.DeviceLabel);
+        Assert.Equal("Device E898", new DeviceLegendGroup(BenchDecimal).DeviceLabel);
+        Assert.Equal(BenchIdnHex, new DeviceLegendGroup(BenchDecimal).SerialDisplay);
+    }
+
+    /// <summary>A brace in a stored name does not break the tracker's format string.</summary>
+    [Fact]
+    public void A_brace_in_a_stored_name_is_kept_as_text_in_the_tracker()
+    {
+        var (series, legendItem) = new PlotModelFactory().CreateChannelSeries(
+            "AI0", "AB12", Daqifi.Core.Channel.ChannelType.Analog, "#FFD32F2F", new PlotModel(), null, "Rig {1}");
+
+        Assert.Equal("Rig {1}", legendItem.DeviceLabel);
+        Assert.StartsWith("AI0 (Rig {{1}})\n", series.TrackerFormatString);
+    }
+
+    private void AssertLoggedDataShows(int sessionId, string expectedLabel)
+    {
+        var channel = Assert.Single(
+            new SessionDataRepository(Factory(), new RecordingAppLogger()).LoadInitialSession(sessionId).Channels);
+        var (series, legendItem) = new PlotModelFactory().CreateChannelSeries(
+            channel.ChannelName, channel.DeviceSerialNo, channel.Type, channel.Color, new PlotModel(), null,
+            DeviceLabels.ForStored(channel.DeviceName, channel.DeviceSerialNo));
+        var group = new DeviceLegendGroup(legendItem.DeviceSerialNo, legendItem.DeviceLabel);
+
+        Assert.Equal(expectedLabel, legendItem.DeviceLabel);
+        Assert.Equal(expectedLabel, group.DeviceLabel);
+        Assert.StartsWith($"{channel.ChannelName} ({expectedLabel})", series.TrackerFormatString);
+
+        // The identity the legend keys on is still the stored value.
+        Assert.Equal(channel.DeviceSerialNo, group.DeviceSerialNo);
+        Assert.Equal(channel.DeviceSerialNo, legendItem.DeviceSerialNo);
+    }
+
+    private void AddLiveSample(int sessionId, string deviceName, string serial)
     {
         using (var context = Factory().CreateDbContext())
         {
-            context.Sessions.Add(new LoggingSession { ID = 1, Name = "Live", SessionStart = DateTime.UtcNow });
+            context.Sessions.Add(new LoggingSession { ID = sessionId, Name = "Live", SessionStart = DateTime.UtcNow });
             context.SaveChanges();
         }
 
-        using (var writer = new SessionSampleWriter(Factory(), new RecordingAppLogger()))
+        using var writer = new SessionSampleWriter(Factory(), new RecordingAppLogger());
+        writer.Add(new DataSample
         {
-            writer.Add(new DataSample
-            {
-                LoggingSessionID = 1,
-                Value = 1.5,
-                TimestampTicks = DateTime.UtcNow.Ticks,
-                DeviceName = "Nq1",
-                ChannelName = "AI0",
-                DeviceSerialNo = BenchDecimal,
-                Color = "#FF2196F3",
-            });
-            writer.WaitForIdle(TimeSpan.FromSeconds(10));
-        }
-
-        var stored = StoredSerials(1);
-
-        Assert.Equal([BenchDecimal], stored);
-        AssertLoggedDataShows(stored[0], "...4104");
+            LoggingSessionID = sessionId,
+            Value = 1.5,
+            TimestampTicks = DateTime.UtcNow.Ticks,
+            DeviceName = deviceName,
+            ChannelName = "AI0",
+            DeviceSerialNo = serial,
+            Color = "#FF2196F3",
+        });
+        writer.WaitForIdle(TimeSpan.FromSeconds(10));
     }
 
-    /// <summary>
-    /// The session list's rate line names each device of a multi-device session by the tail of its
-    /// stored serial, as on <c>main</c>.
-    /// </summary>
-    [Fact]
-    public void A_multi_device_session_names_each_rate_by_the_tail_of_its_stored_serial()
-    {
-        var session = new LoggingSession
-        {
-            DeviceMetadata =
-            [
-                new SessionDeviceMetadata { DeviceSerialNo = BenchDecimal, DeviceName = "A", SamplingFrequencyHz = 100 },
-                new SessionDeviceMetadata { DeviceSerialNo = "9090642310508636305", DeviceName = "B", SamplingFrequencyHz = 1000 },
-            ],
-        };
-
-        Assert.Equal("...4104: 100 Hz · ...6305: 1 kHz", session.FrequencyDisplay);
-    }
-
-    /// <summary>
-    /// The boundary of the short form, as on <c>main</c>: a stored serial of four characters or fewer
-    /// is shown whole, and five is the shortest that gets the ellipsis.
-    /// </summary>
-    [Theory]
-    [InlineData("4104", "4104")]
-    [InlineData("4", "4")]
-    [InlineData("41041", "...1041")]
-    public void A_stored_serial_of_four_characters_or_fewer_is_shown_whole(string stored, string expected)
-    {
-        AssertLoggedDataShows(stored, expected);
-    }
-
-    [Fact]
-    public void The_rate_line_shows_a_short_stored_serial_whole()
-    {
-        var session = new LoggingSession
-        {
-            DeviceMetadata =
-            [
-                new SessionDeviceMetadata { DeviceSerialNo = "4104", DeviceName = "A", SamplingFrequencyHz = 100 },
-                new SessionDeviceMetadata { DeviceSerialNo = "9090642310508636305", DeviceName = "B", SamplingFrequencyHz = 1000 },
-            ],
-        };
-
-        Assert.Equal("4104: 100 Hz · ...6305: 1 kHz", session.FrequencyDisplay);
-    }
-
-    private static void AssertLoggedDataShows(string stored, string expectedTail)
-    {
-        var (series, legendItem) = new PlotModelFactory().CreateChannelSeries(
-            "AI0", stored, Daqifi.Core.Channel.ChannelType.Analog, "#FFD32F2F", new PlotModel(), null);
-        var group = new DeviceLegendGroup(stored);
-
-        Assert.Equal(expectedTail, group.TruncatedSerialNo);
-        Assert.Equal(expectedTail, legendItem.TruncatedSerialNo);
-        Assert.StartsWith($"AI0 ({expectedTail})", series.TrackerFormatString);
-
-        // The identity the legend keys on is the stored value.
-        Assert.Equal(stored, group.DeviceSerialNo);
-        Assert.Equal(stored, legendItem.DeviceSerialNo);
-    }
-
-    private async Task<string> ImportCsvWithSerial(string serial)
+    private async Task<int> ImportCsvWithSerial(string serial)
     {
         var path = Path.Combine(_directory, "log_20261111_120000.csv");
         File.WriteAllText(
@@ -194,19 +221,7 @@ public sealed class LoggedDataSerialTextTests : IDisposable
             Factory(), SdCardSessionImporter.DOWNLOAD_STALL_TIMEOUT, new RecordingAppLogger()).ImportFromFileAsync(path);
 
         Assert.True(result.SessionPersisted);
-        var stored = StoredSerials(result.Session.ID);
-        Assert.Single(stored);
-        return stored[0];
-    }
-
-    private List<string> StoredSerials(int sessionId)
-    {
-        using var context = Factory().CreateDbContext();
-        return context.Samples
-            .Where(s => s.LoggingSessionID == sessionId)
-            .Select(s => s.DeviceSerialNo)
-            .Distinct()
-            .ToList();
+        return result.Session.ID;
     }
 
     private IDbContextFactory<LoggingContext> Factory() => TestDatabase.Contexts(DatabasePath);

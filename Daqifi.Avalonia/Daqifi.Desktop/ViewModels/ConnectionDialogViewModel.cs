@@ -123,6 +123,17 @@ public partial class ConnectionDialogViewModel : ObservableObject
         static () => new WifiDeviceFinder();
 
     /// <summary>
+    /// The WiFi devices that connected before, which every WiFi pass also asks by unicast (issue
+    /// #837), and how it asks one. The same test-only seam as <see cref="_createWifiFinder"/>: a test
+    /// must not send a datagram to an address on a developer's network.
+    /// </summary>
+    private Func<IReadOnlyList<RecentWifiDevice>> _recentWifiDevices =
+        static () => DaqifiSettings.Instance.RecentWifiDevices;
+
+    private Func<System.Net.IPAddress, TimeSpan, CancellationToken, Task<CoreDeviceInfo?>> _probeWifiDevice =
+        RecentWifiDeviceFinder.ProbeAsync;
+
+    /// <summary>
     /// Pause between serial scan passes, and the ceiling on one pass. Core bounds the pass itself
     /// (<see cref="ContinuousDiscoveryOptions.PassTimeout"/>), so the ceiling here replaces the
     /// hand-rolled per-sweep watchdog; it is generous because a pass probes every DAQiFi VID/PID port
@@ -511,7 +522,9 @@ public partial class ConnectionDialogViewModel : ObservableObject
 
         _wifiConsecutiveFaults = 0;
 
-        var inner = _createWifiFinder();
+        // The broadcast pass, plus a unicast query to each WiFi device that connected before, so a
+        // board on a network that drops broadcast is still listed (issue #837).
+        var inner = new RecentWifiDeviceFinder(_createWifiFinder(), _recentWifiDevices(), _probeWifiDevice);
 
         // Core's default identity for WiFi prefers MAC address, which is the same key
         // HandleWifiDeviceFound dedups AvailableWiFiDevices by — so its live set and the bound list

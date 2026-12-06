@@ -43,6 +43,15 @@ public sealed class LivePlot : Control
     /// <summary>The widest a channel name is drawn in the legend before it ends in an ellipsis.</summary>
     private const double MaximumLegendNameWidth = 90;
 
+    /// <summary>
+    /// The longest time between two plotted points, in <see cref="PointPeriod"/>s, that is still
+    /// drawn as a line (#799).
+    /// </summary>
+    private const double GapPeriods = 5;
+
+    /// <summary>The width, in pixels, of one column of <see cref="Decimate"/>.</summary>
+    private const double DecimationColumnWidth = 2;
+
     private static readonly double[] ClockSteps = [10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600];
 
     // Render runs off the view's render timer while streaming, so anything constructed inside it
@@ -86,6 +95,9 @@ public sealed class LivePlot : Control
     private double[][] _samples = [];
     private double[][] _times = [];
     private int[] _sampleCounts = [];
+    // The x of each point, and the points one run keeps after decimation, for the series being drawn.
+    private double[] _xs = [];
+    private int[] _kept = [];
 
     // The legend's column width, which only grows while one series list is shown (see DrawLegend).
     private IReadOnlyList<ChannelSeries>? _legendSeries;
@@ -104,18 +116,20 @@ public sealed class LivePlot : Control
     /// 20 Hz render poll instead, so at 16 channels / 100 Hz it showed ~320/s against the ~1,600
     /// the device was actually producing — a fifth of the truth, on a label that says "samples".
     /// <para>
-    /// It has never described what is DRAWN. The poll still appends at most one point per channel
-    /// per tick, so the trace remains a 20 Hz decimation of the stream and a spike shorter than
-    /// 50 ms is still invisible. Min/max decimation would be the fix for that; it was left out of
-    /// the #122 render-path work on measurement — the cost there is rasterising the stroke, not
-    /// the number of points, and decimating to the plot's width would have added points, not
-    /// removed them. So it remains unimplemented. Recorded data was never affected either way:
-    /// logging runs off the per-frame device message
-    /// (AbstractStreamingDevice.DispatchDeviceMessage), so a CSV export has always held every
-    /// sample.
+    /// Since #799 every sample is in the series, not one per 20 Hz poll, so a short spike is in the
+    /// trace too. The series hold up to five times the points they did, and the cost of a redraw is
+    /// rasterising the stroke (#122), so each run is drawn with min/max decimation per 2 px column
+    /// (<see cref="Decimate"/>): at most two points per column, and no peak is lost.
     /// </para>
     /// </remarks>
     public long SampleCount { get; set; }
+
+    /// <summary>
+    /// The time between two samples, in seconds (one sample period); 0 (the default) turns the
+    /// time-gap rule off. Two points more than 5 of these apart in device time are not joined by a
+    /// line (#799), so a real pause in the data shows as a gap, not as a straight line across it.
+    /// </summary>
+    public double PointPeriod { get; set; }
 
     public override void Render(DrawingContext ctx)
     {
@@ -237,6 +251,7 @@ public sealed class LivePlot : Control
             }
         }
 
+        var maxGap = PointPeriod > 0 ? GapPeriods * PointPeriod : double.PositiveInfinity;
         using (ctx.PushClip(plotArea))
         {
             for (var si = 0; si < series.Count; si++)
@@ -246,21 +261,31 @@ public sealed class LivePlot : Control
                 var n = _sampleCounts[si];
                 if (n < 2) { continue; }
                 var pen = PenFor(series[si].ColorArgb);
+                if (_xs.Length < n)
+                {
+                    _xs = new double[d.Length];
+                    _kept = new int[d.Length];
+                }
+                for (var i = 0; i < n; i++)
+                {
+                    _xs[i] = span > 0
+                        ? plotLeft + plotWidth * (times[i] - tMin) / span
+                        : plotLeft + plotWidth * i / (n - 1);
+                }
                 var geo = new StreamGeometry();
                 using (var g = geo.Open())
                 {
-                    // One figure per run of finite samples: a gap of non-finite samples stays a gap,
-                    // and no line is drawn across a time that has no valid reading (#797 review).
-                    foreach (var (start, end) in FiniteRuns(d, n))
+                    // One figure per run of finite samples with no pause between them: a gap of
+                    // non-finite samples (#797 review) or of device time (#799) stays a gap, and no
+                    // line is drawn across a time that has no valid reading.
+                    foreach (var (start, end) in Runs(d, times, n, maxGap))
                     {
-                        for (var i = start; i < end; i++)
+                        var kept = Decimate(d, _xs, start, end, _kept);
+                        for (var k = 0; k < kept; k++)
                         {
-                            var x = span > 0
-                                ? plotLeft + plotWidth * (times[i] - tMin) / span
-                                : plotLeft + plotWidth * i / (n - 1);
-                            var y = plotTop + plotHeight * (1 - (d[i] - min) / (max - min));
-                            var pt = new Point(x, y);
-                            if (i == start) { g.BeginFigure(pt, false); }
+                            var i = _kept[k];
+                            var pt = new Point(_xs[i], plotTop + plotHeight * (1 - (d[i] - min) / (max - min)));
+                            if (k == 0) { g.BeginFigure(pt, false); }
                             else { g.LineTo(pt); }
                         }
                     }
@@ -336,24 +361,64 @@ public sealed class LivePlot : Control
 
     /// <summary>
     /// The runs of finite values in the first <paramref name="count"/> items of
-    /// <paramref name="values"/>, as a start index (inclusive) and an end index (exclusive).
+    /// <paramref name="values"/>, as a start index (inclusive) and an end index (exclusive). A run
+    /// also ends where the next point's time is more than <paramref name="maxGap"/> seconds after
+    /// the point before it.
     /// </summary>
-    public static IEnumerable<(int Start, int End)> FiniteRuns(double[] values, int count)
+    public static IEnumerable<(int Start, int End)> Runs(double[] values, double[] times, int count, double maxGap)
     {
         var start = -1;
         for (var i = 0; i < count; i++)
         {
-            if (double.IsFinite(values[i]))
+            if (!double.IsFinite(values[i]))
             {
-                if (start < 0) { start = i; }
+                if (start >= 0) { yield return (start, i); }
+                start = -1;
             }
-            else if (start >= 0)
+            else if (start < 0)
+            {
+                start = i;
+            }
+            else if (times[i] - times[i - 1] > maxGap)
             {
                 yield return (start, i);
-                start = -1;
+                start = i;
             }
         }
         if (start >= 0) { yield return (start, count); }
+    }
+
+    /// <summary>
+    /// Min/max decimation of the run from <paramref name="start"/> (inclusive) to
+    /// <paramref name="end"/> (exclusive): for each column of <see cref="DecimationColumnWidth"/>
+    /// pixels, the lowest and the highest point, in time order. Writes their indices to
+    /// <paramref name="kept"/> and returns how many it wrote.
+    /// </summary>
+    /// <remarks>
+    /// No peak is lost: inside one column the line only goes between its lowest and its highest
+    /// point, so the trace covers the same height as with every point. A run with fewer points than
+    /// columns keeps every point. Measured with 16 channels and 3,000 points each (100 Hz, 30 s):
+    /// one column per pixel and four points per column (first, lowest, highest, last) made a redraw
+    /// 1.5 to 2.6 times slower than the 600-point trace before #799; two points per 2 px column cost
+    /// the same as that trace.
+    /// </remarks>
+    public static int Decimate(double[] values, double[] xs, int start, int end, int[] kept)
+    {
+        var count = 0;
+        var i = start;
+        while (i < end)
+        {
+            var column = Math.Floor(xs[i] / DecimationColumnWidth);
+            int low = i, high = i;
+            for (i++; i < end && Math.Floor(xs[i] / DecimationColumnWidth) == column; i++)
+            {
+                if (values[i] < values[low]) { low = i; }
+                if (values[i] > values[high]) { high = i; }
+            }
+            kept[count++] = Math.Min(low, high);
+            if (low != high) { kept[count++] = Math.Max(low, high); }
+        }
+        return count;
     }
 
     private static FormattedText Text(string text, double size, IBrush brush) =>
