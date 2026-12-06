@@ -157,30 +157,132 @@ public class VisibleRangeStatsTests
         Assert.Equal(2, stats.Max);
     }
 
+    /// <summary>
+    /// Issue #862: the QA session's AI0 row read 0.0097656, 0.013428, 0.011253, 0.0036621 with no
+    /// unit. Below 1 V a row is written in mV with 2 decimals.
+    /// </summary>
     [Fact]
-    public void Exact_values_are_written_plainly_with_no_unit()
+    public void Volts_below_one_volt_are_written_in_millivolts_with_two_decimals()
+    {
+        using var _ = new InvariantCulture();
+        var stats = Row(0.0097656, 0.013428, 0.011253, RecordedChannel.VOLTS);
+
+        Assert.Equal(["9.77 mV", "13.43 mV", "11.25 mV", "3.66 mV"], Texts(stats));
+    }
+
+    /// <summary>
+    /// Issue #862: the AI2 row put 1.0952E-05 beside 0.0012207. The row's largest value picks the
+    /// prefix for every cell, so the small mean reads 0.01 mV, not in scientific notation.
+    /// </summary>
+    [Fact]
+    public void One_prefix_holds_for_the_whole_row()
+    {
+        using var _ = new InvariantCulture();
+        var stats = Row(0, 0.0012207, 1.0952E-05, RecordedChannel.VOLTS);
+
+        Assert.Equal(["0.00 mV", "1.22 mV", "0.01 mV", "1.22 mV"], Texts(stats));
+    }
+
+    [Fact]
+    public void Volts_from_one_volt_up_are_written_in_volts_with_three_decimals()
+    {
+        using var _ = new InvariantCulture();
+        var stats = Row(0.0012207, 2.5, 1.25, RecordedChannel.VOLTS);
+
+        Assert.Equal(["0.001 V", "2.500 V", "1.250 V", "2.499 V"], Texts(stats));
+    }
+
+    /// <summary>A peak-to-peak of 1.2 V in a row whose readings stay below 1 V moves the row to V.</summary>
+    [Fact]
+    public void A_peak_to_peak_of_one_volt_or_more_moves_the_row_to_volts()
+    {
+        using var _ = new InvariantCulture();
+        var stats = Row(-0.6, 0.6, 0, RecordedChannel.VOLTS);
+
+        Assert.Equal(["-0.600 V", "0.600 V", "0.000 V", "1.200 V"], Texts(stats));
+    }
+
+    /// <summary>A reading of -1 µV rounds to zero and must not read "-0.00 mV".</summary>
+    [Fact]
+    public void A_negative_value_that_rounds_to_zero_has_no_sign()
+    {
+        using var _ = new InvariantCulture();
+        var stats = Row(-0.000001, 0.0012207, 0.0006, RecordedChannel.VOLTS);
+
+        Assert.Equal("0.00 mV", stats.MinText);
+    }
+
+    /// <summary>A scaled channel's unit is not known: no unit, and 4 significant digits on the row's largest value.</summary>
+    [Fact]
+    public void A_channel_with_no_unit_gets_fixed_decimals_and_no_unit()
     {
         using var _ = new InvariantCulture();
         var stats = VisibleRangeStats.Compute(Points((0, 0.125), (1, 4.98764)), 0, 1, isExact: true);
 
-        Assert.Equal("0.125", stats.MinText);
-        Assert.Equal("4.9876", stats.MaxText);
-        Assert.Equal("2.5563", stats.MeanText);
-        Assert.Equal("4.8626", stats.PeakToPeakText);
+        Assert.Null(stats.Unit);
+        Assert.Equal(["0.125", "4.988", "2.556", "4.863"], Texts(stats));
         Assert.StartsWith("Exact: computed from all 2 recorded samples", stats.SourceDescription);
     }
 
     [Fact]
-    public void Estimated_values_are_marked_approximate_everywhere()
+    public void Raw_counts_are_written_with_their_unit()
     {
         using var _ = new InvariantCulture();
-        var stats = VisibleRangeStats.Compute(Points((0, 1), (1, 3)), 0, 1, isExact: false);
+        var stats = Row(12, 4095, 2047.6, DatabaseLogger.RAW_COUNTS_STATS_UNIT);
 
-        Assert.Equal("≈1", stats.MinText);
-        Assert.Equal("≈3", stats.MaxText);
-        Assert.Equal("≈2", stats.MeanText);
-        Assert.Equal("≈2", stats.PeakToPeakText);
+        Assert.Equal(["12 counts", "4095 counts", "2048 counts", "4083 counts"], Texts(stats));
+    }
+
+    [Fact]
+    public void A_digital_channel_is_written_as_a_bare_number()
+    {
+        using var _ = new InvariantCulture();
+        var stats = Row(0, 1, 0.25, RecordedChannel.DIGITAL_UNIT);
+
+        Assert.Equal(["0.000", "1.000", "0.250", "1.000"], Texts(stats));
+    }
+
+    [Theory]
+    [InlineData(1, 3, "V", new[] { "≈1.000 V", "≈3.000 V", "≈2.000 V", "≈2.000 V" })]
+    [InlineData(0.001, 0.003, "V", new[] { "≈1.00 mV", "≈3.00 mV", "≈2.00 mV", "≈2.00 mV" })]
+    [InlineData(1, 3, null, new[] { "≈1.000", "≈3.000", "≈2.000", "≈2.000" })]
+    public void Estimated_values_are_marked_approximate_everywhere(double min, double max, string? unit, string[] expected)
+    {
+        using var _ = new InvariantCulture();
+        var stats = VisibleRangeStats.Compute(Points((0, min), (1, max)), 0, 1, isExact: false) with { Unit = unit };
+
+        Assert.Equal(expected, Texts(stats));
         Assert.StartsWith("Approximate: computed from the 2 plotted points", stats.SourceDescription);
+    }
+
+    /// <summary>Issue #862: one column held both 0.011253 and 1.0952E-05. No size of value gives an exponent.</summary>
+    [Theory]
+    [InlineData("V")]
+    [InlineData("counts")]
+    [InlineData(RecordedChannel.DIGITAL_UNIT)]
+    [InlineData(null)]
+    public void No_value_is_written_in_scientific_notation(string? unit)
+    {
+        using var _ = new InvariantCulture();
+        foreach (var largest in new[] { 1e-12, 1e-6, 1.0952E-05, 0.5, 1, 1234.5, 1e6, 1e12, 1e20 })
+        {
+            foreach (var text in Texts(Row(-largest / 3, largest, largest / 1e7, unit)))
+            {
+                Assert.DoesNotContain("E", text.ToUpperInvariant());
+            }
+        }
+    }
+
+    /// <summary>
+    /// Issue #862: every cell read "—" ("no samples") for about a second while a session opened.
+    /// Until the first statistics arrive the cells are empty.
+    /// </summary>
+    [Fact]
+    public void Statistics_not_yet_computed_show_empty_cells_not_the_no_samples_dash()
+    {
+        Assert.All(Texts(VisibleRangeStats.Pending), text => Assert.Equal(string.Empty, text));
+        Assert.StartsWith("Computing", VisibleRangeStats.Pending.SourceDescription);
+        Assert.All(Texts(VisibleRangeStats.Empty), text => Assert.Equal(VisibleRangeStats.NO_VALUE, text));
     }
 
     [Fact]
@@ -198,6 +300,13 @@ public class VisibleRangeStatsTests
     {
         Assert.Throws<ArgumentNullException>(() => VisibleRangeStats.Compute(null!, 0, 1, isExact: true));
     }
+
+    /// <summary>A row with the given statistics, as the logger sets it: <paramref name="unit"/> from the channel.</summary>
+    private static VisibleRangeStats Row(double min, double max, double mean, string? unit) =>
+        new(Count: 10, min, max, mean, NonFiniteCount: 0, IsExact: true) { Unit = unit };
+
+    private static string[] Texts(VisibleRangeStats stats) =>
+        [stats.MinText, stats.MaxText, stats.MeanText, stats.PeakToPeakText];
 
     /// <summary>Pins the current culture for the formatting assertions, then restores it.</summary>
     private sealed class InvariantCulture : IDisposable
