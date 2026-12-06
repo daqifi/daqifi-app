@@ -435,6 +435,7 @@ public partial class PlotLogger : ObservableObject, ILogger
             MinimumPadding = 0.1,
             MaximumPadding = 0.1,
             PreferredMinimumStep = MinimumStepFor(_precision),
+            MinimumAutoSpan = AnalogAxis.LIVE_MINIMUM_SPAN,
             AxisDistance = 5,
             Key = "Analog",
             Title = "Analog (V)"

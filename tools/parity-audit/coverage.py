@@ -314,7 +314,7 @@ def collect_declared(port_root, repo_root):
     above the private member.
 
     Keying by name instead would silently merge declarations: `IsSettingsOpen`,
-    `HasConnectedDevice`, `IsLoggingActive` and `IsSelected` are each declared by
+    `HasConnectedDevice` and `IsSelected` are each declared by
     two different view-models here, so a name-keyed dict undercounts the surface
     and reports only the first site of each.
     """

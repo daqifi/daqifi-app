@@ -570,6 +570,36 @@ public sealed class SessionDataRepository
     }
 
     /// <summary>
+    /// Loads the channels a session recorded (<see cref="SessionDeviceMetadata.Channels"/>), keyed
+    /// by device serial number and recorded name, so the statistics can tell a scaled channel from
+    /// one in volts (issue #862). Empty for a session recorded before that column existed and for
+    /// an import; their analog values are then taken as volts, as the plot takes them.
+    /// </summary>
+    /// <param name="sessionId">The session whose recorded channels to load.</param>
+    public Dictionary<(string DeviceSerialNo, string Name), RecordedChannel> LoadRecordedChannels(int sessionId)
+    {
+        var result = new Dictionary<(string, string), RecordedChannel>();
+        try
+        {
+            using var context = _loggingContext.CreateDbContext();
+            foreach (var metadata in context.SessionDeviceMetadata.AsNoTracking()
+                         .Where(m => m.LoggingSessionID == sessionId && m.Channels != null)
+                         .ToList())
+            {
+                foreach (var channel in metadata.ReadChannels())
+                {
+                    result.TryAdd((metadata.DeviceSerialNo ?? string.Empty, channel.Name), channel);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _appLogger.Error(ex, "Failed to load the recorded channels");
+        }
+        return result;
+    }
+
+    /// <summary>
     /// Loads per-device sampling frequency for a session from <c>SessionDeviceMetadata</c>.
     /// Returns an empty dictionary for legacy sessions logged before metadata was persisted —
     /// the legend will simply omit the frequency line for those.

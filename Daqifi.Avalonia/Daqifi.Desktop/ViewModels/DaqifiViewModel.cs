@@ -42,7 +42,7 @@ using ChannelType = Daqifi.Core.Channel.ChannelType;
 namespace Daqifi.Desktop.ViewModels;
 
 // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel
-public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, ILoggingSessionListHost, IDiskSpaceMonitorHost, IDisposable
+public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, ILoggingSessionListHost, IDiskSpaceMonitorHost, IChannelSelectionHost, IDisposable
 {
     private readonly AppLogger _appLogger = AppLogger.Instance;
 
@@ -514,6 +514,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                 EndRunState();
 
                 var stop = LoggingFleet.Stop(ConnectedDevices, _appLogger);
+                _lastStopRefused = stop.AnyRefused;
 
                 // A DEVICE LOGS list the device refused while it streamed can be listed now (#780).
                 DeviceLogsViewModel?.NotifyStreamingStopped();
@@ -1756,6 +1757,48 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         _isPreview = true;
         IsLogging = true;
     }
+
+    /// <summary>
+    /// A channel change during a live preview (#859): the device refuses it while it streams, so
+    /// stop the stream, apply the change, and start the preview again. The plot clears, because
+    /// the channel set is new. A start that fails reports it as START does.
+    /// </summary>
+    /// <remarks>
+    /// When a device refuses the stop, the setter reports it and the change is not applied: that
+    /// device can still stream and ignore the change, and the pane would then show a selection the
+    /// board does not have (review of #870). When the change leaves no input selected, the run
+    /// stays stopped, because a preview with no input shows nothing: the Live Graph plots inputs
+    /// only, the same <c>!IsOutput</c> test as <see cref="ActiveInputChannels"/> (review of #870).
+    /// A selected output stays selected.
+    /// </remarks>
+    void IChannelSelectionHost.RestartPreview(Action applyChannelChange)
+    {
+        if (!IsPreviewing)
+        {
+            return;
+        }
+
+        IsLogging = false;
+        if (_lastStopRefused)
+        {
+            return;
+        }
+
+        applyChannelChange();
+        if (LoggingManager.Instance.SubscribedChannels.Any(channel => !channel.IsOutput))
+        {
+            StartPreview();
+        }
+    }
+
+    /// <summary>
+    /// The last stop that the <see cref="IsLogging"/> setter sent was refused by a device, so that
+    /// device can still be streaming.
+    /// </summary>
+    private bool _lastStopRefused;
+
+    /// <summary>STOP RECORDING in the Channels footer: the REC switch going off (#859).</summary>
+    void IChannelSelectionHost.StopRecording() => IsRecording = false;
 
     /// <summary>
     /// Puts the app in Stream to App mode through <see cref="SelectedLoggingMode"/>, the setter the

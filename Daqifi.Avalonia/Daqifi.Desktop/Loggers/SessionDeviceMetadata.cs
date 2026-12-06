@@ -5,6 +5,7 @@
 
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using ChannelType = Daqifi.Core.Channel.ChannelType;
 
 namespace Daqifi.Desktop.Logger;
 
@@ -116,7 +117,31 @@ public class SessionDeviceMetadata
 /// <param name="Name">The name the samples carry (<see cref="Daqifi.Desktop.Channel.IChannel.RecordedName"/>).</param>
 /// <param name="Input">The input the channel reads, "AI5" or "DIO0".</param>
 /// <param name="Scaled">True when a scale expression was on at the start, so the values are not volts.</param>
-public sealed record RecordedChannel(string Name, string Input, bool Scaled);
+public sealed record RecordedChannel(string Name, string Input, bool Scaled)
+{
+    /// <summary>The analog unit when the source states none: the app records analog values in volts.</summary>
+    public const string VOLTS = "V";
+
+    /// <summary>The unit of a digital channel, whose values are 0 or 1.</summary>
+    public const string DIGITAL_UNIT = "0/1";
+
+    /// <summary>
+    /// The unit of a channel's recorded values, which the CSV export header and the Logged Data
+    /// statistics both show (issues #805, #862). <see cref="DIGITAL_UNIT"/> for digital. For analog,
+    /// <paramref name="analogUnit"/>, or <see cref="VOLTS"/> when that is null: a source names a unit
+    /// when its analog values are not volts, as raw ADC counts from an uncalibrated SD import are.
+    /// Null for an analog channel whose scale expression was on: the expression can make anything
+    /// of volts (°C, psi, %), and the app does not know what. With no <paramref name="record"/> (an
+    /// older session, or an import) the values are taken as volts, as the Logged Data plot takes them.
+    /// </summary>
+    public static string? UnitOf(ChannelType type, RecordedChannel? record, string? analogUnit) => type switch
+    {
+        ChannelType.Digital => DIGITAL_UNIT,
+        ChannelType.Analog when record?.Scaled != true =>
+            string.IsNullOrWhiteSpace(analogUnit) ? VOLTS : analogUnit,
+        _ => null
+    };
+}
 
 /// <summary>Source-generated JSON for <see cref="SessionDeviceMetadata.Channels"/>, so the iOS head's trimmer has nothing to warn about.</summary>
 [JsonSerializable(typeof(List<RecordedChannel>))]

@@ -63,5 +63,13 @@ public static class MaterialColors
     public const string Orange700 = "#F57C00";
 
     public const string Grey500 = "#9E9E9E";
+
+    // Downstream-only (#863): lighter entries of the hues whose 500 and 700 entries are too dark
+    // to read on the dark card, so every channel of a Nyquist has a legible default of its own.
+    public const string Purple300 = "#BA68C8";
+    public const string DeepPurple300 = "#9575CD";
+    public const string Indigo300 = "#7986CB";
+    public const string Brown300 = "#A1887F";
+    public const string Pink300 = "#F06292";
     public const string Grey700 = "#616161";
 }
