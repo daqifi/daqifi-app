@@ -65,8 +65,6 @@ public sealed class MobileShellSilentStreamWatchdogTests : IDisposable
         _device.AdoptInto(_shell);
         Assert.True(_shell.IsConnected);
         Assert.Equal(AnalogPorts, _shell.Channels.Count);
-        // The connect changes no channel (#838); pick every analog input, as a user's All does.
-        _shell.SelectAllChannelsCommand.Execute(null);
     }
 
     public void Dispose()
@@ -233,6 +231,7 @@ public sealed class MobileShellSilentStreamWatchdogTests : IDisposable
 
         // The device has nothing enabled now, and the picker says so (#838): Start streams the
         // active set and no longer re-enables a selection of its own. The user picks again.
+        // (The connect default turned every input on; the status frame above turned them off.)
         Assert.All(_shell.Channels, toggle => Assert.False(toggle.IsSelected));
         _shell.SelectAllChannelsCommand.Execute(null);
         StartStreaming();
