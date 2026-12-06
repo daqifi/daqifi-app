@@ -931,16 +931,13 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
         // channels makes the device re-sync DataChannels with fresh instances, and the render tick
         // re-subscribes the CURRENT ones (see CountSamplesFrom). Not by name either: the user can
         // rename a channel in the Channels pane at any time, and give two channels one name (#668,
-        // #670). Built before counting is armed, so the receive thread only ever reads a finished map.
+        // #670). The map is built before counting is armed, so the receive thread only ever reads a
+        // finished map; each series is shown (added to Series) as its channel is enabled below.
         Series.Clear();
         var capacity = Math.Clamp(SampleRate * PlotWindowSeconds, 600, MaximumPlotPoints);
-        var seriesByIndex = new Dictionary<int, ChannelSeries>();
-        foreach (var channel in analog)
-        {
-            var s = new ChannelSeries(channel.Name, SeriesColorArgb(channel), capacity);
-            Series.Add(s);
-            seriesByIndex[channel.Index] = s;
-        }
+        var seriesByIndex = analog.ToDictionary(
+            channel => channel.Index,
+            channel => new ChannelSeries(channel.Name, SeriesColorArgb(channel), capacity));
         StopCountingSamples();
         Interlocked.Exchange(ref _totalSamples, 0);
         BeginCountingSamples(seriesByIndex);
@@ -969,6 +966,7 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
             foreach (var channel in analog)
             {
                 device.AddChannel(channel);
+                Series.Add(seriesByIndex[channel.Index]);
             }
 
             // Count every channel the device will actually stream: each one active, and each
