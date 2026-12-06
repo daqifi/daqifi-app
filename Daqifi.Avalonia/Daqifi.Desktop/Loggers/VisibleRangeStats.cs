@@ -13,9 +13,11 @@ namespace Daqifi.Desktop.Logger;
 /// min/max-downsampled envelope of that), every value is an estimate: a short spike between two
 /// plotted points is missed, and the mean of an envelope is biased. The text properties then carry a
 /// leading "≈" so the view cannot present an estimate as a measurement.</para>
-/// <para>Values carry no unit. A logged sample stores the channel's value after scaling, and the
-/// session keeps no record of which unit that is, so writing "V" would be wrong for every scaled
-/// channel.</para>
+/// <para>The text properties carry <see cref="Unit"/>, in one fixed format per row (issue #862):
+/// volts in mV when the row's largest value is below 1 V ("9.77 mV", 2 decimals), else in V
+/// ("2.500 V", 3 decimals). Any other unit, or none (a channel whose scale expression was on), gets
+/// the decimals that show the row's largest value to 4 significant digits. So the decimals are the
+/// same in all four columns, and no value is written in scientific notation.</para>
 /// <para>Non-finite values (NaN, ±Infinity) are skipped and counted in <see cref="NonFiniteCount"/>:
 /// one of them would otherwise turn every statistic into NaN or Infinity.</para>
 /// </remarks>
@@ -24,8 +26,24 @@ public sealed record VisibleRangeStats(int Count, double Min, double Max, double
     /// <summary>No samples in the range.</summary>
     public static readonly VisibleRangeStats Empty = new(0, double.NaN, double.NaN, double.NaN, 0, IsExact: true);
 
+    /// <summary>
+    /// Not computed yet: a series has this until the first statistics arrive, and its cells stay
+    /// empty, so they do not say "no samples" (<see cref="NO_VALUE"/>) while a session opens.
+    /// </summary>
+    public static readonly VisibleRangeStats Pending = Empty with { IsPending = true };
+
     /// <summary>The text shown for a statistic with no samples behind it.</summary>
     public const string NO_VALUE = "—";
+
+    /// <summary>
+    /// The unit of the values (<see cref="RecordedChannel.UnitOf"/>): <see cref="RecordedChannel.VOLTS"/>,
+    /// another unit to write after each value, <see cref="RecordedChannel.DIGITAL_UNIT"/> (written as
+    /// a bare number), or null for no unit.
+    /// </summary>
+    public string? Unit { get; init; }
+
+    /// <summary>True for <see cref="Pending"/>.</summary>
+    public bool IsPending { get; init; }
 
     /// <summary>Spread of the range: <see cref="Max"/> − <see cref="Min"/>; NaN when it is empty.</summary>
     public double PeakToPeak => Max - Min;
@@ -46,6 +64,11 @@ public sealed record VisibleRangeStats(int Count, double Min, double Max, double
     {
         get
         {
+            if (IsPending)
+            {
+                return "Computing the statistics of the visible range.";
+            }
+
             var count = Count.ToString("N0", CultureInfo.CurrentCulture);
             var text = !HasValues
                 ? "No samples in the visible range."
@@ -144,12 +167,41 @@ public sealed record VisibleRangeStats(int Count, double Min, double Max, double
 
     private string Format(double value)
     {
+        if (IsPending)
+        {
+            return string.Empty;
+        }
+
         if (!HasValues || !double.IsFinite(value))
         {
             return NO_VALUE;
         }
 
-        var text = value.ToString("G5", CultureInfo.CurrentCulture);
+        // The row's largest magnitude picks the prefix and the decimals, so a row reads in one
+        // format. |Mean| is never above it; a peak-to-peak that overflowed is shown as NO_VALUE.
+        var largest = Math.Max(Math.Max(Math.Abs(Min), Math.Abs(Max)), double.IsFinite(PeakToPeak) ? PeakToPeak : 0);
+        var text = Unit switch
+        {
+            RecordedChannel.VOLTS when largest < 1 => Fixed(value * 1000, 2) + " mV",
+            RecordedChannel.VOLTS => Fixed(value, 3) + " V",
+            null or RecordedChannel.DIGITAL_UNIT => Fixed(value, DecimalsFor(largest)),
+            _ => Fixed(value, DecimalsFor(largest)) + " " + Unit
+        };
         return IsExact ? text : "≈" + text;
+    }
+
+    /// <summary>The decimals that show <paramref name="largest"/> to 4 significant digits, from 0 to 6.</summary>
+    private static int DecimalsFor(double largest) =>
+        largest == 0 ? 3 : Math.Clamp(3 - (int)Math.Floor(Math.Log10(largest)), 0, 6);
+
+    /// <summary>
+    /// <paramref name="value"/> in fixed notation. A small negative value that rounds to zero is
+    /// written as zero, not "-0.00", which would show a sign with no value behind it.
+    /// </summary>
+    private static string Fixed(double value, int decimals)
+    {
+        var format = "F" + decimals.ToString(CultureInfo.InvariantCulture);
+        var text = value.ToString(format, CultureInfo.CurrentCulture);
+        return text.Any(c => c is >= '1' and <= '9') ? text : 0.0.ToString(format, CultureInfo.CurrentCulture);
     }
 }

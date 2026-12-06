@@ -940,8 +940,7 @@ public class SdCardSessionImporter : ISdCardSessionImporter
                             && analogChannels != null
                             && (hints.AnalogValuesAreRawCounts ?? allValuesCouldBeCounts);
 
-        // A colour per channel that gets a sample, given on first use, so no colour goes to a
-        // channel that is not in the session.
+        // The colour text of each channel that gets a sample, rendered once on first use.
         var channelColors = new Dictionary<string, string>();
 
         // Bulk-insert samples
@@ -950,14 +949,14 @@ public class SdCardSessionImporter : ISdCardSessionImporter
         long readingsDropped = 0;
         var sampleIndex = 0;
 
-        void AddSample(string channelName, ChannelType type, double value, SdCardLogEntry entry) =>
+        void AddSample(string channelName, ChannelType type, int channel, double value, SdCardLogEntry entry) =>
             batch.Add(new DataSample
             {
                 LoggingSessionID = session.ID,
                 ChannelName = channelName,
                 DeviceName = deviceName,
                 DeviceSerialNo = deviceSerialNo,
-                Color = ColorFor(channelColors, channelName),
+                Color = ColorFor(channelColors, channelName, type, channel),
                 Type = type,
                 Value = value,
                 TimestampTicks = entry.Timestamp.Ticks
@@ -967,7 +966,7 @@ public class SdCardSessionImporter : ISdCardSessionImporter
         {
             foreach (var bit in bits)
             {
-                AddSample($"DI{bit}", ChannelType.Digital, (entry.DigitalData & (1u << bit)) != 0 ? 1.0 : 0.0, entry);
+                AddSample($"DI{bit}", ChannelType.Digital, bit, (entry.DigitalData & (1u << bit)) != 0 ? 1.0 : 0.0, entry);
             }
         }
 
@@ -1034,7 +1033,7 @@ public class SdCardSessionImporter : ISdCardSessionImporter
                     // position rather than being dropped. Firmware writes every enabled channel in
                     // each analog entry, so this does not occur in a device log.
                     var channel = i < analogChannels!.Count ? analogChannels[i] : i;
-                    AddSample($"AI{channel}", ChannelType.Analog, entry.AnalogValues[i], entry);
+                    AddSample($"AI{channel}", ChannelType.Analog, channel, entry.AnalogValues[i], entry);
                 }
 
                 if (!WritesDigital(entry))
@@ -1404,17 +1403,20 @@ public class SdCardSessionImporter : ISdCardSessionImporter
     }
 
     /// <summary>
-    /// The colour of <paramref name="channelName"/> in this import, given the first time the
-    /// channel gets a sample. Upstream gave one to every port of the device up front, used or not.
+    /// The colour of <paramref name="channelName"/> in this import: the default colour of its
+    /// channel number, the one the live channel has (#863). It took the next entry of the
+    /// app-wide colour counter, so AI0 was red in a live session and blue in the import of the
+    /// same board. Upstream gave one to every port of the device up front, used or not.
     /// </summary>
     // @port: Daqifi.Desktop.Loggers.SdCardSessionImporter.AssignChannelColors
-    private static string ColorFor(Dictionary<string, string> channelColors, string channelName)
+    private static string ColorFor(
+        Dictionary<string, string> channelColors, string channelName, ChannelType type, int channel)
     {
         if (!channelColors.TryGetValue(channelName, out var color))
         {
             // WPF Brush.ToString(culture) → ISolidColorBrush.Color.ToString(), the
             // recorded #AARRGGBB dialect shared with DataSample.
-            var brush = ChannelColorManager.Instance.NewColor();
+            var brush = ChannelColorManager.Instance.ColorFor(type, channel);
             // A blank colour is one the readers already replace with a fallback (#231).
             color = brush is ISolidColorBrush solid
                 ? solid.Color.ToString()

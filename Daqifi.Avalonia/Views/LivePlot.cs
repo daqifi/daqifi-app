@@ -426,18 +426,16 @@ public sealed class LivePlot : Control
 
     /// <summary>
     /// The value range the plot shows for data from <paramref name="min"/> to <paramref name="max"/>:
-    /// 5 % of the data's span added above and below, so no peak touches the edge (#796). A flat
-    /// signal gets ±1 around its value, as before, so it draws as a line across the middle.
+    /// 5 % of the data's span added above and below, so no peak touches the edge (#796), and never
+    /// less than <see cref="AnalogAxis.LIVE_MINIMUM_SPAN"/>, centred on the data, so the noise of a
+    /// quiet input draws as a thin band and a flat signal as a line across the middle (#861).
     /// </summary>
     public static (double Min, double Max) PaddedRange(double min, double max)
     {
-        if (max - min < 1e-9)
-        {
-            return (min - 1, max + 1);
-        }
-
         var pad = (max - min) * RangePadding;
-        return (min - pad, max + pad);
+        var centre = (min + max) / 2;
+        var half = Math.Max((max - min) / 2 + pad, AnalogAxis.LIVE_MINIMUM_SPAN / 2);
+        return (centre - half, centre + half);
     }
 
     /// <summary>

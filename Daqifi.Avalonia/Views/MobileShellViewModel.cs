@@ -308,7 +308,7 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
     /// </summary>
     /// <remarks>
     /// A channel is given its colour once, at construction
-    /// (<c>ChannelColorManager.NewColor</c>), and every other surface shows that one: the mobile
+    /// (<c>ChannelColorManager.ColorFor</c>), and every other surface shows that one: the mobile
     /// Channels tab and the desktop panes bind <c>ChannelColorBrush</c>, and the session viewer
     /// replays what <c>DataSample</c> persisted from the same brush. The live plot used to index a
     /// private palette by the channel's position in the SELECTION instead, so a channel was one
