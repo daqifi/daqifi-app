@@ -214,43 +214,26 @@ public static class App
             ServiceProvider.GetRequiredService<IBootloaderWatcher>().Start();
         }
 
+        // Register this window on the database before any database access (#740). From then on,
+        // another window does not migrate, replace or quarantine the database while this one runs.
+        // The registration waits while another window migrates or replaces it: at once in the usual
+        // case, and with the status window when it must wait.
+        try
+        {
+            DatabaseMigrator.RegisterWindow(DatabasePath, otherProcessWaitLimit: TimeSpan.Zero);
+        }
+        catch (TimeoutException)
+        {
+            RunWithStatusWindow(desktop, waiting => DatabaseMigrator.RegisterWindow(DatabasePath, waiting));
+        }
+
         // Apply database migrations before any DB access.
-        // Temporarily switch to OnExplicitShutdown so closing the migration
-        // status window does not terminate the application.
         var contextFactory = ServiceProvider.GetRequiredService<IDbContextFactory<LoggingContext>>();
         if (DatabaseMigrator.PrepareMigration(contextFactory, DatabasePath))
         {
-            desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
-
-            // The status window carries the same logo and says why startup is taking a while.
-            CloseSplashScreenNow();
-
-            var statusWindow = new MigrationStatusWindow();
-            statusWindow.Show();
-
-            try
-            {
-                // Off the UI thread, so the window keeps drawing and can say why it waits (#849).
-                var migration = Task.Run(() => DatabaseMigrator.ApplyMigrations(
-                    contextFactory,
-                    DatabasePath,
-                    waitingForOtherProcess: () => Dispatcher.UIThread.Post(statusWindow.ShowWaitingForOtherProcess)));
-                MigrationStatusWindow.WaitWhileResponsive(migration);
-                migration.GetAwaiter().GetResult();
-            }
-            finally
-            {
-                // Also on a failure: whatever reports it must not sit behind a topmost window.
-                statusWindow.Close();
-            }
-
-            desktop.ShutdownMode = ShutdownMode.OnLastWindowClose;
+            RunWithStatusWindow(desktop, waiting => DatabaseMigrator.ApplyMigrations(
+                contextFactory, DatabasePath, waitingForOtherProcess: waiting));
         }
-
-        // From here until this process ends, another DAQiFi window does not migrate, roll back or
-        // replace this database while this one writes to it (#740). After the migration, because
-        // the migration needs the same lock exclusively. Never throws.
-        DatabaseMigrator.HoldDatabaseInUse(DatabasePath);
 
         // So an export or the Logged Data pane can read while the logger writes. Never throws.
         DatabaseMigrator.EnableWriteAheadLog(DatabasePath);
@@ -265,6 +248,40 @@ public static class App
         view.Show();
 
         AppLogger.Instance.AddBreadcrumb("app", "App startup complete");
+    }
+
+    /// <summary>
+    /// Runs <paramref name="work"/> off the UI thread while the migration status window shows, so the
+    /// window keeps drawing and can say why it waits (#849). The work gets the action that switches
+    /// the window to its "waiting for another DAQiFi window" text.
+    /// </summary>
+    /// <remarks>
+    /// The shutdown mode is <see cref="ShutdownMode.OnExplicitShutdown"/> meanwhile, so closing the
+    /// status window does not end the application.
+    /// </remarks>
+    private static void RunWithStatusWindow(IClassicDesktopStyleApplicationLifetime desktop, Action<Action> work)
+    {
+        desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+
+        // The status window carries the same logo and says why startup is taking a while.
+        CloseSplashScreenNow();
+
+        var statusWindow = new MigrationStatusWindow();
+        statusWindow.Show();
+
+        try
+        {
+            var task = Task.Run(() => work(() => Dispatcher.UIThread.Post(statusWindow.ShowWaitingForOtherProcess)));
+            MigrationStatusWindow.WaitWhileResponsive(task);
+            task.GetAwaiter().GetResult();
+        }
+        finally
+        {
+            // Also on a failure: whatever reports it must not sit behind a topmost window.
+            statusWindow.Close();
+        }
+
+        desktop.ShutdownMode = ShutdownMode.OnLastWindowClose;
     }
 
     /// <summary>

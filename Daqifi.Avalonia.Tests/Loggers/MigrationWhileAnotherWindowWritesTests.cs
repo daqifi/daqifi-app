@@ -2,22 +2,26 @@ using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Logger;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace Daqifi.Avalonia.Tests.Loggers;
 
 /// <summary>
-/// A failed migration restores its backup over the live database. A second DAQiFi window that wrote
+/// A failed migration restored its backup over the live database. A second DAQiFi window that wrote
 /// samples to the same database after the backup lost them, and nothing told the user (#740).
 /// </summary>
 /// <remarks>
-/// Two parts. (1) Every desktop window holds a shared lock on the migration lock file while it runs
-/// (<see cref="DatabaseMigrator.HoldDatabaseInUse"/>), and a migration needs that file exclusively,
-/// so a migration waits while another window of this build runs. (2) A build from before #740 holds
-/// no lock, so a failed migration does not roll back if another DAQiFi process ran during it.
+/// Two parts. (1) A failed migration no longer restores over the live database, because nothing can
+/// prove that a build from before #740 did not write after the backup. (2) Every desktop window
+/// registers on the database (<see cref="DatabaseMigrator.RegisterWindow"/>), and a migration, Delete
+/// All Sessions and the corruption quarantine wait for, or refuse because of, another registered
+/// window.
 /// <para>
-/// "Another window" is a second <see cref="FileStream"/> on the lock file in this process. The OS
-/// treats it as it treats a second process: each open file has its own lock (a share mode on
+/// "Another window" or "another process" is a second <see cref="FileStream"/> in this process. The
+/// OS treats it as it treats a second process: each open file has its own lock (a share mode on
 /// Windows, a <c>flock</c> on macOS and Linux).
 /// </para>
 /// </remarks>
@@ -29,6 +33,9 @@ public sealed class MigrationWhileAnotherWindowWritesTests : IDisposable
     // Each wait for a migration that must finish. Far above the 1-2 s it takes; it only stops a
     // regression (a migration that waits for ever) from hanging the test run.
     private static readonly TimeSpan MustFinishWithin = TimeSpan.FromSeconds(60);
+
+    // A DAQiFi app that runs on the test machine must not change the result.
+    private static readonly Func<bool> NoOtherApp = () => false;
 
     private readonly string _directory =
         Path.Combine(Path.GetTempPath(), "daqifi-avalonia-tests", "migration-other-window-" + Guid.NewGuid().ToString("N"));
@@ -43,14 +50,14 @@ public sealed class MigrationWhileAnotherWindowWritesTests : IDisposable
 
     public void Dispose()
     {
-        DatabaseMigrator.ReleaseDatabaseInUse(DatabasePath);
-        DatabaseMigrator.ReleaseDatabaseInUse(OtherDataDirectoryDatabasePath);
+        DatabaseMigrator.UnregisterWindow(DatabasePath);
+        DatabaseMigrator.UnregisterWindow(OtherDataDirectoryDatabasePath);
         try { Directory.Delete(_directory, recursive: true); } catch { /* best-effort */ }
     }
 
     /// <summary>
-    /// The defect as the issue reports it: an older DAQiFi window (no lock file) commits a sample
-    /// after the backup, then the migration fails. The rollback must not delete that sample.
+    /// The defect as the issue reports it: an older DAQiFi window (it does not register) commits a
+    /// sample after the backup, then the migration fails. The sample must stay, and so must the backup.
     /// </summary>
     [Fact]
     public void A_failed_migration_keeps_a_sample_that_an_older_window_wrote_after_the_backup()
@@ -59,64 +66,53 @@ public sealed class MigrationWhileAnotherWindowWritesTests : IDisposable
         var migration = new WriteThenFailContexts(this);
 
         Assert.Throws<IOException>(() => DatabaseMigrator.ApplyMigrations(
-            migration, DatabasePath, otherDesktopAppIsRunning: () => true));
+            migration, DatabasePath, otherDesktopAppIsRunning: NoOtherApp));
 
         Assert.True(migration.Wrote);
         Assert.Equal(SamplesInTheBackup + 1, SampleCount());
         Assert.True(File.Exists(DatabasePath + ".migration-backup"), "The backup must stay for manual recovery.");
+        Assert.Equal(SamplesInTheBackup, SampleCount(DatabasePath + ".migration-backup"));
     }
 
     /// <summary>
-    /// The older window wrote and then closed before the migration failed. It ran when the backup
-    /// was made, so the rollback must not occur either.
+    /// A real migration that fails part-way (its column already exists). EF Core applies each
+    /// migration in a transaction, so the database stays at the last migration that completed and
+    /// keeps every row, and the failed migration stays pending for the next start.
     /// </summary>
     [Fact]
-    public void A_failed_migration_keeps_the_sample_when_the_older_window_closed_before_the_failure()
+    public void A_real_failed_migration_leaves_a_consistent_database_with_all_rows()
     {
         StartUpWithSamples();
-        var migration = new WriteThenFailContexts(this);
-        var otherAppRuns = true;
+        string lastMigration;
+        using (var context = TestDatabase.Contexts(DatabasePath).CreateDbContext())
+        {
+            var all = context.Database.GetMigrations().ToList();
+            lastMigration = all[^1];
+            context.GetInfrastructure().GetRequiredService<IMigrator>().Migrate(all[^3]);
+        }
 
-        Assert.Throws<IOException>(() => DatabaseMigrator.ApplyMigrations(
-            migration,
-            DatabasePath,
-            otherDesktopAppIsRunning: () =>
-            {
-                var runs = otherAppRuns;
-                otherAppRuns = false;
-                return runs;
-            }));
+        // The last migration adds SessionDeviceMetadata.DeviceLabel: a column that exists makes it fail.
+        Execute("ALTER TABLE SessionDeviceMetadata ADD COLUMN DeviceLabel TEXT;");
+        Assert.True(DatabaseMigrator.PrepareMigration(TestDatabase.Contexts(DatabasePath), DatabasePath));
 
-        Assert.True(migration.Wrote);
-        Assert.Equal(SamplesInTheBackup + 1, SampleCount());
-    }
+        Assert.ThrowsAny<Exception>(() => DatabaseMigrator.ApplyMigrations(
+            TestDatabase.Contexts(DatabasePath), DatabasePath, otherDesktopAppIsRunning: NoOtherApp));
 
-    /// <summary>
-    /// The rollback itself must still work when no other DAQiFi window is open. Here the write
-    /// stands for a part of the failed migration, so it must go.
-    /// </summary>
-    [Fact]
-    public void A_failed_migration_still_rolls_back_when_no_other_window_is_open()
-    {
-        StartUpWithSamples();
-        var migration = new WriteThenFailContexts(this);
-
-        Assert.Throws<IOException>(() => DatabaseMigrator.ApplyMigrations(
-            migration, DatabasePath, otherDesktopAppIsRunning: () => false));
-
-        Assert.True(migration.Wrote);
         Assert.Equal(SamplesInTheBackup, SampleCount());
+        Assert.Equal(0L, Scalar($"SELECT COUNT(*) FROM __EFMigrationsHistory WHERE MigrationId = '{lastMigration}';"));
+        Assert.True(DatabaseMigrator.PrepareMigration(TestDatabase.Contexts(DatabasePath), DatabasePath));
+        Assert.True(File.Exists(DatabasePath + ".migration-backup"));
     }
 
     /// <summary>
-    /// A window of this build holds the database in use. Another window's migration waits, tells
-    /// its caller, and stops at the limit before it makes a backup or migrates anything.
+    /// Another window is registered. The migration waits, tells its caller, and stops at the limit
+    /// before it makes a backup or migrates anything.
     /// </summary>
     [Fact]
-    public async Task A_window_that_uses_the_database_stops_a_migration_before_its_backup()
+    public async Task A_registered_window_stops_a_migration_before_its_backup()
     {
         StartUpWithSamples();
-        using var otherWindow = HoldInUseAsAnotherWindow(DatabasePath);
+        using var otherWindow = RegisterAsAnotherWindow(DatabasePath);
         var migration = new WriteThenFailContexts(this);
         var waitingCalls = 0;
 
@@ -125,7 +121,7 @@ public sealed class MigrationWhileAnotherWindowWritesTests : IDisposable
             DatabasePath,
             waitingForOtherProcess: () => Interlocked.Increment(ref waitingCalls),
             otherProcessWaitLimit: TimeSpan.FromSeconds(1),
-            otherDesktopAppIsRunning: () => false));
+            otherDesktopAppIsRunning: NoOtherApp));
 
         var timeout = await Assert.ThrowsAsync<TimeoutException>(() => migrate.WaitAsync(MustFinishWithin));
         Assert.Contains("Close the other DAQiFi window", timeout.Message);
@@ -140,115 +136,159 @@ public sealed class MigrationWhileAnotherWindowWritesTests : IDisposable
     public async Task The_migration_goes_on_when_the_other_window_closes()
     {
         StartUpWithSamples();
-        var otherWindow = HoldInUseAsAnotherWindow(DatabasePath);
+        var otherWindow = RegisterAsAnotherWindow(DatabasePath);
 
         await Task.Run(() => DatabaseMigrator.ApplyMigrations(
             TestDatabase.Contexts(DatabasePath),
             DatabasePath,
             waitingForOtherProcess: otherWindow.Dispose,
             otherProcessWaitLimit: MustFinishWithin,
-            otherDesktopAppIsRunning: () => false)).WaitAsync(MustFinishWithin);
+            otherDesktopAppIsRunning: NoOtherApp)).WaitAsync(MustFinishWithin);
 
         Assert.Equal(SamplesInTheBackup, SampleCount());
     }
 
     /// <summary>
-    /// The lock that the app takes is shared: a second window gets it too, and a migration in a
-    /// third process (an exclusive open, as <c>ApplyMigrations</c> does it) cannot.
+    /// A window that crashed leaves its file but not its lock (the OS releases it). The file must not
+    /// stop the next migration, and is deleted.
     /// </summary>
     [Fact]
-    public void Two_windows_can_hold_one_database_in_use_and_a_migration_then_cannot_lock_it()
+    public async Task A_file_that_a_crashed_window_left_does_not_stop_the_migration()
     {
-        using var otherWindow = HoldInUseAsAnotherWindow(DatabasePath);
-
-        Assert.True(DatabaseMigrator.HoldDatabaseInUse(DatabasePath));
-
-        otherWindow.Dispose();
-        Assert.Throws<IOException>(() => MigrateAsAnotherProcess(DatabasePath).Dispose());
-    }
-
-    /// <summary>A released hold (the OS releases it when the process ends) blocks nothing.</summary>
-    [Fact]
-    public void A_released_hold_does_not_block_the_next_migration()
-    {
-        Assert.True(DatabaseMigrator.HoldDatabaseInUse(DatabasePath));
-        Assert.True(DatabaseMigrator.ReleaseDatabaseInUse(DatabasePath));
-
-        MigrateAsAnotherProcess(DatabasePath).Dispose();
-    }
-
-    /// <summary>
-    /// The hold does not wait: while another process migrates, the app starts without it, and the
-    /// rollback check for running DAQiFi processes covers it.
-    /// </summary>
-    [Fact]
-    public void The_hold_does_not_wait_while_another_process_migrates()
-    {
-        using var migrating = MigrateAsAnotherProcess(DatabasePath);
-
-        Assert.False(DatabaseMigrator.HoldDatabaseInUse(DatabasePath));
-    }
-
-    /// <summary>
-    /// Two windows on different data directories (<c>DAQIFI_DATA_DIR</c>) lock different files, so
-    /// neither waits for the other.
-    /// </summary>
-    [Fact]
-    public async Task A_window_on_another_data_directory_does_not_stop_the_migration()
-    {
-        Directory.CreateDirectory(Path.GetDirectoryName(OtherDataDirectoryDatabasePath)!);
-        using var otherWindow = HoldInUseAsAnotherWindow(OtherDataDirectoryDatabasePath);
-        Assert.True(DatabaseMigrator.HoldDatabaseInUse(OtherDataDirectoryDatabasePath));
+        StartUpWithSamples();
+        var leftBehind = Path.Combine(DatabaseMigrator.WindowLocksDirectory(DatabasePath), "crashed.lock");
+        Directory.CreateDirectory(Path.GetDirectoryName(leftBehind)!);
+        File.WriteAllText(leftBehind, "");
 
         await Task.Run(() => DatabaseMigrator.ApplyMigrations(
             TestDatabase.Contexts(DatabasePath),
             DatabasePath,
             otherProcessWaitLimit: TimeSpan.FromSeconds(1),
-            otherDesktopAppIsRunning: () => false)).WaitAsync(MustFinishWithin);
+            otherDesktopAppIsRunning: NoOtherApp)).WaitAsync(MustFinishWithin);
 
-        Assert.True(DatabaseMigrator.HoldDatabaseInUse(DatabasePath));
+        Assert.False(File.Exists(leftBehind));
     }
 
-    /// <summary>Delete All Sessions changes nothing while another window uses the database.</summary>
+    /// <summary>This process's own registration does not stop its own migration.</summary>
     [Fact]
-    public void Delete_all_sessions_changes_nothing_while_another_window_uses_the_database()
+    public async Task The_own_registration_does_not_stop_the_own_migration()
+    {
+        Assert.True(DatabaseMigrator.RegisterWindow(DatabasePath));
+
+        await Task.Run(() => DatabaseMigrator.ApplyMigrations(
+            TestDatabase.Contexts(DatabasePath),
+            DatabasePath,
+            otherProcessWaitLimit: TimeSpan.FromSeconds(1),
+            otherDesktopAppIsRunning: NoOtherApp)).WaitAsync(MustFinishWithin);
+
+        Assert.False(DatabaseMigrator.PrepareMigration(TestDatabase.Contexts(DatabasePath), DatabasePath));
+    }
+
+    /// <summary>
+    /// The registration keeps its file locked, so another process's check sees an open window, and
+    /// the file goes when the registration ends.
+    /// </summary>
+    [Fact]
+    public void A_registration_holds_its_file_until_it_ends()
+    {
+        Assert.True(DatabaseMigrator.RegisterWindow(DatabasePath));
+        var own = Assert.Single(Directory.GetFiles(DatabaseMigrator.WindowLocksDirectory(DatabasePath)));
+
+        Assert.ThrowsAny<IOException>(() => new FileStream(own, FileMode.Open, FileAccess.ReadWrite, FileShare.None).Dispose());
+
+        DatabaseMigrator.UnregisterWindow(DatabasePath);
+        Assert.False(File.Exists(own));
+    }
+
+    /// <summary>
+    /// A window does not register while another process migrates or replaces the database: it waits
+    /// for it, and with no wait it stops with a <see cref="TimeoutException"/> (startup then shows the
+    /// status window and waits).
+    /// </summary>
+    [Fact]
+    public async Task Registration_waits_while_another_process_migrates()
+    {
+        var migrating = MigrateAsAnotherProcess(DatabasePath);
+
+        Assert.Throws<TimeoutException>(() => DatabaseMigrator.RegisterWindow(DatabasePath, otherProcessWaitLimit: TimeSpan.Zero));
+        Assert.False(Directory.Exists(DatabaseMigrator.WindowLocksDirectory(DatabasePath))
+            && Directory.GetFiles(DatabaseMigrator.WindowLocksDirectory(DatabasePath)).Length > 0);
+
+        var registered = await Task.Run(() => DatabaseMigrator.RegisterWindow(
+            DatabasePath, waitingForOtherProcess: migrating.Dispose, otherProcessWaitLimit: MustFinishWithin))
+            .WaitAsync(MustFinishWithin);
+        Assert.True(registered);
+    }
+
+    /// <summary>
+    /// Two windows on different data directories (<c>DAQIFI_DATA_DIR</c>) register in different
+    /// folders, so neither waits for the other.
+    /// </summary>
+    [Fact]
+    public async Task A_window_on_another_data_directory_does_not_stop_the_migration()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(OtherDataDirectoryDatabasePath)!);
+        using var otherWindow = RegisterAsAnotherWindow(OtherDataDirectoryDatabasePath);
+        Assert.True(DatabaseMigrator.RegisterWindow(OtherDataDirectoryDatabasePath));
+
+        await Task.Run(() => DatabaseMigrator.ApplyMigrations(
+            TestDatabase.Contexts(DatabasePath),
+            DatabasePath,
+            otherProcessWaitLimit: TimeSpan.FromSeconds(1),
+            otherDesktopAppIsRunning: NoOtherApp)).WaitAsync(MustFinishWithin);
+
+        Assert.True(DatabaseMigrator.RegisterWindow(DatabasePath));
+    }
+
+    /// <summary>Delete All Sessions changes nothing while another window is registered.</summary>
+    [Fact]
+    public void Delete_all_sessions_changes_nothing_while_another_window_is_registered()
     {
         StartUpWithSamples();
-        Assert.True(DatabaseMigrator.HoldDatabaseInUse(DatabasePath));
-        var otherWindow = HoldInUseAsAnotherWindow(DatabasePath);
+        Assert.True(DatabaseMigrator.RegisterWindow(DatabasePath));
+        using var otherWindow = RegisterAsAnotherWindow(DatabasePath);
 
         var refused = Assert.Throws<DatabaseReplacementException>(
             () => DatabaseMigrator.ReplaceWithEmptyDatabase(TestDatabase.Contexts(DatabasePath), DatabasePath));
 
         Assert.Null(refused.RelocatedDatabasePath);
+        Assert.Contains("Close the other DAQiFi window", refused.Message);
         Assert.Equal(SamplesInTheBackup, SampleCount());
-
-        // This window holds the database in use again after the refusal.
-        otherWindow.Dispose();
-        Assert.Throws<IOException>(() => MigrateAsAnotherProcess(DatabasePath).Dispose());
     }
 
-    /// <summary>
-    /// The window's own hold does not block its own Delete All Sessions, and the window holds the
-    /// database in use again after it.
-    /// </summary>
+    /// <summary>The own registration does not stop the own Delete All Sessions.</summary>
     [Fact]
-    public void Delete_all_sessions_in_the_only_window_works_and_the_window_holds_the_database_again()
+    public void Delete_all_sessions_in_the_only_window_works()
     {
         StartUpWithSamples();
-        Assert.True(DatabaseMigrator.HoldDatabaseInUse(DatabasePath));
+        Assert.True(DatabaseMigrator.RegisterWindow(DatabasePath));
 
         DatabaseMigrator.ReplaceWithEmptyDatabase(TestDatabase.Contexts(DatabasePath), DatabasePath);
 
         Assert.Equal(0, SampleCount());
-        Assert.Throws<IOException>(() => MigrateAsAnotherProcess(DatabasePath).Dispose());
+    }
+
+    /// <summary>
+    /// A corrupt database is not moved aside while another window is registered: that window has the
+    /// file open. The read error goes to the caller and the file stays where it is.
+    /// </summary>
+    [Fact]
+    public void A_corrupt_database_is_not_quarantined_while_another_window_is_registered()
+    {
+        File.WriteAllText(DatabasePath, "this is not a SQLite database, and it is long enough to have a header");
+        using var otherWindow = RegisterAsAnotherWindow(DatabasePath);
+
+        Assert.Throws<SqliteException>(() => DatabaseMigrator.PrepareMigration(TestDatabase.Contexts(DatabasePath), DatabasePath));
+
+        Assert.True(File.Exists(DatabasePath));
+        Assert.Empty(Directory.GetFiles(_directory, "DAQiFiDatabase.db.corrupt-*"));
     }
 
     /// <summary>The desktop startup sequence, then one session with the samples the backup gets.</summary>
     private void StartUpWithSamples()
     {
         var contexts = TestDatabase.Contexts(DatabasePath);
-        DatabaseMigrator.ApplyMigrations(contexts, DatabasePath, otherDesktopAppIsRunning: () => false);
+        DatabaseMigrator.ApplyMigrations(contexts, DatabasePath, otherDesktopAppIsRunning: NoOtherApp);
         DatabaseMigrator.EnableWriteAheadLog(DatabasePath);
 
         using var context = contexts.CreateDbContext();
@@ -264,10 +304,30 @@ public sealed class MigrationWhileAnotherWindowWritesTests : IDisposable
         context.SaveChanges();
     }
 
-    private int SampleCount()
+    private int SampleCount() => SampleCount(DatabasePath);
+
+    private static int SampleCount(string databasePath)
     {
-        using var context = TestDatabase.Contexts(DatabasePath).CreateDbContext();
+        using var context = TestDatabase.Contexts(databasePath).CreateDbContext();
         return context.Samples.Count();
+    }
+
+    private long Scalar(string sql)
+    {
+        using var connection = new SqliteConnection(TestDatabase.ConnectionString(DatabasePath));
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        return (long)command.ExecuteScalar()!;
+    }
+
+    private void Execute(string sql)
+    {
+        using var connection = new SqliteConnection(TestDatabase.ConnectionString(DatabasePath));
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        command.ExecuteNonQuery();
     }
 
     private DataSample Sample(double value) => new()
@@ -281,17 +341,22 @@ public sealed class MigrationWhileAnotherWindowWritesTests : IDisposable
         Color = "#FF2196F3"
     };
 
-    /// <summary>The shared lock that a running window of this build holds, from another process.</summary>
-    private static FileStream HoldInUseAsAnotherWindow(string databasePath) => new(
-        DatabaseMigrator.MigrationFileLockPath(databasePath), FileMode.OpenOrCreate, FileAccess.Read, FileShare.ReadWrite);
+    /// <summary>The registration file that a running window holds, from another process.</summary>
+    private static FileStream RegisterAsAnotherWindow(string databasePath)
+    {
+        var directory = DatabaseMigrator.WindowLocksDirectory(databasePath);
+        Directory.CreateDirectory(directory);
+        return new FileStream(Path.Combine(directory, Guid.NewGuid().ToString("N") + ".lock"),
+            FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, bufferSize: 1, FileOptions.DeleteOnClose);
+    }
 
     /// <summary>The exclusive lock that a migration holds, from another process.</summary>
     private static FileStream MigrateAsAnotherProcess(string databasePath) => new(
         DatabaseMigrator.MigrationFileLockPath(databasePath), FileMode.OpenOrCreate, FileAccess.Read, FileShare.None);
 
     /// <summary>
-    /// A migration that fails after the backup. Before it fails, one sample is committed: by another
-    /// window, or as the part of the migration that a rollback must undo, as the test says.
+    /// A migration that fails after the backup. Before it fails, one sample is committed, as an older
+    /// DAQiFi window that does not register would commit it.
     /// </summary>
     private sealed class WriteThenFailContexts(MigrationWhileAnotherWindowWritesTests test) : IDbContextFactory<LoggingContext>
     {
