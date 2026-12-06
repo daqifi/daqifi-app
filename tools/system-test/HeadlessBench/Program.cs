@@ -2060,7 +2060,7 @@ internal static partial class HeadlessBench
             // empty state stays (#616 review). The plot follows its points, not the channel count.
             var pointsChannelOn = shell.Plotter.LoggedPoints.Values.Sum(l => l.Count);
             var plotShownChannelOn = PlotShown(main, livePlot);
-            var emptyShownChannelOn = TextShown(main, "Turn on logging to see live data.");
+            var emptyShownChannelOn = TextShown(main, "Start streaming to see live data.");
             Capture(main, "t1-connlost-channel-on");
 
             // The LOGGING toggle — disk-space check, session creation, LoggingFleet.Start.

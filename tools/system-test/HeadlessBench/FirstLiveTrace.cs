@@ -1,5 +1,5 @@
 using Avalonia.Controls;
-using Daqifi.Desktop.Device;
+using Daqifi.Desktop;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels;
 
