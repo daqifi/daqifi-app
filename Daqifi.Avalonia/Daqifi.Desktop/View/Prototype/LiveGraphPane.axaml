@@ -573,40 +573,45 @@
                                 HorizontalAlignment="Center"
                                 Command="{Binding ShowConnectionDialogCommand}"/>
                     </StackPanel>
+                    <!-- With a device, each state has its own headline (#860): no input channel on,
+                         channels on and no stream, and a stream that has no sample yet. Before, one
+                         "NO CHANNELS STREAMING" covered all three, and it showed next to the LIVE chip
+                         for the 2-3 s a stream takes to send its first sample. -->
                     <StackPanel IsVisible="{Binding !!ConnectedDevices.Count}">
-                        <TextBlock Text="NO CHANNELS STREAMING"
-                                   Classes="emptyTitle"
-                                   Margin="0,0,0,10"/>
-                        <!-- No input channel on (#835): the next step is a button on this pane, not a
-                             trip to the Channels tab. Since #845 the buttons start a live preview,
-                             which records nothing, and they say so; REC in the header records. -->
-                        <StackPanel IsVisible="{Binding !ActiveInputChannels.Count}">
-                            <TextBlock Text="Choose the channels to stream, or start now with AI0."
-                                       Classes="emptyBody"
-                                       Margin="0,0,0,20"/>
-                            <StackPanel Orientation="Horizontal"
-                                        HorizontalAlignment="Center"
-                                        Spacing="10"
-                                        IsVisible="{Binding !IsLogging}">
-                                <Button Theme="{StaticResource AccentPillButton}"
-                                        AutomationProperties.AutomationId="ChooseChannelsButtonLiveGraph"
-                                        Content="CHOOSE CHANNELS"
-                                        Command="{Binding ChooseChannelsCommand}"/>
-                                <Button Theme="{StaticResource PillButton}"
-                                        AutomationProperties.AutomationId="StartWithAi0ButtonLiveGraph"
-                                        AutomationProperties.Name="Start with AI0. Live preview, records nothing."
-                                        Content="START WITH AI0"
-                                        Command="{Binding StartWithFirstChannelCommand}"/>
+                        <StackPanel IsVisible="{Binding !IsLogging}">
+                            <!-- No input channel on (#835): the next step is a button on this pane, not a
+                                 trip to the Channels tab. Since #845 the buttons start a live preview,
+                                 which records nothing, and they say so; REC in the header records. -->
+                            <StackPanel IsVisible="{Binding !ActiveInputChannels.Count}">
+                                <TextBlock Text="NO CHANNELS STREAMING"
+                                           Classes="emptyTitle"
+                                           Margin="0,0,0,10"/>
+                                <TextBlock Text="Choose the channels to stream, or start now with AI0."
+                                           Classes="emptyBody"
+                                           Margin="0,0,0,20"/>
+                                <StackPanel Orientation="Horizontal"
+                                            HorizontalAlignment="Center"
+                                            Spacing="10">
+                                    <Button Theme="{StaticResource AccentPillButton}"
+                                            AutomationProperties.AutomationId="ChooseChannelsButtonLiveGraph"
+                                            Content="CHOOSE CHANNELS"
+                                            Command="{Binding ChooseChannelsCommand}"/>
+                                    <Button Theme="{StaticResource PillButton}"
+                                            AutomationProperties.AutomationId="StartWithAi0ButtonLiveGraph"
+                                            AutomationProperties.Name="Start with AI0. Live preview, records nothing."
+                                            Content="START WITH AI0"
+                                            Command="{Binding StartWithFirstChannelCommand}"/>
+                                </StackPanel>
+                                <TextBlock Text="Start shows a live preview and records nothing. Turn on REC to record a session."
+                                           Classes="emptyBody"
+                                           FontSize="{DynamicResource FontSizeSmall}"
+                                           Foreground="{DynamicResource TextTertiary}"
+                                           Margin="0,12,0,0"/>
                             </StackPanel>
-                            <TextBlock Text="Start shows a live preview and records nothing. Turn on REC to record a session."
-                                       Classes="emptyBody"
-                                       FontSize="{DynamicResource FontSizeSmall}"
-                                       Foreground="{DynamicResource TextTertiary}"
-                                       Margin="0,12,0,0"
-                                       IsVisible="{Binding !IsLogging}"/>
-                        </StackPanel>
-                        <StackPanel IsVisible="{Binding !!ActiveInputChannels.Count}">
-                            <StackPanel IsVisible="{Binding !IsLogging}">
+                            <StackPanel IsVisible="{Binding !!ActiveInputChannels.Count}">
+                                <TextBlock Text="READY TO STREAM"
+                                           Classes="emptyTitle"
+                                           Margin="0,0,0,10"/>
                                 <TextBlock Text="Start streaming to see live data."
                                            Classes="emptyBody"
                                            Margin="0,0,0,20"/>
@@ -617,25 +622,32 @@
                                         HorizontalAlignment="Center"
                                         Command="{Binding StartLiveViewCommand}"/>
                             </StackPanel>
-                            <TextBlock Text="Waiting for the first sample from the device."
+                            <!-- In Log to Device mode the start buttons first switch to Stream to App,
+                                 because only that mode sends samples to this plot (review of #839).
+                                 Said here so the mode change is not a surprise. -->
+                            <TextBlock Text="Logging mode is Log to Device. Start switches it to Stream to App."
                                        Classes="emptyBody"
-                                       IsVisible="{Binding IsLogging}"/>
+                                       FontSize="{DynamicResource FontSizeSmall}"
+                                       Foreground="{DynamicResource TextTertiary}"
+                                       Margin="0,12,0,0"
+                                       IsVisible="{Binding IsLogToDeviceMode}"/>
                         </StackPanel>
-                        <!-- In Log to Device mode the start buttons first switch to Stream to App,
-                             because only that mode sends samples to this plot (review of #839).
-                             Said here so the mode change is not a surprise. -->
-                        <TextBlock Text="Logging mode is Log to Device. Start switches it to Stream to App."
-                                   Classes="emptyBody"
-                                   FontSize="{DynamicResource FontSizeSmall}"
-                                   Foreground="{DynamicResource TextTertiary}"
-                                   Margin="0,12,0,0">
-                            <TextBlock.IsVisible>
-                                <MultiBinding Converter="{StaticResource BoolAndToVis}">
-                                    <Binding Path="IsLogToDeviceMode"/>
-                                    <Binding Path="!IsLogging"/>
-                                </MultiBinding>
-                            </TextBlock.IsVisible>
-                        </TextBlock>
+                        <!-- The stream runs and no sample has come yet. Not tied to the channel count,
+                             so no "NO CHANNELS" text can show while the header says LIVE. -->
+                        <StackPanel IsVisible="{Binding IsLogging}">
+                            <TextBlock Text="STARTING STREAM"
+                                       Classes="emptyTitle"
+                                       Margin="0,0,0,14"/>
+                            <ProgressBar IsIndeterminate="True"
+                                         AutomationProperties.AutomationId="StartingStreamProgressLiveGraph"
+                                         Width="120"
+                                         Height="4"
+                                         HorizontalAlignment="Center"
+                                         Foreground="{DynamicResource Accent}"
+                                         Margin="0,0,0,14"/>
+                            <TextBlock Text="Waiting for the first sample from the device."
+                                       Classes="emptyBody"/>
+                        </StackPanel>
                     </StackPanel>
                 </StackPanel>
 
