@@ -44,7 +44,15 @@ public class SerialStreamingDevice : AbstractStreamingDevice, IWifiChipInfoProvi
     public string PortName => Port?.PortName ?? Name;
 
     /// <summary>The serial port: every wrapper of it shares one pending release (#890).</summary>
-    protected override string? ReleaseEndpoint => "serial:" + PortName;
+    protected override string? ReleaseEndpoint => ReleaseKeyFor(PortName, OperatingSystem.IsWindows());
+
+    /// <summary>
+    /// The release key of a port. Windows port names ignore case (<c>com7</c> opens <c>COM7</c>,
+    /// and the connect dialog accepts either), so they share one key there. Device paths on macOS
+    /// and Linux keep their case.
+    /// </summary>
+    internal static string ReleaseKeyFor(string portName, bool windows) =>
+        "serial:" + (windows ? portName.ToUpperInvariant() : portName);
 
     /// <summary>
     /// USB physical-location key resolved by Core discovery for this device's port, or null if it

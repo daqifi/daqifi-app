@@ -3,6 +3,7 @@ using System.Text;
 using Daqifi.Core.Communication.Messages;
 using Daqifi.Core.Communication.Producers;
 using Daqifi.Core.Communication.Transport;
+using Daqifi.Desktop.Device.SerialDevice;
 using Daqifi.Desktop.Device.UsbDevice;
 using Xunit;
 
@@ -168,6 +169,24 @@ public sealed class SdDownloadDropTeardownTests
             transport.Dispose();
             other?.Dispose();
         }
+    }
+
+    /// <summary>
+    /// On Windows a discovered <c>COM7</c> and a typed <c>com7</c> are one port, so a reconnect
+    /// typed in the other case still waits for the release. Device paths elsewhere keep their case.
+    /// </summary>
+    [Fact]
+    public void Windows_port_names_in_either_case_share_one_release_key()
+    {
+        Assert.Equal(
+            SerialStreamingDevice.ReleaseKeyFor("COM7", windows: true),
+            SerialStreamingDevice.ReleaseKeyFor("com7", windows: true));
+        Assert.NotEqual(
+            SerialStreamingDevice.ReleaseKeyFor("/dev/cu.usbmodemAB1", windows: false),
+            SerialStreamingDevice.ReleaseKeyFor("/dev/cu.usbmodemab1", windows: false));
+        Assert.NotEqual(
+            SerialStreamingDevice.ReleaseKeyFor("COM7", windows: true),
+            SerialStreamingDevice.ReleaseKeyFor("COM8", windows: true));
     }
 
     /// <summary>
