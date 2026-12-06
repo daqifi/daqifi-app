@@ -201,6 +201,40 @@ public sealed class StartOffUiThreadTests : IDisposable
     }
 
     /// <summary>
+    /// Review of #882, with #870: a channel change while the preview is still starting. The shell
+    /// cannot stop a run that is starting, so it must not take the change, and the Channels pane
+    /// must not offer it until the devices have answered.
+    /// </summary>
+    [Fact]
+    public void No_channel_change_is_taken_while_the_preview_is_still_starting()
+    {
+        using var uiThread = _uiThread.MakeCurrent();
+        _viewModel.ToggleStreamCommand.Execute(null);
+        AssertDeviceIsStartingOnAnotherThread();
+        Assert.True(_viewModel.IsPreviewing);
+        using var pane = new ChannelsPaneViewModel(_viewModel);
+        typeof(ChannelsPaneViewModel)
+            .GetField("_marshalToUiThread", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .SetValue(pane, (Action<Action>)(action => action()));
+
+        Assert.False(pane.IsSelectionLocked);
+        Assert.False(pane.ToggleChannelCommand.CanExecute(null));
+        Assert.False(pane.SelectAllCommand.CanExecute("AI"));
+        Assert.False(pane.ClearAllCommand.CanExecute(null));
+
+        var changed = false;
+        ((IChannelSelectionHost)_viewModel).RestartPreview(() => changed = true);
+        Assert.False(changed);
+
+        FinishTheRead();
+
+        Assert.True(_viewModel.IsPreviewing);
+        Assert.Equal(["InitializeStreaming"], _device.Commands);
+        Assert.True(pane.ToggleChannelCommand.CanExecute(null));
+        Assert.True(pane.SelectAllCommand.CanExecute("AI"));
+    }
+
+    /// <summary>
     /// Review of #882: the last board goes away during the start, and its start is refused. The
     /// run ends idle with no active input, so START and REC must be disabled again. The end of the
     /// background start enabled them while the run still read on.

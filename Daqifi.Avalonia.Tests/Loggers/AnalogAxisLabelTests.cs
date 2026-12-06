@@ -66,10 +66,15 @@ public partial class AnalogAxisLabelTests
         Assert.Contains("0.0125", labels);
     }
 
+    /// <summary>
+    /// The Live Graph shows a 2.5 mV signal at its minimum span until the user zooms in (#861), so the
+    /// labels are read after a zoom to the signal.
+    /// </summary>
     [Fact]
     public void The_live_graph_draws_distinct_labels_for_a_2_5_mV_signal()
     {
         var plotter = StreamSmallSignal(new PlotLogger());
+        plotter.PlotModel.Axes.Single(a => a.Key == PlotModelFactory.ANALOG_AXIS_KEY).Zoom(0.0098, 0.0127);
 
         var labels = RenderedAnalogLabels(plotter.PlotModel, out _);
 
@@ -78,19 +83,20 @@ public partial class AnalogAxisLabelTests
     }
 
     /// <summary>
-    /// "Y-axis decimals" stays a preference on the label width: with 2, a signal that spans two
-    /// multiples of 0.01 gets ticks 0.01 apart, rather than ticks 0.002 apart rounded to two decimals.
+    /// "Y-axis decimals" stays a preference on the label width: with 1, a signal that spans two
+    /// multiples of 0.1 gets ticks 0.1 apart, rather than ticks 0.02 apart rounded to one decimal.
+    /// The signal is wider than the Live Graph's minimum span (#861), so the axis fits it.
     /// </summary>
     [Fact]
     public void The_live_graph_decimals_setting_widens_the_tick_spacing_instead_of_merging_labels()
     {
-        var plotter = StreamSignal(new PlotLogger { Precision = 2 }, low: 0.005, high: 0.025);
+        var plotter = StreamSignal(new PlotLogger { Precision = 1 }, low: 0.05, high: 0.25);
 
         var labels = RenderedAnalogLabels(plotter.PlotModel, out var axis);
 
-        Assert.Equal(0.01, axis.ActualMajorStep, 12);
+        Assert.Equal(0.1, axis.ActualMajorStep, 12);
         AssertDistinctWithEqualDecimals(labels);
-        Assert.Equal(new[] { "0.01", "0.02" }, labels);
+        Assert.Equal(new[] { "0.1", "0.2" }, labels);
     }
 
     /// <summary>
