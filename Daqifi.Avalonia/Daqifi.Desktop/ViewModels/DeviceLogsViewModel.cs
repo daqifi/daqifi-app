@@ -360,6 +360,9 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     {
         void Update()
         {
+            // Queued before Dispose, run after it: the pane is gone (review of #834).
+            if (_disposed) return;
+
             // Reconcile in place rather than Clear() + re-add (issue #410). The DEVICE combo binds
             // SelectedItem two-way, so a Clear() empties its items and it writes null back into
             // SelectedDevice — after which the fallback below replaced the user's choice with the
@@ -526,6 +529,10 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
         void Apply()
         {
+            // Check again when the queued work runs: the selection can move, or the pane can be
+            // disposed (which clears the watched device), between the event and this (review of #834).
+            if (!ReferenceEquals(sender, _connectivityWatchedDevice)) return;
+
             if (connectivity) { RaiseSdGateChanged(); }
             if (sdActivity) { MarkFilesStale(); }
         }

@@ -77,9 +77,90 @@ public sealed class DeviceLogsDisposeTests : IDisposable
         Assert.DoesNotContain(nameof(DeviceLogsViewModel.CanAccessSdCard), raised);
     }
 
-    private DeviceLogsViewModel OpenPane()
+    /// <summary>
+    /// The app runs a device update later, on the UI thread. A pane disposed between the event and
+    /// that run must not select the new device or list it (review of #834).
+    /// </summary>
+    [Fact]
+    public void A_queued_device_update_does_nothing_after_dispose()
     {
-        var vm = new DeviceLogsViewModel(new RecordingAppLogger(), null, update => update());
+        var queued = new Queue<Action>();
+        var pane = OpenPane(queued.Enqueue);
+        RunAll(queued);
+
+        var device = new RecordingStreamingDevice("AAAA0001");
+        Register(device);
+        Assert.NotEmpty(queued);
+        pane.Dispose();
+        RunAll(queued);
+
+        Assert.Null(pane.SelectedDevice);
+        Assert.Null(pane.InitialRefreshTask);
+        Assert.Equal(0, device.SdCardListings);
+    }
+
+    /// <summary>The same for a queued SD-activity event from the selected device.</summary>
+    [Fact]
+    public async Task A_queued_device_event_does_not_list_the_card_after_dispose()
+    {
+        var device = new RecordingStreamingDevice("AAAA0001");
+        Register(device);
+        var queued = new Queue<Action>();
+        var pane = OpenPane(queued.Enqueue);
+        RunAll(queued);
+        await pane.InitialRefreshTask!;
+        pane.SetViewVisible(true);
+        var before = device.SdCardListings;
+
+        device.Announce(nameof(IStreamingDevice.IsLoggingToSdCard));
+        Assert.NotEmpty(queued);
+        pane.Dispose();
+        RunAll(queued);
+
+        Assert.Null(pane.StaleRefreshTask);
+        Assert.Equal(before, device.SdCardListings);
+    }
+
+    /// <summary>
+    /// A queued event from the device the user moved away from must not mark the new device's list
+    /// stale and list it again (review of #834).
+    /// </summary>
+    [Fact]
+    public async Task A_queued_event_from_the_previous_device_does_not_list_the_new_one()
+    {
+        var a = new RecordingStreamingDevice("AAAA0001");
+        var b = new RecordingStreamingDevice("BBBB0002");
+        Register(a);
+        Register(b);
+        var queued = new Queue<Action>();
+        var pane = OpenPane(queued.Enqueue);
+        RunAll(queued);
+        Assert.Same(a, pane.SelectedDevice);
+        await pane.InitialRefreshTask!;
+        pane.SetViewVisible(true);
+
+        a.Announce(nameof(IStreamingDevice.IsLoggingToSdCard));
+        Assert.NotEmpty(queued);
+        pane.SelectedDevice = b;
+        await pane.InitialRefreshTask!;
+        var before = b.SdCardListings;
+        RunAll(queued);
+
+        Assert.Null(pane.StaleRefreshTask);
+        Assert.Equal(before, b.SdCardListings);
+    }
+
+    private static void RunAll(Queue<Action> queued)
+    {
+        while (queued.TryDequeue(out var action))
+        {
+            action();
+        }
+    }
+
+    private DeviceLogsViewModel OpenPane(Action<Action>? marshal = null)
+    {
+        var vm = new DeviceLogsViewModel(new RecordingAppLogger(), null, marshal ?? (update => update()));
         _panes.Add(vm);
         return vm;
     }
