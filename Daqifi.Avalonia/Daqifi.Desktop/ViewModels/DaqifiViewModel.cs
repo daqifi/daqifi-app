@@ -514,6 +514,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                 EndRunState();
 
                 var stop = LoggingFleet.Stop(ConnectedDevices, _appLogger);
+                _lastStopRefused = stop.AnyRefused;
 
                 // A DEVICE LOGS list the device refused while it streamed can be listed now (#780).
                 DeviceLogsViewModel?.NotifyStreamingStopped();
@@ -1762,6 +1763,12 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// stop the stream, apply the change, and start the preview again. The plot clears, because
     /// the channel set is new. A start that fails reports it as START does.
     /// </summary>
+    /// <remarks>
+    /// When a device refuses the stop, the setter reports it and the change is not applied: that
+    /// device can still stream and ignore the change, and the pane would then show a selection the
+    /// board does not have (review of #870). When the change leaves no channel selected, the run
+    /// stays stopped, because a preview with no channel shows nothing (review of #870).
+    /// </remarks>
     void IChannelSelectionHost.RestartPreview(Action applyChannelChange)
     {
         if (!IsPreviewing)
@@ -1770,9 +1777,23 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         }
 
         IsLogging = false;
+        if (_lastStopRefused)
+        {
+            return;
+        }
+
         applyChannelChange();
-        StartPreview();
+        if (LoggingManager.Instance.SubscribedChannels.Count > 0)
+        {
+            StartPreview();
+        }
     }
+
+    /// <summary>
+    /// The last stop that the <see cref="IsLogging"/> setter sent was refused by a device, so that
+    /// device can still be streaming.
+    /// </summary>
+    private bool _lastStopRefused;
 
     /// <summary>STOP RECORDING in the Channels footer: the REC switch going off (#859).</summary>
     void IChannelSelectionHost.StopRecording() => IsRecording = false;

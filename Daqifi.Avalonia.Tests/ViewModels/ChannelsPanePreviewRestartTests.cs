@@ -71,8 +71,8 @@ public sealed class ChannelsPanePreviewRestartTests : IDisposable
         pane.ToggleChannelCommand.Execute(Tile(pane, "AI1"));
 
         Assert.Equal(new[] { "stop", "apply 0->1", "start" }, host.Log);
-        Assert.Equal(new IChannel[] { _ai1 }, _device.AddedChannels);
-        Assert.Contains(_ai1, LoggingManager.Instance.SubscribedChannels);
+        Assert.Equal(new[] { "AI1" }, AddedNames);
+        Assert.Contains(LoggingManager.Instance.SubscribedChannels, c => ReferenceEquals(c, _ai1));
     }
 
     [Fact]
@@ -85,7 +85,7 @@ public sealed class ChannelsPanePreviewRestartTests : IDisposable
         pane.SelectAllCommand.Execute("AI");
 
         Assert.Equal(new[] { "stop", "apply 0->3", "start" }, host.Log);
-        Assert.Equal(new IChannel[] { _ai1, _ai2, _ai3 }, _device.AddedChannels);
+        Assert.Equal(new[] { "AI1", "AI2", "AI3" }, AddedNames);
     }
 
     [Fact]
@@ -143,7 +143,7 @@ public sealed class ChannelsPanePreviewRestartTests : IDisposable
         pane.ToggleChannelCommand.Execute(Tile(pane, "AI1"));
 
         Assert.Empty(host.Log);
-        Assert.Equal(new IChannel[] { _ai1 }, _device.AddedChannels);
+        Assert.Equal(new[] { "AI1" }, AddedNames);
     }
 
     /// <summary>
@@ -191,13 +191,55 @@ public sealed class ChannelsPanePreviewRestartTests : IDisposable
         pane.ToggleChannelCommand.Execute(Tile(pane, "AI1"));
 
         Assert.False(streamingAtChange);
-        Assert.Contains(_ai1, _device.AddedChannels);
+        Assert.Contains(_device.AddedChannels, c => ReferenceEquals(c, _ai1));
         Assert.Equal(1, Stops);
         Assert.Equal(2, Starts);
         Assert.True(shell.IsPreviewing);
         Assert.False(shell.IsRecording);
         Assert.True(LoggingManager.Instance.IsPreview);
         Assert.False(pane.IsSelectionLocked);
+    }
+
+    /// <summary>
+    /// Review of #870: CLEAR ALL on the only selected input must not start a stream that no input
+    /// feeds. The run stops and stays stopped.
+    /// </summary>
+    [Fact]
+    public void Clearing_the_last_input_in_a_preview_leaves_the_run_stopped()
+    {
+        var shell = Shell();
+        shell.StartWithFirstChannelCommand.Execute(null);
+        var pane = Pane(shell);
+
+        pane.ClearAllCommand.Execute(null);
+
+        Assert.Empty(LoggingManager.Instance.SubscribedChannels);
+        Assert.False(shell.IsLogging);
+        Assert.False(shell.IsPreviewing);
+        Assert.False(LoggingManager.Instance.Active);
+        Assert.Equal(1, Stops);
+        Assert.Equal(1, Starts);
+    }
+
+    /// <summary>
+    /// Review of #870: when the device refuses the stop it can still stream and ignore the change,
+    /// so the change is not applied and the preview is not started again. The setter reports the
+    /// refusal.
+    /// </summary>
+    [Fact]
+    public void A_refused_stop_keeps_the_channel_selection_and_does_not_restart()
+    {
+        var shell = Shell();
+        shell.StartWithFirstChannelCommand.Execute(null);
+        var pane = Pane(shell);
+        _device.Refusals["StopStreaming"] = new InvalidOperationException("the device refused the stop");
+
+        pane.ToggleChannelCommand.Execute(Tile(pane, "AI1"));
+
+        Assert.DoesNotContain(_device.AddedChannels, c => ReferenceEquals(c, _ai1));
+        Assert.DoesNotContain(LoggingManager.Instance.SubscribedChannels, c => ReferenceEquals(c, _ai1));
+        Assert.Equal(1, Starts);
+        Assert.False(shell.IsLogging);
     }
 
     [Fact]
@@ -235,6 +277,10 @@ public sealed class ChannelsPanePreviewRestartTests : IDisposable
 
     #region Helpers
 
+    private string[] AddedNames => [.. _device.AddedChannels.Select(c => c.Name)];
+
+    // Channel equality is type and index, and every test channel has index 0, so the tests compare
+    // channels by name or by reference.
     private int Starts => _device.Commands.Count(c => c == "InitializeStreaming");
     private int Stops => _device.Commands.Count(c => c == "StopStreaming");
 
