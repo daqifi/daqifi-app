@@ -158,4 +158,73 @@ public class SerialPortHolderCheckTests
         Assert.NotNull(device.LastConnectError);
         Assert.IsNotType<SerialPortInUseException>(device.LastConnectError);
     }
+    /// <summary>
+    /// The USB tab's hint while its search finds nothing (#885): it names the program and the port,
+    /// and says what to do.
+    /// </summary>
+    [Fact]
+    public void The_discovery_hint_names_the_program_and_the_port()
+    {
+        var hint = SerialPortHolderCheck.DescribeBusyUsbModemPorts([Port], _ => ["cat"]);
+
+        Assert.Equal(
+            "cat has /dev/cu.usbmodem1101 open. If your DAQiFi device is on this port, close cat to find the device.",
+            hint);
+    }
+
+    [Fact]
+    public void The_discovery_hint_names_every_holder()
+    {
+        var hint = SerialPortHolderCheck.DescribeBusyUsbModemPorts([Port], _ => ["cat", "screen"]);
+
+        Assert.Equal(
+            "cat and screen have /dev/cu.usbmodem1101 open. If your DAQiFi device is on this port, close cat and screen to find the device.",
+            hint);
+    }
+
+    [Fact]
+    public void No_holder_gives_no_discovery_hint()
+    {
+        Assert.Null(SerialPortHolderCheck.DescribeBusyUsbModemPorts([Port], _ => []));
+    }
+
+    /// <summary>
+    /// Only USB CDC ports can be a DAQiFi device, so only they are checked: one <c>lsof</c> per port,
+    /// and no hint about a Bluetooth or debug port. A <c>tty.</c> twin is not checked again, because
+    /// the check of its <c>cu.</c> node already covers it.
+    /// </summary>
+    [Fact]
+    public void The_discovery_hint_checks_only_usb_modem_ports()
+    {
+        var asked = new List<string>();
+
+        var hint = SerialPortHolderCheck.DescribeBusyUsbModemPorts(
+            [
+                "/dev/cu.Bluetooth-Incoming-Port",
+                "/dev/cu.debug-console",
+                "/dev/tty.usbmodem1101",
+                Port,
+                "/dev/ttyS0",
+                "/dev/ttyACM0",
+                "/dev/tty.usbmodem2201",
+            ],
+            port =>
+            {
+                asked.Add(port);
+                return [];
+            });
+
+        Assert.Null(hint);
+        Assert.Equal([Port, "/dev/ttyACM0", "/dev/tty.usbmodem2201"], asked);
+    }
+
+    [Fact]
+    public void The_discovery_hint_names_the_first_held_port()
+    {
+        var hint = SerialPortHolderCheck.DescribeBusyUsbModemPorts(
+            ["/dev/cu.usbmodem2201", Port],
+            port => port == Port ? ["screen"] : []);
+
+        Assert.StartsWith("screen has /dev/cu.usbmodem1101 open.", hint);
+    }
 }
