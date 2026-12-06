@@ -218,6 +218,53 @@ public sealed class DeviceLogsWifiListingTests : IDisposable
         Assert.Equal(" · SD card OK · 1 file", vm.SdCardStatusLine);
         Assert.Equal("SD card OK · 1 file", vm.SdCardStatusCaption);
     }
+
+    /// <summary>
+    /// #853: on the phone, each state that has its own card (error, no card, busy) shows its
+    /// message once, in the card. The caption above it is empty. The desktop's inline line, which
+    /// the FlaUI harness reads, still names the state.
+    /// </summary>
+    [Theory]
+    [InlineData("error", SdCardState.Error, " · SD card error")]
+    [InlineData("no card", SdCardState.NotPresent, " · No SD card installed")]
+    [InlineData("busy", SdCardState.Busy, " · SD card unavailable while the device is busy")]
+    public async Task The_phone_status_caption_is_empty_beside_each_state_card(
+        string refusal, SdCardState state, string desktopLine)
+    {
+        var device = Wifi();
+        var vm = OpenPane();
+        device.SdListingRefusal = refusal switch
+        {
+            "error" => new SdCardListIncompleteException([]),
+            "no card" => new SdCardNotPresentException(rawDeviceResponse: []),
+            _ => new SdOperationBlockedException(SdOperationBlockedReason.Streaming),
+        };
+
+        await vm.RefreshFilesCommand.ExecuteAsync(null);
+
+        Assert.Equal(state, vm.SdCardState);
+        Assert.Equal(string.Empty, vm.SdCardStatusCaption);
+        Assert.StartsWith(desktopLine, vm.SdCardStatusLine, StringComparison.Ordinal);
+    }
+    #endregion
+
+    #region Diagnostics
+    /// <summary>
+    /// #853: Copy diagnostics wrote the enum name ("Wifi"). It writes the name the UI shows, because
+    /// the text goes into support emails beside screenshots of the app.
+    /// </summary>
+    [Theory]
+    [InlineData(ConnectionType.Wifi, "Connection Type: WiFi")]
+    [InlineData(ConnectionType.Usb, "Connection Type: USB")]
+    public void The_diagnostics_name_the_connection_as_the_app_writes_it(ConnectionType type, string expected)
+    {
+        Register(new RecordingStreamingDevice("DDDD0001", type));
+        var vm = OpenPane();
+
+        var lines = vm.DiagnosticInfo().Split(Environment.NewLine);
+
+        Assert.Contains(expected, lines);
+    }
     #endregion
 
     #region Helpers

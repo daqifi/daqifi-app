@@ -8,6 +8,7 @@ using System.ComponentModel;
 using System.Globalization;
 using System.Text;
 using Avalonia;
+using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input.Platform; // Avalonia 12: IClipboard.SetTextAsync is an extension method
 using Avalonia.Threading;
@@ -16,6 +17,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Device;
+using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Loggers;
 using Daqifi.Desktop.Models;
@@ -305,10 +307,12 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
     /// <summary>
     /// The SD card status for a view that puts it on its own line (the phone, #850): no leading
-    /// " · ", and empty while the error card shows, because that card already shows the error.
-    /// It changes only when <see cref="SdCardStatusLine"/> does, so it is raised beside it.
+    /// " · ", and empty while a state card shows (error, no card, busy), because that card already
+    /// says it (#853). It changes only when <see cref="SdCardStatusLine"/> does, so it is raised
+    /// beside it.
     /// </summary>
-    public string SdCardStatusCaption => HasSdCardError ? string.Empty : SdCardStatus;
+    public string SdCardStatusCaption =>
+        HasSdCardError || HasSdCardNotPresent || HasSdCardBusy ? string.Empty : SdCardStatus;
 
     private string SdCardStatus => !CanAccessSdCard ? string.Empty : SdCardState switch
     {
@@ -844,29 +848,55 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.CopyDiagnosticInfo
     private async Task CopyDiagnosticInfoAsync()
     {
-        var sb = new StringBuilder();
-        sb.AppendLine($"Device Serial: {(SelectedDevice is null ? "N/A" : DeviceSerials.ToDisplay(SelectedDevice.DeviceSerialNo))}");
-        sb.AppendLine($"Firmware Version: {SelectedDevice?.DeviceVersion ?? "N/A"}");
-        sb.AppendLine($"Connection Type: {SelectedDevice?.ConnectionType}");
-        sb.AppendLine($"SD Card State: {SdCardState}");
-        if (!string.IsNullOrEmpty(SdCardErrorMessage))
-        {
-            sb.AppendLine($"Error: {SdCardErrorMessage}");
-        }
-
         try
         {
-            // WPF Clipboard.SetText → async TopLevel clipboard owned by the app main window.
-            if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime { MainWindow: { } main }
-                && main.Clipboard is { } clipboard)
+            // WPF Clipboard.SetText → async clipboard of the TopLevel that shows the app.
+            if (TopLevel.GetTopLevel(ClipboardHost(Application.Current?.ApplicationLifetime))?.Clipboard is { } clipboard)
             {
-                await clipboard.SetTextAsync(sb.ToString());
+                await clipboard.SetTextAsync(DiagnosticInfo());
+            }
+            else
+            {
+                _logger.Warning("Failed to copy diagnostic info: the app has no clipboard to copy to");
             }
         }
         catch (Exception ex)
         {
             _logger.Warning($"Failed to copy diagnostic info to clipboard: {ex.Message}");
         }
+    }
+
+    /// <summary>
+    /// The control whose TopLevel owns the clipboard: the main window on the desktop, the main view
+    /// on a phone. The phone runs under <see cref="ISingleViewApplicationLifetime"/>, which has no
+    /// main window, so Copy diagnostics copied nothing there before (#853). The lifetime interfaces
+    /// cannot be implemented outside Avalonia and the test project runs no Avalonia platform, so no
+    /// unit test reaches this; the phone copy is checked on a device.
+    /// </summary>
+    private static Control? ClipboardHost(IApplicationLifetime? lifetime) => lifetime switch
+    {
+        IClassicDesktopStyleApplicationLifetime { MainWindow: { } main } => main,
+        ISingleViewApplicationLifetime { MainView: { } view } => view,
+        _ => null,
+    };
+
+    /// <summary>
+    /// The text Copy diagnostics puts on the clipboard. The connection type is written as the UI
+    /// writes it ("WiFi", "USB"), from the enum's description (#853): this text goes into support
+    /// emails beside screenshots of the app.
+    /// </summary>
+    internal string DiagnosticInfo()
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine($"Device Serial: {(SelectedDevice is null ? "N/A" : DeviceSerials.ToDisplay(SelectedDevice.DeviceSerialNo))}");
+        sb.AppendLine($"Firmware Version: {SelectedDevice?.DeviceVersion ?? "N/A"}");
+        sb.AppendLine($"Connection Type: {(SelectedDevice is null ? string.Empty : EnumDescriptionConverter.GetEnumDescription(SelectedDevice.ConnectionType))}");
+        sb.AppendLine($"SD Card State: {SdCardState}");
+        if (!string.IsNullOrEmpty(SdCardErrorMessage))
+        {
+            sb.AppendLine($"Error: {SdCardErrorMessage}");
+        }
+        return sb.ToString();
     }
 
     [RelayCommand]
