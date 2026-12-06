@@ -237,6 +237,34 @@ public class FontScaleTests
         Assert.True((int)(340 / width) >= 3, $"column width {width}");
     }
 
+    /// <summary>
+    /// At 1.3 the default profile name ran under EDIT and off the screen, because a horizontal
+    /// StackPanel gave it unlimited width (device check of #877).
+    /// </summary>
+    [Fact]
+    public void ProfileName_IsTrimmedInsideTheRow()
+    {
+        var name = Assert.Single(XDocument.Parse(BindingFacts.Source("Daqifi.Avalonia/Views/Mobile/ProfilesMobileView.axaml"))
+            .Descendants(), e => e.Name.LocalName == "TextBlock" && e.Attribute("Text")?.Value == "{Binding Name}" && e.Attribute("Classes")?.Value == "mono"
+                                 && e.Ancestors().Any(a => a.Name.LocalName == "DataTemplate"));
+
+        Assert.Equal("CharacterEllipsis", name.Attribute("TextTrimming")?.Value);
+        Assert.Equal("Grid", name.Parent!.Name.LocalName);
+    }
+
+    /// <summary>
+    /// At 1.3 the wrapped "Logged Data" pushed "Profiles" below a 384 dp landscape screen, and the
+    /// rail could not scroll (device check of #877).
+    /// </summary>
+    [Fact]
+    public void LandscapeRail_Scrolls()
+    {
+        var rail = Assert.Single(XDocument.Parse(BindingFacts.Source("Daqifi.Avalonia/Views/MobileMainView.axaml"))
+            .Descendants(), e => e.Attribute(XName.Get("Name", "http://schemas.microsoft.com/winfx/2006/xaml"))?.Value == "RailProfiles");
+
+        Assert.Contains(rail.Ancestors(), a => a.Name.LocalName == "ScrollViewer");
+    }
+
     private static bool IsFixedSizeText(XElement e)
     {
         if (e.Name.LocalName == "TextBlock" && IsNumber(e.Attribute("FontSize")?.Value))
