@@ -30,7 +30,7 @@ public partial class ChannelsPanePrototype : UserControl
         if (DataContext is not ChannelsPaneViewModel)
         {
             var host = DataContext as IChannelSelectionHost
-                ?? (e.Root as StyledElement)?.DataContext as IChannelSelectionHost;
+                ?? TopLevel.GetTopLevel(this)?.DataContext as IChannelSelectionHost;
             DataContext = new ChannelsPaneViewModel(host);
         }
         base.OnAttachedToVisualTree(e);
