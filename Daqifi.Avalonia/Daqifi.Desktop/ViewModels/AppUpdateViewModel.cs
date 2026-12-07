@@ -288,8 +288,17 @@ public sealed partial class AppUpdateViewModel : ObservableObject, IDisposable
         var answered = false;
         try
         {
-            offered = await _notifier.CheckAsync(_lifetime.Token);
-            answered = !_notifier.LastCheckFailed;
+            // A change of "Receive beta updates" while a check runs does not start a second check.
+            // The result of this one is from the old choice, so it checks again with the new one
+            // before the check ends: until then the offer's button is disabled (#349 review).
+            bool receivesBetas;
+            do
+            {
+                receivesBetas = ReceiveBetaUpdates;
+                offered = await _notifier.CheckAsync(_lifetime.Token);
+                answered = !_notifier.LastCheckFailed;
+            }
+            while (receivesBetas != ReceiveBetaUpdates);
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
         {

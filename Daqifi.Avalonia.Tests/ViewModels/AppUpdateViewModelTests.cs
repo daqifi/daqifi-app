@@ -37,13 +37,21 @@ public class AppUpdateViewModelTests
         public int Downloads { get; private set; }
         public int Applies { get; private set; }
 
+        /// <summary>
+        /// When set, the update a check finds, read when the check starts, as the Velopack source
+        /// reads "Receive beta updates" when it fetches the feed (#349). Wins over <see cref="Offer"/>.
+        /// </summary>
+        public Func<AppUpdateOffer?>? OfferAtStart { get; set; }
+
         public async Task<AppUpdateOffer?> CheckAsync(CancellationToken cancellationToken = default)
         {
             Checks++;
+            var offer = OfferAtStart is { } atStart ? atStart() : null;
             if (CheckGate is { } gate) { await gate.Task; }
             if (CheckFailure is not null) { throw CheckFailure; }
-            PendingVersion = Offer?.Version;
-            return Offer;
+            offer = OfferAtStart is null ? Offer : offer;
+            PendingVersion = offer?.Version;
+            return offer;
         }
 
         public async Task DownloadAsync(AppUpdateOffer offer, IProgress<int>? progress = null, CancellationToken cancellationToken = default)
@@ -356,14 +364,46 @@ public class AppUpdateViewModelTests
         Assert.True(h.ViewModel.IsChecking);
         Assert.Equal(1, h.Service.Checks);
 
-        // A second change while that check runs does not start another one.
+        // A second change while that check runs does not start another one at once. The running
+        // check asks again with the new choice when it ends.
         h.ViewModel.ReceiveBetaUpdates = false;
         Assert.Equal(1, h.Service.Checks);
 
         h.Service.CheckGate.SetResult();
         Assert.False(h.ViewModel.IsChecking);
-        await h.CheckNowAsync();
         Assert.Equal(2, h.Service.Checks);
+        await h.CheckNowAsync();
+        Assert.Equal(3, h.Service.Checks);
+    }
+
+    /// <summary>
+    /// A check that started with betas on, and ends after the user turned betas off, found a beta
+    /// that the user no longer wants. The section checks again with the new choice before the check
+    /// ends, with no click on "Check now", so the beta is never offered for download (#349 review).
+    /// </summary>
+    [Fact]
+    public async Task BetasTurnedOffDuringABetaCheck_TheBetaIsNotOffered_AndTheNewChoiceIsChecked()
+    {
+        using var h = new Harness { InstalledVersion = "3.4.0" };
+        var beta = new AppUpdateOffer("3.5.0-beta.1", null);
+        h.Service.OfferAtStart = () => h.Settings.ReceiveBetaUpdates == true ? beta : null;
+        h.Service.CheckGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var ended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        h.ViewModel.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(AppUpdateViewModel.IsChecking) && !h.ViewModel.IsChecking) { ended.TrySetResult(); }
+        };
+
+        h.ViewModel.ReceiveBetaUpdates = true;
+        h.ViewModel.ReceiveBetaUpdates = false;
+        h.Service.CheckGate.SetResult();
+        await ended.Task.WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.Equal(2, h.Service.Checks);
+        Assert.Equal("Stable", h.ViewModel.Channel);
+        Assert.Null(h.ViewModel.Notice);
+        Assert.False(h.ViewModel.HasAction);
+        Assert.Equal($"Up to date. Checked at {CheckTime:t}.", h.ViewModel.Status);
     }
 
     /// <summary>Setting the value the section shows already saves nothing and checks nothing.</summary>
