@@ -24,9 +24,10 @@ Maturity differs sharply by platform, so it is worth being specific:
   hardware.
 - **macOS** — builds, launches, and renders; some Windows-only code paths in the port
   are still marked unverified in the runbook.
-- **iOS** — builds and deploys, but discovery has **not** been validated against real
-  hardware on a real device. The simulator cannot test it, because the network
-  behaviour is the whole risk. Treat iOS as unproven.
+- **iOS** — validated on a real iPhone on 2026-12-05 with TestFlight build 4.0.2. A scan
+  found two Nyquist boards in about 3 s after the user allowed the Local Network prompt.
+  The app connected, then streamed and recorded 16 channels at 100 Hz. One case is not
+  tested yet: a user who dismisses or denies the Local Network prompt (#104).
 
 This is a port in progress, not a finished rewrite. Expect rough edges: some code paths
 still throw `NotImplementedException`, and `// @port:` markers throughout the source
