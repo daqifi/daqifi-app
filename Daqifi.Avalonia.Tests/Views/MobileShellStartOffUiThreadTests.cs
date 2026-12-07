@@ -46,7 +46,7 @@ public sealed class MobileShellStartOffUiThreadTests : IDisposable
     private readonly CapturingTransport _transport = new();
     private readonly GatedCapabilityCoreDevice _core;
     private readonly ShellTestDevice _device;
-    private readonly MobileShellViewModel _shell = new();
+    private readonly MobileShellViewModel _shell = new() { StreamingFrequencyMemory = TestSettings.Private() };
     private readonly CountingRecorder _recorder = new();
     private readonly HandPumpedContext _uiThread = new();
     private ProfilesPaneViewModel? _profilesTab;
