@@ -124,6 +124,7 @@ internal static partial class HeadlessBench
         }
 
         shell.PropertyChanged += Watch;
+        Task? flashRun = null;
         try
         {
             // Setup, not the check: CONN-USB is the row about connecting.
@@ -219,6 +220,7 @@ internal static partial class HeadlessBench
             var noticesBefore = shell.NotificationList.ToList();
             sw.Restart();
             shell.FirmwareUpdateConfirm.AffirmativeCommand.Execute(null);
+            flashRun = run;
             string? dialogText = null;
             var completed = PumpUntil(() =>
             {
@@ -228,14 +230,35 @@ internal static partial class HeadlessBench
             var runSeconds = sw.Elapsed.TotalSeconds;
             dialogText ??= TakeDialogText(main);
 
-            var works = completed && maxPic32 == 100 && !shell.HasErrorOccured && shell.IsUploadComplete;
+            // The two phases, judged apart (#329). A release run writes the PIC32 image, then runs the
+            // WiFi-module step, and sets IsUploadComplete only after both; a WiFi failure therefore
+            // also raises HasErrorOccured and leaves IsUploadComplete false. So the PIC32 phase is
+            // judged by the bar at 100 % and by the run having moved on: to the WiFi step, which the
+            // coordinator starts only after the write has returned, or (no WiFi step) to a clean end.
+            // "Reading the WiFi settings" is the read after both phases, not the WiFi step.
+            var wifiStarted = statuses.Any(s => s.Contains("WiFi", StringComparison.Ordinal) && s != ReadingWifiSettingsStatus);
+            var pic32Done = maxPic32 == 100 && (wifiStarted || (!shell.HasErrorOccured && shell.IsUploadComplete));
+            var works = completed && pic32Done;
             Step(2, "FW-UPDATE", "works", works,
-                 $"run {(completed ? "ended" : "still running")} after {runSeconds:F1} s; PIC32 bar peak {maxPic32} %; " +
+                 $"run {(completed ? "ended" : $"STILL RUNNING at the {FirmwareRunTimeout.TotalMinutes:F0}-minute limit")} after {runSeconds:F1} s; " +
+                 $"PIC32 bar peak {maxPic32} %; PIC32 complete={pic32Done}; WiFi step reached={wifiStarted}; " +
                  $"HasErrorOccured={shell.HasErrorOccured}; IsUploadComplete={shell.IsUploadComplete}; " +
                  $"dialog: {dialogText ?? "none"}; status lines: {string.Join(" > ", statuses)}",
                  Capture(main, "fw-03-after"), runSeconds);
 
-            ReportWifiStep(works, maxWifi, statuses);
+            if (!completed)
+            {
+                // A read-back during a write is no read-back, and a disconnect or an exit can break
+                // the write the timeout is reporting. Wait for the run instead; see WaitForFirmwareRun.
+                Emit(2, "FW-UPDATE", "wifi", "not-run", "the update had not ended when the time limit passed");
+                Emit(2, "FW-UPDATE", "persists", "not-run", "the update had not ended when the time limit passed");
+                var late = WaitForFirmwareRun(run, main);
+                Console.WriteLine($"[WARN] FW-UPDATE: the update ended {sw.Elapsed.TotalSeconds:F0} s after UPDATE; " +
+                                  $"HasErrorOccured={shell.HasErrorOccured}; IsUploadComplete={shell.IsUploadComplete}; dialog: {late ?? "none"}");
+                return;
+            }
+
+            ReportWifiStep(pic32Done, wifiStarted, maxWifi, shell.HasErrorOccured, dialogText, statuses);
 
             // persists: the board, not the app's object. The coordinator copies the version it read
             // after the restart onto the device object, so only a fresh connection is a read-back.
@@ -258,18 +281,50 @@ internal static partial class HeadlessBench
         }
         finally
         {
+            // Also for an exception thrown while the write runs: never disconnect or shut down under it.
+            WaitForFirmwareRun(flashRun, main);
             shell.PropertyChanged -= Watch;
             StopAndDisconnect(shell);
             EmitSetupReconnectSummary();
         }
     }
 
+    /// <summary>The status line of the WiFi-settings read after both phases
+    /// (<c>FirmwareUpdateCoordinator.ReadingWifiSettingsStatus</c>, which is internal).</summary>
+    private const string ReadingWifiSettingsStatus = "Reading the WiFi settings of the device...";
+
+    /// <summary>
+    /// Pumps until <paramref name="run"/> has ended, however long that takes, and returns the text of
+    /// a dialog that opened meanwhile. A no-op for a run that has ended or never started. The rig does
+    /// not cancel: a cancel in the middle of a PIC32 write leaves the board in its bootloader, and that
+    /// choice belongs to the person who attends the flash, not to a timer. It also never disconnects
+    /// or exits under a write, which could break the write.
+    /// </summary>
+    private static string? WaitForFirmwareRun(Task? run, Window main)
+    {
+        if (run is null || run.IsCompleted) { return null; }
+        string? dialogText = null;
+        Console.WriteLine("[WARN] FW-UPDATE: the update is still running. The rig waits for it to end before it " +
+                          "disconnects or exits. Do not unplug the board.");
+        while (!PumpUntil(() =>
+               {
+                   dialogText ??= TakeDialogText(main);
+                   return run.IsCompleted;
+               }, TimeSpan.FromMinutes(1)))
+        {
+            Console.WriteLine("[WARN] FW-UPDATE: still waiting for the update to end.");
+        }
+        return dialogText ?? TakeDialogText(main);
+    }
+
     /// <summary>
     /// FW-UPDATE/wifi. A <c>.hex</c> upload is PIC32-only by design (#599), and off Windows the app
     /// skips an outdated or unreadable WINC module and says so (#330) — both are <c>not-run</c>, not a
-    /// failure. A module that is already current fills the WiFi bar without a flash.
+    /// failure. A module that is already current fills the WiFi bar without a flash. Once the WiFi
+    /// step has started, an error belongs to the WiFi step (or to the settings read after it, which the
+    /// dialog names), never to the PIC32 write.
     /// </summary>
-    private static void ReportWifiStep(bool pic32Worked, int maxWifi, List<string> statuses)
+    private static void ReportWifiStep(bool pic32Done, bool wifiStarted, int maxWifi, bool errored, string? dialogText, List<string> statuses)
     {
         var wifiLines = statuses.Where(s => s.Contains("WiFi", StringComparison.Ordinal)).ToList();
         var said = wifiLines.Count == 0 ? "no WiFi status line" : string.Join(" > ", wifiLines);
@@ -277,9 +332,13 @@ internal static partial class HeadlessBench
         {
             Emit(2, "FW-UPDATE", "wifi", "not-run", "a .hex upload is PIC32-only; the app runs the WiFi-module step only for a release (#599)");
         }
-        else if (!pic32Worked)
+        else if (!pic32Done)
         {
-            Emit(2, "FW-UPDATE", "wifi", "not-run", $"the PIC32 step did not complete, so the result of the WiFi step is not known; {said}");
+            Emit(2, "FW-UPDATE", "wifi", "not-run", $"the PIC32 step did not complete, so the WiFi step did not run; {said}");
+        }
+        else if (!wifiStarted)
+        {
+            Emit(2, "FW-UPDATE", "wifi", "not-run", $"the app ran no WiFi step (a device with no separate WiFi module skips it); {said}");
         }
         else if (statuses.Contains(FirmwareUpdateCoordinator.WifiFlashUnavailableMessage))
         {
@@ -287,7 +346,8 @@ internal static partial class HeadlessBench
         }
         else
         {
-            Step(2, "FW-UPDATE", "wifi", maxWifi == 100, $"WiFi bar peak {maxWifi} %; {said}", null);
+            Step(2, "FW-UPDATE", "wifi", maxWifi == 100 && !errored,
+                 $"WiFi bar peak {maxWifi} %; HasErrorOccured={errored}; dialog: {dialogText ?? "none"}; {said}", null);
         }
     }
 
