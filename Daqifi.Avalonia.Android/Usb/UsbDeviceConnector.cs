@@ -24,6 +24,7 @@ using Daqifi.Desktop;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Device.UsbDevice;
 using Daqifi.Desktop.Models;
+using DaqifiUsbIds = Daqifi.Core.Device.Discovery.DaqifiUsbIds;
 
 namespace Daqifi.Avalonia.Android.Usb;
 
@@ -33,14 +34,9 @@ namespace Daqifi.Avalonia.Android.Usb;
 /// </summary>
 public static class UsbDeviceConnector
 {
-    /// <summary>Microchip vendor id (0x04D8) reported by the DAQiFi CDC device.</summary>
-    public const int DaqifiVendorId = 0x04D8;   // 1240
-
-    /// <summary>DAQiFi "Nyquist" product id (0xF794).</summary>
-    public const int DaqifiProductId = 0xF794;  // 63380
-
     /// <summary>
-    /// Returns the first attached DAQiFi USB device (matching VID/PID), or null when none is
+    /// Returns the first attached DAQiFi USB device (Core's <see cref="DaqifiUsbIds.VendorId"/> and
+    /// <see cref="DaqifiUsbIds.CdcProductId"/>), or null when none is
     /// present. Note: the firmware exposes no per-unit USB iSerial, so multiple units are
     /// indistinguishable here — disambiguate with <c>*IDN?</c> over the link, not USB iSerial.
     /// </summary>
@@ -56,7 +52,7 @@ public static class UsbDeviceConnector
 
         foreach (var device in deviceList.Values)
         {
-            if (device.VendorId == DaqifiVendorId && device.ProductId == DaqifiProductId)
+            if (device.VendorId == DaqifiUsbIds.VendorId && device.ProductId == DaqifiUsbIds.CdcProductId)
             {
                 return device;
             }

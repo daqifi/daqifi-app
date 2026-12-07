@@ -56,15 +56,17 @@ public static class FirmwareFailureClassifier
     /// <see cref="FirmwareUpdateException.Operation"/>. That property carries whatever text Core
     /// passed to its last <c>TransitionToState</c> call — free-form prose with no published
     /// constant, so matching it would silently stop working the first time Core reworded a log line.
-    /// The failed state alone is exact, because the two post-flash reconnect states are disjoint
-    /// across the two flows:
+    /// Each flow has its own structural answer:
     /// </para>
     /// <list type="bullet">
     /// <item><description>
-    /// <b>PIC32</b> — <see cref="FirmwareUpdateState.JumpingToApplication"/> is the LAST step and is entered
-    /// only after erase + program + CRC-verify all succeeded, so the firmware is already installed.
-    /// <see cref="FirmwareUpdateState.Verifying"/> on this image is the CRC check, a real failure
-    /// ("the device's flash CRC did not match"), and is intentionally NOT downgraded.
+    /// <b>PIC32</b> — Core's own <see cref="FirmwareUpdateException.FlashCondition"/>:
+    /// <see cref="Pic32FlashCondition.ProgrammedNotConfirmed"/> means erase + program + CRC-verify all
+    /// succeeded and only the return to the application is unconfirmed. Core gives it for a failure in
+    /// <see cref="FirmwareUpdateState.JumpingToApplication"/>, but it decides from what the run did to
+    /// the flash first: after a cleanup re-erase it reports a clean bootloader instead, because the
+    /// firmware is then no longer on the board. The app used to test the state itself (issue #923).
+    /// A failure in <see cref="FirmwareUpdateState.Verifying"/> is the CRC check, a real failure.
     /// </description></item>
     /// <item><description>
     /// <b>WiFi module</b> — <see cref="FirmwareUpdateState.ReconnectingAfterFlash"/> is entered at
@@ -98,8 +100,8 @@ public static class FirmwareFailureClassifier
     {
         ArgumentNullException.ThrowIfNull(exception);
 
-        return exception.FailedState is FirmwareUpdateState.JumpingToApplication
-            or FirmwareUpdateState.ReconnectingAfterFlash;
+        return exception.FlashCondition == Pic32FlashCondition.ProgrammedNotConfirmed
+            || exception.FailedState == FirmwareUpdateState.ReconnectingAfterFlash;
     }
 
     /// <summary>
