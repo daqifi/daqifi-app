@@ -142,6 +142,28 @@ public sealed class SdCardCsvExportTests : IDisposable
         Assert.False(File.Exists(path));
     }
 
+    /// <summary>
+    /// A log whose every reading is NaN holds readings, not nothing: the result says how many were
+    /// left out, so the pane does not call it empty (review of PR #939). No file is written.
+    /// </summary>
+    [Fact]
+    public async Task A_log_of_NaN_readings_writes_no_file_and_says_why()
+    {
+        var device = DeviceFor(Case.Ai5Recorded);
+        device.OnDownload = (name, _) => Task.FromResult(Downloaded(name, WriteLog(TempLogPath(), analogPerEntry: 1, nan: true)));
+        var path = Path.Combine(_directory, "nan.csv");
+
+        var result = await Exporter().ExportAsync(device, FileName, path, null, CancellationToken.None);
+
+        Assert.False(result.SessionPersisted);
+        Assert.Equal(0, result.SamplesImported);
+        Assert.Equal(TimePoints, result.ReadingsDropped);
+        Assert.False(File.Exists(path));
+        Assert.Equal(
+            $"Every reading in {FileName} was NaN (it had no numeric value), so no CSV was written.",
+            DeviceLogsViewModel.DescribeCsvExport(FileName, "nan.csv", written: false, result).Message);
+    }
+
     #region Helpers
 
     private RecordingStreamingDevice DeviceFor(Case @case)
@@ -180,9 +202,10 @@ public sealed class SdCardCsvExportTests : IDisposable
 
     /// <summary>
     /// A protobuf log as firmware 3.9.1 writes it: the sd_metadata frame stating this test's serial,
-    /// then entries of <paramref name="analogPerEntry"/> raw values 42 MHz ticks apart.
+    /// then entries of <paramref name="analogPerEntry"/> raw values 42 MHz ticks apart. With
+    /// <paramref name="nan"/>, each value is a NaN on the float leg instead.
     /// </summary>
-    internal static string WriteLog(string path, int analogPerEntry, int timePoints = TimePoints)
+    internal static string WriteLog(string path, int analogPerEntry, int timePoints = TimePoints, bool nan = false)
     {
         using var stream = File.Create(path);
         new DaqifiOutMessage
@@ -200,7 +223,14 @@ public sealed class SdCardCsvExportTests : IDisposable
             var message = new DaqifiOutMessage { MsgTimeStamp = (uint)((i + 1) * 420_000) };
             for (var k = 0; k < analogPerEntry; k++)
             {
-                message.AnalogInData.Add(1000 + 100 * i + k);
+                if (nan)
+                {
+                    message.AnalogInDataFloat.Add(float.NaN);
+                }
+                else
+                {
+                    message.AnalogInData.Add(1000 + 100 * i + k);
+                }
             }
 
             message.WriteDelimitedTo(stream);

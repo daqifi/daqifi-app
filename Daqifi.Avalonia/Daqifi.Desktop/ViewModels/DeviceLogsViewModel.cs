@@ -1153,30 +1153,44 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                     BusyMessage = $"Exporting {file.FileName}... {p.SamplesProcessed:N0} samples";
                 });
 
-                // The writer stages the CSV and copies it into the picked file only when it is
-                // complete, and removes a file the picker created if nothing was written. It logs
-                // and swallows a failure of the callback, so the callback keeps the exception for
-                // the classifier below.
                 SdCardImportResult? result = null;
-                Exception? failure = null;
-                var written = await new StorageExportWriter(_logger).WriteAsync(destination, staging =>
+                bool written;
+                if (LocalPathOf(destination) is { } localPath)
                 {
-                    try
+                    // A local file (the desktop): the exporter writes the CSV beside it and renames
+                    // it over the file only when it is complete (#236), so a failure keeps a file
+                    // the user picked to replace (review of PR #939). The picked file's stream
+                    // would truncate it before the first byte.
+                    result = await Task.Run(() => _csvExporter.ExportAsync(
+                        device, file.FileName, localPath, progress, CancellationToken.None));
+                    written = result.SessionPersisted;
+                }
+                else
+                {
+                    // A file with no usable path (Android, iOS). The writer stages the CSV and copies
+                    // it into the picked file only when it is complete, and removes a file the
+                    // picker created if nothing was written. It logs and swallows a failure of the
+                    // callback, so the callback keeps the exception for the classifier below.
+                    Exception? failure = null;
+                    written = await new StorageExportWriter(_logger).WriteAsync(destination, staging =>
                     {
-                        result = _csvExporter.ExportAsync(device, file.FileName, staging, progress, CancellationToken.None)
-                            .GetAwaiter().GetResult();
-                        return result.SessionPersisted;
-                    }
-                    catch (Exception ex)
-                    {
-                        failure = ex;
-                        return false;
-                    }
-                });
+                        try
+                        {
+                            result = _csvExporter.ExportAsync(device, file.FileName, staging, progress, CancellationToken.None)
+                                .GetAwaiter().GetResult();
+                            return result.SessionPersisted;
+                        }
+                        catch (Exception ex)
+                        {
+                            failure = ex;
+                            return false;
+                        }
+                    });
 
-                if (failure != null)
-                {
-                    ExceptionDispatchInfo.Throw(failure);
+                    if (failure != null)
+                    {
+                        ExceptionDispatchInfo.Throw(failure);
+                    }
                 }
 
                 await ReportImportOutcome(DescribeCsvExport(file.FileName, destination.Name, written, result));
@@ -1211,9 +1225,24 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     {
         if (result is not { SessionPersisted: true })
         {
-            // An empty log: nothing went wrong, so it is not red (see DescribeImport).
-            return new ImportOutcome(
-                "Export Complete", $"{fileName} holds no samples, so no CSV was written.", IsFailure: false, IsExport: true);
+            // The import's own sentence names the session list, which a CSV export never touches,
+            // so the cases are worded here (review of PR #939).
+            if (result is { SamplesImported: > 0 })
+            {
+                // The samples were read, but the private session could not be finished: a fault on
+                // this computer, not on the board or the log.
+                return new ImportOutcome(
+                    "Export Failed",
+                    $"Could not export {fileName}. Its samples were read, but this computer could not finish processing them, so no CSV was written. " +
+                    "Make sure that the computer has free disk space, then try again.",
+                    IsFailure: true, IsExport: true);
+            }
+
+            // Nothing went wrong, the log held nothing to write, so it is not red (see DescribeImport).
+            var why = result is { ReadingsDropped: > 0 }
+                ? $"Every reading in {fileName} was NaN (it had no numeric value)"
+                : $"{fileName} holds no samples";
+            return new ImportOutcome("Export Complete", $"{why}, so no CSV was written.", IsFailure: false, IsExport: true);
         }
 
         if (!written)
@@ -1248,8 +1277,8 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
     /// <summary>
     /// Opens the save picker for a CSV export; a test replaces it. Returns <c>null</c> when the user
-    /// cancels. The picked file can have no local path (Android, iOS), so it is written through its
-    /// own stream (<see cref="StorageExportWriter"/>).
+    /// cancels. The picked file can have no usable local path (Android, iOS), so it is then written
+    /// through its own stream (<see cref="StorageExportWriter"/>); see <see cref="LocalPathOf"/>.
     /// </summary>
     internal Func<string, Task<IStorageFile?>> PickCsvFile { get; set; }
 
@@ -1277,6 +1306,15 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             ],
         });
     }
+
+    /// <summary>
+    /// The path the CSV can be written to directly, or <c>null</c> to write through the picked
+    /// file's stream; a test replaces it. A path only on the desktop: on iOS a picked file outside
+    /// the sandbox has a path that the app may not open outside the file's security scope (#587),
+    /// and on Android a pick has none.
+    /// </summary>
+    internal Func<IStorageFile, string?> LocalPathOf { get; set; } = file =>
+        OperatingSystem.IsIOS() || OperatingSystem.IsAndroid() ? null : file.TryGetLocalPath();
 
     private readonly SdCardCsvExporter _csvExporter;
 

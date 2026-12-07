@@ -761,6 +761,7 @@ public class SdCardSessionImporter : ISdCardSessionImporter
             TimestampQuality = timestampQuality,
             SamplesImported = samplesProcessed,
             ChannelCount = channelCount,
+            ReadingsDropped = readingsDropped,
             SessionPersisted = sessionPersisted,
             OutcomeGuidance = outcomeGuidance
         };
@@ -1553,6 +1554,12 @@ public sealed class SdCardImportResult
     /// sample per channel per time point. Downstream addition (#777).
     /// </summary>
     public int ChannelCount { get; init; }
+
+    /// <summary>
+    /// How many readings the import left out because they were NaN (#412). Downstream addition, so
+    /// the SD card CSV export can tell a log of NaN readings from an empty one (#334).
+    /// </summary>
+    public long ReadingsDropped { get; init; }
 
     /// <summary>
     /// Whether <see cref="Session"/> is a finished row in the database. Downstream addition.

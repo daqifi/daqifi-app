@@ -53,8 +53,8 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
     }
 
     /// <summary>
-    /// The user's path: CSV, a picked file, and the file holds the log; the notice and the dialog say
-    /// what was written, as an export.
+    /// The user's path on a phone (a picked file with no usable path): CSV, a picked file, and the
+    /// file holds the log; the notice and the dialog say what was written, as an export.
     /// </summary>
     [Fact]
     public async Task The_CSV_button_writes_the_log_to_the_picked_file()
@@ -63,6 +63,7 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
         var vm = await OpenPane();
         var destination = Path.Combine(_directory, "picked.csv");
         vm.PickCsvFile = name => Pick(name, destination);
+        vm.LocalPathOf = _ => null;
 
         await vm.ExportFileToCsvCommand.ExecuteAsync(vm.DeviceFiles.Single());
 
@@ -76,6 +77,65 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
         Assert.Equal([("Export Complete", vm.ImportOutcomeMessage)], _dialogs.Shown);
         Assert.False(vm.IsBusy);
         Assert.Same(device, vm.SelectedDevice);
+    }
+
+    /// <summary>
+    /// On the desktop the CSV replaces a picked file only once it is complete, by the exporter's
+    /// rename (#236), never through the picked file's stream, which truncates the file before the
+    /// first byte and lost it when a later write failed (review of PR #939). The stream here fails
+    /// as a full disk would, on flush.
+    /// </summary>
+    [Fact]
+    public async Task On_the_desktop_the_CSV_replaces_a_picked_file_without_its_stream()
+    {
+        Usb();
+        var vm = await OpenPane();
+        var destination = Path.Combine(_directory, "earlier.csv");
+        File.WriteAllText(destination, PreviousCsv);
+        vm.PickCsvFile = _ => Task.FromResult<IStorageFile?>(FailingFlushStorageFile.Create(destination));
+        vm.LocalPathOf = _ => destination;
+
+        await vm.ExportFileToCsvCommand.ExecuteAsync(vm.DeviceFiles.Single());
+
+        Assert.False(vm.ImportOutcomeIsFailure, vm.ImportOutcomeMessage);
+        var lines = File.ReadLines(destination).Where(line => line.Length > 0).ToList();
+        Assert.Equal(13, lines.Count);
+        Assert.Contains(",AI0 (V)", lines[0]);
+        Assert.Empty(Directory.GetFiles(_directory, "daqifi-exporting-*"));
+    }
+
+    /// <summary>
+    /// On the desktop an export that fails keeps the file the user picked to replace, byte for byte.
+    /// Here the folder refuses the staged CSV, as a full or read-only disk would.
+    /// </summary>
+    [EnforcedReadOnlyDirectoryFact("Needs a folder that refuses a new file, so the export fails after the download.")]
+    public async Task On_the_desktop_a_failed_export_keeps_the_picked_file()
+    {
+        if (OperatingSystem.IsWindows()) { Assert.Fail("No UnixFileMode on Windows."); return; }
+        Usb();
+        var vm = await OpenPane();
+        var folder = Path.Combine(_directory, "locked");
+        Directory.CreateDirectory(folder);
+        var destination = Path.Combine(folder, "earlier.csv");
+        File.WriteAllText(destination, PreviousCsv);
+        File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        try
+        {
+            vm.PickCsvFile = _ => Task.FromResult<IStorageFile?>(FailingFlushStorageFile.Create(destination));
+            vm.LocalPathOf = _ => destination;
+
+            await vm.ExportFileToCsvCommand.ExecuteAsync(vm.DeviceFiles.Single());
+
+            Assert.Equal(1, _downloads);
+            Assert.True(vm.ImportOutcomeIsFailure);
+            Assert.StartsWith($"Could not export {TheFile}.", vm.ImportOutcomeMessage);
+            Assert.Equal(PreviousCsv, File.ReadAllText(destination));
+            Assert.Equal([destination], Directory.GetFiles(folder));
+        }
+        finally
+        {
+            File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
     }
 
     /// <summary>A cancelled picker downloads nothing and says nothing.</summary>
@@ -129,6 +189,7 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
         var destination = Path.Combine(_directory, "failed.csv");
         File.WriteAllText(destination, string.Empty); // what the Android and iOS pickers leave
         vm.PickCsvFile = name => Pick(name, destination);
+        vm.LocalPathOf = _ => null;
 
         await vm.ExportFileToCsvCommand.ExecuteAsync(vm.DeviceFiles.Single());
 
@@ -162,6 +223,19 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
         Assert.False(empty.IsFailure);
         Assert.Equal($"{TheFile} holds no samples, so no CSV was written.", empty.Message);
 
+        var nan = DeviceLogsViewModel.DescribeCsvExport(TheFile, "a.csv", written: false,
+            Result(persisted: false, samples: 0, dropped: 5));
+        Assert.False(nan.IsFailure);
+        Assert.Equal($"Every reading in {TheFile} was NaN (it had no numeric value), so no CSV was written.", nan.Message);
+
+        // The samples were read but the private session could not be finished: this computer's fault.
+        var unfinished = DeviceLogsViewModel.DescribeCsvExport(TheFile, "a.csv", written: false,
+            Result(persisted: false, samples: 24, guidance: "The samples were imported, but the session could not be recorded as finished."));
+        Assert.True(unfinished.IsFailure);
+        Assert.Equal("Export Failed", unfinished.Title);
+        Assert.StartsWith($"Could not export {TheFile}. Its samples were read, but this computer could not finish", unfinished.Message);
+        Assert.DoesNotContain("session", unfinished.Message);
+
         var unwritten = DeviceLogsViewModel.DescribeCsvExport(TheFile, "a.csv", written: false, Result(persisted: true, samples: 24));
         Assert.True(unwritten.IsFailure);
         Assert.StartsWith("Could not write a.csv. Nothing was saved.", unwritten.Message);
@@ -173,10 +247,45 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
             $"Exported {TheFile} to a.csv — 24 samples from 2 channels.\n\n{SdCardSessionImporter.CalibrationUnknownRawCounts}",
             raw.Message);
 
-        Assert.All([empty, unwritten, raw], outcome => Assert.True(outcome.IsExport));
+        Assert.All([empty, nan, unfinished, unwritten, raw], outcome => Assert.True(outcome.IsExport));
     }
 
     #region Helpers
+
+    private const string PreviousCsv = "Local time,AI0 (V)\n2026-12-01 09:00:00,1.25\n";
+
+    /// <summary>
+    /// A picked local file whose write stream truncates the file, as every provider's does, and then
+    /// fails on flush, as a full disk does.
+    /// </summary>
+    public class FailingFlushStorageFile : System.Reflection.DispatchProxy
+    {
+        private string _path = string.Empty;
+
+        public static IStorageFile Create(string path)
+        {
+            var file = Create<IStorageFile, FailingFlushStorageFile>();
+            ((FailingFlushStorageFile)(object)file)._path = path;
+            return file;
+        }
+
+        protected override object? Invoke(System.Reflection.MethodInfo? targetMethod, object?[]? args) => targetMethod?.Name switch
+        {
+            "get_Name" => Path.GetFileName(_path),
+            "OpenWriteAsync" => Task.FromResult<Stream>(new FailingFlushStream(_path)),
+            "GetBasicPropertiesAsync" => Task.FromResult(new StorageItemProperties(
+                File.Exists(_path) ? (ulong)new FileInfo(_path).Length : null)),
+            "DeleteAsync" => Task.Run(() => File.Delete(_path)),
+            "Dispose" => null,
+            _ => throw new NotSupportedException($"The export test double does not implement {targetMethod?.Name}."),
+        };
+
+        private sealed class FailingFlushStream(string path) : FileStream(path, FileMode.Create, FileAccess.Write)
+        {
+            public override Task FlushAsync(CancellationToken cancellationToken) =>
+                Task.FromException(new IOException("No space left on device"));
+        }
+    }
 
     private RecordingStreamingDevice Usb(ConnectionType connectionType = ConnectionType.Usb)
     {
@@ -237,8 +346,10 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
         return Task.FromResult<IStorageFile?>(MobileShellRecordTests.LocalStorageFile.Create(path));
     }
 
-    private static SdCardImportResult Result(bool persisted, long samples, int channels = 1, string guidance = "") => new()
+    private static SdCardImportResult Result(
+        bool persisted, long samples, int channels = 1, string guidance = "", long dropped = 0) => new()
     {
+        ReadingsDropped = dropped,
         Session = new Daqifi.Desktop.Logger.LoggingSession(1, "SD Import - x"),
         SamplesImported = samples,
         ChannelCount = channels,
