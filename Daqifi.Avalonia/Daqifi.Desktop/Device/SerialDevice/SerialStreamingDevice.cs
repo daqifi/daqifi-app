@@ -77,6 +77,19 @@ public class SerialStreamingDevice : AbstractStreamingDevice, IWifiChipInfoProvi
     // @port-divergence: upstream is Windows-only, where the open itself refuses a held port.
     internal Func<string, IReadOnlyList<string>> FindOtherPortHolders { get; set; } =
         SerialPortHolderCheck.FindOtherHolders;
+
+    private string? _portBusyHint;
+
+    /// <summary>
+    /// Which other program has this device's port open while the USB tab lists the device, or null
+    /// (#902). The connection dialog sets it after its discovery passes and shows it on the row.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    public string? PortBusyHint
+    {
+        get => _portBusyHint;
+        set => SetProperty(ref _portBusyHint, value);
+    }
     #endregion
 
     #region Constructor

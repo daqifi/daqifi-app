@@ -371,10 +371,13 @@
                                  ItemContainerTheme="{StaticResource TileListBoxItem}">
                             <ListBox.ItemTemplate>
                                 <DataTemplate x:DataType="serialDevice:SerialStreamingDevice">
-                                    <Grid Height="74" ColumnDefinitions="3,*"
+                                    <!-- MinHeight, not Height: the busy-port hint row below
+                                         makes the tile taller only while it shows (#902). -->
+                                    <Grid MinHeight="74" ColumnDefinitions="3,*"
                                           AutomationProperties.AutomationId="{Binding Name}">
                                         <Rectangle Grid.Column="0" Fill="{StaticResource StripeUsb}"/>
-                                        <Grid Grid.Column="1" Margin="14,10,14,10" ColumnDefinitions="*,Auto">
+                                        <Grid Grid.Column="1" Margin="14,10,14,10" ColumnDefinitions="*,Auto"
+                                              RowDefinitions="*,Auto">
                                             <StackPanel Grid.Column="0" VerticalAlignment="Center">
                                                 <TextBlock Text="{Binding DiscoveryLabel}"
                                                            FontFamily="Consolas" FontSize="15" FontWeight="Medium"
@@ -397,6 +400,15 @@
                                                            FontSize="9" Foreground="{StaticResource TextTertiary}"
                                                            HorizontalAlignment="Right"/>
                                             </StackPanel>
+                                            <!-- Another program opened this port after the search
+                                                 found the device (#902). -->
+                                            <TextBlock Grid.Row="1" Grid.ColumnSpan="2"
+                                                       Text="{Binding PortBusyHint}"
+                                                       AutomationProperties.AutomationId="PortBusyHint"
+                                                       IsVisible="{Binding PortBusyHint, Converter={StaticResource NotNullToVis}}"
+                                                       Foreground="{StaticResource StatusAmber}"
+                                                       FontSize="10" Margin="0,6,0,0"
+                                                       TextWrapping="Wrap"/>
                                         </Grid>
                                     </Grid>
                                 </DataTemplate>
