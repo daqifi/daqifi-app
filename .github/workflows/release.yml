@@ -34,7 +34,21 @@ name: Release
 #   Daqifi.App-<version>-linux-full.nupkg   the package the in-app updater downloads
 #   releases.linux.json, RELEASES-linux     the feed for the "linux" channel
 #
-# macOS is not here yet: it needs notarisation first (#350, tracked on #344).
+# And for macOS (#350), one signed and notarized app per Mac CPU, each on a Velopack channel
+# named after its RID, the way win-arm64 has its own:
+#
+#   DAQiFi-<version>-osx-arm64.zip                 the app: unzip it, move DAQiFi.app to
+#   DAQiFi-<version>-osx-x64.zip                   Applications, open it
+#   Daqifi.App-<version>-osx-arm64-full.nupkg      the packages the in-app updater downloads
+#   Daqifi.App-<version>-osx-x64-full.nupkg
+#   releases.osx-arm64.json, RELEASES-osx-arm64    the feeds for the "osx-arm64" and
+#   releases.osx-x64.json, RELEASES-osx-x64        "osx-x64" channels
+#
+# No macOS copy was installed before, so neither Mac RID needs Velopack's default "osx" channel.
+# There is no .pkg installer: a .pkg needs a "Developer ID Installer" certificate, and the
+# release environment holds only the "Developer ID Application" one. An unsigned .pkg is
+# refused by Gatekeeper, so the zip is the download. A macOS package is never unsigned: the
+# job fails, and attaches nothing, when a signing secret is missing.
 #
 # When a stable (not pre-release) release is published, winget.yml sends its MSI to the
 # WinGet community repository (#481).
@@ -223,7 +237,8 @@ jobs:
         run: dotnet restore Daqifi.Avalonia.Desktop/Daqifi.Avalonia.Desktop.csproj
 
       # -p:Version carries the full tag version, prerelease suffix included, into every
-      # assembly. The update service reads it back (a '-' means "follow prereleases"), and so
+      # assembly. The update service reads it back (a '-' means "follow prereleases" until the
+      # user sets "Receive beta updates" in Settings, #349), and so
       # do the in-app version text and the Sentry release.
       #
       # One self-contained publish per RID, each into publish/<rid>. ReadyToRun for win-arm64 is
@@ -503,6 +518,286 @@ jobs:
     with:
       ref: ${{ needs.version.outputs.sha }}
       version: ${{ needs.version.outputs.version }}
+
+  # The signed and notarized macOS apps (#350). It runs beside the Windows job and uploads its
+  # files as the artifact macos-<version>; macos-release attaches them.
+  macos:
+    name: macOS app
+    needs: version
+    runs-on: macos-latest
+    # Apple can take a long time to notarize. Two submissions usually take minutes.
+    timeout-minutes: 90
+    # The Developer ID certificate and the notarization key are secrets of this environment,
+    # which only main and v* tags can use (see the windows job).
+    environment: release
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      # The Mac RIDs. Each must be in RuntimeIdentifiers in Daqifi.Avalonia.Desktop.csproj and
+      # Daqifi.Avalonia.csproj. Each packs on a channel with its own name.
+      MACOS_RIDS: osx-arm64 osx-x64
+      NOTARY_PROFILE: daqifi-notary
+    steps:
+      # First, before minutes of build: a macOS package must never ship unsigned (#350), so a
+      # missing secret stops the job here and nothing for macOS is attached. The Windows and
+      # Linux files are not affected.
+      - name: The signing and notarization secrets are set
+        env:
+          APPLE_DEVELOPER_ID_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_P12_BASE64 }}
+          APPLE_DEVELOPER_ID_P12_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_P12_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_API_KEY_P8_BASE64: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          missing=()
+          for name in APPLE_DEVELOPER_ID_P12_BASE64 APPLE_DEVELOPER_ID_P12_PASSWORD APPLE_SIGNING_IDENTITY \
+                      APPLE_TEAM_ID APPLE_API_KEY_P8_BASE64 APPLE_API_KEY_ID APPLE_API_ISSUER_ID; do
+            if [ -z "${!name}" ]; then missing+=("${name}"); fi
+          done
+          if [ "${#missing[@]}" -ne 0 ]; then
+            echo "::error::The release environment has no ${missing[*]}. The macOS apps must be signed and notarized, so none is built or attached. Add the secrets and re-run this job."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.version.outputs.sha }}
+
+      # From global.json, never a floating 10.0.x: the SDK patch decides package versions the
+      # lock files record (see build.yml and #107).
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - name: Verify locked-mode restore is armed
+        run: |
+          set -euo pipefail
+          locked=$(dotnet msbuild Daqifi.Avalonia.Desktop/Daqifi.Avalonia.Desktop.csproj -getProperty:RestoreLockedMode)
+          echo "RestoreLockedMode=${locked}"
+          if [ "${locked}" != "true" ]; then
+            echo "::error::RestoreLockedMode is '${locked}', expected 'true'. A release must not resolve packages the lock files do not name."
+            exit 1
+          fi
+
+      # RID-less, like every other restore in this repo (#85); see the windows job.
+      - name: Restore
+        run: dotnet restore Daqifi.Avalonia.Desktop/Daqifi.Avalonia.Desktop.csproj
+
+      # MacAppBundle.targets turns each publish into DAQiFi.app (Info.plist, icon, the local
+      # network usage text) in bundle/<rid>. ReadyToRun for osx-x64 is cross-compiled on this
+      # arm64 runner. The apphost and the runtime must be built for the RID's CPU: vpk does not
+      # compare them with --runtime, so an arm64 publish in the x64 package would pack without
+      # an error. (Avalonia's and Skia's dylibs are universal, so they prove nothing.)
+      - name: Publish (self-contained, each Mac RID)
+        run: |
+          set -euo pipefail
+          for rid in ${MACOS_RIDS}; do
+            dotnet publish Daqifi.Avalonia.Desktop/Daqifi.Avalonia.Desktop.csproj \
+              -c Release -r "${rid}" --self-contained true --no-restore \
+              -p:Version="${VERSION}" -p:ContinuousIntegrationBuild=true \
+              -p:DaqifiMacBundleOutputDir="${RUNNER_TEMP}/bundle/${rid}" \
+              -o "${RUNNER_TEMP}/publish/${rid}"
+            macos="${RUNNER_TEMP}/bundle/${rid}/DAQiFi.app/Contents/MacOS"
+            case "${rid}" in osx-arm64) want=arm64 ;; osx-x64) want=x86_64 ;; esac
+            for f in Daqifi.Avalonia.Desktop libcoreclr.dylib; do
+              archs=$(lipo -archs "${macos}/${f}")
+              echo "${rid}: ${f}: ${archs}"
+              if [ "${archs}" != "${want}" ]; then
+                echo "::error::${f} in the ${rid} bundle is built for '${archs}', expected '${want}'."
+                exit 1
+              fi
+            done
+          done
+
+      - name: Lock files are unchanged by the build
+        run: |
+          set -euo pipefail
+          if ! git diff --exit-code -- '*packages.lock.json'; then
+            echo "::error::The release build changed a lock file. What shipped is not what main's lock files describe."
+            exit 1
+          fi
+
+      # The packer must match the library the app was built against; see linux-appimage.yml.
+      - name: Install vpk
+        run: |
+          set -euo pipefail
+          lib=$(sed -n 's/.*Include="Velopack" Version="\([^"]*\)".*/\1/p' Daqifi.Avalonia.Desktop/Daqifi.Avalonia.Desktop.csproj)
+          if [ -z "${lib}" ]; then
+            echo "::error::No Velopack PackageReference version found in Daqifi.Avalonia.Desktop.csproj."
+            exit 1
+          fi
+          echo "Velopack library and vpk ${lib}"
+          dotnet tool install --global vpk --version "${lib}"
+
+      # The Developer ID Application certificate goes into a temporary keychain that only
+      # codesign may use without a prompt, and the notarization key (an App Store Connect API
+      # key with the Developer role) is stored in the same keychain as a notarytool profile.
+      # The .p12 and .p8 files are deleted at once. store-credentials signs in to Apple, so a
+      # wrong key fails here, before the build is packed.
+      - name: Set up the signing keychain
+        env:
+          P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_P12_BASE64 }}
+          P12_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_P12_PASSWORD }}
+          SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          API_KEY_P8_BASE64: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
+          API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          # A temporary keychain: the certificate never goes into the runner's login keychain,
+          # and the last step of the job deletes it.
+          KEYCHAIN="${RUNNER_TEMP}/daqifi-signing.keychain-db"
+          echo "KEYCHAIN=${KEYCHAIN}" >> "$GITHUB_ENV"
+          password=$(openssl rand -hex 24)
+          security create-keychain -p "${password}" "${KEYCHAIN}"
+          security set-keychain-settings -lut 21600 "${KEYCHAIN}"
+          security unlock-keychain -p "${password}" "${KEYCHAIN}"
+          p12="${RUNNER_TEMP}/developer-id.p12"
+          p8="${RUNNER_TEMP}/AuthKey_${API_KEY_ID}.p8"
+          trap 'rm -f "${p12}" "${p8}"' EXIT
+          printf '%s' "${P12_BASE64}" | base64 --decode > "${p12}"
+          security import "${p12}" -k "${KEYCHAIN}" -f pkcs12 -P "${P12_PASSWORD}" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "${password}" "${KEYCHAIN}" > /dev/null
+          # In the search list too: vpk passes --keychain to codesign and notarytool submit, but
+          # not to the `notarytool log` it runs when Apple rejects a build.
+          existing=()
+          while IFS= read -r k; do existing+=("$(echo "${k}" | tr -d ' "')"); done < <(security list-keychains -d user)
+          security list-keychains -d user -s "${KEYCHAIN}" "${existing[@]}"
+          # APPLE_SIGNING_IDENTITY may be the certificate's name or its SHA-1, as codesign takes.
+          identities=$(security find-identity -v -p codesigning "${KEYCHAIN}")
+          if ! grep -qF "\"${SIGNING_IDENTITY}\"" <<< "${identities}" \
+             && ! grep -qiF ") ${SIGNING_IDENTITY} " <<< "${identities}"; then
+            echo "::error::APPLE_SIGNING_IDENTITY names no valid code-signing identity in APPLE_DEVELOPER_ID_P12_BASE64 ($(tail -n 1 <<< "${identities}"))."
+            exit 1
+          fi
+          printf '%s' "${API_KEY_P8_BASE64}" | base64 --decode > "${p8}"
+          xcrun notarytool store-credentials "${NOTARY_PROFILE}" \
+            --key "${p8}" --key-id "${API_KEY_ID}" --issuer "${API_ISSUER_ID}" --keychain "${KEYCHAIN}"
+
+      # vpk signs every binary in the bundle (codesign --deep, hardened runtime, a secure
+      # timestamp, the entitlements in macOS/DAQiFi.entitlements), adds and signs its UpdateMac,
+      # zips the app, sends it to Apple's notary service and waits, staples the ticket to the
+      # app and checks it with spctl. Then it zips the stapled app for the download and packs it
+      # into the update package. A rejection fails the step and prints Apple's log.
+      #
+      # --noInst: no .pkg, see the top of this file. --delta None: see the windows job. The
+      # bundle already has its Info.plist and icon, so vpk takes it as it is and needs neither
+      # --icon nor --bundleId.
+      - name: Pack, sign and notarize the apps
+        env:
+          SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        run: |
+          set -euo pipefail
+          for rid in ${MACOS_RIDS}; do
+            vpk pack \
+              --packId "${PACK_ID}" --packTitle "${PACK_TITLE}" --packAuthors DAQiFi \
+              --packVersion "${VERSION}" --runtime "${rid}" --channel "${rid}" \
+              --packDir "${RUNNER_TEMP}/bundle/${rid}/DAQiFi.app" --mainExe Daqifi.Avalonia.Desktop \
+              --noInst --delta None \
+              --signAppIdentity "${SIGNING_IDENTITY}" \
+              --signEntitlements Daqifi.Avalonia.Desktop/macOS/DAQiFi.entitlements \
+              --notaryProfile "${NOTARY_PROFILE}" --keychain "${KEYCHAIN}" \
+              --outputDir "${RUNNER_TEMP}/releases/${rid}"
+            ls -la "${RUNNER_TEMP}/releases/${rid}"
+          done
+
+      # A green pack step is checked, not trusted. The app is read out of the zip a user
+      # downloads, the way Archive Utility unpacks it: it must be signed by a Developer ID
+      # Application certificate of APPLE_TEAM_ID with the hardened runtime, carry a stapled
+      # ticket, be accepted by Gatekeeper, and name its own channel, because that is the feed
+      # the installed app reads (VelopackAppUpdateService asks for no channel, so Velopack
+      # uses the one vpk wrote into the bundle).
+      - name: Check the signed apps
+        env:
+          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          for rid in ${MACOS_RIDS}; do
+            check="${RUNNER_TEMP}/check/${rid}"
+            mkdir -p "${check}"
+            ditto -x -k "${RUNNER_TEMP}/releases/${rid}/${PACK_ID}-${rid}-Portable.zip" "${check}"
+            app="${check}/${PACK_TITLE}.app"
+            echo "::group::${rid}"
+            codesign --verify --deep --strict --verbose=2 "${app}"
+            details=$(codesign -dvv "${app}" 2>&1)
+            echo "${details}"
+            xcrun stapler validate "${app}"
+            spctl --assess --type execute -vv "${app}"
+            echo "::endgroup::"
+            grep -q '^Authority=Developer ID Application: ' <<< "${details}" \
+              || { echo "::error::The ${rid} app is not signed by a Developer ID Application certificate."; exit 1; }
+            grep -qx "TeamIdentifier=${TEAM_ID}" <<< "${details}" \
+              || { echo "::error::The ${rid} app is not signed by team APPLE_TEAM_ID."; exit 1; }
+            grep -q 'flags=.*(runtime)' <<< "${details}" \
+              || { echo "::error::The ${rid} app is not signed with the hardened runtime."; exit 1; }
+            grep -q "<channel>${rid}</channel>" "${app}/Contents/Resources/sq.version" \
+              || { echo "::error::The ${rid} app does not name the ${rid} channel."; exit 1; }
+            echo "${rid}: signed, notarized, stapled, accepted by Gatekeeper, channel ${rid}" >> "$GITHUB_STEP_SUMMARY"
+          done
+
+      - name: Collect the release files
+        run: |
+          set -euo pipefail
+          out="${RUNNER_TEMP}/upload"
+          mkdir -p "${out}"
+          for rid in ${MACOS_RIDS}; do
+            src="${RUNNER_TEMP}/releases/${rid}"
+            cp "${src}/${PACK_ID}-${rid}-Portable.zip" "${out}/DAQiFi-${VERSION}-${rid}.zip"
+            cp "${src}/${PACK_ID}-${VERSION}-${rid}-full.nupkg" "${out}/"
+            cp "${src}/releases.${rid}.json" "${src}/RELEASES-${rid}" "${out}/"
+          done
+          ls -la "${out}"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos-${{ needs.version.outputs.version }}
+          path: ${{ runner.temp }}/upload
+          if-no-files-found: error
+
+      - name: Delete the signing keychain
+        if: always()
+        run: if [ -n "${KEYCHAIN:-}" ]; then security delete-keychain "${KEYCHAIN}" || true; fi
+
+  # Attached after the Windows job, for the reasons given above linux-release. A failed macOS
+  # job attaches nothing for macOS and does not stop the other platforms.
+  macos-release:
+    name: Attach the macOS apps
+    needs: [version, windows, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ needs.version.outputs.tag }}
+      PRERELEASE: ${{ needs.version.outputs.prerelease }}
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: macos-${{ needs.version.outputs.version }}
+          path: ${{ runner.temp }}/upload
+
+      # The same rules as the Windows job's step of the same name: never touch a published
+      # release, and never upload to one whose prerelease flag disagrees with the tag.
+      - name: Attach to the GitHub Release
+        run: |
+          set -euo pipefail
+          ls -la "${RUNNER_TEMP}/upload"
+          state=$(gh release view "${TAG}" --json isDraft,isPrerelease -q '"\(.isDraft) \(.isPrerelease)"' | tr -d '\r')
+          draft=${state%% *}
+          existing=${state##* }
+          if [ "${draft}" != "true" ]; then
+            echo "::error::Release ${TAG} is already published, so its files are not replaced: a failed upload would break the live update feed. Ship the correction as a new version; nothing was uploaded."
+            exit 1
+          elif [ "${existing}" != "${PRERELEASE}" ]; then
+            echo "::error::Release ${TAG} has prerelease=${existing}, but the tag says prerelease=${PRERELEASE}. Fix the release's 'Set as a pre-release' box and re-run; nothing was uploaded."
+            exit 1
+          fi
+          gh release upload "${TAG}" "${RUNNER_TEMP}"/upload/* --clobber
 
   # Attached only after the Windows job, for two reasons. That job creates the draft release
   # when none exists, and two jobs that create it at the same time would race. And it has

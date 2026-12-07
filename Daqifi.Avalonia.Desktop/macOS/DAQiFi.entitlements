@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+    The entitlements of the signed macOS app (#350). release.yml gives this file to the
+    signEntitlements option of `vpk pack`, and vpk signs the bundle with the hardened
+    runtime, which notarization requires. (No double hyphen here: XML comments forbid it.)
+
+    The hardened runtime stops code that writes and runs machine code at run time. The .NET
+    runtime does that (the JIT, and tiered compilation re-JITs ReadyToRun code), so it needs
+    two exceptions:
+
+      allow-jit                          MAP_JIT memory for the JIT.
+      allow-unsigned-executable-memory   other executable memory that is not signed.
+
+    And Velopack's updater needs one:
+
+      automation.apple-events            UpdateMac runs osascript to quit the app and, for an
+                                         app in /Applications that the user cannot write,
+                                         to replace the bundle "with administrator
+                                         privileges". Velopack's own default entitlements
+                                         include it for that reason.
+
+    Not here, on purpose:
+
+      disable-library-validation         every dylib the app loads is inside the bundle and
+                                         vpk signs it with the same identity, so library
+                                         validation passes. A local build signed this way
+                                         started and ran (docs/RUNBOOK-macos-ios.md).
+      allow-dyld-environment-variables   nothing sets DYLD_* for the app.
+-->
+<plist version="1.0">
+<dict>
+	<key>com.apple.security.cs.allow-jit</key>
+	<true/>
+	<key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+	<true/>
+	<key>com.apple.security.automation.apple-events</key>
+	<true/>
+</dict>
+</plist>

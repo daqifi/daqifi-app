@@ -50,6 +50,9 @@ namespace Daqifi.Avalonia.Tests.Device.Firmware;
 [Collection(AppHostCollection.Name)]
 public class WifiFlashPlatformGateTests : IDisposable
 {
+    private static readonly string MinimumWifiVersion =
+        FirmwareUpdateServiceOptions.DefaultMinimumSupportedWifiFirmwareVersion.ToString();
+
     private readonly RecordingHost _host = new();
     private readonly RecordingDownloadService _downloads = new();
     private readonly StubUpdateService _updates = new();
@@ -319,7 +322,7 @@ public class WifiFlashPlatformGateTests : IDisposable
     public async Task A_current_module_gets_no_notice_where_the_tool_cannot_run()
     {
         var coordinator = CreateCoordinator(canFlashWifiModule: false);
-        var device = ScriptedWincDevice.Answering(FirmwareUpdateCoordinator.MinimumWifiFirmwareVersion);
+        var device = ScriptedWincDevice.Answering(MinimumWifiVersion);
 
         await coordinator.UpdateWifiModuleAsync(device, CancellationToken.None);
 
@@ -348,7 +351,7 @@ public class WifiFlashPlatformGateTests : IDisposable
 
         var notice = Assert.Single(_host.Notifications);
         Assert.Contains("19.5.4", notice.Message);
-        Assert.Contains(FirmwareUpdateCoordinator.MinimumWifiFirmwareVersion, notice.Message);
+        Assert.Contains(MinimumWifiVersion, notice.Message);
         Assert.Contains(FirmwareUpdateCoordinator.WifiFlashUnavailableMessage, notice.Message);
         Assert.Equal(device.DeviceSerialNo, notice.DeviceSerialNo);
         Assert.False(_downloads.WifiDownloadWasRequested);
@@ -370,7 +373,7 @@ public class WifiFlashPlatformGateTests : IDisposable
 
         var notice = Assert.Single(_host.Notifications);
         Assert.Contains("could not read", notice.Message, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains(FirmwareUpdateCoordinator.MinimumWifiFirmwareVersion, notice.Message);
+        Assert.Contains(MinimumWifiVersion, notice.Message);
         Assert.DoesNotContain("Unknown", notice.Message);
         Assert.Equal(3, device.Queries);
         Assert.False(_downloads.WifiDownloadWasRequested);
@@ -398,7 +401,7 @@ public class WifiFlashPlatformGateTests : IDisposable
         var notice = Assert.Single(_host.Notifications);
         Assert.Contains("could not read", notice.Message, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain(reply, notice.Message);
-        Assert.Contains(FirmwareUpdateCoordinator.MinimumWifiFirmwareVersion, notice.Message);
+        Assert.Contains(MinimumWifiVersion, notice.Message);
         Assert.Equal(1, device.Queries);
         Assert.False(_downloads.WifiDownloadWasRequested);
     }
@@ -461,7 +464,7 @@ public class WifiFlashPlatformGateTests : IDisposable
         await coordinator.UpdateWifiModuleAsync(device, CancellationToken.None);
         Assert.Single(_host.Notifications);
 
-        device.Answer = Chip(FirmwareUpdateCoordinator.MinimumWifiFirmwareVersion);
+        device.Answer = Chip(MinimumWifiVersion);
         await coordinator.UpdateWifiModuleAsync(device, CancellationToken.None);
 
         Assert.Empty(_host.Notifications);
@@ -482,7 +485,7 @@ public class WifiFlashPlatformGateTests : IDisposable
 
         await coordinator.UpdateWifiModuleAsync(other, CancellationToken.None);
         await coordinator.UpdateWifiModuleAsync(device, CancellationToken.None);
-        device.Answer = Chip(FirmwareUpdateCoordinator.MinimumWifiFirmwareVersion);
+        device.Answer = Chip(MinimumWifiVersion);
         await coordinator.UpdateWifiModuleAsync(device, CancellationToken.None);
 
         Assert.Equal(2, _host.Notifications.Count);
@@ -498,7 +501,7 @@ public class WifiFlashPlatformGateTests : IDisposable
     public async Task A_current_module_is_still_skipped_where_the_tool_can_run()
     {
         var coordinator = CreateCoordinator(canFlashWifiModule: true);
-        var device = ScriptedWincDevice.Answering(FirmwareUpdateCoordinator.MinimumWifiFirmwareVersion);
+        var device = ScriptedWincDevice.Answering(MinimumWifiVersion);
 
         await coordinator.UpdateWifiModuleAsync(device, CancellationToken.None);
 

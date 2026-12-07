@@ -89,9 +89,8 @@ internal static class SerialPortHolderCheck
     /// </remarks>
     internal static string? DescribeBusyUsbModemPorts()
     {
-        if (!(OperatingSystem.IsMacOS() || OperatingSystem.IsLinux()) || !LsofPaths.Any(File.Exists))
+        if (!CanListHolders())
         {
-            // No lsof, no answer: the per-port check would only log the same warning on every pass.
             return null;
         }
 
@@ -122,14 +121,47 @@ internal static class SerialPortHolderCheck
             var holders = findOtherHolders(port);
             if (holders.Count > 0)
             {
-                var names = JoinNames(holders);
-                return $"{names} {(holders.Count == 1 ? "has" : "have")} {port} open. " +
-                       $"If your DAQiFi device is on this port, close {names} to find the device.";
+                return $"{HaveOpen(holders, port)} " +
+                       $"If your DAQiFi device is on this port, close {JoinNames(holders)} to find the device.";
             }
         }
 
         return null;
     }
+
+    /// <summary>
+    /// A hint for a device row that the USB tab already lists: the programs that opened its port
+    /// after the search found the device. Null when there are none, on Windows and mobile, and when
+    /// <c>lsof</c> is not installed (#902).
+    /// </summary>
+    /// <remarks>Starts a process, so do not call this on the UI thread.</remarks>
+    internal static string? DescribeListedPortHolders(string portName) =>
+        CanListHolders() ? DescribeListedPortHolders(portName, FindOtherHolders) : null;
+
+    /// <summary>
+    /// The decision behind <see cref="DescribeListedPortHolders(string)"/>, with the holder lookup
+    /// given, so that a test can supply it.
+    /// </summary>
+    internal static string? DescribeListedPortHolders(
+        string portName,
+        Func<string, IReadOnlyList<string>> findOtherHolders)
+    {
+        var holders = findOtherHolders(portName);
+        return holders.Count > 0
+            ? $"{HaveOpen(holders, portName)} Close {JoinNames(holders)}, then connect."
+            : null;
+    }
+
+    /// <summary>"cat has /dev/cu.usbmodem1101 open.", "cat and screen have … open."</summary>
+    private static string HaveOpen(IReadOnlyList<string> holders, string portName) =>
+        $"{JoinNames(holders)} {(holders.Count == 1 ? "has" : "have")} {portName} open.";
+
+    /// <summary>
+    /// Whether this machine can name a port's holders. With no <c>lsof</c>, each check would only log
+    /// the same warning on every discovery pass.
+    /// </summary>
+    private static bool CanListHolders() =>
+        (OperatingSystem.IsMacOS() || OperatingSystem.IsLinux()) && LsofPaths.Any(File.Exists);
 
     /// <summary>
     /// The ports that can be a DAQiFi device: USB CDC ports, which macOS names

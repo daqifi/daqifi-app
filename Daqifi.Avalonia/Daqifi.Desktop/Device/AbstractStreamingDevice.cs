@@ -1543,6 +1543,12 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// Core's transport thread, so blocking here stalls Core. The flag and its notification are all
     /// that is needed; the transport is already gone, and teardown belongs to whoever owns the
     /// device lifetime.
+    /// <para>
+    /// At Core 2.0 a real drop would not reach the wire anyway: Core leaves Connected before it
+    /// reports <see cref="DeviceState.Lost"/>, so its <c>StopStreaming</c> refuses the write. The
+    /// app does not rely on that order. <c>ConnectionLostSendsNoStopTests</c> replays the report
+    /// while Core still reads connected, and fails if this method writes a stop command (#690).
+    /// </para>
     /// </remarks>
     private void OnConnectionLost()
     {
