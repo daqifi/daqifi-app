@@ -15,11 +15,13 @@ What it decides. `decide` re-runs the failed jobs ONLY when every one of these h
   * the run concluded `failure`, not `cancelled` (a superseded or hand-cancelled run
     concludes `cancelled`);
   * it is attempt 1 or 2, so one commit is re-run at most twice by this script;
-  * no job FAILED or timed out (re-running a real failure only hides a flake, and the
-    PR's own autofix is what handles a red job);
-  * at least one job is starved: cancelled, with no runner name and no steps;
-  * no other job was cancelled (a job cancelled mid-run had a runner, so something
-    else stopped it);
+  * at least one job is starved: a MACOS job, cancelled, with no runner name and no
+    steps. Only macOS runners have shown this; a Linux job with the same shape is not
+    the failure this script knows, so it is left for a person;
+  * every other job concluded `success` or `skipped`. An allowlist, not a list of bad
+    conclusions: a real failure (re-running it only hides a flake, and autofix handles
+    it), a job cancelled after it got a runner, an `action_required` that a re-run cannot
+    approve, and any conclusion GitHub adds later are all refusals;
   * no newer Build run exists for the same branch (the commit was superseded, so a
     re-run would spend a macOS slot on a stale tree).
 Anything else, including an unexpected API shape, is a refusal: this script exists to
@@ -56,6 +58,13 @@ def is_starved(job: dict) -> bool:
             and not job.get("steps"))
 
 
+def is_macos(job: dict) -> bool:
+    # The label the job asked for (runs-on), which a starved job still carries even
+    # though it never got a runner. Read on starved jobs in runs 47908928603 and
+    # 47911809513: ["macos-latest"].
+    return any(str(label).startswith("macos") for label in job.get("labels") or [])
+
+
 def decide(run: dict, jobs: list[dict], newer_runs: list[dict]) -> tuple[bool, str]:
     if run.get("event") != "pull_request":
         return False, f"event is {run.get('event')!r}, not pull_request"
@@ -69,21 +78,19 @@ def decide(run: dict, jobs: list[dict], newer_runs: list[dict]) -> tuple[bool, s
         return False, f"already on attempt {attempt}; not re-running past {MAX_ATTEMPT + 1}"
     if not jobs:
         return False, "the run lists no jobs"
-    failed = [j.get("name") for j in jobs if j.get("conclusion") in ("failure", "timed_out")]
-    if failed:
-        return False, f"a job really failed ({', '.join(map(str, failed))})"
-    starved = [j.get("name") for j in jobs if is_starved(j)]
+    starved = [j for j in jobs if is_starved(j) and is_macos(j)]
     if not starved:
-        return False, "no job was starved of a runner"
-    stopped = [j.get("name") for j in jobs
-               if j.get("conclusion") == "cancelled" and not is_starved(j)]
-    if stopped:
-        return False, f"a job was cancelled after it got a runner ({', '.join(map(str, stopped))})"
+        return False, "no macOS job was starved of a runner"
+    others = [j for j in jobs if j not in starved
+              and j.get("conclusion") not in ("success", "skipped")]
+    if others:
+        named = ", ".join(f"{j.get('name')} {j.get('conclusion')}" for j in others)
+        return False, f"another job did not succeed or skip ({named})"
     newer = [r.get("id") for r in newer_runs
              if r.get("id") != run.get("id") and r.get("created_at", "") > run.get("created_at", "")]
     if newer:
         return False, f"superseded by a newer run on the same branch ({newer[0]})"
-    return True, f"never got a runner: {', '.join(map(str, starved))}"
+    return True, f"never got a runner: {', '.join(str(j.get('name')) for j in starved)}"
 
 
 def github(token: str) -> tuple[Get, Post]:

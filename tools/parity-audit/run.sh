@@ -358,9 +358,16 @@ if [ "$MODE" = "determinism" ]; then
 
   parallel="${DETERMINISM_PARALLEL:-1}"
   case "$parallel" in
-    ''|*[!0-9]*|0) echo "DETERMINISM_PARALLEL must be a whole number >= 1 (got '$parallel')" >&2
-                   exit 1 ;;
+    ''|*[!0-9]*) echo "DETERMINISM_PARALLEL must be a whole number >= 1 (got '$parallel')" >&2
+                 exit 1 ;;
   esac
+  # Numerically, not by pattern: `00` passes the digits check, and a batch size of zero
+  # would start no capture and loop forever. 10# reads `08` as eight, not as bad octal.
+  parallel=$((10#$parallel))
+  if [ "$parallel" -lt 1 ]; then
+    echo "DETERMINISM_PARALLEL must be a whole number >= 1 (got '${DETERMINISM_PARALLEL}')" >&2
+    exit 1
+  fi
 
   clean_dirs "$OUT/determinism"
   echo "== determinism ($runs runs of the Avalonia leg, $parallel at a time, byte-compared) =="

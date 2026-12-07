@@ -35,17 +35,23 @@ def check(name: str, expected: bool, result: tuple[bool, str]) -> None:
         failures.append(name)
 
 
-def ran(name: str, conclusion: str = "success") -> dict:
+MACOS = ["macos-latest"]
+LINUX = ["ubuntu-latest"]
+
+
+def ran(name: str, conclusion: str = "success", labels: list[str] = LINUX) -> dict:
     return {"name": name, "conclusion": conclusion, "runner_name": "GitHub Actions 1000034323",
-            "steps": [{"name": "Set up job"}]}
+            "steps": [{"name": "Set up job"}], "labels": labels}
 
 
-def starved(name: str = "Desktop head on macOS") -> dict:
-    return {"name": name, "conclusion": "cancelled", "runner_name": "", "steps": []}
+def starved(name: str = "Desktop head on macOS", labels: list[str] = MACOS) -> dict:
+    return {"name": name, "conclusion": "cancelled", "runner_name": "", "steps": [],
+            "labels": labels}
 
 
 def skipped(name: str) -> dict:
-    return {"name": name, "conclusion": "skipped", "runner_name": None, "steps": []}
+    return {"name": name, "conclusion": "skipped", "runner_name": None, "steps": [],
+            "labels": LINUX}
 
 
 def good_run() -> dict:
@@ -57,7 +63,7 @@ def good_run() -> dict:
 def good_jobs() -> list[dict]:
     return [ran("CI script self-tests"), skipped("Merge-queue reuse check"),
             ran("Library + Desktop head + capture harness"), ran("HeadlessBench scripted states"),
-            ran("Android head"), ran("iOS head"), ran("Avalonia version lockstep"),
+            ran("Android head"), ran("iOS head", labels=MACOS), ran("Avalonia version lockstep"),
             starved(), skipped("Record the green tree")]
 
 
@@ -102,6 +108,36 @@ def main() -> int:
     # startup_failure or an odd conclusion leaves. Nothing here is this script's to fix.
     jobs = good_jobs(); jobs[7] = ran("Desktop head on macOS", "startup_failure")
     check("a failure with no starved job and no failed job is not re-run", False,
+          rsj.decide(good_run(), jobs, []))
+
+    # A run that concluded failure with every job green or skipped: GitHub's word
+    # against its own jobs. Nothing was starved, so nothing here is this script's.
+    jobs = good_jobs(); jobs[7] = ran("Desktop head on macOS", labels=MACOS)
+    check("a failed run whose jobs all passed is not re-run", False,
+          rsj.decide(good_run(), jobs, []))
+
+    # Review round 1 on #942: both of these were approved before the macOS and
+    # allowlist rules.
+    jobs = good_jobs(); jobs[7] = ran("Desktop head on macOS", labels=MACOS)
+    jobs[3] = starved("HeadlessBench scripted states", labels=LINUX)
+    check("a starved LINUX job is not this script's to re-run", False,
+          rsj.decide(good_run(), jobs, []))
+
+    jobs = good_jobs(); jobs[3] = starved("HeadlessBench scripted states", labels=LINUX)
+    check("a starved macOS job beside a starved Linux job is not re-run", False,
+          rsj.decide(good_run(), jobs, []))
+
+    jobs = good_jobs(); jobs[5] = starved("iOS head")
+    jobs[4] = ran("Android head", "action_required")
+    check("a starved macOS job beside an action_required job is not re-run", False,
+          rsj.decide(good_run(), jobs, []))
+
+    jobs = good_jobs(); jobs[4] = ran("Android head", "neutral")
+    check("an unknown conclusion beside a starved job is not re-run", False,
+          rsj.decide(good_run(), jobs, []))
+
+    jobs = good_jobs(); jobs[7] = dict(starved(), labels=None)
+    check("a starved job with no labels is not known to be macOS", False,
           rsj.decide(good_run(), jobs, []))
 
     jobs = good_jobs(); jobs[7] = dict(starved(), runner_name="GitHub Actions 1")
