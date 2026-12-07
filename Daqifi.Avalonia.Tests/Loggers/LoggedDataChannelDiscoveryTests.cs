@@ -430,6 +430,44 @@ public sealed class LoggedDataChannelDiscoveryTests : IDisposable
     }
 
     /// <summary>
+    /// A channel list written by an earlier development build is not trusted (#938 review). That
+    /// build wrote no metadata row for a board with a blank serial, and here the blank-serial board
+    /// starts after the batch, so the batch cannot show that the list is incomplete. The session
+    /// lists S1 only, in the bare-list form of that build; the blank-serial board's AI0 must still
+    /// be found and drawn.
+    /// </summary>
+    [Fact]
+    public void A_late_device_missing_from_an_earlier_builds_channel_list_is_still_found()
+    {
+        var path = Path.Combine(_directory, "DAQiFiDatabase.db");
+        var contexts = TestDatabase.Contexts(path);
+        DatabaseMigrator.ApplyMigrations(contexts, path);
+
+        var rows = Enumerable.Range(0, SessionDataRepository.INITIAL_LOAD_POINTS + 1)
+            .Select(i => new Row("S1", "AI0", Start + i * FramePeriodTicks, 1))
+            .ToList();
+        var lateStart = Start + (SessionDataRepository.INITIAL_LOAD_POINTS + 1) * FramePeriodTicks + 30_000;
+        rows.Add(new Row("", "AI0", lateStart, 2));
+        rows.Add(new Row("", "AI0", lateStart + FramePeriodTicks, 3));
+        Insert(path, 1, rows);
+        ListChannelsAsAnEarlierBuild(path, 1, "S1", "AI0");
+
+        var load = new SessionDataRepository(contexts, new RecordingAppLogger()).LoadInitialSession(1);
+        Assert.Equal(
+            [("", "AI0"), ("S1", "AI0")],
+            load.Channels.Select(c => (c.DeviceSerialNo, c.ChannelName)).OrderBy(k => k).ToList());
+
+        using var logger = new DatabaseLogger(contexts);
+        typeof(DatabaseLogger)
+            .GetField("_marshalToUiThread", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(logger, (Action<Action>)(action => action()));
+        logger.DisplayLoggingSession(new LoggingSession(1, "Session 1"));
+        var late = Assert.Single(logger.PlotModel.Series.OfType<LineSeries>(),
+            series => series.Tag is (string serial, string _) && serial == "");
+        Assert.Equal([2.0, 3.0], ((IEnumerable<DataPoint>)late.ItemsSource!).Select(p => p.Y));
+    }
+
+    /// <summary>
     /// A sparse channel can fall between every Phase 2 seek window (#938 review): here a second
     /// device with two rows just after the batch, and then a long gap to the session's last row.
     /// Phase 1 finds it, so Phase 2 must give it a trace: its oldest and newest rows at least.
@@ -551,6 +589,25 @@ public sealed class LoggedDataChannelDiscoveryTests : IDisposable
         insert.Parameters.AddWithValue("$serial", serial);
         insert.Parameters.AddWithValue("$channels",
             SessionDeviceMetadata.SerializeChannels(names.Select(n => new RecordedChannel(n, n, Scaled: false))));
+        insert.ExecuteNonQuery();
+    }
+
+    /// <summary>
+    /// Stores a channel list in the bare-list form that the first #805 builds wrote, before the
+    /// session start wrote a row for every device (#938).
+    /// </summary>
+    private static void ListChannelsAsAnEarlierBuild(string path, int sessionId, string serial, params string[] names)
+    {
+        using var connection = new SqliteConnection(TestDatabase.ConnectionString(path));
+        connection.Open();
+        using var insert = connection.CreateCommand();
+        insert.CommandText =
+            "INSERT INTO SessionDeviceMetadata (LoggingSessionID, DeviceSerialNo, DeviceName, SamplingFrequencyHz, Channels) " +
+            "VALUES ($session, $serial, 'Nq1', 100, $channels)";
+        insert.Parameters.AddWithValue("$session", sessionId);
+        insert.Parameters.AddWithValue("$serial", serial);
+        insert.Parameters.AddWithValue("$channels",
+            "[" + string.Join(",", names.Select(n => $"{{\"Name\":\"{n}\",\"Input\":\"{n}\",\"Scaled\":false}}")) + "]");
         insert.ExecuteNonQuery();
     }
 

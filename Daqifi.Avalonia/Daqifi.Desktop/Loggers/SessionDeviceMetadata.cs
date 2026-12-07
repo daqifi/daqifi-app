@@ -77,33 +77,59 @@ public class SessionDeviceMetadata
     /// Downstream addition (issue #805), no upstream counterpart. The samples store only the
     /// channel's name, so after a rename ("Light sensor") the CSV export could not say which input
     /// the column came from, or whether its values are volts.
+    /// <para>
+    /// Two forms. The first builds wrote a bare list. Since #938 it is an object with a
+    /// <see cref="RecordedChannelList.Version"/>; see <see cref="ListsEveryDevice"/>.
+    /// </para>
     /// </remarks>
     public string? Channels { get; set; }
+
+    /// <summary>
+    /// The <see cref="RecordedChannelList.Version"/> from which the session start writes a row for
+    /// every device that records, a device with a blank serial too (#938). The first builds wrote no
+    /// row for a blank-serial device, so their lists can leave one out.
+    /// </summary>
+    internal const int EVERY_DEVICE_VERSION = 2;
 
     /// <summary>
     /// Reads <see cref="Channels"/>. Empty when it is null or cannot be read: the export then labels
     /// the columns by name only, as it does for an older session.
     /// </summary>
-    public IReadOnlyList<RecordedChannel> ReadChannels()
+    public IReadOnlyList<RecordedChannel> ReadChannels() => ReadList()?.Channels ?? [];
+
+    /// <summary>
+    /// True when <see cref="Channels"/> was written by a session start that writes a row for every
+    /// device that records (<see cref="EVERY_DEVICE_VERSION"/>). Logged Data trusts the lists of a
+    /// session only when this is true for each of them (#677, #938).
+    /// </summary>
+    public bool ListsEveryDevice() => ReadList()?.Version >= EVERY_DEVICE_VERSION;
+
+    /// <summary>The text <see cref="Channels"/> stores for <paramref name="channels"/>.</summary>
+    public static string SerializeChannels(IEnumerable<RecordedChannel> channels) =>
+        JsonSerializer.Serialize(
+            new RecordedChannelList(EVERY_DEVICE_VERSION, channels.ToList()),
+            RecordedChannelJson.Default.RecordedChannelList);
+
+    /// <summary>Reads either form of <see cref="Channels"/>; null when it is null or cannot be read.</summary>
+    private RecordedChannelList? ReadList()
     {
-        if (string.IsNullOrEmpty(Channels))
+        if (string.IsNullOrWhiteSpace(Channels))
         {
-            return [];
+            return null;
         }
 
         try
         {
-            return JsonSerializer.Deserialize(Channels, RecordedChannelJson.Default.ListRecordedChannel) ?? [];
+            // The bare list of the first builds is version 1.
+            return Channels.TrimStart().StartsWith('[')
+                ? new RecordedChannelList(1, JsonSerializer.Deserialize(Channels, RecordedChannelJson.Default.ListRecordedChannel))
+                : JsonSerializer.Deserialize(Channels, RecordedChannelJson.Default.RecordedChannelList);
         }
         catch (JsonException)
         {
-            return [];
+            return null;
         }
     }
-
-    /// <summary>The text <see cref="Channels"/> stores for <paramref name="channels"/>.</summary>
-    public static string SerializeChannels(IEnumerable<RecordedChannel> channels) =>
-        JsonSerializer.Serialize(channels.ToList(), RecordedChannelJson.Default.ListRecordedChannel);
 
     /// <summary>
     /// Navigation property to the parent session.
@@ -143,6 +169,15 @@ public sealed record RecordedChannel(string Name, string Input, bool Scaled)
     };
 }
 
+/// <summary>The form <see cref="SessionDeviceMetadata.Channels"/> stores since #938.</summary>
+/// <param name="Version">
+/// 1 for the bare list of the first builds; <see cref="SessionDeviceMetadata.EVERY_DEVICE_VERSION"/>
+/// when the session start wrote a row for every device that records.
+/// </param>
+/// <param name="Channels">The device's channels.</param>
+public sealed record RecordedChannelList(int Version, List<RecordedChannel>? Channels);
+
 /// <summary>Source-generated JSON for <see cref="SessionDeviceMetadata.Channels"/>, so the iOS head's trimmer has nothing to warn about.</summary>
 [JsonSerializable(typeof(List<RecordedChannel>))]
+[JsonSerializable(typeof(RecordedChannelList))]
 internal sealed partial class RecordedChannelJson : JsonSerializerContext;

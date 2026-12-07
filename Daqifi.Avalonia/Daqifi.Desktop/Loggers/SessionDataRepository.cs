@@ -304,16 +304,18 @@ public sealed class SessionDataRepository
         long batchEndTicks,
         Dictionary<(string deviceSerial, string channelName), List<DataPoint>> known)
     {
-        // A session recorded since #805 lists its channels. The list is trusted only when it names
-        // the device of every channel in the batch: a session recorded by a build that wrote no row for
-        // a device with a blank serial can list one board and not the other (#938 review). Otherwise,
-        // and for an older session or an import, the candidates are the distinct channels of the rows
-        // from the batch end on. No index covers the channel columns, so that reads each of those
-        // rows; asking for the key only keeps it to about 0.15 s per million rows (grouping with the
-        // type and colour as well took five times as long).
-        var recorded = LoadRecordedChannels(sessionId).Keys.ToList();
+        // A session recorded since #805 lists its channels. The lists are trusted only when this build's
+        // session start wrote them, which writes a row for every device that records
+        // (SessionDeviceMetadata.ListsEveryDevice), and when they name the device of every channel in
+        // the batch. An earlier build wrote no row for a device with a blank serial, so its lists can
+        // leave out a whole board (#938 review). Otherwise, and for an older session or an import,
+        // the candidates are the distinct channels of the rows from the batch end on. No index covers
+        // the channel columns, so that reads each of those rows; asking for the key only keeps it to
+        // about 0.15 s per million rows (grouping with the type and colour as well took five times as
+        // long).
+        var (recorded, listsEveryDevice) = LoadChannelLists(sessionId);
         var listedSerials = recorded.Select(k => k.DeviceSerialNo).ToHashSet(StringComparer.Ordinal);
-        var candidates = recorded.Count > 0 && known.Keys.All(k => listedSerials.Contains(k.deviceSerial))
+        var candidates = listsEveryDevice && known.Keys.All(k => listedSerials.Contains(k.deviceSerial))
             ? recorded
             : readableQuery
                 .Where(s => s.TimestampTicks >= batchEndTicks)
@@ -326,6 +328,29 @@ public sealed class SessionDataRepository
         return EdgeRows(readableQuery, candidates.Where(k => !known.ContainsKey(k)), newest: true)
             .Select(row => new SessionChannelInfo(row.ChannelName, row.DeviceSerialNo, row.Type, row.Color!, row.DeviceName))
             .ToList();
+    }
+
+    /// <summary>
+    /// The channels a session lists, and whether every list was written by a session start that
+    /// lists every device (false when the session has none).
+    /// </summary>
+    private (List<(string DeviceSerialNo, string Name)> Channels, bool ListsEveryDevice) LoadChannelLists(int sessionId)
+    {
+        try
+        {
+            using var context = _loggingContext.CreateDbContext();
+            var lists = context.SessionDeviceMetadata.AsNoTracking()
+                .Where(m => m.LoggingSessionID == sessionId && m.Channels != null)
+                .ToList();
+            return (
+                lists.SelectMany(m => m.ReadChannels().Select(c => (m.DeviceSerialNo ?? string.Empty, c.Name))).ToList(),
+                lists.Count > 0 && lists.All(m => m.ListsEveryDevice()));
+        }
+        catch (Exception ex)
+        {
+            _appLogger.Error(ex, "Failed to load the recorded channels");
+            return ([], false);
+        }
     }
 
     /// <summary>One sample row as <see cref="EdgeRows"/> reads it.</summary>

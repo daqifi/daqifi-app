@@ -97,5 +97,24 @@ public sealed class AddSessionDeviceChannelsMigrationTests : IDisposable
         Assert.Empty(new SessionDeviceMetadata { Channels = stored }.ReadChannels());
     }
 
+    /// <summary>
+    /// The bare list that the first #805 builds stored still reads, and it does not claim to list
+    /// every device; a list written now does (#938).
+    /// </summary>
+    [Fact]
+    public void An_earlier_builds_bare_list_still_reads_but_does_not_list_every_device()
+    {
+        var earlier = new SessionDeviceMetadata { Channels = "[{\"Name\":\"Temp\",\"Input\":\"AI5\",\"Scaled\":true}]" };
+        Assert.Equal([new RecordedChannel("Temp", "AI5", true)], earlier.ReadChannels());
+        Assert.False(earlier.ListsEveryDevice());
+
+        var current = new SessionDeviceMetadata
+        {
+            Channels = SessionDeviceMetadata.SerializeChannels([new RecordedChannel("Temp", "AI5", true)])
+        };
+        Assert.Equal([new RecordedChannel("Temp", "AI5", true)], current.ReadChannels());
+        Assert.True(current.ListsEveryDevice());
+    }
+
     private LoggingContext CreateContext() => TestDatabase.Contexts(DatabasePath).CreateDbContext();
 }
