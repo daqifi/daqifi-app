@@ -194,8 +194,8 @@
                             <TextBlock Grid.Row="4" Grid.Column="1" Grid.ColumnSpan="3" Classes="cell"
                                        Text="{Binding StreamGapCount}" TextAlignment="Right"/>
 
-                            <TextBlock Grid.Row="5" Grid.Column="0" Classes="cellHeader" Text="Time missing (s)"
-                                       ToolTip.Tip="The length of the stream gaps together."/>
+                            <TextBlock Grid.Row="5" Grid.Column="0" Classes="cellHeader" Text="Gap interval (s)"
+                                       ToolTip.Tip="The time between the last frame before each stream gap and the first frame after it, added together. It includes one normal sample period per gap, so it is a little longer than the samples that are missing."/>
                             <TextBlock Grid.Row="5" Grid.Column="1" Grid.ColumnSpan="3" Classes="cell"
                                        Text="{Binding StreamGapTime.TotalSeconds, StringFormat=F3}" TextAlignment="Right"/>
 

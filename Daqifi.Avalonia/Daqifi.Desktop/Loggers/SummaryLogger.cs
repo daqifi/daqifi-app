@@ -150,7 +150,11 @@ public partial class SummaryLogger : ObservableObject, ILogger
         /// </summary>
         public long StreamGapCount { get; }
 
-        /// <summary>The length of those gaps together: about how long the window has no samples for.</summary>
+        /// <summary>
+        /// The time between the frames on each side of those gaps, added together. Core measures the
+        /// whole interval between the two received frames, so each gap adds one normal sample period
+        /// more than the samples that are missing (at 100 Hz, a gap with 2 missing samples reads 0.030 s).
+        /// </summary>
         public TimeSpan StreamGapTime { get; }
 
         /// <summary>
