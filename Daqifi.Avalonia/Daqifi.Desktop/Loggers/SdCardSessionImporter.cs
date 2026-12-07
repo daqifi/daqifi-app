@@ -522,12 +522,14 @@ public class SdCardSessionImporter : ISdCardSessionImporter
         }
         catch (TimeoutException ex)
         {
-            // Core 1.7.0 types its transport stalls (daqifi-core#398 gap 1), but its own hard
-            // download deadline still surfaces as a bare TimeoutException: the worker was abandoned
-            // mid-transfer, possibly parked in native serial I/O, so there is no receiver left to
-            // report a reason. Unnormalised it would fall through to the classifier's default arm —
-            // a Sentry issue plus "check the device connection" — the exact #754 regression this
-            // catch exists to prevent.
+            // Core 2.0 reports its own overall download deadline as a typed
+            // SdCardTransferStalledException with Reason TransferTimeout (SdCardFileReceiver), so
+            // that case no longer comes through here. Core 1.7.0 surfaced it as a bare
+            // TimeoutException, which is why this catch was added. It stays as a guard: a transport
+            // read can still throw TimeoutException out of the download (issue #923).
+            // Unnormalised, that would fall through to the classifier's default arm — a Sentry issue
+            // plus "check the device connection" — the exact #754 regression this catch exists to
+            // prevent.
             //
             // Caught by type rather than by message, and deliberately not tied to one Core throw
             // site. What makes the normalisation safe is the *scope*: a timeout out of the download
@@ -546,7 +548,7 @@ public class SdCardSessionImporter : ISdCardSessionImporter
             // hardware failed when in fact they stopped it themselves.
             ct.ThrowIfCancellationRequested();
 
-            // The elapsed time, not the desktop's stall window: reaching Core's own deadline means
+            // The elapsed time, not the desktop's stall window: reaching a deadline here means
             // progress kept arriving inside every one of this importer's windows, so reporting the
             // window would misstate how long the user actually waited.
             throw new SdCardTransferStalledException(

@@ -127,9 +127,11 @@ public static class PostRestartNetworkSettings
     /// A full status is one that identifies the device (a serial number or a part number): it is
     /// the reply to <c>SYSTem:SYSInfoPB?</c>, which carries every field the device has a value for.
     /// In such a reply an absent security field is the proto3 encoding of 0, which is an open
-    /// network. Core reads the same absence as "not reported" and keeps the old value
-    /// (daqifi/daqifi-core#986); this reads it as open. Remove this rule, and read Core's metadata,
-    /// when a Core release with the #986 correction is pinned.
+    /// network. Core 2.0 reads it the same way (daqifi/daqifi-core#986, fixed by #1021), but only in
+    /// its cumulative metadata: a field that one reply does not state keeps its earlier value there,
+    /// and Core's per-reply reader is internal. This reader needs the values of this reply alone, so
+    /// that an SSID the reply does not state is unknown, not the SSID from before the update
+    /// (issue #644). So it keeps its own copy of the rule (issue #923).
     /// </remarks>
     public static ReportedNetworkSettings? FromStatus(DaqifiOutMessage message)
     {
@@ -156,7 +158,7 @@ public static class PostRestartNetworkSettings
             return null;
         }
 
-        // Workaround for daqifi/daqifi-core#986: 0 (absent) is open, not "keep the old value".
+        // 0 (absent) is open, as in Core's own metadata since daqifi/daqifi-core#1021.
         var security = (WifiSecurityType)message.WifiSecurityMode;
         return new ReportedNetworkSettings(mode, ssid, security);
     }

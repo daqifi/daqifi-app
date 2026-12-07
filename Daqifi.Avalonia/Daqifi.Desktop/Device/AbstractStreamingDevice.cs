@@ -2472,7 +2472,9 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
                 // than becoming 0 — see SdCardFile.SizeInBytes.
                 SizeInBytes = file.SizeInBytes
             })
-            .Where(file => IsImportableSdLogFileName(file.FileName))
+            // Only the log formats Core can import: Core decides which extensions those are
+            // (issue #923). Its check throws on a null name, so a missing name is filtered first.
+            .Where(file => file.FileName is not null && SdCardLogFile.TryDetectFormat(file.FileName, out _))
             .ToList();
     }
 
@@ -2501,20 +2503,6 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         {
             throw new SdOperationBlockedException(SdOperationBlockedReason.Streaming);
         }
-    }
-
-    // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.IsImportableSdLogFileName
-    private static bool IsImportableSdLogFileName(string fileName)
-    {
-        if (string.IsNullOrWhiteSpace(fileName))
-        {
-            return false;
-        }
-
-        var extension = Path.GetExtension(fileName);
-        return extension.Equals(".bin", StringComparison.OrdinalIgnoreCase)
-            || extension.Equals(".json", StringComparison.OrdinalIgnoreCase)
-            || extension.Equals(".csv", StringComparison.OrdinalIgnoreCase);
     }
 
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.InitializeStreaming

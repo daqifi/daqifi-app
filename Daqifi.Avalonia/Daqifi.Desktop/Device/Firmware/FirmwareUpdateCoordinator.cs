@@ -1423,9 +1423,9 @@ public class FirmwareUpdateCoordinator
         // wifi_serial_bridge_interface.c). The old callback's two SCPI lines therefore went onto
         // the flash tool's programming link as ASCII, not to the SCPI parser (review of PR #582).
         // Core's own documentation for the callback also says to leave it unset (issue #442).
-        wifiOptions.WifiBootPromptResponseDelay = TimeSpan.FromSeconds(2);
-        // Let the OS free the COM handle after disconnect before the WINC tool opens the port.
-        wifiOptions.PostWifiDisconnectPortReleaseDelay = TimeSpan.FromSeconds(1.5);
+        //
+        // WifiBootPromptResponseDelay (2 s) and PostWifiDisconnectPortReleaseDelay (1.5 s) are left
+        // at Core's defaults; the app used to set both to the same values (issue #923).
 
         return wifiOptions;
     }
