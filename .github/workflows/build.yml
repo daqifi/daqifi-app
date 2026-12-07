@@ -470,33 +470,46 @@ jobs:
       # The states run IN PARALLEL, one process each, and that is safe for the reason the
       # paragraph above gives: each process has its own --out, and the rig points
       # DAQIFI_DATA_DIR inside it, so no two states share a file. Serially they took 111 s
-      # (2026-12-06, run 47687992051), 27 s of it session-name-box alone; four at a time,
-      # longest first, the step is bounded by that one state. Every state's log is still
-      # printed whole, in its own group, after all of them finish.
+      # (2026-12-06, run 47687992051). Every state's log is still printed whole, in its own
+      # group, after all of them finish.
+      #
+      # EXCEPT session-name-box, which runs ALONE, after the others. Its LOGGED-NAME/pending
+      # row asserts wall-clock time as a precondition: the pane must unload within 250 ms of
+      # the keystroke, inside the rename debounce, or the row has not tested what it names.
+      # Four states sharing this runner's four cores pushed that to 268 ms and failed the
+      # row with the app behaving correctly (run 47931040472). It is the only state of the
+      # thirteen with a timing threshold (grep the rig for one before adding a state here),
+      # so it is the only one kept off a contended CPU.
       - name: Run the HeadlessBench --scripted states
         env:
           OUT: ${{ runner.temp }}/headlessbench
           LOGS: ${{ runner.temp }}/headlessbench-logs
         run: |
           set -euo pipefail
-          # Longest first (durations from the serial run above), so the 27 s state starts
-          # at once instead of last.
-          states=(session-name-box mode-change-mid-session session-list-keys session-10h
-                  first-live-trace session-id-reuse disconnect-mid-stream drop-mid-stream
-                  legend-chip-trim name-refused sd-empty sessions-500 export-readonly)
+          # Longest first (durations from the serial run above).
+          parallel_states=(mode-change-mid-session session-list-keys session-10h
+                           first-live-trace session-id-reuse disconnect-mid-stream
+                           drop-mid-stream legend-chip-trim name-refused sd-empty
+                           sessions-500 export-readonly)
+          solo_states=(session-name-box)
+          states=("${parallel_states[@]}" "${solo_states[@]}")
           mkdir -p "${OUT}" "${LOGS}"
           export OUT LOGS
-          # xargs's own exit status is not trusted: each state writes its exit code to a
-          # file, and a state with no file is a state that never ran. The single quotes
-          # are deliberate: $1, OUT and LOGS expand in the child shell, not here.
-          # shellcheck disable=SC2016
-          printf '%s\n' "${states[@]}" | xargs -P 4 -I{} bash -c '
+          # Each state writes its exit code to a file, and a state with no file is a state
+          # that never ran, so xargs's own exit status is not trusted.
+          run_state() {
+            local started rc=0
             started=$(date +%s)
-            rc=0
             dotnet run --project tools/system-test/HeadlessBench/HeadlessBench.csproj \
               -c Release --no-build -- --scripted "$1" --out "${OUT}/$1" \
               >"${LOGS}/$1.log" 2>&1 || rc=$?
-            echo "${rc} $(( $(date +%s) - started ))" >"${LOGS}/$1.rc"' _ {} || true
+            echo "${rc} $(( $(date +%s) - started ))" >"${LOGS}/$1.rc"
+          }
+          export -f run_state
+          # The single quotes are deliberate: $1 expands in the child shell, not here.
+          # shellcheck disable=SC2016
+          printf '%s\n' "${parallel_states[@]}" | xargs -P 4 -I{} bash -c 'run_state "$1"' _ {} || true
+          for state in "${solo_states[@]}"; do run_state "${state}" || true; done
           failed=()
           for state in "${states[@]}"; do
             echo "::group::--scripted ${state}"
