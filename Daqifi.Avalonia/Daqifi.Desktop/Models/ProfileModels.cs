@@ -95,6 +95,19 @@ public partial class ProfileDevice : ObservableObject
     private int _maxSamplingFrequency = DefaultMaxSamplingFrequency;
 
     /// <summary>
+    /// The text of a <c>&lt;DeviceSerialHex&gt;</c> that is not blank and is not a hex serial, for
+    /// example <c>0x400</c> after a hand edit; otherwise <see langword="null"/> (issue #553 review).
+    /// </summary>
+    /// <remarks>
+    /// The person meant a board, and the text does not say which. Activation refuses the profile
+    /// with the reason, and does not use the decimal serial beside it, which can name the board the
+    /// person edited away from. The writer and DUPLICATE keep the text, so a save does not turn the
+    /// edit back into that board.
+    /// </remarks>
+    // Downstream-only: no upstream counterpart.
+    public string? InvalidSerialHex { get; init; }
+
+    /// <summary>
     /// Upper bound of this entry's FREQ slider in the profile editor. Never below
     /// <see cref="SamplingFrequency"/>, so every rate the profile has held stays expressible —
     /// and stays editable — on the control that edits it.
