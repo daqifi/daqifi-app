@@ -145,14 +145,19 @@ public sealed partial class AppUpdateViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
-    /// Takes down a beta that is offered or ready while betas are off (#349 review), at the end of a
-    /// check, so that its button cannot download or install it when the check on the stable feed
-    /// fails. Until then the check disables the button. A stable version stays: it is in both feeds.
-    /// A download under way is left to finish, because no check runs during it.
+    /// Takes down a beta that is offered, ready or to try again while betas are off (#349 review),
+    /// with its button and its release notes. Runs at the end of a check, so a failed check on the
+    /// stable feed cannot leave the beta to click, and at the end of a download, so a beta that
+    /// finished after betas were turned off is not offered to install. A stable version stays: it is
+    /// in both feeds. Does nothing while a download runs. True when it took something down.
     /// </summary>
-    private void WithdrawUnwantedBeta()
+    private bool WithdrawUnwantedBeta()
     {
-        if (!ReceiveBetaUpdates && UpdateChannel.IsPrerelease(_notifier.OfferedVersion)) { _notifier.Withdraw(); }
+        if (ReceiveBetaUpdates || !_notifier.HasOffer || !UpdateChannel.IsPrerelease(_notifier.OfferedVersion)) { return false; }
+
+        _notifier.Withdraw();
+        _post(() => FollowOffer(null));
+        return true;
     }
 
     /// <summary>The channel this copy follows: <c>Beta</c> or <c>Stable</c>.</summary>
@@ -235,12 +240,20 @@ public sealed partial class AppUpdateViewModel : ObservableObject, IDisposable
 
     private readonly AsyncRelayCommand _action;
 
-    private Task RunNoticeActionAsync()
+    private async Task RunNoticeActionAsync()
     {
-        if (IsChecking || Notice?.Action is not { } action) { return Task.CompletedTask; }
-        if (action is IAsyncRelayCommand asyncAction) { return asyncAction.ExecuteAsync(null); }
-        action.Execute(null);
-        return Task.CompletedTask;
+        if (IsChecking || Notice?.Action is not { } action) { return; }
+        if (action is not IAsyncRelayCommand asyncAction)
+        {
+            action.Execute(null);
+            return;
+        }
+
+        await asyncAction.ExecuteAsync(null);
+
+        // A download that ends after betas were turned off: its beta goes, and the stable feed is
+        // asked instead (#349 review).
+        if (WithdrawUnwantedBeta()) { await CheckAsync(); }
     }
 
     partial void OnIsCheckingChanged(bool value) => _action.NotifyCanExecuteChanged();

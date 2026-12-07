@@ -459,6 +459,52 @@ public class AppUpdateViewModelTests
         Assert.Equal(0, h.Service.Applies);
     }
 
+    /// <summary>
+    /// A beta download under way when betas are turned off finishes, but the beta is not offered to
+    /// install: it goes when the download ends, and the stable feed is asked instead (#349 review).
+    /// </summary>
+    [Fact]
+    public async Task BetasOffDuringABetaDownload_TheFinishedBetaIsNotOfferedToInstall()
+    {
+        using var h = new Harness { InstalledVersion = "3.4.0" };
+        h.Service.Offer = new AppUpdateOffer("3.5.0-beta.1", null);
+        h.ViewModel.ReceiveBetaUpdates = true;
+        var downloading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        h.Service.DownloadBody = (_, _) => downloading.Task;
+        var download = h.ClickAction();
+        Assert.Equal("Cancel", h.ViewModel.ActionText);
+
+        h.ViewModel.ReceiveBetaUpdates = false;
+        Assert.Equal(1, h.Service.Checks);
+        h.Service.Offer = null;
+        downloading.SetResult();
+        await download;
+
+        Assert.Equal(1, h.Service.Downloads);
+        Assert.Null(h.ViewModel.Notice);
+        Assert.False(h.ViewModel.HasAction);
+        Assert.Equal(2, h.Service.Checks);
+        Assert.Equal($"Up to date. Checked at {CheckTime:t}.", h.ViewModel.Status);
+        Assert.Equal(0, h.Service.Applies);
+    }
+
+    /// <summary>The notes of a withdrawn beta go with it, also when the stable check fails (#349 review).</summary>
+    [Fact]
+    public void BetasOff_WithABetaOnOffer_AndTheStableCheckFails_ItsNotesGo()
+    {
+        using var h = new Harness { InstalledVersion = "3.4.0" };
+        h.Service.Offer = new AppUpdateOffer("3.5.0-beta.1", null);
+        h.FetchNotes = _ => Task.FromResult(GitHubReleaseNotesTests.Answer(("v3.5.0-beta.1", true, "Beta notes.")));
+        h.ViewModel.ReceiveBetaUpdates = true;
+        Assert.True(h.ViewModel.HasReleaseNotes);
+
+        h.Service.CheckFailure = new HttpRequestException("503");
+        h.ViewModel.ReceiveBetaUpdates = false;
+
+        Assert.False(h.ViewModel.HasReleaseNotes);
+        Assert.Empty(h.ViewModel.ReleaseNotes);
+    }
+
     /// <summary>A stable version on offer stays when betas are turned off: the stable feed has it too.</summary>
     [Fact]
     public void BetasOff_WithAStableVersionOnOffer_AndTheStableCheckFails_KeepsTheOffer()
