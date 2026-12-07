@@ -34,7 +34,7 @@ public sealed class MobileShellPlotFeedTests : IDisposable
     private readonly CapturingTransport _transport = new();
     private readonly CoreStreamingDevice _core;
     private readonly ShellTestDevice _device;
-    private readonly MobileShellViewModel _shell = new();
+    private readonly MobileShellViewModel _shell = new() { StreamingFrequencyMemory = PrivateSettings.New() };
     private readonly long _start = new DateTime(2026, 12, 5).Ticks;
 
     public MobileShellPlotFeedTests()

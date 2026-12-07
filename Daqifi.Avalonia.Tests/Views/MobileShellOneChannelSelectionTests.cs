@@ -39,7 +39,7 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
 
     private readonly List<(CapturingTransport Transport, CoreStreamingDevice Core)> _cores = [];
-    private readonly MobileShellViewModel _shell = new();
+    private readonly MobileShellViewModel _shell = new() { StreamingFrequencyMemory = PrivateSettings.New() };
     private readonly ManualClock _clock = new();
     private CoreStreamingDevice _core;
     private ShellTestDevice _device;

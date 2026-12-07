@@ -1,3 +1,6 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 
 namespace Daqifi.Avalonia.Tests;
@@ -35,10 +38,70 @@ internal static class TestDataDirectory
             return;
         }
 
-        // A stable path rather than a per-run GUID, so repeated runs reuse one directory instead
-        // of littering the temp root. Nothing in the suite reads or writes inside it today; it
-        // exists only to absorb AppDataPaths' eager create-and-probe.
-        var directory = Path.Combine(Path.GetTempPath(), "daqifi-avalonia-tests");
+        // One directory per test process (#900). The suite writes here: DaqifiSettings.Instance
+        // keeps DAQifiConfiguration.xml in it, and a run also leaves the profiles file, a database
+        // and a Sentry cache. One fixed path for every process let two runs at the same time (in
+        // two worktrees) read and write each other's files, so a rate that one run remembered was
+        // applied to a device in the other run. The process ID, not a GUID, so that the next run
+        // can tell the directory of a process that has stopped, and delete it.
+        var root = Path.Combine(Path.GetTempPath(), "daqifi-avalonia-tests");
+        DeleteDirectoriesOfStoppedRuns(root);
+        var directory = Path.Combine(root, RunDirectoryPrefix + Environment.ProcessId.ToString(CultureInfo.InvariantCulture));
         Environment.SetEnvironmentVariable("DAQIFI_DATA_DIR", directory);
+    }
+
+    private const string RunDirectoryPrefix = "run-";
+
+    /// <summary>
+    /// Deletes each <c>run-&lt;pid&gt;</c> directory whose process is not running. A directory with
+    /// the ID of this process is from an earlier process that had the same ID, so it goes too.
+    /// The other entries in <paramref name="root"/> are the throwaway directories of single tests,
+    /// which are not touched. Best effort: a directory that cannot be deleted now is deleted by a
+    /// later run.
+    /// </summary>
+    private static void DeleteDirectoriesOfStoppedRuns(string root)
+    {
+        // A module initializer that throws stops every test in the assembly, so nothing here may.
+        try
+        {
+            if (!Directory.Exists(root)) { return; }
+
+            foreach (var path in Directory.EnumerateDirectories(root, RunDirectoryPrefix + "*"))
+            {
+                if (!int.TryParse(Path.GetFileName(path).AsSpan(RunDirectoryPrefix.Length), NumberStyles.None,
+                        CultureInfo.InvariantCulture, out var pid))
+                {
+                    continue;
+                }
+
+                if (pid != Environment.ProcessId && IsRunning(pid)) { continue; }
+
+                try { Directory.Delete(path, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            }
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
+    /// <summary>Whether a process with this ID runs. A process that cannot be read counts as running.</summary>
+    private static bool IsRunning(int pid)
+    {
+        try
+        {
+            using var process = Process.GetProcessById(pid);
+            return true;
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
+        catch (Win32Exception)
+        {
+            return true;
+        }
     }
 }

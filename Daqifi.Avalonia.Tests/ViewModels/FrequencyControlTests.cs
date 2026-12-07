@@ -276,7 +276,7 @@ public sealed class FrequencyControlTests : IDisposable
         var device = DeviceLoweredRateReadoutTests.DeviceAdvertising(Nq1MaxHz, port);
         ConnectionManager.Instance.RegisterConnectedDevice(device);
         _registered.Add(device);
-        var shell = new DaqifiViewModel(dialogs ?? new NullDialogService());
+        var shell = new DaqifiViewModel(dialogs ?? new NullDialogService()) { StreamingFrequencyMemory = PrivateSettings.New() };
         _disposables.Add(shell);
         // The shell writes a rate only to a device in its connected list.
         shell.ConnectedDevices.Add(device);

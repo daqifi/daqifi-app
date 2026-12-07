@@ -307,7 +307,7 @@ public class DrawerCommandsDuringFirmwareUpdateTests : IDisposable
     private (DaqifiViewModel Shell, DevicesPaneViewModel Pane, SerialStreamingDevice Device) DrawerOpen(string port)
     {
         var device = Register(new SerialStreamingDevice(port));
-        var shell = new DaqifiViewModel(new NullDialogService());
+        var shell = new DaqifiViewModel(new NullDialogService()) { StreamingFrequencyMemory = PrivateSettings.New() };
         var pane = Track(new DevicesPaneViewModel(shell));
         pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(device));
         // A name the device accepts, so SAVE NAME depends only on the update state.
