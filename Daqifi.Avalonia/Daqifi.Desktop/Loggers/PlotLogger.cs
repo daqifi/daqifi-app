@@ -99,6 +99,31 @@ public partial class PlotLogger : ObservableObject, ILogger
     // the app's plot takes the saved settings, or LiveGraphSettings' defaults on a new install.
     private LiveGraphWindow _timeWindow = LiveGraphWindow.Auto;
     private LiveGraphTimeLabels _timeLabels = LiveGraphTimeLabels.From(TimeLabelMode.Elapsed);
+    private LiveGraphDisplay _display = LiveGraphDisplay.From(LiveGraphDisplayMode.Strip);
+
+    /// <summary>The key of the hidden time axis that the Sweep echoes draw on.</summary>
+    internal const string SWEEP_ECHO_AXIS_KEY = "SweepEcho";
+
+    /// <summary>The gap in front of the Sweep write position, as a part of the window: 2%, 0.2 s of 10 s.</summary>
+    internal const double SWEEP_GAP_FRACTION = 0.02;
+
+    /// <summary>
+    /// The hidden time axis of the Sweep echoes. It covers the end of the last sweep, from the gap to
+    /// the window's end, and it is drawn only on the part of the plot to the right of the gap. So the
+    /// echoes draw the live point lists as they are, with increasing X: no copy, and OxyPlot's
+    /// visible-range search and decimation still work.
+    /// </summary>
+    private readonly ElapsedTimeAxis _sweepEchoAxis;
+
+    /// <summary>
+    /// In Sweep mode, a second series for each channel that draws the end of the last sweep on
+    /// <see cref="_sweepEchoAxis"/>. It shares the channel's points, colour and visibility. Empty in
+    /// Strip mode. Changed only under <c>PlotModel.SyncRoot</c>.
+    /// </summary>
+    private readonly Dictionary<(string deviceSerial, string channelName), LineSeries> _sweepEchoes = [];
+
+    /// <summary>True when a pan or zoom holds the view: the time axis no longer shows one sweep, so the echoes hide.</summary>
+    private bool _heldByMove;
 
     /// <summary>
     /// The X that "Time ago" labels count back from: the newest X while following, held while paused
@@ -334,6 +359,44 @@ public partial class PlotLogger : ObservableObject, ILogger
         }
     }
 
+    /// <summary>The display-mode choices the plot settings offer.</summary>
+    public IReadOnlyList<LiveGraphDisplay> DisplayChoices => LiveGraphDisplay.All;
+
+    /// <summary>
+    /// Strip scrolls the trace with the newest sample at the right edge. Sweep holds the axis still
+    /// from 0 to the window and writes the trace over the last sweep, behind a gap (issue #499).
+    /// Sweep needs a fixed window, so with Auto it uses <see cref="LiveGraphWindow.Default"/>, and its
+    /// labels always count from the left edge. A change returns the view to the live edge.
+    /// </summary>
+    public LiveGraphDisplay Display
+    {
+        get => _display;
+        set
+        {
+            value ??= LiveGraphDisplay.All[0];
+            if (_display == value)
+            {
+                return;
+            }
+
+            // A held view was held in the other mode's terms.
+            FollowLive();
+            _display = value;
+            lock (PlotModel.SyncRoot)
+            {
+                ApplyFollowWindowLocked();
+            }
+
+            PlotModel.InvalidatePlot(true);
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(IsSweep));
+            SaveSettings();
+        }
+    }
+
+    /// <summary>True in Sweep mode, where the time-label setting does not apply.</summary>
+    public bool IsSweep => _display.Mode == LiveGraphDisplayMode.Sweep;
+
     // @port: Daqifi.Desktop.Logger.PlotLogger.FirstTime
     public DateTime? FirstTime { get; set; }
 
@@ -466,6 +529,7 @@ public partial class PlotLogger : ObservableObject, ILogger
         var settings = settingsStore.Load();
         TimeWindow = LiveGraphWindow.FromSeconds(settings.WindowSeconds);
         TimeLabels = LiveGraphTimeLabels.From(settings.TimeLabels);
+        Display = LiveGraphDisplay.From(settings.Display);
         Precision = settings.Precision;
         ShowingMajorXAxisGrid = settings.MajorXGrid;
         ShowingMinorXAxisGrid = settings.MinorXGrid;
@@ -531,9 +595,19 @@ public partial class PlotLogger : ObservableObject, ILogger
         OxyPlotDarkTheme.ApplyTo(digitalAxis);
         OxyPlotDarkTheme.ApplyTo(timeAxis);
 
+        // After the time axis, so the time axis stays the one the channel series and the mouse use.
+        _sweepEchoAxis = new ElapsedTimeAxis
+        {
+            Key = SWEEP_ECHO_AXIS_KEY,
+            IsAxisVisible = false,
+            IsPanEnabled = false,
+            IsZoomEnabled = false
+        };
+
         PlotModel.Axes.Add(analogAxis);
         PlotModel.Axes.Add(digitalAxis);
         PlotModel.Axes.Add(timeAxis);
+        PlotModel.Axes.Add(_sweepEchoAxis);
 
         // A pan or zoom of the time axis while live holds the view (issue #499). AxisChanged is
         // obsolete in OxyPlot 2.2 but has no replacement and is still raised for every pan, zoom and
@@ -753,7 +827,7 @@ public partial class PlotLogger : ObservableObject, ILogger
 
         // Auto keeps no time window, so everything past the floor may go. A gap marker (NaN X) at the
         // batch edge counts as old.
-        var horizon = _latestX - _timeWindow.Seconds * ElapsedTimeFormat.MS_PER_SECOND;
+        var horizon = _latestX - FollowSpanMs;
         if (points.Count <= ceiling && points[batch - 1].X >= horizon)
         {
             return;
@@ -916,6 +990,12 @@ public partial class PlotLogger : ObservableObject, ILogger
                 }
             }
 
+            if (visibilityChanged)
+            {
+                // The Sweep echoes follow their channel's visibility.
+                ApplyFollowWindowLocked();
+            }
+
             // A paused view draws a snapshot, so new samples alone need no redraw; a new series
             // still needs its first update.
             if ((_hasNewData && !_isPaused) || addedSeries || visibilityChanged)
@@ -1055,6 +1135,7 @@ public partial class PlotLogger : ObservableObject, ILogger
             Volatile.Write(ref _pendingOverflowed, 0);
             LoggedChannels.Clear();
             LoggedPoints.Clear();
+            _sweepEchoes.Clear();
             _rawSeriesColors.Clear();
             PlotModel.Series.Clear();
             PlotModelFactory.ShowDigitalAxisOnlyWhenUsed(PlotModel);
@@ -1062,6 +1143,7 @@ public partial class PlotLogger : ObservableObject, ILogger
             // A new acquisition starts at the live edge, not in a view held over the last one.
             wasPaused = _isPaused;
             _isPaused = false;
+            _heldByMove = false;
             _latestX = double.NaN;
             FirstTime = null;
             PlotModel.Axes[2].Reset();
@@ -1141,6 +1223,7 @@ public partial class PlotLogger : ObservableObject, ILogger
             }
 
             _isPaused = false;
+            _heldByMove = false;
             foreach (var (key, series) in LoggedChannels)
             {
                 series.ItemsSource = LoggedPoints[key];
@@ -1188,6 +1271,10 @@ public partial class PlotLogger : ObservableObject, ILogger
             {
                 series.ItemsSource = new List<DataPoint>(LoggedPoints[key]);
             }
+
+            // The echoes draw the same copies; after a pan or zoom they hide.
+            _heldByMove = !freezeAxis;
+            ApplyFollowWindowLocked();
         }
 
         PlotModel.InvalidatePlot(true);
@@ -1237,6 +1324,13 @@ public partial class PlotLogger : ObservableObject, ILogger
             _labelNowX = _latestX;
         }
 
+        if (_display.Mode == LiveGraphDisplayMode.Sweep)
+        {
+            ApplySweepLocked(timeAxis);
+            return;
+        }
+
+        SyncSweepEchoesLocked(shown: false);
         timeAxis.LabelMode = _timeLabels.Mode;
         timeAxis.LabelOffsetMs = _timeLabels.Mode switch
         {
@@ -1267,9 +1361,94 @@ public partial class PlotLogger : ObservableObject, ILogger
         timeAxis.Maximum = minimum + span;
     }
 
+    /// <summary>
+    /// How much time the plot follows, in milliseconds: the window, or 0 for Auto in Strip mode.
+    /// Sweep needs a fixed window, so there Auto gives <see cref="LiveGraphWindow.Default"/>.
+    /// </summary>
+    private double FollowSpanMs =>
+        (_timeWindow.Seconds == 0 && _display.Mode == LiveGraphDisplayMode.Sweep
+            ? LiveGraphWindow.Default.Seconds
+            : _timeWindow.Seconds) * ElapsedTimeFormat.MS_PER_SECOND;
+
+    /// <summary>
+    /// Sweep mode (issue #499). The time axis shows the sweep that holds the newest sample, a whole
+    /// window from a multiple of the window, so it moves only when the trace wraps, and its labels
+    /// count from its left edge. To the right of the write position and a gap, the echoes draw the
+    /// end of the last sweep. Uses the held X while paused, so a held view does not change. The
+    /// caller holds <c>PlotModel.SyncRoot</c>.
+    /// </summary>
+    private void ApplySweepLocked(ElapsedTimeAxis timeAxis)
+    {
+        var span = FollowSpanMs;
+        var now = double.IsNaN(_labelNowX) ? 0 : _labelNowX;
+        var start = Math.Floor(now / span) * span;
+
+        timeAxis.LabelMode = TimeLabelMode.Elapsed;
+        timeAxis.Title = ElapsedTimeAxis.SWEEP_TITLE;
+        timeAxis.LabelOffsetMs = -start;
+        timeAxis.Minimum = start;
+        timeAxis.Maximum = start + span;
+
+        // Where the last sweep shows again: past the write position and the gap. The first sweep has
+        // no last sweep.
+        var resume = now - start + span * SWEEP_GAP_FRACTION;
+        var shown = !_heldByMove && start > 0 && resume < span;
+        if (shown)
+        {
+            _sweepEchoAxis.StartPosition = resume / span;
+            _sweepEchoAxis.EndPosition = 1;
+            _sweepEchoAxis.Minimum = start - span + resume;
+            _sweepEchoAxis.Maximum = start;
+            _sweepEchoAxis.LabelOffsetMs = span - start;
+        }
+
+        SyncSweepEchoesLocked(shown);
+    }
+
+    /// <summary>
+    /// Gives each channel series an echo in Sweep mode, with the series' points, colour and
+    /// visibility, or removes the echoes in Strip mode. Cheap enough to run on every drain. The
+    /// caller holds <c>PlotModel.SyncRoot</c>.
+    /// </summary>
+    private void SyncSweepEchoesLocked(bool shown)
+    {
+        if (_display.Mode != LiveGraphDisplayMode.Sweep)
+        {
+            foreach (var echo in _sweepEchoes.Values)
+            {
+                PlotModel.Series.Remove(echo);
+            }
+
+            _sweepEchoes.Clear();
+            return;
+        }
+
+        foreach (var (key, series) in LoggedChannels)
+        {
+            if (!_sweepEchoes.TryGetValue(key, out var echo))
+            {
+                echo = new LineSeries
+                {
+                    Title = series.Title,
+                    XAxisKey = SWEEP_ECHO_AXIS_KEY,
+                    YAxisKey = series.YAxisKey,
+                    Decimator = series.Decimator,
+                    TrackerFormatString = series.TrackerFormatString
+                };
+                _sweepEchoes.Add(key, echo);
+                PlotModel.Series.Add(echo);
+            }
+
+            echo.ItemsSource = series.ItemsSource;
+            echo.Color = series.Color;
+            echo.IsVisible = shown && series.IsVisible;
+        }
+    }
+
     private void SaveSettings() => _settingsStore?.Save(new LiveGraphSettings(
         WindowSeconds: _timeWindow.Seconds,
         TimeLabels: _timeLabels.Mode,
+        Display: _display.Mode,
         Precision: _precision,
         MajorXGrid: ShowingMajorXAxisGrid,
         MinorXGrid: ShowingMinorXAxisGrid,

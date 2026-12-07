@@ -137,8 +137,8 @@ public partial class TimeAxisLabelTests
     [Fact]
     public void Both_plots_build_their_time_axis_from_the_one_shared_type()
     {
-        var logged = new PlotModelFactory().CreateMainPlotModel().Axes.Single(a => a.Position == AxisPosition.Bottom);
-        var live = new PlotLogger().PlotModel.Axes.Single(a => a.Position == AxisPosition.Bottom);
+        var logged = new PlotModelFactory().CreateMainPlotModel().Axes.Single(a => a.Position == AxisPosition.Bottom && a.IsAxisVisible);
+        var live = new PlotLogger().PlotModel.Axes.Single(a => a.Position == AxisPosition.Bottom && a.IsAxisVisible);
 
         Assert.IsType<ElapsedTimeAxis>(logged);
         Assert.IsType<ElapsedTimeAxis>(live);
@@ -151,7 +151,7 @@ public partial class TimeAxisLabelTests
     private static List<string> RenderedTimeLabels(PlotModel model, out Axis axis)
     {
         var svg = SvgExporter.ExportToString(model, 1200, 500, isDocument: false);
-        var time = model.Axes.Single(a => a.Position == AxisPosition.Bottom);
+        var time = model.Axes.Single(a => a.Position == AxisPosition.Bottom && a.IsAxisVisible);
         axis = time;
 
         time.GetTickValues(out var majorLabelValues, out _, out _);

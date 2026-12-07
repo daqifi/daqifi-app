@@ -51,10 +51,40 @@ public sealed record LiveGraphTimeLabels(TimeLabelMode Mode, string Label)
     public override string ToString() => Label;
 }
 
+/// <summary>How the Live Graph moves its trace (issue #499).</summary>
+public enum LiveGraphDisplayMode
+{
+    /// <summary>The newest sample at the right edge; the trace scrolls left.</summary>
+    Strip,
+
+    /// <summary>
+    /// The axis holds still from 0 to the window. The trace is written from left to right, and at the
+    /// right edge it starts again at the left, over the last sweep, behind a gap.
+    /// </summary>
+    Sweep
+}
+
+/// <summary>One choice of <see cref="LiveGraphDisplayMode"/>, with the text the plot settings show.</summary>
+public sealed record LiveGraphDisplay(LiveGraphDisplayMode Mode, string Label)
+{
+    /// <summary>The choices the plot settings offer, in the order shown. The first is the default.</summary>
+    public static IReadOnlyList<LiveGraphDisplay> All { get; } =
+    [
+        new(LiveGraphDisplayMode.Strip, "Strip"),
+        new(LiveGraphDisplayMode.Sweep, "Sweep")
+    ];
+
+    /// <summary>The choice for <paramref name="mode"/>.</summary>
+    public static LiveGraphDisplay From(LiveGraphDisplayMode mode) => All.FirstOrDefault(c => c.Mode == mode) ?? All[0];
+
+    public override string ToString() => Label;
+}
+
 /// <summary>The Live Graph settings that are kept between runs. The defaults are what a new install shows.</summary>
 public sealed record LiveGraphSettings(
     int WindowSeconds = 10,
     TimeLabelMode TimeLabels = TimeLabelMode.TimeAgo,
+    LiveGraphDisplayMode Display = LiveGraphDisplayMode.Strip,
     int Precision = 4,
     bool MajorXGrid = true,
     bool MinorXGrid = false,
@@ -111,6 +141,8 @@ public sealed class LiveGraphSettingsStore(string path)
                 "window" when isInt => settings with { WindowSeconds = LiveGraphWindow.FromSeconds(number).Seconds },
                 "labels" when !isInt && Enum.TryParse(value, out TimeLabelMode labels) && Enum.IsDefined(labels)
                     => settings with { TimeLabels = labels },
+                "mode" when !isInt && Enum.TryParse(value, out LiveGraphDisplayMode display) && Enum.IsDefined(display)
+                    => settings with { Display = display },
                 "precision" when isInt => settings with { Precision = Math.Clamp(number, 0, LiveGraphSettings.MAX_PRECISION) },
                 "majorXGrid" when isBool => settings with { MajorXGrid = flag },
                 "minorXGrid" when isBool => settings with { MinorXGrid = flag },
@@ -128,6 +160,7 @@ public sealed class LiveGraphSettingsStore(string path)
         var text = string.Join('\n',
             $"window={settings.WindowSeconds.ToString(CultureInfo.InvariantCulture)}",
             $"labels={settings.TimeLabels}",
+            $"mode={settings.Display}",
             $"precision={settings.Precision.ToString(CultureInfo.InvariantCulture)}",
             $"majorXGrid={settings.MajorXGrid}",
             $"minorXGrid={settings.MinorXGrid}",
