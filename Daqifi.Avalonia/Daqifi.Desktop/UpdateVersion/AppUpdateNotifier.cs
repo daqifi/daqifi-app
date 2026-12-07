@@ -16,7 +16,7 @@ public enum UpdateBlocker
     /// <summary>A device's firmware is being written. Cutting that off can leave the device unusable.</summary>
     FirmwareUpdate,
 
-    /// <summary>Another DAQiFi window (an export, a firmware or connection dialog) is open.</summary>
+    /// <summary>Another DAQiFi window (an export, a firmware or connection dialog) is open, visible and not closing (#769).</summary>
     OtherWindowOpen,
 
     /// <summary>Files are being read from a device's SD card, or imported from it.</summary>
@@ -69,6 +69,7 @@ public sealed class AppUpdateNotifier
     private readonly IAppLogger _logger;
     private readonly Func<TimeSpan, CancellationToken, Task> _delay;
     private readonly UpdateAttemptMarker? _attempts;
+    private readonly Func<string?>? _holdingWindow;
     private CancellationTokenSource? _installing;
     private bool _checkFailureLogged;
 
@@ -89,6 +90,7 @@ public sealed class AppUpdateNotifier
     /// <param name="logger">Where failures are recorded.</param>
     /// <param name="delay">Waits between the looks of <see cref="WatchAsync"/>; <see cref="Task.Delay(TimeSpan, CancellationToken)"/> unless a test supplies one.</param>
     /// <param name="attempts">Where the version being installed is remembered across the restart, so a copy that comes back without it can say so.</param>
+    /// <param name="holdingWindow">The title of the window that holds the restart, while <paramref name="blocker"/> says <see cref="UpdateBlocker.OtherWindowOpen"/>. The text then names that window.</param>
     public AppUpdateNotifier(
         IAppUpdateService service,
         Func<UpdateBlocker> blocker,
@@ -96,7 +98,8 @@ public sealed class AppUpdateNotifier
         Action<Notifications?> show,
         IAppLogger logger,
         Func<TimeSpan, CancellationToken, Task>? delay = null,
-        UpdateAttemptMarker? attempts = null)
+        UpdateAttemptMarker? attempts = null,
+        Func<string?>? holdingWindow = null)
     {
         _service = service;
         _blocker = blocker;
@@ -105,6 +108,7 @@ public sealed class AppUpdateNotifier
         _logger = logger;
         _delay = delay ?? Task.Delay;
         _attempts = attempts;
+        _holdingWindow = holdingWindow;
     }
 
     /// <summary>True when the last <see cref="CheckAsync"/> got no answer from the update service (#346).</summary>
@@ -399,12 +403,19 @@ public sealed class AppUpdateNotifier
     {
         UpdateBlocker.Logging => "when logging stops",
         UpdateBlocker.FirmwareUpdate => "when the firmware update finishes",
-        UpdateBlocker.OtherWindowOpen => "when DAQiFi's other windows are closed",
+        UpdateBlocker.OtherWindowOpen => WindowWaitingFor(),
         UpdateBlocker.SdCardTransfer => "when the SD card transfer finishes",
         UpdateBlocker.LoggedDataBusy => "when the import or delete finishes",
         UpdateBlocker.ProfileBeingEdited => "when the profile editor is closed",
         _ => null,
     });
+
+    /// <summary>Names the window that holds the restart (#769), when its title is short enough for one line.</summary>
+    private string WindowWaitingFor() => _holdingWindow?.Invoke()?.Trim() is { Length: > 0 and <= MAX_WINDOW_TITLE } title
+        ? $"when the \"{title}\" window is closed"
+        : "when DAQiFi's other windows are closed";
+
+    private const int MAX_WINDOW_TITLE = 30;
 
     /// <summary>Runs one check. A check that throws reads as busy, and the first failure is logged.</summary>
     private string? Checked(Func<string?> check)
