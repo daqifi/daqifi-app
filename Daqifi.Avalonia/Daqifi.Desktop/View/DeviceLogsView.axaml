@@ -611,19 +611,29 @@
                     <DataGridTemplateColumn Header="" Width="Auto">
                         <DataGridTemplateColumn.CellTemplate>
                             <DataTemplate>
-                                <Button Theme="{StaticResource PillButton}"
-                                        AutomationProperties.AutomationId="ImportSdCardFileButton"
-                                        Command="{Binding $parent[DataGrid].DataContext.ImportFileCommand}"
-                                        CommandParameter="{Binding}"
-                                        HorizontalAlignment="Left"
-                                        VerticalAlignment="Center"
-                                        Margin="4,10"
-                                        ToolTip.Tip="Import this file to application">
-                                    <StackPanel Orientation="Horizontal">
-                                        <i:Icon Value="mdi-import" FontSize="10" Margin="0,0,5,0" VerticalAlignment="Center"/>
-                                        <TextBlock Text="IMPORT"/>
-                                    </StackPanel>
-                                </Button>
+                                <StackPanel Orientation="Horizontal" Spacing="6" Margin="4,10" VerticalAlignment="Center">
+                                    <Button Theme="{StaticResource PillButton}"
+                                            AutomationProperties.AutomationId="ImportSdCardFileButton"
+                                            Command="{Binding $parent[DataGrid].DataContext.ImportFileCommand}"
+                                            CommandParameter="{Binding}"
+                                            ToolTip.Tip="Import this file to application">
+                                        <StackPanel Orientation="Horizontal">
+                                            <i:Icon Value="mdi-import" FontSize="10" Margin="0,0,5,0" VerticalAlignment="Center"/>
+                                            <TextBlock Text="IMPORT"/>
+                                        </StackPanel>
+                                    </Button>
+                                    <!-- #334: the CSV without a session in the app. -->
+                                    <Button Theme="{StaticResource PillButton}"
+                                            AutomationProperties.AutomationId="ExportSdCardFileToCsvButton"
+                                            Command="{Binding $parent[DataGrid].DataContext.ExportFileToCsvCommand}"
+                                            CommandParameter="{Binding}"
+                                            ToolTip.Tip="Save this file as CSV without importing it">
+                                        <StackPanel Orientation="Horizontal">
+                                            <i:Icon Value="mdi-file-delimited-outline" FontSize="10" Margin="0,0,5,0" VerticalAlignment="Center"/>
+                                            <TextBlock Text="CSV"/>
+                                        </StackPanel>
+                                    </Button>
+                                </StackPanel>
                             </DataTemplate>
                         </DataGridTemplateColumn.CellTemplate>
                     </DataGridTemplateColumn>

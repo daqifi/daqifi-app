@@ -130,6 +130,7 @@
                  — and the accessibility tree is how #521 was diagnosed in the first place. -->
             <TextBlock Classes="outcomeHeading" FontWeight="SemiBold"
                        Classes.outcomeFailed="{Binding ImportOutcomeIsFailure}"
+                       Classes.outcomeExport="{Binding ImportOutcomeIsExport}"
                        FontSize="{DynamicResource FontSizeBody}">
               <TextBlock.Styles>
                 <Style Selector="TextBlock.outcomeHeading">
@@ -139,6 +140,15 @@
                 <Style Selector="TextBlock.outcomeHeading.outcomeFailed">
                   <Setter Property="Text" Value="Import failed" />
                   <Setter Property="(AutomationProperties.Name)" Value="Import failed" />
+                </Style>
+                <!-- A CSV export (#334) reports through the same notice. -->
+                <Style Selector="TextBlock.outcomeHeading.outcomeExport">
+                  <Setter Property="Text" Value="Export complete" />
+                  <Setter Property="(AutomationProperties.Name)" Value="Export complete" />
+                </Style>
+                <Style Selector="TextBlock.outcomeHeading.outcomeExport.outcomeFailed">
+                  <Setter Property="Text" Value="Export failed" />
+                  <Setter Property="(AutomationProperties.Name)" Value="Export failed" />
                 </Style>
               </TextBlock.Styles>
             </TextBlock>
@@ -279,10 +289,18 @@
                       </Border>
                     </StackPanel>
                   </StackPanel>
-                  <Button Grid.Column="1" Content="Import" Theme="{StaticResource AccentPillButton}"
-                          Command="{Binding $parent[ItemsControl].DataContext.ImportFileCommand}"
-                          CommandParameter="{Binding}"
-                          VerticalAlignment="Center" MinHeight="36" />
+                  <StackPanel Grid.Column="1" Spacing="6" VerticalAlignment="Center">
+                    <Button Content="Import" Theme="{StaticResource AccentPillButton}"
+                            Command="{Binding $parent[ItemsControl].DataContext.ImportFileCommand}"
+                            CommandParameter="{Binding}"
+                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" MinHeight="36" />
+                    <!-- #334: the CSV without a session in the app. -->
+                    <Button Content="CSV" Theme="{StaticResource PillButton}"
+                            Command="{Binding $parent[ItemsControl].DataContext.ExportFileToCsvCommand}"
+                            CommandParameter="{Binding}"
+                            AutomationProperties.Name="Save as CSV"
+                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" MinHeight="36" />
+                  </StackPanel>
                 </Grid>
               </Border>
             </DataTemplate>
