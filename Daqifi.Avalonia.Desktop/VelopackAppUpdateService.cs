@@ -176,6 +176,23 @@ internal sealed class VelopackAppUpdateService : IAppUpdateService
         }
     }
 
+    /// <summary>
+    /// The before-uninstall hook: removes the download folder (#747) and Velopack's log (#948)
+    /// from the profile of the user that runs the uninstall. Never throws.
+    /// </summary>
+    internal static void RemoveUninstallLeftovers()
+    {
+        RemoveDownloadFolder(keepWaitingUpdate: false);
+        try
+        {
+            VelopackLogFile.Remove(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), VelopackLocator.Current.AppId);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.WriteLine($"Velopack log not removed: {ex}");
+        }
+    }
+
     private static bool IsInstallFolderWritable()
     {
         try
