@@ -3,6 +3,7 @@
              xmlns:i="https://github.com/projektanker/icons.avalonia"
              xmlns:vm="using:Daqifi.Desktop.ViewModels"
              xmlns:conv="using:Daqifi.Desktop.Converters"
+             xmlns:mobile="using:Daqifi.Avalonia.Views.Mobile"
              x:Class="Daqifi.Avalonia.Views.Mobile.ProfilesMobileView"
              x:DataType="vm:ProfilesPaneViewModel"
              x:CompileBindings="True">
@@ -284,12 +285,14 @@
                         </StackPanel>
                         <!-- Issue #798: the slider moves through stops up to MaxSamplingFrequency;
                              the box takes any exact rate. The card is narrow on a phone, so the
-                             slider has its own row. -->
+                             slider has its own row. Issue #915: ScrollSafe, so a swipe that starts
+                             on the slider scrolls the drawer and does not change the rate. -->
                         <Grid ColumnDefinitions="Auto,*,Auto,Auto" RowDefinitions="Auto,Auto">
                           <TextBlock Grid.Column="0" Classes="sectionLabel" Text="FREQ"
                                      FontSize="{DynamicResource FontSizeSmall}" VerticalAlignment="Center"
                                      Margin="0,0,10,0"/>
                           <Slider Grid.Row="1" Grid.ColumnSpan="4"
+                                  mobile:TouchSlider.ScrollSafe="True"
                                   Minimum="0" Maximum="{Binding SamplingFrequencySliderMaximum}"
                                   IsSnapToTickEnabled="True"
                                   TickFrequency="1"
@@ -465,6 +468,7 @@
               <Grid ColumnDefinitions="*,Auto,Auto">
                 <!-- desktop: Slider.Value (NewProfileFrequencySliderPosition) — a stop index (issue #798) -->
                 <Slider Grid.Column="0"
+                        mobile:TouchSlider.ScrollSafe="True"
                         Minimum="0" Maximum="{Binding NewProfileFrequencySliderMaximum}"
                         IsSnapToTickEnabled="True"
                         TickFrequency="1"
