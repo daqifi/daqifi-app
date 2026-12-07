@@ -678,6 +678,10 @@ public partial class PlotLogger : ObservableObject, ILogger
             // removed it. Either way it is re-created here rather than dropping the sample.
             AddChannelSeries(dataSample.ChannelName, dataSample.DeviceSerialNo, dataSample.Type, dataSample.Color);
             addedSeries = true;
+
+            // Each share of the point budget is now smaller. A channel that went quiet gets no more
+            // samples, so TrimLocked would never cut it back: cut every series to its new share here.
+            ShrinkToShareLocked();
         }
         // Check for a change in color, by comparing the sample's string against the STRING that
         // produced the series' current colour rather than against that colour rendered back out.
@@ -745,7 +749,7 @@ public partial class PlotLogger : ObservableObject, ILogger
         }
 
         var batch = Math.Min(removable, Math.Max(LIVE_TRIM_BATCH, points.Count / 20));
-        var ceiling = Math.Max(LIVE_WINDOW_POINTS, MaxLivePoints / Math.Max(1, LoggedPoints.Count));
+        var ceiling = ShareLocked();
 
         // Auto keeps no time window, so everything past the floor may go. A gap marker (NaN X) at the
         // batch edge counts as old.
@@ -756,6 +760,26 @@ public partial class PlotLogger : ObservableObject, ILogger
         }
 
         points.RemoveRange(0, batch);
+    }
+
+    /// <summary>The most points one live series may hold: an even share of the budget, never below the floor.</summary>
+    private int ShareLocked() => Math.Max(LIVE_WINDOW_POINTS, MaxLivePoints / Math.Max(1, LoggedPoints.Count));
+
+    /// <summary>
+    /// Cuts every live series down to its share of <see cref="MAX_LIVE_POINTS"/>, oldest points
+    /// first. Called when a series is added, because that is the only time the shares get smaller.
+    /// The caller holds <c>PlotModel.SyncRoot</c>.
+    /// </summary>
+    private void ShrinkToShareLocked()
+    {
+        var share = ShareLocked();
+        foreach (var points in LoggedPoints.Values)
+        {
+            if (points.Count > share)
+            {
+                points.RemoveRange(0, points.Count - share);
+            }
+        }
     }
 
     /// <summary>

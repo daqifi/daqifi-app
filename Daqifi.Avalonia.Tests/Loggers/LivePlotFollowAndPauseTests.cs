@@ -376,6 +376,32 @@ public class LivePlotFollowAndPauseTests
     }
 
     [Fact]
+    public void The_point_budget_holds_when_a_channel_goes_quiet_and_another_begins()
+    {
+        var plotter = new PlotLogger { TimeWindow = LiveGraphWindow.FromSeconds(300), MaxLivePoints = 20_000 };
+
+        // AI0 fills the whole budget, then stops. AI1 starts after it, then AI2 after AI1. Every
+        // sample is inside the 5 min window, so only the budget can drop points.
+        Feed(plotter, 0, 200 * SamplesPerSecond, channel: "AI0");
+        Feed(plotter, 200 * SamplesPerSecond, 300 * SamplesPerSecond, channel: "AI1");
+        AssertInsideBudget(plotter, 20_000);
+
+        Feed(plotter, 300 * SamplesPerSecond, 350 * SamplesPerSecond, channel: "AI2");
+        AssertInsideBudget(plotter, 20_000);
+
+        // The quiet channels gave back their old points, not their newest ones.
+        var ai0 = plotter.LoggedPoints[("SN-1", "AI0")];
+        Assert.Equal(LastX(200 * SamplesPerSecond), ai0[^1].X);
+    }
+
+    private static void AssertInsideBudget(PlotLogger plotter, int budget)
+    {
+        var share = Math.Max(5_000, budget / plotter.LoggedPoints.Count);
+        Assert.All(plotter.LoggedPoints.Values, points => Assert.InRange(points.Count, 1, share));
+        Assert.InRange(plotter.LoggedPoints.Values.Sum(points => points.Count), 1, budget);
+    }
+
+    [Fact]
     public void A_shorter_window_gives_back_the_long_history()
     {
         var plotter = new PlotLogger { TimeWindow = LiveGraphWindow.FromSeconds(300) };
@@ -419,13 +445,13 @@ public class LivePlotFollowAndPauseTests
     /// <summary>The X (elapsed ms) of the last of the first <paramref name="count"/> samples.</summary>
     private static double LastX(int count) => (count - 1) * 10.0;
 
-    private static void Feed(PlotLogger plotter, int from, int to, long ticksPerSample = 100_000L)
+    private static void Feed(PlotLogger plotter, int from, int to, long ticksPerSample = 100_000L, string channel = "AI0")
     {
         for (var i = from; i < to; i++)
         {
             plotter.Log(new DataSample
             {
-                ChannelName = "AI0",
+                ChannelName = channel,
                 DeviceName = "Nyquist",
                 DeviceSerialNo = "SN-1",
                 Type = ChannelType.Analog,
