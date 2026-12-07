@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:views="clr-namespace:Daqifi.Avalonia.Views"
+             xmlns:mobile="using:Daqifi.Avalonia.Views.Mobile"
              xmlns:i="https://github.com/projektanker/icons.avalonia"
              x:Class="Daqifi.Avalonia.Views.MobileShellView"
              x:DataType="views:MobileShellViewModel"
@@ -162,6 +163,7 @@
 		</Style>
 	</UserControl.Styles>
 
+	<Panel>
 	<Border Classes="shellRoot" Classes.connected="{Binding IsConnected}" Classes.streaming="{Binding IsStreaming}"
 	        Background="{DynamicResource Surface}">
 		<!-- Scroll so the bottom-docked connect actions (IP row + USB-OTG button) stay
@@ -229,20 +231,32 @@
 				        Background="{DynamicResource SurfaceRaised}"
 				        BorderBrush="{DynamicResource BorderDim}" BorderThickness="1"
 				        CornerRadius="12">
-					<Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
-						<Ellipse Grid.Column="0" Width="10" Height="10" VerticalAlignment="Center"
-						         Fill="{DynamicResource StatusGreen}" />
-						<StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-							<TextBlock Text="{Binding ConnectedDeviceName}" Classes="mono"
-							           FontSize="{DynamicResource FontSizeSubtitle}" FontWeight="SemiBold"
-							           Foreground="{DynamicResource TextPrimary}"
-							           TextTrimming="CharacterEllipsis" />
-							<TextBlock Text="{Binding ConnectedDeviceDetail}"
-							           FontSize="{DynamicResource FontSizeCaption}"
-							           Foreground="{DynamicResource TextTertiary}"
-							           TextTrimming="CharacterEllipsis" />
-						</StackPanel>
-						<Button Grid.Column="2" Theme="{StaticResource DangerPillButton}"
+					<Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+						<!-- A tap on the device opens the Device sheet (#628). The chevron says so. -->
+						<Button Grid.Column="0" Background="Transparent" BorderThickness="0" Padding="0"
+						        CornerRadius="8"
+						        HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+						        VerticalContentAlignment="Center" MinHeight="44"
+						        AutomationProperties.Name="Device settings"
+						        Command="{Binding OpenDeviceSheetCommand}">
+							<Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+								<Ellipse Grid.Column="0" Width="10" Height="10" VerticalAlignment="Center"
+								         Fill="{DynamicResource StatusGreen}" />
+								<StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+									<TextBlock Text="{Binding ConnectedDeviceName}" Classes="mono"
+									           FontSize="{DynamicResource FontSizeSubtitle}" FontWeight="SemiBold"
+									           Foreground="{DynamicResource TextPrimary}"
+									           TextTrimming="CharacterEllipsis" />
+									<TextBlock Text="{Binding ConnectedDeviceDetail}"
+									           FontSize="{DynamicResource FontSizeCaption}"
+									           Foreground="{DynamicResource TextTertiary}"
+									           TextTrimming="CharacterEllipsis" />
+								</StackPanel>
+								<i:Icon Grid.Column="2" Value="mdi-chevron-right" FontSize="22" VerticalAlignment="Center"
+								        Foreground="{DynamicResource TextTertiary}" />
+							</Grid>
+						</Button>
+						<Button Grid.Column="1" Theme="{StaticResource DangerPillButton}"
 						        Content="DISCONNECT"
 						        AutomationProperties.Name="Disconnect"
 						        Command="{Binding DisconnectCommand}"
@@ -541,4 +555,11 @@
 		</Grid>
 		</ScrollViewer>
 	</Border>
+	<!-- The Device sheet (#628): device information, logging mode, network settings and REBOOT.
+	     The device bar opens it, and it covers this tab until it closes. The wrapper carries the
+	     visibility, because the sheet's own bindings resolve against the sheet. -->
+	<Border IsVisible="{Binding IsDeviceSheetOpen}">
+		<mobile:DeviceMobileView DataContext="{Binding DeviceSheet}" />
+	</Border>
+	</Panel>
 </UserControl>

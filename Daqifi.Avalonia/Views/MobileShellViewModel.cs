@@ -8,6 +8,7 @@ using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Daqifi.Avalonia.Services;
+using Daqifi.Avalonia.Views.Mobile;
 using Daqifi.Core.Communication.Transport;
 using Daqifi.Desktop;
 using Daqifi.Desktop.Channel;
@@ -150,6 +151,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     [NotifyPropertyChangedFor(nameof(ShowChannelSelector))]
     [NotifyPropertyChangedFor(nameof(ShowDeviceList))]
     [NotifyCanExecuteChangedFor(nameof(DisconnectCommand))]
+    [NotifyCanExecuteChangedFor(nameof(OpenDeviceSheetCommand))]
     private bool _isConnected;
 
     /// <summary>
@@ -171,6 +173,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     [NotifyPropertyChangedFor(nameof(ShowDeviceList))]
     [NotifyPropertyChangedFor(nameof(StreamButtonText))]
     [NotifyPropertyChangedFor(nameof(ShowRecordStyle))]
+    [NotifyPropertyChangedFor(nameof(IsDeviceSetupLockedByRun))]
     private bool _isStreaming;
 
     /// <summary>
@@ -181,6 +184,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     [NotifyPropertyChangedFor(nameof(StreamButtonText))]
     [NotifyPropertyChangedFor(nameof(PlotPlaceholderTitle))]
     [NotifyPropertyChangedFor(nameof(PlotPlaceholderDetail))]
+    [NotifyPropertyChangedFor(nameof(IsDeviceSetupLockedByRun))]
     [NotifyCanExecuteChangedFor(nameof(StreamToggleCommand))]
     private bool _isStartingStream;
 
@@ -191,8 +195,49 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// </summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(StreamButtonText))]
+    [NotifyPropertyChangedFor(nameof(IsDeviceSetupLockedByRun))]
     [NotifyCanExecuteChangedFor(nameof(StreamToggleCommand))]
     private bool _isWaitingForChannelChange;
+
+    /// <summary>
+    /// True while the connected device logs to its SD card, from a start on the phone (#628). The
+    /// samples go to the card, not to the phone, so nothing is plotted or counted.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(StreamButtonText))]
+    [NotifyPropertyChangedFor(nameof(ShowChannelSelector))]
+    [NotifyPropertyChangedFor(nameof(PlotPlaceholderTitle))]
+    [NotifyPropertyChangedFor(nameof(PlotPlaceholderDetail))]
+    [NotifyPropertyChangedFor(nameof(ShowRecordStyle))]
+    [NotifyPropertyChangedFor(nameof(IsDeviceSetupLockedByRun))]
+    private bool _isLoggingToDevice;
+
+    /// <summary>
+    /// True when the connected device is in Log to Device mode (#628): Start makes the device log
+    /// to its SD card instead of streaming to the phone. The device holds the mode, so a new
+    /// connection starts in Stream to App.
+    /// </summary>
+    public bool IsLogToDeviceMode => _connected?.Mode == DeviceMode.LogToDevice;
+
+    /// <summary>
+    /// True while a run is on or starting: a stream, a log to the SD card, or a start that waits
+    /// for the device. The Device sheet then refuses a logging-mode change, APPLY NETWORK SETTINGS
+    /// and REBOOT, because each stops the device's stream or log, as the desktop drawer does
+    /// (#536, #699).
+    /// </summary>
+    public bool IsDeviceSetupLockedByRun =>
+        IsStreaming || IsStartingStream || IsWaitingForChannelChange || IsLoggingToDevice;
+
+    /// <summary>
+    /// The Device sheet (#628): device information, the logging mode, the network settings and
+    /// REBOOT. Not null while the sheet is open.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsDeviceSheetOpen))]
+    private MobileDeviceSheetViewModel? _deviceSheet;
+
+    /// <summary>True while the Device sheet covers the Live Graph tab.</summary>
+    public bool IsDeviceSheetOpen => DeviceSheet != null;
 
     /// <summary>
     /// The user's choice to record the next stream into APP LOGS (#597). Read when the stream
@@ -244,24 +289,37 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// a stream is being kept when it is not (#597).
     /// </summary>
     public string StreamButtonText => IsStartingStream || IsWaitingForChannelChange ? "Starting…"
+        : IsLoggingToDevice ? "Stop logging to device"
         : IsStreaming ? (IsRecording ? "Stop recording" : "Stop streaming")
+        : IsLogToDeviceMode ? "Start logging to device"
         : (RecordStream ? "Start recording" : "Start streaming");
 
     /// <summary>The stream button waits while the device starts (#887).</summary>
     private bool CanToggleStream() => !IsStartingStream && !IsWaitingForChannelChange;
 
     /// <summary>The plot card's title when no stream is drawn: idle, or waiting for the device.</summary>
-    public string PlotPlaceholderTitle => IsStartingStream ? "Starting the stream" : "No channels streaming";
+    public string PlotPlaceholderTitle => IsStartingStream
+        ? (IsLogToDeviceMode ? "Starting the log" : "Starting the stream")
+        : IsLoggingToDevice ? "Logging to the device"
+        : "No channels streaming";
 
     /// <summary>The plot card's second line, under <see cref="PlotPlaceholderTitle"/>.</summary>
     public string PlotPlaceholderDetail => IsStartingStream
-        ? "Waiting for the device. Live data shows here when it starts."
+        ? (IsLogToDeviceMode
+            ? "Waiting for the device to start the log."
+            : "Waiting for the device. Live data shows here when it starts.")
+        : IsLoggingToDevice ? LoggingToDeviceDetail
+        : IsLogToDeviceMode ? "Log to device is on: the samples go to the device's SD card, not to this screen."
         : "Connect a device and start streaming to see live data.";
+
+    /// <summary>What the plot card says while the device logs to its SD card (#628).</summary>
+    internal const string LoggingToDeviceDetail =
+        "The device writes every sample to its SD card. Stop the log, then download it from Logged Data, DEVICE LOGS.";
 
     /// <summary>
     /// The stream button turns record-red when the tap starts a recording, and while one runs.
     /// </summary>
-    public bool ShowRecordStyle => IsStreaming ? IsRecording : RecordStream;
+    public bool ShowRecordStyle => IsLoggingToDevice || IsLogToDeviceMode || (IsStreaming ? IsRecording : RecordStream);
 
     /// <summary>
     /// Opens and closes the app logging session a recorded stream writes to. A seam only because
@@ -274,7 +332,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     // list before connecting, channel + rate selector once connected, live plot
     // while streaming.
     public bool ShowDeviceList => !IsConnected && !IsStreaming;
-    public bool ShowChannelSelector => IsConnected && !IsStreaming;
+    public bool ShowChannelSelector => IsConnected && !IsStreaming && !IsLoggingToDevice;
 
     // Rolling per-channel buffers the LivePlot renders. Each one is drawn in its
     // channel's OWN colour — see SeriesColorArgb.
@@ -592,7 +650,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// </remarks>
     private void OnDeviceRateChangedElsewhere(AbstractStreamingDevice device)
     {
-        if (_shellWritesDeviceRate || IsStreaming) { return; }
+        if (_shellWritesDeviceRate || IsStreaming || IsLoggingToDevice) { return; }
 
         var hz = device.StreamingFrequency;
         _requestedRate = hz;
@@ -1112,8 +1170,10 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         }
         ApplyConnectDefault(device, analog);
         IsStreaming = false;
+        IsLoggingToDevice = false;
         ShowDeviceIdentity(device);
         IsConnected = true;
+        RaiseLoggingModeChanged();
         Status = $"Connected: {device.ShortLabel}  •  SN {(device.Metadata.SerialNumber is null ? "?" : DeviceSerials.ToDisplay(device.Metadata.SerialNumber))}"
                + $"  •  FW {device.Metadata.FirmwareVersion ?? "?"}"
                + $"  •  {analog.Count} analog ch — tap Start, or pick channels + rate first";
@@ -1269,6 +1329,11 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         // start that the connect default posts during that time.
         // A restart waits for a parked channel change and starts the stream itself (review of PR #913).
         if (device == null || IsStartingStream || IsWaitingForChannelChange) { return; }
+        if (IsLoggingToDevice)
+        {
+            StopDeviceLog(device);
+            return;
+        }
         if (IsStreaming)
         {
             AppLogger.Instance.AddBreadcrumb("ui", "Tapped Stop streaming");
@@ -1286,6 +1351,12 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             return;
         }
         _startWhenConnectDefaultLands = false;
+
+        if (IsLogToDeviceMode)
+        {
+            StartDeviceLog(device);
+            return;
+        }
 
         // Stream the inputs that are active on the device: the set the picker and the Channels tab
         // both show (#838). The start does not change that set; it used to enable the picker's own
@@ -1495,6 +1566,193 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         Status = IsStreaming
             ? $"{(IsRecording ? "Recording" : "Streaming")} {CountOf(channelCount, "channel")} @ {device.StreamingFrequency} Hz"
             : "Device did not enter streaming.";
+    }
+
+    /// <summary>
+    /// Start in Log to Device mode (#628): the device logs the active inputs to its SD card at the
+    /// requested rate. The same device call as the desktop's LOGGING toggle in that mode
+    /// (<see cref="AbstractStreamingDevice.StartSdCardLogging"/>), off the UI thread like a stream
+    /// start (#887), because it reads the capability document before it starts.
+    /// </summary>
+    private void StartDeviceLog(AbstractStreamingDevice device)
+    {
+        var inputs = device.DataChannels.ToList().Count(c => IsStreamedInput(c) && c.IsActive);
+        if (inputs == 0)
+        {
+            Status = "Select at least one channel to log.";
+            return;
+        }
+
+        var rate = _requestedRate;
+        AppLogger.Instance.AddBreadcrumb("ui", $"Tapped Start logging to device — {inputs} channel(s) at {rate} Hz");
+        // The power-on that a stream start sends too, for a device connected without it.
+        try { device.TurnDeviceOn(); }
+        catch { /* best-effort; the start reports a device that cannot log */ }
+        _ = StartDeviceLogAsync(device, rate, inputs);
+    }
+
+    private async Task StartDeviceLogAsync(AbstractStreamingDevice device, int rate, int channelCount)
+    {
+        IsStartingStream = true;
+        Status = "Starting the log on the device…";
+        Exception? failure;
+        var startInProgress = StreamStartInProgress.Begin();
+        // The start can lower the rate to the cap of the channel set; that is not a profile.
+        _shellWritesDeviceRate = true;
+        try
+        {
+            device.StreamingFrequency = rate;
+            var start = RunDeviceStart(() =>
+            {
+                try
+                {
+                    device.StartSdCardLogging();
+                    return null;
+                }
+                catch (Exception ex)
+                {
+                    return ex;
+                }
+            });
+            _deviceStart = start;
+            failure = await start;
+        }
+        finally
+        {
+            _shellWritesDeviceRate = false;
+            IsStartingStream = false;
+            startInProgress.Dispose();
+        }
+
+        // Disconnect, a lost connection or Dispose came during the start, and each has put the
+        // shell in the disconnected state already.
+        if (!ReferenceEquals(_connected, device)) { return; }
+
+        if (failure != null)
+        {
+            AppLogger.Instance.AddBreadcrumb(
+                "logging", $"Start logging to device failed: {failure.GetType().Name}", BreadcrumbLevel.Error);
+            WriteDeviceRate(device, rate);
+            Status = $"Logging to the device did not start: {failure.Message}";
+            return;
+        }
+
+        IsLoggingToDevice = device.IsLoggingToSdCard;
+        Status = IsLoggingToDevice
+            ? $"Logging {CountOf(channelCount, "channel")} @ {device.StreamingFrequency} Hz to the device's SD card."
+            : "The device did not start the log.";
+    }
+
+    /// <summary>
+    /// Stop while the device logs to its SD card (#628). A refused stop keeps the log on screen,
+    /// because the device can still be logging, and says why; the user can tap Stop again.
+    /// </summary>
+    private void StopDeviceLog(AbstractStreamingDevice device)
+    {
+        AppLogger.Instance.AddBreadcrumb("ui", "Tapped Stop logging to device");
+        string? failure = null;
+        try { device.StopSdCardLogging(); }
+        catch (Exception ex) { failure = ex.Message; }
+
+        IsLoggingToDevice = failure != null && device.IsLoggingToSdCard;
+        if (IsLoggingToDevice)
+        {
+            Status = $"The log did not stop: {failure}";
+            return;
+        }
+
+        // The start may have lowered the rate to the cap of its channel set; put the requested
+        // rate back, as the end of a stream does.
+        WriteDeviceRate(device, _requestedRate);
+        // DEVICE LOGS lists the card again, so the new log shows (#780).
+        StreamingStopped?.Invoke();
+        Status = failure == null
+            ? "Logging stopped. To get the log, open Logged Data, DEVICE LOGS."
+            : $"Logging stopped, with an error: {failure}";
+    }
+
+    /// <summary>Tells the controls that read the logging mode to read it again.</summary>
+    private void RaiseLoggingModeChanged()
+    {
+        OnPropertyChanged(nameof(IsLogToDeviceMode));
+        OnPropertyChanged(nameof(StreamButtonText));
+        OnPropertyChanged(nameof(ShowRecordStyle));
+        OnPropertyChanged(nameof(PlotPlaceholderTitle));
+        OnPropertyChanged(nameof(PlotPlaceholderDetail));
+    }
+
+    /// <summary>Why the Device sheet refuses a logging-mode change during a run (#536).</summary>
+    internal const string LoggingModeLockedByRunMessage = "Stop streaming before you change the logging mode.";
+
+    /// <summary>
+    /// Puts the connected device in Log to Device or Stream to App mode (#628), through the
+    /// desktop's <see cref="LoggingFleet.SwitchMode"/>. Returns null when the device is in the
+    /// mode, or the sentence that says why it is not.
+    /// </summary>
+    /// <remarks>
+    /// The device refuses Log to Device on anything but USB
+    /// (<see cref="AbstractStreamingDevice.SwitchMode"/>), so on the phone the mode applies to the
+    /// Android USB-OTG connection. A change during a run is refused, because the switch stops the
+    /// device's stream or log (#536).
+    /// </remarks>
+    internal string? SetLoggingMode(bool logToDevice)
+    {
+        if (_connected is not { } device || logToDevice == IsLogToDeviceMode) { return null; }
+        if (IsDeviceSetupLockedByRun) { return LoggingModeLockedByRunMessage; }
+
+        var mode = logToDevice ? DeviceMode.LogToDevice : DeviceMode.StreamToApp;
+        AppLogger.Instance.AddBreadcrumb("ui", $"Picked logging mode {mode}");
+        var switched = LoggingFleet.SwitchMode([device], mode, AppLogger.Instance);
+        // SwitchMode announces Mode, but a refusal that rolled back changed nothing to announce.
+        RaiseLoggingModeChanged();
+        if (!switched.AnyRefused) { return null; }
+
+        var report = "The logging mode did not change. " + switched.RefusalSummary;
+        if (switched.Stranded.Count > 0)
+        {
+            report += " The device could not be put back in its previous mode. Disconnect it and connect again before you log.";
+        }
+        return report;
+    }
+
+    /// <summary>Why the Device sheet refuses REBOOT during a run.</summary>
+    internal const string RebootLockedByRunMessage = "Stop streaming before you reboot the device.";
+
+    /// <summary>
+    /// REBOOT in the Device sheet, after the user confirmed it (#628). The device restarts and
+    /// drops the connection, so the shell lets go of it the way Disconnect does, and the device's
+    /// own <see cref="AbstractStreamingDevice.Reboot"/> sends the command and closes the link.
+    /// Returns null, or why the reboot was refused.
+    /// </summary>
+    internal string? RebootConnectedDevice()
+    {
+        if (_connected is not { } device) { return null; }
+        if (IsDeviceSetupLockedByRun) { return RebootLockedByRunMessage; }
+
+        var name = device.ShortLabel;
+        AppLogger.Instance.AddBreadcrumb("ui", $"Confirmed Reboot — {name}");
+        ForgetConnectedDevice();
+        ReleaseDevice(device, reboot: true);
+        Status = $"Rebooting {name}. Connect to it again when it has restarted.";
+        return null;
+    }
+
+    /// <summary>Opens the Device sheet from the connected device bar (#628).</summary>
+    [RelayCommand(CanExecute = nameof(IsConnected))]
+    private void OpenDeviceSheet()
+    {
+        if (_connected is not { } device) { return; }
+        DeviceSheet?.Dispose();
+        DeviceSheet = new MobileDeviceSheetViewModel(this, device);
+    }
+
+    /// <summary>Closes the Device sheet. Returns true when it was open (the Android Back gesture).</summary>
+    internal bool CloseDeviceSheet()
+    {
+        if (DeviceSheet is not { } sheet) { return false; }
+        DeviceSheet = null;
+        sheet.Dispose();
+        return true;
     }
 
     /// <summary>A start that threw, on the device or before it: say so and undo what it armed.</summary>
@@ -1919,6 +2177,18 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
                 }
                 break;
 
+            case nameof(AbstractStreamingDevice.Mode):
+                RaiseLoggingModeChanged();
+                break;
+
+            // The device ended the log itself, or a refused stop left it logging (#628).
+            case nameof(AbstractStreamingDevice.IsLoggingToSdCard):
+                if (IsLoggingToDevice && _connected is { IsLoggingToSdCard: false })
+                {
+                    IsLoggingToDevice = false;
+                }
+                break;
+
             // The friendly name arrives with the first status frame, which can come after the
             // connect; the device bar follows it.
             case nameof(AbstractStreamingDevice.ShortLabel):
@@ -2044,9 +2314,12 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         CancelChannelChangeWait();
         _connected = null;
         IsStreaming = false;
+        IsLoggingToDevice = false;
         IsConnected = false;
         ConnectedDeviceName = "";
         ConnectedDeviceDetail = "";
+        CloseDeviceSheet();
+        RaiseLoggingModeChanged();
     }
 
     /// <summary>
@@ -2065,7 +2338,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// too (<see cref="PendingDeviceReleases"/>).
     /// </para>
     /// </remarks>
-    private void ReleaseDevice(AbstractStreamingDevice device)
+    private void ReleaseDevice(AbstractStreamingDevice device, bool reboot = false)
     {
         device.PropertyChanged -= OnConnectedDevicePropertyChanged;
         try { ConnectionManager.Instance.UnregisterConnectedDevice(device); } catch { /* best-effort */ }
@@ -2078,7 +2351,13 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             // the device before the start does, and leave the board streaming into a closed socket
             // (daqifi-nyquist-firmware#1072). Disconnect stops a device that did start.
             await start.ConfigureAwait(false);
-            try { device.Disconnect(); } catch { /* best-effort */ }
+            try
+            {
+                // Reboot sends the reboot command, then disconnects (#628).
+                if (reboot) { device.Reboot(); }
+                else { device.Disconnect(); }
+            }
+            catch { /* best-effort */ }
         });
         PendingDeviceReleases.Process.Add(key, close);
     }
