@@ -186,15 +186,16 @@ public class SerialStreamingDevice : AbstractStreamingDevice, IWifiChipInfoProvi
                     $"Device on {PortName} returned a SCPI error during initialization " +
                     "(including stream-interface setup)");
                 break;
-            case InvalidOperationException when IsTransportClosedError(ex):
+            case InvalidOperationException when IsTransportDisconnectedError(ex):
                 // The serial transport opens the COM port during CreateCoreDevice, then Core's init
                 // reads/writes it. If the port closes in that window — device unplugged, powered off,
-                // or the USB driver drops it mid-connect — accessing the transport stream throws an
-                // InvalidOperationException: .NET's SerialPort.BaseStream getter throws "The BaseStream
-                // is only available when the port is open." and Core throws the typed
-                // TransportNotConnectedException (type-matched via IsTransportClosedError, so all its
-                // wordings are caught). Both mean the port vanished mid-initialization — a user/environmental
-                // condition, not an app bug — same classification as the cases above (issue #588).
+                // or the USB driver drops it mid-connect — Core throws the typed
+                // TransportNotConnectedException (type-matched, so all its wordings are caught). That
+                // includes .NET's raw "The BaseStream is only available when the port is open.": Core's
+                // SerialStreamTransport wraps it, and nothing in the app reads SerialPort.BaseStream,
+                // so the app no longer matches that text (issue #923). The port vanished
+                // mid-initialization — a user/environmental condition, not an app bug — same
+                // classification as the cases above (issue #588).
                 AppLogger.Warning(ex, $"Device on {PortName} disconnected during initialization");
                 break;
             default:
@@ -202,17 +203,6 @@ public class SerialStreamingDevice : AbstractStreamingDevice, IWifiChipInfoProvi
                 break;
         }
     }
-
-    /// <summary>
-    /// True when <paramref name="ex"/> means the serial transport closed mid-initialization: either
-    /// .NET's SerialPort.BaseStream "only available when the port is open" (a bare InvalidOperationException,
-    /// so message-matched) or Core's typed TransportNotConnectedException (type-matched via
-    /// IsTransportDisconnectedError, catching all its wordings). Both mean the COM port vanished mid-init.
-    /// </summary>
-    // @port: Daqifi.Desktop.Device.SerialDevice.SerialStreamingDevice.IsTransportClosedError
-    internal static bool IsTransportClosedError(Exception ex) =>
-        ex.Message.Contains("BaseStream is only available when the port is open", StringComparison.OrdinalIgnoreCase)
-        || IsTransportDisconnectedError(ex);
 
     // @port: Daqifi.Desktop.Device.SerialDevice.SerialStreamingDevice.CleanupConnection
     protected override void CleanupConnection()

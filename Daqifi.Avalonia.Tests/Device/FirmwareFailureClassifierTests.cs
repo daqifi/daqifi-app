@@ -15,7 +15,8 @@ namespace Daqifi.Avalonia.Tests.Device;
 /// bad flash is announced as a success, so the user power-cycles a device whose firmware is not
 /// actually installed and never sees the real error.
 ///
-/// The classifier is keyed on <see cref="FirmwareUpdateException.FailedState"/> alone and never on
+/// The classifier is keyed on Core's structured fields — <see cref="FirmwareUpdateException.FlashCondition"/>
+/// for the PIC32 and <see cref="FirmwareUpdateException.FailedState"/> for the WiFi module — and never on
 /// <see cref="FirmwareUpdateException.Operation"/>, which carries free-form prose Core is free to
 /// reword. Several cases below hold that line explicitly.
 /// </summary>
@@ -30,10 +31,23 @@ public class FirmwareFailureClassifierTests
         FirmwareUpdateState.ReconnectingAfterFlash,
     ];
 
+    /// <summary>
+    /// A failure with no flash condition, as a WiFi module failure or an exception made outside
+    /// Core's PIC32 updater has.
+    /// </summary>
     private static FirmwareUpdateException Failure(
         FirmwareUpdateState failedState,
         string operation = "test operation") =>
         new(failedState, operation, $"Firmware update failed in {failedState}.");
+
+    /// <summary>A PIC32 failure as Core's updater throws it: with the flash condition it decided.</summary>
+    private static FirmwareUpdateException Pic32Failure(
+        FirmwareUpdateState failedState,
+        Pic32FlashCondition condition) =>
+        new(failedState, "test operation", $"Firmware update failed in {failedState}.")
+        {
+            FlashCondition = condition,
+        };
 
     [Fact]
     public void Wifi_post_flash_reconnect_timeout_is_not_a_flash_failure()
@@ -43,6 +57,10 @@ public class FirmwareFailureClassifierTests
         // dialog telling the user to power-cycle and try again.
         Assert.True(FirmwareFailureClassifier.IsPostFlashReconnectTimeout(
             Failure(FirmwareUpdateState.ReconnectingAfterFlash)));
+
+        // Core reports NotChanged for every WiFi module failure: it never writes the PIC32 flash.
+        Assert.True(FirmwareFailureClassifier.IsPostFlashReconnectTimeout(
+            Pic32Failure(FirmwareUpdateState.ReconnectingAfterFlash, Pic32FlashCondition.NotChanged)));
     }
 
     [Fact]
@@ -50,6 +68,28 @@ public class FirmwareFailureClassifierTests
     {
         // The carve-out that already shipped. It must survive the widening.
         Assert.True(FirmwareFailureClassifier.IsPostFlashReconnectTimeout(
+            Pic32Failure(FirmwareUpdateState.JumpingToApplication, Pic32FlashCondition.ProgrammedNotConfirmed)));
+    }
+
+    [Theory]
+    [InlineData(Pic32FlashCondition.NotChanged)]
+    [InlineData(Pic32FlashCondition.CleanBootloader)]
+    [InlineData(Pic32FlashCondition.PossiblyHalfFlashed)]
+    public void A_pic32_failure_is_installed_only_when_core_says_so(Pic32FlashCondition condition)
+    {
+        // Issue #923: Core decides the flash condition from what the run did to the flash, not from
+        // the state alone. A cleanup re-erase after the jump leaves no firmware on the board, so even
+        // a JumpingToApplication failure must keep the failure path when Core says so.
+        Assert.False(FirmwareFailureClassifier.IsPostFlashReconnectTimeout(
+            Pic32Failure(FirmwareUpdateState.JumpingToApplication, condition)));
+    }
+
+    [Fact]
+    public void A_jump_to_app_failure_with_no_flash_condition_is_a_failure()
+    {
+        // Core sets FlashCondition on every exception its PIC32 updater throws. One without it did not
+        // come from there, so nothing says the image is on the board.
+        Assert.False(FirmwareFailureClassifier.IsPostFlashReconnectTimeout(
             Failure(FirmwareUpdateState.JumpingToApplication)));
     }
 
@@ -70,7 +110,7 @@ public class FirmwareFailureClassifierTests
         // to "real failure" and this test fails if someone widens the carve-out without saying why.
         foreach (var state in Enum.GetValues<FirmwareUpdateState>())
         {
-            if (PostFlashReconnectStates.Contains(state))
+            if (state == FirmwareUpdateState.ReconnectingAfterFlash)
             {
                 continue;
             }

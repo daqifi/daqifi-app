@@ -467,6 +467,9 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
         var channel = tile.Channel;
         var device = FindOwningDevice(channel);
         if (device == null) return;
+        // The device refuses a channel change while it streams (#898). Leave the logger's
+        // subscriptions as they are too, so they keep matching what the device streams.
+        if (device is AbstractStreamingDevice { IsStreaming: true }) return;
 
         if (channel.IsActive)
         {
@@ -519,7 +522,7 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
             foreach (var tile in tiles) ToggleChannel(tile);
         }
 
-        if (_host != null && LoggingManager.Instance.Active && LoggingManager.Instance.IsPreview)
+        if (_host is { IsPreviewRunning: true })
         {
             _host.RestartPreview(Apply);
         }

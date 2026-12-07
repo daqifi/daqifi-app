@@ -13,8 +13,9 @@ watch signals live, and record them to CSV.
 
 ## Status
 
-**Beta.** The current release is
-[v3.3.0-beta.1](https://github.com/daqifi/daqifi-app/releases).
+The current desktop release is
+[v4.0.1](https://github.com/daqifi/daqifi-app/releases/latest) (a Windows MSI and a Linux
+AppImage).
 
 Maturity differs sharply by platform, so it is worth being specific:
 
@@ -23,9 +24,10 @@ Maturity differs sharply by platform, so it is worth being specific:
   hardware.
 - **macOS** — builds, launches, and renders; some Windows-only code paths in the port
   are still marked unverified in the runbook.
-- **iOS** — builds and deploys, but discovery has **not** been validated against real
-  hardware on a real device. The simulator cannot test it, because the network
-  behaviour is the whole risk. Treat iOS as unproven.
+- **iOS** — validated on a real iPhone on 2026-12-05 with TestFlight build 4.0.2. A scan
+  found two Nyquist boards in about 3 s after the user allowed the Local Network prompt.
+  The app connected, then streamed and recorded 16 channels at 100 Hz. One case is not
+  tested yet: a user who dismisses or denies the Local Network prompt (#104).
 
 This is a port in progress, not a finished rewrite. Expect rough edges: some code paths
 still throw `NotImplementedException`, and `// @port:` markers throughout the source
@@ -69,8 +71,68 @@ under emulation, so it starts more slowly. Each copy updates only to its own CPU
 For a silent install, `msiexec /i DAQiFi-<version>-win-x64.msi /qn ALLUSERS=1` installs for
 the whole PC, and the same command without `ALLUSERS=1` installs for the current user only.
 
-A WinGet package (`DAQiFi.DAQiFi`) is prepared but not yet in the WinGet repository. It is
-planned for the first stable 4.0.0 release. See [installer/winget](installer/winget/README.md).
+A WinGet package (`DAQiFi.DAQiFi`) is not yet in the WinGet repository. The submission for
+4.0.1 ([microsoft/winget-pkgs#496171](https://github.com/microsoft/winget-pkgs/pull/496171))
+passed validation and waits for a moderator review. See
+[installer/winget](installer/winget/README.md).
+
+### Firewall rule for device discovery (for IT administrators)
+
+WiFi discovery sends a UDP broadcast and receives the replies on local UDP port 30303. Windows
+Defender Firewall must let inbound UDP to port 30303 reach the app. A USB connection does not
+need this rule.
+
+The installer does not add a firewall rule. The app adds one only when it runs as administrator
+(`Configuration/FirewallManager.cs`). A normal start does not add it. When a normal start opens
+the WiFi scan for the first time, Windows can ask the user to allow the app. A user without
+administrator rights cannot allow it, and then Windows can add its own Block rules for the app.
+
+The rule that the app adds is:
+
+| Property | Value |
+| --- | --- |
+| Name | `DAQiFi` |
+| Direction and action | Inbound, Allow |
+| Protocol and local port | UDP, 30303 |
+| Profiles | Domain, Private and Public |
+| Program | The `Daqifi.Avalonia.Desktop.exe` of that copy (see below) |
+
+The program path depends on the install scope:
+
+| Install | Program path |
+| --- | --- |
+| For the whole PC (`ALLUSERS=1`) | `C:\Program Files\Daqifi.App\current\Daqifi.Avalonia.Desktop.exe` |
+| For one user | `%LOCALAPPDATA%\Daqifi.App\current\Daqifi.Avalonia.Desktop.exe` of that user, normally `C:\Users\<user>\AppData\Local\...` |
+
+The win-arm64 MSI uses the same paths. #353 tracks a check that an in-app update keeps the path.
+
+A per-user install has a different path for each user, so each user needs a rule with the full
+path. On managed PCs, install for the whole PC and add one rule. To add the rule before the
+first start, run this in an elevated PowerShell:
+
+```powershell
+New-NetFirewallRule -DisplayName "DAQiFi" -Direction Inbound -Action Allow -Protocol UDP `
+  -LocalPort 30303 -Profile Any `
+  -Program "C:\Program Files\Daqifi.App\current\Daqifi.Avalonia.Desktop.exe"
+```
+
+Use the same display name and program path. An elevated start then finds this rule and does not
+add a second one. If a Group Policy does not let local rules apply, add the same rule in that
+Group Policy.
+
+If a user already opened the WiFi scan and did not allow the app, Windows can have added Block
+rules for the same program. A Block rule has priority over an Allow rule, so discovery stays
+empty after you add the rule above. To find these Block rules, run this in an elevated
+PowerShell (use the program path of that copy):
+
+```powershell
+Get-NetFirewallApplicationFilter -Program "C:\Program Files\Daqifi.App\current\Daqifi.Avalonia.Desktop.exe" |
+  Get-NetFirewallRule | Where-Object Action -eq Block |
+  Format-Table Name, DisplayName, Profile, Direction, Enabled
+```
+
+Disable or remove each Block rule that applies to inbound UDP on the active network profile
+(`Disable-NetFirewallRule -Name <Name>`). Then start a new WiFi scan.
 
 ## Installing on Linux
 
@@ -151,6 +213,11 @@ one-time state that lives outside the repository and the refusals that are delib
   explaining what they enforce and why
 
 ## Privacy
+
+The privacy policy is at
+[daqifi.com/privacy-policy](https://daqifi.com/privacy-policy/). Its "DAQiFi Applications"
+section comes from [store/privacy-policy-apps-section.md](store/privacy-policy-apps-section.md).
+If you change what the app sends, change that text, this section and the store answers together.
 
 Your recordings stay on your computer, phone or tablet. There are no accounts, no ads and
 no tracking. The app sends error reports (via Sentry) so defects can be found and fixed.

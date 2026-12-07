@@ -98,6 +98,18 @@ Questions or problems: daqifi.com/contact
 
 ---
 
+## Privacy policy URL
+
+```
+https://daqifi.com/privacy-policy/
+```
+
+Play Console has this URL under App content. The App Store and the WinGet manifest give the same
+URL. Its section "DAQiFi Applications" comes from `privacy-policy-apps-section.md`. That file is
+the one source text for the policy.
+
+---
+
 ## Graphics
 
 | File | Notes |
@@ -167,7 +179,10 @@ is about 81 s of streaming.
   without a device, and being blunt up front is the cheapest defence against one-star
   "doesn't work / won't connect to anything" reviews from speculative installs.
 - The privacy paragraph must stay consistent with the Data safety answers and the published
-  privacy policy. Play checks them against each other.
+  privacy policy. Play checks them against each other. Change these together: the policy text
+  (`privacy-policy-apps-section.md`, then the live page), the Data safety answers, the Apple App
+  Privacy answers (`apple-listing-copy.md`), the PRIVACY paragraphs and the README "Privacy"
+  section.
 - Update the supported-devices line once Nyquist 2 / 3 are hardware-verified.
 
 ---
