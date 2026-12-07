@@ -11,10 +11,11 @@ using Daqifi.Desktop.Models;
 namespace Daqifi.Desktop.Device.WiFiDevice;
 
 /// <summary>
-/// A WiFi discovery pass that also asks the WiFi devices this app connected to before (issue #837).
-/// It runs the broadcast pass of the finder it wraps and, at the same time, sends the discovery
-/// query by unicast to the last IP address of each recent device. A device that answers either
-/// query is found once: the results are merged by serial number, and the broadcast reply wins.
+/// A WiFi discovery pass that also asks the WiFi devices this app connected to before (issue #837),
+/// and browses mDNS (issue #333). It runs the broadcast pass of the finder it wraps and, at the same
+/// time, sends the discovery query by unicast to the last IP address of each recent device and runs
+/// the mDNS finder, when it has one. A device that answers more than one of them is found once: the
+/// results are merged by serial number, and the broadcast reply wins.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -24,6 +25,14 @@ namespace Daqifi.Desktop.Device.WiFiDevice;
 /// </para>
 /// <para>
 /// A recent device that does not answer is not in the result, so it never shows as connectable.
+/// </para>
+/// <para>
+/// mDNS finds a board by its <c>_daqifi._tcp</c> advertisement, which most routers forward across
+/// access points where they drop broadcast. Only firmware 3.8.0 and later advertises, so mDNS is
+/// added to the broadcast pass and does not replace it. mDNS is best effort: if its socket fails
+/// (port 5353 held by another program, no multicast route, no multicast permission on a phone),
+/// the pass continues with broadcast and unicast only. An mDNS record has no MAC address, so the
+/// broadcast reply is the record to keep when both find the same board.
 /// </para>
 /// <para>
 /// Core 2.0's <see cref="WifiDeviceFinder"/> has no way to add unicast targets to its pass, and
@@ -50,8 +59,12 @@ public sealed class RecentWifiDeviceFinder : IDeviceFinder
     private readonly IDeviceFinder _broadcastFinder;
     private readonly IReadOnlyList<RecentWifiDevice> _recentDevices;
     private readonly Func<IPAddress, TimeSpan, CancellationToken, Task<IDeviceInfo?>> _probe;
+    private readonly IDeviceFinder? _mdnsFinder;
 
-    /// <summary>The serial numbers this pass has announced through <see cref="DeviceDiscovered"/>.</summary>
+    /// <summary>Set when the first mDNS failure was logged, so a failing socket logs once and not on every pass.</summary>
+    private int _mdnsFailureLogged;
+
+    /// <summary>The devices this pass has announced through <see cref="DeviceDiscovered"/>, by <see cref="DeviceKey"/>.</summary>
     private readonly HashSet<string> _announced = new(StringComparer.OrdinalIgnoreCase);
 
     /// <param name="broadcastFinder">The broadcast finder. This finder owns it and disposes it.</param>
@@ -61,15 +74,25 @@ public sealed class RecentWifiDeviceFinder : IDeviceFinder
     /// answered in time. <see cref="ProbeAsync(IPAddress, TimeSpan, CancellationToken)"/> when null;
     /// settable so tests send no packet.
     /// </param>
+    /// <param name="mdnsFinder">
+    /// The mDNS finder to run beside the broadcast pass, or <c>null</c> for none. This finder owns it
+    /// and disposes it.
+    /// </param>
     public RecentWifiDeviceFinder(
         IDeviceFinder broadcastFinder,
         IReadOnlyList<RecentWifiDevice> recentDevices,
-        Func<IPAddress, TimeSpan, CancellationToken, Task<IDeviceInfo?>>? probe = null)
+        Func<IPAddress, TimeSpan, CancellationToken, Task<IDeviceInfo?>>? probe = null,
+        IDeviceFinder? mdnsFinder = null)
     {
         _broadcastFinder = broadcastFinder ?? throw new ArgumentNullException(nameof(broadcastFinder));
         _recentDevices = recentDevices ?? throw new ArgumentNullException(nameof(recentDevices));
         _probe = probe ?? ProbeAsync;
-        _broadcastFinder.DeviceDiscovered += OnBroadcastDeviceDiscovered;
+        _mdnsFinder = mdnsFinder;
+        _broadcastFinder.DeviceDiscovered += OnDeviceDiscovered;
+        if (_mdnsFinder is not null)
+        {
+            _mdnsFinder.DeviceDiscovered += OnDeviceDiscovered;
+        }
     }
 
     /// <inheritdoc />
@@ -86,12 +109,14 @@ public sealed class RecentWifiDeviceFinder : IDeviceFinder
 
         try
         {
-            // The probes listen for as long as the broadcast pass does, and stop with it.
+            // The probes and the mDNS browse listen for as long as the broadcast pass does, and stop
+            // with it.
             using var probesEnd = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             var window = timeout ?? DefaultListenWindow;
             var probes = _recentDevices
                 .Select(device => ProbeRecentDeviceAsync(device, window, probesEnd.Token))
                 .ToArray();
+            var browse = BrowseMdnsAsync(window, probesEnd.Token);
 
             IReadOnlyList<IDeviceInfo> broadcastResults;
             try
@@ -102,11 +127,13 @@ public sealed class RecentWifiDeviceFinder : IDeviceFinder
             {
                 await probesEnd.CancelAsync().ConfigureAwait(false);
                 await Task.WhenAll(probes).ConfigureAwait(false);
+                await browse.ConfigureAwait(false);
                 throw;
             }
 
             var unicastResults = await Task.WhenAll(probes).ConfigureAwait(false);
-            return Merge(broadcastResults, unicastResults);
+            var mdnsResults = await browse.ConfigureAwait(false);
+            return Merge(broadcastResults, unicastResults.Concat(mdnsResults));
         }
         finally
         {
@@ -117,21 +144,26 @@ public sealed class RecentWifiDeviceFinder : IDeviceFinder
     /// <inheritdoc />
     public void Dispose()
     {
-        _broadcastFinder.DeviceDiscovered -= OnBroadcastDeviceDiscovered;
+        _broadcastFinder.DeviceDiscovered -= OnDeviceDiscovered;
         _broadcastFinder.Dispose();
+        if (_mdnsFinder is not null)
+        {
+            _mdnsFinder.DeviceDiscovered -= OnDeviceDiscovered;
+            _mdnsFinder.Dispose();
+        }
     }
 
     /// <summary>
-    /// The broadcast results, then each unicast reply whose serial number no earlier result has.
-    /// A null entry is a probe that got no reply, and adds nothing.
+    /// The broadcast results, then each unicast or mDNS reply that no earlier result has the
+    /// <see cref="DeviceKey"/> of. A null entry is a probe that got no reply, and adds nothing.
     /// </summary>
     internal static IReadOnlyList<IDeviceInfo> Merge(
-        IReadOnlyList<IDeviceInfo> broadcastResults, IEnumerable<IDeviceInfo?> unicastResults)
+        IReadOnlyList<IDeviceInfo> broadcastResults, IEnumerable<IDeviceInfo?> otherResults)
     {
         var merged = new List<IDeviceInfo>(broadcastResults);
-        foreach (var reply in unicastResults)
+        foreach (var reply in otherResults)
         {
-            if (reply is not null && !merged.Any(found => SameSerial(found, reply)))
+            if (reply is not null && !merged.Any(found => DeviceKey(found) == DeviceKey(reply)))
             {
                 merged.Add(reply);
             }
@@ -268,14 +300,45 @@ public sealed class RecentWifiDeviceFinder : IDeviceFinder
         return reply;
     }
 
-    private void OnBroadcastDeviceDiscovered(object? sender, DeviceDiscoveredEventArgs e) => Announce(e.DeviceInfo);
+    /// <summary>
+    /// Runs one mDNS pass and returns what it found. Returns an empty list, and never throws, when
+    /// there is no mDNS finder or its pass fails: mDNS must never fail the broadcast pass it runs beside.
+    /// </summary>
+    private async Task<IReadOnlyList<IDeviceInfo>> BrowseMdnsAsync(TimeSpan window, CancellationToken cancellationToken)
+    {
+        if (_mdnsFinder is null)
+        {
+            return [];
+        }
 
-    /// <summary>Raises <see cref="DeviceDiscovered"/> once per serial number in a pass.</summary>
+        try
+        {
+            return await _mdnsFinder.DiscoverAsync(window, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return [];
+        }
+        catch (Exception ex)
+        {
+            // The same socket fails the same way on every pass, so log it once per scan.
+            if (Interlocked.Exchange(ref _mdnsFailureLogged, 1) == 0)
+            {
+                AppLogger.Instance.Warning(ex, "mDNS discovery failed. WiFi discovery continues with broadcast only.");
+            }
+
+            return [];
+        }
+    }
+
+    private void OnDeviceDiscovered(object? sender, DeviceDiscoveredEventArgs e) => Announce(e.DeviceInfo);
+
+    /// <summary>Raises <see cref="DeviceDiscovered"/> once per <see cref="DeviceKey"/> in a pass.</summary>
     private void Announce(IDeviceInfo device)
     {
         lock (_announced)
         {
-            if (!_announced.Add(device.SerialNumber))
+            if (!_announced.Add(DeviceKey(device)))
             {
                 return;
             }
@@ -285,6 +348,12 @@ public sealed class RecentWifiDeviceFinder : IDeviceFinder
         }
     }
 
-    private static bool SameSerial(IDeviceInfo a, IDeviceInfo b) =>
-        string.Equals(a.SerialNumber, b.SerialNumber, StringComparison.OrdinalIgnoreCase);
+    /// <summary>
+    /// The key one board has in every reply: its serial number. A broadcast reply always has one; an
+    /// mDNS record from a responder that does not advertise one falls back to its IP address.
+    /// </summary>
+    private static string DeviceKey(IDeviceInfo device) =>
+        !string.IsNullOrWhiteSpace(device.SerialNumber)
+            ? "sn:" + device.SerialNumber.ToUpperInvariant()
+            : "ip:" + device.IpAddress;
 }

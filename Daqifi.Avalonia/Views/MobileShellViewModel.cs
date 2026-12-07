@@ -26,6 +26,7 @@ using CoreDeviceFactory = Daqifi.Core.Device.DaqifiDeviceFactory;
 // be ambiguous with Daqifi.Desktop.Device's.
 using IDeviceFinder = Daqifi.Core.Device.Discovery.IDeviceFinder;
 using IDeviceInfo = Daqifi.Core.Device.Discovery.IDeviceInfo;
+using MdnsDeviceFinder = Daqifi.Core.Device.Discovery.MdnsDeviceFinder;
 using WifiDeviceFinder = Daqifi.Core.Device.Discovery.WifiDeviceFinder;
 
 namespace Daqifi.Avalonia.Views;
@@ -76,6 +77,13 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
     /// and a test must not sweep a developer's attached board.
     /// </remarks>
     internal Func<WifiDeviceFinder> CreateWifiFinder = static () => new WifiDeviceFinder();
+
+    /// <summary>
+    /// The mDNS finder a sweep runs beside the broadcast pass (issue #333), or <c>null</c> for none.
+    /// A seam for the same reason as <see cref="CreateWifiFinder"/>: a test must not browse a
+    /// developer's network.
+    /// </summary>
+    internal Func<IDeviceFinder?> CreateMdnsFinder = static () => new MdnsDeviceFinder();
 
     /// <summary>
     /// How a sweep asks one recent WiFi device by unicast (issue #837). The recent devices come from
@@ -630,6 +638,7 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
         _cts = cts;
         var token = cts.Token;
         var createFinder = CreateWifiFinder;
+        var createMdnsFinder = CreateMdnsFinder;
         var recentDevices = StreamingFrequencyMemory.RecentWifiDevices;
         var probe = ProbeWifiDevice;
         var window = WifiPassWindow;
@@ -645,8 +654,9 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
             try
             {
                 // The broadcast pass, plus a unicast query to each WiFi device that connected
-                // before, so a board on a network that drops broadcast is still listed (#837).
-                using var finder = new RecentWifiDeviceFinder(createFinder(), recentDevices, probe);
+                // before and an mDNS browse, so a board on a network that drops broadcast is still
+                // listed (#837, #333). The multicast lock above lets the mDNS replies through too.
+                using var finder = new RecentWifiDeviceFinder(createFinder(), recentDevices, probe, createMdnsFinder());
                 finder.DeviceDiscovered += (_, e) => OnDeviceFound(e.DeviceInfo, cts);
                 // A sweep has a time limit (#591). It used to run until the user tapped Stop, so
                 // a scan on a network with no device never gave a result, and it kept the

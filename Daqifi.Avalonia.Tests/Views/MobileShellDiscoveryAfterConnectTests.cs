@@ -52,6 +52,7 @@ public sealed class MobileShellDiscoveryAfterConnectTests : IDisposable
     {
         NetworkDiscoveryScope.Current = _scope;
         _shell.CreateWifiFinder = static () => new ListeningFinder();
+        _shell.CreateMdnsFinder = static () => null;
 
         _core = new TestCoreDevice("core", _transport, NullLogger.Instance);
         _core.Connect();

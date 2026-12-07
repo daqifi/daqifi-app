@@ -626,6 +626,7 @@ public class ConnectionDialogDiscoveryFailureTests
             viewModel,
             "_createWifiFinder",
             (Func<WifiDeviceFinder>)(() => new ScriptedWiFiFinder(wifiScript ?? SilentScript())));
+        SetPrivateField(viewModel, "_createMdnsFinder", (Func<Daqifi.Core.Device.Discovery.IDeviceFinder?>)(static () => null));
         SetPrivateField(viewModel, "_serialScanInterval", TestInterval);
         SetPrivateField(viewModel, "_wifiScanInterval", TestInterval);
 
