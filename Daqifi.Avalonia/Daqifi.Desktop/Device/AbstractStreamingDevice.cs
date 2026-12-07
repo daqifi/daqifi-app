@@ -2925,6 +2925,22 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     private readonly Dictionary<(object Target, string Property), Task> _followUps = [];
 
     /// <summary>
+    /// Whether an enable or disable of <paramref name="channel"/> was handed to Core and may still
+    /// be parked, so <see cref="IChannel.IsActive"/> can still show the state from before it.
+    /// </summary>
+    /// <remarks>
+    /// A select-all or clear-all must not skip such a channel because of the state it shows: the
+    /// parked command goes out after theirs and reverses it.
+    /// </remarks>
+    internal bool HasParkedChannelChange(IChannel channel)
+    {
+        lock (_followUps)
+        {
+            return _followUps.TryGetValue((channel, ActiveProperty), out var followUp) && !followUp.IsCompleted;
+        }
+    }
+
+    /// <summary>
     /// How many parked commands Core sends when an exclusive operation ends. Core 2.0.0's private
     /// <c>OperationSerializer.MaxDeferredSendsPerFlush</c>; re-check it on a Core uptake.
     /// </summary>

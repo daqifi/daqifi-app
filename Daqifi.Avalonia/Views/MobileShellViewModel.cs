@@ -587,9 +587,16 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
     private void SelectAllChannels()
     {
         // One enable command for all of them, as the Profiles pane sends, not one per channel.
+        // A channel whose disable Core still holds too, or that disable goes out last (#ISSUE).
         OnChannelPickedByHand();
-        var inactive = Channels.Where(c => !c.IsSelected).Select(c => c.Channel).ToList();
-        if (_connected is { } device && inactive.Count > 0) { device.AddChannels(inactive); }
+        if (_connected is { } device)
+        {
+            var inactive = Channels
+                .Where(c => !c.IsSelected || device.HasParkedChannelChange(c.Channel))
+                .Select(c => c.Channel)
+                .ToList();
+            if (inactive.Count > 0) { device.AddChannels(inactive); }
+        }
         AppLogger.Instance.AddBreadcrumb("ui", $"Tapped Select all — {Channels.Count} channel(s)");
     }
 
@@ -597,7 +604,14 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
     private void SelectNoChannels()
     {
         OnChannelPickedByHand();
-        foreach (var c in Channels.Where(c => c.IsSelected).ToList()) { c.IsSelected = false; }
+        // A channel whose enable Core still holds too, or that enable goes out last (#ISSUE).
+        if (_connected is { } device)
+        {
+            foreach (var c in Channels.Where(c => c.IsSelected || device.HasParkedChannelChange(c.Channel)).ToList())
+            {
+                device.RemoveChannel(c.Channel);
+            }
+        }
         AppLogger.Instance.AddBreadcrumb("ui", "Tapped Select none");
     }
 

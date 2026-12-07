@@ -196,7 +196,7 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
     {
         _host = host;
         ToggleChannelCommand = new RelayCommand<ChannelTileViewModel>(
-            tile => ApplyChannelChange(tile == null ? [] : [tile]), _ => CanChangeSelection);
+            tile => ApplyChannelChange(tile == null ? [] : [tile], ToggleChannel), _ => CanChangeSelection);
         SelectAllCommand = new RelayCommand<string>(SelectAll, _ => CanChangeSelection);
         ClearAllCommand = new RelayCommand(ClearAll, () => CanChangeSelection);
         StopRecordingCommand = new RelayCommand(() => _host?.StopRecording(), () => CanStopRecording);
@@ -460,15 +460,22 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
         TotalActive = ActiveAnalogCount + ActiveDigitalInCount + ActiveDigitalOutCount;
     }
 
+    /// <summary>
+    /// Asks for the opposite of the state the tile shows. A tile shows only the state Core
+    /// recorded, so a second tap on a tile whose enable is still parked asks for on again: the tap
+    /// acts on what the user sees.
+    /// </summary>
     // @port: Daqifi.Desktop.ViewModels.ChannelsPaneViewModel.ToggleChannel
-    private void ToggleChannel(ChannelTileViewModel? tile)
+    private void ToggleChannel(ChannelTileViewModel tile) => SetChannel(tile, !tile.Channel.IsActive);
+
+    // Downstream-only: no upstream counterpart.
+    private void SetChannel(ChannelTileViewModel tile, bool active)
     {
-        if (tile == null) return;
         var channel = tile.Channel;
         var device = FindOwningDevice(channel);
         if (device == null) return;
 
-        if (channel.IsActive)
+        if (!active)
         {
             LoggingManager.Instance.Unsubscribe(channel);
             device.RemoveChannel(channel);
@@ -491,7 +498,7 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
             "DO" => DigitalOutputs,
             _ => [],
         };
-        ApplyChannelChange(tiles.Where(t => !t.IsActive).ToList());
+        ApplyChannelChange(tiles.Where(t => !t.IsActive || HasParkedChange(t)).ToList(), t => SetChannel(t, true));
     }
 
     // @port: Daqifi.Desktop.ViewModels.ChannelsPaneViewModel.ClearAll
@@ -500,23 +507,32 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
         var active = AnalogInputs
             .Concat(DigitalInputs)
             .Concat(DigitalOutputs)
-            .Where(t => t.IsActive)
+            .Where(t => t.IsActive || HasParkedChange(t))
             .ToList();
-        ApplyChannelChange(active);
+        ApplyChannelChange(active, t => SetChannel(t, false));
     }
 
     /// <summary>
-    /// Toggles <paramref name="tiles"/>. In a live preview the shell stops the stream around the
-    /// whole change and starts it again: once for the user's action, not once for each channel,
-    /// because the device refuses a channel change while it streams (#859).
+    /// Whether the tile's channel has an enable or disable that Core may still hold. SELECT ALL and
+    /// CLEAR ALL send their command to such a tile too, whatever it shows: otherwise the held
+    /// command goes out after theirs and reverses it.
     /// </summary>
-    private void ApplyChannelChange(IReadOnlyList<ChannelTileViewModel> tiles)
+    private bool HasParkedChange(ChannelTileViewModel tile) =>
+        FindOwningDevice(tile.Channel) is AbstractStreamingDevice device && device.HasParkedChannelChange(tile.Channel);
+
+    /// <summary>
+    /// Runs <paramref name="change"/> on each of <paramref name="tiles"/>. In a live preview the
+    /// shell stops the stream around the whole change and starts it again: once for the user's
+    /// action, not once for each channel, because the device refuses a channel change while it
+    /// streams (#859).
+    /// </summary>
+    private void ApplyChannelChange(IReadOnlyList<ChannelTileViewModel> tiles, Action<ChannelTileViewModel> change)
     {
         if (tiles.Count == 0) return;
 
         void Apply()
         {
-            foreach (var tile in tiles) ToggleChannel(tile);
+            foreach (var tile in tiles) change(tile);
         }
 
         if (_host != null && LoggingManager.Instance.Active && LoggingManager.Instance.IsPreview)

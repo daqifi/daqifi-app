@@ -148,6 +148,44 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
     }
 
     /// <summary>
+    /// None in the picker skipped a box that still showed off while its enable was parked behind
+    /// another operation. That enable then went out after None, so the input came on.
+    /// </summary>
+    [Fact]
+    public async Task None_in_the_picker_turns_off_an_input_whose_enable_is_parked()
+    {
+        Connect();
+        _shell.SelectNoChannelsCommand.Execute(null);
+        var release = await HoldTheDeviceAsync(_core);
+        _shell.Channels[1].IsSelected = true;
+        Assert.False(Analog(1).IsActive, "The enable went out at once, so nothing was parked.");
+
+        _shell.SelectNoChannelsCommand.Execute(null);
+        await release();
+        await SettleAsync();
+
+        Assert.Empty(ActiveAnalogIndexes());
+        Assert.Empty(SelectedInPicker());
+    }
+
+    /// <summary>All in the picker, the other way: a parked disable must not go out after it.</summary>
+    [Fact]
+    public async Task All_in_the_picker_turns_on_an_input_whose_disable_is_parked()
+    {
+        Connect();
+        var release = await HoldTheDeviceAsync(_core);
+        _shell.Channels[1].IsSelected = false;
+        Assert.True(Analog(1).IsActive, "The disable went out at once, so nothing was parked.");
+
+        _shell.SelectAllChannelsCommand.Execute(null);
+        await release();
+        await SettleAsync();
+
+        Assert.Equal([0, 1, 2, 3], ActiveAnalogIndexes());
+        Assert.Equal([0, 1, 2, 3], SelectedInPicker());
+    }
+
+    /// <summary>
     /// The reported overwrite: Start used to enable the picker's set, so the Channels tab read
     /// 16 / 16 ACTIVE after it. The set must be the same during the stream and after it.
     /// </summary>
@@ -499,6 +537,18 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
             release.TrySetResult();
             await operation.WaitAsync(Patience);
         };
+    }
+
+    /// <summary>
+    /// Runs empty exclusive operations, each of which ends with a release that sends what Core
+    /// parked, so every parked command has gone out when this returns.
+    /// </summary>
+    private async Task SettleAsync()
+    {
+        for (var i = 0; i < 3; i++)
+        {
+            await _core.RunExclusiveAsync(_ => Task.CompletedTask).WaitAsync(Patience);
+        }
     }
 
     private static async Task WaitUntil(Func<bool> condition)
