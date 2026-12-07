@@ -183,9 +183,11 @@ internal sealed class StorageExportWriter
                 }
             }).ConfigureAwait(false);
         }
-        catch (FileNotFoundException)
+        catch (FileNotFoundException) when (size is null)
         {
             // No file yet (a desktop save panel returns a name that does not exist): nothing to keep.
+            // Only when the size was unknown too: a file that reported content is never treated as new,
+            // because a later failed copy would then delete it with nothing to put back.
             DeleteStaging(path);
             return (true, null);
         }

@@ -221,14 +221,18 @@ public sealed class StorageExportWriterTests : IDisposable
 
     /// <summary>
     /// A file whose earlier content cannot be read cannot be kept, so it is not replaced at all:
-    /// a failed export can be done again, a lost file cannot.
+    /// a failed export can be done again, a lost file cannot. A "not found" from a file that reported
+    /// a positive size is no proof that the file is new, so it is refused too.
     /// </summary>
-    [Fact]
-    public async Task A_file_that_cannot_be_read_is_not_replaced()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_file_that_cannot_be_read_is_not_replaced(bool readSaysNotFound)
     {
         var session = SeedSession("Run", "AI0", 1.25);
         var file = MemoryStorageFile.Existing("Run.csv", PriorContent);
         file.FailOpenRead = true;
+        file.ReadSaysNotFound = readSaysNotFound;
 
         var wrote = await Writer().WriteAsync(file, ExportTo(session));
 
@@ -1022,6 +1026,7 @@ public sealed class StorageExportWriterTests : IDisposable
         internal bool Deleted { get; private set; }
         internal bool FailOpenWrite { get; set; }
         internal bool FailOpenRead { get; set; }
+        internal bool ReadSaysNotFound { get; set; }
         internal bool TruncateOnOpen { get; set; } = true;
         internal int? FailAfterBytes { get; set; }
 
@@ -1043,6 +1048,7 @@ public sealed class StorageExportWriterTests : IDisposable
 
         public Task<Stream> OpenReadAsync()
         {
+            if (FailOpenRead && ReadSaysNotFound) { throw new FileNotFoundException("the provider says the document is gone"); }
             if (FailOpenRead) { throw new IOException("the provider refused to read the document"); }
             return Task.FromResult<Stream>(new MemoryStream(_content.ToArray(), writable: false));
         }
