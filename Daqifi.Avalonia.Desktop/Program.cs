@@ -69,8 +69,10 @@ internal static class Program
 
         // Run() has just made %LocalAppData%\<packId> again for an install for all users, with a
         // copy of Update.exe in it, and an earlier update left its download there. Nothing removes
-        // it at uninstall, so it goes now, unless a downloaded update waits (#747).
-        VelopackAppUpdateService.RemoveDownloadFolder(keepWaitingUpdate: true);
+        // it at uninstall, so it goes now, unless a downloaded update waits (#747). In the
+        // background, so that a locked Update.exe does not delay the window. Velopack's lock keeps
+        // it apart from a download.
+        _ = Task.Run(() => VelopackAppUpdateService.RemoveDownloadFolder(keepWaitingUpdate: true));
 
         try
         {

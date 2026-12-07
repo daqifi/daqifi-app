@@ -18,6 +18,10 @@ public static class UpdateDownloadFolder
     // Velopack holds this file open without sharing while it downloads or installs an update.
     private const string VELOPACK_LOCK = ".velopack_lock";
 
+    // Velopack's staged-rollout identity. A new one could move this user to another rollout group,
+    // so it stays, and with it the (otherwise empty) packages folder.
+    private const string ROLLOUT_ID = ".betaId";
+
     /// <summary>
     /// The download folder of the install at <paramref name="installRoot"/>, or <c>null</c> when
     /// there is none to remove: a value is missing, or the folder is an install folder.
@@ -45,10 +49,11 @@ public static class UpdateDownloadFolder
     }
 
     /// <summary>
-    /// Deletes the downloads and <c>Update.exe</c> in <paramref name="folder"/>, then the folder if
-    /// nothing else is in it. Does nothing while another copy downloads or installs an update, or
-    /// when <paramref name="updateWaiting"/> says that a download waits to be installed. Velopack
-    /// makes the folder again when it needs it, and a download puts a new <c>Update.exe</c> in it.
+    /// Deletes the downloads and <c>Update.exe</c> in <paramref name="folder"/>, then each folder
+    /// that is empty. Keeps <c>packages\.betaId</c>. Does nothing while another copy downloads or
+    /// installs an update, or when <paramref name="updateWaiting"/> says that a download waits to
+    /// be installed. Velopack makes the folder again when it needs it, and a download puts a new
+    /// <c>Update.exe</c> in it. Can wait up to 750 ms for <c>Update.exe</c>, so call it off the UI thread.
     /// </summary>
     /// <param name="folder">A folder from <see cref="Find"/>.</param>
     /// <param name="updateWaiting">Read while this holds Velopack's lock, so no download can end between the check and the delete.</param>
@@ -58,6 +63,7 @@ public static class UpdateDownloadFolder
 
         var packages = Path.Combine(folder, PACKAGES);
         var lockPath = Path.Combine(packages, VELOPACK_LOCK);
+        var rolloutId = Path.Combine(packages, ROLLOUT_ID);
         FileStream held;
         try
         {
@@ -76,7 +82,11 @@ public static class UpdateDownloadFolder
 
             foreach (var file in Directory.EnumerateFiles(packages, "*", SearchOption.AllDirectories))
             {
-                if (!string.Equals(file, lockPath, StringComparison.OrdinalIgnoreCase)) { TryDelete(file); }
+                if (!string.Equals(file, lockPath, StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(file, rolloutId, StringComparison.OrdinalIgnoreCase))
+                {
+                    TryDelete(file);
+                }
             }
 
             DeleteUpdater(Path.Combine(folder, UPDATER));

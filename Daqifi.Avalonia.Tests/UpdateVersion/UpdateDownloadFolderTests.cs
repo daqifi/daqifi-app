@@ -93,10 +93,30 @@ public sealed class UpdateDownloadFolderTests : IDisposable
         Assert.Null(UpdateDownloadFolder.Find(_localAppData, APP_ID, null));
     }
 
+    /// <summary>
+    /// Everything goes except Velopack's staged-rollout identity, which must stay the same so that
+    /// a restart does not move the user to another rollout group (#933 review).
+    /// </summary>
     [Fact]
-    public void Remove_DeletesTheWholeFolder()
+    public void Remove_DeletesEverythingButTheRolloutId()
     {
-        UpdateDownloadFolder.Remove(MakeLeftovers(), updateWaiting: () => false);
+        MakeLeftovers();
+        var packages = Path.Combine(Folder, "packages");
+        var rolloutId = Path.Combine(packages, ".betaId");
+
+        UpdateDownloadFolder.Remove(Folder, updateWaiting: () => false);
+
+        Assert.Equal([packages, rolloutId], Directory.GetFileSystemEntries(Folder, "*", SearchOption.AllDirectories).Order());
+        Assert.Equal("id", File.ReadAllText(rolloutId));
+    }
+
+    [Fact]
+    public void Remove_NoRolloutId_DeletesTheWholeFolder()
+    {
+        MakeLeftovers();
+        File.Delete(Path.Combine(Folder, "packages", ".betaId"));
+
+        UpdateDownloadFolder.Remove(Folder, updateWaiting: () => false);
 
         Assert.False(Directory.Exists(Folder));
     }
@@ -113,7 +133,7 @@ public sealed class UpdateDownloadFolderTests : IDisposable
 
         Assert.True(File.Exists(other));
         Assert.False(File.Exists(Path.Combine(Folder, "Update.exe")));
-        Assert.False(Directory.Exists(Path.Combine(Folder, "packages")));
+        Assert.False(File.Exists(Path.Combine(Folder, "packages", "Daqifi.App-4.0.0-beta.2-full.nupkg")));
     }
 
     /// <summary>A download that waits for the user to install it must stay, with its updater.</summary>
@@ -165,7 +185,7 @@ public sealed class UpdateDownloadFolderTests : IDisposable
         });
 
         Assert.IsType<IOException>(velopackOpen);
-        Assert.False(Directory.Exists(Folder));
+        Assert.False(File.Exists(Path.Combine(Folder, "Update.exe")));
     }
 
     [Fact]
