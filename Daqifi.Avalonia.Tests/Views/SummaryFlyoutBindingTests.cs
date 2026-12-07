@@ -7,7 +7,7 @@ using Xunit;
 namespace Daqifi.Avalonia.Tests.Views;
 
 /// <summary>
-/// Guards the two attributes that make <c>SummaryFlyout.axaml</c>'s 29 bindings the XAML compiler's
+/// Guards the two attributes that make <c>SummaryFlyout.axaml</c>'s 32 bindings the XAML compiler's
 /// business instead of nobody's, and the facts those two attributes lean on (part of issue #327).
 ///
 /// <para>
@@ -22,7 +22,7 @@ namespace Daqifi.Avalonia.Tests.Views;
 /// </para>
 ///
 /// <para>
-/// So the member names are not asserted here: the compiler owns them now, for all 29 bindings rather
+/// So the member names are not asserted here: the compiler owns them now, for all 32 bindings rather
 /// than a hand-picked few. What is left for this class is the part the compiler cannot see.
 /// </para>
 ///
@@ -109,7 +109,7 @@ public class SummaryFlyoutBindingTests
 
     /// <summary>
     /// Gap 1: nothing else in the build notices either declaration being dropped. Deleting
-    /// <c>x:CompileBindings</c> puts all 29 bindings back on reflection while both heads and every
+    /// <c>x:CompileBindings</c> puts all 32 bindings back on reflection while both heads and every
     /// other test in this assembly stay green — so this is the only thing that would object.
     ///
     /// <para>
@@ -280,22 +280,27 @@ public class SummaryFlyoutBindingTests
     /// A tripwire, not a specification. Adding a binding here is fine — but it lands in one of three
     /// scopes and two of those are inferred, so the number is the prompt to say which.
     /// </para>
+    ///
+    /// <para>
+    /// 29 to 32 for #334: the device section's three loss rows (<c>StreamGapCount</c>,
+    /// <c>StreamGapTime</c>, <c>RefusedReadingCount</c>), in the inferred <c>DeviceSummary</c> scope.
+    /// </para>
     /// </summary>
     [Fact]
-    public void All_twenty_nine_bindings_are_compile_checked()
+    public void All_thirty_two_bindings_are_compile_checked()
     {
         var bindings = Root().DescendantsAndSelf()
             .SelectMany(element => element.Attributes())
             .Count(attribute => attribute.Value.TrimStart().StartsWith("{Binding", StringComparison.Ordinal));
 
-        Assert.Equal(29, bindings);
+        Assert.Equal(32, bindings);
     }
 
     /// <summary>
     /// The hole the two tests above leave between them: <c>x:CompileBindings</c> is <b>inherited and
     /// overridable per subtree</b>, and neither of them looks below the root.
     /// <see cref="The_view_declares_its_data_type"/> reads the root attribute only, and
-    /// <see cref="All_twenty_nine_bindings_are_compile_checked"/> counts binding text, which an
+    /// <see cref="All_thirty_two_bindings_are_compile_checked"/> counts binding text, which an
     /// opted-out binding still contributes to. Found by Qodo on PR #335 and measured there:
     /// <c>x:CompileBindings="False"</c> on a subtree plus a binding to a member that does not exist is
     /// <c>0 Error(s)</c> with every test green — the same defect this PR removes, one layer up.

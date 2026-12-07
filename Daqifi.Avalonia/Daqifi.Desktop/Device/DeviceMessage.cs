@@ -35,4 +35,17 @@ public class DeviceMessage
     // @port: Daqifi.Desktop.Device.DeviceMessage.Rollover
     public bool Rollover { get; set; }
 
+    // The live path's loss counters (#334), each counted since the device's previous message, so a
+    // sum over the messages of a window is that window's figure. Not stored: DatabaseLogger ignores
+    // device messages. Downstream additions.
+
+    /// <summary>Gaps Core found in the device's stream: times the device sent no frames.</summary>
+    public int StreamGaps { get; init; }
+
+    /// <summary>The length of those gaps, in ticks (Core's device-clock interval across each).</summary>
+    public long StreamGapTicks { get; init; }
+
+    /// <summary>Analog readings refused because they were not finite (NaN or infinity, #295).</summary>
+    public int RefusedReadings { get; init; }
+
 }

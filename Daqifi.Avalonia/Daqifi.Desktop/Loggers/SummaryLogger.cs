@@ -51,7 +51,9 @@ namespace Daqifi.Desktop.Logger;
 /// figures, which also means nothing here has to merge statistics across devices — every number
 /// on screen comes straight out of one device's snapshot. Device status codes are the one figure
 /// Core does not carry, since they are a property of the device message rather than of any
-/// sample; they are accumulated here, per device.
+/// sample; they are accumulated here, per device. So are the live path's loss counters — the
+/// stream gaps and the refused non-finite readings — which the device counts and reports on its
+/// messages (#334).
 /// </para>
 /// </remarks>
 // @port: Daqifi.Desktop.Logger.SummaryLogger
@@ -76,12 +78,16 @@ public partial class SummaryLogger : ObservableObject, ILogger
     /// </remarks>
     public sealed class DeviceSummary
     {
-        internal DeviceSummary(string name, string serialNumber, CoreStatisticsSnapshot snapshot, string statuses)
+        internal DeviceSummary(
+            string name, string serialNumber, CoreStatisticsSnapshot snapshot, string statuses, LiveLosses losses = default)
         {
             Name = name;
             SerialNumber = serialNumber;
             Snapshot = snapshot;
             StatusList = statuses;
+            StreamGapCount = losses.StreamGaps;
+            StreamGapTime = TimeSpan.FromTicks(losses.StreamGapTicks);
+            RefusedReadingCount = losses.RefusedReadings;
         }
 
         /// <summary>The device's display name.</summary>
@@ -137,6 +143,38 @@ public partial class SummaryLogger : ObservableObject, ILogger
         /// The distinct status codes this device reported in the current window, or "-" if none.
         /// </summary>
         public string StatusList { get; }
+
+        /// <summary>
+        /// How many gaps Core found in this device's stream in the current window: times the device
+        /// sent no frames, so those samples are in neither the live graph nor the session (#334).
+        /// </summary>
+        public long StreamGapCount { get; }
+
+        /// <summary>The length of those gaps together: about how long the window has no samples for.</summary>
+        public TimeSpan StreamGapTime { get; }
+
+        /// <summary>
+        /// How many analog readings this device sent in the current window that were not finite
+        /// (NaN or infinity), and so were refused before the graph, the session and the figures
+        /// above (#295, #334).
+        /// </summary>
+        public long RefusedReadingCount { get; }
+    }
+
+    /// <summary>
+    /// The live path's loss counters for one device, summed over the window's device messages
+    /// (#334). Core's <c>LiveCsvRecordingResult</c> counts what a direct live-to-CSV recording lost;
+    /// this is the same idea for the app's live path. Of Core's four counters, the out-of-order count
+    /// is already a channel row (Core's <see cref="CoreChannelStatistics.OutOfOrderSampleCount"/>), and
+    /// none is "unmapped": a session records every channel enabled during it, so no sample arrives
+    /// for a channel it has no place for.
+    /// </summary>
+    internal readonly record struct LiveLosses(long StreamGaps, long StreamGapTicks, long RefusedReadings)
+    {
+        internal LiveLosses Add(DeviceMessage message) => new(
+            StreamGaps + message.StreamGaps,
+            StreamGapTicks + message.StreamGapTicks,
+            RefusedReadings + message.RefusedReadings);
     }
 
     /// <summary>
@@ -149,6 +187,9 @@ public partial class SummaryLogger : ObservableObject, ILogger
 
         // @port: Daqifi.Desktop.Logger.SummaryLogger.StatusList
         internal readonly HashSet<int> Statuses = [];
+
+        /// <summary>The loss counters of the device messages in the window (#334).</summary>
+        internal LiveLosses Losses;
 
         /// <summary>
         /// The serial number, once a device message has reported one. Blank until then — see
@@ -286,6 +327,7 @@ public partial class SummaryLogger : ObservableObject, ILogger
             var state = GetDeviceState(dataSample.DeviceName);
             NoteSerialNumber(state, dataSample.DeviceSerialNo);
             state.Statuses.Add(dataSample.DeviceStatus);
+            state.Losses = state.Losses.Add(dataSample);
 
             // SampleSize is live-editable from the flyout and can drop below the count already
             // accumulated, so this compares with >= rather than == — an equality test would sail
@@ -407,7 +449,8 @@ public partial class SummaryLogger : ObservableObject, ILogger
                     string.IsNullOrWhiteSpace(pair.Key) ? "Device" : pair.Key,
                     pair.Value.SerialNumber,
                     pair.Value.Statistics.Snapshot(),
-                    FormatStatuses(pair.Value.Statuses)));
+                    FormatStatuses(pair.Value.Statuses),
+                    pair.Value.Losses));
             }
 
             // Stable order so the sections do not shuffle between refreshes.
