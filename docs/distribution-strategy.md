@@ -33,7 +33,9 @@ This is what exists in the tree and in the world on 2026-12-07.
 
 Two things to take from this table.
 
-**Windows, Linux and Android ship. macOS is the gap.** All Apple signing and notarization
+**Windows and Linux have public downloads. Android and iOS have test builds only. macOS has
+nothing.** Android testers get 4.0.2 from the internal track. Public Play availability waits for
+the production review. iOS testers get TestFlight build 4.0.2. All Apple signing and notarization
 secrets now exist in the `release` environment, so #350 is engineering work, not waiting. The
 Homebrew tap (#482) waits for #350.
 
@@ -522,7 +524,7 @@ dependencies; collected, it is the plan's real spine.
 | Item | Lead time | Blocks | State on 2026-12-07 |
 |---|---|---|---|
 | **Apple Developer account (#109)** | Days–weeks (D-U-N-S) | All iOS, all macOS signing, both Apple stores | **Done.** The organization account, Developer ID certificate, App ID, profile and App Store Connect API key exist. |
-| Apple multicast entitlement (#104) | Separate review, after enrolment | iOS discovery | In use: TestFlight build 4.0.2 found a Nyquist and streamed from it on an iPhone |
+| Apple multicast entitlement (#104) | Separate review, after enrolment | iOS discovery | Granted. TestFlight build 4.0.2 carries it. The result of discovery on a real iPhone must be recorded in #104. |
 | **Windows Authenticode (#342)** | Days–weeks | Microsoft Store (**hard gate**), SmartScreen | **Done.** Azure Artifact Signing. The v4.0.1 MSI and app files are signed `DAQiFi, LLC`. |
 | Microsoft Partner Center (#483) | Microsoft's queue | Microsoft Store | Microsoft is verifying the company |
 | Play Console listing + App content | Maintainer's queue | Production rollout | 4.0.2 sent for production review on 2026-12-04 |

@@ -119,6 +119,20 @@ Use the same display name and program path. An elevated start then finds this ru
 add a second one. If a Group Policy does not let local rules apply, add the same rule in that
 Group Policy.
 
+If a user already opened the WiFi scan and did not allow the app, Windows can have added Block
+rules for the same program. A Block rule has priority over an Allow rule, so discovery stays
+empty after you add the rule above. To find these Block rules, run this in an elevated
+PowerShell (use the program path of that copy):
+
+```powershell
+Get-NetFirewallApplicationFilter -Program "C:\Program Files\Daqifi.App\current\Daqifi.Avalonia.Desktop.exe" |
+  Get-NetFirewallRule | Where-Object Action -eq Block |
+  Format-Table Name, DisplayName, Profile, Direction, Enabled
+```
+
+Disable or remove each Block rule that applies to inbound UDP on the active network profile
+(`Disable-NetFirewallRule -Name <Name>`). Then start a new WiFi scan.
+
 ## Installing on Linux
 
 Releases built by the release workflow carry `DAQiFi-<version>-linux-x64.AppImage`.
