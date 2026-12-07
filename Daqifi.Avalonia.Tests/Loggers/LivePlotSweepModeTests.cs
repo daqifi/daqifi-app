@@ -151,6 +151,24 @@ public class LivePlotSweepModeTests
     }
 
     [Fact]
+    public void A_pan_of_a_paused_plot_hides_the_echo_too()
+    {
+        var plotter = SweepPlotter();
+        Feed(plotter, 0, 23 * SamplesPerSecond);
+        SvgExporter.ExportToString(plotter.PlotModel, 1200, 500, isDocument: false);
+
+        // Pause alone keeps the end of the last sweep in view.
+        plotter.PauseCommand.Execute(null);
+        Assert.True(Echo(plotter).IsVisible);
+
+        TimeAxis(plotter).Pan(200);
+        Assert.False(Echo(plotter).IsVisible);
+
+        plotter.FollowLiveCommand.Execute(null);
+        Assert.True(Echo(plotter).IsVisible);
+    }
+
+    [Fact]
     public void The_mouse_still_reaches_the_time_axis()
     {
         var plotter = SweepPlotter();

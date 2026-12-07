@@ -1256,6 +1256,15 @@ public partial class PlotLogger : ObservableObject, ILogger
         {
             if (_isPaused)
             {
+                // A pan or zoom of a plot that is already held moves the time axis off the sweep, so
+                // the echoes hide, as they do after a pan from live.
+                if (!freezeAxis && !_heldByMove)
+                {
+                    _heldByMove = true;
+                    ApplyFollowWindowLocked();
+                    PlotModel.InvalidatePlot(true);
+                }
+
                 return;
             }
 
@@ -1272,7 +1281,8 @@ public partial class PlotLogger : ObservableObject, ILogger
                 series.ItemsSource = new List<DataPoint>(LoggedPoints[key]);
             }
 
-            // The echoes draw the same copies; after a pan or zoom they hide.
+            // The echoes draw the same copies; after a pan or zoom they hide. Set after the Zoom above,
+            // so whatever its AxisChanged did, the Pause button keeps the echoes in view.
             _heldByMove = !freezeAxis;
             ApplyFollowWindowLocked();
         }
