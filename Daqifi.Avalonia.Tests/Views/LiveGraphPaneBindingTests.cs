@@ -127,11 +127,12 @@ public class LiveGraphPaneBindingTests
     }
 
     /// <summary>
-    /// Issue #860: the starting state shows a progress bar and the "waiting" line, in the same
-    /// panel as its headline, so all three show and hide together.
+    /// Issue #860: the starting state shows a progress bar and one body line, in the same panel as
+    /// its headline, so they show and hide together. The body line is "waiting" until the first
+    /// sample is overdue, then a troubleshooting hint; never both, never neither.
     /// </summary>
     [Fact]
-    public void The_starting_state_shows_progress_and_the_waiting_line()
+    public void The_starting_state_shows_progress_and_the_waiting_line_or_the_hint()
     {
         var panel = EmptyStateText("STARTING STREAM").Parent!;
         Assert.Equal("{Binding IsLogging}", (string?)panel.Attribute("IsVisible"));
@@ -142,7 +143,29 @@ public class LiveGraphPaneBindingTests
 
         var waiting = panel.Elements().Single(e => e.Name.LocalName == "TextBlock"
                                                    && (string?)e.Attribute("Text") == "Waiting for the first sample from the device.");
-        Assert.Null(waiting.Attribute("IsVisible"));
+        Assert.Equal("{Binding !IsFirstSampleOverdue}", (string?)waiting.Attribute("IsVisible"));
+
+        var hint = panel.Elements().Single(e => e.Name.LocalName == "TextBlock"
+                                                && ((string?)e.Attribute("Text"))?.StartsWith("No data yet.", StringComparison.Ordinal) == true);
+        Assert.Equal("{Binding IsFirstSampleOverdue}", (string?)hint.Attribute("IsVisible"));
+        Assert.Equal("emptyBody", (string?)hint.Attribute("Classes"));
+        Assert.Contains("STOP and START again", (string?)hint.Attribute("Text"), StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Issue #888: with no input channel on, the CHANNELS legend says "No device connected." when
+    /// no device is connected (after a USB drop, "No channels active yet." was wrong), and the old
+    /// line only with a device. Both sit under the no-channel gate, so neither shows over the list.
+    /// </summary>
+    [Theory]
+    [InlineData("No device connected.", "{Binding !ConnectedDevices.Count}")]
+    [InlineData("No channels active yet.", "{Binding !!ConnectedDevices.Count}")]
+    public void The_legend_empty_line_says_whether_a_device_is_connected(string text, string deviceGate)
+    {
+        var line = EmptyStateText(text);
+        Assert.Equal(deviceGate, (string?)line.Attribute("IsVisible"));
+        Assert.Equal("{Binding !ActiveInputChannels.Count}", (string?)line.Parent!.Attribute("IsVisible"));
+        Assert.Equal(2, Gates(line).Count);
     }
 
     private static List<string> Gates(XElement element) =>
