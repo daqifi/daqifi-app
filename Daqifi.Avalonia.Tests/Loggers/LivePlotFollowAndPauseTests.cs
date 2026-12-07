@@ -243,21 +243,34 @@ public class LivePlotFollowAndPauseTests
     /// The issue's acceptance: in a fixed window with "Time ago" labels, the tick labels do not move
     /// while streaming. Each label stays at the same place on the axis, and the newest sample reads 0:00.
     /// </summary>
-    [Fact]
-    public void Time_ago_labels_hold_still_while_streaming()
+    /// <remarks>
+    /// At 100 Hz and at 7746 Hz, the bench board's one-channel cap, where the sample times are not
+    /// round. Checked at 40 instants each, so the <c>0:00</c> tick at the right edge, which sits exactly
+    /// on the axis maximum, is shown to stay.
+    /// </remarks>
+    [Theory]
+    [InlineData(100_000L)]
+    [InlineData(1_291L)]
+    public void Time_ago_labels_hold_still_while_streaming(long ticksPerSample)
     {
+        var perSecond = (int)(TimeSpan.TicksPerSecond / ticksPerSample);
         var plotter = new PlotLogger { TimeWindow = LiveGraphWindow.Default, TimeLabels = TimeAgo };
-        Feed(plotter, 0, 20 * SamplesPerSecond);
-        var before = Labels(plotter);
+        var next = 12 * perSecond;
+        Feed(plotter, 0, next, ticksPerSample);
+        var first = Labels(plotter);
 
-        Feed(plotter, 20 * SamplesPerSecond, 23 * SamplesPerSecond + 37);
-        var after = Labels(plotter);
+        for (var step = 0; step < 40; step++)
+        {
+            var count = perSecond / 9 + step;
+            Feed(plotter, next, next + count, ticksPerSample);
+            next += count;
+            Assert.Equal(first, Labels(plotter));
+        }
 
         Assert.Equal(ElapsedTimeAxis.TIME_AGO_TITLE + " (m:ss)", TimeAxis(plotter).ActualTitle);
-        Assert.Equal(before, after);
-        Assert.Equal("-0:10", after[0].Text);
-        Assert.Equal("0:00", after[^1].Text);
-        Assert.Equal(10_000, after[^1].FromLeftMs, 6);
+        Assert.Equal("-0:10", first[0].Text);
+        Assert.Equal("0:00", first[^1].Text);
+        Assert.Equal(10_000, first[^1].FromLeftMs, 6);
     }
 
     /// <summary>With "Time ago", the window ends at the newest sample from the first one, so the labels never shift.</summary>
@@ -403,7 +416,7 @@ public class LivePlotFollowAndPauseTests
     /// <summary>The X (elapsed ms) of the last of the first <paramref name="count"/> samples.</summary>
     private static double LastX(int count) => (count - 1) * 10.0;
 
-    private static void Feed(PlotLogger plotter, int from, int to)
+    private static void Feed(PlotLogger plotter, int from, int to, long ticksPerSample = 100_000L)
     {
         for (var i = from; i < to; i++)
         {
@@ -415,7 +428,7 @@ public class LivePlotFollowAndPauseTests
                 Type = ChannelType.Analog,
                 Color = "#FFD32F2F",
                 Value = i % 7,
-                TimestampTicks = T0 + i * 100_000L
+                TimestampTicks = T0 + i * ticksPerSample
             });
 
             // Drain in redraw-sized batches, as the render tick does.
