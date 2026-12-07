@@ -377,10 +377,13 @@ public class LivePlotFollowAndPauseTests
 
     private static List<(string Text, double FromLeftMs)> Labels(PlotLogger plotter) => Labels(plotter, out _);
 
-    /// <summary>Lays the plot out and returns each major label's text and its distance from the axis' left end.</summary>
+    /// <summary>
+    /// Renders the plot at a desktop size (a layout pass alone does not choose the tick step) and
+    /// returns each major label's text and its distance from the axis' left end.
+    /// </summary>
     private static List<(string Text, double FromLeftMs)> Labels(PlotLogger plotter, out Axis axis)
     {
-        Layout(plotter);
+        SvgExporter.ExportToString(plotter.PlotModel, 1200, 500, isDocument: false);
         var time = TimeAxis(plotter);
         axis = time;
         time.GetTickValues(out var labelValues, out _, out _);
