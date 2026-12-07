@@ -120,6 +120,12 @@ public partial class ConnectionDialogViewModel : ObservableObject
     private Func<string?> _describeBusySerialPorts = SerialPortHolderCheck.DescribeBusyUsbModemPorts;
 
     /// <summary>
+    /// How a listed USB row learns that another program has its port open (#902). The same
+    /// test-only seam as <see cref="_describeBusySerialPorts"/>.
+    /// </summary>
+    private Func<string, string?> _describeListedPortHolders = SerialPortHolderCheck.DescribeListedPortHolders;
+
+    /// <summary>
     /// The shortest time between two busy-port checks. Each check starts <c>lsof</c>, and the scan
     /// cadence is not a safe limit by itself (the tests run it at milliseconds).
     /// </summary>
@@ -702,19 +708,15 @@ public partial class ConnectionDialogViewModel : ObservableObject
 
     /// <summary>
     /// After a completed serial pass: with no device listed, names the program that has a USB modem
-    /// port open, if one does; with a device listed, clears the hint (#885). Runs on Core's scan
-    /// thread, so <c>lsof</c> never blocks the UI thread.
+    /// port open, if one does (#885). With a device listed, clears that hint, and names on each
+    /// listed row the program that opened its port after the search found it (#902). Runs on Core's
+    /// scan thread, so <c>lsof</c> never blocks the UI thread.
     /// </summary>
     private void UpdateSerialPortBusyHint(int liveDeviceCount)
     {
-        if (liveDeviceCount > 0)
+        if (liveDeviceCount > 0 && SerialPortBusyHint is not null)
         {
-            if (SerialPortBusyHint is not null)
-            {
-                _marshalToUiThread(() => SerialPortBusyHint = null);
-            }
-
-            return;
+            _marshalToUiThread(() => SerialPortBusyHint = null);
         }
 
         var now = Environment.TickCount64;
@@ -724,8 +726,24 @@ public partial class ConnectionDialogViewModel : ObservableObject
         }
 
         _lastBusySerialPortCheck = now;
-        var hint = _describeBusySerialPorts();
-        _marshalToUiThread(() => SerialPortBusyHint = hint);
+
+        if (liveDeviceCount == 0)
+        {
+            var hint = _describeBusySerialPorts();
+            _marshalToUiThread(() => SerialPortBusyHint = hint);
+            return;
+        }
+
+        SerialStreamingDevice[] rows = [];
+        _marshalToUiThread(() => rows = AvailableSerialDevices.ToArray());
+        var rowHints = Array.ConvertAll(rows, row => _describeListedPortHolders(row.PortName));
+        _marshalToUiThread(() =>
+        {
+            for (var i = 0; i < rows.Length; i++)
+            {
+                rows[i].PortBusyHint = rowHints[i];
+            }
+        });
     }
 
     /// <summary>
