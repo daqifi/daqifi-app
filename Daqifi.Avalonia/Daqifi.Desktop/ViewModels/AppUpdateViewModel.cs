@@ -252,8 +252,9 @@ public sealed partial class AppUpdateViewModel : ObservableObject, IDisposable
         await asyncAction.ExecuteAsync(null);
 
         // A download that ends after betas were turned off: its beta goes, and the stable feed is
-        // asked instead (#349 review).
-        if (WithdrawUnwantedBeta()) { await CheckAsync(); }
+        // asked instead (#349 review). The check goes through the UI queue after the withdrawal,
+        // because until that runs the section still shows the download, and no check would start.
+        if (WithdrawUnwantedBeta()) { _post(() => _ = CheckAsync()); }
     }
 
     partial void OnIsCheckingChanged(bool value) => _action.NotifyCanExecuteChanged();

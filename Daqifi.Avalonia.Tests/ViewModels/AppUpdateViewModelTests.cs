@@ -191,6 +191,20 @@ public class AppUpdateViewModelTests
         /// <summary>Where the section saves "Receive beta updates". Made on first use, as the section does.</summary>
         public DaqifiSettings Settings => _settings ??= new DaqifiSettings(Path.Combine(SettingsDirectory, "DAQifiConfiguration.xml"));
 
+        /// <summary>
+        /// When true, what the section posts to the UI thread waits in a queue until <see cref="Drain"/>,
+        /// as the desktop's dispatcher queues it. Otherwise it runs at once.
+        /// </summary>
+        public bool QueuePosts { get; init; }
+
+        private readonly System.Collections.Concurrent.ConcurrentQueue<Action> _posted = new();
+
+        /// <summary>Runs what was posted, in order, including what that posts in turn.</summary>
+        public void Drain()
+        {
+            while (_posted.TryDequeue(out var action)) { action(); }
+        }
+
         private AppUpdateViewModel? _viewModel;
 
         public AppUpdateViewModel ViewModel => _viewModel ??= new(
@@ -204,7 +218,8 @@ public class AppUpdateViewModelTests
             delay: Waits.Delay,
             fetchReleasePage: CountedFetch(),
             installedVersion: InstalledVersion,
-            settings: () => Settings);
+            settings: () => Settings,
+            post: QueuePosts ? _posted.Enqueue : null);
 
         public Task CheckNowAsync() => ViewModel.CheckNowCommand.ExecuteAsync(null);
 
@@ -485,6 +500,38 @@ public class AppUpdateViewModelTests
         Assert.False(h.ViewModel.HasAction);
         Assert.Equal(2, h.Service.Checks);
         Assert.Equal($"Up to date. Checked at {CheckTime:t}.", h.ViewModel.Status);
+        Assert.Equal(0, h.Service.Applies);
+    }
+
+    /// <summary>
+    /// The same with the desktop's queued UI callbacks, and a newer stable version on the feed: the
+    /// stable check runs after the beta is taken down, and the section offers the stable version
+    /// (#349 review).
+    /// </summary>
+    [Fact]
+    public async Task BetasOffDuringABetaDownload_WithQueuedUiCallbacks_OffersTheNewerStableVersion()
+    {
+        using var h = new Harness { InstalledVersion = "3.4.0", QueuePosts = true };
+        h.Service.Offer = new AppUpdateOffer("3.5.0-beta.1", null);
+        h.ViewModel.ReceiveBetaUpdates = true;
+        h.Drain();
+        Assert.Equal("DAQiFi 3.5.0-beta.1 is available.", h.ViewModel.Status);
+        var downloading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        h.Service.DownloadBody = (_, _) => downloading.Task;
+        var download = h.ClickAction();
+        h.Drain();
+        Assert.Equal("Cancel", h.ViewModel.ActionText);
+
+        h.ViewModel.ReceiveBetaUpdates = false;
+        h.Drain();
+        h.Service.Offer = new AppUpdateOffer("3.4.1", null);
+        downloading.SetResult();
+        await download;
+        h.Drain();
+
+        Assert.Equal(2, h.Service.Checks);
+        Assert.Equal("DAQiFi 3.4.1 is available.", h.ViewModel.Status);
+        Assert.Equal("Download update", h.ViewModel.ActionText);
         Assert.Equal(0, h.Service.Applies);
     }
 
