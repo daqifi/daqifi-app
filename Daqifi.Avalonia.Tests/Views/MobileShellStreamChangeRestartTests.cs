@@ -111,6 +111,53 @@ public sealed class MobileShellStreamChangeRestartTests : IDisposable
     {
         OnlyAi0Active();
         StartStream();
+
+        await TapAi1WhileCoreParksTheEnableAsync(whileWaiting: () => { });
+
+        await WaitUntil(() => _shell.IsStreaming);
+        Assert.Equal([0, 1], ActiveAnalogIndexes());
+        Assert.Equal(["AI0", "AI1"], _shell.Series.Select(s => s.Name));
+        Assert.StartsWith("Streaming 2 channels @", _shell.Status, StringComparison.Ordinal);
+        AssertOneStopThenOneStart();
+    }
+
+    /// <summary>
+    /// Second review of PR #913: a Start tapped while the restart waits read the active inputs
+    /// before Core sent the parked enable, so the plot showed AI0 alone over an active AI1. Start is
+    /// disabled during the wait, and a tap then does nothing: one stream starts, with both inputs.
+    /// </summary>
+    [Fact]
+    public async Task A_Start_tapped_while_the_restart_waits_does_not_start_a_second_stream()
+    {
+        OnlyAi0Active();
+        StartStream();
+
+        await TapAi1WhileCoreParksTheEnableAsync(whileWaiting: () =>
+        {
+            Assert.True(_shell.IsWaitingForChannelChange);
+            Assert.False(_shell.StreamToggleCommand.CanExecute(null), "Start is enabled while the restart waits.");
+            Assert.Equal("Starting…", _shell.StreamButtonText);
+
+            _shell.StreamToggleCommand.Execute(null);
+
+            Assert.False(_shell.IsStreaming, "The tap started a stream before the change went out.");
+        });
+
+        await WaitUntil(() => _shell.IsStreaming);
+        Assert.False(_shell.IsWaitingForChannelChange);
+        Assert.True(_shell.StreamToggleCommand.CanExecute(null));
+        Assert.Equal(["AI0", "AI1"], _shell.Series.Select(s => s.Name));
+        Assert.StartsWith("Streaming 2 channels @", _shell.Status, StringComparison.Ordinal);
+        AssertOneStopThenOneStart();
+    }
+
+    /// <summary>
+    /// Taps AI1 on the Channels tab during the stream while an exclusive operation, begun when the
+    /// stream stops, holds Core: the enable is parked and the restart waits. Runs
+    /// <paramref name="whileWaiting"/>, then ends the hold.
+    /// </summary>
+    private async Task TapAi1WhileCoreParksTheEnableAsync(Action whileWaiting)
+    {
         var holding = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         Task? hold = null;
@@ -133,6 +180,7 @@ public sealed class MobileShellStreamChangeRestartTests : IDisposable
             Assert.NotNull(hold);
             Assert.False(_shell.IsStreaming, "The stream started again before the change went out.");
             Assert.StartsWith("Waiting for the device to take the channel change.", _shell.Status, StringComparison.Ordinal);
+            whileWaiting();
         }
         finally
         {
@@ -140,11 +188,6 @@ public sealed class MobileShellStreamChangeRestartTests : IDisposable
             release.TrySetResult();
             if (hold != null) { await hold.WaitAsync(SendTimeout); }
         }
-
-        await WaitUntil(() => _shell.IsStreaming);
-        Assert.Equal([0, 1], ActiveAnalogIndexes());
-        Assert.Equal(["AI0", "AI1"], _shell.Series.Select(s => s.Name));
-        Assert.StartsWith("Streaming 2 channels @", _shell.Status, StringComparison.Ordinal);
     }
 
     /// <summary>A tap that turns off the last input leaves the stream stopped and says why.</summary>

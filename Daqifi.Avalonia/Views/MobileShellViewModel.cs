@@ -185,6 +185,16 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     private bool _isStartingStream;
 
     /// <summary>
+    /// True while a stream restart waits for a channel change that Core parked (#898, review of
+    /// PR #913). The restart starts the stream when the change goes out, so Start waits too: a
+    /// start before then would stream the old set.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(StreamButtonText))]
+    [NotifyCanExecuteChangedFor(nameof(StreamToggleCommand))]
+    private bool _isWaitingForChannelChange;
+
+    /// <summary>
     /// The user's choice to record the next stream into APP LOGS (#597). Read when the stream
     /// starts; the switch is in the pre-stream picker, so it cannot change during a stream.
     /// </summary>
@@ -233,12 +243,12 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// The stream button's label, which says whether the tap records: the user must never think
     /// a stream is being kept when it is not (#597).
     /// </summary>
-    public string StreamButtonText => IsStartingStream ? "Starting…"
+    public string StreamButtonText => IsStartingStream || IsWaitingForChannelChange ? "Starting…"
         : IsStreaming ? (IsRecording ? "Stop recording" : "Stop streaming")
         : (RecordStream ? "Start recording" : "Start streaming");
 
     /// <summary>The stream button waits while the device starts (#887).</summary>
-    private bool CanToggleStream() => !IsStartingStream;
+    private bool CanToggleStream() => !IsStartingStream && !IsWaitingForChannelChange;
 
     /// <summary>The plot card's title when no stream is drawn: idle, or waiting for the device.</summary>
     public string PlotPlaceholderTitle => IsStartingStream ? "Starting the stream" : "No channels streaming";
@@ -523,13 +533,15 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             return;
         }
 
+        IsWaitingForChannelChange = true;
         Status = "Waiting for the device to take the channel change. Streaming starts when it does.";
         _ = StartWhenChannelChangesSentAsync(device);
     }
 
     /// <summary>
     /// Starts the stream once every channel change Core parked has gone out. A change made while
-    /// it waits is waited for too. Nothing starts when the device went away or a stream runs.
+    /// it waits is waited for too. Start is disabled until then (<see cref="IsWaitingForChannelChange"/>).
+    /// Nothing starts when the device went away or a stream runs.
     /// </summary>
     private async Task StartWhenChannelChangesSentAsync(AbstractStreamingDevice device)
     {
@@ -541,6 +553,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
 
         PostToUiThread(() =>
         {
+            IsWaitingForChannelChange = false;
             if (ReferenceEquals(_connected, device) && !IsStreaming && !IsStartingStream) { StreamToggle(); }
         });
     }
@@ -1237,7 +1250,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         var device = _connected;
         // The device is still starting (#887). The button is disabled then; this also stops a
         // start that the connect default posts during that time.
-        if (device == null || IsStartingStream) { return; }
+        // A restart waits for a parked channel change and starts the stream itself (review of PR #913).
+        if (device == null || IsStartingStream || IsWaitingForChannelChange) { return; }
         if (IsStreaming)
         {
             AppLogger.Instance.AddBreadcrumb("ui", "Tapped Stop streaming");
