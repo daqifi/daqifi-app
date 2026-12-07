@@ -63,10 +63,14 @@ public sealed partial class MobileDeviceSheetViewModel : ObservableObject, IDisp
     /// <summary>
     /// The WiFi module version, or "Not read" when the app has not read it. The version comes from
     /// the desktop's USB probe (<c>WifiFirmwareProbe</c>), which powers the module on to ask it.
-    /// The phone does not run that probe, so on the phone the version is normally not read.
+    /// The phone does not run that probe, so on the phone the version is normally not read. The
+    /// device holds "Unknown" until a probe reads it.
     /// </summary>
     public string WifiModuleVersionText =>
-        string.IsNullOrWhiteSpace(Device.WifiFirmwareVersion) ? NotReadText : Device.WifiFirmwareVersion;
+        string.IsNullOrWhiteSpace(Device.WifiFirmwareVersion)
+        || string.Equals(Device.WifiFirmwareVersion, "Unknown", StringComparison.OrdinalIgnoreCase)
+            ? NotReadText
+            : Device.WifiFirmwareVersion;
 
     internal const string NotReadText = "Not read";
 

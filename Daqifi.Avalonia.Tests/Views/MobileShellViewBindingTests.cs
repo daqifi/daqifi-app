@@ -216,6 +216,10 @@ public class MobileShellViewBindingTests
     [InlineData("IsVisible=\"{Binding IsConnected}\"")]
     [InlineData("IsVisible=\"{Binding !IsConnected}\"")]
     [InlineData("Command=\"{Binding DisconnectCommand}\"")]
+    // The Device sheet (#628): the device bar opens it, and its host follows it.
+    [InlineData("Command=\"{Binding OpenDeviceSheetCommand}\"")]
+    [InlineData("IsVisible=\"{Binding IsDeviceSheetOpen}\"")]
+    [InlineData("DataContext=\"{Binding DeviceSheet}\"")]
     public void The_bindings_feed_the_attributes_they_are_supposed_to(string binding) =>
         BindingFacts.AssertBinds(View, binding);
 
