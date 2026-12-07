@@ -144,6 +144,14 @@ public partial class ConnectionDialogViewModel : ObservableObject
         static () => new WifiDeviceFinder();
 
     /// <summary>
+    /// The mDNS finder every WiFi pass runs beside the broadcast pass (issue #333), or <c>null</c> for
+    /// none. The same test-only seam as <see cref="_createWifiFinder"/>: a test must not browse a
+    /// developer's network.
+    /// </summary>
+    private Func<IDeviceFinder?> _createMdnsFinder =
+        static () => new MdnsDeviceFinder();
+
+    /// <summary>
     /// The WiFi devices that connected before, which every WiFi pass also asks by unicast (issue
     /// #837), and how it asks one. The same test-only seam as <see cref="_createWifiFinder"/>: a test
     /// must not send a datagram to an address on a developer's network.
@@ -553,13 +561,15 @@ public partial class ConnectionDialogViewModel : ObservableObject
 
         _wifiConsecutiveFaults = 0;
 
-        // The broadcast pass, plus a unicast query to each WiFi device that connected before, so a
-        // board on a network that drops broadcast is still listed (issue #837).
-        var inner = new RecentWifiDeviceFinder(_createWifiFinder(), _recentWifiDevices(), _probeWifiDevice);
+        // The broadcast pass, plus a unicast query to each WiFi device that connected before and an
+        // mDNS browse, so a board on a network that drops broadcast is still listed (issues #837, #333).
+        var inner = new RecentWifiDeviceFinder(
+            _createWifiFinder(), _recentWifiDevices(), _probeWifiDevice, _createMdnsFinder());
 
-        // Core's default identity for WiFi prefers MAC address, which is the same key
-        // HandleWifiDeviceFound dedups AvailableWiFiDevices by — so its live set and the bound list
-        // agree without an IdentitySelector.
+        // The live set is keyed by WifiDeviceKey, the same key HandleWifiDeviceFound dedups
+        // AvailableWiFiDevices by, so the two agree. Not Core's default, which prefers the MAC
+        // address: an mDNS record has none, so a board heard by broadcast on one pass and by mDNS
+        // only on the next would change identity, and show twice until the first copy was lost.
         //
         // The pass report resets the fault counter on a pass that completed. Up to Core 1.10.0 the
         // wrapped finder's DiscoveryCompleted did that, because it was raised on the success path
@@ -578,6 +588,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
             {
                 Interval = _wifiScanInterval,
                 PassTimeout = _wifiPassTimeout,
+                IdentitySelector = static device => WifiDeviceKey(device) ?? string.Empty,
                 Progress = new PassReportSink(report =>
                 {
                     if (report.Outcome == DiscoveryPassOutcome.Completed && ReferenceEquals(finder, _wifiFinder))
@@ -1244,19 +1255,19 @@ public partial class ConnectionDialogViewModel : ObservableObject
         }
     }
 
-    /// <summary>The WiFi counterpart of <see cref="HandleCoreSerialDeviceLost"/>, keyed by MAC.</summary>
+    /// <summary>The WiFi counterpart of <see cref="HandleCoreSerialDeviceLost"/>, keyed by <see cref="WifiDeviceKey"/>.</summary>
     private void HandleCoreWifiDeviceLost(object? sender, DeviceLostEventArgs e)
     {
         try
         {
-            var macAddress = e.DeviceInfo.MacAddress;
-            if (string.IsNullOrWhiteSpace(macAddress)) { return; }
+            var key = WifiDeviceKey(e.DeviceInfo);
+            if (key is null) { return; }
 
             _marshalToUiThread(() =>
             {
                 if (!ReferenceEquals(sender, _wifiFinder)) { return; }
 
-                var listed = AvailableWiFiDevices.FirstOrDefault(d => d.MacAddress == macAddress);
+                var listed = AvailableWiFiDevices.FirstOrDefault(d => WifiDeviceKey(d) == key);
                 if (listed == null) { return; }
 
                 AvailableWiFiDevices.Remove(listed);
@@ -1390,16 +1401,35 @@ public partial class ConnectionDialogViewModel : ObservableObject
             // rebuilt mid-run, so "is this still the current one" is a reference comparison.
             if (!ReferenceEquals(sender, _wifiFinder)) { return; }
 
-            // Dedup by MAC. Core's ContinuousDeviceFinder keys its live set by MAC too, so it raises
-            // this once per device rather than once per pass; the guard stays because the bound list
-            // outlives a single scan — StartWiFiDiscovery's clear fires on scan recreate, not per pass,
-            // so a device listed by the previous scan is still here when the next one finds it again.
-            // (issue #621)
-            if (AvailableWiFiDevices.Any(d => d.MacAddress == wifiDevice.MacAddress)) return;
+            // Dedup by WifiDeviceKey. Core's ContinuousDeviceFinder keys its live set by it too, so it
+            // raises this once per device rather than once per pass; the guard stays because the bound
+            // list outlives a single scan — StartWiFiDiscovery's clear fires on scan recreate, not per
+            // pass, so a device listed by the previous scan is still here when the next one finds it
+            // again. (issue #621)
+            var key = WifiDeviceKey(wifiDevice);
+            if (AvailableWiFiDevices.Any(d => WifiDeviceKey(d) == key)) return;
             AvailableWiFiDevices.Add(wifiDevice);
             AfterDeviceListsChanged();
         });
     }
+
+    /// <summary>
+    /// The key the WiFi tab lists a board by: its serial number, which a broadcast reply and an mDNS
+    /// record both carry (issue #333). The MAC address for a reply with no serial number, then the
+    /// address and port (an mDNS record whose TXT has no serial number has no MAC address either),
+    /// and <c>null</c> when there is none of them.
+    /// </summary>
+    private static string? WifiDeviceKey(string? serialNumber, string? macAddress, string? endpoint) =>
+        !string.IsNullOrWhiteSpace(serialNumber) ? "sn:" + serialNumber.Trim().ToUpperInvariant()
+        : !string.IsNullOrWhiteSpace(macAddress) ? "mac:" + macAddress.Trim().ToLowerInvariant()
+        : !string.IsNullOrWhiteSpace(endpoint) ? "ep:" + endpoint
+        : null;
+
+    private static string? WifiDeviceKey(CoreDeviceInfo device) =>
+        WifiDeviceKey(device.SerialNumber, device.MacAddress, device.IpAddress is null ? null : $"{device.IpAddress}:{device.Port}");
+
+    private static string? WifiDeviceKey(DaqifiStreamingDevice device) =>
+        WifiDeviceKey(device.DeviceSerialNo, device.MacAddress, string.IsNullOrWhiteSpace(device.IpAddress) ? null : $"{device.IpAddress}:{device.Port}");
 
     // @port: Daqifi.Desktop.ViewModels.ConnectionDialogViewModel.Close
     public void Close()

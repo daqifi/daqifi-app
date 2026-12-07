@@ -4114,15 +4114,41 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         }
 
         // Anything else long-running (an export, a firmware or connection dialog) runs in a window
-        // of its own. Listing each operation would always miss the next one, so any open window
-        // besides the main one blocks the install.
-        if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime { Windows.Count: > 1 })
+        // of its own. Listing each operation would always miss the next one, so any window besides
+        // the main one blocks the install, if the user can see it and it is not closing (#769).
+        if (UpdateWindows.FindHolding() is not null)
         {
             return UpdateBlocker.OtherWindowOpen;
         }
 
         return UpdateBlocker.None;
     }
+
+    /// <summary>The title of the window that holds an update's restart, or <c>null</c> (#769).</summary>
+    internal string? UpdateHoldingWindowTitle() => UpdateWindows.FindHolding()?.Title;
+
+    /// <summary>
+    /// The windows of this process now, for the update's window check. A test replaces it: no
+    /// Avalonia lifetime runs there.
+    /// </summary>
+    internal Func<IReadOnlyList<OpenWindow>> OpenWindows { get; set; } = ListOpenWindows;
+
+    private UpdateWindowCheck? _updateWindows;
+
+    private UpdateWindowCheck UpdateWindows => _updateWindows ??= new UpdateWindowCheck(() => OpenWindows(), _appLogger);
+
+    private static IReadOnlyList<OpenWindow> ListOpenWindows() =>
+        Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop
+            ? desktop.Windows.Select(window => new OpenWindow(
+                window.GetType().Name,
+                window.Title,
+                IsMain: ReferenceEquals(window, desktop.MainWindow),
+                window.IsVisible,
+                // Avalonia clears PlatformImpl before it raises Closed, and removes the window
+                // from the list only after Closed. A dialog's answer arrives in Closed.
+                IsClosing: window.PlatformImpl is null,
+                (window.Owner as Window)?.GetType().Name)).ToList()
+            : [];
 
     private AppUpdateViewModel? _appUpdate;
 
@@ -4152,7 +4178,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         post: action => Dispatcher.UIThread.Post(action),
         // The release notes of the version on offer, from its GitHub release (#347). Fetched only
         // while an update is on offer, and never awaited by the update itself.
-        fetchReleasePage: GitHubReleaseNotes.FetchPageAsync);
+        fetchReleasePage: GitHubReleaseNotes.FetchPageAsync,
+        // Names the window that holds the restart, so the user knows what to close (#769).
+        holdingWindow: UpdateHoldingWindowTitle);
 
     private Notifications? _updateNotice;
 

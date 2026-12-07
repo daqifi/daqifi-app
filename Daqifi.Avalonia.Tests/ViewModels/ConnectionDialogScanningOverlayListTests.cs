@@ -255,6 +255,7 @@ public class ConnectionDialogScanningOverlayListTests
         SetPrivateField(viewModel, "_marshalToUiThread", (Action<Action>)(action => action()));
         SetPrivateField(viewModel, "_createSerialFinder", (Func<SerialDeviceFinder>)(() => new SilentSerialFinder()));
         SetPrivateField(viewModel, "_createWifiFinder", (Func<WifiDeviceFinder>)(() => new SilentWiFiFinder()));
+        SetPrivateField(viewModel, "_createMdnsFinder", (Func<Daqifi.Core.Device.Discovery.IDeviceFinder?>)(static () => null));
         return new ClosingViewModel(viewModel);
     }
 

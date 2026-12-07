@@ -67,6 +67,7 @@ public sealed partial class AppUpdateViewModel : ObservableObject, IDisposable
     /// <param name="delay">Waits between checks; <see cref="Task.Delay(TimeSpan, CancellationToken)"/> unless a test supplies one.</param>
     /// <param name="fetchReleasePage">Reads one page of the releases API, which the notes come from (#347). Without it, no notes are shown.</param>
     /// <param name="installedVersion">The version of this copy; <see cref="AppVersion.Semantic"/> unless a test supplies one.</param>
+    /// <param name="holdingWindow">The title of the window that holds the restart, while <paramref name="blocker"/> says <see cref="UpdateBlocker.OtherWindowOpen"/>.</param>
     public AppUpdateViewModel(
         IAppUpdateService service,
         Func<UpdateBlocker> blocker,
@@ -79,7 +80,8 @@ public sealed partial class AppUpdateViewModel : ObservableObject, IDisposable
         Func<DateTime>? now = null,
         Func<TimeSpan, CancellationToken, Task>? delay = null,
         Func<Uri, CancellationToken, Task<ReleasesPage>>? fetchReleasePage = null,
-        string? installedVersion = null)
+        string? installedVersion = null,
+        Func<string?>? holdingWindow = null)
     {
         _service = service;
         _showInBell = showInBell;
@@ -90,7 +92,7 @@ public sealed partial class AppUpdateViewModel : ObservableObject, IDisposable
         _fetchReleasePage = fetchReleasePage;
         _installedVersion = installedVersion ?? AppVersion.Semantic;
         _logger = logger;
-        _notifier = new AppUpdateNotifier(service, blocker, confirm, ShowNotice, logger, _delay, attempts);
+        _notifier = new AppUpdateNotifier(service, blocker, confirm, ShowNotice, logger, _delay, attempts, holdingWindow);
         // Concurrent runs allowed: the download's own Cancel goes through this same button while
         // the download it started is still running.
         _action = new AsyncRelayCommand(RunNoticeActionAsync, () => !IsChecking, AsyncRelayCommandOptions.AllowConcurrentExecutions);
