@@ -3584,6 +3584,21 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         }
     }
 
+    /// <summary>How long a stream may run with no sample before the Live Graph says what to do (#860).</summary>
+    internal static readonly TimeSpan FirstSampleHintDelay = TimeSpan.FromSeconds(10);
+
+    /// <summary>
+    /// Whether the session has run for <see cref="FirstSampleHintDelay"/> on the elapsed clock and
+    /// the plot still has no sample. The Live Graph's STARTING STREAM state then shows a
+    /// troubleshooting line in place of "Waiting for the first sample" (#860). Announced on each tick
+    /// of the elapsed clock, so it needs no timer of its own; false on the first sample and when the
+    /// session stops.
+    /// </summary>
+    public bool IsFirstSampleOverdue =>
+        _loggingStartedAt is { } start
+        && LoggingClock.GetElapsedTime(start) >= FirstSampleHintDelay
+        && Plotter?.HasPlotData != true;
+
     /// <summary>
     /// Starts the legend's value timer while a session streams, and stops it after. A stop reads the
     /// values once more, so the legend keeps the last value the session saw.
@@ -3678,11 +3693,13 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             _loggingStartedAt = LoggingClock.GetTimestamp();
             _elapsedCountsRecording = IsRecording;
             OnPropertyChanged(nameof(LoggingElapsed));
+            OnPropertyChanged(nameof(IsFirstSampleOverdue));
         }
         else if (!active && _loggingElapsedTimer != null)
         {
             StopLoggingElapsedTimer();
             OnPropertyChanged(nameof(LoggingElapsed));
+            OnPropertyChanged(nameof(IsFirstSampleOverdue));
         }
     }
 
@@ -3701,7 +3718,10 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.OnSdLoggingTimerTick
     private void OnLoggingElapsedTimerTick(object? sender, EventArgs e)
-        => OnPropertyChanged(nameof(LoggingElapsed));
+    {
+        OnPropertyChanged(nameof(LoggingElapsed));
+        OnPropertyChanged(nameof(IsFirstSampleOverdue));
+    }
 
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.UpdateUi
     public async void UpdateUi(object? sender, PropertyChangedEventArgs args)
