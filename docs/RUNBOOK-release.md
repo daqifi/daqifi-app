@@ -20,7 +20,7 @@ It does not repeat what is already written down:
 | --- | --- |
 | **Windows** | MSI + update package, signed by Azure Artifact Signing. Full path. |
 | **Linux** | AppImage + update package, unsigned by design. Full path. |
-| **macOS** | **Not in the pipeline.** Blocked on #350, itself blocked on #109. A macOS build is still a hand build, and an un-notarized one will not launch from a download. |
+| **macOS** | Zip of `DAQiFi.app` + update package for Apple silicon (`osx-arm64`) and Intel (`osx-x64`), signed with the Developer ID Application certificate and notarized (#350). No `.pkg` installer: that needs a Developer ID Installer certificate, which does not exist. The update from one tagged macOS release to the next is **not tested yet**. |
 | **Android / iOS** | Out of scope by store policy — see #341. |
 | **WinGet** | Manifests are built and checked on every stable release. The workflow opens the winget-pkgs pull request whenever `WINGET_TOKEN` exists; without it the job writes a notice and succeeds. The workflow does **not** check that `DAQiFi.DAQiFi` is already in winget-pkgs, so the order is an operator step: leave `WINGET_TOKEN` unset until the first submission, made by hand, is merged. |
 
@@ -34,9 +34,15 @@ None of this is in the repository, so it is invisible until it fails.
 | `release` environment secret | `AZURE_TENANT_ID` | the DAQiFi tenant | yes |
 | `release` environment secret | `AZURE_SUBSCRIPTION_ID` | the subscription holding the signing account | yes |
 | `release` environment variable | `SIGNING_CERT_PROFILE` | which certificate profile signs | yes — see the next section |
+| `release` environment secret | `APPLE_DEVELOPER_ID_P12_BASE64`, `APPLE_DEVELOPER_ID_P12_PASSWORD` | the Developer ID Application certificate and its private key, as a base64 `.p12`, and its password. Made by the Account Holder; expires 2027-12-31 | yes |
+| `release` environment secret | `APPLE_SIGNING_IDENTITY`, `APPLE_TEAM_ID` | the certificate's name (or SHA-1) for `codesign`, and the team the signature must name | yes |
+| `release` environment secret | `APPLE_API_KEY_P8_BASE64`, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER_ID` | the App Store Connect API key (role Developer) that `notarytool` uses | yes |
 | repository secret | `WINGET_TOKEN` | classic PAT, `public_repo`, owned by an account that can push to `daqifi/winget-pkgs` | **no** |
 
-There is no key, no `.pfx` and no password anywhere in that list, and nothing to renew. Artifact
+For Windows there is no key, no `.pfx` and no password anywhere in that list, and nothing to
+renew. (The Apple rows are different: the `.p12` holds a private key, and the certificate must be
+renewed before it expires. If any Apple secret is missing, the macOS job stops at its first step
+and attaches nothing; the Windows and Linux files are not affected.) Artifact
 Signing keeps the certificate in Microsoft's service, where it lasts three days and rotates on
 its own; a release run proves who it is with the run's own OIDC token. If signing ever breaks,
 the thing to check is the federated credential's subject —
@@ -130,20 +136,32 @@ never the branch the run starts from.
 ### 3. Read the run before trusting it
 
 The run creates the release as a **draft**. The Windows job creates it and attaches the two MSIs
-(x64 and ARM64, #875), their update packages and their feeds; a separate job, **Attach the Linux
-AppImage**, adds the Linux files afterwards and can still be running or fail when the Windows
-files are already there. Wait until the whole Release workflow has succeeded, then check that the
-draft has all twelve files:
+(x64 and ARM64, #875), their update packages and their feeds; two separate jobs, **Attach the
+Linux AppImage** and **Attach the macOS apps**, add the Linux and macOS files afterwards and can
+still be running or fail when the Windows files are already there. Notarization can make the
+macOS job the slowest. Wait until the whole Release workflow has succeeded, then check that the
+draft has all twenty files:
 
-- `DAQiFi-<version>-win-x64.msi`, `DAQiFi-<version>-win-arm64.msi` and
-  `DAQiFi-<version>-linux-x64.AppImage`
-- `Daqifi.App-<version>-full.nupkg`, `Daqifi.App-<version>-win-arm64-full.nupkg` and
-  `Daqifi.App-<version>-linux-full.nupkg`
+- `DAQiFi-<version>-win-x64.msi`, `DAQiFi-<version>-win-arm64.msi`,
+  `DAQiFi-<version>-linux-x64.AppImage`, `DAQiFi-<version>-osx-arm64.zip` and
+  `DAQiFi-<version>-osx-x64.zip`
+- `Daqifi.App-<version>-full.nupkg`, `Daqifi.App-<version>-win-arm64-full.nupkg`,
+  `Daqifi.App-<version>-linux-full.nupkg`, `Daqifi.App-<version>-osx-arm64-full.nupkg` and
+  `Daqifi.App-<version>-osx-x64-full.nupkg`
 - `releases.win.json`, `RELEASES`, `releases.win-arm64.json`, `RELEASES-win-arm64`,
-  `releases.linux.json` and `RELEASES-linux`
+  `releases.linux.json`, `RELEASES-linux`, `releases.osx-arm64.json`, `RELEASES-osx-arm64`,
+  `releases.osx-x64.json` and `RELEASES-osx-x64`
 
-Do not publish before that: after publication the Linux attach step refuses the release, and the
-correction is a new version.
+Do not publish before that: after publication the Linux and macOS attach steps refuse the
+release, and the correction is a new version.
+
+In the macOS job, **`Check the signed apps`** reads each app out of the zip that users download.
+It runs `codesign --verify --deep --strict`, `xcrun stapler validate` and `spctl --assess`, and
+it refuses an app that is not signed by a Developer ID Application certificate of
+`APPLE_TEAM_ID` with the hardened runtime, or that does not name its own channel. If Apple
+refuses to notarize, `Pack, sign and notarize the apps` fails and prints Apple's log. To check a
+downloaded zip on a Mac: unzip it, then `spctl -a -vv DAQiFi.app` must say
+`source=Notarized Developer ID`.
 
 Four things in the Windows job are worth looking at rather than assuming:
 
@@ -248,6 +266,8 @@ Two related refusals, both recoverable:
       Windows machine (#342)
 - [ ] `RUNBOOK-updates.md` run for that pair of releases (#352)
 - [ ] WinGet: first submission by hand; set `WINGET_TOKEN` only after it is merged (installer/winget/README.md)
+- [ ] macOS: one prerelease run whose macOS job passed; a downloaded zip that opens on a clean Mac
+      with no right-click → Open; and an update from that release to the next one (#350)
 
 SmartScreen is worth one sentence of expectation management: a trusted signature removes
 "Unknown publisher", it does not remove the SmartScreen prompt. Reputation accrues with download

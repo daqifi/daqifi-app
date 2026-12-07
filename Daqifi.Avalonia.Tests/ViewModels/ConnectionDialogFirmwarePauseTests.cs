@@ -154,6 +154,7 @@ public class ConnectionDialogFirmwarePauseTests : IDisposable
             viewModelUnderTest,
             "_createWifiFinder",
             (Func<Daqifi.Core.Device.Discovery.WifiDeviceFinder>)(() => new BlockingWiFiFinder(passCanFinish.Task)));
+        SetPrivateField(viewModelUnderTest, "_createMdnsFinder", (Func<Daqifi.Core.Device.Discovery.IDeviceFinder?>)(static () => null));
         InvokePrivate(viewModelUnderTest, "StartWiFiDiscovery");
 
         // The call returns only once the window has suspended on that drain — an async method runs
@@ -281,6 +282,7 @@ public class ConnectionDialogFirmwarePauseTests : IDisposable
             viewModel,
             "_createWifiFinder",
             (Func<Daqifi.Core.Device.Discovery.WifiDeviceFinder>)(() => new SilentWiFiFinder()));
+        SetPrivateField(viewModel, "_createMdnsFinder", (Func<Daqifi.Core.Device.Discovery.IDeviceFinder?>)(static () => null));
 
         return new ClosingViewModel(viewModel);
     }

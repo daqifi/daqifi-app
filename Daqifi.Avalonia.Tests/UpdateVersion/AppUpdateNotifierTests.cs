@@ -65,6 +65,12 @@ public class AppUpdateNotifierTests
         public UpdateBlocker Blocker { get; set; }
         public bool ConfirmAnswer { get; set; } = true;
         public List<string> Confirms { get; } = [];
+
+        /// <summary>Runs while the confirm question is asked; the test uses it to open the question's window.</summary>
+        public Action? OnConfirm { get; set; }
+
+        /// <summary>The title of the window that holds the restart, as the app reports it (#769).</summary>
+        public Func<string?>? HoldingWindow { get; init; }
         public List<Notifications?> Shown { get; } = [];
         public RecordingAppLogger Logger { get; } = new();
 
@@ -81,7 +87,7 @@ public class AppUpdateNotifierTests
         public AppUpdateNotifier Notifier => _notifier ??= new(
             Service,
             () => BlockerSource(),
-            (message, _) => { Confirms.Add(message); return Task.FromResult(ConfirmAnswer); },
+            (message, _) => { Confirms.Add(message); OnConfirm?.Invoke(); return Task.FromResult(ConfirmAnswer); },
             notice => Shown.Add(notice),
             Logger,
             (_, token) =>
@@ -91,7 +97,8 @@ public class AppUpdateNotifierTests
                 if (Delays > 1000) { throw new InvalidOperationException("waited forever"); }
                 return token.IsCancellationRequested ? Task.FromCanceled(token) : Task.CompletedTask;
             },
-            Attempts);
+            Attempts,
+            HoldingWindow);
 
         public Notifications Last => Shown.Last() ?? throw new InvalidOperationException("removed");
         public List<string> Messages => Shown.Select(n => n?.Message ?? "").ToList();
@@ -559,6 +566,70 @@ public class AppUpdateNotifierTests
         Assert.Single(h.Logger.Warnings);
         Assert.Equal(0, h.Service.Applies);
     }
+
+    /// <summary>
+    /// #769: on an install for all users, the administrator question is a dialog. Avalonia gives the
+    /// dialog's OK while the dialog is still in the app's window list, closing. The check that
+    /// follows the OK must not count it, or the restart that the user just approved never happens.
+    /// </summary>
+    [Fact]
+    public async Task AllUsersInstall_OkOfTheQuestion_InstallsWhileItsDialogCloses()
+    {
+        var windows = new List<OpenWindow> { MainWindow };
+        var check = new UpdateWindowCheck(() => windows, new RecordingAppLogger());
+        var h = new Harness { HoldingWindow = () => check.FindHolding()?.Title };
+        h.BlockerSource = () => check.FindHolding() is null ? UpdateBlocker.None : UpdateBlocker.OtherWindowOpen;
+        h.Service.ApplyNeedsElevation = true;
+        // The question's window: on screen while it asks, closing when its answer arrives.
+        h.OnConfirm = () => windows.Add(new OpenWindow("MessageDialog", "Update", false, IsVisible: true, IsClosing: true, "MainWindow"));
+        await h.DownloadAsync();
+
+        await h.ClickAsync();
+
+        Assert.Single(h.Confirms);
+        Assert.Equal(1, h.Service.Applies);
+    }
+
+    /// <summary>#769: a window that the user can see and close still holds the restart, and the text names it.</summary>
+    [Fact]
+    public async Task VisibleWindow_HoldsTheRestart_AndTheTextNamesIt()
+    {
+        var windows = new List<OpenWindow>
+        {
+            MainWindow,
+            new("FirmwareDialog", "Firmware Settings", false, IsVisible: true, IsClosing: false, "ConnectionDialog"),
+        };
+        var check = new UpdateWindowCheck(() => windows, new RecordingAppLogger());
+        var h = new Harness { HoldingWindow = () => check.FindHolding()?.Title };
+        h.BlockerSource = () => check.FindHolding() is null ? UpdateBlocker.None : UpdateBlocker.OtherWindowOpen;
+
+        await h.DownloadAsync();
+
+        Assert.Equal("DAQiFi 3.4.0 is ready. Restart when the \"Firmware Settings\" window is closed.", h.Last.Message);
+        Assert.Null(h.Last.Action);
+
+        h.OnDelay = _ => windows.RemoveAll(w => !w.IsMain);
+        await h.WatchAsync(looks: 1);
+        await h.ClickAsync();
+
+        Assert.Equal(1, h.Service.Applies);
+    }
+
+    /// <summary>A window with no title, or one too long for one line, gets the general text (#769).</summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData("  ")]
+    [InlineData("A window title that is much too long to fit")]
+    public async Task HoldingWindowWithoutAShortTitle_GetsTheGeneralText(string? title)
+    {
+        var h = new Harness { Blocker = UpdateBlocker.OtherWindowOpen, HoldingWindow = () => title };
+
+        await h.DownloadAsync();
+
+        Assert.Equal("DAQiFi 3.4.0 is ready. Restart when DAQiFi's other windows are closed.", h.Last.Message);
+    }
+
+    private static readonly OpenWindow MainWindow = new("MainWindow", "Settings", true, IsVisible: true, IsClosing: false, null);
 
     /// <summary>The text of a held restart stays one short line, for every reason it can give.</summary>
     [Theory]

@@ -48,7 +48,11 @@ Require only checks that run on `merge_group`. From `build.yml`:
 | `Desktop head on macOS` | macOS runner |
 | `Android head` | |
 | `iOS head` | macOS runner |
-| `Avalonia version lockstep` | needs the three head jobs |
+| `Avalonia version lockstep` | needs the three head jobs, and carries `HeadlessBench scripted states` |
+
+`HeadlessBench scripted states` is not required by name, and need not be: `Avalonia
+version lockstep` needs it and fails (does not skip) unless it passed. That keeps this
+table, and the ruleset, unchanged when the rig moved out of the desktop job.
 
 Two more jobs in `build.yml` are **not** to be required, and neither needs to be:
 `Merge-queue reuse check` runs on `merge_group` only, and `Record the green tree` runs on

@@ -31,10 +31,11 @@
     WHAT IT DOES NOT DO
 
     Code signing and notarization. Gatekeeper will quarantine this bundle if it is
-    downloaded, and the first launch needs the right-click-Open path. That is gated on an
-    Apple Developer account and tracked separately (#109); it is deliberately not faked with
-    an ad-hoc signature here, because an ad-hoc signature satisfies nothing a real one does
-    and makes the gap harder to see.
+    downloaded, and the first launch needs the right-click-Open path. The release workflow
+    signs and notarizes it with `vpk pack` (#350; see the macos job in release.yml and
+    DAQiFi.entitlements beside this file). It is deliberately not faked with an ad-hoc
+    signature here, because an ad-hoc signature satisfies nothing a real one does and makes
+    the gap harder to see.
 
     HOOKED TO PUBLISH, NOT BUILD
 

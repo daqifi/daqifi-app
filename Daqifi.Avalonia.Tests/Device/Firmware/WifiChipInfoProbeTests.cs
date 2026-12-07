@@ -290,6 +290,23 @@ public class WifiChipInfoProbeTests
         Assert.Contains("final attempt failed some other way", reason, StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>
+    /// The flash decision compares against Core's minimum WINC version (issue #442), not an app
+    /// copy of it: one patch below the minimum needs a flash, the minimum itself does not.
+    /// </summary>
+    [Fact]
+    public void NeedsFlash_ComparesAgainstCoresMinimumWifiVersion()
+    {
+        var minimum = FirmwareUpdateServiceOptions.DefaultMinimumSupportedWifiFirmwareVersion;
+        var below = $"{minimum.Major}.{minimum.Minor}.{minimum.Patch - 1}";
+        var above = $"{minimum.Major}.{minimum.Minor + 1}.0";
+
+        Assert.True(FirmwareUpdateCoordinator.WifiFirmwareNeedsFlash(ChipInfo(below), out var reported));
+        Assert.Equal(below, reported);
+        Assert.False(FirmwareUpdateCoordinator.WifiFirmwareNeedsFlash(ChipInfo(minimum.ToString()), out _));
+        Assert.False(FirmwareUpdateCoordinator.WifiFirmwareNeedsFlash(ChipInfo(above), out _));
+    }
+
     #region Helpers
     private static WifiChipInfo ChipInfo(string version) =>
         new() { ChipId = 0x1503A0, FirmwareVersion = version, BuildDate = "2020-01-01" };

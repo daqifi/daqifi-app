@@ -37,13 +37,21 @@ public class AppUpdateViewModelTests
         public int Downloads { get; private set; }
         public int Applies { get; private set; }
 
+        /// <summary>
+        /// When set, the update a check finds, read when the check starts, as the Velopack source
+        /// reads "Receive beta updates" when it fetches the feed (#349). Wins over <see cref="Offer"/>.
+        /// </summary>
+        public Func<AppUpdateOffer?>? OfferAtStart { get; set; }
+
         public async Task<AppUpdateOffer?> CheckAsync(CancellationToken cancellationToken = default)
         {
             Checks++;
+            var offer = OfferAtStart is { } atStart ? atStart() : null;
             if (CheckGate is { } gate) { await gate.Task; }
             if (CheckFailure is not null) { throw CheckFailure; }
-            PendingVersion = Offer?.Version;
-            return Offer;
+            offer = OfferAtStart is null ? Offer : offer;
+            PendingVersion = offer?.Version;
+            return offer;
         }
 
         public async Task DownloadAsync(AppUpdateOffer offer, IProgress<int>? progress = null, CancellationToken cancellationToken = default)
@@ -174,6 +182,29 @@ public class AppUpdateViewModelTests
         /// <summary>The version of this copy, the start of the release-notes range.</summary>
         public string InstalledVersion { get; set; } = "3.3.0";
 
+        /// <summary>A throwaway settings file in place of the real one (#349).</summary>
+        public string SettingsDirectory { get; } =
+            Path.Combine(Path.GetTempPath(), "daqifi-avalonia-tests", "update-channel-" + Guid.NewGuid().ToString("N"));
+
+        private DaqifiSettings? _settings;
+
+        /// <summary>Where the section saves "Receive beta updates". Made on first use, as the section does.</summary>
+        public DaqifiSettings Settings => _settings ??= new DaqifiSettings(Path.Combine(SettingsDirectory, "DAQifiConfiguration.xml"));
+
+        /// <summary>
+        /// When true, what the section posts to the UI thread waits in a queue until <see cref="Drain"/>,
+        /// as the desktop's dispatcher queues it. Otherwise it runs at once.
+        /// </summary>
+        public bool QueuePosts { get; init; }
+
+        private readonly System.Collections.Concurrent.ConcurrentQueue<Action> _posted = new();
+
+        /// <summary>Runs what was posted, in order, including what that posts in turn.</summary>
+        public void Drain()
+        {
+            while (_posted.TryDequeue(out var action)) { action(); }
+        }
+
         private AppUpdateViewModel? _viewModel;
 
         public AppUpdateViewModel ViewModel => _viewModel ??= new(
@@ -186,14 +217,20 @@ public class AppUpdateViewModelTests
             now: () => CheckTime,
             delay: Waits.Delay,
             fetchReleasePage: CountedFetch(),
-            installedVersion: InstalledVersion);
+            installedVersion: InstalledVersion,
+            settings: () => Settings,
+            post: QueuePosts ? _posted.Enqueue : null);
 
         public Task CheckNowAsync() => ViewModel.CheckNowCommand.ExecuteAsync(null);
 
         /// <summary>Clicks the button the section shows for the update, without waiting for what it starts.</summary>
         public Task ClickAction() => ((IAsyncRelayCommand)ViewModel.ActionCommand!).ExecuteAsync(null);
 
-        public void Dispose() => _viewModel?.Dispose();
+        public void Dispose()
+        {
+            _viewModel?.Dispose();
+            try { Directory.Delete(SettingsDirectory, recursive: true); } catch { /* best-effort cleanup */ }
+        }
     }
 
     [Theory]
@@ -237,6 +274,309 @@ public class AppUpdateViewModelTests
         Assert.False(h.ViewModel.CanCheckNow);
         Assert.Equal(0, h.Service.Checks);
         Assert.Empty(h.Waits.Requested);
+    }
+
+    /// <summary>
+    /// Until the user chooses, "Receive beta updates" keeps what #503 shipped: on for a beta copy,
+    /// off for a stable one (#349). Reading it saves nothing.
+    /// </summary>
+    [Theory]
+    [InlineData("3.4.0-beta.2", true, "Beta")]
+    [InlineData("3.4.0", false, "Stable")]
+    public void BetaUpdates_BeforeTheUserChooses_FollowTheInstalledVersion(string installed, bool expected, string channel)
+    {
+        using var h = new Harness { InstalledVersion = installed };
+
+        Assert.True(h.ViewModel.HasChannel);
+        Assert.Equal(expected, h.ViewModel.ReceiveBetaUpdates);
+        Assert.Equal(channel, h.ViewModel.Channel);
+        Assert.Null(h.Settings.ReceiveBetaUpdates);
+    }
+
+    /// <summary>
+    /// The channel and its setting show only on a copy that updates itself: elsewhere the setting
+    /// would change nothing.
+    /// </summary>
+    [Theory]
+    [InlineData(AppUpdateSupport.PlatformUnsupported)]
+    [InlineData(AppUpdateSupport.NotInstalled)]
+    [InlineData(AppUpdateSupport.OwnedExternally)]
+    [InlineData(AppUpdateSupport.DisabledByPolicy)]
+    public void Channel_IsHidden_OnACopyThatCannotUpdate(AppUpdateSupport support)
+    {
+        using var h = new Harness();
+        h.Service.Support = support;
+
+        Assert.False(h.ViewModel.HasChannel);
+    }
+
+    /// <summary>
+    /// The opt-out rule (#349): a beta copy that turns betas off is not downgraded. The updater does
+    /// not install an older version, so the copy stays on its beta until a stable release is newer,
+    /// and the section says so.
+    /// </summary>
+    [Fact]
+    public void BetaUpdatesOff_OnABeta_IsSaved_AndSaysTheBetaStaysUntilStableIsNewer()
+    {
+        using var h = new Harness { InstalledVersion = "3.4.0-beta.2" };
+        Assert.True(h.ViewModel.ReceiveBetaUpdates);
+        Assert.Equal("Offers beta and stable releases, whichever is newer.", h.ViewModel.ChannelHelp);
+        var changed = new List<string?>();
+        h.ViewModel.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+
+        h.ViewModel.ReceiveBetaUpdates = false;
+
+        Assert.False(h.ViewModel.ReceiveBetaUpdates);
+        Assert.Equal("Stable", h.ViewModel.Channel);
+        Assert.Equal(
+            "Offers stable releases only. DAQiFi does not install an older version, so this beta (3.4.0-beta.2) " +
+            "stays installed until a stable release is newer.",
+            h.ViewModel.ChannelHelp);
+        Assert.Contains(nameof(AppUpdateViewModel.Channel), changed);
+        Assert.Contains(nameof(AppUpdateViewModel.ChannelHelp), changed);
+        Assert.False(h.Settings.ReceiveBetaUpdates);
+        Assert.False(new DaqifiSettings(Path.Combine(h.SettingsDirectory, "DAQifiConfiguration.xml")).ReceiveBetaUpdates);
+    }
+
+    /// <summary>A stable copy that turns betas off, or never had them, gets no beta note.</summary>
+    [Fact]
+    public void BetaUpdatesOff_OnAStableCopy_SaysStableOnly()
+    {
+        using var h = new Harness { InstalledVersion = "3.4.0" };
+
+        Assert.Equal("Offers stable releases only.", h.ViewModel.ChannelHelp);
+    }
+
+    /// <summary>
+    /// A stable copy that turns betas on keeps them after it updates: the choice is saved, so the
+    /// installed version no longer decides.
+    /// </summary>
+    [Fact]
+    public void BetaUpdatesOn_OnAStableCopy_IsSaved()
+    {
+        using var h = new Harness { InstalledVersion = "3.4.0" };
+
+        h.ViewModel.ReceiveBetaUpdates = true;
+
+        Assert.True(h.Settings.ReceiveBetaUpdates);
+        Assert.Equal("Beta", h.ViewModel.Channel);
+        Assert.Equal("Offers beta and stable releases, whichever is newer.", h.ViewModel.ChannelHelp);
+    }
+
+    /// <summary>
+    /// Changing the setting checks at once with the new choice, so a beta offer that the user no
+    /// longer wants goes, and a beta that the user now wants shows, without a wait of hours.
+    /// </summary>
+    [Fact]
+    public async Task ChangingBetaUpdates_ChecksAtOnce()
+    {
+        using var h = new Harness { InstalledVersion = "3.4.0" };
+        // Continuations run inline, so the check has ended when SetResult returns.
+        h.Service.CheckGate = new TaskCompletionSource();
+
+        h.ViewModel.ReceiveBetaUpdates = true;
+
+        Assert.True(h.ViewModel.IsChecking);
+        Assert.Equal(1, h.Service.Checks);
+
+        // A second change while that check runs does not start another one at once. The running
+        // check asks again with the new choice when it ends.
+        h.ViewModel.ReceiveBetaUpdates = false;
+        Assert.Equal(1, h.Service.Checks);
+
+        h.Service.CheckGate.SetResult();
+        Assert.False(h.ViewModel.IsChecking);
+        Assert.Equal(2, h.Service.Checks);
+        await h.CheckNowAsync();
+        Assert.Equal(3, h.Service.Checks);
+    }
+
+    /// <summary>
+    /// A check that started with betas on, and ends after the user turned betas off, found a beta
+    /// that the user no longer wants. The section checks again with the new choice before the check
+    /// ends, with no click on "Check now", so the beta is never offered for download (#349 review).
+    /// </summary>
+    [Fact]
+    public async Task BetasTurnedOffDuringABetaCheck_TheBetaIsNotOffered_AndTheNewChoiceIsChecked()
+    {
+        using var h = new Harness { InstalledVersion = "3.4.0" };
+        var beta = new AppUpdateOffer("3.5.0-beta.1", null);
+        h.Service.OfferAtStart = () => h.Settings.ReceiveBetaUpdates == true ? beta : null;
+        h.Service.CheckGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var ended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        h.ViewModel.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(AppUpdateViewModel.IsChecking) && !h.ViewModel.IsChecking) { ended.TrySetResult(); }
+        };
+
+        h.ViewModel.ReceiveBetaUpdates = true;
+        h.ViewModel.ReceiveBetaUpdates = false;
+        h.Service.CheckGate.SetResult();
+        await ended.Task.WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.Equal(2, h.Service.Checks);
+        Assert.Equal("Stable", h.ViewModel.Channel);
+        Assert.Null(h.ViewModel.Notice);
+        Assert.False(h.ViewModel.HasAction);
+        Assert.Equal($"Up to date. Checked at {CheckTime:t}.", h.ViewModel.Status);
+    }
+
+    /// <summary>
+    /// A beta on offer, then betas off, and the check on the stable feed fails (#349 review). The
+    /// beta and its button go at once: the old button downloads nothing, the failure shows, and
+    /// "Check now" can try again.
+    /// </summary>
+    [Fact]
+    public async Task BetasOff_WithABetaOnOffer_AndTheStableCheckFails_TheBetaCannotBeDownloaded()
+    {
+        using var h = new Harness { InstalledVersion = "3.4.0" };
+        h.Service.Offer = new AppUpdateOffer("3.5.0-beta.1", null);
+        h.ViewModel.ReceiveBetaUpdates = true;
+        Assert.Equal("DAQiFi 3.5.0-beta.1 is available.", h.ViewModel.Status);
+        var oldDownload = h.ViewModel.ActionCommand!;
+
+        h.Service.CheckFailure = new HttpRequestException("503");
+        h.ViewModel.ReceiveBetaUpdates = false;
+
+        Assert.Equal(2, h.Service.Checks);
+        Assert.Null(h.ViewModel.Notice);
+        Assert.Null(h.ViewModel.ActionCommand);
+        Assert.False(h.ViewModel.HasAction);
+        Assert.Equal("Couldn't check for updates.", h.ViewModel.Status);
+        Assert.True(h.ViewModel.CanCheckNow);
+        Assert.Null(h.Bell[^1]);
+
+        await ((IAsyncRelayCommand)oldDownload).ExecuteAsync(null);
+        Assert.Equal(0, h.Service.Downloads);
+
+        h.Service.CheckFailure = null;
+        h.Service.Offer = null;
+        await h.CheckNowAsync();
+        Assert.Equal($"Up to date. Checked at {CheckTime:t}.", h.ViewModel.Status);
+    }
+
+    /// <summary>A beta already downloaded goes too when betas are turned off: its restart button cannot install it.</summary>
+    [Fact]
+    public async Task BetasOff_WithABetaReady_AndTheStableCheckFails_TheBetaCannotBeInstalled()
+    {
+        using var h = new Harness { InstalledVersion = "3.4.0" };
+        h.Service.Offer = new AppUpdateOffer("3.5.0-beta.1", null);
+        h.ViewModel.ReceiveBetaUpdates = true;
+        await h.ClickAction();
+        Assert.Equal("DAQiFi 3.5.0-beta.1 is ready.", h.ViewModel.Status);
+        var oldRestart = h.ViewModel.ActionCommand!;
+
+        h.Service.CheckFailure = new HttpRequestException("503");
+        h.ViewModel.ReceiveBetaUpdates = false;
+
+        Assert.Null(h.ViewModel.Notice);
+        await ((IAsyncRelayCommand)oldRestart).ExecuteAsync(null);
+        Assert.Equal(0, h.Service.Applies);
+    }
+
+    /// <summary>
+    /// A beta download under way when betas are turned off finishes, but the beta is not offered to
+    /// install: it goes when the download ends, and the stable feed is asked instead (#349 review).
+    /// </summary>
+    [Fact]
+    public async Task BetasOffDuringABetaDownload_TheFinishedBetaIsNotOfferedToInstall()
+    {
+        using var h = new Harness { InstalledVersion = "3.4.0" };
+        h.Service.Offer = new AppUpdateOffer("3.5.0-beta.1", null);
+        h.ViewModel.ReceiveBetaUpdates = true;
+        var downloading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        h.Service.DownloadBody = (_, _) => downloading.Task;
+        var download = h.ClickAction();
+        Assert.Equal("Cancel", h.ViewModel.ActionText);
+
+        h.ViewModel.ReceiveBetaUpdates = false;
+        Assert.Equal(1, h.Service.Checks);
+        h.Service.Offer = null;
+        downloading.SetResult();
+        await download;
+
+        Assert.Equal(1, h.Service.Downloads);
+        Assert.Null(h.ViewModel.Notice);
+        Assert.False(h.ViewModel.HasAction);
+        Assert.Equal(2, h.Service.Checks);
+        Assert.Equal($"Up to date. Checked at {CheckTime:t}.", h.ViewModel.Status);
+        Assert.Equal(0, h.Service.Applies);
+    }
+
+    /// <summary>
+    /// The same with the desktop's queued UI callbacks, and a newer stable version on the feed: the
+    /// stable check runs after the beta is taken down, and the section offers the stable version
+    /// (#349 review).
+    /// </summary>
+    [Fact]
+    public async Task BetasOffDuringABetaDownload_WithQueuedUiCallbacks_OffersTheNewerStableVersion()
+    {
+        using var h = new Harness { InstalledVersion = "3.4.0", QueuePosts = true };
+        h.Service.Offer = new AppUpdateOffer("3.5.0-beta.1", null);
+        h.ViewModel.ReceiveBetaUpdates = true;
+        h.Drain();
+        Assert.Equal("DAQiFi 3.5.0-beta.1 is available.", h.ViewModel.Status);
+        var downloading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        h.Service.DownloadBody = (_, _) => downloading.Task;
+        var download = h.ClickAction();
+        h.Drain();
+        Assert.Equal("Cancel", h.ViewModel.ActionText);
+
+        h.ViewModel.ReceiveBetaUpdates = false;
+        h.Drain();
+        h.Service.Offer = new AppUpdateOffer("3.4.1", null);
+        downloading.SetResult();
+        await download;
+        h.Drain();
+
+        Assert.Equal(2, h.Service.Checks);
+        Assert.Equal("DAQiFi 3.4.1 is available.", h.ViewModel.Status);
+        Assert.Equal("Download update", h.ViewModel.ActionText);
+        Assert.Equal(0, h.Service.Applies);
+    }
+
+    /// <summary>The notes of a withdrawn beta go with it, also when the stable check fails (#349 review).</summary>
+    [Fact]
+    public void BetasOff_WithABetaOnOffer_AndTheStableCheckFails_ItsNotesGo()
+    {
+        using var h = new Harness { InstalledVersion = "3.4.0" };
+        h.Service.Offer = new AppUpdateOffer("3.5.0-beta.1", null);
+        h.FetchNotes = _ => Task.FromResult(GitHubReleaseNotesTests.Answer(("v3.5.0-beta.1", true, "Beta notes.")));
+        h.ViewModel.ReceiveBetaUpdates = true;
+        Assert.True(h.ViewModel.HasReleaseNotes);
+
+        h.Service.CheckFailure = new HttpRequestException("503");
+        h.ViewModel.ReceiveBetaUpdates = false;
+
+        Assert.False(h.ViewModel.HasReleaseNotes);
+        Assert.Empty(h.ViewModel.ReleaseNotes);
+    }
+
+    /// <summary>A stable version on offer stays when betas are turned off: the stable feed has it too.</summary>
+    [Fact]
+    public void BetasOff_WithAStableVersionOnOffer_AndTheStableCheckFails_KeepsTheOffer()
+    {
+        using var h = new Harness { InstalledVersion = "3.4.0" };
+        h.Service.Offer = new AppUpdateOffer("3.5.0", null);
+        h.ViewModel.ReceiveBetaUpdates = true;
+
+        h.Service.CheckFailure = new HttpRequestException("503");
+        h.ViewModel.ReceiveBetaUpdates = false;
+
+        Assert.True(h.ViewModel.HasAction);
+        Assert.Equal("Couldn't check for updates. DAQiFi 3.5.0 is available.", h.ViewModel.Status);
+    }
+
+    /// <summary>Setting the value the section shows already saves nothing and checks nothing.</summary>
+    [Fact]
+    public void SettingTheSameBetaUpdatesValue_DoesNothing()
+    {
+        using var h = new Harness { InstalledVersion = "3.4.0" };
+
+        h.ViewModel.ReceiveBetaUpdates = false;
+
+        Assert.Null(h.Settings.ReceiveBetaUpdates);
+        Assert.Equal(0, h.Service.Checks);
     }
 
     [Fact]

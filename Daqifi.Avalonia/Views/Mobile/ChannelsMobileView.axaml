@@ -2,6 +2,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:i="https://github.com/projektanker/icons.avalonia"
              xmlns:vm="using:Daqifi.Desktop.ViewModels"
+             xmlns:mobile="using:Daqifi.Avalonia.Views.Mobile"
              x:Class="Daqifi.Avalonia.Views.Mobile.ChannelsMobileView"
              x:DataType="vm:ChannelsPaneViewModel"
              x:CompileBindings="True">
@@ -548,7 +549,10 @@
                            FontSize="{DynamicResource FontSizeCaption}"
                            Foreground="{DynamicResource TextPrimary}"><Run Text="{Binding SelectedChannel.PwmDutyCyclePercent}" /><Run Text=" %" /></TextBlock>
               </Grid>
+              <!-- Issue #915: ScrollSafe, so a swipe that starts on the slider scrolls the pane
+                   and does not change the duty cycle of a live output. -->
               <Slider AutomationProperties.AutomationId="PwmDutyCycleSlider"
+                      mobile:TouchSlider.ScrollSafe="True"
                       Minimum="1"
                       Maximum="100"
                       IsSnapToTickEnabled="True"

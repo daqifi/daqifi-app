@@ -124,6 +124,29 @@ public sealed class UpdateBlockerConditionTests : IDisposable
     }
 
     /// <summary>
+    /// #769: through the view model's gate, only a window the user can see and close holds the
+    /// update. A hidden window, or a dialog that is closing (the update's own question, when its OK
+    /// arrives), does not. The gate names the window that holds it.
+    /// </summary>
+    [Fact]
+    public void OtherWindow_HoldsTheUpdate_OnlyWhileVisibleAndNotClosing()
+    {
+        var main = new OpenWindow("MainWindow", "Settings", true, IsVisible: true, IsClosing: false, null);
+        var windows = new List<OpenWindow> { main };
+        _viewModel.OpenWindows = () => windows;
+        Assert.Equal(UpdateBlocker.None, _viewModel.CurrentUpdateBlocker());
+
+        windows.Add(new OpenWindow("MessageDialog", "Update", false, IsVisible: true, IsClosing: true, "MainWindow"));
+        windows.Add(new OpenWindow("SplashWindow", "DAQiFi", false, IsVisible: false, IsClosing: false, null));
+        Assert.Equal(UpdateBlocker.None, _viewModel.CurrentUpdateBlocker());
+        Assert.Null(_viewModel.UpdateHoldingWindowTitle());
+
+        windows.Add(new OpenWindow("ExportDialog", "Export Logging Session", false, IsVisible: true, IsClosing: false, "MainWindow"));
+        Assert.Equal(UpdateBlocker.OtherWindowOpen, _viewModel.CurrentUpdateBlocker());
+        Assert.Equal("Export Logging Session", _viewModel.UpdateHoldingWindowTitle());
+    }
+
+    /// <summary>
     /// The whole rule through the real gate, for each of the ticket's three states. Downloading
     /// stops nothing, so the update downloads while the state holds; the downloaded update then has
     /// no "Restart to update" button and says why (#346 review moved the rule from the offer to the

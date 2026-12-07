@@ -1,4 +1,5 @@
 using Daqifi.Avalonia.Tests.ViewModels;
+using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Logger;
 using Xunit;
 
@@ -27,10 +28,21 @@ public sealed class LiveGraphSettingsStoreTests : IDisposable
     [Fact]
     public void Saved_settings_load_back_unchanged()
     {
-        var saved = new LiveGraphSettings(WindowSeconds: 30, Precision: 7, MajorXGrid: false, MinorXGrid: true, MajorYGrid: false, MinorYGrid: true);
+        var saved = new LiveGraphSettings(WindowSeconds: 300, TimeLabels: TimeLabelMode.Clock, Precision: 7, MajorXGrid: false, MinorXGrid: true, MajorYGrid: false, MinorYGrid: true);
         new LiveGraphSettingsStore(_path).Save(saved);
 
         Assert.Equal(saved, new LiveGraphSettingsStore(_path).Load());
+    }
+
+    /// <summary>A file saved by #736, before the labels setting, keeps its window and gets the default labels.</summary>
+    [Fact]
+    public void A_file_from_before_the_labels_setting_keeps_its_window()
+    {
+        File.WriteAllText(_path, "window=0\nprecision=4\n");
+
+        var loaded = new LiveGraphSettingsStore(_path).Load();
+
+        Assert.Equal(new LiveGraphSettings(WindowSeconds: 0, TimeLabels: TimeLabelMode.TimeAgo), loaded);
     }
 
     [Fact]
@@ -40,11 +52,24 @@ public sealed class LiveGraphSettingsStoreTests : IDisposable
     [Fact]
     public void Bad_lines_fall_back_to_the_default_for_that_setting_only()
     {
-        File.WriteAllText(_path, "window=7\nprecision=99\nmajorXGrid=maybe\nminorYGrid=True\nnot a setting\n");
+        File.WriteAllText(_path, "window=7\nlabels=Sundial\nprecision=99\nmajorXGrid=maybe\nminorYGrid=True\nnot a setting\n");
 
         var loaded = new LiveGraphSettingsStore(_path).Load();
 
-        Assert.Equal(new LiveGraphSettings(WindowSeconds: 0, Precision: LiveGraphSettings.MAX_PRECISION, MinorYGrid: true), loaded);
+        Assert.Equal(new LiveGraphSettings(Precision: LiveGraphSettings.MAX_PRECISION, MinorYGrid: true), loaded);
+        Assert.Equal(10, loaded.WindowSeconds);
+        Assert.Equal(TimeLabelMode.TimeAgo, loaded.TimeLabels);
+    }
+
+    /// <summary>A number names no label mode, even one that happens to be an enum value.</summary>
+    [Theory]
+    [InlineData("labels=2")]
+    [InlineData("labels=7")]
+    public void A_number_for_the_labels_falls_back_to_the_default(string line)
+    {
+        File.WriteAllText(_path, line + "\n");
+
+        Assert.Equal(TimeLabelMode.TimeAgo, new LiveGraphSettingsStore(_path).Load().TimeLabels);
     }
 
     [Fact]
@@ -53,7 +78,8 @@ public sealed class LiveGraphSettingsStoreTests : IDisposable
         var store = new LiveGraphSettingsStore(_path);
         var firstRun = new PlotLogger(store)
         {
-            TimeWindow = LiveGraphWindow.FromSeconds(10),
+            TimeWindow = LiveGraphWindow.FromSeconds(300),
+            TimeLabels = LiveGraphTimeLabels.From(TimeLabelMode.Clock),
             Precision = 2,
             ShowingMajorXAxisGrid = false,
             ShowingMinorYAxisGrid = true
@@ -62,6 +88,8 @@ public sealed class LiveGraphSettingsStoreTests : IDisposable
         var nextRun = new PlotLogger(store);
 
         Assert.Equal(firstRun.TimeWindow, nextRun.TimeWindow);
+        Assert.Equal(300, nextRun.TimeWindow.Seconds);
+        Assert.Equal(TimeLabelMode.Clock, nextRun.TimeLabels.Mode);
         Assert.Equal(2, nextRun.Precision);
         Assert.False(nextRun.ShowingMajorXAxisGrid);
         Assert.False(nextRun.ShowingMinorXAxisGrid);
@@ -70,11 +98,14 @@ public sealed class LiveGraphSettingsStoreTests : IDisposable
     }
 
     [Fact]
-    public void A_new_install_shows_the_minor_grid_lines_off_and_writes_nothing()
+    public void A_new_install_shows_a_10_s_window_time_ago_labels_and_the_minor_grid_lines_off_and_writes_nothing()
     {
         var plotter = new PlotLogger(new LiveGraphSettingsStore(_path));
 
-        Assert.Equal(LiveGraphWindow.Auto, plotter.TimeWindow);
+        // 10 s, not Auto: the QA pass of 2026-12-06 saw Auto pack a 45 s preview into a solid block.
+        Assert.Equal(LiveGraphWindow.Default, plotter.TimeWindow);
+        Assert.Equal(10, plotter.TimeWindow.Seconds);
+        Assert.Equal(TimeLabelMode.TimeAgo, plotter.TimeLabels.Mode);
         Assert.Equal(4, plotter.Precision);
         Assert.True(plotter.ShowingMajorXAxisGrid);
         Assert.False(plotter.ShowingMinorXAxisGrid);

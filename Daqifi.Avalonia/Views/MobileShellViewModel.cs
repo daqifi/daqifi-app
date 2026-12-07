@@ -15,6 +15,7 @@ using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Device.WiFiDevice;
 using Daqifi.Desktop.Models;
+using Daqifi.Desktop.ViewModels;
 using ChannelType = Daqifi.Core.Channel.ChannelType;
 // Disambiguates our logger's level enum from the Sentry.BreadcrumbLevel that the
 // Sentry package brings into scope globally.
@@ -26,6 +27,7 @@ using CoreDeviceFactory = Daqifi.Core.Device.DaqifiDeviceFactory;
 // be ambiguous with Daqifi.Desktop.Device's.
 using IDeviceFinder = Daqifi.Core.Device.Discovery.IDeviceFinder;
 using IDeviceInfo = Daqifi.Core.Device.Discovery.IDeviceInfo;
+using MdnsDeviceFinder = Daqifi.Core.Device.Discovery.MdnsDeviceFinder;
 using WifiDeviceFinder = Daqifi.Core.Device.Discovery.WifiDeviceFinder;
 
 namespace Daqifi.Avalonia.Views;
@@ -36,7 +38,7 @@ namespace Daqifi.Avalonia.Views;
 /// Mobile is WiFi/TCP only by recorded divergence (DIV-UI-003) — no serial
 /// finder here on purpose.
 /// </summary>
-public partial class MobileShellViewModel : ObservableObject, IDisposable
+public partial class MobileShellViewModel : ObservableObject, IChannelSelectionHost, IDisposable
 {
     private CancellationTokenSource? _cts;
     private Task? _scanTask;
@@ -76,6 +78,13 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
     /// and a test must not sweep a developer's attached board.
     /// </remarks>
     internal Func<WifiDeviceFinder> CreateWifiFinder = static () => new WifiDeviceFinder();
+
+    /// <summary>
+    /// The mDNS finder a sweep runs beside the broadcast pass (issue #333), or <c>null</c> for none.
+    /// A seam for the same reason as <see cref="CreateWifiFinder"/>: a test must not browse a
+    /// developer's network.
+    /// </summary>
+    internal Func<IDeviceFinder?> CreateMdnsFinder = static () => new MdnsDeviceFinder();
 
     /// <summary>
     /// How a sweep asks one recent WiFi device by unicast (issue #837). The recent devices come from
@@ -184,6 +193,16 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
     private bool _isStartingStream;
 
     /// <summary>
+    /// True while a stream restart waits for a channel change that Core parked (#898, review of
+    /// PR #913). The restart starts the stream when the change goes out, so Start waits too: a
+    /// start before then would stream the old set.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(StreamButtonText))]
+    [NotifyCanExecuteChangedFor(nameof(StreamToggleCommand))]
+    private bool _isWaitingForChannelChange;
+
+    /// <summary>
     /// The user's choice to record the next stream into APP LOGS (#597). Read when the stream
     /// starts; the switch is in the pre-stream picker, so it cannot change during a stream.
     /// </summary>
@@ -232,12 +251,12 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
     /// The stream button's label, which says whether the tap records: the user must never think
     /// a stream is being kept when it is not (#597).
     /// </summary>
-    public string StreamButtonText => IsStartingStream ? "Starting…"
+    public string StreamButtonText => IsStartingStream || IsWaitingForChannelChange ? "Starting…"
         : IsStreaming ? (IsRecording ? "Stop recording" : "Stop streaming")
         : (RecordStream ? "Start recording" : "Start streaming");
 
     /// <summary>The stream button waits while the device starts (#887).</summary>
-    private bool CanToggleStream() => !IsStartingStream;
+    private bool CanToggleStream() => !IsStartingStream && !IsWaitingForChannelChange;
 
     /// <summary>The plot card's title when no stream is drawn: idle, or waiting for the device.</summary>
     public string PlotPlaceholderTitle => IsStartingStream ? "Starting the stream" : "No channels streaming";
@@ -435,7 +454,7 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
         if (restart)
         {
             AppLogger.Instance.AddBreadcrumb("ui", $"Picked {value} Hz while streaming — restarting the stream");
-            if (!TryStopStreamForRateChange(_connected!)) { return; }
+            if (!TryStopStreamForChange(_connected!, "The rate did not change")) { return; }
         }
 
         _requestedRate = value;
@@ -452,16 +471,18 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
-    /// Stops the stream so that a new rate can start it again (#876). True when the device stopped.
+    /// Stops the stream so that a new rate (#876), or a channel or profile change (#898), can start
+    /// it again. True when the device stopped. <paramref name="notChanged"/> starts the status line
+    /// when it did not.
     /// </summary>
     /// <remarks>
     /// <see cref="StopStream"/> ends the stream in the app even when the device refuses, because a
-    /// user Stop must always end it. A rate change must not: a device that still streams ignores
-    /// the next start, and the app would then report a rate the device does not have (review of
-    /// #883). So a refused stop keeps the stream, the sample count and the old rate, puts the old
-    /// rate back on the picker, and says why.
+    /// user Stop must always end it. A change must not: a device that still streams ignores the
+    /// next start and refuses a channel change, and the app would then report a rate or channels
+    /// the device does not have (review of #883). So a refused stop keeps the stream, the sample
+    /// count and the old rate, puts the old rate back on the picker, and says why.
     /// </remarks>
-    private bool TryStopStreamForRateChange(AbstractStreamingDevice device)
+    private bool TryStopStreamForChange(AbstractStreamingDevice device, string notChanged)
     {
         string? failure = null;
         try { device.StopStreaming(); }
@@ -475,11 +496,96 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
         }
 
         AppLogger.Instance.AddBreadcrumb(
-            "streaming", "Rate change refused: the stream did not stop", BreadcrumbLevel.Warning);
-        Status = $"The rate did not change, because the stream did not stop. {failure}";
+            "streaming", $"{notChanged}: the stream did not stop", BreadcrumbLevel.Warning);
+        Status = $"{notChanged}, because the stream did not stop. {failure}";
         var runningRate = _requestedRate;
         PostToUiThread(() => ShowRateOnPicker(runningRate));
         return false;
+    }
+
+    /// <summary>
+    /// A stream with no recording is the phone's live preview: the Channels and Profiles tabs change
+    /// it through <see cref="RestartPreview"/> (#898). A recording keeps one channel set, so the
+    /// tabs stay locked then (<see cref="Daqifi.Desktop.Logger.LoggingManager.Active"/>).
+    /// </summary>
+    bool IChannelSelectionHost.IsPreviewRunning => IsStreaming && !IsRecording && !IsStartingStream && _connected != null;
+
+    /// <summary>
+    /// A channel tap or a profile during a stream with no recording (#898). The device refuses a
+    /// channel change while it streams, and takes a rate only when a stream starts, so the change
+    /// stops the stream, is applied, and starts the stream again, as a rate pick does (#876) and as
+    /// the desktop does in a live preview (#859). The start streams the inputs that are active then,
+    /// at the requested rate, which a profile sets through <see cref="OnDeviceRateChangedElsewhere"/>.
+    /// </summary>
+    /// <remarks>
+    /// A refused stop does not apply the change and says why. A change that leaves no input active
+    /// leaves the stream stopped, and the start says to select a channel.
+    /// <para>
+    /// Core can park the change behind another operation (a DEVICE LOGS listing that the stop
+    /// starts, #780) and record it only when it goes out. The start then waits for it, so it streams
+    /// the new set and not the old one (review of PR #913).
+    /// </para>
+    /// </remarks>
+    public void RestartPreview(Action applyChange)
+    {
+        if (!((IChannelSelectionHost)this).IsPreviewRunning) { return; }
+
+        var device = _connected!;
+        AppLogger.Instance.AddBreadcrumb("ui", "Changed the channels while streaming — restarting the stream");
+        if (!TryStopStreamForChange(device, "The channels did not change")) { return; }
+
+        applyChange();
+        if (device.WhenChannelChangesSentAsync().IsCompleted)
+        {
+            StreamToggle();
+            return;
+        }
+
+        var generation = ++_channelChangeWaitGeneration;
+        IsWaitingForChannelChange = true;
+        Status = "Waiting for the device to take the channel change. Streaming starts when it does.";
+        _ = StartWhenChannelChangesSentAsync(device, generation);
+    }
+
+    /// <summary>
+    /// Which restart owns <see cref="IsWaitingForChannelChange"/>. A disconnect or another device
+    /// ends the wait, and a newer restart takes it over, so an older wait that ends late changes
+    /// nothing (third review of PR #913).
+    /// </summary>
+    private int _channelChangeWaitGeneration;
+
+    /// <summary>Ends the wait for a parked channel change: the device it was for is gone or replaced.</summary>
+    private void CancelChannelChangeWait()
+    {
+        _channelChangeWaitGeneration++;
+        IsWaitingForChannelChange = false;
+    }
+
+    /// <summary>
+    /// Starts the stream once every channel change Core parked has gone out. A change made while
+    /// it waits is waited for too. Start is disabled until then (<see cref="IsWaitingForChannelChange"/>).
+    /// Nothing starts when the device went away or a stream runs.
+    /// </summary>
+    private async Task StartWhenChannelChangesSentAsync(AbstractStreamingDevice device, int generation)
+    {
+        Task sent;
+        while (!(sent = device.WhenChannelChangesSentAsync()).IsCompleted)
+        {
+            await sent.ConfigureAwait(false);
+        }
+
+        PostToUiThread(() =>
+        {
+            if (generation != _channelChangeWaitGeneration) { return; }
+            IsWaitingForChannelChange = false;
+            if (ReferenceEquals(_connected, device) && !IsStreaming && !IsStartingStream) { StreamToggle(); }
+        });
+    }
+
+    /// <summary>A recording lasts as long as its stream, so ending it stops the stream.</summary>
+    void IChannelSelectionHost.StopRecording()
+    {
+        if (IsRecording) { StopStream(); }
     }
 
     /// <summary>
@@ -630,6 +736,7 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
         _cts = cts;
         var token = cts.Token;
         var createFinder = CreateWifiFinder;
+        var createMdnsFinder = CreateMdnsFinder;
         var recentDevices = StreamingFrequencyMemory.RecentWifiDevices;
         var probe = ProbeWifiDevice;
         var window = WifiPassWindow;
@@ -645,8 +752,9 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
             try
             {
                 // The broadcast pass, plus a unicast query to each WiFi device that connected
-                // before, so a board on a network that drops broadcast is still listed (#837).
-                using var finder = new RecentWifiDeviceFinder(createFinder(), recentDevices, probe);
+                // before and an mDNS browse, so a board on a network that drops broadcast is still
+                // listed (#837, #333). The multicast lock above lets the mDNS replies through too.
+                using var finder = new RecentWifiDeviceFinder(createFinder(), recentDevices, probe, createMdnsFinder());
                 finder.DeviceDiscovered += (_, e) => OnDeviceFound(e.DeviceInfo, cts);
                 // A sweep has a time limit (#591). It used to run until the user tapped Stop, so
                 // a scan on a network with no device never gave a result, and it kept the
@@ -980,6 +1088,7 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
         {
             ReleaseDevice(previous);
         }
+        CancelChannelChangeWait();
         _connected = device;
         // Follow the device's own state instead of trusting the snapshot taken when streaming
         // started. Without this the shell keeps reporting a live stream after the socket dies,
@@ -1168,7 +1277,8 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
         var device = _connected;
         // The device is still starting (#887). The button is disabled then; this also stops a
         // start that the connect default posts during that time.
-        if (device == null || IsStartingStream) { return; }
+        // A restart waits for a parked channel change and starts the stream itself (review of PR #913).
+        if (device == null || IsStartingStream || IsWaitingForChannelChange) { return; }
         if (IsStreaming)
         {
             AppLogger.Instance.AddBreadcrumb("ui", "Tapped Stop streaming");
@@ -1941,6 +2051,7 @@ public partial class MobileShellViewModel : ObservableObject, IDisposable
     private void ForgetConnectedDevice()
     {
         CancelConnectDefault();
+        CancelChannelChangeWait();
         _connected = null;
         IsStreaming = false;
         IsConnected = false;

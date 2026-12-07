@@ -1,5 +1,6 @@
 using Daqifi.Avalonia.Tests.ViewModels;
 using Daqifi.Desktop.Channel;
+using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Logger;
 using OxyPlot;
 using OxyPlot.Axes;
@@ -24,6 +25,9 @@ public class LivePlotFollowAndPauseTests
 {
     /// <summary>Samples are 10 ms apart, so 100 samples make one second of X.</summary>
     private const int SamplesPerSecond = 100;
+
+    /// <summary>The first sample's timestamp in .NET ticks: 22:13:20 local time.</summary>
+    private const long T0 = 638000000000000000;
 
     public LivePlotFollowAndPauseTests() => Daqifi.Desktop.App.InitializeMobile();
 
@@ -235,6 +239,202 @@ public class LivePlotFollowAndPauseTests
         Assert.True(plotter.PauseCommand.CanExecute(null));
     }
 
+    /// <summary>
+    /// The issue's acceptance: in a fixed window with "Time ago" labels, the tick labels do not move
+    /// while streaming. Each label stays at the same place on the axis, and the newest sample reads 0:00.
+    /// </summary>
+    /// <remarks>
+    /// At 100 Hz and at 7746 Hz, the bench board's one-channel cap, where the sample times are not
+    /// round; checked at 40 instants each, inside the first window and past it. In the first window
+    /// the axis starts below zero. The bench run found the <c>0:00</c> label at the right edge
+    /// dropping in and out there on about one check in three, because the axis end was worked out as
+    /// <c>(newest - span) + span</c>: a negative start larger than the newest X is rounded, so the end
+    /// fell one rounding step short of the newest sample and its tick was left off the axis.
+    /// </remarks>
+    [Theory]
+    [InlineData(100_000L)]
+    [InlineData(1_291L)]
+    public void Time_ago_labels_hold_still_while_streaming(long ticksPerSample)
+    {
+        var perSecond = (int)(TimeSpan.TicksPerSecond / ticksPerSample);
+        var plotter = new PlotLogger { TimeWindow = LiveGraphWindow.Default, TimeLabels = TimeAgo };
+        var next = 2 * perSecond;
+        Feed(plotter, 0, next, ticksPerSample);
+        var first = Labels(plotter);
+
+        for (var step = 0; step < 40; step++)
+        {
+            var count = perSecond / 4 + step;
+            Feed(plotter, next, next + count, ticksPerSample);
+            next += count;
+            Assert.Equal(first, Labels(plotter));
+        }
+
+        Assert.Equal(ElapsedTimeAxis.TIME_AGO_TITLE + " (m:ss)", TimeAxis(plotter).ActualTitle);
+        Assert.Equal("-0:10", first[0].Text);
+        Assert.Equal("0:00", first[^1].Text);
+        Assert.Equal(10_000, first[^1].FromLeftMs, 6);
+    }
+
+    /// <summary>With "Time ago", the window ends at the newest sample from the first one, so the labels never shift.</summary>
+    [Fact]
+    public void Time_ago_puts_the_newest_sample_at_the_right_edge_before_a_full_window()
+    {
+        var plotter = new PlotLogger { TimeWindow = LiveGraphWindow.Default, TimeLabels = TimeAgo };
+
+        Feed(plotter, 0, 2 * SamplesPerSecond);
+
+        var axis = TimeAxis(plotter);
+        var newest = LastX(2 * SamplesPerSecond);
+        Assert.Equal(newest - 10_000, axis.Minimum);
+        Assert.Equal(newest, axis.Maximum);
+    }
+
+    /// <summary>A held view keeps the labels it had: they count back from the newest sample at the pause.</summary>
+    [Fact]
+    public void Paused_time_ago_labels_do_not_change_as_samples_keep_arriving()
+    {
+        var plotter = new PlotLogger { TimeWindow = LiveGraphWindow.Default, TimeLabels = TimeAgo };
+        Feed(plotter, 0, 15 * SamplesPerSecond);
+        var held = Labels(plotter);
+
+        plotter.PauseCommand.Execute(null);
+        Feed(plotter, 15 * SamplesPerSecond, 25 * SamplesPerSecond);
+
+        Assert.Equal(held, Labels(plotter));
+        Assert.Equal("-0:00.010", TimeAxis(plotter).GetValue(LastX(15 * SamplesPerSecond) - 10));
+    }
+
+    /// <summary>
+    /// The issue's acceptance: Clock labels match the PC clock for a sample taken at a known time. The
+    /// sample timestamps are the PC's local time (Core anchors the device clock to <c>DateTime.Now</c>).
+    /// </summary>
+    [Fact]
+    public void Clock_labels_read_the_time_of_day_and_land_on_whole_seconds()
+    {
+        var plotter = new PlotLogger { TimeWindow = LiveGraphWindow.Default, TimeLabels = Clock };
+        Feed(plotter, 0, 20 * SamplesPerSecond);
+
+        var labels = Labels(plotter);
+        var newest = new DateTime(T0 + (20 * SamplesPerSecond - 1) * 100_000L);
+
+        Assert.Equal(ElapsedTimeAxis.CLOCK_TITLE + " (h:mm:ss)", TimeAxis(plotter).ActualTitle);
+        Assert.Equal(
+            $"{newest.Hour}:{newest:mm:ss.fff}",
+            TimeAxis(plotter).GetValue(LastX(20 * SamplesPerSecond)));
+        Assert.All(labels, l => Assert.Matches(@"^\d{1,2}:\d\d:\d\d$", l.Text));
+        Assert.Equal(
+            labels.Select(l => l.Text),
+            labels.Select(l => new DateTime(T0).AddMilliseconds(Math.Round(TimeAxis(plotter).ActualMinimum + l.FromLeftMs)))
+                .Select(t => $"{t.Hour}:{t:mm:ss}"));
+    }
+
+    [Fact]
+    public void Elapsed_labels_count_from_the_stream_start()
+    {
+        var plotter = new PlotLogger { TimeWindow = LiveGraphWindow.Default, TimeLabels = TimeAgo };
+        Feed(plotter, 0, 20 * SamplesPerSecond);
+
+        plotter.TimeLabels = LiveGraphTimeLabels.From(TimeLabelMode.Elapsed);
+
+        var labels = Labels(plotter, out var axis);
+
+        Assert.Equal(ElapsedTimeAxis.TITLE + " (m:ss)", axis.ActualTitle);
+        Assert.Contains("0:10", labels.Select(l => l.Text));
+        Assert.Equal(0, ((ElapsedTimeAxis)axis).LabelOffsetMs);
+    }
+
+    /// <summary>
+    /// Issue #499: the history follows window × rate. A 5 min window at 100 Hz keeps its 30,000
+    /// points, where the old fixed cap kept 5,000 (50 s), so the left 4 minutes were empty.
+    /// </summary>
+    [Fact]
+    public void A_five_minute_window_keeps_every_point_inside_it()
+    {
+        var plotter = new PlotLogger { TimeWindow = LiveGraphWindow.FromSeconds(300) };
+        Feed(plotter, 0, 400 * SamplesPerSecond);
+
+        var points = plotter.LoggedPoints.Values.Single();
+        var newest = LastX(400 * SamplesPerSecond);
+
+        Assert.Equal("5 min", plotter.TimeWindow.ToString());
+        Assert.InRange(points[0].X, newest - 300_000 * 1.06, newest - 300_000);
+        Assert.Equal(newest, points[^1].X);
+    }
+
+    [Fact]
+    public void The_history_never_grows_past_the_point_budget()
+    {
+        var plotter = new PlotLogger { TimeWindow = LiveGraphWindow.FromSeconds(300), MaxLivePoints = 8_000 };
+
+        Feed(plotter, 0, 200 * SamplesPerSecond);
+
+        // All 20,000 samples are inside the window; the budget keeps the newest 8,000 at most.
+        var points = plotter.LoggedPoints.Values.Single();
+        Assert.InRange(points.Count, 7_500, 8_000);
+        Assert.Equal(LastX(200 * SamplesPerSecond), points[^1].X);
+    }
+
+    [Fact]
+    public void The_point_budget_holds_when_a_channel_goes_quiet_and_another_begins()
+    {
+        var plotter = new PlotLogger { TimeWindow = LiveGraphWindow.FromSeconds(300), MaxLivePoints = 20_000 };
+
+        // AI0 fills the whole budget, then stops. AI1 starts after it, then AI2 after AI1. Every
+        // sample is inside the 5 min window, so only the budget can drop points.
+        Feed(plotter, 0, 200 * SamplesPerSecond, channel: "AI0");
+        Feed(plotter, 200 * SamplesPerSecond, 300 * SamplesPerSecond, channel: "AI1");
+        AssertInsideBudget(plotter, 20_000);
+
+        Feed(plotter, 300 * SamplesPerSecond, 350 * SamplesPerSecond, channel: "AI2");
+        AssertInsideBudget(plotter, 20_000);
+
+        // The quiet channels gave back their old points, not their newest ones.
+        var ai0 = plotter.LoggedPoints[("SN-1", "AI0")];
+        Assert.Equal(LastX(200 * SamplesPerSecond), ai0[^1].X);
+    }
+
+    private static void AssertInsideBudget(PlotLogger plotter, int budget)
+    {
+        var share = Math.Max(5_000, budget / plotter.LoggedPoints.Count);
+        Assert.All(plotter.LoggedPoints.Values, points => Assert.InRange(points.Count, 1, share));
+        Assert.InRange(plotter.LoggedPoints.Values.Sum(points => points.Count), 1, budget);
+    }
+
+    [Fact]
+    public void A_shorter_window_gives_back_the_long_history()
+    {
+        var plotter = new PlotLogger { TimeWindow = LiveGraphWindow.FromSeconds(300) };
+        Feed(plotter, 0, 300 * SamplesPerSecond);
+
+        plotter.TimeWindow = LiveGraphWindow.FromSeconds(5);
+        Feed(plotter, 300 * SamplesPerSecond, 302 * SamplesPerSecond);
+
+        // Back to the floor: the 5,000 to 5,249 points a short window or Auto keeps.
+        Assert.InRange(plotter.LoggedPoints.Values.Single().Count, 5_000, 5_249);
+    }
+
+    private static readonly LiveGraphTimeLabels TimeAgo = LiveGraphTimeLabels.From(TimeLabelMode.TimeAgo);
+    private static readonly LiveGraphTimeLabels Clock = LiveGraphTimeLabels.From(TimeLabelMode.Clock);
+
+    private static List<(string Text, double FromLeftMs)> Labels(PlotLogger plotter) => Labels(plotter, out _);
+
+    /// <summary>
+    /// Renders the plot at a desktop size (a layout pass alone does not choose the tick step) and
+    /// returns each major label's text and its distance from the axis' left end.
+    /// </summary>
+    private static List<(string Text, double FromLeftMs)> Labels(PlotLogger plotter, out Axis axis)
+    {
+        SvgExporter.ExportToString(plotter.PlotModel, 1200, 500, isDocument: false);
+        var time = TimeAxis(plotter);
+        axis = time;
+        time.GetTickValues(out var labelValues, out _, out _);
+        return labelValues
+            .Where(x => x >= time.ActualMinimum && x <= time.ActualMaximum)
+            .Select(x => (time.FormatValue(x), Math.Round(x - time.ActualMinimum, 6)))
+            .ToList();
+    }
+
     private static Axis TimeAxis(PlotLogger plotter) => plotter.PlotModel.Axes.Single(a => a.Key == "Time");
 
     private static List<DataPoint> DrawnPoints(PlotLogger plotter) =>
@@ -245,19 +445,19 @@ public class LivePlotFollowAndPauseTests
     /// <summary>The X (elapsed ms) of the last of the first <paramref name="count"/> samples.</summary>
     private static double LastX(int count) => (count - 1) * 10.0;
 
-    private static void Feed(PlotLogger plotter, int from, int to)
+    private static void Feed(PlotLogger plotter, int from, int to, long ticksPerSample = 100_000L, string channel = "AI0")
     {
         for (var i = from; i < to; i++)
         {
             plotter.Log(new DataSample
             {
-                ChannelName = "AI0",
+                ChannelName = channel,
                 DeviceName = "Nyquist",
                 DeviceSerialNo = "SN-1",
                 Type = ChannelType.Analog,
                 Color = "#FFD32F2F",
                 Value = i % 7,
-                TimestampTicks = 638000000000000000 + i * 100_000L
+                TimestampTicks = T0 + i * ticksPerSample
             });
 
             // Drain in redraw-sized batches, as the render tick does.
