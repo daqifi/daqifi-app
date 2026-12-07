@@ -13,8 +13,8 @@
       NSBonjourServices          - discovery is a subnet-directed UDP broadcast sweep on
                                    port 30303 (Core WiFiDeviceFinder), not mDNS,
                                    so there is no service type to declare.
-      LSApplicationCategoryType  - App Store metadata only, and this bundle is not signed
-                                   or submitted to anything (see #109).
+      LSApplicationCategoryType  - App Store metadata only, and this bundle is not
+                                   submitted to the App Store (see #109).
       NSPrincipalClass           - consulted by NSApplicationMain, which never runs here:
                                    the .NET host calls Program.Main and Avalonia's macOS
                                    backend creates NSApplication itself.

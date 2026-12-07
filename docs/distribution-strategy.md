@@ -168,7 +168,7 @@ This is the one architectural consequence of this document, and it is cheap only
 | | WinGet | **Ship second** — cheapest reach we have | A signed MSI |
 | | Microsoft Store (MSI/EXE) | **Worth it** | Authenticode cert (#342) |
 | | Microsoft Store (MSIX) | **Investigate** — free signing, manifest firewall rules | A feasibility spike |
-| **macOS** | Direct download (Velopack `.pkg`), signed + notarized | **Ship first** | #109, #350 |
+| **macOS** | Direct download (Velopack zip of `DAQiFi.app`), signed + notarized; a `.pkg` needs a Developer ID Installer certificate | **In the release pipeline** (#350) | The first update between two tagged releases |
 | | Own Homebrew tap | **Ship second** — trivial once notarized | A notarized release |
 | | `homebrew/cask` proper | **Blocked, not by us** | Notability: needs 225 stars / 90 forks / 90 watchers |
 | | Mac App Store | **Open question, not now** | Test single-file CoreCLR before assuming #102 |
