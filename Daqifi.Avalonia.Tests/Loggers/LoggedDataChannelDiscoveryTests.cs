@@ -369,6 +369,7 @@ public sealed class LoggedDataChannelDiscoveryTests : IDisposable
             load.Channels.Select(c => (c.DeviceSerialNo, c.ChannelName)).OrderBy(k => k).ToList());
         Assert.Equal(listsChannels ? 0 : 1, contexts.Commands.Count(c => c.Contains("DISTINCT", StringComparison.Ordinal)));
         Assert.Empty(load.Points[("S2", "AI0")]);
+        Assert.Equal(SessionDataRepository.INITIAL_LOAD_POINTS, load.Points[("S1", "AI0")].Count);
 
         var seeded = load.Channels.ToDictionary(c => (c.DeviceSerialNo, c.ChannelName), _ => new List<DataPoint>());
         Assert.NotNull(repository.LoadSampledData(1, load.Channels.Count, seeded));
