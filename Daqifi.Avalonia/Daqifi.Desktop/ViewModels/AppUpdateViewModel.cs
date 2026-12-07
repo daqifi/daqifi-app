@@ -45,6 +45,7 @@ public sealed partial class AppUpdateViewModel : ObservableObject, IDisposable
     private readonly Func<TimeSpan, CancellationToken, Task> _delay;
     private readonly Func<Uri, CancellationToken, Task<ReleasesPage>>? _fetchReleasePage;
     private readonly string? _installedVersion;
+    private readonly Lazy<DaqifiSettings> _settings;
     private readonly IAppLogger _logger;
     private readonly CancellationTokenSource _lifetime = new();
     private bool _watching;
@@ -67,6 +68,7 @@ public sealed partial class AppUpdateViewModel : ObservableObject, IDisposable
     /// <param name="delay">Waits between checks; <see cref="Task.Delay(TimeSpan, CancellationToken)"/> unless a test supplies one.</param>
     /// <param name="fetchReleasePage">Reads one page of the releases API, which the notes come from (#347). Without it, no notes are shown.</param>
     /// <param name="installedVersion">The version of this copy; <see cref="AppVersion.Semantic"/> unless a test supplies one.</param>
+    /// <param name="settings">Where "Receive beta updates" is saved; <see cref="DaqifiSettings.Instance"/> unless a test supplies one. Read first when the section shows the setting.</param>
     public AppUpdateViewModel(
         IAppUpdateService service,
         Func<UpdateBlocker> blocker,
@@ -79,7 +81,8 @@ public sealed partial class AppUpdateViewModel : ObservableObject, IDisposable
         Func<DateTime>? now = null,
         Func<TimeSpan, CancellationToken, Task>? delay = null,
         Func<Uri, CancellationToken, Task<ReleasesPage>>? fetchReleasePage = null,
-        string? installedVersion = null)
+        string? installedVersion = null,
+        Func<DaqifiSettings>? settings = null)
     {
         _service = service;
         _showInBell = showInBell;
@@ -89,6 +92,7 @@ public sealed partial class AppUpdateViewModel : ObservableObject, IDisposable
         _delay = delay ?? Task.Delay;
         _fetchReleasePage = fetchReleasePage;
         _installedVersion = installedVersion ?? AppVersion.Semantic;
+        _settings = new Lazy<DaqifiSettings>(settings ?? (() => DaqifiSettings.Instance));
         _logger = logger;
         _notifier = new AppUpdateNotifier(service, blocker, confirm, ShowNotice, logger, _delay, attempts);
         // Concurrent runs allowed: the download's own Cancel goes through this same button while
@@ -112,6 +116,46 @@ public sealed partial class AppUpdateViewModel : ObservableObject, IDisposable
     /// itself (Android, iOS), where the section shows the version and nothing else.
     /// </summary>
     public bool HasStatus => _service.Support != AppUpdateSupport.PlatformUnsupported;
+
+    /// <summary>
+    /// True when the section shows the update channel and "Receive beta updates" (#349): only on a
+    /// copy that updates itself, because elsewhere the setting changes nothing.
+    /// </summary>
+    public bool HasChannel => _service.Support == AppUpdateSupport.Supported;
+
+    /// <summary>
+    /// "Receive beta updates" (#349). Until the user chooses, on for a beta copy and off for a stable
+    /// one (<see cref="UpdateChannel"/>). A change is saved, and a check runs at once with the new
+    /// choice, unless a check or a download runs already. The update source reads the saved choice at
+    /// each check.
+    /// </summary>
+    public bool ReceiveBetaUpdates
+    {
+        get => UpdateChannel.ReceivesBetas(_settings.Value.ReceiveBetaUpdates, _installedVersion);
+        set
+        {
+            if (value == ReceiveBetaUpdates) { return; }
+
+            _settings.Value.ReceiveBetaUpdates = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(Channel));
+            OnPropertyChanged(nameof(ChannelHelp));
+            _ = CheckAsync();
+        }
+    }
+
+    /// <summary>The channel this copy follows: <c>Beta</c> or <c>Stable</c>.</summary>
+    public string Channel => ReceiveBetaUpdates ? "Beta" : "Stable";
+
+    /// <summary>
+    /// What the channel offers. A beta copy that follows stable releases stays on its beta until a
+    /// stable release is newer, because the updater does not install an older version (#349).
+    /// </summary>
+    public string ChannelHelp =>
+        ReceiveBetaUpdates ? "Offers beta and stable releases, whichever is newer."
+        : UpdateChannel.IsPrerelease(_installedVersion)
+            ? $"Offers stable releases only. DAQiFi does not install an older version, so this beta ({_installedVersion}) stays installed until a stable release is newer."
+        : "Offers stable releases only.";
 
     /// <summary>The update's notification as the notifier shows it, or <c>null</c> when there is none.</summary>
     [ObservableProperty]

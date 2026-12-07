@@ -123,6 +123,9 @@ public class DaqifiSettings
     /// Guarded by itself, for the same reason as <see cref="_streamingFrequencyLock"/>.
     /// </summary>
     private readonly List<RecentWifiDevice> _recentWifiDevices = [];
+
+    /// <summary>The user's answer to "Receive beta updates" (#349); <c>null</c> until the user chooses.</summary>
+    private bool? _receiveBetaUpdates;
     #endregion
 
     #region Properties
@@ -368,6 +371,28 @@ public class DaqifiSettings
         SaveSettings();
     }
 
+    /// <summary>
+    /// Whether the in-app updater offers betas (#349): <c>true</c> or <c>false</c> once the user
+    /// chose in Settings, <c>null</c> before that, when <see cref="Daqifi.Desktop.UpdateVersion.UpdateChannel"/>
+    /// decides from the installed version. Setting a new value saves it. Best effort: a failed save
+    /// is logged, and the value is still used for this session.
+    /// </summary>
+    /// <remarks>Downstream addition, so no <c>@port</c> marker.</remarks>
+    internal bool? ReceiveBetaUpdates
+    {
+        get => _receiveBetaUpdates;
+        set
+        {
+            if (_receiveBetaUpdates == value)
+            {
+                return;
+            }
+
+            _receiveBetaUpdates = value;
+            SaveSettings();
+        }
+    }
+
     private void RaiseIfChanged(string previous)
     {
         if (_csvDelimiter != previous)
@@ -429,6 +454,7 @@ public class DaqifiSettings
             var settings = LoadSettingsElement(_settingsXmlPath);
             LoadStreamingFrequencies(settings);
             LoadRecentWifiDevices(settings);
+            LoadReceiveBetaUpdates(settings);
         }
         catch (Exception ex) when (IsUnreadableContent(ex))
         {
@@ -707,6 +733,21 @@ public class DaqifiSettings
         }
     }
 
+    /// <summary>
+    /// Reads the "Receive beta updates" choice (#349). A file from an earlier build has none, and a
+    /// value that is not <c>true</c> or <c>false</c> counts as no choice, so the installed version decides.
+    /// </summary>
+    private void LoadReceiveBetaUpdates(XElement? settings) =>
+        _receiveBetaUpdates = bool.TryParse(settings?.Element(ReceiveBetaUpdatesElement)?.Value?.Trim(), out var chosen)
+            ? chosen
+            : null;
+
+    /// <summary>The choice as the element <see cref="LoadReceiveBetaUpdates"/> reads; <c>null</c> until the user chooses.</summary>
+    private XElement? ReceiveBetaUpdatesToXml() =>
+        ReceiveBetaUpdates is { } chosen ? new XElement(ReceiveBetaUpdatesElement, chosen ? "true" : "false") : null;
+
+    private const string ReceiveBetaUpdatesElement = "ReceiveBetaUpdates";
+
     private const string RecentWifiDevicesElement = "RecentWifiDevices";
     private const string LabelAttribute = "label";
     private const string IpAttribute = "ip";
@@ -802,6 +843,7 @@ public class DaqifiSettings
         xml.Add(new XElement("CsvDelimiter", new XAttribute(ChosenByUserAttribute, chosenByUser), delimiter));
         xml.Add(StreamingFrequenciesToXml());
         xml.Add(RecentWifiDevicesToXml());
+        xml.Add(ReceiveBetaUpdatesToXml());
 
         // Through a temporary file, because XElement.Save truncates its target first: a power
         // cut, a full disk or a crash part-way through that write is exactly how the unreadable
