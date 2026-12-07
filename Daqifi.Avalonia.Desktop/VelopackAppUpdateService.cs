@@ -2,7 +2,6 @@ using System.Reflection;
 using Daqifi.Desktop.UpdateVersion;
 using Velopack;
 using Velopack.Locators;
-using Velopack.Sources;
 
 namespace Daqifi.Avalonia;
 
@@ -28,7 +27,7 @@ internal sealed class VelopackAppUpdateService : IAppUpdateService
     {
         var feed = Environment.GetEnvironmentVariable(FEED_OVERRIDE_VARIABLE);
         _manager = string.IsNullOrWhiteSpace(feed)
-            ? new UpdateManager(new GithubSource(REPOSITORY, accessToken: null, prerelease: IsPrerelease()))
+            ? new UpdateManager(new UpdateChannelSource(REPOSITORY, UpdateChannel.ReceivesBetas))
             : new UpdateManager(feed.Trim());
 
         Support = AppUpdates.ResolveSupport(_manager.IsInstalled, IsOwnedExternally(), MachinePolicy.DisableUpdates);
@@ -114,10 +113,6 @@ internal sealed class VelopackAppUpdateService : IAppUpdateService
         typeof(VelopackAppUpdateService).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
             .Any(a => a.Key == "DaqifiUpdatesOwnedExternally"
                       && string.Equals(a.Value, "true", StringComparison.OrdinalIgnoreCase));
-
-    private static bool IsPrerelease() =>
-        typeof(VelopackAppUpdateService).Assembly
-            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Contains('-') == true;
 
     /// <summary>
     /// Velopack installs to <c>{root}\current\</c>; this exe runs from <c>current</c>, and updates

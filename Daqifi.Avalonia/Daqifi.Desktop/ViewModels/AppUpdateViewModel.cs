@@ -45,6 +45,7 @@ public sealed partial class AppUpdateViewModel : ObservableObject, IDisposable
     private readonly Func<TimeSpan, CancellationToken, Task> _delay;
     private readonly Func<Uri, CancellationToken, Task<ReleasesPage>>? _fetchReleasePage;
     private readonly string? _installedVersion;
+    private readonly Lazy<DaqifiSettings> _settings;
     private readonly IAppLogger _logger;
     private readonly CancellationTokenSource _lifetime = new();
     private bool _watching;
@@ -68,6 +69,7 @@ public sealed partial class AppUpdateViewModel : ObservableObject, IDisposable
     /// <param name="fetchReleasePage">Reads one page of the releases API, which the notes come from (#347). Without it, no notes are shown.</param>
     /// <param name="installedVersion">The version of this copy; <see cref="AppVersion.Semantic"/> unless a test supplies one.</param>
     /// <param name="holdingWindow">The title of the window that holds the restart, while <paramref name="blocker"/> says <see cref="UpdateBlocker.OtherWindowOpen"/>.</param>
+    /// <param name="settings">Where "Receive beta updates" is saved; <see cref="DaqifiSettings.Instance"/> unless a test supplies one. Read first when the section shows the setting.</param>
     public AppUpdateViewModel(
         IAppUpdateService service,
         Func<UpdateBlocker> blocker,
@@ -81,7 +83,8 @@ public sealed partial class AppUpdateViewModel : ObservableObject, IDisposable
         Func<TimeSpan, CancellationToken, Task>? delay = null,
         Func<Uri, CancellationToken, Task<ReleasesPage>>? fetchReleasePage = null,
         string? installedVersion = null,
-        Func<string?>? holdingWindow = null)
+        Func<string?>? holdingWindow = null,
+        Func<DaqifiSettings>? settings = null)
     {
         _service = service;
         _showInBell = showInBell;
@@ -91,6 +94,7 @@ public sealed partial class AppUpdateViewModel : ObservableObject, IDisposable
         _delay = delay ?? Task.Delay;
         _fetchReleasePage = fetchReleasePage;
         _installedVersion = installedVersion ?? AppVersion.Semantic;
+        _settings = new Lazy<DaqifiSettings>(settings ?? (() => DaqifiSettings.Instance));
         _logger = logger;
         _notifier = new AppUpdateNotifier(service, blocker, confirm, ShowNotice, logger, _delay, attempts, holdingWindow);
         // Concurrent runs allowed: the download's own Cancel goes through this same button while
@@ -114,6 +118,62 @@ public sealed partial class AppUpdateViewModel : ObservableObject, IDisposable
     /// itself (Android, iOS), where the section shows the version and nothing else.
     /// </summary>
     public bool HasStatus => _service.Support != AppUpdateSupport.PlatformUnsupported;
+
+    /// <summary>
+    /// True when the section shows the update channel and "Receive beta updates" (#349): only on a
+    /// copy that updates itself, because elsewhere the setting changes nothing.
+    /// </summary>
+    public bool HasChannel => _service.Support == AppUpdateSupport.Supported;
+
+    /// <summary>
+    /// "Receive beta updates" (#349). Until the user chooses, on for a beta copy and off for a stable
+    /// one (<see cref="UpdateChannel"/>). A change is saved, and a check runs at once with the new
+    /// choice, unless a check or a download runs already. The update source reads the saved choice at
+    /// each check.
+    /// </summary>
+    public bool ReceiveBetaUpdates
+    {
+        get => UpdateChannel.ReceivesBetas(_settings.Value.ReceiveBetaUpdates, _installedVersion);
+        set
+        {
+            if (value == ReceiveBetaUpdates) { return; }
+
+            _settings.Value.ReceiveBetaUpdates = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(Channel));
+            OnPropertyChanged(nameof(ChannelHelp));
+            _ = CheckAsync();
+        }
+    }
+
+    /// <summary>
+    /// Takes down a beta that is offered, ready or to try again while betas are off (#349 review),
+    /// with its button and its release notes. Runs at the end of a check, so a failed check on the
+    /// stable feed cannot leave the beta to click, and at the end of a download, so a beta that
+    /// finished after betas were turned off is not offered to install. A stable version stays: it is
+    /// in both feeds. Does nothing while a download runs. True when it took something down.
+    /// </summary>
+    private bool WithdrawUnwantedBeta()
+    {
+        if (ReceiveBetaUpdates || !_notifier.HasOffer || !UpdateChannel.IsPrerelease(_notifier.OfferedVersion)) { return false; }
+
+        _notifier.Withdraw();
+        _post(() => FollowOffer(null));
+        return true;
+    }
+
+    /// <summary>The channel this copy follows: <c>Beta</c> or <c>Stable</c>.</summary>
+    public string Channel => ReceiveBetaUpdates ? "Beta" : "Stable";
+
+    /// <summary>
+    /// What the channel offers. A beta copy that follows stable releases stays on its beta until a
+    /// stable release is newer, because the updater does not install an older version (#349).
+    /// </summary>
+    public string ChannelHelp =>
+        ReceiveBetaUpdates ? "Offers beta and stable releases, whichever is newer."
+        : UpdateChannel.IsPrerelease(_installedVersion)
+            ? $"Offers stable releases only. DAQiFi does not install an older version, so this beta ({_installedVersion}) stays installed until a stable release is newer."
+        : "Offers stable releases only.";
 
     /// <summary>The update's notification as the notifier shows it, or <c>null</c> when there is none.</summary>
     [ObservableProperty]
@@ -182,12 +242,21 @@ public sealed partial class AppUpdateViewModel : ObservableObject, IDisposable
 
     private readonly AsyncRelayCommand _action;
 
-    private Task RunNoticeActionAsync()
+    private async Task RunNoticeActionAsync()
     {
-        if (IsChecking || Notice?.Action is not { } action) { return Task.CompletedTask; }
-        if (action is IAsyncRelayCommand asyncAction) { return asyncAction.ExecuteAsync(null); }
-        action.Execute(null);
-        return Task.CompletedTask;
+        if (IsChecking || Notice?.Action is not { } action) { return; }
+        if (action is not IAsyncRelayCommand asyncAction)
+        {
+            action.Execute(null);
+            return;
+        }
+
+        await asyncAction.ExecuteAsync(null);
+
+        // A download that ends after betas were turned off: its beta goes, and the stable feed is
+        // asked instead (#349 review). The check goes through the UI queue after the withdrawal,
+        // because until that runs the section still shows the download, and no check would start.
+        if (WithdrawUnwantedBeta()) { _post(() => _ = CheckAsync()); }
     }
 
     partial void OnIsCheckingChanged(bool value) => _action.NotifyCanExecuteChanged();
@@ -246,8 +315,20 @@ public sealed partial class AppUpdateViewModel : ObservableObject, IDisposable
         var answered = false;
         try
         {
-            offered = await _notifier.CheckAsync(_lifetime.Token);
-            answered = !_notifier.LastCheckFailed;
+            // A change of "Receive beta updates" while a check runs does not start a second check.
+            // The result of this one is from the old choice, so it checks again with the new one
+            // before the check ends: until then the offer's button is disabled (#349 review).
+            bool receivesBetas;
+            do
+            {
+                receivesBetas = ReceiveBetaUpdates;
+                offered = await _notifier.CheckAsync(_lifetime.Token);
+                answered = !_notifier.LastCheckFailed;
+            }
+            while (receivesBetas != ReceiveBetaUpdates);
+
+            // A beta offered before betas were turned off, which a failed check could not replace.
+            WithdrawUnwantedBeta();
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
         {

@@ -222,6 +222,24 @@ public sealed class AppUpdateNotifier
     }
 
     /// <summary>
+    /// Takes down the notification that waits for the user (an offer, a ready update, or a failure to
+    /// try again), because the user no longer wants that version: a beta after "Receive beta updates"
+    /// is turned off (#349). Its button goes with it, so a failed check afterwards cannot leave it to
+    /// click. Does nothing during an install step (<see cref="HasOffer"/> false). The next check that
+    /// gets an answer shows what the feed has.
+    /// </summary>
+    public void Withdraw()
+    {
+        if (!HasOffer) { return; }
+
+        _offered = null;
+        _readyVersion = null;
+        _shown = null;
+        OfferedVersion = null;
+        _show(null);
+    }
+
+    /// <summary>
     /// Downloads <paramref name="offer"/>, then shows it ready with "Restart to update". Cancel on the
     /// notification stops the download. A second call while one is under way does nothing.
     /// </summary>
