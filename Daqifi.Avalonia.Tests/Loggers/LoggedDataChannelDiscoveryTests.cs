@@ -1,9 +1,11 @@
+using System.Data.Common;
 using System.Reflection;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Models;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using OxyPlot;
 using OxyPlot.Series;
 using Xunit;
@@ -279,9 +281,12 @@ public sealed class LoggedDataChannelDiscoveryTests : IDisposable
     /// rebuilt puts every row on one tick, so 100,000 rows of one channel can come before the first
     /// row of another. The old first-timestamp query found both, so the batch scan must too (review
     /// of #737). The late channel has no point in the batch; the single-tick value spread draws it.
+    /// Both the stored channel list (#805) and the older session without one must find it.
     /// </summary>
-    [Fact]
-    public void A_channel_after_the_batch_cut_on_the_same_timestamp_is_still_found_and_drawn()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_channel_after_the_batch_cut_on_the_same_timestamp_is_still_found_and_drawn(bool listsChannels)
     {
         var path = Path.Combine(_directory, "DAQiFiDatabase.db");
         var contexts = TestDatabase.Contexts(path);
@@ -292,6 +297,11 @@ public sealed class LoggedDataChannelDiscoveryTests : IDisposable
             .Append(new Row("S2", "AI0", Start, 42))
             .ToList();
         Insert(path, 1, rows);
+        if (listsChannels)
+        {
+            ListChannels(path, 1, "S1", "AI0");
+            ListChannels(path, 1, "S2", "AI0");
+        }
 
         var load = new SessionDataRepository(contexts, new RecordingAppLogger()).LoadInitialSession(1);
         Assert.Equal(rows.Count, load.TotalSampleCount);
@@ -308,6 +318,79 @@ public sealed class LoggedDataChannelDiscoveryTests : IDisposable
         var s2 = Assert.Single(logger.PlotModel.Series.OfType<LineSeries>(),
             s => s.Tag is (string serial, string _) && serial == "S2");
         Assert.Contains(((IEnumerable<DataPoint>)s2.ItemsSource!), p => p.Y == 42);
+    }
+
+    /// <summary>
+    /// A channel whose first row comes after the Phase-1 batch (#677): here a second device that
+    /// starts when the first has written more than <see cref="SessionDataRepository.INITIAL_LOAD_POINTS"/>
+    /// rows. It must get a series, and the full-range load (Phase 2) must give it a trace to the end of
+    /// the session. A session recorded since #805 lists its channels; then the look-up must not ask
+    /// for the distinct channels of the rows (no index covers the channel columns, so that reads each
+    /// row), and a listed channel with no rows gets no series. An older session or an import lists
+    /// none, and must ask for them.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_second_device_that_starts_after_the_initial_batch_gets_a_trace(bool listsChannels)
+    {
+        var path = Path.Combine(_directory, "DAQiFiDatabase.db");
+        DatabaseMigrator.ApplyMigrations(TestDatabase.Contexts(path), path);
+        var contexts = new CommandRecordingContexts(path);
+
+        const int leadFrames = SessionDataRepository.INITIAL_LOAD_POINTS + 20_000;
+        const int sharedFrames = 20_000;
+        var rows = new List<Row>(leadFrames + 3 * sharedFrames);
+        for (var frame = 0; frame < leadFrames + sharedFrames; frame++)
+        {
+            var ticks = Start + frame * FramePeriodTicks;
+            rows.Add(new Row("S1", "AI0", ticks, 1));
+            if (frame >= leadFrames)
+            {
+                rows.Add(new Row("S2", "AI0", ticks + 30_000, 2));
+                rows.Add(new Row("S2", "AI1", ticks + 30_000, 3));
+            }
+        }
+
+        Insert(path, 1, rows);
+        if (listsChannels)
+        {
+            ListChannels(path, 1, "S1", "AI0");
+            ListChannels(path, 1, "S2", "AI0", "AI1", "AI2");
+        }
+
+        var repository = new SessionDataRepository(contexts, new RecordingAppLogger());
+        contexts.Commands.Clear();
+        var load = repository.LoadInitialSession(1);
+
+        Assert.Equal(rows.Count, load.TotalSampleCount);
+        Assert.Equal(
+            [("S1", "AI0"), ("S2", "AI0"), ("S2", "AI1")],
+            load.Channels.Select(c => (c.DeviceSerialNo, c.ChannelName)).OrderBy(k => k).ToList());
+        Assert.Equal(listsChannels ? 0 : 1, contexts.Commands.Count(c => c.Contains("DISTINCT", StringComparison.Ordinal)));
+        Assert.Empty(load.Points[("S2", "AI0")]);
+
+        var seeded = load.Channels.ToDictionary(c => (c.DeviceSerialNo, c.ChannelName), _ => new List<DataPoint>());
+        Assert.NotNull(repository.LoadSampledData(1, load.Channels.Count, seeded));
+        var lastDelta = (rows[^1].Ticks - Start) / 10000.0;
+        foreach (var (key, points) in seeded)
+        {
+            Assert.True(points.Count > 1000, $"{key}: Phase 2 gave {points.Count} points");
+            Assert.True(points[^1].X > 0.99 * lastDelta, $"{key}: Phase 2 stops at {points[^1].X} ms of {lastDelta}");
+        }
+
+        using var logger = new DatabaseLogger(contexts);
+        typeof(DatabaseLogger)
+            .GetField("_marshalToUiThread", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(logger, (Action<Action>)(action => action()));
+        logger.DisplayLoggingSession(new LoggingSession(1, "Session 1"));
+
+        var s2 = logger.PlotModel.Series.OfType<LineSeries>()
+            .Where(s => s.Tag is (string serial, string _) && serial == "S2")
+            .ToList();
+        Assert.Equal(2, s2.Count);
+        Assert.All(s2, series => Assert.Contains((IEnumerable<DataPoint>)series.ItemsSource!, p => p.Y is 2 or 3));
+        Assert.Equal(["S1", "S2"], logger.DeviceLegendGroups.Select(g => g.DeviceSerialNo).OrderBy(s => s).ToList());
     }
 
     /// <summary>One stored sample row.</summary>
@@ -380,6 +463,48 @@ public sealed class LoggedDataChannelDiscoveryTests : IDisposable
         }
 
         transaction.Commit();
+    }
+
+    /// <summary>
+    /// Stores the channel list a session records at its start (<see cref="SessionDeviceMetadata.Channels"/>,
+    /// #805) for one device.
+    /// </summary>
+    private static void ListChannels(string path, int sessionId, string serial, params string[] names)
+    {
+        using var connection = new SqliteConnection(TestDatabase.ConnectionString(path));
+        connection.Open();
+        using var insert = connection.CreateCommand();
+        insert.CommandText =
+            "INSERT INTO SessionDeviceMetadata (LoggingSessionID, DeviceSerialNo, DeviceName, SamplingFrequencyHz, Channels) " +
+            "VALUES ($session, $serial, 'Nq1', 100, $channels)";
+        insert.Parameters.AddWithValue("$session", sessionId);
+        insert.Parameters.AddWithValue("$serial", serial);
+        insert.Parameters.AddWithValue("$channels",
+            SessionDeviceMetadata.SerializeChannels(names.Select(n => new RecordedChannel(n, n, Scaled: false))));
+        insert.ExecuteNonQuery();
+    }
+
+    /// <summary>The test context factory, also recording the text of every query it runs.</summary>
+    private sealed class CommandRecordingContexts(string path) : IDbContextFactory<LoggingContext>
+    {
+        private readonly CommandRecorder _recorder = new();
+
+        public List<string> Commands => _recorder.Commands;
+
+        public LoggingContext CreateDbContext() => new(
+            new DbContextOptionsBuilder<LoggingContext>(TestDatabase.Options(path)).AddInterceptors(_recorder).Options);
+
+        private sealed class CommandRecorder : DbCommandInterceptor
+        {
+            public List<string> Commands { get; } = [];
+
+            public override DbDataReader ReaderExecuted(
+                DbCommand command, CommandExecutedEventData eventData, DbDataReader result)
+            {
+                Commands.Add(command.CommandText);
+                return result;
+            }
+        }
     }
 
     private static string Describe(IEnumerable<(string, string)> keys) =>

@@ -470,7 +470,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             var analogUnit = session.AnalogValuesAreRawCounts ? RAW_COUNTS_STATS_UNIT : null;
 
             // ── Phase 1: Fast initial load (<1s) ──────────────────────────
-            // Load a small initial batch for immediate display, discover the channels in it (#677),
+            // Load a small initial batch for immediate display, discover the session's channels (#677),
             // and count the session's samples. The EF/ADO read work (including the #572
             // duplicate-channel collapse) lives in SessionDataRepository; here we build the plot
             // series/legend around the points it returns, then swap them to shared state on the UI
