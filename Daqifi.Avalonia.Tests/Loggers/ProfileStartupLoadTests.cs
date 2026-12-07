@@ -14,7 +14,7 @@ namespace Daqifi.Avalonia.Tests.Loggers;
 /// the desktop <c>MainWindow</c> makes a <c>DaqifiViewModel</c>, so the mobile heads never read
 /// it. The fix moves that read into the app's <c>LoggingManager</c> itself: the production
 /// instance loads the file when it is created, which happens exactly once per process (it is a
-/// <c>Lazy</c> singleton) on every head.
+/// lazily created singleton) on every head.
 /// </para>
 ///
 /// <para>

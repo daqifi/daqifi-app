@@ -27,8 +27,10 @@ public sealed class LivePlot : Control
     private const double LegendTop = 5;
     private const double LegendLineHeight = 18;
     private const double LegendColumnGap = 16;
-    private const double LegendTextSize = 13;
-    private const double AxisTextSize = 11;
+    /// <summary>The designed legend text size, the FontSizeCaption token.</summary>
+    private const double DefaultLegendFontSize = 13;
+    /// <summary>The designed axis and caption text size, the FontSizeFootnote token.</summary>
+    private const double DefaultAxisFontSize = 11;
     /// <summary>The row between the legend and the plot that holds the value axis's unit.</summary>
     private const double UnitRowHeight = 16;
     private const double TimeLabelHeight = 16;
@@ -42,6 +44,15 @@ public sealed class LivePlot : Control
     private const int MinimumLegendColumns = 3;
     /// <summary>The widest a channel name is drawn in the legend before it ends in an ellipsis.</summary>
     private const double MaximumLegendNameWidth = 90;
+
+    /// <summary>
+    /// The longest time between two plotted points, in <see cref="PointPeriod"/>s, that is still
+    /// drawn as a line (#799).
+    /// </summary>
+    private const double GapPeriods = 5;
+
+    /// <summary>The width, in pixels, of one column of <see cref="Decimate"/>.</summary>
+    private const double DecimationColumnWidth = 2;
 
     private static readonly double[] ClockSteps = [10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600];
 
@@ -86,6 +97,9 @@ public sealed class LivePlot : Control
     private double[][] _samples = [];
     private double[][] _times = [];
     private int[] _sampleCounts = [];
+    // The x of each point, and the points one run keeps after decimation, for the series being drawn.
+    private double[] _xs = [];
+    private int[] _kept = [];
 
     // The legend's column width, which only grows while one series list is shown (see DrawLegend).
     private IReadOnlyList<ChannelSeries>? _legendSeries;
@@ -94,6 +108,36 @@ public sealed class LivePlot : Control
     private double _legendValueWidth;
 
     public IReadOnlyList<ChannelSeries>? Series { get; set; }
+
+    /// <summary>The size of the legend text. The view binds it to a token that follows the Android font size (#865).</summary>
+    public static readonly StyledProperty<double> LegendFontSizeProperty =
+        AvaloniaProperty.Register<LivePlot, double>(nameof(LegendFontSize), DefaultLegendFontSize);
+
+    /// <summary>The size of the axis labels and the sample count (#865).</summary>
+    public static readonly StyledProperty<double> AxisFontSizeProperty =
+        AvaloniaProperty.Register<LivePlot, double>(nameof(AxisFontSize), DefaultAxisFontSize);
+
+    static LivePlot() => AffectsRender<LivePlot>(LegendFontSizeProperty, AxisFontSizeProperty);
+
+    public double LegendFontSize
+    {
+        get => GetValue(LegendFontSizeProperty);
+        set => SetValue(LegendFontSizeProperty, value);
+    }
+
+    public double AxisFontSize
+    {
+        get => GetValue(AxisFontSizeProperty);
+        set => SetValue(AxisFontSizeProperty, value);
+    }
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+        // The legend's column width only grows while one series list is shown (see DrawLegend),
+        // so a smaller text size must measure it again.
+        if (change.Property == LegendFontSizeProperty) { _legendSeries = null; }
+    }
 
     /// <summary>
     /// Samples acquired since streaming started, summed over every streamed channel.
@@ -104,18 +148,20 @@ public sealed class LivePlot : Control
     /// 20 Hz render poll instead, so at 16 channels / 100 Hz it showed ~320/s against the ~1,600
     /// the device was actually producing — a fifth of the truth, on a label that says "samples".
     /// <para>
-    /// It has never described what is DRAWN. The poll still appends at most one point per channel
-    /// per tick, so the trace remains a 20 Hz decimation of the stream and a spike shorter than
-    /// 50 ms is still invisible. Min/max decimation would be the fix for that; it was left out of
-    /// the #122 render-path work on measurement — the cost there is rasterising the stroke, not
-    /// the number of points, and decimating to the plot's width would have added points, not
-    /// removed them. So it remains unimplemented. Recorded data was never affected either way:
-    /// logging runs off the per-frame device message
-    /// (AbstractStreamingDevice.DispatchDeviceMessage), so a CSV export has always held every
-    /// sample.
+    /// Since #799 every sample is in the series, not one per 20 Hz poll, so a short spike is in the
+    /// trace too. The series hold up to five times the points they did, and the cost of a redraw is
+    /// rasterising the stroke (#122), so each run is drawn with min/max decimation per 2 px column
+    /// (<see cref="Decimate"/>): at most two points per column, and no peak is lost.
     /// </para>
     /// </remarks>
     public long SampleCount { get; set; }
+
+    /// <summary>
+    /// The time between two samples, in seconds (one sample period); 0 (the default) turns the
+    /// time-gap rule off. Two points more than 5 of these apart in device time are not joined by a
+    /// line (#799), so a real pause in the data shows as a gap, not as a straight line across it.
+    /// </summary>
+    public double PointPeriod { get; set; }
 
     public override void Render(DrawingContext ctx)
     {
@@ -178,17 +224,21 @@ public sealed class LivePlot : Control
         // the bottom. The readouts this replaces sat on the plot on opaque plates (#117), and at
         // 16 channels the legend's plate covered most of it.
         var culture = CultureInfo.CurrentCulture;
+        // The axis rows and the gutter grow with the axis text, so that larger labels do not run
+        // into the traces (#865). The tick spacing does not: 32 px still holds a 1.3x label.
+        var axisSize = AxisFontSize;
+        var (unitRowHeight, timeLabelHeight, captionHeight, minimumGutter) = AxisMetrics(axisSize);
         var legendBottom = DrawLegend(ctx, series, w);
-        var plotTop = legendBottom + UnitRowHeight;
-        var plotBottom = Math.Max(plotTop, h - CaptionHeight - TimeLabelHeight);
+        var plotTop = legendBottom + unitRowHeight;
+        var plotBottom = Math.Max(plotTop, h - captionHeight - timeLabelHeight);
         var plotHeight = plotBottom - plotTop;
 
         // Samples acquired — every sample the device has delivered, not the subset this control
         // drew (see the SampleCount remarks, and #120). "acquired" is spelled out because the trace
         // is still decimated, and a bare "samples" over a decimated plot is what made the old
         // figure so easy to misread.
-        var caption = Text($"{SampleCount:N0} samples acquired", AxisTextSize, AxisText);
-        ctx.DrawText(caption, new Point(Inset, h - CaptionHeight + (CaptionHeight - caption.Height) / 2));
+        var caption = Text($"{SampleCount:N0} samples acquired", axisSize, AxisText);
+        ctx.DrawText(caption, new Point(Inset, h - captionHeight + (captionHeight - caption.Height) / 2));
 
         if (min > max || plotHeight < 1)
         {
@@ -201,21 +251,21 @@ public sealed class LivePlot : Control
         (min, max) = PaddedRange(min, max);
         var valueStep = NiceStep((max - min) / Math.Max(1, Math.Floor(plotHeight / ValueTickSpacing)));
         var valueTicks = new List<(double Y, FormattedText Label)>();
-        var gutter = MinimumGutter;
+        var gutter = minimumGutter;
         foreach (var value in Ticks(min, max, valueStep))
         {
-            var label = Text(AnalogAxis.Format(value, valueStep, culture), AxisTextSize, AxisText);
+            var label = Text(AnalogAxis.Format(value, valueStep, culture), axisSize, AxisText);
             gutter = Math.Max(gutter, label.Width + 2 * Inset);
             valueTicks.Add((plotTop + plotHeight * (1 - (value - min) / (max - min)), label));
         }
-        var unit = Text(VoltsUnit, AxisTextSize, AxisText);
+        var unit = Text(VoltsUnit, axisSize, AxisText);
 
         var plotLeft = gutter;
         var plotWidth = Math.Max(1, w - plotLeft - Inset);
         var plotArea = new Rect(plotLeft, plotTop, plotWidth, plotHeight);
         ctx.FillRectangle(PlotAreaFill, plotArea);
 
-        ctx.DrawText(unit, new Point(plotLeft - Inset - unit.Width, legendBottom + (UnitRowHeight - unit.Height) / 2));
+        ctx.DrawText(unit, new Point(plotLeft - Inset - unit.Width, legendBottom + (unitRowHeight - unit.Height) / 2));
         foreach (var (y, label) in valueTicks)
         {
             ctx.DrawLine(GridPen, new Point(plotLeft, y), new Point(plotLeft + plotWidth, y));
@@ -231,12 +281,13 @@ public sealed class LivePlot : Control
             {
                 var x = plotLeft + plotWidth * (t - tMin) / span;
                 ctx.DrawLine(GridPen, new Point(x, plotTop), new Point(x, plotBottom));
-                var label = Text(FormatElapsed(t, timeStep, tMax, culture), AxisTextSize, AxisText);
+                var label = Text(FormatElapsed(t, timeStep, tMax, culture), axisSize, AxisText);
                 var labelX = Math.Clamp(x - label.Width / 2, plotLeft, Math.Max(plotLeft, w - Inset - label.Width));
                 ctx.DrawText(label, new Point(labelX, plotBottom + 2));
             }
         }
 
+        var maxGap = PointPeriod > 0 ? GapPeriods * PointPeriod : double.PositiveInfinity;
         using (ctx.PushClip(plotArea))
         {
             for (var si = 0; si < series.Count; si++)
@@ -246,21 +297,31 @@ public sealed class LivePlot : Control
                 var n = _sampleCounts[si];
                 if (n < 2) { continue; }
                 var pen = PenFor(series[si].ColorArgb);
+                if (_xs.Length < n)
+                {
+                    _xs = new double[d.Length];
+                    _kept = new int[d.Length];
+                }
+                for (var i = 0; i < n; i++)
+                {
+                    _xs[i] = span > 0
+                        ? plotLeft + plotWidth * (times[i] - tMin) / span
+                        : plotLeft + plotWidth * i / (n - 1);
+                }
                 var geo = new StreamGeometry();
                 using (var g = geo.Open())
                 {
-                    // One figure per run of finite samples: a gap of non-finite samples stays a gap,
-                    // and no line is drawn across a time that has no valid reading (#797 review).
-                    foreach (var (start, end) in FiniteRuns(d, n))
+                    // One figure per run of finite samples with no pause between them: a gap of
+                    // non-finite samples (#797 review) or of device time (#799) stays a gap, and no
+                    // line is drawn across a time that has no valid reading.
+                    foreach (var (start, end) in Runs(d, times, n, maxGap))
                     {
-                        for (var i = start; i < end; i++)
+                        var kept = Decimate(d, _xs, start, end, _kept);
+                        for (var k = 0; k < kept; k++)
                         {
-                            var x = span > 0
-                                ? plotLeft + plotWidth * (times[i] - tMin) / span
-                                : plotLeft + plotWidth * i / (n - 1);
-                            var y = plotTop + plotHeight * (1 - (d[i] - min) / (max - min));
-                            var pt = new Point(x, y);
-                            if (i == start) { g.BeginFigure(pt, false); }
+                            var i = _kept[k];
+                            var pt = new Point(_xs[i], plotTop + plotHeight * (1 - (d[i] - min) / (max - min)));
+                            if (k == 0) { g.BeginFigure(pt, false); }
                             else { g.LineTo(pt); }
                         }
                     }
@@ -283,27 +344,30 @@ public sealed class LivePlot : Control
     private double DrawLegend(DrawingContext ctx, IReadOnlyList<ChannelSeries> series, double width)
     {
         var available = Math.Max(1, width - 2 * Inset);
+        var size = LegendFontSize;
+        var (lineHeight, maximumNameWidth) = LegendMetrics(size);
         var names = new List<FormattedText>(series.Count);
         var values = new List<FormattedText>(series.Count);
         foreach (var s in series)
         {
             var brush = BrushFor(s.ColorArgb);
-            var name = Text(s.Name, LegendTextSize, brush);
+            var name = Text(s.Name, size, brush);
             var value = Text(
                 s.HasData ? $" {s.Latest.ToString("F3", CultureInfo.CurrentCulture)} {VoltsUnit}" : " waiting…",
-                LegendTextSize, brush);
+                size, brush);
             _legendColumnWidth = Math.Max(_legendColumnWidth, name.Width + value.Width + LegendColumnGap);
             _legendValueWidth = Math.Max(_legendValueWidth, value.Width);
             names.Add(name);
             values.Add(value);
         }
 
-        var columnWidth = LegendColumnWidth(_legendColumnWidth, _legendValueWidth, available, series.Count);
+        var columnWidth = LegendColumnWidth(_legendColumnWidth, _legendValueWidth, available, series.Count,
+            maximumNameWidth);
         var columns = Math.Max(1, (int)(available / columnWidth));
         for (var i = 0; i < names.Count; i++)
         {
             var x = Inset + i % columns * columnWidth;
-            var y = LegendTop + i / columns * LegendLineHeight;
+            var y = LegendTop + i / columns * lineHeight;
             // A name too long for its column ends in an ellipsis; the value and the unit always show.
             var name = names[i];
             name.MaxTextWidth = Math.Max(1, columnWidth - LegendColumnGap - values[i].Width);
@@ -314,7 +378,26 @@ public sealed class LivePlot : Control
         }
 
         var rows = (names.Count + columns - 1) / columns;
-        return LegendTop + rows * LegendLineHeight;
+        return LegendTop + rows * lineHeight;
+    }
+
+    /// <summary>
+    /// The unit row, time label row and caption strip heights, and the least gutter width, for an
+    /// axis text size. They grow with the text, so that larger labels fit their rows (#865).
+    /// </summary>
+    public static (double UnitRow, double TimeLabel, double Caption, double MinimumGutter) AxisMetrics(double axisFontSize)
+    {
+        var k = axisFontSize / DefaultAxisFontSize;
+        return (UnitRowHeight * k, TimeLabelHeight * k, CaptionHeight * k, MinimumGutter * k);
+    }
+
+    /// <summary>
+    /// The legend's line pitch and the widest name before the ellipsis, for a legend text size (#865).
+    /// </summary>
+    public static (double LineHeight, double MaximumNameWidth) LegendMetrics(double legendFontSize)
+    {
+        var k = legendFontSize / DefaultLegendFontSize;
+        return (LegendLineHeight * k, MaximumLegendNameWidth * k);
     }
 
     /// <summary>
@@ -329,31 +412,73 @@ public sealed class LivePlot : Control
     /// <param name="widestValue">The widest value text (" 1.234 V").</param>
     /// <param name="available">The width of the strip.</param>
     /// <param name="count">The number of channels.</param>
-    public static double LegendColumnWidth(double widest, double widestValue, double available, int count) =>
+    /// <param name="maximumNameWidth">The widest name before the ellipsis; larger with larger text.</param>
+    public static double LegendColumnWidth(double widest, double widestValue, double available, int count,
+        double maximumNameWidth = MaximumLegendNameWidth) =>
         Math.Min(
-            Math.Min(widest, widestValue + MaximumLegendNameWidth + LegendColumnGap),
+            Math.Min(widest, widestValue + maximumNameWidth + LegendColumnGap),
             available / Math.Clamp(count, 1, MinimumLegendColumns));
 
     /// <summary>
     /// The runs of finite values in the first <paramref name="count"/> items of
-    /// <paramref name="values"/>, as a start index (inclusive) and an end index (exclusive).
+    /// <paramref name="values"/>, as a start index (inclusive) and an end index (exclusive). A run
+    /// also ends where the next point's time is more than <paramref name="maxGap"/> seconds after
+    /// the point before it.
     /// </summary>
-    public static IEnumerable<(int Start, int End)> FiniteRuns(double[] values, int count)
+    public static IEnumerable<(int Start, int End)> Runs(double[] values, double[] times, int count, double maxGap)
     {
         var start = -1;
         for (var i = 0; i < count; i++)
         {
-            if (double.IsFinite(values[i]))
+            if (!double.IsFinite(values[i]))
             {
-                if (start < 0) { start = i; }
+                if (start >= 0) { yield return (start, i); }
+                start = -1;
             }
-            else if (start >= 0)
+            else if (start < 0)
+            {
+                start = i;
+            }
+            else if (times[i] - times[i - 1] > maxGap)
             {
                 yield return (start, i);
-                start = -1;
+                start = i;
             }
         }
         if (start >= 0) { yield return (start, count); }
+    }
+
+    /// <summary>
+    /// Min/max decimation of the run from <paramref name="start"/> (inclusive) to
+    /// <paramref name="end"/> (exclusive): for each column of <see cref="DecimationColumnWidth"/>
+    /// pixels, the lowest and the highest point, in time order. Writes their indices to
+    /// <paramref name="kept"/> and returns how many it wrote.
+    /// </summary>
+    /// <remarks>
+    /// No peak is lost: inside one column the line only goes between its lowest and its highest
+    /// point, so the trace covers the same height as with every point. A run with fewer points than
+    /// columns keeps every point. Measured with 16 channels and 3,000 points each (100 Hz, 30 s):
+    /// one column per pixel and four points per column (first, lowest, highest, last) made a redraw
+    /// 1.5 to 2.6 times slower than the 600-point trace before #799; two points per 2 px column cost
+    /// the same as that trace.
+    /// </remarks>
+    public static int Decimate(double[] values, double[] xs, int start, int end, int[] kept)
+    {
+        var count = 0;
+        var i = start;
+        while (i < end)
+        {
+            var column = Math.Floor(xs[i] / DecimationColumnWidth);
+            int low = i, high = i;
+            for (i++; i < end && Math.Floor(xs[i] / DecimationColumnWidth) == column; i++)
+            {
+                if (values[i] < values[low]) { low = i; }
+                if (values[i] > values[high]) { high = i; }
+            }
+            kept[count++] = Math.Min(low, high);
+            if (low != high) { kept[count++] = Math.Max(low, high); }
+        }
+        return count;
     }
 
     private static FormattedText Text(string text, double size, IBrush brush) =>
@@ -361,18 +486,16 @@ public sealed class LivePlot : Control
 
     /// <summary>
     /// The value range the plot shows for data from <paramref name="min"/> to <paramref name="max"/>:
-    /// 5 % of the data's span added above and below, so no peak touches the edge (#796). A flat
-    /// signal gets ±1 around its value, as before, so it draws as a line across the middle.
+    /// 5 % of the data's span added above and below, so no peak touches the edge (#796), and never
+    /// less than <see cref="AnalogAxis.LIVE_MINIMUM_SPAN"/>, centred on the data, so the noise of a
+    /// quiet input draws as a thin band and a flat signal as a line across the middle (#861).
     /// </summary>
     public static (double Min, double Max) PaddedRange(double min, double max)
     {
-        if (max - min < 1e-9)
-        {
-            return (min - 1, max + 1);
-        }
-
         var pad = (max - min) * RangePadding;
-        return (min - pad, max + pad);
+        var centre = (min + max) / 2;
+        var half = Math.Max((max - min) / 2 + pad, AnalogAxis.LIVE_MINIMUM_SPAN / 2);
+        return (centre - half, centre + half);
     }
 
     /// <summary>

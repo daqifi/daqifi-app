@@ -52,6 +52,12 @@ public partial class LoggingManager : ObservableObject
     /// </summary>
     private readonly object _subscribedChannelsSync = new();
 
+    /// <summary>
+    /// Guards the two flags below and the database side of each sample (#845). The transport thread
+    /// takes it once per sample to decide and enqueue; the session open and close take it to change
+    /// the flags. Never held across database work or a call into a display logger.
+    /// </summary>
+    private readonly object _sessionGate = new();
     private bool _hasActiveApplicationSession;
     private bool _hasActiveApplicationSamples;
     #endregion
@@ -82,8 +88,38 @@ public partial class LoggingManager : ObservableObject
     /// </remarks>
     public IReadOnlyList<IChannel> SubscribedChannels => Volatile.Read(ref _subscribedChannels);
 
+    /// <summary>
+    /// True while a run is on: the subscribed channels feed the loggers (Stream mode), or the
+    /// devices log to their SD cards (SD-card mode).
+    /// </summary>
+    /// <remarks>
+    /// A run records unless <see cref="IsPreview"/> is set; <see cref="IsRecording"/> answers "is a
+    /// session open". Readers that lock the channel set, the rate or the profile read this one,
+    /// because the device streams in a preview too (#845).
+    /// </remarks>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsRecording))]
     private bool _active;
+
+    /// <summary>
+    /// When true, a Stream-mode run feeds the live plot only: it opens no session and sends nothing
+    /// to the <see cref="DatabaseLogger"/> (#845). It can change while the run streams: false opens
+    /// a session from that moment, true closes it and the stream continues.
+    /// </summary>
+    /// <remarks>
+    /// Put back to false when the run stops, so every start records unless its caller asks for a
+    /// preview. The phone's recorder and every older caller of <see cref="Active"/> therefore keep
+    /// the behaviour they had before the preview existed.
+    /// </remarks>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsRecording))]
+    private bool _isPreview;
+
+    /// <summary>
+    /// True while a run records: a Stream-mode run that is not a preview, or an SD-card run (the
+    /// device records). Readers that guard the logged data (delete, update) read this one.
+    /// </summary>
+    public bool IsRecording => Active && !IsPreview;
 
     [ObservableProperty]
     private LoggingMode _currentMode;
@@ -125,43 +161,10 @@ public partial class LoggingManager : ObservableObject
     {
         if (!newValue && oldValue) // Was active, now stopping
         {
-            if (_hasActiveApplicationSession && Session != null)
-            {
-                if (_hasActiveApplicationSamples)
-                {
-                    if (!LoggingSessions.Any(s => s.ID == Session.ID))
-                    {
-                        LoggingSessions.Add(Session);
-                    }
+            CloseApplicationSession();
 
-                    // Finalize the session by recording its sample count so the
-                    // list view never has to count rows. Runs on a background
-                    // thread because COUNT(*) on a multi-million-row session
-                    // would otherwise block the UI thread that toggled Active.
-                    // The list row updates automatically when SampleCount is
-                    // set, since LoggingSession is INotifyPropertyChanged.
-                    var sessionToFinalize = Session;
-                    Interlocked.Increment(ref _sessionsBeingSaved);
-                    _ = Task.Run(() =>
-                    {
-                        try
-                        {
-                            PersistSessionSampleCount(sessionToFinalize);
-                        }
-                        finally
-                        {
-                            Interlocked.Decrement(ref _sessionsBeingSaved);
-                        }
-                    });
-                }
-                else
-                {
-                    DeleteLoggingSessionIfPresent(Session.ID);
-                }
-            }
-
-            _hasActiveApplicationSession = false;
-            _hasActiveApplicationSamples = false;
+            // The next start records unless its caller asks for a preview again.
+            IsPreview = false;
         }
         else if (newValue && !oldValue) // Was inactive, now starting
         {
@@ -186,26 +189,130 @@ public partial class LoggingManager : ObservableObject
             if (CurrentMode != LoggingMode.Stream)
             {
                 // SD-card mode records on the device, so there is no application session to create
-                // and nothing that can fail here.
+                // and nothing that can fail here. No session is open: the last stop closed it.
                 SessionStartFailure = null;
-                _hasActiveApplicationSession = false;
-                _hasActiveApplicationSamples = false;
                 return;
             }
 
-            // Before the channels are wired back up below, so no sample of this session can carry
-            // another name.
+            // Before the channels are wired back up below, so no sample of this run can carry
+            // another name. Once per run, preview or not: the live plot groups by the same name, so
+            // a session opened later in the run records the names the plot already shows.
             FixRecordedNames(SubscribedChannels);
 
-            _hasActiveApplicationSession = TryCreateApplicationSession();
-            _hasActiveApplicationSamples = false;
+            if (IsPreview)
+            {
+                // A preview opens no session, so nothing can fail here.
+                SessionStartFailure = null;
+            }
+            else
+            {
+                OpenApplicationSession();
+            }
 
             // Resubscribe channels. Reached whether or not the session was created, so a failed
             // start leaves the channel wiring exactly as it found it; HandleChannelUpdate's own
-            // _hasActiveApplicationSession guard is what stops samples going anywhere.
+            // _hasActiveApplicationSession guard is what keeps samples out of the database.
             foreach (var channel in SubscribedChannels.ToList())
             {
                 channel.OnChannelUpdated += HandleChannelUpdate;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Opens or closes the session while a Stream-mode run continues (#845): Record on during a
+    /// preview, or Record off during a recording. Outside a run it only sets what the next start
+    /// does.
+    /// </summary>
+    partial void OnIsPreviewChanged(bool value)
+    {
+        if (!Active || CurrentMode != LoggingMode.Stream)
+        {
+            return;
+        }
+
+        if (value)
+        {
+            CloseApplicationSession();
+            return;
+        }
+
+        // What a start does for the database side, without the live plot: the stream continues and
+        // the trace on the screen stays.
+        foreach (var dbLogger in Loggers.OfType<DatabaseLogger>())
+        {
+            dbLogger.ClearPlot();
+        }
+
+        OpenApplicationSession();
+    }
+
+    /// <summary>
+    /// Creates the run's session row. On failure <see cref="SessionStartFailure"/> says why, and no
+    /// sample goes anywhere until the caller ends the run or goes back to a preview.
+    /// </summary>
+    private void OpenApplicationSession()
+    {
+        // The row first, outside the gate: it is database work, and the transport thread must not
+        // wait for it. Samples meanwhile still reach the live plot, and none reaches the database.
+        var created = TryCreateApplicationSession();
+        lock (_sessionGate)
+        {
+            _hasActiveApplicationSamples = false;
+            _hasActiveApplicationSession = created;
+        }
+    }
+
+    /// <summary>
+    /// Ends the open session, if there is one. A session with samples is listed and its sample count
+    /// is saved in the background; a session with none is deleted. Idempotent.
+    /// </summary>
+    private void CloseApplicationSession()
+    {
+        // Under the gate: once it is held, every sample admitted to this session is already in the
+        // writer's queue, and no later one can be admitted. The count below waits for the writer
+        // to be idle, so it sees all of them (review of PR #848).
+        bool hadSession, hadSamples;
+        lock (_sessionGate)
+        {
+            hadSession = _hasActiveApplicationSession;
+            hadSamples = _hasActiveApplicationSamples;
+            _hasActiveApplicationSession = false;
+            _hasActiveApplicationSamples = false;
+        }
+
+        if (hadSession && Session != null)
+        {
+            if (hadSamples)
+            {
+                if (!LoggingSessions.Any(s => s.ID == Session.ID))
+                {
+                    LoggingSessions.Add(Session);
+                }
+
+                // Finalize the session by recording its sample count so the
+                // list view never has to count rows. Runs on a background
+                // thread because COUNT(*) on a multi-million-row session
+                // would otherwise block the UI thread that toggled Active.
+                // The list row updates automatically when SampleCount is
+                // set, since LoggingSession is INotifyPropertyChanged.
+                var sessionToFinalize = Session;
+                Interlocked.Increment(ref _sessionsBeingSaved);
+                LastSessionSave = Task.Run(() =>
+                {
+                    try
+                    {
+                        return PersistSessionSampleCount(sessionToFinalize);
+                    }
+                    finally
+                    {
+                        Interlocked.Decrement(ref _sessionsBeingSaved);
+                    }
+                });
+            }
+            else
+            {
+                DeleteLoggingSessionIfPresent(Session.ID);
             }
         }
     }
@@ -245,9 +352,7 @@ public partial class LoggingManager : ObservableObject
             var taken = new HashSet<string>(StringComparer.Ordinal);
             foreach (var channel in device.OrderBy(c => c.Type).ThenBy(c => c.Index))
             {
-                var label = string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"{(channel.Type == ChannelType.Digital ? "DIO" : "AI")}{channel.Index}");
+                var label = InputLabel(channel);
                 var name = string.IsNullOrWhiteSpace(channel.Name) ? label : channel.Name;
                 var unique = name;
                 if (!taken.Add(unique))
@@ -264,6 +369,11 @@ public partial class LoggingManager : ObservableObject
             }
         }
     }
+
+    /// <summary>The label of the input <paramref name="channel"/> reads: "AI5", or "DIO0" for a digital one.</summary>
+    internal static string InputLabel(IChannel channel) => string.Create(
+        CultureInfo.InvariantCulture,
+        $"{(channel.Type == ChannelType.Digital ? "DIO" : "AI")}{channel.Index}");
 
     /// <summary>
     /// Creates this run's <see cref="LoggingSession"/> row (and its device metadata) and reports
@@ -290,6 +400,60 @@ public partial class LoggingManager : ObservableObject
     /// <returns><c>true</c> when a session row was committed and logging can proceed.</returns>
     private bool TryCreateApplicationSession()
     {
+        // A row PrepareApplicationSession made for this start, or a new one now.
+        var row = Interlocked.Exchange(ref _preparedSessionRow, null) ?? CreateSessionRow();
+        if (row.Session is { } session)
+        {
+            Session = session;
+            SessionStartFailure = null;
+            return true;
+        }
+
+        // Cleared by the caller's next successful start. Session is left as it was rather than
+        // nulled: it is a non-nullable bound property, and nothing reads it while
+        // _hasActiveApplicationSession is false.
+        SessionStartFailure = row.Failure;
+        return false;
+    }
+
+    /// <summary>A session row that was saved, or why it could not be.</summary>
+    private sealed record SessionRow(LoggingSession? Session, string? Failure);
+
+    /// <summary>The row <see cref="PrepareApplicationSession"/> made for the next start.</summary>
+    private SessionRow? _preparedSessionRow;
+
+    /// <summary>
+    /// Saves the session row of the next recording start now, on any thread (#871). The next
+    /// start that opens a session takes this row instead of saving its own on the UI thread.
+    /// </summary>
+    /// <remarks>
+    /// The first row in a process held the UI thread for approximately 90 ms: Entity Framework
+    /// prepares its queries and its save the first time they run. The caller makes the row before
+    /// any device is told to start, so the session still exists before the first sample. A failure
+    /// is kept too, and the start that takes it reports it through
+    /// <see cref="SessionStartFailure"/>, as a failure on the UI thread is. After the start, the
+    /// caller calls <see cref="DiscardPreparedApplicationSession"/>.
+    /// </remarks>
+    internal void PrepareApplicationSession() => Volatile.Write(ref _preparedSessionRow, CreateSessionRow());
+
+    /// <summary>
+    /// Deletes the prepared row if no start took it, for example because the mode changed to Log to
+    /// Device while the row was saved. Does nothing when the start took it.
+    /// </summary>
+    internal void DiscardPreparedApplicationSession()
+    {
+        if (Interlocked.Exchange(ref _preparedSessionRow, null)?.Session is { } unused)
+        {
+            DeleteLoggingSessionIfPresent(unused.ID);
+        }
+    }
+
+    /// <summary>
+    /// Saves a new session row and its device metadata. It only reads this object (the subscribed
+    /// channels, a snapshot) and sets nothing on it, so it can run on any thread. It never throws.
+    /// </summary>
+    private SessionRow CreateSessionRow()
+    {
         try
         {
             using (var context = _loggingContext.CreateDbContext())
@@ -297,7 +461,9 @@ public partial class LoggingManager : ObservableObject
                 // Shared with SdCardSessionImporter — see SessionIdAllocator for why the ID has to
                 // clear all three related tables and not just Sessions.
                 var newId = SessionIdAllocator.NextSessionId(context);
-                var name = $"Session_{newId}";
+                // "Session 1", "Session 2" …, not the ID: the first ID is 0 and an SD import takes
+                // IDs too (issue #836).
+                var name = DefaultSessionName.Next(context);
 
                 // A fresh object, assigned to Session only once it is saved (#519). Adding the
                 // previous run's object instead would attach that run's metadata, which collides
@@ -340,24 +506,18 @@ public partial class LoggingManager : ObservableObject
 
                 context.SaveChanges();
 
-                Session = session;
+                return new SessionRow(session, null);
             }
-
-            SessionStartFailure = null;
-            return true;
         }
         catch (Exception ex)
         {
             AppLogger.Error(ex, "Could not start a logging session: creating the session row failed.");
 
-            // Cleared by the caller's next successful start. Session is left as it was rather than
-            // nulled: it is a non-nullable bound property, and nothing reads it while
-            // _hasActiveApplicationSession is false.
-            SessionStartFailure =
+            return new SessionRow(
+                null,
                 "Logging could not be started because the logged-data database could not be written to. "
                 + "Nothing is being recorded. Close any other copy of DAQiFi, check that the DAQiFi data "
-                + "folder exists and is writable, and try again.";
-            return false;
+                + "folder exists and is writable, and try again.");
         }
     }
 
@@ -372,14 +532,20 @@ public partial class LoggingManager : ObservableObject
     }
 
     #region Singleton Constructor / Initalization
-    // Lazy rather than an eager static field initializer -- the same shape upstream uses. The
-    // private constructor below resolves its dependency off App.ServiceProvider, and an eager
-    // initializer runs that resolve the first time ANY static member of this type is touched,
-    // which is not necessarily a moment the host has finished composing. Deferring it to the
-    // first real Instance read keeps the app behaviour identical while letting the test-only
-    // constructor create an instance without an App at all. Lazy<T>'s default mode is
-    // ExecutionAndPublication, so the one-instance guarantee is unchanged.
-    private static readonly Lazy<LoggingManager> _instance = new(() => new LoggingManager());
+    // Created on the first Instance read, not by an eager static field initializer. The private
+    // constructor below resolves its dependency off App.ServiceProvider, and an eager initializer
+    // runs that resolve the first time ANY static member of this type is touched, which is not
+    // necessarily a moment the host has finished composing. Deferring it to the first real
+    // Instance read also lets the test-only constructor create an instance without an App at all.
+    //
+    // LazyInitializer, not Lazy<T> (#886). Lazy<T>'s default mode caches an exception from the
+    // factory and throws it again on every later read, so ONE read before the host existed made
+    // Instance throw for the rest of the process, even after the host was set up. In the unit
+    // suite that turned one early read into about 400 failed tests. LazyInitializer with a lock
+    // still runs the constructor at most once successfully, but a constructor that throws leaves
+    // the field null, so the next read tries again.
+    private static LoggingManager? _instance;
+    private static object? _instanceLock;
 
     private int _sessionsBeingSaved;
 
@@ -388,6 +554,21 @@ public partial class LoggingManager : ObservableObject
     /// its sample count recorded, both of which run in the background. An app update waits on this,
     /// since restarting would lose that data (#503).
     /// </summary>
+    /// <summary>
+    /// The background save of the last session a stop closed with samples: it completes with the
+    /// sample count committed to the database, or with null when the save could not be confirmed
+    /// (the writer still held samples after its wait, or the count failed). The connection-lost
+    /// notice waits on it before it says a recording was saved (issue #888). Set on the thread
+    /// that stopped the session, before the stop returns.
+    /// </summary>
+    public Task<long?> LastSessionSave { get; private set; } = Task.FromResult<long?>(null);
+
+    /// <summary>
+    /// How long a session save waits for the database writer to finish before it gives up on the
+    /// count. A seam so that a test of a writer that does not finish takes less than 10 s.
+    /// </summary>
+    internal TimeSpan SessionSaveWait { get; set; } = TimeSpan.FromSeconds(10);
+
     public bool IsSavingSession =>
         Volatile.Read(ref _sessionsBeingSaved) > 0
         || Loggers?.OfType<DatabaseLogger>().Any(l => l.HasUnsavedSamples) == true;
@@ -430,7 +611,8 @@ public partial class LoggingManager : ObservableObject
         _profileStore = new ProfileXmlStore(profileSettingsPath ?? ProfileSettingsXmlPath);
     }
 
-    public static LoggingManager Instance => _instance.Value;
+    public static LoggingManager Instance =>
+        LazyInitializer.EnsureInitialized(ref _instance, ref _instanceLock, static () => new LoggingManager());
 
     #endregion
 
@@ -776,6 +958,13 @@ public partial class LoggingManager : ObservableObject
                     new XElement("DevicePartNumber", XmlText(device.DevicePartName)),
                     new XElement("MACAddress", XmlText(device.MacAddress)),
                     new XElement("DeviceSerialNo", XmlText(device.DeviceSerialNo)),
+                    // The serial as the app shows it, for a person who edits the file (#553). Left
+                    // out when the stored serial is not a decimal number, so it never names a
+                    // different board. A hand edit the reader could not read is written back as
+                    // it is, so a save does not turn it into the board of the decimal serial.
+                    (device.InvalidSerialHex ?? DeviceSerials.DecimalToHex(device.DeviceSerialNo)) is { } hex
+                        ? new XElement(ProfileXmlStore.DeviceSerialHexElement, XmlText(hex))
+                        : null,
                     new XElement("Channels",
                         from channel in device.Channels
                         where channel.IsChannelActive
@@ -1040,7 +1229,14 @@ public partial class LoggingManager : ObservableObject
                 LoggingSessionID = sessionId,
                 DeviceSerialNo = device.DeviceSerialNo,
                 DeviceName = device.Name ?? string.Empty,
-                SamplingFrequencyHz = device.StreamingFrequency
+                // The name the live screens show, kept for Logged Data (issue #836).
+                DeviceLabel = device.ShortLabel,
+                SamplingFrequencyHz = device.StreamingFrequency,
+                // After FixRecordedNames, so each name is the one this device's samples will carry.
+                Channels = SessionDeviceMetadata.SerializeChannels(subscribedChannelsSnapshot
+                    .Where(c => string.Equals(c.DeviceSerialNo, device.DeviceSerialNo, StringComparison.Ordinal))
+                    .Select(c => new RecordedChannel(
+                        c.RecordedName, InputLabel(c), c.IsScalingActive && !string.IsNullOrWhiteSpace(c.ScaleExpression))))
             });
         }
 
@@ -1050,40 +1246,69 @@ public partial class LoggingManager : ObservableObject
     // @port: Daqifi.Desktop.Logger.LoggingManager.HandleDeviceMessage
     public void HandleDeviceMessage(object sender, DeviceMessage sample)
     {
-        if (!Active || CurrentMode != LoggingMode.Stream || !_hasActiveApplicationSession)
+        if (!Active || CurrentMode != LoggingMode.Stream || sample == null)
         {
             return;
         }
 
-        sample.LoggingSessionID = Session.ID;
+        // The same split as HandleChannelUpdate (#845): the database only while a session is open,
+        // the Summary always, so its flyout refreshes in a preview too.
+        lock (_sessionGate)
+        {
+            if (_hasActiveApplicationSession)
+            {
+                sample.LoggingSessionID = Session.ID;
+                foreach (var logger in Loggers)
+                {
+                    if (logger is DatabaseLogger) { logger.Log(sample); }
+                }
+            }
+        }
 
-        //Log channel value to whatever loggers are being managed
         foreach (var logger in Loggers)
         {
-            logger.Log(sample);
+            if (logger is not DatabaseLogger) { logger.Log(sample); }
         }
     }
 
     // @port: Daqifi.Desktop.Logger.LoggingManager.HandleChannelUpdate
+    /// <remarks>
+    /// <para>
+    /// Since #845 a session can open and close while the stream runs, so the database side is
+    /// decided and enqueued under <see cref="_sessionGate"/>, which the open and the close also
+    /// take. A close therefore never finalises a session while a sample admitted to it is still on
+    /// its way to the writer, and <see cref="Session"/> cannot change under an admitted sample.
+    /// The enqueue does not block (the writer's queue is unbounded), so the lock is short.
+    /// </para>
+    /// <para>
+    /// The live plot and the other display loggers get every sample of a Stream-mode run, outside
+    /// the lock and whether or not a session is open: a preview, the moment REC opens a session,
+    /// and a recording all draw one continuous trace.
+    /// </para>
+    /// </remarks>
     public void HandleChannelUpdate(object sender, DataSample sample)
     {
-        if (!Active || CurrentMode != LoggingMode.Stream || !_hasActiveApplicationSession)
+        if (!Active || CurrentMode != LoggingMode.Stream || sample == null)
         {
             return;
         }
 
-        if (sample == null)
+        lock (_sessionGate)
         {
-            return;
+            if (_hasActiveApplicationSession)
+            {
+                _hasActiveApplicationSamples = true;
+                sample.LoggingSessionID = Session.ID;
+                foreach (var logger in Loggers)
+                {
+                    if (logger is DatabaseLogger) { logger.Log(sample); }
+                }
+            }
         }
 
-        _hasActiveApplicationSamples = true;
-        sample.LoggingSessionID = Session.ID;
-
-        // Log channel value to whatever loggers are being managed
         foreach (var logger in Loggers)
         {
-            logger.Log(sample);
+            if (logger is not DatabaseLogger) { logger.Log(sample); }
         }
     }
 
@@ -1270,7 +1495,12 @@ public partial class LoggingManager : ObservableObject
     /// session ends so the list view can surface the count without a query.
     /// </summary>
     // @port: Daqifi.Desktop.Logger.LoggingManager.PersistSessionSampleCount
-    private void PersistSessionSampleCount(LoggingSession session)
+    /// <returns>
+    /// The committed count, or null when it is not confirmed: the writer still held samples after
+    /// the wait (slow or failing writes), or the count itself failed. A null result writes no
+    /// count, so <see cref="BackfillMissingSampleCounts"/> repairs it on the next load.
+    /// </returns>
+    private long? PersistSessionSampleCount(LoggingSession session)
     {
         try
         {
@@ -1279,7 +1509,15 @@ public partial class LoggingManager : ObservableObject
             // background consumer and persist a permanent undercount, since
             // BackfillMissingSampleCounts only repairs null values.
             var dbLogger = Loggers?.OfType<DatabaseLogger>().FirstOrDefault();
-            dbLogger?.WaitForIdle(TimeSpan.FromSeconds(10));
+            if (dbLogger?.WaitForIdle(SessionSaveWait) == false)
+            {
+                // The writer did not drain within the wait (slow or failing writes). A count now would be an
+                // undercount, and the backfill only repairs a null count. So the count stays null:
+                // the next load of the session list counts the rows that were committed by then.
+                AppLogger.Warning(
+                    $"Sample count for session {session.ID} left unset: the database writer did not drain within {SessionSaveWait.TotalSeconds:0.#} s.");
+                return null;
+            }
 
             using var context = _loggingContext.CreateDbContext();
             var count = context.Samples.LongCount(s => s.LoggingSessionID == session.ID);
@@ -1326,10 +1564,13 @@ public partial class LoggingManager : ObservableObject
             {
                 session.SampleCount = count;
             }
+
+            return count;
         }
         catch (Exception ex)
         {
             AppLogger.Error(ex, $"Failed to persist sample count for session {session?.ID}");
+            return null;
         }
     }
 

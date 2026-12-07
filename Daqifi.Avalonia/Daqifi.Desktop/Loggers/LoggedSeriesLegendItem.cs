@@ -7,6 +7,8 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using OxyPlot;
 using OxyPlot.Series;
 using Avalonia.Threading;
+using Daqifi.Desktop.Device;
+using Daqifi.Desktop.ViewModels;
 
 namespace Daqifi.Desktop.Logger;
 
@@ -25,28 +27,46 @@ public partial class LoggedSeriesLegendItem : ObservableObject
     private string _displayName;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ToolTipText))]
     private string _channelName;
+
+    /// <summary>
+    /// The legend chip's tooltip: the full channel name, which a narrow chip cuts off, then the
+    /// click hint (#803). The device group's header names the device, so the tooltip does not.
+    /// </summary>
+    // Downstream-only (issue #803).
+    public string ToolTipText => LegendChannelViewModel.ToolTipFor(ChannelName, null);
 
     [ObservableProperty]
     private string _deviceSerialNo;
 
     /// <summary>
-    /// Truncated serial number for compact legend display (e.g., "...4104").
+    /// The device label the statistics row shows beside the channel ("Nyquist 1 E898"), the rule
+    /// the live screens use (issue #836). Set by <see cref="PlotModelFactory.CreateChannelSeries"/>
+    /// from the label the session stored, or from the stored device name and serial
+    /// (<see cref="DeviceLabels.ForStored"/>); without either it is made from the serial alone.
     /// </summary>
-    // @port: Daqifi.Desktop.Logger.LoggedSeriesLegendItem.TruncatedSerialNo
-    public string TruncatedSerialNo => DeviceSerialNo?.Length > 4
-        ? $"...{DeviceSerialNo[^4..]}"
-        : DeviceSerialNo ?? string.Empty;
+    // Replaces the upstream TruncatedSerialNo ("...4104", the decimal serial's tail).
+    public string DeviceLabel { get; init; }
 
     [ObservableProperty]
     private OxyColor _seriesColor;
 
     /// <summary>
     /// Statistics of this series over the plot's visible time range, kept current by
-    /// <see cref="DatabaseLogger"/>. <see cref="VisibleRangeStats.Empty"/> while the series is hidden.
+    /// <see cref="DatabaseLogger"/>. <see cref="VisibleRangeStats.Pending"/> until they are first
+    /// computed, and <see cref="VisibleRangeStats.Empty"/> while the series is hidden.
     /// </summary>
     [ObservableProperty]
-    private VisibleRangeStats _visibleStats = VisibleRangeStats.Empty;
+    private VisibleRangeStats _visibleStats = VisibleRangeStats.Pending;
+
+    /// <summary>
+    /// The unit of this channel's recorded values (<see cref="RecordedChannel.UnitOf"/>), which
+    /// <see cref="VisibleStats"/> writes after each value (issue #862). Set by
+    /// <see cref="DatabaseLogger"/> when it opens the session.
+    /// </summary>
+    // Downstream-only (issue #862).
+    public string? Unit { get; set; }
 
     private bool _isVisible;
     // @port: Daqifi.Desktop.Logger.LoggedSeriesLegendItem.IsVisible
@@ -109,6 +129,7 @@ public partial class LoggedSeriesLegendItem : ObservableObject
         _displayName = displayName;
         _channelName = channelName;
         _deviceSerialNo = deviceSerialNo;
+        DeviceLabel = DeviceLabels.ForStored(null, deviceSerialNo);
         _seriesColor = seriesColor;
         _isVisible = isVisible; // Initialize the backing field
         ActualSeries = actualSeries;

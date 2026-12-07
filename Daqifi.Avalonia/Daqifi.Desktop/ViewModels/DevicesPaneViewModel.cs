@@ -5,9 +5,12 @@
 
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Net;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using WifiDeviceFinder = Daqifi.Core.Device.Discovery.WifiDeviceFinder;
+using Daqifi.Core.Device.Network;
 using Daqifi.Core.Firmware;
 using Daqifi.Desktop.Device;
 
@@ -60,6 +63,7 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
     [NotifyPropertyChangedFor(nameof(UpdateFirmwareButtonText))]
     [NotifyPropertyChangedFor(nameof(ShowsFirmwareUpdateButton))]
     [NotifyPropertyChangedFor(nameof(ReinstallFirmwareButtonText))]
+    [NotifyPropertyChangedFor(nameof(WifiStatusText))]
     private DeviceTileViewModel? _selectedTile;
 
     private DeviceDrawerSection? _sectionScrollPending;
@@ -109,26 +113,45 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
             // be reached carrying the rate the device already holds. That is not a change the user
             // asked for.
             if (value == SelectedDevice.StreamingFrequency) return;
-            _shell.SelectedStreamingFrequency = value;
+            // The device takes the rate when its stream starts, so in a live preview the shell
+            // stops the stream, writes the rate and starts the preview again (#876).
+            if (_shell.IsPreviewing)
+            {
+                _shell.RestartPreview(() => _shell.SelectedStreamingFrequency = value);
+            }
+            else
+            {
+                _shell.SelectedStreamingFrequency = value;
+            }
             RaiseFrequencyChanged();
         }
     }
 
     /// <summary>
     /// Whether the FREQUENCY slider and box accept a change: a device can take commands (no
-    /// firmware update runs) and no logging session is active.
+    /// firmware update runs), no recording is active, and no start is waiting for the devices. A
+    /// live preview does not lock the rate: a change restarts the preview (#876).
     /// </summary>
     /// <remarks>
     /// The rate cannot change while logging, and the shell refused it only after the slider had
     /// moved, with a modal error (issue #773). Disabled, the control cannot move at all, and
     /// <see cref="IsFrequencyLockedByLogging"/> shows the reason under it.
+    /// <para>
+    /// While a start waits for the devices (STARTING, #871), the shell cannot restart the preview:
+    /// <see cref="DaqifiViewModel.RestartPreview"/> returns at once. So the control is disabled
+    /// until the devices have answered, as the Channels tiles are.
+    /// </para>
     /// </remarks>
     // Downstream-only: no upstream counterpart.
-    public bool CanChangeFrequency => CanUseDeviceActions() && !IsFrequencyLockedByLogging;
+    public bool CanChangeFrequency =>
+        CanUseDeviceActions() && !IsFrequencyLockedByLogging && _shell?.IsStartingRun != true;
 
-    /// <summary>True while a logging session holds the rate; shows "Stop logging to change the rate."</summary>
+    /// <summary>
+    /// True while a recording (or a device logging to its SD card) holds the rate; shows "Stop
+    /// recording to change the rate." A session keeps one rate. A live preview is not locked (#876).
+    /// </summary>
     // Downstream-only: no upstream counterpart.
-    public bool IsFrequencyLockedByLogging => _shell?.IsLogging == true;
+    public bool IsFrequencyLockedByLogging => _shell is { IsLogging: true, IsPreviewing: false };
 
     /// <summary>
     /// The drawer slider's position: the index of a <see cref="FrequencySliderStops"/> stop, from 0
@@ -230,6 +253,208 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
     {
         _deviceInfoCopiedCount++;
         DeviceInfoCopied = false;
+    }
+    #endregion
+
+    #region WiFi status
+    /// <summary>
+    /// How long the drawer reads the WiFi state again after APPLY NETWORK SETTINGS, while the
+    /// device joins or starts the network (issue #775).
+    /// </summary>
+    internal TimeSpan WifiStatusPollDuration { get; set; } = TimeSpan.FromSeconds(60);
+
+    /// <summary>The time between two reads of that poll.</summary>
+    internal TimeSpan WifiStatusPollInterval { get; set; } = TimeSpan.FromSeconds(3);
+
+    private CancellationTokenSource? _wifiStatusPoll;
+
+    /// <summary>How long the reachability probe waits for the device to answer.</summary>
+    private static readonly TimeSpan ReachabilityProbeTimeout = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    /// Asks the address a USB device reports whether it answers this computer. The default sends
+    /// one unicast UDP discovery query (Daqifi.Core <c>WifiDeviceFinder.ProbeTcpDataPortAsync</c>,
+    /// port 30303) and waits for the reply. It does not open TCP 9760: the device accepts one TCP
+    /// client only. Settable so tests send no packet.
+    /// </summary>
+    /// <remarks>
+    /// False means only that discovery did not confirm the address: Core returns no port for a lost
+    /// UDP reply, and for a reply without a usable port, and the firmware on the bench board
+    /// accepts connections only some of the time. A manual connect to the address can still work,
+    /// so the line names the discovery result and does not call the board unreachable (review of
+    /// PR #786).
+    /// </remarks>
+    internal Func<IPAddress, CancellationToken, Task<bool>> ProbeReachableAsync { get; set; } =
+        static async (address, token) =>
+            await WifiDeviceFinder.ProbeTcpDataPortAsync(address, ReachabilityProbeTimeout, token) is not null;
+
+    /// <summary>The answer of the last reachability probe, for one device and one address.</summary>
+    private (IStreamingDevice Device, string Address, bool Reachable)? _reachability;
+
+    /// <summary>
+    /// The line under NETWORK in the drawer that tells what the device's WiFi is doing now, or null
+    /// to hide the line (issue #775).
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    public string? WifiStatusText => DescribeWifiStatus(SelectedDevice, ReachabilityOf(SelectedDevice));
+
+    /// <summary>
+    /// The probe answer for <paramref name="device"/> at the address it reports now, or null when
+    /// no probe answered for that address.
+    /// </summary>
+    private bool? ReachabilityOf(IStreamingDevice? device) =>
+        device is not null
+        && _reachability is { } probe
+        && ReferenceEquals(probe.Device, device)
+        && probe.Address == UsableAddress(device)
+            ? probe.Reachable
+            : null;
+
+    /// <summary>The text of <see cref="WifiStatusText"/> for <paramref name="device"/>.</summary>
+    /// <remarks>
+    /// <para>
+    /// A device on WiFi is connected: the app speaks to it at its address now. A device on USB
+    /// reports its own state (<see cref="IStreamingDevice.RefreshWifiLinkStateAsync"/>), and the
+    /// text says only that. A board that reports a joined network and an address can still be
+    /// unreachable from this computer: on the bench it answered no UDP discovery and no TCP on
+    /// port 9760 while it reported 192.168.1.30 (real-device check of PR #786). So a self-report
+    /// never reads "Connected", and the address is marked as reported by the device.
+    /// </para>
+    /// <para>
+    /// The address is shown only when the device has one; firmware reports <c>0.0.0.0</c> when the
+    /// link is down.
+    /// </para>
+    /// <para>
+    /// <paramref name="reachable"/> is the answer of the reachability probe for a joined device:
+    /// true when WiFi discovery from this computer found the address, false when it did not confirm
+    /// it, null when no probe answered yet.
+    /// </para>
+    /// </remarks>
+    internal static string? DescribeWifiStatus(IStreamingDevice? device, bool? reachable = null)
+    {
+        if (device is null) return null;
+
+        var address = UsableAddress(device);
+        if (device.ConnectionType == ConnectionType.Wifi)
+        {
+            return address is null ? "Connected over WiFi" : $"Connected over WiFi · {address}";
+        }
+
+        var reported = address is null ? string.Empty : $" · {address} (reported by the device)";
+
+        return device.WifiLinkState switch
+        {
+            WifiLinkState.Connected => (address, reachable) switch
+            {
+                (not null, true) => $"Joined WiFi · {address} · Found by WiFi discovery from this computer",
+                (not null, false) => $"Joined WiFi{reported} · Not confirmed by WiFi discovery from this computer",
+                _ => $"Joined WiFi{reported}",
+            },
+            WifiLinkState.AccessPointIdle => $"Own network on, nobody joined{reported}",
+            WifiLinkState.NoLink => "Not connected to WiFi",
+            WifiLinkState.Initializing => "WiFi is starting",
+            WifiLinkState.InitializationFault => "WiFi module fault: it does not start",
+            WifiLinkState.Unavailable => "WiFi is off",
+            _ => null,
+        };
+    }
+
+    /// <summary>The device's address, or null when it has none (firmware reports <c>0.0.0.0</c>).</summary>
+    private static string? UsableAddress(IStreamingDevice device) =>
+        string.IsNullOrWhiteSpace(device.IpAddress) || device.IpAddress == "0.0.0.0" ? null : device.IpAddress;
+
+    /// <summary>
+    /// Reads the WiFi state of <paramref name="device"/> again: once, or until the new link has
+    /// settled and at most for <see cref="WifiStatusPollDuration"/>. A new call stops the previous
+    /// one.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// After an apply, one "Connected" is not enough to stop (review of PR #786). The firmware
+    /// latches Connected from an association event, and it can report it for the old link while
+    /// the new one is not up yet (daqifi-nyquist-firmware#1060). The address can also still be
+    /// <c>0.0.0.0</c>. So the poll stops only when two reads in a row report a link with the same
+    /// address. Otherwise it goes on to the end of the window, and the line ends on the last state.
+    /// </para>
+    /// <para>
+    /// No read occurs during a firmware update (<see cref="DeviceCommandAvailability"/>): the
+    /// update owns the device's connection, as for every other drawer command.
+    /// </para>
+    /// </remarks>
+    private void RefreshWifiStatus(IStreamingDevice? device, bool untilLinked)
+    {
+        _wifiStatusPoll?.Cancel();
+        _wifiStatusPoll?.Dispose();
+        _wifiStatusPoll = null;
+        _reachability = null;
+        if (device is null || _disposed) return;
+
+        _wifiStatusPoll = new CancellationTokenSource();
+        _ = PollWifiStatusAsync(device, untilLinked, _wifiStatusPoll.Token);
+    }
+
+    private async Task PollWifiStatusAsync(IStreamingDevice device, bool untilLinked, CancellationToken token)
+    {
+        var deadline = DateTime.UtcNow + WifiStatusPollDuration;
+        string? linkedAddress = null;
+        try
+        {
+            while (DeviceCommandAvailability.IsAvailable(device))
+            {
+                await device.RefreshWifiLinkStateAsync(token);
+                if (!untilLinked || DateTime.UtcNow >= deadline) break;
+
+                var address = device.WifiLinkState is WifiLinkState.Connected or WifiLinkState.AccessPointIdle
+                    ? UsableAddress(device)
+                    : null;
+                if (address is not null && address == linkedAddress) break;
+                linkedAddress = address;
+
+                await Task.Delay(WifiStatusPollInterval, token);
+            }
+
+            await ProbeReachabilityAsync(device, token);
+        }
+        catch (OperationCanceledException)
+        {
+            // The drawer moved to another device, closed, or a new read started.
+        }
+    }
+
+    /// <summary>
+    /// For a USB device that reports a joined network and an address, asks that address whether it
+    /// answers this computer, and shows the answer (real-device check of PR #786).
+    /// </summary>
+    /// <remarks>
+    /// Only <see cref="WifiLinkState.Connected"/> is probed. A device that hosts its own network
+    /// (<see cref="WifiLinkState.AccessPointIdle"/>) is reachable only from a computer that joined
+    /// that network, so a failed probe would say nothing useful. A probe that faults (for example,
+    /// this computer has no network) gives no answer, and the line stays as the device reports it.
+    /// </remarks>
+    private async Task ProbeReachabilityAsync(IStreamingDevice device, CancellationToken token)
+    {
+        if (device.ConnectionType != ConnectionType.Usb
+            || device.WifiLinkState != WifiLinkState.Connected
+            || !DeviceCommandAvailability.IsAvailable(device)
+            || UsableAddress(device) is not { } address
+            || !IPAddress.TryParse(address, out var ip))
+        {
+            return;
+        }
+
+        bool reachable;
+        try
+        {
+            reachable = await ProbeReachableAsync(ip, token);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return;
+        }
+
+        token.ThrowIfCancellationRequested();
+        _reachability = (device, address, reachable);
+        OnPropertyChanged(nameof(WifiStatusText));
     }
     #endregion
 
@@ -388,7 +613,13 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
                 OnPropertyChanged(nameof(UpdateFirmwareButtonText));
                 OnPropertyChanged(nameof(ShowsFirmwareUpdateButton));
                 break;
+            case nameof(DaqifiViewModel.NetworkSettingsApplied) when _shell?.NetworkSettingsApplied == true:
+                // The device restarts its WiFi with the new settings, so follow it until it has a link.
+                RefreshWifiStatus(SelectedDevice, untilLinked: true);
+                break;
             case nameof(DaqifiViewModel.IsLogging):
+            case nameof(DaqifiViewModel.IsPreviewing):
+            case nameof(DaqifiViewModel.IsStartingRun):
                 RaiseFrequencyAvailabilityChanged();
                 break;
         }
@@ -559,7 +790,11 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
 
         // "Copied" was about the old device. A rebuild re-selects a fresh tile over the same device,
         // which keeps it.
-        if (!ReferenceEquals(oldValue?.Device, newValue?.Device)) ClearDeviceInfoCopied();
+        if (!ReferenceEquals(oldValue?.Device, newValue?.Device))
+        {
+            ClearDeviceInfoCopied();
+            RefreshWifiStatus(newValue?.Device, untilLinked: false);
+        }
 
         RaiseDeviceActionsChanged();
     }
@@ -601,6 +836,10 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
         else if (e.PropertyName == nameof(IStreamingDevice.DeviceVersion))
         {
             RaiseFirmwareAvailabilityChanged();
+        }
+        else if (e.PropertyName is nameof(IStreamingDevice.WifiLinkState) or nameof(IStreamingDevice.IpAddress))
+        {
+            OnPropertyChanged(nameof(WifiStatusText));
         }
     }
 
@@ -745,6 +984,7 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
         ConnectionManager.Instance.PropertyChanged -= OnConnectionManagerPropertyChanged;
         ConnectionManager.Instance.FirmwareUpdateInProgressChanged -= OnFirmwareUpdateInProgressChanged;
         Unfollow(SelectedDevice);
+        RefreshWifiStatus(null, untilLinked: false);
         if (_shell != null)
         {
             _shell.PropertyChanged -= OnShellPropertyChanged;

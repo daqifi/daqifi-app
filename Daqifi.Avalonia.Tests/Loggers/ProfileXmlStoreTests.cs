@@ -126,6 +126,39 @@ public sealed class ProfileXmlStoreTests : IDisposable
     }
 
     /// <summary>
+    /// Issue #553: <c>&lt;DeviceSerialHex&gt;</c> is read as hex only, also when it has only digits,
+    /// and it wins over <c>&lt;DeviceSerialNo&gt;</c>, which a person cannot copy off the screen.
+    /// A blank one is the same as none, and a file with none reads as before. A damaged one keeps its
+    /// text in <see cref="Daqifi.Desktop.Models.ProfileDevice.InvalidSerialHex"/>, so activation can
+    /// refuse that profile, and the file is not damaged. The channel entries get the same serial as
+    /// their device.
+    /// </summary>
+    [Theory]
+    [InlineData("<DeviceSerialHex>0000000000000400</DeviceSerialHex>", "1024", null)]          // all digits, still hex
+    [InlineData("<DeviceSerialHex> 7e2815916200e898 </DeviceSerialHex>", "9090539562006014104", null)] // case and spaces
+    [InlineData("<DeviceSerialHex>0000000000000190</DeviceSerialHex>", "400", null)]            // agrees with the decimal
+    [InlineData("<DeviceSerialHex></DeviceSerialHex>", "400", null)]
+    [InlineData("<DeviceSerialHex>  </DeviceSerialHex>", "400", null)]
+    [InlineData("<DeviceSerialHex>0x400</DeviceSerialHex>", "400", "0x400")]
+    [InlineData("<DeviceSerialHex>10000000000000000</DeviceSerialHex>", "400", "10000000000000000")] // more than 64 bits
+    [InlineData("", "400", null)]                                                               // a file from before #553
+    public void The_hex_serial_element_is_read_as_hex_and_wins_over_the_decimal_one(
+        string hexElement, string expected, string? invalid)
+    {
+        File.WriteAllText(
+            ProfilePath,
+            OneProfileXml.Replace("<DeviceSerialNo>SERIAL-A</DeviceSerialNo>", "<DeviceSerialNo>400</DeviceSerialNo>" + hexElement));
+
+        Assert.True(NewStore().TryLoad(out var profiles));
+
+        var device = Assert.Single(Assert.Single(profiles).Devices);
+        Assert.Equal(expected, device.DeviceSerialNo);
+        Assert.Equal(invalid, device.InvalidSerialHex);
+        Assert.Equal(expected, Assert.Single(device.Channels).SerialNo);
+        Assert.Empty(QuarantinedFiles());
+    }
+
+    /// <summary>
     /// A container the writer may legitimately have left out is not a damaged file. Passing the
     /// resulting null sequence to <c>ObservableCollection</c> threw, and this reader treats a throw
     /// as damage — so one profile with no <c>&lt;Devices&gt;</c> would have quarantined every other

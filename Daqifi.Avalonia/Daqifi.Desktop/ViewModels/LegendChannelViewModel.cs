@@ -15,6 +15,9 @@ namespace Daqifi.Desktop.ViewModels;
 /// </remarks>
 public sealed class LegendChannelViewModel : ObservableObject, IDisposable
 {
+    /// <summary>The hint under the name in a legend row's tooltip.</summary>
+    public const string ToggleHint = "Click to show/hide channel";
+
     /// <summary>The device whose <see cref="IStreamingDevice.ShortLabel"/> this row follows, or null.</summary>
     private readonly IStreamingDevice? _device;
 
@@ -26,6 +29,10 @@ public sealed class LegendChannelViewModel : ObservableObject, IDisposable
         Channel = channel;
         DeviceLabel = deviceLabel;
         Value = ChannelValueFormatter.Format(channel);
+        if (channel is INotifyPropertyChanged notifier)
+        {
+            notifier.PropertyChanged += OnChannelPropertyChanged;
+        }
     }
 
     /// <summary>
@@ -54,6 +61,21 @@ public sealed class LegendChannelViewModel : ObservableObject, IDisposable
     public string? DeviceLabel { get; private set; }
 
     /// <summary>
+    /// The row's tooltip: the full channel name, which the row cuts with an ellipsis when it is
+    /// long, then the device label when the row shows one, then <see cref="ToggleHint"/> (#803).
+    /// </summary>
+    public string ToolTipText => ToolTipFor(Channel.Name, DeviceLabel);
+
+    /// <summary>
+    /// A legend tooltip: <paramref name="channelName"/>, <paramref name="deviceLabel"/> when it is
+    /// not empty, and <see cref="ToggleHint"/>, one to a line.
+    /// </summary>
+    public static string ToolTipFor(string channelName, string? deviceLabel) =>
+        string.IsNullOrEmpty(deviceLabel)
+            ? $"{channelName}\n{ToggleHint}"
+            : $"{channelName}\n{deviceLabel}\n{ToggleHint}";
+
+    /// <summary>
     /// Makes the legend rows for <paramref name="channels"/>, in order. Each row names its device only
     /// when the channels come from more than one device. The caller disposes the rows it replaces.
     /// </summary>
@@ -80,10 +102,11 @@ public sealed class LegendChannelViewModel : ObservableObject, IDisposable
     {
         var device = devices.FirstOrDefault(d => DeviceSerials.SameDevice(d.DeviceSerialNo, channel.DeviceSerialNo));
         // A channel whose device has already gone keeps a label from what the channel itself holds:
-        // its part number and its serial.
+        // its part number and its serial. ForStored turns the part number ("Nq1") into the type name,
+        // so the row keeps the "Nyquist 1 E898" it had while the device was there (issue #816).
         return device != null
             ? new LegendChannelViewModel(channel, device)
-            : new LegendChannelViewModel(channel, DeviceLabels.Compose(null, channel.DeviceName, channel.DeviceSerialNo));
+            : new LegendChannelViewModel(channel, DeviceLabels.ForStored(channel.DeviceName, channel.DeviceSerialNo));
     }
 
     private void OnDevicePropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -93,11 +116,21 @@ public sealed class LegendChannelViewModel : ObservableObject, IDisposable
         if (label == DeviceLabel) return;
         DeviceLabel = label;
         OnPropertyChanged(nameof(DeviceLabel));
+        OnPropertyChanged(nameof(ToolTipText));
     }
 
-    /// <summary>Stops following the device's name. Safe to call more than once.</summary>
+    private void OnChannelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(IChannel.Name)) OnPropertyChanged(nameof(ToolTipText));
+    }
+
+    /// <summary>Stops following the channel's and the device's names. Safe to call more than once.</summary>
     public void Dispose()
     {
+        if (Channel is INotifyPropertyChanged channelNotifier)
+        {
+            channelNotifier.PropertyChanged -= OnChannelPropertyChanged;
+        }
         if (_device is INotifyPropertyChanged notifier)
         {
             notifier.PropertyChanged -= OnDevicePropertyChanged;

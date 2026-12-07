@@ -370,10 +370,13 @@
 
             <!-- APP LOGS content -->
             <Grid Grid.Row="1"
+                  x:Name="AppLogsContent"
                   IsVisible="{Binding IsChecked, ElementName=AppLogsTab}">
                 <Grid.RowDefinitions>
                     <!-- Plot area (main data view). 3 to 1, not 2 to 1: on a short window the list
-                         keeps its minimum and the plot gets the rest (#771). -->
+                         keeps its minimum and the plot gets the rest (#771). With no session open
+                         the code-behind makes this row Auto, so the plot area is only as high as
+                         its one-line empty state and the list gets the rest (#806). -->
                     <RowDefinition Height="3*"/>
                     <!-- Separator -->
                     <RowDefinition Height="1"/>
@@ -601,7 +604,10 @@
                                     HorizontalAlignment="Center"
                                     VerticalAlignment="Center"
                                     MaxWidth="420">
-                            <Border Classes="emptyBadge" Margin="0,0,0,28">
+                            <!-- Only for an open session: with none open the plot area shrinks to
+                                 the text below (#806), and the badge would take most of it. -->
+                            <Border Classes="emptyBadge" Margin="0,0,0,28"
+                                    IsVisible="{Binding DbLogger.IsSessionOpen}">
                                 <i:Icon Value="mdi-chart-line"
                                         FontSize="40"
                                         Foreground="{DynamicResource TextTertiary}"
@@ -621,8 +627,11 @@
                                 <TextBlock Text="This session has no data."
                                            Classes="emptyBody"/>
                             </StackPanel>
-                            <!-- Nothing open. -->
-                            <StackPanel IsVisible="{Binding !DbLogger.IsSessionOpen}">
+                            <!-- Nothing open. The code-behind follows this panel's IsVisible to size
+                                 the plot row (#806). -->
+                            <StackPanel x:Name="NoSessionOpenState"
+                                        Margin="0,20"
+                                        IsVisible="{Binding !DbLogger.IsSessionOpen}">
                                 <TextBlock Text="NO SESSION SELECTED"
                                            Classes="emptyTitle"
                                            Margin="0,0,0,10"/>
@@ -739,7 +748,7 @@
                                                                        FontSize="11"
                                                                        Foreground="{DynamicResource TextSecondary}"
                                                                        VerticalAlignment="Center"/>
-                                                            <TextBlock Text="{Binding TruncatedSerialNo}"
+                                                            <TextBlock Text="{Binding DeviceLabel}"
                                                                        FontSize="9"
                                                                        Margin="5,0,0,0"
                                                                        Foreground="{DynamicResource TextTertiary}"
@@ -796,8 +805,8 @@
                                                        FontWeight="SemiBold"
                                                        Foreground="{DynamicResource TextTertiary}"
                                                        Margin="0,0,0,4"
-                                                       ToolTip.Tip="{Binding DeviceSerialNo}">
-                                                <Run Text="{Binding TruncatedSerialNo, Mode=OneWay}"/>
+                                                       ToolTip.Tip="{Binding SerialDisplay}">
+                                                <Run Text="{Binding DeviceLabel, Mode=OneWay}"/>
                                             </TextBlock>
                                             <ItemsControl ItemsSource="{Binding Channels}">
                                                 <ItemsControl.ItemsPanel>
@@ -813,15 +822,22 @@
                                                                 Padding="3,3"
                                                                 Margin="0,2,4,2"
                                                                 Theme="{StaticResource PlotIconButton}"
-                                                                ToolTip.Tip="Click to show/hide channel">
+                                                                ToolTip.Tip="{Binding ToolTipText}">
                                                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                                 <Rectangle Width="10" Height="10"
                                                                            Margin="0,0,5,0"
                                                                            VerticalAlignment="Center"
                                                                            Fill="{Binding SeriesColor, Converter={StaticResource OxyColorToBrushConverter}}"
                                                                            Classes.seriesHidden="{Binding !IsVisible}"/>
+                                                                <!-- The legend column sizes to its chips, so the name has no
+                                                                     width limit of its own: a long name made the legend wide,
+                                                                     and in a narrow window cut it at the edge with no "…".
+                                                                     MaxWidth bounds it (about 20 characters), and the tooltip shows it in full
+                                                                     (issue #824, as the Live Graph legend in #803). -->
                                                                 <TextBlock Text="{Binding ChannelName}"
                                                                            FontSize="11"
+                                                                           MaxWidth="100"
+                                                                           TextTrimming="CharacterEllipsis"
                                                                            Foreground="{DynamicResource TextSecondary}"
                                                                            VerticalAlignment="Center"
                                                                            Classes.seriesHidden="{Binding !IsVisible}"/>
@@ -1201,6 +1217,7 @@
                             <Border Classes="drawerTextField">
                                 <TextBox x:Name="SessionNameTextBox"
                                          Theme="{StaticResource DrawerTextBox}"
+                                         AutomationProperties.Name="Session name"
                                          TextChanging="OnSessionNameChanged"
                                          LostFocus="OnSessionNameLostFocus"
                                          KeyDown="OnSessionNameKeyDown"/>

@@ -64,7 +64,7 @@
       <Setter Property="BorderThickness" Value="2" />
       <Setter Property="Padding" Value="0" />
     </Style>
-    <!-- Desktop tile DataTrigger: dim + lock the tile while logging is active. -->
+    <!-- Desktop tile DataTrigger: dim + lock the tile while a recording locks the selection. -->
     <Style Selector="Border.loggingLocked">
       <Setter Property="Opacity" Value="0.55" />
     </Style>
@@ -82,7 +82,7 @@
            multiple in landscape. -->
       <Border Classes="channelTile"
               Classes.active="{Binding IsActive}"
-              Classes.loggingLocked="{Binding $parent[ItemsControl].((vm:ChannelsPaneViewModel)DataContext).IsLoggingActive}"
+              Classes.loggingLocked="{Binding $parent[ItemsControl].((vm:ChannelsPaneViewModel)DataContext).IsSelectionLocked}"
               CornerRadius="10"
               Margin="0,0,8,8"
               AutomationProperties.AutomationId="{Binding Name}">
@@ -107,7 +107,7 @@
                   HorizontalAlignment="Stretch"
                   HorizontalContentAlignment="Left"
                   AutomationProperties.AutomationId="ChannelTile"
-                  AutomationProperties.Name="{Binding Name}"
+                  AutomationProperties.Name="{Binding AutomationName}"
                   Command="{Binding $parent[ItemsControl].((vm:ChannelsPaneViewModel)DataContext).ToggleChannelCommand}"
                   CommandParameter="{Binding}">
             <StackPanel Spacing="3">
@@ -338,8 +338,8 @@
                       CornerRadius="6"
                       Padding="10,5"
                       HorizontalAlignment="Left"
-                      IsVisible="{Binding IsLoggingActive}">
-                <TextBlock Text="LOGGING &#x00B7; SELECTION LOCKED"
+                      IsVisible="{Binding IsSelectionLocked}">
+                <TextBlock Text="{Binding SelectionLockedText}"
                            FontSize="{DynamicResource FontSizeSmall}"
                            FontWeight="SemiBold"
                            Foreground="{DynamicResource StatusAmber}" />
@@ -665,7 +665,8 @@
           <TextBlock Text="Scan for a device on the Live Graph tab to get started"
                      FontSize="{DynamicResource FontSizeSmall}"
                      Foreground="{DynamicResource TextTertiary}"
-                     HorizontalAlignment="Center" />
+                     TextAlignment="Center"
+                     TextWrapping="Wrap" />
         </StackPanel>
 
       </StackPanel>

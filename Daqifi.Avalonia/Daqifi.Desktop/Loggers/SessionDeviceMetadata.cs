@@ -3,6 +3,10 @@
 // DO NOT manually delete the `// @port:` markers — they link symbols back to
 // the correspondence map.
 
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using ChannelType = Daqifi.Core.Channel.ChannelType;
+
 namespace Daqifi.Desktop.Logger;
 
 /// <summary>
@@ -46,9 +50,99 @@ public class SessionDeviceMetadata
     public int SamplingFrequencyHz { get; set; }
 
     /// <summary>
+    /// The device's short label when the session started (<c>IStreamingDevice.ShortLabel</c>: the
+    /// friendly name, else "Nyquist 1 E898"), so Logged Data names the device as the live screens
+    /// did, also for a WiFi device, whose <see cref="DeviceName"/> is its host name (issue #836).
+    /// Null for a session recorded before this column existed, and for an import; Logged Data then
+    /// makes the label from the stored name and serial (<c>DeviceLabels.ForStored</c>).
+    /// </summary>
+    /// <remarks>Downstream addition (issue #836), no upstream counterpart.</remarks>
+    public string? DeviceLabel { get; set; }
+
+    /// <summary>
+    /// The label Logged Data shows for this device: <see cref="DeviceLabel"/>, or for an older
+    /// session the label made from the stored name and serial.
+    /// </summary>
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped]
+    public string ShownLabel => string.IsNullOrWhiteSpace(DeviceLabel)
+        ? Daqifi.Desktop.Device.DeviceLabels.ForStored(DeviceName, DeviceSerialNo)
+        : DeviceLabel;
+
+    /// <summary>
+    /// The channels this device recorded, as JSON written by <see cref="SerializeChannels"/>: each
+    /// channel's recorded name, its input ("AI5") and whether a scale expression was on when the
+    /// session started. Null for a session recorded before this column existed, and for an import.
+    /// </summary>
+    /// <remarks>
+    /// Downstream addition (issue #805), no upstream counterpart. The samples store only the
+    /// channel's name, so after a rename ("Light sensor") the CSV export could not say which input
+    /// the column came from, or whether its values are volts.
+    /// </remarks>
+    public string? Channels { get; set; }
+
+    /// <summary>
+    /// Reads <see cref="Channels"/>. Empty when it is null or cannot be read: the export then labels
+    /// the columns by name only, as it does for an older session.
+    /// </summary>
+    public IReadOnlyList<RecordedChannel> ReadChannels()
+    {
+        if (string.IsNullOrEmpty(Channels))
+        {
+            return [];
+        }
+
+        try
+        {
+            return JsonSerializer.Deserialize(Channels, RecordedChannelJson.Default.ListRecordedChannel) ?? [];
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+    }
+
+    /// <summary>The text <see cref="Channels"/> stores for <paramref name="channels"/>.</summary>
+    public static string SerializeChannels(IEnumerable<RecordedChannel> channels) =>
+        JsonSerializer.Serialize(channels.ToList(), RecordedChannelJson.Default.ListRecordedChannel);
+
+    /// <summary>
     /// Navigation property to the parent session.
     /// </summary>
     // @port: Daqifi.Desktop.Logger.SessionDeviceMetadata.LoggingSession
     public LoggingSession LoggingSession { get; set; }
     #endregion
 }
+
+/// <summary>One channel as a session recorded it; see <see cref="SessionDeviceMetadata.Channels"/>.</summary>
+/// <param name="Name">The name the samples carry (<see cref="Daqifi.Desktop.Channel.IChannel.RecordedName"/>).</param>
+/// <param name="Input">The input the channel reads, "AI5" or "DIO0".</param>
+/// <param name="Scaled">True when a scale expression was on at the start, so the values are not volts.</param>
+public sealed record RecordedChannel(string Name, string Input, bool Scaled)
+{
+    /// <summary>The analog unit when the source states none: the app records analog values in volts.</summary>
+    public const string VOLTS = "V";
+
+    /// <summary>The unit of a digital channel, whose values are 0 or 1.</summary>
+    public const string DIGITAL_UNIT = "0/1";
+
+    /// <summary>
+    /// The unit of a channel's recorded values, which the CSV export header and the Logged Data
+    /// statistics both show (issues #805, #862). <see cref="DIGITAL_UNIT"/> for digital. For analog,
+    /// <paramref name="analogUnit"/>, or <see cref="VOLTS"/> when that is null: a source names a unit
+    /// when its analog values are not volts, as raw ADC counts from an uncalibrated SD import are.
+    /// Null for an analog channel whose scale expression was on: the expression can make anything
+    /// of volts (°C, psi, %), and the app does not know what. With no <paramref name="record"/> (an
+    /// older session, or an import) the values are taken as volts, as the Logged Data plot takes them.
+    /// </summary>
+    public static string? UnitOf(ChannelType type, RecordedChannel? record, string? analogUnit) => type switch
+    {
+        ChannelType.Digital => DIGITAL_UNIT,
+        ChannelType.Analog when record?.Scaled != true =>
+            string.IsNullOrWhiteSpace(analogUnit) ? VOLTS : analogUnit,
+        _ => null
+    };
+}
+
+/// <summary>Source-generated JSON for <see cref="SessionDeviceMetadata.Channels"/>, so the iOS head's trimmer has nothing to warn about.</summary>
+[JsonSerializable(typeof(List<RecordedChannel>))]
+internal sealed partial class RecordedChannelJson : JsonSerializerContext;

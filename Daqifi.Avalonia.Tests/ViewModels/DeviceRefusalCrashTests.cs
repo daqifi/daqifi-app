@@ -352,7 +352,7 @@ public class DeviceRefusalCrashTests : IDisposable
 
         Assert.False(_viewModel.IsLogging);
         var notification = Assert.Single(_viewModel.NotificationList);
-        Assert.Contains("Nq1-NOCARD", notification.Message);
+        Assert.Contains(DeviceLabels.For(noCard), notification.Message);
         Assert.Contains(missingCard.Message, notification.Message);
     }
 
@@ -393,7 +393,7 @@ public class DeviceRefusalCrashTests : IDisposable
         Assert.True(sdDevice.IsLoggingToSdCard);   // the device object still says so...
         Assert.False(_viewModel.IsLogging);        // ...and the toggle is off anyway.
         Assert.False(_viewModel.IsSdCardLoggingActive);
-        Assert.Contains(_viewModel.NotificationList, n => n.Message.Contains("Nq1-SD"));
+        Assert.Contains(_viewModel.NotificationList, n => n.Message.Contains(DeviceLabels.For(sdDevice)));
     }
 
     /// <summary>
@@ -444,7 +444,7 @@ public class DeviceRefusalCrashTests : IDisposable
 
         var notification = Assert.Single(_viewModel.NotificationList);
         Assert.Contains("Nq1-WIFI", notification.Message);    // what refused
-        Assert.Contains("Nq1-STUCK", notification.Message);   // what could not be put back
+        Assert.Contains(DeviceLabels.For(stubborn), notification.Message);   // what could not be put back
         Assert.Contains("could NOT be put back", notification.Message);
     }
 
@@ -577,10 +577,15 @@ public class DeviceRefusalCrashTests : IDisposable
     /// command on it throws <c>DeviceNotConnectedException</c> from
     /// <c>AbstractStreamingDevice.GetConnectedCoreDevice</c>.
     /// </summary>
+    /// <remarks>
+    /// The messages name a device by its label (<see cref="DeviceLabels.For"/>, issue #816), so the
+    /// test name is also the device's friendly name: the label is then that name, and an assertion
+    /// can look for it.
+    /// </remarks>
     private static DroppableTestDevice AGhostDevice(
         string serialNumber,
         ConnectionType connectionType = ConnectionType.Usb)
-        => new(serialNumber, connectionType);
+        => new(serialNumber, connectionType) { FriendlyName = serialNumber };
 
     // NullDialogService moved to its own file when the notifications suite (#250) needed the same
     // stub; it is in this namespace, so the use above is unchanged.

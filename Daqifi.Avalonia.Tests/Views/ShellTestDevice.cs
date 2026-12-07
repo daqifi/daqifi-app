@@ -29,6 +29,12 @@ internal sealed class ShellTestDevice : AbstractStreamingDevice
 
     public void AttachCore(DaqifiStreamingDevice coreDevice) => CoreDevice = coreDevice;
 
+    /// <summary>
+    /// Takes the Core device away without a disconnect, so the next streaming command throws
+    /// <c>DeviceNotConnectedException</c> while the device still reports what it was doing.
+    /// </summary>
+    public void DetachCore() => CoreDevice = null;
+
     private int _disconnectCalls;
 
     /// <summary>How many times anything called <see cref="Disconnect"/> on this device.</summary>

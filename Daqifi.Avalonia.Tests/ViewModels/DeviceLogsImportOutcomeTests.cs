@@ -51,11 +51,17 @@ public sealed class DeviceLogsImportOutcomeTests : IDisposable
 
     private readonly List<IStreamingDevice> _registered = [];
     private readonly RecordingMessageBox _dialogs = new();
-    private bool _disposed;
+
+    /// <summary>Every pane this test opened, disposed on teardown so it ignores later tests' devices (#833).</summary>
+    private readonly List<DeviceLogsViewModel> _panes = [];
 
     public void Dispose()
     {
-        _disposed = true;
+        foreach (var pane in _panes)
+        {
+            pane.Dispose();
+        }
+
         foreach (var device in _registered)
         {
             try { ConnectionManager.Instance.UnregisterConnectedDevice(device); }
@@ -118,6 +124,84 @@ public sealed class DeviceLogsImportOutcomeTests : IDisposable
         var dialog = Assert.Single(_dialogs.Shown);
         Assert.Equal("Import Failed", dialog.Caption);
         Assert.Equal(dialog.Text, vm.ImportOutcomeMessage);
+    }
+
+    /// <summary>
+    /// Issue #890: the device dropped during the import. The connection-lost notice already
+    /// reports the drop, so the import shows no second dialog. The inline notice still says that
+    /// the connection dropped, and nothing asks for a power cycle.
+    /// </summary>
+    [Fact]
+    public async Task A_failure_from_a_device_that_dropped_shows_no_second_dialog()
+    {
+        var (vm, importer) = await PaneWithOneFile();
+        var device = (RecordingStreamingDevice)vm.SelectedDevice;
+        importer.Failures[TheFile] = new SdCardTransferStalledException(
+            TheFile, bytesReceived: 0, SdCardTransferStallReason.TransportClosed, TimeSpan.FromSeconds(1));
+        importer.OnImport = _ => device.IsConnected = false;
+
+        await vm.ImportFileCommand.ExecuteAsync(vm.DeviceFiles[0]);
+
+        Assert.Empty(_dialogs.Shown);
+        Assert.False(vm.IsBusy);
+        Assert.True(vm.ImportOutcomeIsFailure);
+        Assert.Contains(SdCardFailureClassifier.TRANSPORT_CLOSED_GUIDANCE, vm.ImportOutcomeMessage);
+        Assert.DoesNotContain("Power-cycle", vm.ImportOutcomeMessage, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// The user disconnected the device during the import (#890): no dialog, and the inline notice
+    /// says that the import stopped because the device was disconnected.
+    /// </summary>
+    [Fact]
+    public async Task A_disconnect_by_the_user_says_the_import_stopped_without_a_dialog()
+    {
+        var (vm, importer) = await PaneWithOneFile();
+        var device = (RecordingStreamingDevice)vm.SelectedDevice;
+        importer.Failures[TheFile] = new SdCardImportDisconnectedException(TheFile);
+        importer.OnImport = _ => device.IsConnected = false;
+
+        await vm.ImportFileCommand.ExecuteAsync(vm.DeviceFiles[0]);
+
+        Assert.Empty(_dialogs.Shown);
+        Assert.Contains(SdCardFailureClassifier.DISCONNECTED_DURING_IMPORT_GUIDANCE, vm.ImportOutcomeMessage);
+        Assert.DoesNotContain("lost", vm.ImportOutcomeMessage, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// A failure the drop does not explain keeps its dialog, also when the device is gone. Here
+    /// the download finished, the device then disconnected, and the local save failed: the user
+    /// must still read how to recover from the storage error on the desktop.
+    /// </summary>
+    [Fact]
+    public async Task A_storage_failure_after_the_device_went_away_still_shows_its_dialog()
+    {
+        var (vm, importer) = await PaneWithOneFile();
+        var device = (RecordingStreamingDevice)vm.SelectedDevice;
+        importer.Failures[TheFile] = new IOException("There is not enough space on the disk.");
+        importer.OnImport = _ => device.IsConnected = false;
+
+        await vm.ImportFileCommand.ExecuteAsync(vm.DeviceFiles[0]);
+
+        var dialog = Assert.Single(_dialogs.Shown);
+        Assert.Equal("Import Failed", dialog.Caption);
+    }
+
+    /// <summary>
+    /// The control: the same failure from a device that is still connected has no other dialog
+    /// to speak for it, so the import shows its own.
+    /// </summary>
+    [Fact]
+    public async Task The_same_failure_from_a_connected_device_still_shows_its_dialog()
+    {
+        var (vm, importer) = await PaneWithOneFile();
+        importer.Failures[TheFile] = new SdCardTransferStalledException(
+            TheFile, bytesReceived: 0, SdCardTransferStallReason.TransportClosed, TimeSpan.FromSeconds(1));
+
+        await vm.ImportFileCommand.ExecuteAsync(vm.DeviceFiles[0]);
+
+        var dialog = Assert.Single(_dialogs.Shown);
+        Assert.Equal("Import Failed", dialog.Caption);
     }
 
     /// <summary>
@@ -334,13 +418,8 @@ public sealed class DeviceLogsImportOutcomeTests : IDisposable
         _registered.Add(device);
 
         var importer = new RecordingSessionImporter();
-        var vm = new DeviceLogsViewModel(new RecordingAppLogger(), importer, update =>
-        {
-            if (!_disposed)
-            {
-                update();
-            }
-        }, _dialogs);
+        var vm = new DeviceLogsViewModel(new RecordingAppLogger(), importer, update => update(), _dialogs);
+        _panes.Add(vm);
 
         if (vm.InitialRefreshTask != null)
         {

@@ -70,7 +70,9 @@ public class LiveGraphLegendDeviceLabelTests
         bench.FriendlyName = "Kiln";
 
         Assert.Equal("Kiln", rows[0].DeviceLabel);
-        Assert.Equal(new string?[] { nameof(LegendChannelViewModel.DeviceLabel) }, raised);
+        Assert.Equal(
+            new string?[] { nameof(LegendChannelViewModel.DeviceLabel), nameof(LegendChannelViewModel.ToolTipText) },
+            raised);
 
         rows[0].Dispose();
         bench.FriendlyName = "Oven";
@@ -80,7 +82,8 @@ public class LiveGraphLegendDeviceLabelTests
 
     /// <summary>
     /// A channel whose device is not in the connected list (it is leaving) still gets a short name,
-    /// from the part number and serial the channel holds.
+    /// from the part number and serial the channel holds. The part number gives the type name, so
+    /// the row keeps the name the device had while it was connected (issue #816), not "Nq1 E898".
     /// </summary>
     [Fact]
     public void A_channel_whose_device_has_gone_is_named_from_the_channel()
@@ -88,7 +91,29 @@ public class LiveGraphLegendDeviceLabelTests
         var rows = LegendChannelViewModel.CreateRows(
             [Channel("AI0", FirstSerial, 0), Channel("AI0", SecondSerial, 0)], []);
 
-        Assert.Equal(new[] { "Nq1 E898", "Nq1 0400" }, rows.Select(row => row.DeviceLabel));
+        Assert.Equal(new[] { "Nyquist 1 E898", "Nyquist 1 0400" }, rows.Select(row => row.DeviceLabel));
+    }
+
+    /// <summary>
+    /// The same row names its device the same way before and after the device leaves (issue #816).
+    /// </summary>
+    [Fact]
+    public void A_row_keeps_its_name_when_its_device_leaves()
+    {
+        var bench = new SerialStreamingDevice("COM9")
+        {
+            DeviceSerialNo = FirstSerial, DeviceType = Daqifi.Core.Device.DeviceType.Nyquist1
+        };
+        var other = new SerialStreamingDevice("COM10")
+        {
+            DeviceSerialNo = SecondSerial, DeviceType = Daqifi.Core.Device.DeviceType.Nyquist1
+        };
+        var channels = new IChannel[] { Channel("AI0", FirstSerial, 0), Channel("AI0", SecondSerial, 0) };
+
+        var connected = LegendChannelViewModel.CreateRows(channels, [bench, other]);
+        var gone = LegendChannelViewModel.CreateRows(channels, []);
+
+        Assert.Equal(connected.Select(row => row.DeviceLabel), gone.Select(row => row.DeviceLabel));
     }
 
     [Fact]

@@ -13,7 +13,7 @@ namespace Daqifi.Desktop.Helpers;
 public class EnumDescriptionConverter : IValueConverter
 {
     // @port: Daqifi.Desktop.Helpers.EnumDescriptionConverter.GetEnumDescription
-    private string GetEnumDescription(Enum enumObj)
+    public static string GetEnumDescription(Enum enumObj)
     {
         // Undefined/out-of-range enum values are not named members, so GetField returns null.
         // Fall back to the value's string form rather than dereferencing null.

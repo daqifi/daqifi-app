@@ -128,9 +128,10 @@
 		     card above takes the height that is left, so a status of one, two or three lines
 		     moved the IP row up and down, and a tap aimed at the IP box hit the label or the
 		     status (#783, seen on the Galaxy A16). Three lines hold the longest scan and connect
-		     messages on a 360 dp phone. -->
+		     messages on a 360 dp phone. A larger system font needs more lines, which
+		     Services/FontScale.cs writes into MinHeightStatus (#865). -->
 		<Style Selector="TextBlock.status.noDevice">
-			<Setter Property="MinHeight" Value="54"/>
+			<Setter Property="MinHeight" Value="{DynamicResource MinHeightStatus}"/>
 		</Style>
 
 		<!-- Recording outcome banner: neutral while the samples are being committed, green once
@@ -294,8 +295,29 @@
 					</Grid>
 				</Border>
 
-				<!-- Channel + sample-rate picker: shown once connected, before streaming -->
+				<!-- The rate during a stream (#876). A pick restarts a stream that does not record, at
+				     the new rate. A recording keeps one rate, so the picker is disabled and says why. -->
+				<Grid IsVisible="{Binding IsStreaming}" ColumnDefinitions="Auto,Auto,*"
+				      VerticalAlignment="Center" Margin="0,0,0,10">
+					<TextBlock Grid.Column="0" Text="Rate (Hz):"
+					           VerticalAlignment="Center" FontSize="{DynamicResource FontSizeBody}"
+					           Foreground="{DynamicResource TextSecondary}" Margin="0,0,10,0" />
+					<ComboBox Grid.Column="1" MinWidth="90"
+					          AutomationProperties.Name="Rate (Hz)"
+					          ItemsSource="{Binding AvailableRates}"
+					          SelectedItem="{Binding SampleRate}"
+					          IsEnabled="{Binding !IsRecording}" />
+					<TextBlock Grid.Column="2" Text="Stop recording to change the rate."
+					           IsVisible="{Binding IsRecording}"
+					           VerticalAlignment="Center" TextWrapping="Wrap" Margin="10,0,0,0"
+					           FontSize="{DynamicResource FontSizeCaption}"
+					           Foreground="{DynamicResource TextTertiary}" />
+				</Grid>
+
+				<!-- Channel + sample-rate picker: shown once connected, before streaming. Disabled
+				     while the device starts (#887): a change then would race the start. -->
 				<Border IsVisible="{Binding ShowChannelSelector}"
+				        IsEnabled="{Binding !IsStartingStream}"
 				        Background="{DynamicResource SurfaceRaised}"
 				        BorderBrush="{DynamicResource BorderDim}" BorderThickness="1"
 				        CornerRadius="12" Padding="14,12" Margin="0,0,0,10">
@@ -371,7 +393,11 @@
 			     hides connect. -->
 			<Panel Grid.Row="1" Classes="plotArea" Classes.noDevice="{Binding !IsConnected}"
 			       Margin="0,0,0,10">
-				<views:LivePlot x:Name="Plot" IsVisible="{Binding IsStreaming}" />
+				<!-- The plot draws its own text, so it takes the sizes from the tokens that follow the
+				     Android font size (#865). -->
+				<views:LivePlot x:Name="Plot" IsVisible="{Binding IsStreaming}"
+				                LegendFontSize="{DynamicResource FontSizeCaption}"
+				                AxisFontSize="{DynamicResource FontSizeFootnote}" />
 				<!-- REC badge (#597), at the right of the plot's bottom strip, beside the sample
 				     count. The legend strip is along the top, and nothing covers the traces (#796). -->
 				<Border IsVisible="{Binding IsRecording}"
@@ -395,10 +421,10 @@
 					<StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8">
 						<i:Icon Value="mdi-chart-line-variant" FontSize="34"
 						        Foreground="{DynamicResource TextTertiary}" HorizontalAlignment="Center" />
-						<TextBlock Text="No channels streaming"
+						<TextBlock Text="{Binding PlotPlaceholderTitle}"
 						           FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold"
 						           Foreground="{DynamicResource TextSecondary}" HorizontalAlignment="Center" />
-						<TextBlock Text="Connect a device and start streaming to see live data."
+						<TextBlock Text="{Binding PlotPlaceholderDetail}"
 						           FontSize="{DynamicResource FontSizeCaption}"
 						           Foreground="{DynamicResource TextTertiary}"
 						           HorizontalAlignment="Center" TextAlignment="Center"
@@ -419,14 +445,26 @@
 							        Background="{DynamicResource SurfaceRaised}"
 							        BorderBrush="{DynamicResource BorderDim}" BorderThickness="1"
 							        CornerRadius="12">
-								<StackPanel Spacing="4">
-									<TextBlock Text="{Binding Name}"
-									           FontSize="{DynamicResource FontSizeSubtitle}" FontWeight="SemiBold"
-									           Foreground="{DynamicResource TextPrimary}" />
-									<TextBlock Text="{Binding Detail}"
-									           FontSize="{DynamicResource FontSizeCaption}"
-									           Foreground="{DynamicResource TextTertiary}" />
-								</StackPanel>
+								<!-- The call to action has its own column (#867): on a narrow phone the
+								     address ends with an ellipsis, and the call to action stays. -->
+								<Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+									<StackPanel Spacing="4">
+										<TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis"
+										           FontSize="{DynamicResource FontSizeSubtitle}" FontWeight="SemiBold"
+										           Foreground="{DynamicResource TextPrimary}" />
+										<TextBlock Text="{Binding Detail}" TextTrimming="CharacterEllipsis"
+										           FontSize="{DynamicResource FontSizeCaption}"
+										           Foreground="{DynamicResource TextTertiary}" />
+									</StackPanel>
+									<StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2"
+									            VerticalAlignment="Center">
+										<TextBlock Text="Connect" VerticalAlignment="Center"
+										           FontSize="{DynamicResource FontSizeCaption}" FontWeight="SemiBold"
+										           Foreground="{DynamicResource Accent}" />
+										<i:Icon Value="mdi-chevron-right" FontSize="18" VerticalAlignment="Center"
+										        Foreground="{DynamicResource Accent}" />
+									</StackPanel>
+								</Grid>
 							</Button>
 						</DataTemplate>
 					</ItemsControl.ItemTemplate>
@@ -435,35 +473,40 @@
 
 			<StackPanel Grid.Row="3" Classes="belowPlot" Spacing="8" Margin="0,12,0,0">
 				<!-- Manual IP: AP client-isolation drops broadcast discovery
-				     on many networks; connect directly like the desktop app. -->
-				<TextBlock Text="Or connect by IP (data port 9760):"
-				           FontSize="{DynamicResource FontSizeSmall}"
-				           Foreground="{DynamicResource TextTertiary}" />
-				<!-- The address column stretches to the column's width but stops at 380, so the
-				     box is as wide on a tablet as it needs to be and no wider. It was a * column in
-				     a left-aligned grid, which sizes to its content, so the box grew with every
-				     digit typed (#783). Both widths are fixed now; only the screen sets them. -->
-				<Grid ColumnSpacing="8">
-					<Grid.ColumnDefinitions>
-						<ColumnDefinition Width="*" MaxWidth="380" />
-						<ColumnDefinition Width="90" />
-						<ColumnDefinition Width="Auto" />
-					</Grid.ColumnDefinitions>
-					<!-- Number pad for the address and the port (#589): Number is the pad that has the dot.
-					     Enter (the keyboard's Go key, where it has one) connects and closes the keyboard. -->
-					<TextBox x:Name="ManualIpBox" Grid.Column="0" Text="{Binding ManualIp}"
-					         TextInputOptions.ContentType="Number"
-					         TextInputOptions.ReturnKeyType="Go"
-					         KeyDown="OnManualEntryKeyDown"
-					         PlaceholderText="192.168.1.234" FontSize="{DynamicResource FontSizeBody}" />
-					<TextBox Grid.Column="1" Text="{Binding ManualPort}"
-					         TextInputOptions.ContentType="Digits"
-					         TextInputOptions.ReturnKeyType="Go"
-					         KeyDown="OnManualEntryKeyDown"
-					         FontSize="{DynamicResource FontSizeBody}" />
-					<Button Grid.Column="2" Content="Connect" Theme="{StaticResource AccentPillButton}"
-					        Command="{Binding ManualConnectCommand}" />
-				</Grid>
+				     on many networks; connect directly like the desktop app.
+				     Only while no device is connected (#799): the phone holds one device (#761), so
+				     a second connect has no use, and in portrait the row took about 230 px from the
+				     plot. -->
+				<StackPanel x:Name="ManualConnectRow" Spacing="8" IsVisible="{Binding !IsConnected}">
+					<TextBlock Text="Or connect by IP (data port 9760):"
+					           FontSize="{DynamicResource FontSizeSmall}"
+					           Foreground="{DynamicResource TextTertiary}" />
+					<!-- The address column stretches to the column's width but stops at 380, so the
+					     box is as wide on a tablet as it needs to be and no wider. It was a * column in
+					     a left-aligned grid, which sizes to its content, so the box grew with every
+					     digit typed (#783). Both widths are fixed now; only the screen sets them. -->
+					<Grid ColumnSpacing="8">
+						<Grid.ColumnDefinitions>
+							<ColumnDefinition Width="*" MaxWidth="380" />
+							<ColumnDefinition Width="90" />
+							<ColumnDefinition Width="Auto" />
+						</Grid.ColumnDefinitions>
+						<!-- Number pad for the address and the port (#589): Number is the pad that has the dot.
+						     Enter (the keyboard's Go key, where it has one) connects and closes the keyboard. -->
+						<TextBox x:Name="ManualIpBox" Grid.Column="0" Text="{Binding ManualIp}"
+						         TextInputOptions.ContentType="Number"
+						         TextInputOptions.ReturnKeyType="Go"
+						         KeyDown="OnManualEntryKeyDown"
+						         PlaceholderText="192.168.1.234" FontSize="{DynamicResource FontSizeBody}" />
+						<TextBox Grid.Column="1" Text="{Binding ManualPort}"
+						         TextInputOptions.ContentType="Digits"
+						         TextInputOptions.ReturnKeyType="Go"
+						         KeyDown="OnManualEntryKeyDown"
+						         FontSize="{DynamicResource FontSizeBody}" />
+						<Button Grid.Column="2" Content="Connect" Theme="{StaticResource AccentPillButton}"
+						        Command="{Binding ManualConnectCommand}" />
+					</Grid>
+				</StackPanel>
 
 				<!-- Under the IP row, not above it (#783). The status grows to three lines when a scan
 				     or a connect fails, and above the row it pushed Connect under the tab bar, or
@@ -471,7 +514,7 @@
 				     user is about to tap, and a connect error shows next to the button that caused it. -->
 				<TextBlock Text="{Binding Status}"
 				           Classes="status" Classes.noDevice="{Binding !IsConnected}"
-				           TextWrapping="Wrap" LineHeight="18"
+				           TextWrapping="Wrap" LineHeight="{DynamicResource LineHeightLabel}"
 				           FontSize="{DynamicResource FontSizeLabel}"
 				           Foreground="{DynamicResource TextSecondary}" />
 
@@ -479,16 +522,21 @@
 				     USB-host connector is registered). Connects the attached DAQiFi
 				     over USB-CDC and registers it, lighting up SD offload in the
 				     Storage tab. StatusAmber signals the experimental path.
-				     See docs/mobile-usb-feasibility.md. -->
-				<Button Content="Connect via USB (OTG)"
-				        Command="{Binding ConnectUsbCommand}"
-				        IsVisible="{Binding IsUsbAvailable}"
-				        HorizontalAlignment="Stretch"
-				        HorizontalContentAlignment="Center"
-				        Margin="0,2,0,0" Padding="0,12"
-				        FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold"
-				        Foreground="{DynamicResource Surface}"
-				        Background="{DynamicResource StatusAmber}" CornerRadius="8" />
+				     See docs/mobile-usb-feasibility.md. Hidden while a device is connected,
+				     for the same reason as the IP row (#799). The USB gate is on the outer panel:
+				     a visible panel adds the stack's 8 px spacing even when it is empty, and on a
+				     head with no USB connector the disconnected layout must not change. -->
+				<Panel IsVisible="{Binding IsUsbAvailable}">
+					<Button x:Name="UsbConnectButton" Content="Connect via USB (OTG)"
+					        Command="{Binding ConnectUsbCommand}"
+					        IsVisible="{Binding !IsConnected}"
+					        HorizontalAlignment="Stretch"
+					        HorizontalContentAlignment="Center"
+					        Margin="0,2,0,0" Padding="0,12"
+					        FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold"
+					        Foreground="{DynamicResource Surface}"
+					        Background="{DynamicResource StatusAmber}" CornerRadius="8" />
+				</Panel>
 			</StackPanel>
 		</Grid>
 		</ScrollViewer>

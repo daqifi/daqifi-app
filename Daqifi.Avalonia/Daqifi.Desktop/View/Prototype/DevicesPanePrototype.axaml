@@ -637,6 +637,7 @@
                             <TextBlock Text="NAME" Classes="infoLabel" Margin="0,16,0,6"/>
                             <Border Classes="drawerTextField">
                                 <TextBox Classes="drawerTextBox"
+                                         AutomationProperties.Name="Device name"
                                          MaxLength="{x:Static device:FriendlyNameRule.MaxLength}"
                                          Text="{Binding Shell.PendingFriendlyName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
                             </Border>
@@ -741,7 +742,8 @@
                             </Border>
 
                             <TextBlock Text="FREQUENCY (Hz)" Classes="infoLabel" Margin="0,16,0,6"/>
-                            <!-- Disabled while logging (issue #773): the rate cannot change during a session.
+                            <!-- Disabled while recording (issue #773): the rate cannot change during a session.
+                                 In a live preview a change restarts the preview (#876).
                                  The slider moves through stops (1, 2, 5 ... 10k Hz, then the device maximum);
                                  the box takes any exact rate. -->
                             <Grid ColumnDefinitions="Auto,*"
@@ -768,7 +770,7 @@
                                         VerticalAlignment="Center"
                                         Value="{Binding FrequencySliderPosition, Delay=500}"/>
                             </Grid>
-                            <TextBlock Text="Stop logging to change the rate."
+                            <TextBlock Text="Stop recording to change the rate."
                                        IsVisible="{Binding IsFrequencyLockedByLogging}"
                                        FontSize="11"
                                        Margin="0,4,0,0"
@@ -793,6 +795,15 @@
                                        Text="NETWORK"
                                        Classes="sectionLabel drawerSectionLabel"/>
 
+                            <!-- What the WiFi does now, not the stored settings below (issue #775). -->
+                            <TextBlock Text="{Binding WifiStatusText}"
+                                       AutomationProperties.AutomationId="WifiStatusText"
+                                       IsVisible="{Binding WifiStatusText, Converter={x:Static ObjectConverters.IsNotNull}}"
+                                       Foreground="{DynamicResource TextPrimary}"
+                                       FontSize="12"
+                                       TextWrapping="Wrap"
+                                       Margin="0,0,0,12"/>
+
                             <TextBlock Text="MODE" Classes="infoLabel" Margin="0,0,0,6"/>
                             <!-- divergence: ObjectDataProvider Enum.GetValues → inline enum items -->
                             <ComboBox AutomationProperties.Name="Wi-Fi mode" Theme="{StaticResource DrawerComboBox}"
@@ -809,7 +820,7 @@
                             <TextBlock Text="SECURITY" Classes="infoLabel" Margin="0,14,0,6"/>
                             <!-- divergence: ObjectDataProvider Enum.GetValues → inline enum items -->
                             <ComboBox AutomationProperties.Name="Wi-Fi security" Theme="{StaticResource DrawerComboBox}"
-                                      SelectedItem="{Binding SelectedDevice.NetworkConfiguration.SecurityType}">
+                                      SelectedItem="{Binding Shell.NetworkSecurityType}">
                                 <ComboBox.ItemTemplate>
                                     <DataTemplate>
                                         <TextBlock Text="{Binding Converter={StaticResource EnumDescription}}"/>
@@ -819,17 +830,54 @@
                                 <networkDataModel:WifiSecurityType>WpaPskPhrase</networkDataModel:WifiSecurityType>
                             </ComboBox>
 
+                            <!-- SECURITY, SSID and PASSWORD go through the shell, which checks them as they are
+                                 typed: APPLY stays disabled, and the line below the box says why, while the
+                                 device cannot take a value as typed (issue #700). -->
                             <TextBlock Text="SSID" Classes="infoLabel" Margin="0,14,0,6"/>
                             <Border Classes="drawerTextField">
                                 <TextBox Classes="drawerTextBox"
-                                         Text="{Binding SelectedDevice.NetworkConfiguration.Ssid, Mode=TwoWay}"/>
+                                         AutomationProperties.Name="WiFi network name (SSID)"
+                                         Text="{Binding Shell.NetworkSsid, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
                             </Border>
+                            <StackPanel Orientation="Horizontal"
+                                        Margin="0,6,0,0"
+                                        IsVisible="{Binding Shell.NetworkSsidError, Converter={x:Static ObjectConverters.IsNotNull}}">
+                                <i:Icon Value="mdi-alert-circle-outline"
+                                        FontSize="12"
+                                        Foreground="{DynamicResource StatusRed}"
+                                        VerticalAlignment="Top"
+                                        Margin="0,2,6,0"/>
+                                <TextBlock Text="{Binding Shell.NetworkSsidError}"
+                                           AutomationProperties.AutomationId="NetworkSsidError"
+                                           Foreground="{DynamicResource StatusRed}"
+                                           FontSize="11"
+                                           TextWrapping="Wrap"
+                                           MaxWidth="320"
+                                           VerticalAlignment="Center"/>
+                            </StackPanel>
 
                             <TextBlock Text="PASSWORD" Classes="infoLabel" Margin="0,14,0,6"/>
                             <Border Classes="drawerTextField">
                                 <TextBox Classes="drawerTextBox"
-                                         Text="{Binding SelectedDevice.NetworkConfiguration.Password, Mode=TwoWay}"/>
+                                         AutomationProperties.Name="WiFi password"
+                                         Text="{Binding Shell.NetworkPassword, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
                             </Border>
+                            <StackPanel Orientation="Horizontal"
+                                        Margin="0,6,0,0"
+                                        IsVisible="{Binding Shell.NetworkPasswordError, Converter={x:Static ObjectConverters.IsNotNull}}">
+                                <i:Icon Value="mdi-alert-circle-outline"
+                                        FontSize="12"
+                                        Foreground="{DynamicResource StatusRed}"
+                                        VerticalAlignment="Top"
+                                        Margin="0,2,6,0"/>
+                                <TextBlock Text="{Binding Shell.NetworkPasswordError}"
+                                           AutomationProperties.AutomationId="NetworkPasswordError"
+                                           Foreground="{DynamicResource StatusRed}"
+                                           FontSize="11"
+                                           TextWrapping="Wrap"
+                                           MaxWidth="320"
+                                           VerticalAlignment="Center"/>
+                            </StackPanel>
 
                             <Button Theme="{StaticResource AccentPillButton}"
                                     Content="APPLY NETWORK SETTINGS"
@@ -839,6 +887,15 @@
                                     ToolTip.Tip="{Binding DeviceActionsToolTip}"
                                     ToolTip.ShowOnDisabled="True"
                                     Command="{Binding Shell.UpdateNetworkConfigurationCommand}"/>
+                            <!-- Issue #699: APPLY stops the device's stream, so it is disabled during a run.
+                                 Same shape as the FREQUENCY hint. -->
+                            <TextBlock Text="Stop streaming to change the network settings."
+                                       IsVisible="{Binding Shell.IsDeviceSetupLockedByRun}"
+                                       HorizontalAlignment="Right"
+                                       FontSize="11"
+                                       Margin="0,4,0,0"
+                                       Foreground="{DynamicResource TextSecondary}"
+                                       TextWrapping="Wrap"/>
 
                             <StackPanel Orientation="Horizontal"
                                         Margin="0,10,0,0"
@@ -943,6 +1000,14 @@
                                             IsVisible="{Binding !ShowsFirmwareUpdateButton}"
                                             Command="{Binding Shell.UploadFirmwareCommand}"/>
                                 </Grid>
+                                <!-- Issue #699: an update stops the device's stream and restarts the device,
+                                     so UPDATE (and FLASH WIFI) are disabled during a run. -->
+                                <TextBlock Text="Stop streaming to update the firmware."
+                                           IsVisible="{Binding Shell.IsDeviceSetupLockedByRun}"
+                                           FontSize="11"
+                                           Margin="0,4,0,0"
+                                           Foreground="{DynamicResource TextSecondary}"
+                                           TextWrapping="Wrap"/>
 
                                 <!-- Issue #569: below the button and marked optional, because an empty box
                                      is the usual path - it downloads the newest release. -->
@@ -954,7 +1019,8 @@
                                       ToolTip.ShowOnDisabled="True">
                                     <Border Grid.Column="0" Classes="drawerTextField" Margin="0,0,8,0">
                                         <TextBox Classes="drawerTextBox"
-                                                 PlaceholderText="Leave empty for the newest release"
+                                                 AutomationProperties.Name="Firmware file"
+                                                 PlaceholderText="Newest release if empty"
                                                  Text="{Binding Shell.FirmwareFilePath, Mode=TwoWay}"/>
                                     </Border>
                                     <Button Grid.Column="1"

@@ -37,7 +37,8 @@ namespace Daqifi.Desktop.Migrations;
 /// <c>__EFMigrationsHistory</c>; the next launch retries from a database that still has the table.
 /// Retrying after a partial success is safe for the same reason the missing-table case is: the
 /// statement is idempotent. <c>DatabaseMigrator</c> also copies the file to
-/// <c>*.migration-backup</c> before migrating and restores it if migration throws.</description>
+/// <c>*.migration-backup-&lt;time&gt;</c> before migrating, and keeps that copy if migration throws
+/// (it does not restore it over the live file, #740).</description>
 /// </item>
 /// </list>
 /// <para><b>What <see cref="Down"/> can and cannot do.</b> It recreates the table with the exact

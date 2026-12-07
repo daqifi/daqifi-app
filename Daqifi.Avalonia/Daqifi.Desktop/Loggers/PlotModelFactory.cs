@@ -3,6 +3,7 @@
 // DO NOT manually delete the `// @port:` markers — they link symbols back to
 // the correspondence map.
 
+using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Helpers;
 using OxyPlot;
 using OxyPlot.Annotations;
@@ -47,6 +48,12 @@ public sealed class PlotModelFactory
 
     /// <summary>Key of the minimap's value Y axis.</summary>
     public const string MINIMAP_Y_AXIS_KEY = "MinimapY";
+
+    /// <summary>Title of the analog axis for a session in volts.</summary>
+    public const string ANALOG_AXIS_TITLE = "Analog (V)";
+
+    /// <summary>Title of the analog axis for a session of raw ADC counts (#801).</summary>
+    public const string RAW_COUNTS_AXIS_TITLE = "Analog (raw counts)";
     #endregion
 
     #region Main Plot
@@ -75,7 +82,7 @@ public sealed class PlotModelFactory
             MaximumPadding = 0.1,
             AxisDistance = 5,
             Key = ANALOG_AXIS_KEY,
-            Title = "Analog (V)"
+            Title = ANALOG_AXIS_TITLE
         };
 
         var digitalAxis = new LinearAxis
@@ -147,6 +154,18 @@ public sealed class PlotModelFactory
     }
 
     /// <summary>
+    /// Names the unit of the analog axis: volts, or raw counts for a session whose analog values
+    /// could not be scaled (#801). The tracker reads the axis title, so it follows.
+    /// </summary>
+    public static void LabelAnalogAxis(PlotModel plotModel, bool rawCounts)
+    {
+        if (plotModel.Axes.FirstOrDefault(axis => axis.Key == ANALOG_AXIS_KEY) is { } analogAxis)
+        {
+            analogAxis.Title = rawCounts ? RAW_COUNTS_AXIS_TITLE : ANALOG_AXIS_TITLE;
+        }
+    }
+
+    /// <summary>
     /// Builds a channel's main-plot <see cref="LineSeries"/> and its paired
     /// <see cref="LoggedSeriesLegendItem"/>, selecting the Analog or Digital Y axis from the channel
     /// type. The series carries a <c>(deviceSerialNo, channelName)</c> tag the viewport code keys on,
@@ -164,6 +183,11 @@ public sealed class PlotModelFactory
     /// </param>
     /// <param name="plotModel">The live main plot model the legend item invalidates on visibility changes.</param>
     /// <param name="databaseLogger">Logger the legend item uses to sync minimap series visibility, or null to skip that sync.</param>
+    /// <param name="deviceLabel">
+    /// The device label the legend and the tracker show ("Nyquist 1 E898", issue #836): the label
+    /// the session stored, or one made from the stored name and serial
+    /// (<see cref="DeviceLabels.ForStored"/>). Null makes it from the serial alone.
+    /// </param>
     /// <returns>The configured series and its legend item.</returns>
     // @port: Daqifi.Desktop.Logger.PlotModelFactory.CreateChannelSeries
     public (LineSeries series, LoggedSeriesLegendItem legendItem) CreateChannelSeries(
@@ -172,11 +196,12 @@ public sealed class PlotModelFactory
         ChannelType type,
         string color,
         PlotModel plotModel,
-        DatabaseLogger? databaseLogger)
+        DatabaseLogger? databaseLogger,
+        string? deviceLabel = null)
     {
-        var serialSuffix = deviceSerialNo?.Length > 4
-            ? $"...{deviceSerialNo[^4..]}"
-            : deviceSerialNo;
+        deviceLabel ??= DeviceLabels.ForStored(null, deviceSerialNo);
+        // The label goes into a format string, so a brace in a stored name must not read as a placeholder.
+        var trackerLabel = deviceLabel.Replace("{", "{{").Replace("}", "}}");
 
         var newLineSeries = new LineSeries
         {
@@ -184,7 +209,7 @@ public sealed class PlotModelFactory
             Tag = (deviceSerialNo, channelName),
             Color = ChannelSeriesColor.ParseOrFallback(color),
             IsVisible = true,
-            TrackerFormatString = $"{channelName} ({serialSuffix})\n{{1}}: {{2}}\n{{3}}: {{4:0.######}}"
+            TrackerFormatString = $"{channelName} ({trackerLabel})\n{{1}}: {{2}}\n{{3}}: {{4:0.######}}"
         };
 
         var legendItem = new LoggedSeriesLegendItem(
@@ -195,7 +220,10 @@ public sealed class PlotModelFactory
             newLineSeries.IsVisible,
             newLineSeries,
             plotModel,
-            databaseLogger);
+            databaseLogger)
+        {
+            DeviceLabel = deviceLabel
+        };
 
         newLineSeries.YAxisKey = type switch
         {
@@ -233,6 +261,9 @@ public sealed class PlotModelFactory
         {
             Position = AxisPosition.Bottom,
             Key = MINIMAP_TIME_AXIS_KEY,
+            // The axes only place the overview; the main plot above has the labels. A visible axis
+            // drew its labels into the 4 px margin, where only a clipped digit showed (issue #836).
+            IsAxisVisible = false,
             TickStyle = TickStyle.None,
             MajorGridlineStyle = LineStyle.None,
             MinorGridlineStyle = LineStyle.None,
@@ -246,6 +277,7 @@ public sealed class PlotModelFactory
         {
             Position = AxisPosition.Left,
             Key = MINIMAP_Y_AXIS_KEY,
+            IsAxisVisible = false,
             TickStyle = TickStyle.None,
             MajorGridlineStyle = LineStyle.None,
             MinorGridlineStyle = LineStyle.None,

@@ -30,6 +30,26 @@ public class DeviceLabelsTests
         string? friendlyName, string? typeName, string? serial, string expected) =>
         Assert.Equal(expected, DeviceLabels.Compose(friendlyName, typeName, serial));
 
+    /// <summary>
+    /// A logged session's label (issue #836): from the stored part number and the stored serial, in
+    /// the same hex form as the live label, so Logged Data says "Nyquist 1 E898", not "...4104".
+    /// </summary>
+    [Theory]
+    [InlineData("Nq1", BenchSerial, "Nyquist 1 E898")]
+    [InlineData("nq2", BenchSerial, "Nyquist 2 E898")]
+    // A pre-Core-2.0 SD import stored the hex text, which shows unchanged.
+    [InlineData("Nq1", "7E2815916200E898", "Nyquist 1 E898")]
+    // A name that is not a part number (an SD log's device name, a WiFi host name) stays.
+    [InlineData("Nyquist 1", BenchSerial, "Nyquist 1 E898")]
+    [InlineData("DAQiFi-95AC", BenchSerial, "DAQiFi-95AC E898")]
+    [InlineData(null, BenchSerial, "Device E898")]
+    [InlineData("Nq1", null, "Nyquist 1")]
+    [InlineData(null, null, "Device")]
+    [InlineData("", "", "Device")]
+    public void A_stored_device_is_labelled_by_its_type_and_hex_serial_tail(
+        string? deviceName, string? serial, string expected) =>
+        Assert.Equal(expected, DeviceLabels.ForStored(deviceName, serial));
+
     [Theory]
     [InlineData(DeviceType.Nyquist1, "Nyquist 1")]
     [InlineData(DeviceType.Nyquist2, "Nyquist 2")]

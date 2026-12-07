@@ -173,7 +173,82 @@ public class ConnectionDialogSerialConnectErrorTests : IDisposable
         Assert.Null(GetPrivateField(viewModel.Value, "_serialFinder"));
     }
 
+    /// <summary>
+    /// Issue #885: when another program has the port open, the message names it instead of guessing.
+    /// </summary>
+    [Fact]
+    public async Task A_port_held_by_another_program_names_that_program()
+    {
+        using var viewModel = CreateViewModel();
+        BlockUsbConnects();
+        ConnectAsIfCatHeldThePort(viewModel.Value);
+
+        await ConnectSerialAsync(viewModel.Value, new SerialStreamingDevice("COM-TEST-A"));
+
+        Assert.Equal(
+            "Could not connect to 'COM-TEST-A'. cat has this port open. Close it, then connect again.",
+            viewModel.Value.SerialConnectError);
+    }
+
+    /// <summary>
+    /// Issue #816: the error names the device as its row in the list does. A board whose type and
+    /// serial discovery reported is listed as "Nyquist 1 E898", so the error says that, not the part
+    /// number ("Nq1") that the device's <c>Name</c> still holds.
+    /// </summary>
+    [Fact]
+    public async Task The_error_names_the_device_as_its_row_does()
+    {
+        using var viewModel = CreateViewModel();
+        BlockUsbConnects();
+        ConnectAsIfCatHeldThePort(viewModel.Value);
+        var device = new SerialStreamingDevice("COM-TEST-A", "Nq1", "9090539562006014104", "3.9.1")
+        {
+            DeviceType = Daqifi.Core.Device.DeviceType.Nyquist1
+        };
+
+        await ConnectSerialAsync(viewModel.Value, device);
+
+        Assert.Equal("Nyquist 1 E898", device.DiscoveryLabel);
+        Assert.Equal(
+            "Could not connect to 'Nyquist 1 E898'. cat has this port open. Close it, then connect again.",
+            viewModel.Value.SerialConnectError);
+    }
+
+    /// <summary>The Manual USB tab's half of <see cref="A_port_held_by_another_program_names_that_program"/>.</summary>
+    [Fact]
+    public async Task A_manual_port_held_by_another_program_names_that_program()
+    {
+        using var viewModel = CreateViewModel();
+        BlockUsbConnects();
+        ConnectAsIfCatHeldThePort(viewModel.Value);
+        SetPrivateField(viewModel.Value, "_isPortAvailable", (Func<string, bool>)(_ => true));
+        viewModel.Value.ManualPortName = "COM-TEST-MANUAL";
+
+        await viewModel.Value.ConnectManualSerialCommand.ExecuteAsync(null);
+
+        Assert.Equal(
+            "Could not connect to 'COM-TEST-MANUAL'. cat has this port open. Close it, then connect again.",
+            viewModel.Value.ManualPortError);
+    }
+
     #region Harness
+    /// <summary>
+    /// Replaces the dialog's connect with the device's own <c>Connect</c>, run with a process lister
+    /// that reports <c>cat</c> on the port. The device's holder check refuses before any open, so no
+    /// port is touched, and the device keeps the reason in <c>LastConnectError</c> as it does in the app.
+    /// </summary>
+    private static void ConnectAsIfCatHeldThePort(ConnectionDialogViewModel viewModel) =>
+        SetPrivateField(
+            viewModel,
+            "_connectDevice",
+            (Func<IStreamingDevice, Task<ConnectionAttemptResult>>)(device =>
+            {
+                var serial = (SerialStreamingDevice)device;
+                serial.FindOtherPortHolders = _ => ["cat"];
+                Assert.False(serial.Connect());
+                return Task.FromResult(new ConnectionAttemptResult(device, DAQiFiConnectionStatus.Error));
+            }));
+
     /// <summary>
     /// Makes <c>ConnectionManager.Connect</c> refuse USB connects and report <c>Error</c> without
     /// opening anything, by claiming a firmware update is in flight.

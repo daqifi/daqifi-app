@@ -5,23 +5,53 @@
 
 using Avalonia.Media;
 using Avalonia.Media.Immutable;
+using ChannelType = Daqifi.Core.Channel.ChannelType;
 
 namespace Daqifi.Desktop.Channel;
 
 // @port: Daqifi.Desktop.Channel.ChannelColorManager
 public class ChannelColorManager
 {
-    #region Private Data
-
-    private int _colorCount;
-
-    #endregion
-
     #region Properties
 
     /// <summary>
+    /// The entry of <see cref="Defaults"/> that digital channel 0 takes. Analog input n takes
+    /// entry n, so the 16 analog and 16 digital channels of a Nyquist all have different colours.
+    /// </summary>
+    internal const int DIGITAL_FIRST_COLOR = 16;
+
+    /// <summary>
+    /// The palette colours a channel can be born with, in the order <see cref="ColorFor"/> gives
+    /// them out: the first 16 for the analog inputs, then 16 for the digital channels. These are
+    /// the 32 palette colours with a contrast of at least 3:1 against the dark
+    /// <c>SurfaceRaised</c> (#171A20), where the live plot draws each legend name and value in the
+    /// channel colour (#863). The darker purples, indigos, browns and greys stay in the palette
+    /// for the user to pick, but no channel gets one by default. AI0 to AI3 keep red, blue, green
+    /// and orange. A device with more than 16 analog inputs wraps round.
+    /// </summary>
+    private static readonly string[] DefaultOrder =
+    [
+        // Analog inputs 0 to 15: the 700 entries of the palette that are legible, with a lighter
+        // entry where the 700 entry is not (AI4 purple, AI7 indigo, AI8 pink, AI12 deep purple).
+        MaterialColors.Red700, MaterialColors.Blue700, MaterialColors.Green700, MaterialColors.Orange700,
+        MaterialColors.BlueGrey500, MaterialColors.Teal700, MaterialColors.DeepOranage700, MaterialColors.Blue500,
+        MaterialColors.Pink500, MaterialColors.LightGreen700, MaterialColors.Cyan700, MaterialColors.Amber700,
+        MaterialColors.Grey500, MaterialColors.LightBlue700, MaterialColors.Lime700, MaterialColors.Yellow700,
+        // Digital channels 0 to 15: the other legible entries.
+        MaterialColors.Purple300, MaterialColors.Red500, MaterialColors.Green500, MaterialColors.Orange500,
+        MaterialColors.Indigo300, MaterialColors.Teal500, MaterialColors.DeepOranage500, MaterialColors.Pink300,
+        MaterialColors.LightGreen500, MaterialColors.Cyan500, MaterialColors.Amber500, MaterialColors.DeepPurple300,
+        MaterialColors.LightBlue500, MaterialColors.Lime500, MaterialColors.Yellow500, MaterialColors.Brown300,
+    ];
+
+    /// <summary>
+    /// The <see cref="Brushes"/> instances of <see cref="DefaultOrder"/>, in that order.
+    /// </summary>
+    internal IReadOnlyList<IBrush> Defaults { get; }
+
+    /// <summary>
     /// The one channel palette: every new channel is born with one of these
-    /// (<see cref="NewColor"/>), and the channel settings drawer offers exactly these as its
+    /// (<see cref="ColorFor"/>), and the channel settings drawer offers exactly these as its
     /// swatches (<c>ChannelsPaneViewModel.Palette</c>), so the drawer can always mark the
     /// channel's current colour (issue #430).
     /// </summary>
@@ -69,7 +99,14 @@ public class ChannelColorManager
         new ImmutableSolidColorBrush(Color.Parse(MaterialColors.Yellow500)),
         new ImmutableSolidColorBrush(Color.Parse(MaterialColors.Brown500)),
         new ImmutableSolidColorBrush(Color.Parse(MaterialColors.BlueGrey500)),
-        new ImmutableSolidColorBrush(Color.Parse(MaterialColors.Grey500))
+        new ImmutableSolidColorBrush(Color.Parse(MaterialColors.Grey500)),
+        // 300-shade entries (#863) — legible on the dark card where the 500 and 700 entries of
+        // these hues are not, so the 32 channels of a Nyquist each get a legible default
+        new ImmutableSolidColorBrush(Color.Parse(MaterialColors.Purple300)),
+        new ImmutableSolidColorBrush(Color.Parse(MaterialColors.Indigo300)),
+        new ImmutableSolidColorBrush(Color.Parse(MaterialColors.Pink300)),
+        new ImmutableSolidColorBrush(Color.Parse(MaterialColors.DeepPurple300)),
+        new ImmutableSolidColorBrush(Color.Parse(MaterialColors.Brown300))
     ];
 
     #endregion
@@ -77,25 +114,26 @@ public class ChannelColorManager
     #region Singleton Constructor / Initalization
     private static readonly ChannelColorManager _instance = new();
 
-    /// <summary>
-    /// Only <see cref="Instance"/> and tests make one. A test's own instance keeps its counter away
-    /// from the channels other tests build, and <paramref name="colorCount"/> lets it start next to
-    /// the overflow point.
-    /// </summary>
-    internal ChannelColorManager(int colorCount = 0) => _colorCount = colorCount;
+    private ChannelColorManager() =>
+        Defaults = [.. DefaultOrder.Select(hex => Brushes.Single(b => ((ISolidColorBrush)b).Color == Color.Parse(hex)))];
 
     // @port: Daqifi.Desktop.Channel.ChannelColorManager.Instance
     public static ChannelColorManager Instance => _instance;
 
     #endregion
 
+    /// <summary>
+    /// The default colour of input <paramref name="index"/> of type <paramref name="type"/>: the
+    /// same for that input on every device, every connect, the live graph, every recorded session
+    /// and every SD import (#863). Upstream's <c>NewColor</c> took the next entry of one counter
+    /// for the whole process, so AI0 was red in a live session and blue in the SD import that
+    /// followed it. Past the end of <see cref="Defaults"/> the entries wrap round.
+    /// </summary>
     // @port: Daqifi.Desktop.Channel.ChannelColorManager.NewColor
-    public IBrush NewColor()
+    public IBrush ColorFor(ChannelType type, int index)
     {
-        // Channels are built on the UI thread and by the SD importer's background work at the same
-        // time, so the counter is claimed atomically. As uint it never goes negative: an int counter
-        // wraps to int.MinValue after int.MaxValue calls, and a negative modulo is not an index.
-        var count = unchecked((uint)Interlocked.Increment(ref _colorCount) - 1u);
-        return Brushes[count % (uint)Brushes.Length];
+        var entry = (type == ChannelType.Digital ? DIGITAL_FIRST_COLOR : 0) + (long)index;
+        var length = Defaults.Count;
+        return Defaults[(int)(((entry % length) + length) % length)];
     }
 }

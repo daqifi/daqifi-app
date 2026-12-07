@@ -8,6 +8,7 @@ using System.ComponentModel;
 using System.Globalization;
 using System.Text;
 using Avalonia;
+using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input.Platform; // Avalonia 12: IClipboard.SetTextAsync is an extension method
 using Avalonia.Threading;
@@ -16,10 +17,12 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Device;
+using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Loggers;
 using Daqifi.Desktop.Models;
 using Daqifi.Core.Device.SdCard;
+using Daqifi.Core.Firmware;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -49,7 +52,7 @@ public enum SdCardState
 }
 
 // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel
-public partial class DeviceLogsViewModel : ObservableObject
+public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 {
     private readonly IAppLogger _logger;
     private readonly ISdCardSessionImporter? _importerOverride;
@@ -62,6 +65,7 @@ public partial class DeviceLogsViewModel : ObservableObject
     private IStreamingDevice? _connectivityWatchedDevice;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasWifiRefreshPrompt))]
     private bool _isBusy;
 
     // A refresh, an import and an import-all can overlap (on different devices, say), so busy is a
@@ -103,12 +107,16 @@ public partial class DeviceLogsViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(HasSdCardError))]
     [NotifyPropertyChangedFor(nameof(HasSdCardBusy))]
     [NotifyPropertyChangedFor(nameof(SdCardStatusLine))]
+    [NotifyPropertyChangedFor(nameof(SdCardStatusCaption))]
+    [NotifyPropertyChangedFor(nameof(HasWifiRefreshPrompt))]
+    [NotifyPropertyChangedFor(nameof(ConnectionTypeMessage))]
     private SdCardState _sdCardState = SdCardState.Unknown;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasSdCardError))]
     [NotifyPropertyChangedFor(nameof(HasSdCardBusy))]
     [NotifyPropertyChangedFor(nameof(SdCardStatusLine))]
+    [NotifyPropertyChangedFor(nameof(SdCardStatusCaption))]
     private string _sdCardErrorMessage = string.Empty;
 
     /// <summary>
@@ -194,12 +202,58 @@ public partial class DeviceLogsViewModel : ObservableObject
     // alone: IsConnected must be checked because a device can drop mid-session (silently over
     // WiFi) while still selected — a non-null-but-disconnected Core would otherwise pass the
     // GetConnectedCoreDevice null-guard and run SD ops against a dead transport.
-    // Capture SelectedDevice into the pattern local `device` so it is read exactly once — the
-    // observable property is nullable and could flip to null between two reads under
-    // selection/disconnect reentrancy (Qodo "SelectedDevice double-read race").
-    public bool CanAccessSdCard =>
-        SelectedDevice is { IsConnected: true } device &&
-        device.ConnectionType is ConnectionType.Usb or ConnectionType.Wifi;
+    // Over WiFi only on a firmware without the WiFi SD defect (#857, SdOverWifiIsSafe).
+    // SelectedDevice is read exactly once and passed on — the observable property is nullable and
+    // could flip to null between two reads under selection/disconnect reentrancy (Qodo
+    // "SelectedDevice double-read race").
+    public bool CanAccessSdCard => CanAccessSdCardOf(SelectedDevice);
+
+    private static bool CanAccessSdCardOf(IStreamingDevice? device) =>
+        device is { IsConnected: true } &&
+        (device.ConnectionType == ConnectionType.Usb ||
+         device.ConnectionType == ConnectionType.Wifi && SdOverWifiIsSafe(device.DeviceVersion));
+
+    /// <summary>
+    /// The newest device firmware on which an SD listing over WiFi makes the board's WiFi refuse
+    /// TCP connections until its power is cycled (#857). The root cause is in the firmware:
+    /// daqifi-nyquist-firmware#1380 and daqifi-nyquist-firmware#881. Move this when a firmware
+    /// with the fix ships.
+    /// </summary>
+    internal const string LastFirmwareWithWifiSdDefect = "3.9.1";
+
+    /// <summary>
+    /// True when the app may send SD commands over WiFi to a device with this firmware version:
+    /// only a version newer than <see cref="LastFirmwareWithWifiSdDefect"/>. A missing or
+    /// unparseable version is false, because that is the safe side.
+    /// </summary>
+    internal static bool SdOverWifiIsSafe(string? firmwareVersion) =>
+        FirmwareVersion.TryParse(firmwareVersion, out var version) &&
+        FirmwareVersion.TryParse(LastFirmwareWithWifiSdDefect, out var lastAffected) &&
+        version > lastAffected;
+
+    /// <summary>
+    /// True when the selected device is connected over WiFi on a firmware with the WiFi SD defect
+    /// (<see cref="SdOverWifiIsSafe"/>), so the pane tells the user to connect by USB (#857).
+    /// </summary>
+    public bool NeedsUsbForSdCard =>
+        SelectedDevice is { IsConnected: true, ConnectionType: ConnectionType.Wifi } device &&
+        !SdOverWifiIsSafe(device.DeviceVersion);
+
+    /// <summary>
+    /// True when the app lists the card without a user action: on selection, and when the list goes
+    /// stale. Only over USB (#815). Each listing sends <c>SD:ENAble</c>, and <c>SD:ENAble</c> while a
+    /// WiFi reply is stalled is a known trigger for the board's WiFi going mute (daqifi-core#977,
+    /// daqifi-nyquist-firmware#881). Over WiFi the card is listed only when the user asks.
+    /// </summary>
+    private bool ListsAutomatically => CanAccessSdCard && SelectedDevice is { ConnectionType: ConnectionType.Usb };
+
+    /// <summary>
+    /// True when a WiFi device is connected and its card was not listed yet, so the pane asks the
+    /// user to refresh (#815). Not while an operation runs: the busy overlay says what is happening.
+    /// </summary>
+    public bool HasWifiRefreshPrompt =>
+        CanAccessSdCard && SelectedDevice is { ConnectionType: ConnectionType.Wifi } &&
+        SdCardState == SdCardState.Unknown && !IsBusy;
 
     /// <summary>True when the device has an OK SD card but no log files on it.</summary>
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.HasNoFiles
@@ -228,12 +282,18 @@ public partial class DeviceLogsViewModel : ObservableObject
     // Kept consistent with CanAccessSdCard: a selected-but-disconnected device reports the drop
     // rather than a misleading "SD Card Access Available" (Qodo "Report disconnected devices
     // accurately"). The switch reads SelectedDevice exactly once (no double-read race).
+    // Kept consistent with the SD state too (#815): "SD Card Access Available" beside an SD card
+    // error, a missing card or a busy device contradicts the status line next to it.
+    // And with the gate (#857): a WiFi device on a firmware with the WiFi SD defect has no access.
     public string ConnectionTypeMessage => SelectedDevice switch
     {
         null => string.Empty,
         { IsConnected: false } => "Device disconnected - reconnect to access the SD card",
-        { ConnectionType: ConnectionType.Usb } => "USB Connected - SD Card Access Available",
-        _ => "WiFi Connected - SD Card Access Available",
+        { ConnectionType: var type } device =>
+            (type == ConnectionType.Usb ? "USB Connected" : "WiFi Connected") +
+            (CanAccessSdCardOf(device) && SdCardState is SdCardState.Ok or SdCardState.Unknown
+                ? " - SD Card Access Available"
+                : string.Empty),
     };
 
     /// <summary>
@@ -243,15 +303,26 @@ public partial class DeviceLogsViewModel : ObservableObject
     /// would keep advertising a stale "SD card OK · N files" beside its disconnect message.
     /// </summary>
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.SdCardStatusLine
-    public string SdCardStatusLine => !CanAccessSdCard ? string.Empty : SdCardState switch
+    public string SdCardStatusLine => SdCardStatus.Length == 0 ? string.Empty : $" · {SdCardStatus}";
+
+    /// <summary>
+    /// The SD card status for a view that puts it on its own line (the phone, #850): no leading
+    /// " · ", and empty while a state card shows (error, no card, busy), because that card already
+    /// says it (#853). It changes only when <see cref="SdCardStatusLine"/> does, so it is raised
+    /// beside it.
+    /// </summary>
+    public string SdCardStatusCaption =>
+        HasSdCardError || HasSdCardNotPresent || HasSdCardBusy ? string.Empty : SdCardStatus;
+
+    private string SdCardStatus => !CanAccessSdCard ? string.Empty : SdCardState switch
     {
         SdCardState.Ok =>
-            $" · SD card OK · {DeviceFiles?.Count ?? 0} {(DeviceFiles?.Count == 1 ? "file" : "files")}",
-        SdCardState.NotPresent => " · No SD card installed",
+            $"SD card OK · {DeviceFiles?.Count ?? 0} {(DeviceFiles?.Count == 1 ? "file" : "files")}",
+        SdCardState.NotPresent => "No SD card installed",
         SdCardState.Error =>
-            $" · SD card error{(!string.IsNullOrEmpty(SdCardErrorMessage) ? $": {SdCardErrorMessage}" : string.Empty)}",
+            $"SD card error{(!string.IsNullOrEmpty(SdCardErrorMessage) ? $": {SdCardErrorMessage}" : string.Empty)}",
         // No "error" wording here: the card is fine and the guidance panel carries the detail.
-        SdCardState.Busy => " · SD card unavailable while the device is busy",
+        SdCardState.Busy => "SD card unavailable while the device is busy",
         _ => string.Empty
     };
 
@@ -309,15 +380,42 @@ public partial class DeviceLogsViewModel : ObservableObject
 
         RefreshFilesCommand = new AsyncRelayCommand(RefreshFilesAsync, () => CanAccessSdCard);
 
-        ConnectionManager.Instance.PropertyChanged += (s, e) =>
+        ConnectionManager.Instance.PropertyChanged += OnConnectionManagerPropertyChanged;
+        try
         {
-            if (e.PropertyName == "ConnectedDevices")
-            {
-                UpdateConnectedDevices();
-            }
-        };
+            UpdateConnectedDevices();
+        }
+        catch
+        {
+            // The mobile pane retries a failed build with a new instance; this one must not stay
+            // subscribed (#833).
+            Dispose();
+            throw;
+        }
+    }
 
-        UpdateConnectedDevices();
+    private bool _disposed;
+
+    private void OnConnectionManagerPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (!_disposed && e.PropertyName == "ConnectedDevices")
+        {
+            UpdateConnectedDevices();
+        }
+    }
+
+    /// <summary>
+    /// Detaches this pane from <c>ConnectionManager</c> and from the selected device. Both outlive
+    /// the pane, so without this a pane that is gone still selects new devices and lists their SD
+    /// cards (#833).
+    /// </summary>
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+
+        ConnectionManager.Instance.PropertyChanged -= OnConnectionManagerPropertyChanged;
+        WatchSelectedDeviceConnectivity(null);
     }
 
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.OnDeviceFilesCollectionChanged
@@ -326,6 +424,7 @@ public partial class DeviceLogsViewModel : ObservableObject
         OnPropertyChanged(nameof(HasNoFiles));
         OnPropertyChanged(nameof(HasFiles));
         OnPropertyChanged(nameof(SdCardStatusLine));
+        OnPropertyChanged(nameof(SdCardStatusCaption));
     }
 
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.UpdateConnectedDevices
@@ -333,6 +432,9 @@ public partial class DeviceLogsViewModel : ObservableObject
     {
         void Update()
         {
+            // Queued before Dispose, run after it: the pane is gone (review of #834).
+            if (_disposed) return;
+
             // Reconcile in place rather than Clear() + re-add (issue #410). The DEVICE combo binds
             // SelectedItem two-way, so a Clear() empties its items and it writes null back into
             // SelectedDevice — after which the fallback below replaced the user's choice with the
@@ -400,7 +502,7 @@ public partial class DeviceLogsViewModel : ObservableObject
 
         if (value != null)
         {
-            if (CanAccessSdCard)
+            if (ListsAutomatically)
             {
                 InitialRefreshTask = RefreshFilesAsync();
             }
@@ -481,7 +583,9 @@ public partial class DeviceLogsViewModel : ObservableObject
     private void OnSelectedDeviceConnectivityChanged(object? sender, PropertyChangedEventArgs e)
     {
         var everything = string.IsNullOrEmpty(e.PropertyName);
-        var connectivity = everything || e.PropertyName == nameof(IStreamingDevice.IsConnected);
+        // The firmware version moves the gate too: over WiFi it decides SD access (#857).
+        var connectivity = everything ||
+                           e.PropertyName is nameof(IStreamingDevice.IsConnected) or nameof(IStreamingDevice.DeviceVersion);
         // An SD session starting or stopping, or the mode leaving Log to Device, changes what is on
         // the card, so the list on screen is no longer the card's (#780).
         var sdActivity = everything ||
@@ -499,6 +603,10 @@ public partial class DeviceLogsViewModel : ObservableObject
 
         void Apply()
         {
+            // Check again when the queued work runs: the selection can move, or the pane can be
+            // disposed (which clears the watched device), between the event and this (review of #834).
+            if (!ReferenceEquals(sender, _connectivityWatchedDevice)) return;
+
             if (connectivity) { RaiseSdGateChanged(); }
             if (sdActivity) { MarkFilesStale(); }
         }
@@ -586,7 +694,8 @@ public partial class DeviceLogsViewModel : ObservableObject
     }
 
     /// <summary>
-    /// Refreshes the list if it is stale, on screen, and the device can list its card now.
+    /// Refreshes the list if it is stale, on screen, and the device can list its card now. Over
+    /// WiFi it drops the stale list and shows the refresh prompt instead (#815).
     /// </summary>
     /// <remarks>
     /// Never while the device logs or streams: the SD card and the stream share the device's SPI
@@ -608,6 +717,17 @@ public partial class DeviceLogsViewModel : ObservableObject
             return;
         }
 
+        if (!ListsAutomatically)
+        {
+            // Over WiFi the card is not listed on its own (#815). A list that is out of date is
+            // dropped instead, so the pane asks for a refresh rather than show the old files.
+            _filesStale = false;
+            SdCardState = SdCardState.Unknown;
+            SdCardErrorMessage = string.Empty;
+            DeviceFiles.Clear();
+            return;
+        }
+
         StaleRefreshTask = RefreshFilesAsync();
     }
 
@@ -619,11 +739,14 @@ public partial class DeviceLogsViewModel : ObservableObject
         OnPropertyChanged(nameof(HasSdCardError));
         OnPropertyChanged(nameof(HasSdCardBusy));
         OnPropertyChanged(nameof(HasFiles));
+        OnPropertyChanged(nameof(HasWifiRefreshPrompt));
+        OnPropertyChanged(nameof(NeedsUsbForSdCard));
         OnPropertyChanged(nameof(ConnectionTypeMessage));
         // SdCardStatusLine is now gated on CanAccessSdCard too, so re-raise it when the gate
         // flips (on close via the state reset below it also re-raises through SdCardState;
         // this covers the gate OPENING on reconnect, where no state change occurs).
         OnPropertyChanged(nameof(SdCardStatusLine));
+        OnPropertyChanged(nameof(SdCardStatusCaption));
         RefreshFilesCommand.NotifyCanExecuteChanged();
 
         // When SD is no longer accessible (e.g. the selected device disconnected), drop the now-stale
@@ -642,8 +765,7 @@ public partial class DeviceLogsViewModel : ObservableObject
     internal async Task RefreshFilesAsync()
     {
         var device = SelectedDevice;
-        if (device is not { IsConnected: true } ||
-            device.ConnectionType is not (ConnectionType.Usb or ConnectionType.Wifi))
+        if (!CanAccessSdCardOf(device))
         {
             return;
         }
@@ -726,29 +848,55 @@ public partial class DeviceLogsViewModel : ObservableObject
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.CopyDiagnosticInfo
     private async Task CopyDiagnosticInfoAsync()
     {
-        var sb = new StringBuilder();
-        sb.AppendLine($"Device Serial: {(SelectedDevice is null ? "N/A" : DeviceSerials.ToDisplay(SelectedDevice.DeviceSerialNo))}");
-        sb.AppendLine($"Firmware Version: {SelectedDevice?.DeviceVersion ?? "N/A"}");
-        sb.AppendLine($"Connection Type: {SelectedDevice?.ConnectionType}");
-        sb.AppendLine($"SD Card State: {SdCardState}");
-        if (!string.IsNullOrEmpty(SdCardErrorMessage))
-        {
-            sb.AppendLine($"Error: {SdCardErrorMessage}");
-        }
-
         try
         {
-            // WPF Clipboard.SetText → async TopLevel clipboard owned by the app main window.
-            if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime { MainWindow: { } main }
-                && main.Clipboard is { } clipboard)
+            // WPF Clipboard.SetText → async clipboard of the TopLevel that shows the app.
+            if (TopLevel.GetTopLevel(ClipboardHost(Application.Current?.ApplicationLifetime))?.Clipboard is { } clipboard)
             {
-                await clipboard.SetTextAsync(sb.ToString());
+                await clipboard.SetTextAsync(DiagnosticInfo());
+            }
+            else
+            {
+                _logger.Warning("Failed to copy diagnostic info: the app has no clipboard to copy to");
             }
         }
         catch (Exception ex)
         {
             _logger.Warning($"Failed to copy diagnostic info to clipboard: {ex.Message}");
         }
+    }
+
+    /// <summary>
+    /// The control whose TopLevel owns the clipboard: the main window on the desktop, the main view
+    /// on a phone. The phone runs under <see cref="ISingleViewApplicationLifetime"/>, which has no
+    /// main window, so Copy diagnostics copied nothing there before (#853). The lifetime interfaces
+    /// cannot be implemented outside Avalonia and the test project runs no Avalonia platform, so no
+    /// unit test reaches this; the phone copy is checked on a device.
+    /// </summary>
+    private static Control? ClipboardHost(IApplicationLifetime? lifetime) => lifetime switch
+    {
+        IClassicDesktopStyleApplicationLifetime { MainWindow: { } main } => main,
+        ISingleViewApplicationLifetime { MainView: { } view } => view,
+        _ => null,
+    };
+
+    /// <summary>
+    /// The text Copy diagnostics puts on the clipboard. The connection type is written as the UI
+    /// writes it ("WiFi", "USB"), from the enum's description (#853): this text goes into support
+    /// emails beside screenshots of the app.
+    /// </summary>
+    internal string DiagnosticInfo()
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine($"Device Serial: {(SelectedDevice is null ? "N/A" : DeviceSerials.ToDisplay(SelectedDevice.DeviceSerialNo))}");
+        sb.AppendLine($"Firmware Version: {SelectedDevice?.DeviceVersion ?? "N/A"}");
+        sb.AppendLine($"Connection Type: {(SelectedDevice is null ? string.Empty : EnumDescriptionConverter.GetEnumDescription(SelectedDevice.ConnectionType))}");
+        sb.AppendLine($"SD Card State: {SdCardState}");
+        if (!string.IsNullOrEmpty(SdCardErrorMessage))
+        {
+            sb.AppendLine($"Error: {SdCardErrorMessage}");
+        }
+        return sb.ToString();
     }
 
     [RelayCommand]
@@ -802,7 +950,14 @@ public partial class DeviceLogsViewModel : ObservableObject
         catch (Exception ex)
         {
             var failure = HandleImportFailure(ex, file.FileName, device);
-            await ReportImportOutcome(DescribeImportFailure(file.FileName, failure));
+
+            // An import that failed because its device went away was announced already (#890): a
+            // drop by the connection-lost notice, a DISCONNECT by the user's own action. A second
+            // modal for the same event looks broken, so only the inline notice gets the import's
+            // sentence. Any other failure (a full disk, a bad file) keeps its dialog: the device
+            // going away does not explain it.
+            var announcedElsewhere = !device.IsConnected && IsConnectionLoss(ex);
+            await ReportImportOutcome(DescribeImportFailure(file.FileName, failure), showDialog: !announcedElsewhere);
         }
         finally
         {
@@ -816,7 +971,9 @@ public partial class DeviceLogsViewModel : ObservableObject
     {
         // Snapshot the device up front (see ImportFile).
         var device = SelectedDevice;
-        if (device == null || !CanAccessSdCard || DeviceFiles == null || !DeviceFiles.Any()) return;
+        // HasFiles, not only CanAccessSdCard: after a card-wide failure the old rows can still be in
+        // DeviceFiles under the error panel, and a second batch would only fail the same way (#815).
+        if (device == null || !HasFiles) return;
 
         var filesToImport = DeviceFiles.ToList();
         var outcome = new ImportAllOutcome { TotalCount = filesToImport.Count };
@@ -1061,6 +1218,15 @@ public partial class DeviceLogsViewModel : ObservableObject
         return failure;
     }
 
+    /// <summary>
+    /// Whether an import failed because its device went away: the importer's transport-closed
+    /// stall or its report of a DISCONNECT (#890), or the refusal of a device that is not connected.
+    /// </summary>
+    private static bool IsConnectionLoss(Exception ex) =>
+        ex is SdCardTransferStalledException { Reason: SdCardTransferStallReason.TransportClosed }
+            or SdCardImportDisconnectedException
+            or Daqifi.Core.Device.DeviceNotConnectedException;
+
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.ApplyFailureState
     private void ApplyFailureState(SdCardFailure failure)
     {
@@ -1169,7 +1335,9 @@ public partial class DeviceLogsViewModel : ObservableObject
     /// for as long as a desktop dialog is open, and blank forever on a head where
     /// <see cref="AvaloniaMessageBoxService"/> never shows one.
     /// </remarks>
-    private async Task ReportImportOutcome(ImportOutcome outcome)
+    /// <param name="outcome">What to report.</param>
+    /// <param name="showDialog">False when another dialog already reports the same event (#890).</param>
+    private async Task ReportImportOutcome(ImportOutcome outcome, bool showDialog = true)
     {
         // The flag before the message: HasImportOutcome — what the notice's visibility binds to —
         // changes with the message, so setting the message last means the notice is never shown for
@@ -1177,7 +1345,10 @@ public partial class DeviceLogsViewModel : ObservableObject
         ImportOutcomeIsFailure = outcome.IsFailure;
         ImportOutcomeMessage = outcome.Message;
 
-        await ShowMessage(outcome.Title, outcome.Message, MessageBoxButton.OK);
+        if (showDialog)
+        {
+            await ShowMessage(outcome.Title, outcome.Message, MessageBoxButton.OK);
+        }
     }
 
     /// <summary>Dismisses the inline import notice. The desktop dialog has its own OK button.</summary>

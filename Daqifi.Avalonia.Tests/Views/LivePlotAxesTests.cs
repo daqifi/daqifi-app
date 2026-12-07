@@ -1,6 +1,7 @@
 using System.Globalization;
 using Daqifi.Avalonia.Services;
 using Daqifi.Avalonia.Views;
+using Daqifi.Desktop.Helpers;
 using Xunit;
 
 namespace Daqifi.Avalonia.Tests.Views;
@@ -21,13 +22,37 @@ public class LivePlotAxesTests
         Assert.Equal(2.1, max, 12);
     }
 
+    /// <summary>Issue #861: a flat signal draws as a line across the middle of the minimum span.</summary>
     [Fact]
-    public void A_flat_signal_gets_one_volt_each_side()
+    public void A_flat_signal_gets_the_minimum_span_centred_on_its_value()
     {
         var (min, max) = LivePlot.PaddedRange(3.3, 3.3);
 
-        Assert.Equal(2.3, min, 12);
-        Assert.Equal(4.3, max, 12);
+        Assert.Equal(3.25, min, 12);
+        Assert.Equal(3.35, max, 12);
+    }
+
+    /// <summary>
+    /// Issue #861: an unconnected input that moves between three ADC steps (about 4 mV) filled the
+    /// whole plot. Its range is now the minimum span, centred on the data.
+    /// </summary>
+    [Fact]
+    public void A_quiet_input_gets_the_minimum_span_centred_on_the_data()
+    {
+        var (min, max) = LivePlot.PaddedRange(0.0098, 0.0134);
+
+        Assert.Equal(AnalogAxis.LIVE_MINIMUM_SPAN, max - min, 12);
+        Assert.Equal(0.0116, (min + max) / 2, 12);
+    }
+
+    /// <summary>A span that pads past the floor keeps its 5 % padding, not the floor.</summary>
+    [Fact]
+    public void A_span_that_pads_past_the_floor_keeps_its_padding()
+    {
+        var (min, max) = LivePlot.PaddedRange(1.0, 1.1);
+
+        Assert.Equal(0.995, min, 12);
+        Assert.Equal(1.105, max, 12);
     }
 
     [Theory]
@@ -91,12 +116,95 @@ public class LivePlotAxesTests
     {
         double[] values = [1, 2, double.NaN, double.PositiveInfinity, 3, 4, 5, 99];
 
-        Assert.Equal(new[] { (0, 2), (4, 7) }, LivePlot.FiniteRuns(values, 7));
+        Assert.Equal(new[] { (0, 2), (4, 7) }, LivePlot.Runs(values, SampleTimes(8), 7, double.PositiveInfinity));
     }
 
     [Fact]
     public void A_trace_with_no_finite_sample_has_no_run() =>
-        Assert.Empty(LivePlot.FiniteRuns([double.NaN, double.NaN], 2));
+        Assert.Empty(LivePlot.Runs([double.NaN, double.NaN], SampleTimes(2), 2, double.PositiveInfinity));
+
+    /// <summary>
+    /// Issue #799: no sample in device time for 1 s at 100 Hz. The points on each side of the pause
+    /// must not be joined by a straight line.
+    /// </summary>
+    [Fact]
+    public void A_one_second_pause_in_device_time_at_100_Hz_splits_the_trace_into_two_runs()
+    {
+        var times = SampleTimes(40);
+        for (var i = 20; i < times.Length; i++) { times[i] += 1.0; }
+
+        Assert.Equal(new[] { (0, 20), (20, 40) }, LivePlot.Runs(new double[40], times, 40, MaxGapAt100Hz));
+    }
+
+    [Fact]
+    public void A_steady_100_Hz_stream_is_one_run() =>
+        Assert.Equal(new[] { (0, 40) }, LivePlot.Runs(new double[40], SampleTimes(40), 40, MaxGapAt100Hz));
+
+    /// <summary>A gap under five periods is joined (jitter); a gap over five periods is not.</summary>
+    [Fact]
+    public void A_gap_under_five_periods_does_not_split_the_trace_and_a_longer_one_does()
+    {
+        var times = SampleTimes(10);
+        for (var i = 5; i < times.Length; i++) { times[i] += 0.035; }
+        Assert.Equal(new[] { (0, 10) }, LivePlot.Runs(new double[10], times, 10, MaxGapAt100Hz));
+
+        for (var i = 5; i < times.Length; i++) { times[i] += 0.015; }
+        Assert.Equal(new[] { (0, 5), (5, 10) }, LivePlot.Runs(new double[10], times, 10, MaxGapAt100Hz));
+    }
+
+    [Fact]
+    public void A_pause_and_a_non_finite_gap_each_end_a_run()
+    {
+        double[] values = [1, 2, 3, double.NaN, 5, 6, 7, 8];
+        var times = SampleTimes(8);
+        for (var i = 6; i < times.Length; i++) { times[i] += 2.0; }
+
+        Assert.Equal(new[] { (0, 3), (4, 6), (6, 8) }, LivePlot.Runs(values, times, 8, MaxGapAt100Hz));
+    }
+
+    /// <summary>
+    /// 3,000 points across 20 px (ten 2 px columns): at most two per column, in time order, and the
+    /// lowest and the highest point of each column are kept, so no peak is lost.
+    /// </summary>
+    [Fact]
+    public void Decimation_keeps_the_lowest_and_highest_point_of_each_column()
+    {
+        const int n = 3000;
+        var rng = new Random(7);
+        var values = Enumerable.Range(0, n).Select(_ => rng.NextDouble()).ToArray();
+        var xs = Enumerable.Range(0, n).Select(i => 20.0 * i / n).ToArray();
+        var kept = new int[n];
+
+        var count = LivePlot.Decimate(values, xs, 0, n, kept);
+
+        Assert.Equal(20, count);
+        var indices = kept.Take(count).ToArray();
+        Assert.Equal(indices.OrderBy(i => i).Distinct(), indices);
+        for (var column = 0; column < 10; column++)
+        {
+            var inColumn = Enumerable.Range(column * 300, 300).ToArray();
+            Assert.Contains(inColumn.MinBy(i => values[i]), indices);
+            Assert.Contains(inColumn.MaxBy(i => values[i]), indices);
+        }
+    }
+
+    [Fact]
+    public void Decimation_keeps_every_point_when_there_are_fewer_points_than_columns()
+    {
+        double[] values = [3, 1, 2, 5];
+        double[] xs = [0, 10, 20, 30];
+        var kept = new int[4];
+
+        Assert.Equal(4, LivePlot.Decimate(values, xs, 0, 4, kept));
+        Assert.Equal(new[] { 0, 1, 2, 3 }, kept);
+    }
+
+    /// <summary>The gap the plot allows at 100 Hz: five sample periods.</summary>
+    private const double MaxGapAt100Hz = 5 * 0.01;
+
+    /// <summary>The device times of <paramref name="count"/> samples at 100 Hz.</summary>
+    private static double[] SampleTimes(int count) =>
+        Enumerable.Range(0, count).Select(i => i * 0.01).ToArray();
 
     /// <summary>
     /// One long channel name must not widen every column: 16 channels on a 340 px phone strip keep

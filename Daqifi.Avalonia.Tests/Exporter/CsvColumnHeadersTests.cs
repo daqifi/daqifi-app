@@ -1,0 +1,287 @@
+using Daqifi.Core.Export;
+using Daqifi.Desktop.Channel;
+using Daqifi.Desktop.Exporter;
+using Daqifi.Desktop.Logger;
+using Microsoft.EntityFrameworkCore;
+using Xunit;
+using ChannelType = Daqifi.Core.Channel.ChannelType;
+
+namespace Daqifi.Avalonia.Tests.Exporter;
+
+/// <summary>
+/// The header row of a CSV export (issue #805): readable names with the input and the unit, the
+/// device only when there are two or more, and the time column's UTC offset. Before the fix every
+/// column was headed <c>Nq1:9090539562006014104:AI0</c>.
+/// </summary>
+public sealed class CsvColumnHeadersTests : IDisposable
+{
+    /// <summary>0xE898, so the label of a device with this serial ends in "E898".</summary>
+    private const string SerialE898 = "59544";
+
+    /// <summary>0x1234.</summary>
+    private const string Serial1234 = "4660";
+
+    private static readonly TimeZoneInfo UtcMinus7 =
+        TimeZoneInfo.CreateCustomTimeZone("test-7", TimeSpan.FromHours(-7), "UTC-7", "UTC-7");
+
+    private readonly string _root =
+        Path.Combine(Path.GetTempPath(), "daqifi-csv-headers-" + Guid.NewGuid().ToString("N"));
+
+    public CsvColumnHeadersTests() => Directory.CreateDirectory(_root);
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_root, recursive: true); }
+        catch (IOException) { /* best effort */ }
+        catch (UnauthorizedAccessException) { /* best effort */ }
+    }
+
+    [Fact]
+    public void A_single_device_session_is_headed_by_channel_and_unit_with_no_device()
+    {
+        var headers = CsvColumnHeaders.Channels(
+            [Analog("Nq1", SerialE898, "AI0"), Analog("Nq1", SerialE898, "AI1")], [], analogUnit: null);
+
+        Assert.Equal(["AI0 (V)", "AI1 (V)"], headers);
+    }
+
+    [Fact]
+    public void A_two_device_session_puts_the_short_device_label_in_front()
+    {
+        var headers = CsvColumnHeaders.Channels(
+            [Analog("Nq1", SerialE898, "AI0"), Analog("Nq2", Serial1234, "AI0")], [], analogUnit: null);
+
+        Assert.Equal(["Nyquist 1 E898 · AI0 (V)", "Nyquist 2 1234 · AI0 (V)"], headers);
+    }
+
+    [Fact]
+    public void Two_devices_with_the_same_short_label_get_their_full_serial()
+    {
+        // 0x1E898 and 0xE898 share the last four hex characters.
+        var headers = CsvColumnHeaders.Channels(
+            [Analog("Nq1", "125080", "AI0"), Analog("Nq1", SerialE898, "AI0")], [], analogUnit: null);
+
+        Assert.Equal(
+            ["Nyquist 1 E898 (000000000001E898) · AI0 (V)", "Nyquist 1 E898 (000000000000E898) · AI0 (V)"],
+            headers);
+    }
+
+    [Fact]
+    public void A_renamed_channel_shows_its_name_and_its_input()
+    {
+        var headers = CsvColumnHeaders.Channels(
+            [Analog("Nq1", SerialE898, "AI0"), Analog("Nq1", SerialE898, "Light sensor")],
+            [Metadata(SerialE898, new("AI0", "AI0", false), new("Light sensor", "AI5", false))], analogUnit: null);
+
+        Assert.Equal(["AI0 (V)", "Light sensor [AI5] (V)"], headers);
+    }
+
+    [Fact]
+    public void A_renamed_channel_of_an_older_session_shows_its_name_only()
+    {
+        // No metadata: recorded before the input was stored, or imported.
+        var headers = CsvColumnHeaders.Channels([Analog("Nq1", SerialE898, "Light sensor")], [], analogUnit: null);
+
+        Assert.Equal(["Light sensor (V)"], headers);
+    }
+
+    /// <summary>
+    /// A source that states its analog unit (raw ADC counts from an uncalibrated SD import, #801)
+    /// keeps it: a count must never be headed as a volt. Digital and user-scaled columns do not take it.
+    /// </summary>
+    [Fact]
+    public void The_source_analog_unit_replaces_volts()
+    {
+        var headers = CsvColumnHeaders.Channels(
+            [Analog("Nq1", SerialE898, "AI0"), Analog("Nq1", SerialE898, "Temp"),
+             new ChannelDescriptor("Nq1", SerialE898, "DIO0", ChannelType.Digital)],
+            [Metadata(SerialE898, new RecordedChannel("Temp", "AI3", Scaled: true))],
+            analogUnit: "raw counts");
+
+        Assert.Equal(["AI0 (raw counts)", "Temp [AI3]", "DIO0 (0/1)"], headers);
+    }
+
+    [Fact]
+    public void A_digital_channel_is_headed_0_1()
+    {
+        var headers = CsvColumnHeaders.Channels(
+            [new ChannelDescriptor("Nq1", SerialE898, "DIO0", ChannelType.Digital)],
+            [Metadata(SerialE898, new RecordedChannel("DIO0", "DIO0", false))], analogUnit: null);
+
+        Assert.Equal(["DIO0 (0/1)"], headers);
+    }
+
+    [Fact]
+    public void A_scaled_channel_claims_no_unit()
+    {
+        var headers = CsvColumnHeaders.Channels(
+            [Analog("Nq1", SerialE898, "Temp")],
+            [Metadata(SerialE898, new RecordedChannel("Temp", "AI3", Scaled: true))], analogUnit: null);
+
+        Assert.Equal(["Temp [AI3]"], headers);
+    }
+
+    [Fact]
+    public void A_duplicate_name_that_already_carries_its_input_does_not_repeat_it()
+    {
+        var headers = CsvColumnHeaders.Channels(
+            [Analog("Nq1", SerialE898, "Temp (AI3)")],
+            [Metadata(SerialE898, new RecordedChannel("Temp (AI3)", "AI3", false))], analogUnit: null);
+
+        Assert.Equal(["Temp (AI3) (V)"], headers);
+    }
+
+    [Fact]
+    public void Metadata_of_another_device_does_not_label_a_channel()
+    {
+        var headers = CsvColumnHeaders.Channels(
+            [Analog("Nq1", SerialE898, "Light sensor")],
+            [Metadata(Serial1234, new RecordedChannel("Light sensor", "AI5", true))], analogUnit: null);
+
+        Assert.Equal(["Light sensor (V)"], headers);
+    }
+
+    [Theory]
+    [InlineData(-7.0, "Local time (UTC-07:00)")]
+    [InlineData(5.5, "Local time (UTC+05:30)")]
+    [InlineData(0.0, "Local time (UTC+00:00)")]
+    public void The_absolute_time_header_names_the_utc_offset(double hours, string expected)
+    {
+        var zone = TimeZoneInfo.CreateCustomTimeZone("test", TimeSpan.FromHours(hours), "test", "test");
+
+        Assert.Equal(expected, CsvColumnHeaders.Time(false, new DateTime(2026, 12, 5, 8, 44, 50), zone));
+    }
+
+    [Fact]
+    public void The_relative_time_header_is_unchanged()
+    {
+        Assert.Equal("Relative Time (s)", CsvColumnHeaders.Time(true, default, UtcMinus7));
+    }
+
+    [Theory]
+    [InlineData("AI0 (V)", ',', "AI0 (V)")]
+    [InlineData("a,b (V)", ',', "\"a,b (V)\"")]
+    [InlineData("a,b (V)", ';', "a,b (V)")]
+    [InlineData("=SUM(A1) (V)", ',', "'=SUM(A1) (V)")]
+    [InlineData("say \"hi\" (V)", ',', "\"say \"\"hi\"\" (V)\"")]
+    public void A_header_is_escaped_as_Core_escapes_its_own(string header, char delimiter, string expected)
+    {
+        Assert.Equal(expected, CsvColumnHeaders.Escape(header, delimiter));
+    }
+
+    /// <summary>
+    /// Through the production exporter and a real database: the stored channel record reaches the
+    /// header, and the data rows are the ones Core writes, byte for byte.
+    /// </summary>
+    [Fact]
+    public async Task The_exporter_writes_the_readable_header_over_Cores_data_rows()
+    {
+        var contexts = TestDatabase.Contexts(Path.Combine(_root, "DAQiFiDatabase.db"));
+        var start = new DateTime(2026, 12, 5, 8, 44, 50);
+        await using (var context = contexts.CreateDbContext())
+        {
+            await context.Database.EnsureCreatedAsync();
+            context.Sessions.Add(new LoggingSession { ID = 1, Name = "S", SessionStart = start });
+            context.SessionDeviceMetadata.Add(Metadata(SerialE898,
+                new RecordedChannel("AI0", "AI0", false), new RecordedChannel("Light, sensor", "AI5", false)));
+            for (var i = 0; i < 3; i++)
+            {
+                context.Samples.Add(Sample(start.AddMilliseconds(10 * i), "AI0", ChannelType.Analog, 0.5 + i));
+                context.Samples.Add(Sample(start.AddMilliseconds(10 * i), "Light, sensor", ChannelType.Analog, -1.25 * i));
+                context.Samples.Add(Sample(start.AddMilliseconds(10 * i), "DIO0", ChannelType.Digital, i % 2));
+            }
+
+            await context.SaveChangesAsync();
+        }
+
+        var path = Path.Combine(_root, "out.csv");
+        var session = new LoggingSession { ID = 1, Name = "S", SessionStart = start };
+        Assert.True(new OptimizedLoggingSessionExporter(contexts).ExportLoggingSession(
+            session, path, exportRelativeTime: false, new Progress<int>(), CancellationToken.None, 0, 1));
+        var lines = await File.ReadAllLinesAsync(path);
+
+        // The delimiter is the user's setting, which another test can change: read the one this
+        // export used from just after the time header, which holds none of the delimiters.
+        var timeHeader = CsvColumnHeaders.Time(false, start, TimeZoneInfo.Local);
+        var delimiter = lines[0][timeHeader.Length];
+        Assert.Equal(
+            string.Join(delimiter,
+                timeHeader,
+                "AI0 (V)",
+                "DIO0 (0/1)",
+                CsvColumnHeaders.Escape("Light, sensor [AI5] (V)", delimiter)),
+            lines[0]);
+
+        // Core's own output from the same rows: only the header row may differ.
+        var source = new LoggingSessionSampleSource(session, contexts);
+        var core = new StringWriter();
+        await new CsvExporter().ExportAsync(source, core, new CsvExportOptions { Delimiter = delimiter });
+        var coreLines = core.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+        Assert.StartsWith("Time", coreLines[0], StringComparison.Ordinal);
+        Assert.Contains($"Nq1:{SerialE898}:AI0", coreLines[0], StringComparison.Ordinal);
+        Assert.Equal(coreLines[1..], lines[1..]);
+        Assert.Equal(4, lines.Length);
+    }
+
+    private static ChannelDescriptor Analog(string device, string serial, string channel) =>
+        new(device, serial, channel, ChannelType.Analog);
+
+    private static SessionDeviceMetadata Metadata(string serial, params RecordedChannel[] channels) => new()
+    {
+        LoggingSessionID = 1,
+        DeviceSerialNo = serial,
+        DeviceName = "Nq1",
+        SamplingFrequencyHz = 100,
+        Channels = SessionDeviceMetadata.SerializeChannels(channels),
+    };
+
+    private static DataSample Sample(DateTime time, string channel, ChannelType type, double value) => new()
+    {
+        LoggingSessionID = 1,
+        DeviceName = "Nq1",
+        DeviceSerialNo = SerialE898,
+        ChannelName = channel,
+        Color = "#FF0288D1",
+        Type = type,
+        TimestampTicks = time.Ticks,
+        Value = value,
+    };
+}
+
+/// <summary>
+/// <see cref="HeaderSkippingWriter"/> drops exactly the first CSV record, however it is written.
+/// </summary>
+public sealed class HeaderSkippingWriterTests
+{
+    [Theory]
+    [InlineData("\n")]
+    [InlineData("\r\n")]
+    public async Task Everything_after_the_first_record_is_passed_through(string newLine)
+    {
+        var inner = new StringWriter();
+        var writer = new HeaderSkippingWriter(inner);
+
+        await writer.WriteAsync("Time,");
+        await writer.WriteAsync('"');
+        await writer.WriteAsync("a\nb\"\"c");   // a quoted header with a line break and an escaped quote
+        await writer.WriteAsync('"');
+        await writer.WriteAsync(newLine + "1,2");
+        writer.Write(newLine);
+        await writer.WriteAsync("3,4" + newLine);
+
+        Assert.Equal("1,2" + newLine + "3,4" + newLine, inner.ToString());
+    }
+
+    [Fact]
+    public async Task A_header_ended_by_WriteLineAsync_is_dropped_whole()
+    {
+        var inner = new StringWriter();
+        var writer = new HeaderSkippingWriter(inner);
+
+        await writer.WriteAsync("Time,Nq1:1:AI0");
+        await writer.WriteLineAsync();
+        await writer.WriteAsync("2026-12-05T08:44:50.0000000,0.5" + Environment.NewLine);
+
+        Assert.Equal("2026-12-05T08:44:50.0000000,0.5" + Environment.NewLine, inner.ToString());
+    }
+}

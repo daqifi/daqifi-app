@@ -24,6 +24,7 @@ using CoreStreamingDevice = Daqifi.Core.Device.DaqifiStreamingDevice;
 using Daqifi.Core.Device.SdCard;
 using Daqifi.Core.Device.Capabilities;
 using CoreSdCardFileInfo = Daqifi.Core.Device.SdCard.SdCardFileInfo;
+using CoreWifiLinkState = Daqifi.Core.Device.Network.WifiLinkState;
 using Avalonia.Threading; // Added for marshalling IsConnected notifications to the UI thread (issue #3)
 
 namespace Daqifi.Desktop.Device;
@@ -398,6 +399,19 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     // with neither event.
     private DateTime? _gapFrameTimestamp;
 
+    // The device counter of the frame Core is decoding, when that frame is a digital-only time
+    // point in a session with analog channels (issue #817); otherwise null. The digital samples
+    // of such a frame are not published, so every channel has one sample per analog time point.
+    // This is the rule the SD import applies (#800). Set at the start of each frame, by the same
+    // two events that clear _gapFrameTimestamp, and read on Core's consumer thread.
+    private uint? _digitalOnlyFrameCounter;
+
+    // True when Core found a gap on a digital-only time point, whose samples are not published
+    // (issue #817, review of PR #823). The first sample published after it moves the gap mark to
+    // its own frame, so the plot still breaks the line. Not set before the first raw frame of the
+    // session: the warm-up frames come before it, and no line is drawn yet that a break could split.
+    private bool _gapMarkCarried;
+
     // The device counter on the last stream frame of this session, for DeviceMessage.Rollover.
     private bool _hasSeenStreamFrameCounter;
     private uint _lastStreamFrameCounter;
@@ -560,18 +574,31 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     public string PickerLabel => DeviceLabels.WithConnection(this);
 
     /// <summary>
-    /// Raises <see cref="ShortLabel"/> and <see cref="PickerLabel"/> with any property they are
-    /// made from, so a rename reaches the legend and the Device Logs picker without a reconnect
-    /// (issue #776). One place, so a new path that changes a part cannot forget the labels.
+    /// The name the connect dialog lists this device by while it is a discovery result
+    /// (<see cref="DeviceLabels.ForDiscovery"/>, issue #816).
     /// </summary>
+    // Downstream-only: no upstream counterpart.
+    public string DiscoveryLabel => DeviceLabels.ForDiscovery(this);
+
+    /// <summary>
+    /// Raises <see cref="ShortLabel"/>, <see cref="PickerLabel"/> and <see cref="DiscoveryLabel"/>
+    /// with any property they are made from, so a rename reaches the legend and the Device Logs
+    /// picker without a reconnect (issue #776). One place, so a new path that changes a part cannot
+    /// forget the labels.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="DiscoveryLabel"/> goes through this virtual method, so a derived class can react
+    /// to it (the WiFi row's secondary line does).
+    /// </remarks>
     protected override void OnPropertyChanged(System.ComponentModel.PropertyChangedEventArgs e)
     {
         base.OnPropertyChanged(e);
         if (e.PropertyName is nameof(FriendlyName) or nameof(DeviceType) or nameof(DevicePartNumber)
-            or nameof(DeviceSerialNo) or nameof(DisplayIdentifier) or nameof(DeviceDisplayName))
+            or nameof(DeviceSerialNo) or nameof(DisplayIdentifier) or nameof(DeviceDisplayName) or nameof(Name))
         {
             base.OnPropertyChanged(new System.ComponentModel.PropertyChangedEventArgs(nameof(ShortLabel)));
             base.OnPropertyChanged(new System.ComponentModel.PropertyChangedEventArgs(nameof(PickerLabel)));
+            OnPropertyChanged(nameof(DiscoveryLabel));
         }
     }
 
@@ -600,6 +627,82 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.NetworkConfiguration
     [ObservableProperty]
     private NetworkConfiguration _networkConfiguration = new();
+
+    /// <inheritdoc cref="IStreamingDevice.WifiLinkState"/>
+    // Downstream-only: no upstream counterpart.
+    [ObservableProperty]
+    private WifiLinkState? _wifiLinkState;
+
+    /// <summary>
+    /// Reads <see cref="WifiLinkState"/> from the device again (issue #775). When the device has an
+    /// address on the network, this also reads the device's status again, so that
+    /// <see cref="IpAddress"/> is the address it has now and not the one it had at connect.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Only a device on USB is asked. Over WiFi the answer would travel on the link it describes,
+    /// so the connection itself is the answer. A device that streams or logs to its SD card is not
+    /// asked either: each query is a text exchange, which pauses the stream decoding.
+    /// </para>
+    /// <para>
+    /// A device that cannot answer gets <c>null</c>, which hides the status line: firmware older
+    /// than 3.9.0, a refused or unanswered query, or a disconnect during the query. This is a
+    /// status read, so it must not stop the drawer or the apply command that started it.
+    /// </para>
+    /// </remarks>
+    // Downstream-only: no upstream counterpart.
+    public async Task RefreshWifiLinkStateAsync(CancellationToken cancellationToken = default)
+    {
+        if (ConnectionType != ConnectionType.Usb || IsStreaming || IsLoggingToSdCard)
+        {
+            WifiLinkState = null;
+            return;
+        }
+
+        try
+        {
+            WifiLinkState = await ReadWifiLinkStateAsync(cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Warning(ex, $"Could not read the WiFi state of device {DeviceDisplayName}.");
+            WifiLinkState = null;
+        }
+    }
+
+    /// <summary>
+    /// Asks the Core device for its live WiFi link state and, when the device has an address on the
+    /// network, for a new status message, which carries that address.
+    /// </summary>
+    /// <remarks>
+    /// Virtual only so that tests can supply the answer without a transport. The new status comes
+    /// back through <c>ChannelsPopulated</c> and <see cref="SyncFromCoreDevice"/>, which is the
+    /// path that sets <see cref="IpAddress"/> at connect. Daqifi.Core 2.0.0 has no typed query for
+    /// the active address alone (<c>SYSTem:COMMunicate:LAN:ADDRess?</c>), so the full status is the
+    /// only typed source of it. The status reports the same stored WiFi settings again, so
+    /// <see cref="HydrateDeviceMetadata"/> leaves the drawer's WiFi fields as the user has them.
+    /// </remarks>
+    // Downstream-only: no upstream counterpart.
+    protected virtual async Task<WifiLinkState?> ReadWifiLinkStateAsync(CancellationToken cancellationToken)
+    {
+        var coreDevice = CoreDevice;
+        if (coreDevice is not { IsConnected: true } || !coreDevice.Supports(DeviceFeature.WifiLinkStatus))
+        {
+            return null;
+        }
+
+        var state = await coreDevice.GetWifiLinkStateAsync(cancellationToken);
+        if (state is CoreWifiLinkState.Connected or CoreWifiLinkState.AccessPointIdle)
+        {
+            await coreDevice.RefreshDeviceStatusAsync(cancellationToken: cancellationToken);
+        }
+
+        return state;
+    }
 
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.DataChannels
     public List<IChannel> DataChannels { get; set; } = [];
@@ -790,6 +893,19 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     {
         LastConnectError = null;
 
+        // A new session: its cleanup releases on the calling thread again (#890). And it must not
+        // open the link while a release of the same endpoint still runs on the pool, from this
+        // wrapper or from the dropped wrapper of an earlier connect. If that release does not end
+        // in time, fail with a reason the user can retry rather than race the closing port.
+        _connectionLost = false;
+        if (!PendingReleaseOfThisEndpoint().Wait(ReleaseWaitBeforeConnect))
+        {
+            LastConnectError = new TimeoutException(
+                $"The previous connection to {DisplayIdentifier} is still closing. Try again in a moment.");
+            LogConnectFailure(LastConnectError);
+            return false;
+        }
+
         // Ensure any previous connection state is cleaned up first
         CleanupConnection();
 
@@ -840,6 +956,9 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             // InitializeAsync — the first (and possibly only) transition can fire before the
             // StatusChanged handler is attached above, so raise it explicitly here too (issue #3).
             RaiseIsConnectedChanged();
+
+            // Keeps a WiFi console open while it is quiet (issue #843).
+            StartHeartbeat(coreDevice);
             return true;
         }
         catch (Exception ex)
@@ -1049,6 +1168,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     {
         // A stream does not outlive the Core device it runs on (#696).
         ReleaseKeepAwake();
+        StopHeartbeat();
 
         var coreDevice = CoreDevice;
         if (coreDevice == null)
@@ -1058,23 +1178,26 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
         UnsubscribeCoreDeviceEvents(coreDevice);
 
-        try
+        ReleaseConnectionPart(() =>
         {
-            coreDevice.Disconnect();
-        }
-        catch (Exception ex)
-        {
-            AppLogger.Warning(ex, "Error disconnecting Core device during cleanup");
-        }
+            try
+            {
+                coreDevice.Disconnect();
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Warning(ex, "Error disconnecting Core device during cleanup");
+            }
 
-        try
-        {
-            coreDevice.Dispose();
-        }
-        catch (Exception ex)
-        {
-            AppLogger.Warning(ex, "Error disposing Core device during cleanup");
-        }
+            try
+            {
+                coreDevice.Dispose();
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Warning(ex, "Error disposing Core device during cleanup");
+            }
+        });
 
         CoreDevice = null;
 
@@ -1086,6 +1209,78 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         // CoreDevice is now null, so IsConnected reads false. The explicit-disconnect path
         // unsubscribes StatusChanged before cleanup, so notify here to cover teardown (issue #3).
         RaiseIsConnectedChanged();
+    }
+
+    /// <summary>
+    /// Set when Core reports the connection lost, and cleared by the next <see cref="Connect"/>
+    /// (#890).
+    /// </summary>
+    private volatile bool _connectionLost;
+
+    /// <summary>The release steps that run off the calling thread, in order.</summary>
+    private Task _releaseQueue = Task.CompletedTask;
+
+    /// <summary>
+    /// The release still running on the pool for each endpoint, across wrappers: a reconnect
+    /// builds a new wrapper for the same port, and it must wait for the old one's release too.
+    /// </summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Task> PendingReleases =
+        new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// What identifies the link this wrapper opens, so wrappers of the same port share one
+    /// pending release (#890). <c>null</c> when it has no identity beyond this wrapper.
+    /// </summary>
+    protected virtual string? ReleaseEndpoint => null;
+
+    /// <summary>The release that a connect of this wrapper must wait for.</summary>
+    private Task PendingReleaseOfThisEndpoint() =>
+        ReleaseEndpoint is { } endpoint && PendingReleases.TryGetValue(endpoint, out var shared)
+            ? Task.WhenAll(_releaseQueue, shared)
+            : _releaseQueue;
+
+    /// <summary>
+    /// How long <see cref="Connect"/> waits for a release still running on the pool. Longer than
+    /// Core's own teardown waits, which are what such a release can be stuck in.
+    /// </summary>
+    private static readonly TimeSpan ReleaseWaitBeforeConnect = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// Runs one step of releasing the Core device and its transport. Subclasses release their
+    /// transport through this too, so it is closed after the Core device in every case.
+    /// </summary>
+    /// <remarks>
+    /// After Core reports the connection lost, the steps run in order on the pool, not on the
+    /// calling thread (#890). Core's <c>Disconnect</c> waits for the operation lock and joins its
+    /// writer, and a dead link can hold either for seconds: a cancelled download's worker keeps
+    /// the lock until its parked read returns, and a write queued just after a download (Core
+    /// restores the LAN interface then) waits out its timeout. The drop teardown runs on the UI
+    /// thread, so a USB unplug during or just after an SD import froze the app for about 2 s
+    /// (18.5 s before the import cancelled its download). The link is gone, so nothing waits on
+    /// this release except a new connect of the same endpoint, which waits for it (see
+    /// <see cref="Connect"/>). A cleanup the app starts on a live link releases on the calling
+    /// thread, as before.
+    /// </remarks>
+    /// <param name="release">The step. It must catch its own exceptions.</param>
+    protected void ReleaseConnectionPart(Action release)
+    {
+        if (!_connectionLost)
+        {
+            release();
+            return;
+        }
+
+        var tail = _releaseQueue.ContinueWith(
+            _ => release(), CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+        _releaseQueue = tail;
+
+        if (ReleaseEndpoint is { } endpoint)
+        {
+            PendingReleases[endpoint] = tail;
+            _ = tail.ContinueWith(
+                _ => PendingReleases.TryRemove(new KeyValuePair<string, Task>(endpoint, tail)),
+                CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+        }
     }
 
     /// <summary>
@@ -1132,6 +1327,11 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     {
         // First: a subscriber to the notice below that throws must not cost the plot its line break.
         _gapFrameTimestamp = e.Timestamp;
+        if (_hasSeenStreamFrameCounter && e.DeviceTimestamp == _digitalOnlyFrameCounter)
+        {
+            _gapMarkCarried = true;
+        }
+
         ReportStreamGap(e);
     }
 
@@ -1199,7 +1399,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         if (occurrence == 1)
         {
             StreamGapDetected?.Invoke(
-                this, Notifications.ForDevice(DeviceSerialNo, DescribeStreamGap(DeviceDisplayName, gap)));
+                this, Notifications.ForDevice(DeviceSerialNo, DescribeStreamGap(ShortLabel, gap)));
         }
     }
 
@@ -1226,7 +1426,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
     /// <summary>
     /// Ends the gap mark of the frame before, when Core holds back a frame (second review of PR
-    /// #651).
+    /// #651), and marks a warm-up frame as a time point with no analog sample (issue #817).
     /// </summary>
     /// <remarks>
     /// For the firmware's short warm-up frame (issue #351), Core raises this event in place of the
@@ -1239,6 +1439,12 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     private void OnCoreStreamFrameDiscarded(object? sender, StreamFrameDiscardedEventArgs e)
     {
         _gapFrameTimestamp = null;
+
+        // Core withholds the warm-up frame's analog values only when analog channels are enabled,
+        // and then decodes its digital values: a digital-only time point (issue #817).
+        _digitalOnlyFrameCounter = e.Reason == StreamFrameDiscardReason.PartialAnalogFrame
+            ? e.DeviceTimestamp
+            : null;
     }
 
     /// <summary>
@@ -1280,21 +1486,29 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// (<see cref="Disconnect"/> and <see cref="CleanupConnection"/> both call
     /// <c>UnsubscribeCoreDeviceEvents</c> before touching the Core device), so acting on
     /// <c>Disconnected</c> could only ever re-enter teardown on a device that is already being torn
-    /// down. <c>Failed</c> IS included even though it is unreachable today: Core only reports it
-    /// when automatic reconnect exhausts its attempts, and this app leaves
-    /// <c>DaqifiDevice.ReconnectOptions</c> at its disabled default — so a drop stops at
-    /// <c>Lost</c>. Handling it now means enabling reconnect later cannot silently reintroduce the
-    /// untorn-down device this method exists to prevent.
+    /// down. <c>Failed</c> IS included: Core reports it when automatic reconnect exhausts its
+    /// attempts, and a WiFi device gets one silent attempt after a drop while it is quiet
+    /// (issue #843). The states of that attempt are filtered first, by
+    /// <see cref="IsPartOfSilentReconnect"/>, so a reconnect that works never reaches the user.
     /// </para>
     /// </remarks>
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.OnCoreStatusChanged
     protected virtual void OnCoreStatusChanged(object? sender, DeviceStateChangedEventArgs e)
     {
+        if (IsPartOfSilentReconnect(sender as CoreStreamingDevice, e.CurrentState))
+        {
+            return;
+        }
+
         if (e.CurrentState is not (DeviceState.Lost or DeviceState.Failed))
         {
             RaiseIsConnectedChanged();
             return;
         }
+
+        // Before ConnectionLost below: the teardown that event starts releases off the UI thread
+        // (#890, see ReleaseConnectionPart).
+        _connectionLost = true;
 
         OnConnectionLost();
 
@@ -1513,6 +1727,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         // the same timestamp as the gap frame. For a frame that Core holds back,
         // OnCoreStreamFrameDiscarded does this.
         _gapFrameTimestamp = null;
+        _digitalOnlyFrameCounter = IsDigitalOnlyTimePoint(message) ? message.MsgTimeStamp : null;
 
         if (!IsStreaming || Mode != DeviceMode.StreamToApp)
         {
@@ -1644,6 +1859,33 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         }
 
         return Math.Min(analogValues, enabledAnalog) + digitalInputs;
+    }
+
+    /// <summary>
+    /// Whether a raw frame is a digital-only time point in a session with analog channels
+    /// (issue #817): it carries digital data and no analog values, and an analog channel is
+    /// enabled. Its digital samples are not published.
+    /// </summary>
+    /// <remarks>
+    /// A session with no enabled analog channel is a digital-only session, and every frame is a
+    /// time point. The channel list is read only for a frame with no analog values, so a
+    /// frame with analog values costs nothing more.
+    /// </remarks>
+    /// <param name="message">The frame that just arrived.</param>
+    private bool IsDigitalOnlyTimePoint(DaqifiOutMessage message)
+    {
+        if (message.DigitalData.Length == 0
+            || message.AnalogInData.Count > 0
+            || message.AnalogInDataFloat.Count > 0)
+        {
+            return false;
+        }
+
+        lock (_coreSampleSubscriptions)
+        {
+            return _coreSampleSubscriptions.Any(
+                subscription => subscription.Channel.IsEnabled && subscription.Channel.Type == ChannelType.Analog);
+        }
     }
 
     /// <summary>
@@ -1797,7 +2039,9 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// (issue #295), because Core passes NaN and infinity through. It publishes a digital sample
     /// only on an input-direction channel, because an output channel shows the commanded state;
     /// Core 1.9.1 already skips output channels, and Core 1.10.0 stops doing so. And it wraps the
-    /// value with the device and channel identity the loggers key on.
+    /// value with the device and channel identity the loggers key on. It also publishes no digital
+    /// sample of a time point that has no analog sample, in a session with analog channels
+    /// (issue #817; see <see cref="IsDigitalOnlyTimePoint"/>).
     /// </para>
     /// </remarks>
     /// <param name="channel">The app channel that wraps the Core channel the sample came from.</param>
@@ -1833,7 +2077,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     }
 
     /// <summary>
-    /// The body of <see cref="PublishCoreSample"/>: the app's three rules, then the publish.
+    /// The body of <see cref="PublishCoreSample"/>: the app's rules, then the publish.
     /// </summary>
     private void PublishToChannel(IChannel channel, Daqifi.Core.Channel.IDataSample coreSample, bool isAnalog)
     {
@@ -1869,6 +2113,21 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         {
             // Output-direction channels display the commanded state, not streamed data.
             return;
+        }
+        else if (coreSample.DeviceTimestamp == _digitalOnlyFrameCounter)
+        {
+            // A time point with no analog sample (issue #817). In a session with analog channels
+            // it gave each digital channel one row more than each analog channel, and the CSV a
+            // first row with empty analog cells. The SD import applies the same rule (#800).
+            return;
+        }
+
+        if (_gapMarkCarried)
+        {
+            // The gap frame published nothing (issue #817), so its mark moves to this frame. The
+            // other samples of this frame have the same timestamp and get the mark too.
+            _gapFrameTimestamp = coreSample.Timestamp;
+            _gapMarkCarried = false;
         }
 
         channel.ActiveSample = new DataSample(this, channel, coreSample.Timestamp, value)
@@ -2087,6 +2346,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     public void RefreshSdCardFiles()
     {
         EnsureSdOperationsQuiesced();
+        using var sdOperation = TrackSdOperation();
 
         var coreDevice = GetConnectedCoreDevice(CoreDeviceForSd);
         var files = Task.Run(() => coreDevice.GetSdCardFilesAsync()).GetAwaiter().GetResult();
@@ -2170,6 +2430,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         CancellationToken ct = default)
     {
         EnsureSdOperationsQuiesced();
+        using var sdOperation = TrackSdOperation();
 
         var coreDevice = GetConnectedCoreDevice(CoreDeviceForSd);
         return await coreDevice.DownloadSdCardFileAsync(fileName, progress, ct);
@@ -2185,6 +2446,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     public async Task DeleteSdCardFileAsync(string fileName, CancellationToken ct = default)
     {
         EnsureSdOperationsQuiesced();
+        using var sdOperation = TrackSdOperation();
 
         var coreDevice = GetConnectedCoreDevice(CoreDeviceForSd);
         await coreDevice.DeleteSdCardFileAsync(fileName, ct);
@@ -2266,6 +2528,11 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         }
 
         var coreStreamingDevice = GetConnectedCoreDevice(CoreDeviceForStreaming);
+
+        // No WiFi heartbeat may run between here and IsStreaming below: its text exchange would
+        // read the first stream frames as text (issue #843).
+        using var heartbeatHold = HoldHeartbeatForStreamStart();
+
         // Against the ceiling in force now, not the one in force when the rate was chosen.
         ClampRateToAdvertisedCeiling();
         coreStreamingDevice.SampleRateHz = StreamingFrequency;
@@ -2280,6 +2547,8 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         // leftover-frame gate and first-frame hold before it sends the start (issue #440). The
         // per-frame bookkeeping kept here starts afresh too, before Core can decode a frame.
         _gapFrameTimestamp = null;
+        _digitalOnlyFrameCounter = null;
+        _gapMarkCarried = false;
         _hasSeenStreamFrameCounter = false;
         _frameInProgress = null;
         // Interlocked, because a 64-bit assignment is not guaranteed atomic on a 32-bit
@@ -3305,6 +3574,10 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     {
         ArgumentNullException.ThrowIfNull(coreMetadata);
 
+        // What the device reported before this status, to tell its changed WiFi settings from the
+        // ones it reports again (see the NetworkConfiguration step below).
+        var previous = Metadata;
+
         // Core 2.0 makes DeviceMetadata an immutable record that Core replaces, so the snapshot is
         // taken whole rather than copied field by field.
         Metadata = coreMetadata;
@@ -3338,27 +3611,40 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         // binding, and a firmware update — which erases the WiFi settings — then left the drawer
         // showing settings the device no longer had. Clone() keeps every field the device does not
         // report: a password the user typed but has not applied, and the static IP fields.
+        //
+        // Only a value the device reports DIFFERENTLY from its previous status replaces the drawer's
+        // field. A status that reports the same stored settings again (the WiFi status line asks
+        // for one to read the address, issue #775) must not revert what the user is typing: the
+        // next APPLY would send the old network name with the new password (review of PR #786).
+        // That holds whenever the status arrives, also after its request timed out.
         var networkConfiguration = NetworkConfiguration.Clone();
+        var changed = false;
 
-        if (!string.IsNullOrWhiteSpace(Metadata.Ssid))
+        if (!string.IsNullOrWhiteSpace(Metadata.Ssid) && Metadata.Ssid != previous.Ssid)
         {
             networkConfiguration.Ssid = Metadata.Ssid;
+            changed = true;
         }
 
         // Core 2.0 reports "not reported" as null and an open network as WifiSecurityType.None,
         // where 1.x gave 0 for both. Only a reported value replaces what the drawer holds; an
         // open network is reported, so it is applied.
-        if (Metadata.WifiSecurityMode is { } securityType)
+        if (Metadata.WifiSecurityMode is { } securityType && securityType != previous.WifiSecurityMode)
         {
             networkConfiguration.SecurityType = securityType;
+            changed = true;
         }
 
-        if (Metadata.WifiInfrastructureMode is { } mode)
+        if (Metadata.WifiInfrastructureMode is { } mode && mode != previous.WifiInfrastructureMode)
         {
             networkConfiguration.Mode = mode;
+            changed = true;
         }
 
-        NetworkConfiguration = networkConfiguration;
+        if (changed)
+        {
+            NetworkConfiguration = networkConfiguration;
+        }
 
         AppLogger.Information($"Detected device type: {DeviceType} from part number: {Metadata.PartNumber}");
     }
@@ -3431,10 +3717,12 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
         // Read before the await: the drawer edits this configuration, and an edit made while the
         // settings are sent was not sent.
+        // The SSID is recorded as sent: Core does not trim it, so a trimmed record differed from
+        // what the device holds when the box had a leading or trailing space (issue #700).
         var configuration = NetworkConfiguration;
         var applied = new ReportedNetworkSettings(
             configuration.Mode,
-            string.IsNullOrWhiteSpace(configuration.Ssid) ? null : configuration.Ssid.Trim(),
+            string.IsNullOrWhiteSpace(configuration.Ssid) ? null : configuration.Ssid,
             configuration.SecurityType);
 
         try

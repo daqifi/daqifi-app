@@ -13,9 +13,11 @@ public partial class App : Application
 {
     public override void Initialize()
     {
+        Services.StartupTimeline.Mark("App.Initialize");
         // Before any view loads: every window uses these icons, whichever host started it.
         Services.AppIcons.EnsureRegistered();
         AvaloniaXamlLoader.Load(this);
+        Services.StartupTimeline.Mark("App.axaml loaded");
     }
 
     public override void OnFrameworkInitializationCompleted()
@@ -58,7 +60,9 @@ public partial class App : Application
             // construct instead of throwing; MobileMainView then hosts the live
             // stream view plus the projected panes (Storage/Channels/Profiles).
             Daqifi.Desktop.App.InitializeMobile();
+            Services.StartupTimeline.Mark("mobile host started");
             singleView.MainView = new Views.MobileMainView();
+            Services.StartupTimeline.Mark("MobileMainView built");
         }
 
         base.OnFrameworkInitializationCompleted();

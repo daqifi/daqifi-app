@@ -1,5 +1,6 @@
 using Android.App;
 using Android.Content.PM;
+using Android.Content.Res;
 using Android.OS;
 using Avalonia.Android;
 using Daqifi.Avalonia.Services;
@@ -25,7 +26,10 @@ namespace Daqifi.Avalonia.Android;
     // targets this activity. SingleTask makes the "one instance" assumption Avalonia already
     // makes structurally true, so no caller can violate it by passing the wrong intent flags.
     LaunchMode = LaunchMode.SingleTask,
-    ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.UiMode)]
+    // FontScale: a change of the system font size reaches OnConfigurationChanged below. Without
+    // it Android re-creates the activity, which discarded typed text and the next tap (#865).
+    ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.UiMode
+                           | ConfigChanges.FontScale)]
 // Avalonia 12: AvaloniaMainActivity is non-generic and no longer carries the builder hooks —
 // the app type and CustomizeAppBuilder moved to AvaloniaAndroidApplication<TApp>. See MainApplication.
 public class MainActivity : AvaloniaMainActivity
@@ -60,9 +64,26 @@ public class MainActivity : AvaloniaMainActivity
         // discovery scope it is read lazily — off ConnectionManager's change notification — so
         // the ordering above does not reach it.
         ForegroundServiceCoordinator.Attach(this);
+        // Before the first frame, so the first frame already has the user's text size (#865).
+        FontScale.ApplyToApplication(Resources?.Configuration?.FontScale ?? 1f);
+        StartupTimeline.Mark("MainActivity.OnCreate");
         base.OnCreate(savedInstanceState);
+        StartupTimeline.Mark("MainActivity.OnCreate: view attached");
+
+        // Avalonia's TopLevel, built in base.OnCreate, sets the window background to white
+        // (Avalonia.Android TopLevelImpl.SetTransparencyLevelHint). That white shows wherever the
+        // dark Avalonia surface does not reach: in landscape, a full-height band along the display
+        // cutout on Android 14 and earlier (#357). Put the app's own surface colour back.
+        Window?.SetBackgroundDrawableResource(Resource.Color.daqifi_surface);
 
         RequestNotificationPermissionIfNeeded();
+    }
+
+    public override void OnConfigurationChanged(Configuration newConfig)
+    {
+        base.OnConfigurationChanged(newConfig);
+        // Rescales the text in place; the views read the sizes through DynamicResource (#865).
+        FontScale.ApplyToApplication(newConfig.FontScale);
     }
 
     /// <summary>

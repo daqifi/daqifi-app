@@ -97,6 +97,14 @@ public class LoggingSession : ObservableObject
     public Guid? RecordingId { get; set; }
 
     /// <summary>
+    /// True when the analog values of this session are raw ADC counts, not volts: an SD log imported
+    /// with no calibration to scale it with, for example a .bin file imported with no device
+    /// connected (#801). The Logged Data plot and the CSV export label the values as counts on this.
+    /// False for every other session. Downstream addition.
+    /// </summary>
+    public bool AnalogValuesAreRawCounts { get; set; }
+
+    /// <summary>
     /// True when this row came from an import that did not finish, so what it holds is a prefix of
     /// the log rather than the whole of it. Downstream addition: the session-list rows on both
     /// heads show a chip on this, which is the difference between "your import failed" and "your
@@ -140,7 +148,8 @@ public class LoggingSession : ObservableObject
     /// <summary>
     /// A compact, human-readable summary of each device's sampling frequency
     /// for this session. Empty for legacy sessions that lack metadata.
-    /// Single device: "10 Hz". Multi device: "...4106: 10 Hz · ...5678: 1 kHz".
+    /// Single device: "10 Hz". Multi device: "Nyquist 1 E898: 10 Hz · Nyquist 1 95AC: 1 kHz", each
+    /// device by its stored label (<see cref="SessionDeviceMetadata.ShownLabel"/>, issue #836).
     /// </summary>
     [NotMapped]
     // @port: Daqifi.Desktop.Logger.LoggingSession.FrequencyDisplay
@@ -164,10 +173,7 @@ public class LoggingSession : ObservableObject
             {
                 var formatted = DeviceLegendGroup.FormatFrequency(entry.SamplingFrequencyHz);
                 if (string.IsNullOrEmpty(formatted)) { continue; }
-                var serialTail = !string.IsNullOrEmpty(entry.DeviceSerialNo) && entry.DeviceSerialNo.Length > 4
-                    ? "..." + entry.DeviceSerialNo[^4..]
-                    : entry.DeviceSerialNo ?? string.Empty;
-                parts.Add($"{serialTail}: {formatted}");
+                parts.Add($"{entry.ShownLabel}: {formatted}");
             }
             return string.Join(" · ", parts);
         }

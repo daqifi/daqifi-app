@@ -1,4 +1,5 @@
 using Daqifi.Avalonia.Tests.Device;
+using Daqifi.Core.Communication.Transport;
 using Daqifi.Core.Device.SdCard;
 using Daqifi.Desktop;
 using Daqifi.Desktop.Logger;
@@ -48,11 +49,17 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
 
     private readonly List<IStreamingDevice> _registered = [];
     private readonly RecordingMessageBox _dialogs = new();
-    private bool _disposed;
+
+    /// <summary>Every pane this test opened, disposed on teardown so it ignores later tests' devices (#833).</summary>
+    private readonly List<DeviceLogsViewModel> _panes = [];
 
     public void Dispose()
     {
-        _disposed = true;
+        foreach (var pane in _panes)
+        {
+            pane.Dispose();
+        }
+
         foreach (var device in _registered)
         {
             try { ConnectionManager.Instance.UnregisterConnectedDevice(device); }
@@ -216,6 +223,27 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
     }
 
     /// <summary>
+    /// #815: after a card-wide failure the old rows are still in <c>DeviceFiles</c>, under the error
+    /// panel. A second Import All would only fail the same way, so the command asks for nothing.
+    /// The button is disabled too (<c>IsEnabled</c> binds <c>HasFiles</c>, pinned by the view tests).
+    /// </summary>
+    [Fact]
+    public async Task Import_all_asks_for_nothing_while_the_card_panel_shows_an_error()
+    {
+        var (vm, _, importer) = await PaneWithThreeFiles();
+        importer.Failures[FileB] = new TransportNotConnectedException();
+        await vm.ImportAllFilesCommand.ExecuteAsync(null);
+        Assert.Equal(SdCardState.Error, vm.SdCardState);
+        Assert.NotEmpty(vm.DeviceFiles);
+        var before = importer.Requested.Count;
+
+        await vm.ImportAllFilesCommand.ExecuteAsync(null);
+
+        Assert.Equal(before, importer.Requested.Count);
+        Assert.False(vm.HasFiles);
+    }
+
+    /// <summary>
     /// A single import snapshots the device it started on, so a selection change while it runs can
     /// neither retarget the download nor misattribute its failure. Reading <c>SelectedDevice</c>
     /// again in the failure path instead would satisfy the "still the selected device" guard and
@@ -324,16 +352,13 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
     private static RecordingStreamingDevice Device(string serial, params string[] files) =>
         new(serial) { SdCardFiles = [.. files.Select(f => new SdCardFile { FileName = f })] };
 
-    private DeviceLogsViewModel OpenPane(RecordingSessionImporter importer, SessionStoreGate? store = null) =>
-        // Marshal inline, and not at all once the test has torn down — the view model outlives it
-        // on the process-wide ConnectionManager. Same arrangement as DeviceLogsSelectionTests.
-        new(new RecordingAppLogger(), importer, update =>
-        {
-            if (!_disposed)
-            {
-                update();
-            }
-        }, _dialogs, store);
+    private DeviceLogsViewModel OpenPane(RecordingSessionImporter importer, SessionStoreGate? store = null)
+    {
+        // Marshal inline. Disposed on teardown, so it ignores later tests' devices.
+        var vm = new DeviceLogsViewModel(new RecordingAppLogger(), importer, update => update(), _dialogs, store);
+        _panes.Add(vm);
+        return vm;
+    }
 
     /// <summary>The body of the one "Import Complete" dialog the batch ended with.</summary>
     private string ImportAllSummary() =>

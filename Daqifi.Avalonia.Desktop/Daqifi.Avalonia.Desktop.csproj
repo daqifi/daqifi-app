@@ -6,6 +6,16 @@
 		<ImplicitUsings>enable</ImplicitUsings>
 		<!-- From Directory.Build.props, the single place the app's version is declared. -->
 		<Version>$(DaqifiAppVersion)</Version>
+		<!-- The Windows version resource of the exe (#874). Without these the SDK writes the
+		     AssemblyName into FileDescription, ProductName and CompanyName, and Windows then shows
+		     "Daqifi.Avalonia.Desktop" in the firewall prompt and in Task Manager. Velopack copies
+		     this resource into its DAQiFi.exe stub. Start-menu shortcuts take their name from
+		     vpk's packTitle, not from here. Do not change AssemblyName: the exe name, firewall
+		     rules and data paths depend on it. -->
+		<AssemblyTitle>DAQiFi</AssemblyTitle>
+		<Product>DAQiFi</Product>
+		<Company>DAQiFi, LLC</Company>
+		<Copyright>Copyright © DAQiFi, LLC</Copyright>
 		<!-- COM interop for the desktop windowing backend (upstream WinExe setting). -->
 		<BuiltInComInteropSupport>true</BuiltInComInteropSupport>
 		<ApplicationManifest>app.manifest</ApplicationManifest>
@@ -17,8 +27,10 @@
 		<!-- Desktop publish RIDs only. The shared library carries the full
 		     restore-graph breadth (incl. android RIDs) for the Android head;
 		     this head publishes desktop targets, which the #260 publish gate
-		     drives with an explicit `-r`. -->
-		<RuntimeIdentifiers>win-x64;linux-x64;osx-x64;osx-arm64</RuntimeIdentifiers>
+		     drives with an explicit `-r`. win-arm64 is the Windows on ARM MSI
+		     (#875); release.yml's WINDOWS_RIDS lists the Windows ones it packs,
+		     and each must also be in the shared library's RuntimeIdentifiers. -->
+		<RuntimeIdentifiers>win-x64;win-arm64;linux-x64;osx-x64;osx-arm64</RuntimeIdentifiers>
 		<!-- Precompile every assembly a desktop publish ships (ReadyToRun, #614). Without it the
 		     JIT compiles about 20,500 methods of the app, Avalonia, EF Core, OxyPlot and NLog
 		     before the first frame, which was about 77 % of start-up. It acts only at publish, so
@@ -32,8 +44,8 @@
 		     Two conditions keep the restore graph the same on every host:
 		     - UseDefaultPublishRuntimeIdentifier=false. Without it, PublishReadyToRun makes the SDK
 		       add the HOST RID to RuntimeIdentifiers (RuntimeIdentifierInference.targets). On a
-		       linux-arm64 or win-arm64 machine that adds a fifth RID, and the locked restore then
-		       fails NU1004 against the four RIDs the lock file records.
+		       linux-arm64 machine that adds a sixth RID, and the locked restore then
+		       fails NU1004 against the five RIDs the lock file records.
 		     - R2R only for a restore or a publish with an explicit RID. With that default off, an
 		       R2R publish needs a RID, so a RID-less publish stays the portable, IL-only publish
 		       that it was before.

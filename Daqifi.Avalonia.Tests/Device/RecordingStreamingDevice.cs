@@ -122,9 +122,35 @@ internal sealed class RecordingStreamingDevice : IStreamingDevice
     #endregion
 
     #region The rest of the interface, which no test here touches
-#pragma warning disable CS0067 // Part of IDevice; nothing in these tests raises them.
     public event EventHandler<ConnectionLostEventArgs>? ConnectionLost;
 
+    /// <summary>
+    /// What a USB unplug does to a real device (#890): <see cref="IsConnected"/> goes false, then
+    /// <see cref="ConnectionLost"/> is raised on the caller's thread, as Core raises it on its own.
+    /// </summary>
+    internal void LoseConnection()
+    {
+        IsConnected = false;
+        ConnectionLost?.Invoke(this, new ConnectionLostEventArgs("connection lost"));
+    }
+
+    /// <summary>How many handlers <see cref="ConnectionLost"/> has, so a test can see one was removed.</summary>
+    internal int ConnectionLostHandlerCount => ConnectionLost?.GetInvocationList().Length ?? 0;
+
+    /// <summary>
+    /// What the user's DISCONNECT does to a real device (#890): <see cref="IsConnected"/> goes
+    /// false and the change is announced, but no <see cref="ConnectionLost"/> is raised.
+    /// </summary>
+    internal void DisconnectByUser()
+    {
+        IsConnected = false;
+        Announce(nameof(IsConnected));
+    }
+
+    /// <summary>How many handlers <see cref="PropertyChanged"/> has, so a test can see one was removed.</summary>
+    internal int PropertyChangedHandlerCount => PropertyChanged?.GetInvocationList().Length ?? 0;
+
+#pragma warning disable CS0067 // Part of IDevice; nothing in these tests raises them.
     public event EventHandler<CoreDeviceErrorEventArgs>? ErrorOccurred;
 
     public event EventHandler<CoreSendFailedEventArgs>? SendFailed;
@@ -158,7 +184,13 @@ internal sealed class RecordingStreamingDevice : IStreamingDevice
 
     public string DevicePartNumber => string.Empty;
 
-    public NetworkConfiguration NetworkConfiguration { get; } = new();
+    /// <summary>Settings the device can take, so APPLY NETWORK SETTINGS is enabled by default (issue
+    /// #700). Core's own default has an empty SSID, which the drawer refuses.</summary>
+    public NetworkConfiguration NetworkConfiguration { get; } = new()
+    {
+        Ssid = "DAQiFi",
+        Password = "test-passphrase",
+    };
 
     public string MacAddress { get; set; } = string.Empty;
 
@@ -249,7 +281,17 @@ internal sealed class RecordingStreamingDevice : IStreamingDevice
         FriendlyNameWrites.Add(name);
     }
 
-    public void AddChannel(IChannel channel) { }
+    /// <summary>Channels this device was told to enable, in order.</summary>
+    internal List<IChannel> AddedChannels { get; } = [];
+
+    /// <summary>Runs when a channel is enabled, so a test can see the run state at that moment.</summary>
+    internal Action<IChannel>? OnAddChannel { get; set; }
+
+    public void AddChannel(IChannel channel)
+    {
+        OnAddChannel?.Invoke(channel);
+        AddedChannels.Add(channel);
+    }
 
     public void RemoveChannel(IChannel channel) { }
 
@@ -265,7 +307,19 @@ internal sealed class RecordingStreamingDevice : IStreamingDevice
 
     public void SetChannelPwmDutyCycle(IChannel channel, int dutyCyclePercent) { }
 
-    public Task UpdateNetworkConfiguration() => Task.CompletedTask;
+    /// <summary>How many times the drawer's APPLY NETWORK SETTINGS reached this device.</summary>
+    internal int UpdateNetworkConfigurationCalls { get; private set; }
+
+    /// <summary>What <see cref="UpdateNetworkConfiguration"/> throws, if anything.</summary>
+    internal Exception? UpdateNetworkConfigurationFailure { get; set; }
+
+    public Task UpdateNetworkConfiguration()
+    {
+        UpdateNetworkConfigurationCalls++;
+        return UpdateNetworkConfigurationFailure is { } failure
+            ? Task.FromException(failure)
+            : Task.CompletedTask;
+    }
 
     /// <summary>
     /// What <see cref="DownloadSdCardFileAsync"/> does. Unset, the download is not supported. Issue

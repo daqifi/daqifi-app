@@ -107,6 +107,30 @@ public class FirmwareUploadAffordanceTests : IDisposable
     }
 
     /// <summary>
+    /// Issue #816: the "not connected" guard asks for the board by the label the Devices tile shows,
+    /// not by the part number ("Nq1") its <c>Name</c> holds.
+    /// </summary>
+    [Fact]
+    public async Task The_not_connected_notice_names_the_device_by_its_label()
+    {
+        var coordinator = CreateCoordinator();
+        // A Core device that is there but not connected: the state the guard is for.
+        using var core = new Daqifi.Avalonia.Tests.Device.TestCoreDevice("core");
+        _host.SelectedDevice = new SerialStreamingDevice("COM-TEST-816", core)
+        {
+            Name = "Nq1",
+            DeviceSerialNo = "9090539562006014104",
+            DeviceType = Daqifi.Core.Device.DeviceType.Nyquist1
+        };
+
+        await coordinator.UploadFirmwareAsync();
+
+        Assert.Equal(
+            "Please connect device Nyquist 1 E898 before attempting firmware update.",
+            Assert.Single(_host.Notifications).Message);
+    }
+
+    /// <summary>
     /// The same guarantee for the WiFi-only path, whose "Preparing..." message used to be written by
     /// the view model — before the coordinator had opened the run, so never on screen.
     /// </summary>

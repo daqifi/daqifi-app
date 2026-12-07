@@ -440,11 +440,11 @@ public sealed class FirmwareUpdateConfirmationTests : IDisposable
         var message = Assert.Single(_host.SuccessMessages);
         Assert.Equal(
             FirmwareUpdateMessages.UpdateSucceeded(
-                FirmwareUpdateMessages.DeviceNameFor(device), device.DeviceVersion, reportedVersion: null)
-            + "\n\n" + FirmwareUpdateMessages.WifiSettingsMayBeErased(FirmwareUpdateMessages.DeviceNameFor(device)),
+                Daqifi.Desktop.Device.DeviceLabels.For(device), device.DeviceVersion, reportedVersion: null)
+            + "\n\n" + FirmwareUpdateMessages.WifiSettingsMayBeErased(Daqifi.Desktop.Device.DeviceLabels.For(device)),
             message);
         Assert.Equal(
-            FirmwareUpdateMessages.WifiSettingsMayBeErased(FirmwareUpdateMessages.DeviceNameFor(device)),
+            FirmwareUpdateMessages.WifiSettingsMayBeErased(Daqifi.Desktop.Device.DeviceLabels.For(device)),
             Assert.Single(_host.Notifications).Message);
     }
     #endregion
@@ -688,6 +688,94 @@ public sealed class FirmwareUpdateConfirmationTests : IDisposable
         Assert.False(shell.FirmwareUpdateConfirm.IsOpen);
         Assert.False(shell.UploadFirmwareCommand.IsRunning);
         Assert.Equal(0, _downloads.LookupCount);
+        Assert.Equal(0, _updates.Pic32FlashCount);
+    }
+
+    /// <summary>
+    /// Issue #699: UPDATE during a run opened the prompt, and a "yes" stopped the device's stream
+    /// while the toggle kept reading LOGGING ON. Now the command is disabled and refuses with a
+    /// message; no prompt opens and nothing is written. The run here is a second device that logs
+    /// to its SD card, which <see cref="DaqifiViewModel.IsLogging"/> reads as ON without the app
+    /// host that a recording needs. A manual upload, so without the refusal the prompt opens at once.
+    /// </summary>
+    [Fact]
+    public async Task Update_during_a_run_opens_no_prompt_on_the_real_view_model()
+    {
+        var shell = ShellOnDevicesTab();
+        shell.FirmwareFilePath = FirmwareFile();
+        var logging = new RecordingStreamingDevice("Nq1-699-SD", Daqifi.Desktop.Device.ConnectionType.Usb);
+        shell.ConnectedDevices.Add(logging);
+        logging.StartSdCardLogging();
+        Assert.True(shell.IsLogging);
+
+        Assert.False(shell.UploadFirmwareCommand.CanExecute(null));
+        await shell.UploadFirmwareCommand.ExecuteAsync(null).WaitAsync(Timeout);
+
+        Assert.False(shell.FirmwareUpdateConfirm.IsOpen);
+        Assert.False(shell.IsFirmwareUploading);
+        Assert.Equal(0, _updates.Pic32FlashCount);
+        Assert.Contains(shell.NotificationList, n => n.Message == DaqifiViewModel.FirmwareLockedByRunMessage);
+        Assert.True(logging.IsLoggingToSdCard);
+    }
+
+    /// <summary>
+    /// Review of #699: UPDATE checks the run lock only when it is clicked. A run that starts during
+    /// the release lookup (here a device that starts logging to its SD card, which the shell hears
+    /// through the device's announcement) must end the preparation: the late lookup opens no prompt,
+    /// the command is free, and nothing is written.
+    /// </summary>
+    [Fact]
+    public async Task A_run_that_starts_during_the_lookup_opens_no_prompt_on_the_real_view_model()
+    {
+        var lookup = HoldTheLookup();
+        var shell = ShellOnDevicesTab();
+        var logging = new RecordingStreamingDevice("Nq1-699-LATE", Daqifi.Desktop.Device.ConnectionType.Usb)
+        {
+            AnnouncesSdCardLogging = true,
+        };
+        shell.ConnectedDevices.Add(logging);
+
+        var run = shell.UploadFirmwareCommand.ExecuteAsync(null);
+        Assert.True(shell.UploadFirmwareCommand.IsRunning);
+        logging.StartSdCardLogging();
+        Assert.True(shell.IsDeviceSetupLockedByRun);
+        await run.WaitAsync(Timeout);
+
+        lookup.SetResult(Release("3.9.0"));
+        for (var i = 0; i < 20 && !shell.FirmwareUpdateConfirm.IsOpen; i++)
+        {
+            await Task.Delay(10);
+        }
+
+        Assert.False(shell.FirmwareUpdateConfirm.IsOpen);
+        Assert.False(shell.UploadFirmwareCommand.IsRunning);
+        Assert.False(shell.IsFirmwareUploading);
+        Assert.Equal(0, _updates.Pic32FlashCount);
+        Assert.True(logging.IsLoggingToSdCard);
+    }
+
+    /// <summary>
+    /// The same for a prompt that is already open (a manual upload, which has no lookup) when a run
+    /// starts: the prompt closes, and the command ends with nothing written.
+    /// </summary>
+    [Fact]
+    public async Task A_run_that_starts_with_the_prompt_open_closes_it_on_the_real_view_model()
+    {
+        var shell = ShellOnDevicesTab();
+        shell.FirmwareFilePath = FirmwareFile();
+        var logging = new RecordingStreamingDevice("Nq1-699-OPEN", Daqifi.Desktop.Device.ConnectionType.Usb)
+        {
+            AnnouncesSdCardLogging = true,
+        };
+        shell.ConnectedDevices.Add(logging);
+
+        var run = shell.UploadFirmwareCommand.ExecuteAsync(null);
+        Assert.True(shell.FirmwareUpdateConfirm.IsOpen);
+        logging.StartSdCardLogging();
+        await run.WaitAsync(Timeout);
+
+        Assert.False(shell.FirmwareUpdateConfirm.IsOpen);
+        Assert.False(shell.UploadFirmwareCommand.IsRunning);
         Assert.Equal(0, _updates.Pic32FlashCount);
     }
 

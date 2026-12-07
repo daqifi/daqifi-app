@@ -22,8 +22,13 @@ namespace Daqifi.Desktop.Logger;
 /// <param name="DeviceSerialNo">Serial number of the device that owns the channel.</param>
 /// <param name="Type">Channel type used to pick the Y axis.</param>
 /// <param name="Color">Series color stored with the samples.</param>
+/// <param name="DeviceName">
+/// The device name stored with the samples (the part number, "Nq1"), from which the legend labels
+/// the device (issue #836). Null when the row holds none.
+/// </param>
 // @port: Daqifi.Desktop.Logger.SessionChannelInfo
-internal sealed record SessionChannelInfo(string ChannelName, string DeviceSerialNo, ChannelType Type, string Color);
+internal sealed record SessionChannelInfo(
+    string ChannelName, string DeviceSerialNo, ChannelType Type, string Color, string? DeviceName = null);
 
 /// <summary>
 /// Result of the fast Phase-1 session load: the channels discovered in the initial batch, an
@@ -237,6 +242,8 @@ public sealed class SessionDataRepository
                 s.DeviceSerialNo,
                 s.Type,
                 Color = s.TimestampTicks >= MIN_READABLE_TICKS ? s.Color : null,
+                // The same nullable read, for the same reason: the model maps DeviceName as required.
+                DeviceName = s.TimestampTicks >= MIN_READABLE_TICKS ? s.DeviceName : null,
                 s.TimestampTicks,
                 s.Value
             })
@@ -248,7 +255,8 @@ public sealed class SessionDataRepository
             {
                 channelPoints = [];
                 points[key] = channelPoints;
-                discovered.Add(new SessionChannelInfo(sample.ChannelName, sample.DeviceSerialNo, sample.Type, sample.Color!));
+                discovered.Add(new SessionChannelInfo(
+                    sample.ChannelName, sample.DeviceSerialNo, sample.Type, sample.Color!, sample.DeviceName));
             }
 
             channelPoints.Add(new DataPoint((sample.TimestampTicks - firstTicks) / 10000.0, sample.Value));
@@ -271,14 +279,15 @@ public sealed class SessionDataRepository
                     g.Key.DeviceSerialNo,
                     g.Key.ChannelName,
                     Type = g.Min(s => (int)s.Type),
-                    Color = g.Min(s => s.Color)
+                    Color = g.Min(s => s.Color),
+                    DeviceName = g.Min(s => s.DeviceName)
                 })
                 .ToList())
             {
                 if (points.TryAdd((group.DeviceSerialNo, group.ChannelName), []))
                 {
                     discovered.Add(new SessionChannelInfo(
-                        group.ChannelName, group.DeviceSerialNo, (ChannelType)group.Type, group.Color));
+                        group.ChannelName, group.DeviceSerialNo, (ChannelType)group.Type, group.Color, group.DeviceName));
                 }
             }
         }
@@ -531,6 +540,65 @@ public sealed class SessionDataRepository
     #endregion
 
     #region Session metadata
+    /// <summary>
+    /// Loads the device labels a session stored when it started
+    /// (<see cref="SessionDeviceMetadata.DeviceLabel"/>, issue #836). Empty for a session recorded
+    /// before that column existed and for an import; the legend then makes each label from the
+    /// stored name and serial.
+    /// </summary>
+    /// <param name="sessionId">The session whose device labels to load.</param>
+    /// <returns>Map of device serial number to its stored label.</returns>
+    public Dictionary<string, string> LoadSessionDeviceLabels(int sessionId)
+    {
+        var result = new Dictionary<string, string>();
+        try
+        {
+            using var context = _loggingContext.CreateDbContext();
+            foreach (var entry in context.SessionDeviceMetadata.AsNoTracking()
+                         .Where(m => m.LoggingSessionID == sessionId && m.DeviceLabel != null && m.DeviceLabel != "")
+                         .Select(m => new { m.DeviceSerialNo, m.DeviceLabel })
+                         .ToList())
+            {
+                result[entry.DeviceSerialNo] = entry.DeviceLabel!;
+            }
+        }
+        catch (Exception ex)
+        {
+            _appLogger.Error(ex, "Failed to load the stored device labels");
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// Loads the channels a session recorded (<see cref="SessionDeviceMetadata.Channels"/>), keyed
+    /// by device serial number and recorded name, so the statistics can tell a scaled channel from
+    /// one in volts (issue #862). Empty for a session recorded before that column existed and for
+    /// an import; their analog values are then taken as volts, as the plot takes them.
+    /// </summary>
+    /// <param name="sessionId">The session whose recorded channels to load.</param>
+    public Dictionary<(string DeviceSerialNo, string Name), RecordedChannel> LoadRecordedChannels(int sessionId)
+    {
+        var result = new Dictionary<(string, string), RecordedChannel>();
+        try
+        {
+            using var context = _loggingContext.CreateDbContext();
+            foreach (var metadata in context.SessionDeviceMetadata.AsNoTracking()
+                         .Where(m => m.LoggingSessionID == sessionId && m.Channels != null)
+                         .ToList())
+            {
+                foreach (var channel in metadata.ReadChannels())
+                {
+                    result.TryAdd((metadata.DeviceSerialNo ?? string.Empty, channel.Name), channel);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _appLogger.Error(ex, "Failed to load the recorded channels");
+        }
+        return result;
+    }
+
     /// <summary>
     /// Loads per-device sampling frequency for a session from <c>SessionDeviceMetadata</c>.
     /// Returns an empty dictionary for legacy sessions logged before metadata was persisted —

@@ -1,0 +1,277 @@
+using Daqifi.Avalonia.Tests.Device;
+using Daqifi.Core.Device.SdCard;
+using Daqifi.Desktop;
+using Daqifi.Desktop.Device;
+using Daqifi.Desktop.Logger;
+using Daqifi.Desktop.Loggers;
+using Daqifi.Desktop.Models;
+using Daqifi.Desktop.ViewModels;
+using Xunit;
+
+namespace Daqifi.Avalonia.Tests.ViewModels;
+
+/// <summary>
+/// Issue #857: on firmware 3.9.1, one SD listing over WiFi (REFRESH in Device Storage) makes the
+/// board's WiFi refuse TCP connections until its power is cycled. The root cause is in the firmware
+/// (daqifi-nyquist-firmware#1380, #881). On such a firmware the pane sends no SD command over WiFi
+/// and tells the user to connect by USB. USB, and a newer firmware over WiFi, are unchanged.
+///
+/// <para>
+/// Both heads use this view model, so these cases cover the phone and the desktop. The views'
+/// bindings are pinned in <c>DeviceLogsMobileViewBindingTests</c> and <c>DeviceLogsViewBindingTests</c>.
+/// </para>
+/// </summary>
+[Collection(ConnectionManagerSingletonCollection.Name)]
+public sealed class DeviceLogsWifiFirmwareGateTests : IDisposable
+{
+    /// <summary>The firmware the issue measured the defect on.</summary>
+    internal const string AffectedFirmware = "3.9.1";
+
+    /// <summary>A firmware newer than the last affected one.</summary>
+    internal const string FixedFirmware = "3.10.0";
+
+    private const string UsbHintGate = nameof(DeviceLogsViewModel.NeedsUsbForSdCard);
+
+    private static readonly SdCardFile Log = new() { FileName = "log_20261205_101500.bin" };
+
+    private readonly List<IStreamingDevice> _registered = [];
+    private readonly List<DeviceLogsViewModel> _panes = [];
+
+    public void Dispose()
+    {
+        foreach (var pane in _panes)
+        {
+            pane.Dispose();
+        }
+
+        foreach (var device in _registered)
+        {
+            try { ConnectionManager.Instance.UnregisterConnectedDevice(device); }
+            catch { /* best-effort cleanup */ }
+        }
+    }
+
+    #region The predicate
+    [Theory]
+    [InlineData("3.9.1", false)]
+    [InlineData("v3.9.1", false)]
+    [InlineData("3.9.1rc1", false)]
+    [InlineData("3.9.0", false)]
+    [InlineData("3.8.0", false)]
+    [InlineData("2.0.0", false)]
+    [InlineData("3.9.2", true)]
+    [InlineData("3.10.0", true)]
+    [InlineData("4.0.0", true)]
+    public void Only_a_firmware_newer_than_3_9_1_may_read_the_card_over_WiFi(string version, bool safe) =>
+        Assert.Equal(safe, DeviceLogsViewModel.SdOverWifiIsSafe(version));
+
+    /// <summary>A version the app cannot read counts as affected: that is the safe side.</summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("Unknown")]
+    [InlineData("not a version")]
+    public void An_unknown_firmware_counts_as_affected(string? version) =>
+        Assert.False(DeviceLogsViewModel.SdOverWifiIsSafe(version));
+
+    /// <summary>The boundary is one constant, and the issue puts it at 3.9.1.</summary>
+    [Fact]
+    public void The_boundary_is_3_9_1() =>
+        Assert.Equal("3.9.1", DeviceLogsViewModel.LastFirmwareWithWifiSdDefect);
+    #endregion
+
+    #region WiFi on an affected firmware
+    /// <summary>
+    /// The issue's repro: WiFi, firmware 3.9.1. REFRESH cannot run, a direct call sends nothing,
+    /// IMPORT ALL is disabled, the pane says to connect by USB, and nothing claims SD access.
+    /// An unknown version gets the same.
+    /// </summary>
+    [Theory]
+    [InlineData(AffectedFirmware)]
+    [InlineData("3.8.0")]
+    [InlineData("")]
+    public async Task WiFi_on_an_affected_firmware_sends_no_listing_and_asks_for_USB(string version)
+    {
+        var device = Wifi(version);
+        var vm = OpenPane();
+
+        Assert.Same(device, vm.SelectedDevice);
+        Assert.False(vm.CanAccessSdCard);
+        Assert.False(vm.RefreshFilesCommand.CanExecute(null));
+
+        await vm.RefreshFilesAsync();
+        Assert.Equal(0, device.SdCardListings);
+
+        Assert.True(vm.NeedsUsbForSdCard);
+        Assert.False(vm.HasWifiRefreshPrompt);
+        Assert.False(vm.HasFiles);
+        Assert.Equal("WiFi Connected", vm.ConnectionTypeMessage);
+        Assert.Equal(string.Empty, vm.SdCardStatusLine);
+        Assert.Equal(string.Empty, vm.SdCardStatusCaption);
+    }
+
+    /// <summary>
+    /// IMPORT and IMPORT ALL download over the same link, so they send nothing either, even with rows
+    /// in the list.
+    /// </summary>
+    [Fact]
+    public async Task WiFi_on_an_affected_firmware_imports_nothing()
+    {
+        Wifi(AffectedFirmware);
+        var importer = new CountingImporter();
+        var vm = OpenPane(importer);
+        vm.DeviceFiles.Add(Log);
+        vm.SdCardState = SdCardState.Ok;
+
+        await vm.ImportFileCommand.ExecuteAsync(Log);
+        await vm.ImportAllFilesCommand.ExecuteAsync(null);
+
+        Assert.Equal(0, importer.Imports);
+    }
+
+    /// <summary>
+    /// The error card's guidance says "Refresh to try again". It shows only while REFRESH can run:
+    /// the card follows the same gate, so on an affected firmware it cannot show at all.
+    /// </summary>
+    [Fact]
+    public async Task The_error_card_shows_only_when_refresh_can_run()
+    {
+        var device = Wifi(FixedFirmware);
+        var vm = OpenPane();
+        device.SdListingRefusal = new SdCardListIncompleteException([]);
+        await vm.RefreshFilesCommand.ExecuteAsync(null);
+        Assert.True(vm.HasSdCardError);
+        Assert.Equal(SdCardFailureClassifier.LIST_INCOMPLETE_GUIDANCE, vm.SdCardErrorGuidance);
+        Assert.True(vm.RefreshFilesCommand.CanExecute(null));
+
+        SetFirmware(device, AffectedFirmware);
+
+        Assert.False(vm.HasSdCardError);
+        Assert.False(vm.RefreshFilesCommand.CanExecute(null));
+        vm.SdCardState = SdCardState.Error;
+        Assert.False(vm.HasSdCardError);
+    }
+    #endregion
+
+    #region What does not change
+    /// <summary>A newer firmware over WiFi keeps the #815 behaviour: a prompt, and REFRESH lists.</summary>
+    [Fact]
+    public async Task WiFi_on_a_newer_firmware_can_refresh()
+    {
+        var device = Wifi(FixedFirmware);
+        var vm = OpenPane();
+
+        Assert.True(vm.CanAccessSdCard);
+        Assert.False(vm.NeedsUsbForSdCard);
+        Assert.True(vm.HasWifiRefreshPrompt);
+        Assert.Equal("WiFi Connected - SD Card Access Available", vm.ConnectionTypeMessage);
+        Assert.True(vm.RefreshFilesCommand.CanExecute(null));
+
+        await vm.RefreshFilesCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, device.SdCardListings);
+        Assert.Same(Log, Assert.Single(vm.DeviceFiles));
+        Assert.True(vm.HasFiles);
+    }
+
+    /// <summary>USB is unchanged on the affected firmware: it lists the card on its own.</summary>
+    [Fact]
+    public async Task USB_on_the_affected_firmware_still_lists_the_card()
+    {
+        var device = new RecordingStreamingDevice("UUUU0857", ConnectionType.Usb)
+        {
+            DeviceVersion = AffectedFirmware,
+            SdCardFiles = [Log],
+        };
+        Register(device);
+        var vm = OpenPane();
+
+        Assert.NotNull(vm.InitialRefreshTask);
+        await vm.InitialRefreshTask!;
+
+        Assert.True(device.SdCardListings >= 1);
+        Assert.True(vm.CanAccessSdCard);
+        Assert.False(vm.NeedsUsbForSdCard);
+        Assert.True(vm.RefreshFilesCommand.CanExecute(null));
+        Assert.Same(Log, Assert.Single(vm.DeviceFiles));
+        Assert.Equal("USB Connected - SD Card Access Available", vm.ConnectionTypeMessage);
+    }
+    #endregion
+
+    #region The version can arrive after the connect
+    /// <summary>
+    /// The pane may see the device before its firmware version. It counts as affected until then,
+    /// and the version arriving opens the gate and tells the view.
+    /// </summary>
+    [Fact]
+    public void A_version_that_arrives_later_opens_the_gate()
+    {
+        var device = Wifi(string.Empty);
+        var vm = OpenPane();
+        Assert.True(vm.NeedsUsbForSdCard);
+        var raised = new List<string?>();
+        vm.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+        var canExecuteChanged = 0;
+        vm.RefreshFilesCommand.CanExecuteChanged += (_, _) => canExecuteChanged++;
+
+        SetFirmware(device, FixedFirmware);
+
+        Assert.False(vm.NeedsUsbForSdCard);
+        Assert.True(vm.HasWifiRefreshPrompt);
+        Assert.True(vm.RefreshFilesCommand.CanExecute(null));
+        Assert.Contains(UsbHintGate, raised);
+        Assert.Contains(nameof(DeviceLogsViewModel.CanAccessSdCard), raised);
+        Assert.True(canExecuteChanged > 0);
+        Assert.Equal(0, device.SdCardListings);
+    }
+    #endregion
+
+    #region Helpers
+    private RecordingStreamingDevice Wifi(string firmware)
+    {
+        var device = new RecordingStreamingDevice("WWWW0857", ConnectionType.Wifi)
+        {
+            DeviceVersion = firmware,
+            SdCardFiles = [Log],
+        };
+        Register(device);
+        return device;
+    }
+
+    private static void SetFirmware(RecordingStreamingDevice device, string firmware)
+    {
+        device.DeviceVersion = firmware;
+        device.Announce(nameof(IStreamingDevice.DeviceVersion));
+    }
+
+    private DeviceLogsViewModel OpenPane(ISdCardSessionImporter? importer = null)
+    {
+        // Run marshalled work inline on the calling thread.
+        var vm = new DeviceLogsViewModel(new RecordingAppLogger(), importer, update => update());
+        _panes.Add(vm);
+        return vm;
+    }
+
+    private void Register(IStreamingDevice device)
+    {
+        ConnectionManager.Instance.RegisterConnectedDevice(device);
+        _registered.Add(device);
+    }
+
+    /// <summary>Counts the downloads it was asked for; none may come on an affected firmware.</summary>
+    private sealed class CountingImporter : ISdCardSessionImporter
+    {
+        internal int Imports { get; private set; }
+
+        public Task<SdCardImportResult> ImportFromDeviceAsync(
+            IStreamingDevice device,
+            string fileName,
+            IProgress<ImportProgress>? progress = null,
+            CancellationToken ct = default)
+        {
+            Imports++;
+            return Task.FromException<SdCardImportResult>(new InvalidOperationException("No download was expected."));
+        }
+    }
+    #endregion
+}

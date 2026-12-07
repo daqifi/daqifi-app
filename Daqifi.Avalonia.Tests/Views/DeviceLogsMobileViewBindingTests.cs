@@ -1,9 +1,14 @@
+using System.Globalization;
+using System.Xml.Linq;
+using Avalonia.Data.Converters;
+using Daqifi.Desktop.Device;
+using Daqifi.Desktop.Helpers;
 using Xunit;
 
 namespace Daqifi.Avalonia.Tests.Views;
 
 /// <summary>
-/// Guards what makes <c>DeviceLogsMobileView.axaml</c>'s 39 bindings the XAML compiler's business rather
+/// Guards what makes <c>DeviceLogsMobileView.axaml</c>'s 44 bindings the XAML compiler's business rather
 /// than nobody's (issue #327). The compiler owns the member names; what it cannot see is the declarations
 /// being dropped, or an escape hatch reopened beneath them.
 /// </summary>
@@ -12,7 +17,7 @@ public class DeviceLogsMobileViewBindingTests
     private const string View = "Daqifi.Avalonia/Views/Mobile/DeviceLogsMobileView.axaml";
 
     /// <summary>
-    /// Delete <c>x:CompileBindings</c> and all 39 bindings go back on reflection with every head still
+    /// Delete <c>x:CompileBindings</c> and all 44 bindings go back on reflection with every head still
     /// green: <c>x:DataType</c> alone changes nothing while <c>AvaloniaUseCompiledBindingsByDefault</c>
     /// is <c>false</c> (#326). Parsed, not searched: the comment in the view names both attributes.
     /// </summary>
@@ -24,4 +29,92 @@ public class DeviceLogsMobileViewBindingTests
 
     [Fact]
     public void The_view_opens_no_escape_hatch() => BindingFacts.AssertNoEscapeHatch(View);
+
+    /// <summary>
+    /// #815 on the phone, where every SD listing used to go over WiFi on its own. IMPORT ALL is
+    /// enabled only with files to import (not merely with a connected device), and a WiFi device
+    /// whose card was not listed yet gets a prompt to tap Refresh. Parsed, so the element that
+    /// carries each binding is checked, not only the file.
+    /// </summary>
+    [Theory]
+    [InlineData("Button", "Command", "{Binding ImportAllFilesCommand}", "IsEnabled", "{Binding HasFiles}")]
+    [InlineData("Border", "IsVisible", "{Binding HasWifiRefreshPrompt}", "IsVisible", "{Binding HasWifiRefreshPrompt}")]
+    // #857: Refresh is disabled with the SD gate, which is closed over WiFi on an affected firmware.
+    [InlineData("Button", "Command", "{Binding RefreshFilesCommand}", "IsEnabled", "{Binding CanAccessSdCard}")]
+    public void The_SD_controls_are_gated_on_the_members_that_select_them(
+        string element, string keyAttribute, string keyValue, string attribute, string binding)
+    {
+        var root = XDocument.Parse(BindingFacts.Source(View)).Root!;
+        var match = Assert.Single(root.Descendants(), e =>
+            e.Name.LocalName == element && e.Attribute(keyAttribute)?.Value == keyValue);
+
+        Assert.Equal(binding, match.Attribute(attribute)?.Value);
+    }
+
+    /// <summary>
+    /// #857 on the phone: a WiFi device on a firmware with the WiFi SD defect gets a card that says
+    /// to connect by USB, and the tap-Refresh prompt is a different card with its own gate.
+    /// </summary>
+    [Fact]
+    public void The_USB_hint_shows_on_its_own_gate()
+    {
+        var root = XDocument.Parse(BindingFacts.Source(View)).Root!;
+        var card = Assert.Single(root.Descendants(), e =>
+            e.Name.LocalName == "Border" && e.Attribute("IsVisible")?.Value == "{Binding NeedsUsbForSdCard}");
+
+        var hint = Assert.Single(card.Descendants(), e => e.Name.LocalName == "TextBlock");
+        Assert.Equal(
+            "Reading the SD card over WiFi is not supported on this firmware. Connect the device by USB to read its SD card.",
+            hint.Attribute("Text")?.Value);
+        Assert.DoesNotContain(card.Descendants(), e => e.Name.LocalName == "Button");
+    }
+
+    /// <summary>The error card shows what to do, not only the terse message (#815).</summary>
+    [Fact]
+    public void The_error_card_shows_the_guidance()
+    {
+        var root = XDocument.Parse(BindingFacts.Source(View)).Root!;
+        var card = Assert.Single(root.Descendants(), e =>
+            e.Name.LocalName == "Border" && e.Attribute("IsVisible")?.Value == "{Binding HasSdCardError}");
+
+        Assert.Contains(card.Descendants(), e => e.Attribute("Text")?.Value == "{Binding SdCardErrorGuidance}");
+    }
+
+    /// <summary>
+    /// #850: the LINK chip bound the enum itself, so it read "Wifi". It binds through the
+    /// EnumDescription converter, and the enum's descriptions are the names the app writes elsewhere.
+    /// </summary>
+    [Theory]
+    [InlineData(ConnectionType.Usb, "USB")]
+    [InlineData(ConnectionType.Wifi, "WiFi")]
+    public void The_link_chip_names_the_connection_as_the_app_writes_it(ConnectionType type, string expected)
+    {
+        var root = XDocument.Parse(BindingFacts.Source(View)).Root!;
+        var chip = Assert.Single(root.Descendants(), e =>
+            e.Name.LocalName == "TextBlock" && e.Attribute("Classes")?.Value == "chipValue" &&
+            e.Attribute("Text")?.Value.Contains("SelectedDevice.ConnectionType", StringComparison.Ordinal) == true);
+        Assert.Equal("{Binding SelectedDevice.ConnectionType, Converter={StaticResource EnumDescription}}",
+                     chip.Attribute("Text")?.Value);
+
+        IValueConverter converter = new EnumDescriptionConverter();
+        Assert.Equal(expected, converter.Convert(type, typeof(string), null, CultureInfo.InvariantCulture));
+    }
+
+    /// <summary>
+    /// #850: the status under the connection message binds the caption form (no leading " · ",
+    /// empty beside the error card), not the desktop's inline line. Its old <c>sdError</c> style
+    /// could never apply over the local Foreground, and with the caption empty on an error it has
+    /// no job left.
+    /// </summary>
+    [Fact]
+    public void The_status_line_binds_the_caption_form()
+    {
+        var root = XDocument.Parse(BindingFacts.Source(View)).Root!;
+        var line = Assert.Single(root.Descendants(), e => e.Attribute("Text")?.Value == "{Binding SdCardStatusCaption}");
+
+        Assert.Equal("{Binding SdCardStatusCaption, Converter={x:Static StringConverters.IsNotNullOrEmpty}}",
+                     line.Attribute("IsVisible")?.Value);
+        Assert.DoesNotContain(root.DescendantsAndSelf().Attributes(), a =>
+            a.Value.Contains("SdCardStatusLine", StringComparison.Ordinal) || a.Name.LocalName == "Classes.sdError");
+    }
 }

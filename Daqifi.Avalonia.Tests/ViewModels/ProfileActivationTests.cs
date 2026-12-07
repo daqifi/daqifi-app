@@ -178,6 +178,39 @@ public sealed class ProfileActivationTests : IDisposable
     }
 
     /// <summary>
+    /// Issue #770: the order is the default, then the rate the user last chose, then a profile. A
+    /// device connects at the remembered rate, and a profile activated on it assigns its own rate
+    /// over that. Activation is not the user choosing a rate, so the remembered rate stays.
+    /// </summary>
+    [Fact]
+    public async Task An_activated_profile_wins_over_the_remembered_rate_and_does_not_replace_it()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "daqifi-avalonia-tests", "profile-rate-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var memory = new DaqifiSettings(Path.Combine(directory, "DAQifiConfiguration.xml"));
+            var device = Connect("PROFILE-RATE-770");
+            Enable(device, "AI0");
+            device.StreamingFrequency = 10;
+            var profile = CaptureCurrentSettings("Ten hertz");
+
+            memory.RememberStreamingFrequency("PROFILE-RATE-770", 500);
+            ConnectionManager.ApplyRememberedStreamingFrequency(device, memory); // what a connect does
+            Assert.Equal(500, device.StreamingFrequency);
+
+            await Activate(profile);
+
+            Assert.True(profile.IsProfileActive);
+            Assert.Equal(10, device.StreamingFrequency);
+            Assert.Equal(500, memory.RememberedStreamingFrequency("PROFILE-RATE-770"));
+        }
+        finally
+        {
+            try { Directory.Delete(directory, recursive: true); } catch { /* best-effort cleanup */ }
+        }
+    }
+
+    /// <summary>
     /// A channel switched on while a profile is active is not the profile's, but turning the
     /// profile off (or switching away from it) still switches it off. Otherwise it stays
     /// subscribed with the board no longer sending it (#529 audit).
@@ -391,6 +424,125 @@ public sealed class ProfileActivationTests : IDisposable
         Assert.False(profile.IsProfileActive);
         Assert.Contains("is not connected", _pane.DrawerError, StringComparison.Ordinal);
         Assert.Contains(named, _pane.DrawerError, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Issue #553: a person copies board 1024's serial off the screen, <c>0000000000000400</c>, into
+    /// the <c>&lt;DeviceSerialHex&gt;</c> of a profile saved from board 400. The text is also the
+    /// decimal number 400, so only the element says it is hex. The profile must change board 1024 and
+    /// must not change board 400.
+    /// </summary>
+    [Fact]
+    public async Task A_hex_serial_copied_into_the_profiles_file_selects_its_own_board()
+    {
+        var board1024 = Connect("1024", name: "Nq1 1024");
+        var board400 = Connect("400", name: "Nq1 400");
+        var saved = SaveNewProfile("Copied serial", board400, board400.DataChannels[1]);
+
+        var profile = EditSavedDeviceAndReload(saved, d => d.SetElementValue("DeviceSerialHex", "0000000000000400"));
+        await Activate(profile);
+
+        Assert.True(profile.IsProfileActive);
+        Assert.Equal("2", board1024.LastAdcMask()); // AI1
+        Assert.True(board1024.DataChannels[1].IsActive);
+        Assert.DoesNotContain(board400.DataChannels, c => c.IsActive);
+        Assert.DoesNotContain(board400.Sent, s => s.StartsWith("ENAble:VOLTage:DC ", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// Issue #553 review: a person writes a <c>&lt;DeviceSerialHex&gt;</c> that is not a hex serial
+    /// into a profile saved from board 400. The decimal serial beside it still names board 400, which
+    /// the person edited away from. Activation must refuse the profile with the reason and send no
+    /// configuration to either board. A save (here DUPLICATE) keeps the edit, so it does not turn
+    /// back into board 400.
+    /// </summary>
+    [Theory]
+    [InlineData("0x400")]
+    [InlineData("10000000000000000")] // more than 64 bits; also a decimal number
+    [InlineData("7E28-1591")]
+    public async Task A_profile_with_an_unreadable_hex_serial_is_refused_and_changes_no_board(string text)
+    {
+        var board1024 = Connect("1024", name: "Nq1 1024");
+        var board400 = Connect("400", name: "Nq1 400");
+        var saved = SaveNewProfile("Unreadable serial", board400, board400.DataChannels[1]);
+        var sentBefore = (board1024.Sent.Count, board400.Sent.Count);
+
+        var profile = EditSavedDeviceAndReload(saved, d => d.SetElementValue("DeviceSerialHex", text));
+        await Activate(profile);
+
+        Assert.False(profile.IsProfileActive);
+        Assert.Contains(text, _pane.DrawerError, StringComparison.Ordinal);
+        Assert.Contains("cannot tell which device", _pane.DrawerError, StringComparison.Ordinal);
+        Assert.Equal(sentBefore, (board1024.Sent.Count, board400.Sent.Count));
+        Assert.DoesNotContain(board1024.DataChannels, c => c.IsActive);
+        Assert.DoesNotContain(board400.DataChannels, c => c.IsActive);
+
+        var before = LoggingManager.Instance.SubscribedProfiles.ToList();
+        _pane.DuplicateProfileCommand.Execute(profile);
+        var copy = LoggingManager.Instance.SubscribedProfiles.Except(before).Single();
+        var file = System.Xml.Linq.XDocument.Load(LoggingManager.Instance.ProfilesFilePath);
+        Assert.Equal(text, (string?)SavedDevice(file, copy).Element("DeviceSerialHex"));
+    }
+
+    /// <summary>
+    /// Issue #553: a profiles file from before the fix holds the decimal <c>&lt;DeviceSerialNo&gt;</c>
+    /// only. It still selects its board, and the board whose hex form has the same digits stays as it
+    /// was.
+    /// </summary>
+    [Fact]
+    public async Task A_profiles_file_with_the_decimal_serial_only_still_selects_its_board()
+    {
+        var board1024 = Connect("1024", name: "Nq1 1024");
+        var board400 = Connect("400", name: "Nq1 400");
+        var saved = SaveNewProfile("Older file", board400, board400.DataChannels[1]);
+
+        var profile = EditSavedDeviceAndReload(saved, d => d.Element("DeviceSerialHex")?.Remove());
+        await Activate(profile);
+
+        Assert.True(profile.IsProfileActive);
+        Assert.Equal("2", board400.LastAdcMask());
+        Assert.DoesNotContain(board1024.DataChannels, c => c.IsActive);
+    }
+
+    /// <summary>
+    /// Issue #553: the app writes each profile device's serial twice, as the stored decimal and as
+    /// the hex form the screen shows, so a person who edits the file finds the text they can copy.
+    /// A serial that is not a decimal number gets no hex element.
+    /// </summary>
+    [Fact]
+    public void A_saved_profile_holds_the_serial_in_the_form_the_screen_shows()
+    {
+        var board1024 = Connect("1024", name: "Nq1 1024");
+        var named = Connect("PROFILE-HEX-1", name: "Nq1 named");
+        var saved = SaveNewProfile("Both forms", board1024, board1024.DataChannels[0]);
+        var savedNamed = SaveNewProfile("No hex form", named, named.DataChannels[0]);
+
+        var document = System.Xml.Linq.XDocument.Load(LoggingManager.Instance.ProfilesFilePath);
+        var device = SavedDevice(document, saved);
+        Assert.Equal("1024", (string?)device.Element("DeviceSerialNo"));
+        Assert.Equal(DeviceSerials.ToDisplay(board1024.DeviceSerialNo), (string?)device.Element("DeviceSerialHex"));
+        Assert.Equal("0000000000000400", (string?)device.Element("DeviceSerialHex"));
+        Assert.Null(SavedDevice(document, savedNamed).Element("DeviceSerialHex"));
+    }
+
+    /// <summary>The one device element of a saved profile in the profiles file.</summary>
+    private static System.Xml.Linq.XElement SavedDevice(System.Xml.Linq.XDocument document, Profile saved) =>
+        document.Descendants("Profile")
+            .Single(p => (Guid)p.Element("ProfileID")! == saved.ProfileId)
+            .Descendants("Device").Single();
+
+    /// <summary>A hand edit of the one device of a saved profile in the profiles file, then a reload.</summary>
+    private static Profile EditSavedDeviceAndReload(Profile saved, Action<System.Xml.Linq.XElement> edit)
+    {
+        var path = LoggingManager.Instance.ProfilesFilePath;
+        var document = System.Xml.Linq.XDocument.Load(path);
+        edit(SavedDevice(document, saved));
+        document.Save(path);
+
+        LoggingManager.Instance.LoadProfilesFromXml();
+        var reloaded = LoggingManager.Instance.SubscribedProfiles.Single(p => p.ProfileId == saved.ProfileId);
+        Assert.NotSame(saved, reloaded);
+        return reloaded;
     }
 
     /// <summary>

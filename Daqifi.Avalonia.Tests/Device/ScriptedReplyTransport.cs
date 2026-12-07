@@ -34,12 +34,17 @@ internal sealed class ScriptedReplyTransport(Func<string, byte[]?> reply) : Stre
     public static ScriptedReplyTransport Board(DaqifiOutMessage? status)
     {
         var errorQuery = ScpiMessageProducer.GetSystemError.Data.Trim();
+        var errorCountQuery = ScpiMessageProducer.GetSystemErrorCount.Data.Trim();
         var statusQuery = ScpiMessageProducer.GetDeviceInfo.Data.Trim();
         return new ScriptedReplyTransport(command =>
             command == errorQuery ? Encoding.ASCII.GetBytes("0,\"No error\"\r\n")
+            : command == errorCountQuery ? Encoding.ASCII.GetBytes("0\r\n")
             : command == statusQuery && status != null ? Delimited(status)
             : null);
     }
+
+    /// <summary>What this transport answers to <paramref name="command"/>, so a test can extend a script.</summary>
+    public byte[]? ReplyFor(string command) => reply(command);
 
     /// <summary>Every command line written so far, in order.</summary>
     public IReadOnlyList<string> Commands
@@ -47,11 +52,32 @@ internal sealed class ScriptedReplyTransport(Func<string, byte[]?> reply) : Stre
         get { lock (_gate) { return _commands.ToArray(); } }
     }
 
+    /// <summary>
+    /// Sends <paramref name="bytes"/> from the board now, outside any command. A test that holds
+    /// back the answer to a command (its reply function returns <c>null</c>) gives it here later.
+    /// </summary>
+    public void Answer(byte[] bytes)
+    {
+        lock (_gate)
+        {
+            foreach (var b in bytes)
+            {
+                _answers.Enqueue(b);
+            }
+
+            Monitor.PulseAll(_gate);
+        }
+    }
+
     public Stream Stream => this;
 
     public bool IsConnected { get; private set; }
 
-    public string ConnectionInfo => "scripted-reply-transport";
+    /// <summary>
+    /// Names this link. Each instance is its own link by default, so wrappers of different scripted
+    /// links never share a pending release (#890).
+    /// </summary>
+    public string ConnectionInfo { get; } = "scripted-reply-transport-" + Guid.NewGuid().ToString("N");
 
     public event EventHandler<TransportStatusEventArgs>? StatusChanged;
 
@@ -66,10 +92,20 @@ internal sealed class ScriptedReplyTransport(Func<string, byte[]?> reply) : Stre
         return Task.CompletedTask;
     }
 
-    public Task DisconnectAsync(CancellationToken cancellationToken = default)
+    /// <summary>
+    /// Runs when Core or a wrapper asks the link to disconnect, before it does. A test sets it to
+    /// make that slow, as closing a dead port can be (#890).
+    /// </summary>
+    public Func<Task>? OnDisconnectAsync { get; set; }
+
+    public async Task DisconnectAsync(CancellationToken cancellationToken = default)
     {
+        if (OnDisconnectAsync is { } hook)
+        {
+            await hook().ConfigureAwait(false);
+        }
+
         Disconnect();
-        return Task.CompletedTask;
     }
 
     public void Connect() => SetConnected(true);

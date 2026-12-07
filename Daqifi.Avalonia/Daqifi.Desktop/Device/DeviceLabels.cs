@@ -1,12 +1,13 @@
 // Avalonia-only: no upstream counterpart, so no @port marker.
 
 using DeviceType = Daqifi.Core.Device.DeviceType;
+using DeviceTypeDetector = Daqifi.Core.Device.DeviceTypeDetector;
 
 namespace Daqifi.Desktop.Device;
 
 /// <summary>
-/// The short name a device is shown by where space is small: the Live Graph legend and the Device
-/// Logs picker (issue #776).
+/// The short name a device is shown by: the Live Graph legend and the Device Logs picker (issue
+/// #776), the Devices tile, the device drawer title and the Channels pane (issue #816).
 /// </summary>
 /// <remarks>
 /// The rule is the friendly name when the owner set one, otherwise the device type and the last four
@@ -40,6 +41,45 @@ public static class DeviceLabels
         var label = Compose(
             device.FriendlyName, TypeName(device.DeviceType) ?? device.DevicePartNumber, device.DeviceSerialNo);
         return label.Length > 0 ? label : device.DeviceDisplayName;
+    }
+
+    /// <summary>
+    /// The label the connect dialog lists a found device by (issue #816): <see cref="For"/> when it
+    /// can give the full rule's answer (a friendly name, or a known type and a serial), so the row
+    /// shows the name the device has everywhere after it connects. Otherwise the name discovery
+    /// reported, as before: the part number over USB, the host name over WiFi. Discovery gives no
+    /// part number, so a type it did not recognize would make "Device E898", which tells the user
+    /// less than the reported name.
+    /// </summary>
+    public static string ForDiscovery(IStreamingDevice device) =>
+        ForDiscovery(device.FriendlyName, device.DeviceType, device.DeviceSerialNo, device.Name);
+
+    /// <summary>
+    /// <see cref="ForDiscovery(IStreamingDevice)"/> from its parts, for a list that holds Core's
+    /// discovery result rather than a device (the mobile connect list). Core's discovery result
+    /// has no friendly name yet (daqifi-core#1092), so that caller passes null.
+    /// </summary>
+    public static string ForDiscovery(string? friendlyName, DeviceType type, string? serial, string reportedName)
+    {
+        var typeName = TypeName(type);
+        return !string.IsNullOrWhiteSpace(friendlyName) || (typeName is not null && !string.IsNullOrWhiteSpace(serial))
+            ? Compose(friendlyName, typeName, serial)
+            : reportedName;
+    }
+
+    /// <summary>
+    /// The short label of a device a logged session names, from the name and serial the session
+    /// stored (issue #836): the Logged Data legend, its statistics row, the session list's rate line
+    /// and the CSV export's column headers. A stored part number ("Nq1") gives its family name, so a
+    /// session of the bench board reads "Nyquist 1 E898", as the live screens do. Any other stored
+    /// name (an SD log's device name, a WiFi host name) stands in for the type. A session stores no
+    /// friendly name, so a renamed board is shown by type and serial here.
+    /// </summary>
+    public static string ForStored(string? deviceName, string? serial)
+    {
+        var typeName = TypeName(DeviceTypeDetector.DetectFromPartNumber(deviceName));
+        var label = Compose(null, typeName ?? deviceName, serial);
+        return label.Length > 0 ? label : "Device";
     }
 
     /// <summary>

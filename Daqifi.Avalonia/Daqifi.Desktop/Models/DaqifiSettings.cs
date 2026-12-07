@@ -6,6 +6,7 @@
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Helpers;
 using System.Collections.ObjectModel;
+using System.Globalization;
 using System.IO;
 using System.Xml;
 using System.Xml.Linq;
@@ -13,7 +14,8 @@ using System.Xml.Linq;
 namespace Daqifi.Desktop.Models;
 
 /// <summary>
-/// The app's own settings — today just the CSV delimiter — and the file they live in.
+/// The app's own settings — the CSV delimiter, the last streaming rate the user chose (#770) and
+/// the WiFi devices that connected last (#837) — and the file they live in.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -96,6 +98,31 @@ public class DaqifiSettings
     /// <see cref="TakeQuarantineNotice"/> — see that method for why it is one-shot.
     /// </summary>
     private string? _pendingQuarantineNotice;
+
+    /// <summary>
+    /// Guards <see cref="_lastChosenStreamingFrequency"/> and
+    /// <see cref="_streamingFrequencyBySerial"/>: the UI thread writes them, and the import from an
+    /// earlier version can save the file from another thread.
+    /// </summary>
+    private readonly object _streamingFrequencyLock = new();
+
+    /// <summary>The last rate in Hz the user chose for any device; <c>null</c> until one is chosen.</summary>
+    private int? _lastChosenStreamingFrequency;
+
+    /// <summary>
+    /// The last rate in Hz the user chose for each device, by serial number. Compared without case,
+    /// the rule <see cref="Daqifi.Desktop.Device.DeviceSerials.SameDevice"/> uses.
+    /// </summary>
+    private readonly Dictionary<string, int> _streamingFrequencyBySerial = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>How many WiFi devices <see cref="RecentWifiDevices"/> keeps (issue #837).</summary>
+    internal const int MaxRecentWifiDevices = 5;
+
+    /// <summary>
+    /// The WiFi devices that connected last, the most recent first, one entry per serial number.
+    /// Guarded by itself, for the same reason as <see cref="_streamingFrequencyLock"/>.
+    /// </summary>
+    private readonly List<RecentWifiDevice> _recentWifiDevices = [];
     #endregion
 
     #region Properties
@@ -247,6 +274,100 @@ public class DaqifiSettings
         }
     }
 
+    /// <summary>
+    /// The rate in Hz the user last chose for the device with serial number
+    /// <paramref name="serial"/>, or else the last rate the user chose for any device; <c>null</c>
+    /// when the user never chose one (#770).
+    /// </summary>
+    /// <remarks>
+    /// The value is not checked against a device: the caller holds it to the device it applies it
+    /// to. Downstream addition, so no <c>@port</c> marker.
+    /// </remarks>
+    internal int? RememberedStreamingFrequency(string? serial)
+    {
+        lock (_streamingFrequencyLock)
+        {
+            return !string.IsNullOrWhiteSpace(serial) && _streamingFrequencyBySerial.TryGetValue(serial, out var hz)
+                ? hz
+                : _lastChosenStreamingFrequency;
+        }
+    }
+
+    /// <summary>
+    /// Records a rate the user chose, for the device with serial number <paramref name="serial"/>
+    /// and as the rate for a device that has none recorded, and saves it (#770). A rate below 1 Hz
+    /// is not a rate and is ignored. Saves only when something changed. Best effort: a failed save
+    /// is logged, and the rate is still remembered for this session.
+    /// </summary>
+    /// <remarks>Downstream addition, so no <c>@port</c> marker.</remarks>
+    internal void RememberStreamingFrequency(string? serial, int hz)
+    {
+        if (hz < 1)
+        {
+            return;
+        }
+
+        lock (_streamingFrequencyLock)
+        {
+            var changed = _lastChosenStreamingFrequency != hz;
+            _lastChosenStreamingFrequency = hz;
+            if (!string.IsNullOrWhiteSpace(serial)
+                && (!_streamingFrequencyBySerial.TryGetValue(serial, out var stored) || stored != hz))
+            {
+                _streamingFrequencyBySerial[serial] = hz;
+                changed = true;
+            }
+
+            if (!changed)
+            {
+                return;
+            }
+        }
+
+        SaveSettings();
+    }
+
+    /// <summary>
+    /// The WiFi devices that connected last, the most recent first, at most
+    /// <see cref="MaxRecentWifiDevices"/> (issue #837). A WiFi scan probes each one by unicast.
+    /// </summary>
+    /// <remarks>Downstream addition, so no <c>@port</c> marker.</remarks>
+    internal IReadOnlyList<RecentWifiDevice> RecentWifiDevices
+    {
+        get
+        {
+            lock (_recentWifiDevices)
+            {
+                return [.. _recentWifiDevices];
+            }
+        }
+    }
+
+    /// <summary>
+    /// Records a WiFi device that has just connected, in place of an older entry with the same
+    /// serial number, drops the oldest entry past <see cref="MaxRecentWifiDevices"/>, and saves
+    /// (issue #837). Best effort: a failed save is logged, and the entry is still used for this
+    /// session.
+    /// </summary>
+    /// <remarks>Downstream addition, so no <c>@port</c> marker.</remarks>
+    internal void RememberRecentWifiDevice(RecentWifiDevice device)
+    {
+        ArgumentNullException.ThrowIfNull(device);
+
+        lock (_recentWifiDevices)
+        {
+            _recentWifiDevices.RemoveAll(entry =>
+                string.Equals(entry.SerialNumber, device.SerialNumber, StringComparison.OrdinalIgnoreCase));
+            _recentWifiDevices.Insert(0, device);
+            if (_recentWifiDevices.Count > MaxRecentWifiDevices)
+            {
+                _recentWifiDevices.RemoveRange(MaxRecentWifiDevices, _recentWifiDevices.Count - MaxRecentWifiDevices);
+            }
+        }
+
+        SaveSettings();
+    }
+
     private void RaiseIfChanged(string previous)
     {
         if (_csvDelimiter != previous)
@@ -304,6 +425,10 @@ public class DaqifiSettings
                 // from an earlier version keeps it rather than guess (#512 review).
                 _csvDelimiterIsFirstLaunchDefault = stored.ChosenByUser == false;
             }
+
+            var settings = LoadSettingsElement(_settingsXmlPath);
+            LoadStreamingFrequencies(settings);
+            LoadRecentWifiDevices(settings);
         }
         catch (Exception ex) when (IsUnreadableContent(ex))
         {
@@ -436,21 +561,7 @@ public class DaqifiSettings
     /// <exception cref="UnauthorizedAccessException">The file could not be reached.</exception>
     internal static StoredDelimiter? ReadStoredDelimiter(string settingsXmlPath)
     {
-        XElement settings;
-        try
-        {
-            // Opened, not tested with File.Exists first: File.Exists is also false for a file the
-            // process may not look at, and "cannot read" must not pass for "nothing there" (#512
-            // review round 3). Only a file or folder that is really not there counts as absent.
-            using var stream = new FileStream(settingsXmlPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            settings = XElement.Load(stream);
-        }
-        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
-        {
-            return null;
-        }
-
-        if (settings.Element("CsvDelimiter") is not { } element)
+        if (LoadSettingsElement(settingsXmlPath)?.Element("CsvDelimiter") is not { } element)
         {
             return null;
         }
@@ -460,6 +571,153 @@ public class DaqifiSettings
             element.Value,
             bool.TryParse((string?)element.Attribute(ChosenByUserAttribute), out var chosen) ? chosen : null);
     }
+
+    /// <summary>
+    /// The root element of a settings file; <c>null</c> when there is no file.
+    /// </summary>
+    /// <exception cref="XmlException">The file is damaged (<see cref="IsUnreadableContent"/>).</exception>
+    /// <exception cref="IOException">The file could not be reached.</exception>
+    /// <exception cref="UnauthorizedAccessException">The file could not be reached.</exception>
+    private static XElement? LoadSettingsElement(string settingsXmlPath)
+    {
+        try
+        {
+            // Opened, not tested with File.Exists first: File.Exists is also false for a file the
+            // process may not look at, and "cannot read" must not pass for "nothing there" (#512
+            // review round 3). Only a file or folder that is really not there counts as absent.
+            using var stream = new FileStream(settingsXmlPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            return XElement.Load(stream);
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Reads the remembered streaming rates (#770) from a settings file's root element. A file
+    /// from an earlier build has none, which is not damage. An entry that is not a whole number of
+    /// at least 1 Hz, or that has no serial number, is skipped: a hand-edited entry must not make
+    /// the file unreadable or put an impossible rate on a device.
+    /// </summary>
+    private void LoadStreamingFrequencies(XElement? settings)
+    {
+        if (settings?.Element(StreamingFrequenciesElement) is not { } rates)
+        {
+            return;
+        }
+
+        lock (_streamingFrequencyLock)
+        {
+            _lastChosenStreamingFrequency = ParseRate((string?)rates.Attribute(LastChosenAttribute));
+            foreach (var device in rates.Elements(DeviceElement))
+            {
+                var serial = (string?)device.Attribute(SerialAttribute);
+                if (!string.IsNullOrWhiteSpace(serial) && ParseRate((string?)device.Attribute(HzAttribute)) is { } hz)
+                {
+                    _streamingFrequencyBySerial[serial] = hz;
+                }
+            }
+        }
+
+        static int? ParseRate(string? text) =>
+            int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var hz) && hz >= 1 ? hz : null;
+    }
+
+    /// <summary>
+    /// The remembered streaming rates as the element <see cref="LoadStreamingFrequencies"/> reads;
+    /// <c>null</c> when none is remembered, so a file stays as it was until the user chooses a rate.
+    /// </summary>
+    private XElement? StreamingFrequenciesToXml()
+    {
+        lock (_streamingFrequencyLock)
+        {
+            if (_lastChosenStreamingFrequency is not { } last)
+            {
+                return null;
+            }
+
+            return new XElement(StreamingFrequenciesElement,
+                new XAttribute(LastChosenAttribute, last.ToString(CultureInfo.InvariantCulture)),
+                _streamingFrequencyBySerial.Select(entry => new XElement(DeviceElement,
+                    new XAttribute(SerialAttribute, entry.Key),
+                    new XAttribute(HzAttribute, entry.Value.ToString(CultureInfo.InvariantCulture)))));
+        }
+    }
+
+    /// <summary>
+    /// Reads the recent WiFi devices (issue #837) from a settings file's root element. A file from
+    /// an earlier build has none, which is not damage. An entry without a serial number, a valid IP
+    /// address, a TCP port or a time is skipped, so a hand-edited entry cannot make the file
+    /// unreadable or send a probe to an address that is not one.
+    /// </summary>
+    private void LoadRecentWifiDevices(XElement? settings)
+    {
+        if (settings?.Element(RecentWifiDevicesElement) is not { } recent)
+        {
+            return;
+        }
+
+        var loaded = new List<RecentWifiDevice>();
+        foreach (var device in recent.Elements(DeviceElement))
+        {
+            var serial = (string?)device.Attribute(SerialAttribute);
+            var ip = (string?)device.Attribute(IpAttribute);
+            if (string.IsNullOrWhiteSpace(serial)
+                || !System.Net.IPAddress.TryParse(ip, out _)
+                || !int.TryParse((string?)device.Attribute(PortAttribute), NumberStyles.None, CultureInfo.InvariantCulture, out var port)
+                || port is < 1 or > 65535
+                || !DateTime.TryParse((string?)device.Attribute(LastConnectedAttribute), CultureInfo.InvariantCulture,
+                    DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var lastConnected)
+                || loaded.Any(entry => string.Equals(entry.SerialNumber, serial, StringComparison.OrdinalIgnoreCase)))
+            {
+                continue;
+            }
+
+            loaded.Add(new RecentWifiDevice(serial, (string?)device.Attribute(LabelAttribute) ?? string.Empty, ip!, port, lastConnected));
+        }
+
+        lock (_recentWifiDevices)
+        {
+            _recentWifiDevices.Clear();
+            _recentWifiDevices.AddRange(loaded.OrderByDescending(entry => entry.LastConnectedUtc).Take(MaxRecentWifiDevices));
+        }
+    }
+
+    /// <summary>
+    /// The recent WiFi devices as the element <see cref="LoadRecentWifiDevices"/> reads; <c>null</c>
+    /// when there are none, so a file stays as it was until a WiFi device connects.
+    /// </summary>
+    private XElement? RecentWifiDevicesToXml()
+    {
+        lock (_recentWifiDevices)
+        {
+            if (_recentWifiDevices.Count == 0)
+            {
+                return null;
+            }
+
+            return new XElement(RecentWifiDevicesElement,
+                _recentWifiDevices.Select(entry => new XElement(DeviceElement,
+                    new XAttribute(SerialAttribute, entry.SerialNumber),
+                    new XAttribute(LabelAttribute, entry.Label),
+                    new XAttribute(IpAttribute, entry.IpAddress),
+                    new XAttribute(PortAttribute, entry.Port.ToString(CultureInfo.InvariantCulture)),
+                    new XAttribute(LastConnectedAttribute, entry.LastConnectedUtc.ToString("O", CultureInfo.InvariantCulture)))));
+        }
+    }
+
+    private const string RecentWifiDevicesElement = "RecentWifiDevices";
+    private const string LabelAttribute = "label";
+    private const string IpAttribute = "ip";
+    private const string PortAttribute = "port";
+    private const string LastConnectedAttribute = "lastConnectedUtc";
+
+    private const string StreamingFrequenciesElement = "StreamingFrequencies";
+    private const string LastChosenAttribute = "lastChosenHz";
+    private const string DeviceElement = "Device";
+    private const string SerialAttribute = "serial";
+    private const string HzAttribute = "hz";
 
     /// <summary>
     /// The given delimiter if this app supports it, otherwise the default.
@@ -542,6 +800,8 @@ public class DaqifiSettings
     {
         var xml = new XElement("DAQifiSettings");
         xml.Add(new XElement("CsvDelimiter", new XAttribute(ChosenByUserAttribute, chosenByUser), delimiter));
+        xml.Add(StreamingFrequenciesToXml());
+        xml.Add(RecentWifiDevicesToXml());
 
         // Through a temporary file, because XElement.Save truncates its target first: a power
         // cut, a full disk or a crash part-way through that write is exactly how the unreadable

@@ -1,3 +1,4 @@
+using System.Xml.Linq;
 using Xunit;
 
 namespace Daqifi.Avalonia.Tests.Views;
@@ -33,4 +34,131 @@ public class LiveGraphPaneBindingTests
 
     [Fact]
     public void The_view_opens_no_escape_hatch() => BindingFacts.AssertNoEscapeHatch(View);
+
+    /// <summary>
+    /// Issue #835: each empty-state button runs its command and sits under the visibility gates of
+    /// its own state, and only that state. CHOOSE CHANNELS and START WITH AI0 show when no input
+    /// channel is on; START shows when one is on; none of them shows during a session. The rendered
+    /// result is checked end to end by the HeadlessBench LIVE-FIRST row; this pins the markup, so a
+    /// button moved into the wrong panel fails here without a run of the rig.
+    /// </summary>
+    [Theory]
+    [InlineData("ChooseChannelsButtonLiveGraph", "{Binding ChooseChannelsCommand}", "{Binding !ActiveInputChannels.Count}")]
+    [InlineData("StartWithAi0ButtonLiveGraph", "{Binding StartWithFirstChannelCommand}", "{Binding !ActiveInputChannels.Count}")]
+    [InlineData("StartLiveViewButtonLiveGraph", "{Binding StartLiveViewCommand}", "{Binding !!ActiveInputChannels.Count}")]
+    public void Each_empty_state_button_runs_its_command_in_its_own_state(string automationId, string command, string channelGate)
+    {
+        var button = EmptyStateButton(automationId);
+        Assert.Equal(command, (string?)button.Attribute("Command"));
+
+        var gates = button.Ancestors()
+            .Select(a => (string?)a.Attribute("IsVisible"))
+            .OfType<string>()
+            .ToList();
+        Assert.Contains(channelGate, gates);
+        Assert.Contains("{Binding !IsLogging}", gates);
+        Assert.Contains("{Binding !!ConnectedDevices.Count}", gates);
+    }
+
+    /// <summary>
+    /// Since #845 the start buttons start a live preview, which records nothing, and each says so
+    /// to a screen reader; before, they recorded a session and said that.
+    /// </summary>
+    [Theory]
+    [InlineData("StartWithAi0ButtonLiveGraph")]
+    [InlineData("StartLiveViewButtonLiveGraph")]
+    public void A_button_that_starts_the_live_view_says_it_records_nothing(string automationId)
+    {
+        var name = (string?)EmptyStateButton(automationId).Attribute(AutomationName);
+        Assert.NotNull(name);
+        Assert.Contains("records nothing", name, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Records a session", name, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_start_label_says_it_is_a_preview() =>
+        Assert.Equal("START LIVE PREVIEW",
+            (string?)EmptyStateButton("StartLiveViewButtonLiveGraph").Attribute("Content"));
+
+    /// <summary>
+    /// In Log to Device mode the start buttons switch the mode first (review of #839), and the
+    /// empty state says so, only in that mode and only while no session runs.
+    /// </summary>
+    [Fact]
+    public void The_mode_switch_is_announced_only_in_Log_to_Device_mode()
+    {
+        var note = XDocument.Parse(BindingFacts.Source(View)).Descendants()
+            .Single(e => e.Name.LocalName == "TextBlock"
+                         && ((string?)e.Attribute("Text"))?.StartsWith("Logging mode is Log to Device.", StringComparison.Ordinal) == true);
+        Assert.Equal("{Binding IsLogToDeviceMode}", (string?)note.Attribute("IsVisible"));
+        var gates = Gates(note);
+        Assert.Contains("{Binding !IsLogging}", gates);
+        Assert.Contains("{Binding !!ConnectedDevices.Count}", gates);
+    }
+
+    /// <summary>
+    /// Issue #860: each empty state with a device has its own headline, under the gates of that
+    /// state only. Before, one "NO CHANNELS STREAMING" headline covered all three states, so for
+    /// the 2-3 s before the first sample it showed next to the LIVE chip. The starting headline is
+    /// tied to <c>IsLogging</c> alone, not to the channel count, so no "NO CHANNELS" text can show
+    /// while a stream runs. The rendered result is checked by the HeadlessBench LIVE-FIRST row.
+    /// </summary>
+    [Theory]
+    [InlineData("NO CHANNELS STREAMING", "{Binding !IsLogging}", "{Binding !ActiveInputChannels.Count}")]
+    [InlineData("READY TO STREAM", "{Binding !IsLogging}", "{Binding !!ActiveInputChannels.Count}")]
+    [InlineData("STARTING STREAM", "{Binding IsLogging}", null)]
+    public void Each_empty_state_has_its_own_headline(string headline, string sessionGate, string? channelGate)
+    {
+        var title = EmptyStateText(headline);
+        Assert.Equal("emptyTitle", (string?)title.Attribute("Classes"));
+
+        var gates = Gates(title);
+        Assert.Contains("{Binding !!ConnectedDevices.Count}", gates);
+        Assert.Contains(sessionGate, gates);
+        Assert.DoesNotContain(sessionGate == "{Binding IsLogging}" ? "{Binding !IsLogging}" : "{Binding IsLogging}", gates);
+        if (channelGate is null)
+        {
+            Assert.DoesNotContain(gates, g => g.Contains("ActiveInputChannels", StringComparison.Ordinal));
+        }
+        else
+        {
+            Assert.Contains(channelGate, gates);
+        }
+    }
+
+    /// <summary>
+    /// Issue #860: the starting state shows a progress bar and the "waiting" line, in the same
+    /// panel as its headline, so all three show and hide together.
+    /// </summary>
+    [Fact]
+    public void The_starting_state_shows_progress_and_the_waiting_line()
+    {
+        var panel = EmptyStateText("STARTING STREAM").Parent!;
+        Assert.Equal("{Binding IsLogging}", (string?)panel.Attribute("IsVisible"));
+
+        var progress = panel.Elements().Single(e => e.Name.LocalName == "ProgressBar");
+        Assert.Equal("True", (string?)progress.Attribute("IsIndeterminate"));
+        Assert.Null(progress.Attribute("IsVisible"));
+
+        var waiting = panel.Elements().Single(e => e.Name.LocalName == "TextBlock"
+                                                   && (string?)e.Attribute("Text") == "Waiting for the first sample from the device.");
+        Assert.Null(waiting.Attribute("IsVisible"));
+    }
+
+    private static List<string> Gates(XElement element) =>
+        element.AncestorsAndSelf()
+            .Select(a => (string?)a.Attribute("IsVisible"))
+            .OfType<string>()
+            .ToList();
+
+    private static XElement EmptyStateText(string text) =>
+        XDocument.Parse(BindingFacts.Source(View)).Descendants()
+            .Single(e => e.Name.LocalName == "TextBlock" && (string?)e.Attribute("Text") == text);
+
+    private static readonly XName AutomationName = "AutomationProperties.Name";
+
+    private static XElement EmptyStateButton(string automationId) =>
+        XDocument.Parse(BindingFacts.Source(View)).Descendants()
+            .Single(e => e.Name.LocalName == "Button"
+                         && (string?)e.Attribute("AutomationProperties.AutomationId") == automationId);
 }

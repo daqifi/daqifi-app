@@ -204,6 +204,53 @@ public class AbstractStreamingDeviceNetworkSettingsRefreshTests
     }
     #endregion
 
+    #region A status that reports the same settings again (issue #775, review of PR #786)
+    /// <summary>
+    /// The drawer's WiFi status line asks the device for a new status to get its address. That
+    /// status can arrive at any time, also after its request timed out, while the user is typing in
+    /// the NETWORK fields. It must update the address and must not put the device's stored settings
+    /// back over the edit. APPLY sends <see cref="AbstractStreamingDevice.NetworkConfiguration"/>
+    /// as it is, so a reverted SSID would go out with the new password.
+    /// </summary>
+    [Fact]
+    public void A_status_that_reports_the_same_settings_keeps_the_users_edits()
+    {
+        var device = DeviceOnSiteNetwork();
+
+        // The user types new settings and has not applied them.
+        device.NetworkConfiguration.Ssid = "TypedNotApplied";
+        device.NetworkConfiguration.SecurityType = WifiSecurityType.None;
+        device.NetworkConfiguration.Password = "typed-password";
+
+        // A late status reply: the device still holds the site settings, and now has an address.
+        var core = CoreDeviceReporting(WifiMode.ExistingNetwork, WifiSecurityType.WpaPskPhrase, SiteSsid);
+        core.Metadata = core.Metadata with { IpAddress = "192.168.1.50" };
+        device.Sync(core);
+
+        Assert.Equal("192.168.1.50", device.IpAddress);
+        Assert.Equal("TypedNotApplied", device.NetworkConfiguration.Ssid);
+        Assert.Equal(WifiSecurityType.None, device.NetworkConfiguration.SecurityType);
+        Assert.Equal("typed-password", device.NetworkConfiguration.Password);
+    }
+
+    /// <summary>
+    /// A setting the device reports differently still reaches the drawer (#565): only the fields
+    /// that changed on the device are replaced, and an edit in another field stays.
+    /// </summary>
+    [Fact]
+    public void A_changed_setting_replaces_only_that_field()
+    {
+        var device = DeviceOnSiteNetwork();
+        device.NetworkConfiguration.Ssid = "TypedNotApplied";
+
+        // The device now reports open security; its SSID and mode are the same as before.
+        device.Sync(CoreDeviceReporting(WifiMode.ExistingNetwork, WifiSecurityType.None, SiteSsid));
+
+        Assert.Equal(WifiSecurityType.None, device.NetworkConfiguration.SecurityType);
+        Assert.Equal("TypedNotApplied", device.NetworkConfiguration.Ssid);
+    }
+    #endregion
+
     /// <summary>A device whose first metadata read put it on the site's WiFi network.</summary>
     private static TestDevice DeviceOnSiteNetwork()
     {

@@ -108,21 +108,28 @@ public class UsbStreamingDevice : AbstractStreamingDevice
     /// transport), so this device is single-use — the connector builds a fresh transport + device
     /// per connect attempt rather than reusing an instance.
     /// </remarks>
+    /// <summary>The USB link: every wrapper of it shares one pending release (#890).</summary>
+    protected override string? ReleaseEndpoint => "usb:" + _transport.ConnectionInfo;
+
     protected override void CleanupConnection()
     {
         // Unsubscribe Core device events and dispose the Core device first.
         base.CleanupConnection();
 
-        try
+        var transport = _transport;
+        ReleaseConnectionPart(() =>
         {
-            // Off the caller's context: a transport's async disconnect must not resume on a UI
-            // thread that this call is blocking.
-            Task.Run(() => _transport.DisconnectAsync()).GetAwaiter().GetResult();
-        }
-        catch (Exception ex)
-        {
-            AppLogger.Warning(ex, "Error disconnecting USB transport during cleanup");
-        }
+            try
+            {
+                // Off the caller's context: a transport's async disconnect must not resume on a UI
+                // thread that this call is blocking.
+                Task.Run(() => transport.DisconnectAsync()).GetAwaiter().GetResult();
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Warning(ex, "Error disconnecting USB transport during cleanup");
+            }
+        });
     }
 
     /// <summary>

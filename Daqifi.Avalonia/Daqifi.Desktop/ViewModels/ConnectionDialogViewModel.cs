@@ -90,6 +90,15 @@ public partial class ConnectionDialogViewModel : ObservableObject
     private Action<Action> _marshalToUiThread = InvokeOnUiThread;
 
     /// <summary>
+    /// Queues work on the UI thread to run after the current work, never inline. The Firmware tab's
+    /// selection is kept from the watcher's <c>CollectionChanged</c>, which reaches this view model
+    /// before the bound <c>ListBox</c> has seen the change, so the selection must wait for the list
+    /// (issue #802). A field only so a test can run the work inline by reflection, because the test
+    /// host never pumps <c>Dispatcher.UIThread</c>.
+    /// </summary>
+    private Action<Action> _queueOnUiThread = static action => Dispatcher.UIThread.Post(action);
+
+    /// <summary>
     /// How this view model creates the serial finder. Nothing in the app ever reassigns it — it is a
     /// field rather than a direct <c>new</c> only so a test can replace it by reflection (not
     /// <c>readonly</c>, because reflection may refuse an init-only field), the same seam and for the
@@ -105,6 +114,21 @@ public partial class ConnectionDialogViewModel : ObservableObject
         static () => new Daqifi.Core.Device.Discovery.SerialDeviceFinder();
 
     /// <summary>
+    /// How the USB tab learns that another program has a USB modem port open (#885). The same
+    /// test-only seam as <see cref="_createSerialFinder"/>: a test must not start <c>lsof</c>.
+    /// </summary>
+    private Func<string?> _describeBusySerialPorts = SerialPortHolderCheck.DescribeBusyUsbModemPorts;
+
+    /// <summary>
+    /// The shortest time between two busy-port checks. Each check starts <c>lsof</c>, and the scan
+    /// cadence is not a safe limit by itself (the tests run it at milliseconds).
+    /// </summary>
+    private static readonly TimeSpan BusySerialPortCheckInterval = TimeSpan.FromSeconds(2);
+
+    /// <summary>When the last busy-port check ran (<see cref="Environment.TickCount64"/>), or null.</summary>
+    private long? _lastBusySerialPortCheck;
+
+    /// <summary>
     /// The WiFi counterpart of <see cref="_createSerialFinder"/>, and the same test-only seam. A real
     /// <c>WifiDeviceFinder</c> binds a UDP socket on every NIC, so the discovery-failure tests used to
     /// reach past this by installing a finder into the field and invoking the loop by hand; with the
@@ -112,6 +136,17 @@ public partial class ConnectionDialogViewModel : ObservableObject
     /// </summary>
     private Func<WifiDeviceFinder> _createWifiFinder =
         static () => new WifiDeviceFinder();
+
+    /// <summary>
+    /// The WiFi devices that connected before, which every WiFi pass also asks by unicast (issue
+    /// #837), and how it asks one. The same test-only seam as <see cref="_createWifiFinder"/>: a test
+    /// must not send a datagram to an address on a developer's network.
+    /// </summary>
+    private Func<IReadOnlyList<RecentWifiDevice>> _recentWifiDevices =
+        static () => DaqifiSettings.Instance.RecentWifiDevices;
+
+    private Func<System.Net.IPAddress, TimeSpan, CancellationToken, Task<CoreDeviceInfo?>> _probeWifiDevice =
+        RecentWifiDeviceFinder.ProbeAsync;
 
     /// <summary>
     /// Pause between serial scan passes, and the ceiling on one pass. Core bounds the pass itself
@@ -176,6 +211,9 @@ public partial class ConnectionDialogViewModel : ObservableObject
     /// <summary>The USB tab's counterpart of <see cref="SelectedWiFiDevices"/>, for <see cref="ConnectSerialCommand"/>.</summary>
     public ObservableCollection<SerialStreamingDevice> SelectedSerialDevices { get; } = [];
 
+    /// <summary>The Firmware tab's counterpart of <see cref="SelectedWiFiDevices"/>, for <see cref="ConnectHidCommand"/> (issue #802).</summary>
+    public ObservableCollection<HeldBootloader> SelectedHidDevices { get; } = [];
+
     /// <summary>Position of the WiFi tab in <c>ConnectionDialog.axaml</c>, the tab the dialog opens on.</summary>
     public const int WiFiTabIndex = 0;
 
@@ -233,6 +271,16 @@ public partial class ConnectionDialogViewModel : ObservableObject
     private string? _serialDiscoveryError;
 
     /// <summary>
+    /// Which program has a USB modem port open while the USB search finds no device, or null (#885).
+    /// On macOS and Linux the search shares such a port with that program and finds the device only
+    /// some of the time, so the tab says why under its "Scanning…" text. Set from a completed pass
+    /// with no device, cleared by a pass that has one and when discovery starts again.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    [ObservableProperty]
+    private string? _serialPortBusyHint;
+
+    /// <summary>
     /// The WiFi counterpart of <see cref="SerialDiscoveryError"/>: why WiFi discovery is no longer
     /// running, or null while it is.
     /// </summary>
@@ -250,6 +298,15 @@ public partial class ConnectionDialogViewModel : ObservableObject
 
     /// <summary>The WiFi counterpart of <see cref="IsSerialDiscoveryScanning"/>.</summary>
     public bool IsWiFiDiscoveryScanning => AvailableWiFiDevices.Count == 0 && WiFiDiscoveryError is null;
+
+    /// <summary>
+    /// True after one full WiFi scan pass found no device. The WiFi tab then tells the user what to
+    /// check under its "Scanning…" text, which otherwise runs on with no hint (issue #775). Cleared
+    /// when discovery starts again.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    [ObservableProperty]
+    private bool _wiFiScanFoundNothing;
 
     [ObservableProperty]
     private string? _manualPortName;
@@ -330,6 +387,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
         ConnectManualWifiCommand = new AsyncRelayCommand(ConnectManualWifiAsync);
         SelectedWiFiDevices.CollectionChanged += (_, _) => ConnectCommand.NotifyCanExecuteChanged();
         SelectedSerialDevices.CollectionChanged += (_, _) => ConnectSerialCommand.NotifyCanExecuteChanged();
+        SelectedHidDevices.CollectionChanged += (_, _) => ConnectHidCommand.NotifyCanExecuteChanged();
 
         // Each tab's "Scanning…" overlay is computed from its list, so the list changing is what re-raises it.
         AvailableWiFiDevices.CollectionChanged += (_, _) => OnPropertyChanged(nameof(IsWiFiDiscoveryScanning));
@@ -348,6 +406,9 @@ public partial class ConnectionDialogViewModel : ObservableObject
             // end of the write is a restart trigger of its own — without it, a resume refused while the
             // write was still running would never be retried (issue #777).
             _watcher.FlashInProgressChanged += OnBootloaderFlashInProgressChanged;
+
+            // The bound list does not exist yet, so a bootloader already held can be picked now.
+            KeepSelectionInList(AvailableHidDevices, SelectedHidDevices);
         }
 
         // Set up the duplicate device handler
@@ -443,6 +504,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
     private void OnHidDevicesChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
     {
         OnPropertyChanged(nameof(HasNoHidDevices));
+        _queueOnUiThread(() => KeepSelectionInList(AvailableHidDevices, SelectedHidDevices));
     }
 
     // @port: Daqifi.Desktop.ViewModels.ConnectionDialogViewModel.StartConnectionFinders
@@ -480,11 +542,14 @@ public partial class ConnectionDialogViewModel : ObservableObject
             AfterDeviceListsChanged();
             // Discovery is live again, so retire whatever the previous run gave up with (issue #290).
             WiFiDiscoveryError = null;
+            WiFiScanFoundNothing = false;
         });
 
         _wifiConsecutiveFaults = 0;
 
-        var inner = _createWifiFinder();
+        // The broadcast pass, plus a unicast query to each WiFi device that connected before, so a
+        // board on a network that drops broadcast is still listed (issue #837).
+        var inner = new RecentWifiDeviceFinder(_createWifiFinder(), _recentWifiDevices(), _probeWifiDevice);
 
         // Core's default identity for WiFi prefers MAC address, which is the same key
         // HandleWifiDeviceFound dedups AvailableWiFiDevices by — so its live set and the bound list
@@ -512,6 +577,10 @@ public partial class ConnectionDialogViewModel : ObservableObject
                     if (report.Outcome == DiscoveryPassOutcome.Completed && ReferenceEquals(finder, _wifiFinder))
                     {
                         _wifiConsecutiveFaults = 0;
+                        if (report.LiveDeviceCount == 0)
+                        {
+                            _marshalToUiThread(() => WiFiScanFoundNothing = true);
+                        }
                     }
                 }),
             });
@@ -579,6 +648,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
         _marshalToUiThread(() =>
         {
             SerialDiscoveryError = null;
+            SerialPortBusyHint = null;
             if (clearDiscoveredDevices)
             {
                 AvailableSerialDevices.Clear();
@@ -587,6 +657,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
         });
 
         _serialConsecutiveFaults = 0;
+        _lastBusySerialPortCheck = null;
 
         var inner = _createSerialFinder();
 
@@ -604,6 +675,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
                     if (report.Outcome == DiscoveryPassOutcome.Completed && ReferenceEquals(finder, _serialFinder))
                     {
                         _serialConsecutiveFaults = 0;
+                        UpdateSerialPortBusyHint(report.LiveDeviceCount);
                     }
                 }),
 
@@ -626,6 +698,34 @@ public partial class ConnectionDialogViewModel : ObservableObject
         finder.ScanError += HandleSerialScanError;
         _serialFinder = finder;
         finder.Start();
+    }
+
+    /// <summary>
+    /// After a completed serial pass: with no device listed, names the program that has a USB modem
+    /// port open, if one does; with a device listed, clears the hint (#885). Runs on Core's scan
+    /// thread, so <c>lsof</c> never blocks the UI thread.
+    /// </summary>
+    private void UpdateSerialPortBusyHint(int liveDeviceCount)
+    {
+        if (liveDeviceCount > 0)
+        {
+            if (SerialPortBusyHint is not null)
+            {
+                _marshalToUiThread(() => SerialPortBusyHint = null);
+            }
+
+            return;
+        }
+
+        var now = Environment.TickCount64;
+        if (now - _lastBusySerialPortCheck < (long)BusySerialPortCheckInterval.TotalMilliseconds)
+        {
+            return;
+        }
+
+        _lastBusySerialPortCheck = now;
+        var hint = _describeBusySerialPorts();
+        _marshalToUiThread(() => SerialPortBusyHint = hint);
     }
 
     /// <summary>
@@ -768,9 +868,12 @@ public partial class ConnectionDialogViewModel : ObservableObject
 
             // Named off the result, not off the loop variable: the message and the outcome it
             // describes then cannot come from two different devices, whatever else is in flight.
+            // The name is the row's title (DeviceLabels.ForDiscovery, issue #816), so the error names
+            // the device the way the list the user just clicked does.
             SerialConnectError =
-                $"Could not connect to '{result.Device.Name}'. " +
-                "The device may be in use by another application or not responding.";
+                $"Could not connect to '{DeviceLabels.ForDiscovery(result.Device)}'. " +
+                DescribeSerialConnectFailure(
+                    result.Device, "The device may be in use by another application or not responding.");
             // Resume the discovery this method drained above, so the dialog is not left with a
             // frozen list after a failed attempt, and deliberately WITHOUT clearing the list: the
             // device that just failed is the one the user is most likely to retry, and blanking the
@@ -829,7 +932,9 @@ public partial class ConnectionDialogViewModel : ObservableObject
             {
                 ManualPortError =
                     $"Could not connect to '{portName}'. " +
-                    "The port may be in use by another application or the device is not responding.";
+                    DescribeSerialConnectFailure(
+                        result.Device,
+                        "The port may be in use by another application or the device is not responding.");
             }
 
             // Restart discovery so the dialog keeps finding devices after a failed manual attempt.
@@ -842,6 +947,16 @@ public partial class ConnectionDialogViewModel : ObservableObject
         _manualConnectionMemory.RememberPortName(portName);
         RaiseCloseRequested();
     }
+
+    /// <summary>
+    /// The reason a USB connect failed, for the dialog: the names of the programs that have the port
+    /// open when the connect found them (#885), otherwise <paramref name="guess"/>.
+    /// </summary>
+    // @port-divergence: upstream shows only the guess.
+    private static string DescribeSerialConnectFailure(IStreamingDevice device, string guess) =>
+        (device as AbstractStreamingDevice)?.LastConnectError is SerialPortInUseException inUse
+            ? inUse.Message
+            : guess;
 
     // @port: Daqifi.Desktop.ViewModels.ConnectionDialogViewModel.IsPortAvailable
     private static bool IsPortAvailable(string portName)
@@ -933,7 +1048,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
         return enumerable.Cast<IStreamingDevice>().ToList();
     }
 
-    /// <summary>The list Connect commands' <c>CanExecute</c>: something to connect to was handed over.</summary>
+    /// <summary>The <c>CanExecute</c> of the list Connect commands and Open Firmware: a device was handed over.</summary>
     private static bool HasAnyDevice(object? selectedItems) =>
         selectedItems is IEnumerable enumerable && enumerable.Cast<object>().Any();
 
@@ -962,7 +1077,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
         }
     }
 
-    private static void KeepSelectionInList<T>(ObservableCollection<T> available, ObservableCollection<T> selected)
+    private static void KeepSelectionInList<T>(IReadOnlyList<T> available, ObservableCollection<T> selected)
         where T : class
     {
         for (var i = selected.Count - 1; i >= 0; i--)
@@ -980,9 +1095,10 @@ public partial class ConnectionDialogViewModel : ObservableObject
         CloseRequested?.Invoke(this, EventArgs.Empty);
     }
 
-    [RelayCommand]
+    // Disabled until a bootloader is picked, like the list Connect commands (issue #802).
+    [RelayCommand(CanExecute = nameof(HasAnyDevice))]
     // @port: Daqifi.Desktop.ViewModels.ConnectionDialogViewModel.ConnectHid
-    private async Task ConnectHid(object selectedItems)
+    private async Task ConnectHid(object? selectedItems)
     {
         if (selectedItems is not IEnumerable enumerable) { return; }
 
@@ -1174,7 +1290,9 @@ public partial class ConnectionDialogViewModel : ObservableObject
                     deviceInfo.SerialNumber,
                     deviceInfo.FirmwareVersion)
                 {
-                    LocationKey = deviceInfo.LocationKey
+                    LocationKey = deviceInfo.LocationKey,
+                    // For the label the row shows (issue #816); the connect sets it again from Core.
+                    DeviceType = deviceInfo.Type
                 };
                 AvailableSerialDevices.Add(serialDevice);
                 AfterDeviceListsChanged();
@@ -1205,6 +1323,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
             : portName;
         serialDevice.DeviceSerialNo = deviceInfo.SerialNumber;
         serialDevice.DeviceVersion = deviceInfo.FirmwareVersion;
+        serialDevice.DeviceType = deviceInfo.Type;
 
         // Only overwrite with a resolved value: a refresh pass that couldn't resolve a location
         // (deviceInfo.LocationKey null) must not erase a previously-captured one, or an auto-update

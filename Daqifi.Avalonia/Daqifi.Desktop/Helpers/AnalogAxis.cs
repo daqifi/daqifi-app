@@ -31,6 +31,23 @@ public sealed class AnalogAxis : LinearAxis
     /// </summary>
     public double PreferredMinimumStep { get; set; }
 
+    /// <summary>
+    /// The Live Graph's <see cref="MinimumAutoSpan"/>, in volts: about 80 ADC steps of a Nyquist 1
+    /// (5 V / 4096), so the noise of a quiet input draws as a thin band (issue #861).
+    /// </summary>
+    public const double LIVE_MINIMUM_SPAN = 0.1;
+
+    /// <summary>
+    /// The smallest span the axis shows while it fits itself to the data, centred on the data, or 0
+    /// for none. A zoom, a pan or a fixed <see cref="Axis.Minimum"/>/<see cref="Axis.Maximum"/> is not
+    /// limited by it, unlike <see cref="Axis.MinimumRange"/>, so the user can still zoom in below it.
+    /// </summary>
+    /// <remarks>
+    /// Issue #861: without a floor, an unconnected input that moves between three ADC steps (about
+    /// 4 mV) filled the whole Live Graph and looked like a loud signal.
+    /// </remarks>
+    public double MinimumAutoSpan { get; set; }
+
     /// <inheritdoc />
     protected override double CalculateActualInterval(
         double availableSize, double maxIntervalSize, double minIntervalCount, double maxIntervalCount) =>
@@ -39,7 +56,33 @@ public sealed class AnalogAxis : LinearAxis
             PreferredMinimumStep, ActualMinimum, ActualMaximum);
 
     /// <inheritdoc />
+    protected override void CoerceActualMaxMin()
+    {
+        base.CoerceActualMaxMin();
+
+        var fitsData = double.IsNaN(ViewMinimum) && double.IsNaN(ViewMaximum)
+            && double.IsNaN(Minimum) && double.IsNaN(Maximum);
+        if (fitsData && ActualMaximum - ActualMinimum < MinimumAutoSpan)
+        {
+            var centre = (ActualMinimum + ActualMaximum) / 2;
+            ActualMinimum = centre - MinimumAutoSpan / 2;
+            ActualMaximum = centre + MinimumAutoSpan / 2;
+        }
+    }
+
+    /// <inheritdoc />
     protected override string FormatValueOverride(double x) => Format(x, ActualMajorStep, ActualCulture);
+
+    /// <summary>The gap, in device-independent pixels, between the title and the widest tick label.</summary>
+    public const double TITLE_GAP = 4;
+
+    /// <summary>Sets <see cref="Axis.AxisTitleDistance"/> so the title stays <see cref="TITLE_GAP"/> clear of the labels.</summary>
+    /// <remarks>
+    /// Issue #872: OxyPlot draws the title of a left axis <see cref="OxyPlot.PlotModel.AxisTierDistance"/>
+    /// (4 by default) inside the margin it measures for it, so the default <see cref="Axis.AxisTitleDistance"/>
+    /// of 4 left no gap at all, whatever the label width: "Analog (V)" ran into the label <c>0.010</c>.
+    /// </remarks>
+    public AnalogAxis() => AxisTitleDistance = TITLE_GAP + 4;
 
     /// <summary>
     /// The major step for the visible range <paramref name="minimum"/> to <paramref name="maximum"/>:

@@ -10,8 +10,9 @@
        list rows, mono, empty-state) so it matches the desktop Logged Data pane.
 
        SD-card offload works over USB and WiFi/TCP (issue #1): DeviceLogsViewModel.CanAccessSdCard
-       is true for either connection type, so the callout below only shows when no device is
-       connected. Wi-Fi SD offload is a big mobile win — no OTG cable needed.
+       is true for either connection type, over WiFi only on a firmware without the WiFi SD defect
+       (#857). With no device connected the pane shows only its
+       empty state and a button to the connect controls (#819).
 
        Compiled bindings (issue #327): AvaloniaUseCompiledBindingsByDefault is false in this
        project, so the DataType needs the CompileBindings beside it. The one construction site,
@@ -33,8 +34,12 @@
         <TextBlock Text="Device Storage" FontSize="{DynamicResource FontSizeTitle}" FontWeight="Bold"
                    Foreground="{DynamicResource TextPrimary}" />
 
-        <!-- Device selector + connection type -->
-        <Border Background="{DynamicResource SurfaceRaised}"
+        <!-- Device selector + connection type. This card and the actions under it are shown only
+             with a device in the list: with none, the combo is empty and both buttons do nothing,
+             so the no-device empty state below replaces them (#819). !!Count is the gate the
+             desktop Live Graph empty state uses for the same question. -->
+        <Border IsVisible="{Binding !!ConnectedDevices.Count}"
+                Background="{DynamicResource SurfaceRaised}"
                 BorderBrush="{DynamicResource BorderDim}" BorderThickness="1"
                 CornerRadius="8" Padding="14,12">
           <StackPanel Spacing="8">
@@ -54,32 +59,30 @@
               <Border Classes="chip">
                 <StackPanel Orientation="Horizontal" Spacing="4">
                   <TextBlock Text="LINK" />
-                  <TextBlock Text="{Binding SelectedDevice.ConnectionType}" Classes="chipValue" />
+                  <TextBlock Text="{Binding SelectedDevice.ConnectionType, Converter={StaticResource EnumDescription}}"
+                             Classes="chipValue" />
                 </StackPanel>
               </Border>
             </StackPanel>
             <TextBlock Text="{Binding ConnectionTypeMessage}" TextWrapping="Wrap"
                        FontSize="{DynamicResource FontSizeCaption}" Foreground="{DynamicResource TextSecondary}" />
-            <TextBlock Text="{Binding SdCardStatusLine}" TextWrapping="Wrap"
-                       Classes.sdError="{Binding HasSdCardError}"
-                       FontSize="{DynamicResource FontSizeCaption}" Foreground="{DynamicResource TextSecondary}">
-              <TextBlock.Styles>
-                <Style Selector="TextBlock.sdError">
-                  <Setter Property="Foreground" Value="{DynamicResource StatusRed}" />
-                </Style>
-              </TextBlock.Styles>
-            </TextBlock>
+            <!-- On its own line here, so it binds the caption form: no leading " · " (that suits the
+                 desktop's inline row), and empty while the red error card below shows the error (#850). -->
+            <TextBlock Text="{Binding SdCardStatusCaption}" TextWrapping="Wrap"
+                       IsVisible="{Binding SdCardStatusCaption, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                       FontSize="{DynamicResource FontSizeCaption}" Foreground="{DynamicResource TextSecondary}" />
           </StackPanel>
         </Border>
 
         <!-- Actions -->
-        <StackPanel Orientation="Horizontal" Spacing="10">
+        <StackPanel Orientation="Horizontal" Spacing="10"
+                    IsVisible="{Binding !!ConnectedDevices.Count}">
           <Button Content="Refresh" Theme="{StaticResource AccentPillButton}"
                   Command="{Binding RefreshFilesCommand}"
                   IsEnabled="{Binding CanAccessSdCard}" MinHeight="40" />
           <Button Content="Import all" Theme="{StaticResource PillButton}"
                   Command="{Binding ImportAllFilesCommand}"
-                  IsEnabled="{Binding CanAccessSdCard}" MinHeight="40" />
+                  IsEnabled="{Binding HasFiles}" MinHeight="40" />
         </StackPanel>
 
         <!-- Import outcome (issue #521).
@@ -149,19 +152,47 @@
           </StackPanel>
         </Border>
 
-        <!-- No-device callout: SD offload works once a device is connected (USB or Wi-Fi). -->
-        <Border IsVisible="{Binding !CanAccessSdCard}"
-                Background="{DynamicResource SurfaceRaised}"
-                BorderBrush="{DynamicResource StatusAmber}" BorderThickness="1"
-                CornerRadius="8" Padding="16,14">
-          <StackPanel Spacing="6">
-            <TextBlock Text="Connect a device to browse its SD card"
-                       FontWeight="SemiBold" FontSize="{DynamicResource FontSizeBody}"
-                       Foreground="{DynamicResource StatusAmber}" />
-            <TextBlock TextWrapping="Wrap" FontSize="{DynamicResource FontSizeCaption}"
-                       Foreground="{DynamicResource TextSecondary}"
-                       Text="Log files stored on the device SD card can be listed and downloaded over either a Wi-Fi/TCP link or a direct USB-C (OTG) cable. Connect to a DAQiFi device to get started." />
-          </StackPanel>
+        <!-- No device connected (#819): a neutral empty state in the shared emptyBadge/emptyTitle/
+             emptyBody style of the other mobile panes, with the one thing the user can do next.
+             The phone has no Devices tab: scan, the device list and connect-by-IP are on the Live
+             Graph home, so the button raises ConnectDeviceRequested and MobileMainView shows that
+             tab. It replaces an amber warning box that named the transport ("Wi-Fi/TCP") and had
+             no way to connect. -->
+        <StackPanel IsVisible="{Binding !ConnectedDevices.Count}"
+                    HorizontalAlignment="Center" MaxWidth="420"
+                    Margin="0,40,0,0" Spacing="14">
+          <Border Classes="emptyBadge">
+            <i:Icon Value="mdi-sd" FontSize="{DynamicResource FontSizeDisplay}"
+                    Foreground="{DynamicResource TextTertiary}"
+                    HorizontalAlignment="Center" VerticalAlignment="Center" />
+          </Border>
+          <TextBlock Text="NO DEVICE CONNECTED" Classes="emptyTitle" />
+          <TextBlock Text="Connect a DAQiFi over WiFi or a USB-C cable to see the log files on its SD card."
+                     Classes="emptyBody" />
+          <Button x:Name="ConnectDeviceButton" Content="Connect a device"
+                  Theme="{StaticResource AccentPillButton}"
+                  AutomationProperties.AutomationId="ConnectDeviceButtonDeviceLogs"
+                  HorizontalAlignment="Center" MinHeight="40"
+                  Click="OnConnectDevice" />
+        </StackPanel>
+
+        <!-- WiFi device, card not listed yet (#815): the app lists the card over WiFi only when
+             the user asks, because SD commands over a stalled WiFi link can make the board's WiFi
+             go mute. -->
+        <Border IsVisible="{Binding HasWifiRefreshPrompt}"
+                Background="{DynamicResource SurfaceRaised}" CornerRadius="8" Padding="16,14">
+          <TextBlock Text="Tap Refresh to read the SD card over WiFi."
+                     TextWrapping="Wrap" FontSize="{DynamicResource FontSizeLabel}"
+                     Foreground="{DynamicResource TextSecondary}" />
+        </Border>
+
+        <!-- WiFi device on a firmware with the WiFi SD defect (#857): an SD listing over WiFi makes
+             the board's WiFi stop answering until a power cycle, so Refresh is disabled. -->
+        <Border IsVisible="{Binding NeedsUsbForSdCard}"
+                Background="{DynamicResource SurfaceRaised}" CornerRadius="8" Padding="16,14">
+          <TextBlock Text="Reading the SD card over WiFi is not supported on this firmware. Connect the device by USB to read its SD card."
+                     TextWrapping="Wrap" FontSize="{DynamicResource FontSizeLabel}"
+                     Foreground="{DynamicResource TextSecondary}" />
         </Border>
 
         <!-- SD present but empty -->
@@ -209,6 +240,10 @@
             <TextBlock Text="{Binding SdCardErrorMessage}" TextWrapping="Wrap"
                        IsVisible="{Binding SdCardErrorMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
                        FontSize="{DynamicResource FontSizeCaption}" Foreground="{DynamicResource TextSecondary}" />
+            <!-- What to do about it, as the desktop panel shows: without it a phone user read only
+                 the terse message and no next step (#815). -->
+            <TextBlock Text="{Binding SdCardErrorGuidance}" TextWrapping="Wrap"
+                       FontSize="{DynamicResource FontSizeCaption}" Foreground="{DynamicResource TextPrimary}" />
             <Button Content="Copy diagnostics" Theme="{StaticResource PillButton}"
                     Command="{Binding CopyDiagnosticInfoCommand}"
                     HorizontalAlignment="Left" MinHeight="40" />

@@ -33,9 +33,8 @@ public sealed class ChannelSeries
     /// Adds <paramref name="value"/>, plotted at <paramref name="seconds"/> after the stream started.
     /// </summary>
     /// <remarks>
-    /// The time is kept because the points do not arrive at a fixed rate: the plot takes at most one
-    /// point per poll (20 Hz), and fewer when the device streams slower than that. Without the time,
-    /// the live plot could not show a time axis (#796).
+    /// The time is the sample's device time, so the live plot can show a time axis (#796) and can
+    /// tell a real pause in the data from WiFi delivering the samples in bursts (#799).
     /// </remarks>
     public void Append(double value, double seconds)
     {

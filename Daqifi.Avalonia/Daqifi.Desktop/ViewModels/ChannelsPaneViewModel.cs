@@ -10,6 +10,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Daqifi.Core.Export;
 using Daqifi.Desktop.Channel;
+using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Logger;
 using Brush = Avalonia.Media.IBrush;
@@ -36,6 +37,30 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
     /// </summary>
     private readonly Dictionary<IChannel, Daqifi.Desktop.Device.IStreamingDevice> _channelOwners =
         new(ReferenceComparer<IChannel>.Instance);
+
+    /// <summary>
+    /// The connected devices <see cref="Rebuild"/> subscribed to, so a new
+    /// <see cref="Daqifi.Desktop.Device.IStreamingDevice.ShortLabel"/> (a rename in the device
+    /// drawer) reaches the header, the chips and the tiles without a reconnect (issue #816).
+    /// </summary>
+    private readonly List<INotifyPropertyChanged> _labelSources = [];
+
+    /// <summary>
+    /// Runs a rebuild on the UI thread: at once when the caller is on it, else posted. A field so a
+    /// test can run it inline, because the test project pumps no dispatcher (the same seam as
+    /// <c>ConnectionDialogViewModel._marshalToUiThread</c>).
+    /// </summary>
+    private Action<Action> _marshalToUiThread = static action =>
+    {
+        if (Dispatcher.UIThread.CheckAccess())
+        {
+            action();
+        }
+        else
+        {
+            Dispatcher.UIThread.Post(action);
+        }
+    };
 
     /// <summary>
     /// Fires at the refresh cadence so tiles can re-read their live value
@@ -86,12 +111,42 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
     [ObservableProperty] private bool _isSettingsOpen;
 
     /// <summary>
-    /// Mirrors <see cref="LoggingManager.Active"/>. While true, channel
-    /// activation, select-all, and clear-all are disabled — adding or
-    /// removing subscribed channels mid-session would corrupt the
-    /// per-session device metadata captured at session start.
+    /// True while a run is on that the pane cannot change channels in: a recording, or any run
+    /// when no <see cref="IChannelSelectionHost"/> can restart a preview. While true, channel
+    /// activation, select-all, and clear-all are disabled — the device refuses a channel change
+    /// while it streams, and a session keeps one channel set.
     /// </summary>
-    [ObservableProperty] private bool _isLoggingActive;
+    /// <remarks>
+    /// In a live preview with a host the selection stays open: a change restarts the preview
+    /// with the new channel set (#859).
+    /// </remarks>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanStopRecording))]
+    [NotifyPropertyChangedFor(nameof(SelectionLockedText))]
+    private bool _isSelectionLocked;
+
+    /// <summary>
+    /// True while the phone shell starts a device off the UI thread (#887). The selection is
+    /// locked then too: the shell has already chosen the channels it plots and counts.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SelectionLockedText))]
+    private bool _isStreamStarting;
+
+    /// <summary>Why the selection is locked, for the phone's banner.</summary>
+    // Downstream-only: no upstream counterpart.
+    public string SelectionLockedText => IsStreamStarting
+        ? "STARTING \u00B7 SELECTION LOCKED"
+        : "RECORDING \u00B7 SELECTION LOCKED";
+
+    /// <summary>
+    /// The shell's run controls, or null when the pane has no shell (the phone, and tests that do
+    /// not need one). Without it a preview locks the selection as a recording does.
+    /// </summary>
+    private readonly IChannelSelectionHost? _host;
+
+    /// <summary>The footer shows STOP RECORDING: the selection is locked and a shell can stop it.</summary>
+    public bool CanStopRecording => IsSelectionLocked && _host != null;
 
     /// <summary>
     /// The palette shown in the settings drawer. It is the same palette new channels are
@@ -126,12 +181,25 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
     // @port: Daqifi.Desktop.ViewModels.ChannelsPaneViewModel.SetColorCommand
     public IRelayCommand<Brush> SetColorCommand { get; }
 
-    /// <summary>Creates the view-model and begins watching for connected devices.</summary>
-    public ChannelsPaneViewModel()
+    /// <summary>The footer's STOP RECORDING, shown while a recording locks the selection (#859).</summary>
+    // Downstream-only: no upstream counterpart.
+    public IRelayCommand StopRecordingCommand { get; }
+
+    /// <summary>Creates the view-model with no shell: every run locks the selection.</summary>
+    public ChannelsPaneViewModel() : this(null)
     {
-        ToggleChannelCommand = new RelayCommand<ChannelTileViewModel>(ToggleChannel, _ => !IsLoggingActive);
-        SelectAllCommand = new RelayCommand<string>(SelectAll, _ => !IsLoggingActive);
-        ClearAllCommand = new RelayCommand(ClearAll, () => !IsLoggingActive);
+    }
+
+    /// <summary>Creates the view-model and begins watching for connected devices.</summary>
+    /// <param name="host">The shell that can restart a live preview, or null.</param>
+    public ChannelsPaneViewModel(IChannelSelectionHost? host)
+    {
+        _host = host;
+        ToggleChannelCommand = new RelayCommand<ChannelTileViewModel>(
+            tile => ApplyChannelChange(tile == null ? [] : [tile]), _ => CanChangeSelection);
+        SelectAllCommand = new RelayCommand<string>(SelectAll, _ => CanChangeSelection);
+        ClearAllCommand = new RelayCommand(ClearAll, () => CanChangeSelection);
+        StopRecordingCommand = new RelayCommand(() => _host?.StopRecording(), () => CanStopRecording);
         OpenSettingsCommand = new RelayCommand<ChannelTileViewModel>(OpenSettings);
         CloseSettingsCommand = new RelayCommand(CloseSettings);
         SetColorCommand = new RelayCommand<Brush>(SetColor);
@@ -142,33 +210,66 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
 
         ConnectionManager.Instance.PropertyChanged += OnConnectionManagerPropertyChanged;
         LoggingManager.Instance.PropertyChanged += OnLoggingManagerPropertyChanged;
-        IsLoggingActive = LoggingManager.Instance.Active;
+        StreamStartInProgress.Changed += OnStreamStartChanged;
+        IsStreamStarting = StreamStartInProgress.IsActive;
+        if (_host is INotifyPropertyChanged observableHost)
+        {
+            observableHost.PropertyChanged += OnHostPropertyChanged;
+        }
+        IsSelectionLocked = ReadSelectionLocked();
         Rebuild();
     }
 
     // @port: Daqifi.Desktop.ViewModels.ChannelsPaneViewModel.OnIsLoggingActiveChanged
-    partial void OnIsLoggingActiveChanged(bool value)
+    partial void OnIsSelectionLockedChanged(bool value)
+    {
+        NotifySelectionCommandsChanged();
+        StopRecordingCommand.NotifyCanExecuteChanged();
+    }
+
+    private void NotifySelectionCommandsChanged()
     {
         ToggleChannelCommand.NotifyCanExecuteChanged();
         SelectAllCommand.NotifyCanExecuteChanged();
         ClearAllCommand.NotifyCanExecuteChanged();
     }
 
+    /// <summary>
+    /// The tiles, SELECT ALL and CLEAR ALL take a change: the selection is not locked, and the
+    /// shell is not still starting a run (#871), which it could not restart for the change.
+    /// </summary>
+    private bool CanChangeSelection => !IsSelectionLocked && _host?.IsStartingRun != true;
+
+    private void OnHostPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(IChannelSelectionHost.IsStartingRun))
+        {
+            _marshalToUiThread(NotifySelectionCommandsChanged);
+        }
+    }
+
+    /// <summary>A run locks the selection unless it is a preview that the host can restart.</summary>
+    private bool ReadSelectionLocked() =>
+        StreamStartInProgress.IsActive
+        || (LoggingManager.Instance.Active && !(LoggingManager.Instance.IsPreview && _host != null));
+
+    /// <summary>A device start began or ended off the UI thread (#887).</summary>
+    // Downstream-only: no upstream counterpart.
+    private void OnStreamStartChanged() =>
+        _marshalToUiThread(() =>
+        {
+            IsStreamStarting = StreamStartInProgress.IsActive;
+            IsSelectionLocked = ReadSelectionLocked();
+        });
+
     // @port: Daqifi.Desktop.ViewModels.ChannelsPaneViewModel.OnLoggingManagerPropertyChanged
     private void OnLoggingManagerPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(LoggingManager.Active))
+        if (e.PropertyName is nameof(LoggingManager.Active) or nameof(LoggingManager.IsPreview))
         {
             // Marshal to the UI thread — Active can be toggled from background
             // threads (e.g., disk-space monitor stopping a session).
-            if (Dispatcher.UIThread.CheckAccess())
-            {
-                IsLoggingActive = LoggingManager.Instance.Active;
-            }
-            else
-            {
-                Dispatcher.UIThread.Post(() => IsLoggingActive = LoggingManager.Instance.Active);
-            }
+            _marshalToUiThread(() => IsSelectionLocked = ReadSelectionLocked());
         }
     }
 
@@ -187,15 +288,31 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
             // thread. Matches OnLoggingManagerPropertyChanged and the Devices/DeviceLogs
             // handlers; on desktop (already UI-thread) CheckAccess short-circuits so
             // there's no behavior change (adversarial audit hardening).
-            if (Dispatcher.UIThread.CheckAccess())
-            {
-                Rebuild();
-            }
-            else
-            {
-                Dispatcher.UIThread.Post(Rebuild);
-            }
+            _marshalToUiThread(Rebuild);
         }
+    }
+
+    /// <summary>
+    /// Rebuilds when a connected device's short label changes, because the header, the chips and
+    /// every tile show it (issue #816). The change can arrive on Core's receive thread (a status
+    /// frame carries the friendly name), so the rebuild is marshalled like the one above.
+    /// </summary>
+    private void OnDeviceLabelChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(Daqifi.Desktop.Device.IStreamingDevice.ShortLabel))
+        {
+            _marshalToUiThread(Rebuild);
+        }
+    }
+
+    /// <summary>Detaches every <see cref="OnDeviceLabelChanged"/> subscription.</summary>
+    private void UnwatchLabels()
+    {
+        foreach (var source in _labelSources)
+        {
+            source.PropertyChanged -= OnDeviceLabelChanged;
+        }
+        _labelSources.Clear();
     }
 
     /// <summary>
@@ -253,20 +370,28 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
         DisposeTiles(DigitalOutputs);
         ConnectedDeviceNames.Clear();
         _channelOwners.Clear();
+        UnwatchLabels();
 
+        // The short label: the name the Devices tile, the legend and the Device Logs picker show
+        // (issue #816). Upstream shows Name: the part number over USB, the host name over WiFi.
         var devices = ConnectionManager.Instance.ConnectedDevices.ToList();
         HasConnectedDevice = devices.Count > 0;
         HasMultipleDevices = devices.Count > 1;
-        DeviceName = devices.FirstOrDefault()?.Name ?? "";
+        DeviceName = devices.FirstOrDefault()?.ShortLabel ?? "";
 
         foreach (var device in devices)
         {
-            ConnectedDeviceNames.Add(device.Name);
+            ConnectedDeviceNames.Add(device.ShortLabel);
+            if (device is INotifyPropertyChanged labelSource)
+            {
+                labelSource.PropertyChanged += OnDeviceLabelChanged;
+                _labelSources.Add(labelSource);
+            }
 
             foreach (var channel in device.DataChannels.OrderBy(c => c.Name, ChannelNameComparer.Default))
             {
                 _channelOwners[channel] = device;
-                var tile = new ChannelTileViewModel(channel, this, device.Name, HasMultipleDevices);
+                var tile = new ChannelTileViewModel(channel, this, device.ShortLabel, HasMultipleDevices);
                 if (channel.IsAnalog && channel.Direction == ChannelDirection.Input)
                 {
                     AnalogInputs.Add(tile);
@@ -366,10 +491,7 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
             "DO" => DigitalOutputs,
             _ => [],
         };
-        foreach (var tile in tiles.Where(t => !t.IsActive).ToList())
-        {
-            ToggleChannel(tile);
-        }
+        ApplyChannelChange(tiles.Where(t => !t.IsActive).ToList());
     }
 
     // @port: Daqifi.Desktop.ViewModels.ChannelsPaneViewModel.ClearAll
@@ -380,7 +502,31 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
             .Concat(DigitalOutputs)
             .Where(t => t.IsActive)
             .ToList();
-        foreach (var tile in active) ToggleChannel(tile);
+        ApplyChannelChange(active);
+    }
+
+    /// <summary>
+    /// Toggles <paramref name="tiles"/>. In a live preview the shell stops the stream around the
+    /// whole change and starts it again: once for the user's action, not once for each channel,
+    /// because the device refuses a channel change while it streams (#859).
+    /// </summary>
+    private void ApplyChannelChange(IReadOnlyList<ChannelTileViewModel> tiles)
+    {
+        if (tiles.Count == 0) return;
+
+        void Apply()
+        {
+            foreach (var tile in tiles) ToggleChannel(tile);
+        }
+
+        if (_host != null && LoggingManager.Instance.Active && LoggingManager.Instance.IsPreview)
+        {
+            _host.RestartPreview(Apply);
+        }
+        else
+        {
+            Apply();
+        }
     }
 
     // @port: Daqifi.Desktop.ViewModels.ChannelsPaneViewModel.OpenSettings
@@ -450,6 +596,12 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
         _valueRefreshTimer.Tick -= OnValueRefreshTick;
         ConnectionManager.Instance.PropertyChanged -= OnConnectionManagerPropertyChanged;
         LoggingManager.Instance.PropertyChanged -= OnLoggingManagerPropertyChanged;
+        StreamStartInProgress.Changed -= OnStreamStartChanged;
+        if (_host is INotifyPropertyChanged observableHost)
+        {
+            observableHost.PropertyChanged -= OnHostPropertyChanged;
+        }
+        UnwatchLabels();
 
         DisposeTiles(AnalogInputs);
         DisposeTiles(DigitalInputs);

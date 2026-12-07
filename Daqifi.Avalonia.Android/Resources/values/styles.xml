@@ -7,5 +7,10 @@
 		<item name="android:windowNoTitle">true</item>
 		<item name="android:windowActionBar">false</item>
 		<item name="android:statusBarColor">#0B3C5D</item>
+		<!-- This is what shows before the first frame: from Android 12 it is the ground of the
+		     system splash screen, around the launcher icon. Without it a phone in light mode
+		     shows a white window during the cold start, and then the dark app (#844). Avalonia
+		     replaces it with white when it starts, so MainActivity sets it again (#357). -->
+		<item name="android:windowBackground">@color/daqifi_surface</item>
 	</style>
 </resources>

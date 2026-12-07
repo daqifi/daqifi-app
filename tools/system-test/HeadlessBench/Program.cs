@@ -1203,7 +1203,8 @@ internal static partial class HeadlessBench
     private static readonly string[] ScriptedStates =
         [StateSessions500, StateSession10H, StateExportReadonly, StateSdEmpty, StateDropMidStream,
          StateDisconnectMidStream, StateModeChangeMidSession, StateNameRefused, StatePlotIngest,
-         StateSessionNameBox, StateSessionIdReuse, StateSessionListKeys];
+         StateSessionNameBox, StateSessionIdReuse, StateSessionListKeys, StateLegendChipTrim,
+         StateFirstLiveTrace];
 
     /// <summary>Serial number the two device states give their <see cref="ScriptedDevice"/>. It
     /// reaches the UI — the drop notification names the device by it — so the rows assert against
@@ -1263,7 +1264,7 @@ internal static partial class HeadlessBench
         // creates and migrates for itself at boot, under <out>/appdata.
         if (_scripted is StateNameRefused) { return; }
         if (_scripted is StateSdEmpty or StateDropMidStream or StateDisconnectMidStream
-            or StateModeChangeMidSession or StatePlotIngest) { return; }
+            or StateModeChangeMidSession or StatePlotIngest or StateFirstLiveTrace) { return; }
 
         var sw = Stopwatch.StartNew();
         var factory = new SeedContextFactory(DesktopApp.DatabasePath);
@@ -1325,6 +1326,10 @@ internal static partial class HeadlessBench
 
             case StateSessionListKeys:
                 (sessions, samples) = SeedSessionListKeys(db);
+                break;
+
+            case StateLegendChipTrim:
+                (sessions, samples) = SeedLegendChipTrim(db, start);
                 break;
 
             default:
@@ -1396,6 +1401,8 @@ internal static partial class HeadlessBench
             case StateSessionNameBox: UiProbe = (1, "LOGGED-NAME"); RunSessionNameBoxRow(main, shell); break;
             case StateSessionIdReuse: UiProbe = (1, "LOGGED-DEL"); RunSessionIdReuseRow(main, shell); break;
             case StateSessionListKeys: UiProbe = (1, "LOGGED-KEYS"); RunSessionListKeysRow(main, shell); break;
+            case StateLegendChipTrim: UiProbe = (1, "LOGGED-LEGEND"); RunLegendChipTrimRow(main, shell); break;
+            case StateFirstLiveTrace: UiProbe = (1, "LIVE-FIRST"); RunFirstLiveTraceRow(main, shell); break;
             default: throw new ArgumentException($"unknown --scripted state '{_scripted}'");
         }
     }
@@ -2053,7 +2060,7 @@ internal static partial class HeadlessBench
             // empty state stays (#616 review). The plot follows its points, not the channel count.
             var pointsChannelOn = shell.Plotter.LoggedPoints.Values.Sum(l => l.Count);
             var plotShownChannelOn = PlotShown(main, livePlot);
-            var emptyShownChannelOn = TextShown(main, "Turn on logging to see live data.");
+            var emptyShownChannelOn = TextShown(main, "Start streaming to see live data.");
             Capture(main, "t1-connlost-channel-on");
 
             // The LOGGING toggle — disk-space check, session creation, LoggingFleet.Start.
@@ -2213,14 +2220,14 @@ internal static partial class HeadlessBench
     private static void RunDisconnectMidStreamRow(Window main, DaqifiViewModel shell)
     {
         var (disconnectPass, disconnectEvidence, disconnectShot, disconnectSeconds) =
-            RemoveLastDeviceMidSession(main, shell, "t1-conndisc-disconnect",
+            RemoveLastDeviceMidSession(main, shell, "t1-conndisc-disconnect", onAtConnectExpected: false,
                                        device => shell.DisconnectDeviceCommand.Execute(device));
         Step(1, "CONN-DISC", "works", disconnectPass,
              "DISCONNECT of the last device mid-session: " + disconnectEvidence,
              disconnectShot, disconnectSeconds);
 
         var (rebootPass, rebootEvidence, rebootShot, rebootSeconds) =
-            RemoveLastDeviceMidSession(main, shell, "t1-conndisc-reboot",
+            RemoveLastDeviceMidSession(main, shell, "t1-conndisc-reboot", onAtConnectExpected: true,
                                        device => shell.RebootDeviceCommand.Execute(device));
         Step(1, "CONN-DISC", "reboot", rebootPass,
              "REBOOT of the last device mid-session (a new session after the DISCONNECT above): " +
@@ -2231,10 +2238,13 @@ internal static partial class HeadlessBench
     /// <summary>
     /// One connect, one channel, one streaming session, then <paramref name="remove"/> on the only
     /// device. Returns whether the device left both lists, the session closed, and the toggle was
-    /// not left ON-and-disabled.
+    /// not left ON-and-disabled. <paramref name="onAtConnectExpected"/> says whether the channel must
+    /// already be on when the device connects: a board that connects again in the same run gets
+    /// back the set it left with (#878).
     /// </summary>
     private static (bool Pass, string Evidence, string? Shot, double Seconds) RemoveLastDeviceMidSession(
-        Window main, DaqifiViewModel shell, string capturePrefix, Action<IStreamingDevice> remove)
+        Window main, DaqifiViewModel shell, string capturePrefix, bool onAtConnectExpected,
+        Action<IStreamingDevice> remove)
     {
         var device = new ScriptedDevice(ScriptedSerial);
         var ai = device.AddAnalogInput(0);
@@ -2244,8 +2254,14 @@ internal static partial class HeadlessBench
         try
         {
             Pump();
-            channelsPane.ToggleChannelCommand.Execute(FindTile(channelsPane, ai));
-            Pump();
+            // The REBOOT half connects the same board again after the DISCONNECT half, so its
+            // channel is already on (#878), and a click would turn it off.
+            var onAtConnect = ai.IsActive;
+            if (!onAtConnect)
+            {
+                channelsPane.ToggleChannelCommand.Execute(FindTile(channelsPane, ai));
+                Pump();
+            }
 
             shell.SelectedIndex = LiveGraphTabIndex;
             PumpFor(TimeSpan.FromMilliseconds(300));
@@ -2282,7 +2298,8 @@ internal static partial class HeadlessBench
             var onButDisabled = shell.IsLogging && !shell.CanToggleLogging;
             var shot = Capture(main, capturePrefix + "-removed");
 
-            return (midStream && removed && sessionClosed && !onButDisabled,
+            return (onAtConnect == onAtConnectExpected && midStream && removed && sessionClosed && !onButDisabled,
+                    $"channel already on at connect={onAtConnect} (expected {onAtConnectExpected}); " +
                     $"streaming when the command ran: LoggingManager.Active={activeBefore}, " +
                     $"{subscribedBefore} subscribed channel(s), {plottedBefore} live plot point(s); " +
                     $"the device left both lists={removed} in {sw.Elapsed.TotalSeconds:F1} s; the " +

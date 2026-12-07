@@ -563,6 +563,35 @@ captures once and verifies against the one for the current host, failing on a ch
 screen, a missing one, and one the baseline does not list (`shasum -c` only checks the
 names it was given, so the extra-file direction is checked separately).
 
+`mobile-portrait-2-channels` and `mobile-landscape-2-channels` were re-recorded 2026-12-06 (macOS
+26.5, Apple silicon, .NET SDK 10.0.303) for the Android font size (#865). The empty state's "Scan for
+a device on the Live Graph tab to get started" now wraps and is centred, so that it is not cut off
+at a larger font size. At the default size it is still one line, and a pixel diff changes only that
+line, by antialiasing; it looks the same. The other thirty-eight hashes did not move (the rest of
+#865 changes nothing at the default size). Three `--determinism` runs agreed on all forty, and the
+hashes are from run 1.
+
+Ten screens were re-recorded 2026-12-06 (macOS 26.5, Apple silicon, .NET SDK 10.0.303) for the
+stream-only preview (#845). The Live Graph header now has a `START` button beside the record
+switch, and the switch's label reads `REC OFF` where it read `LOGGING OFF`: `desktop-1-livegraph`,
+and `desktop-6` to `desktop-9`, which show the Live Graph behind their drawer, at both sizes. The
+other thirty hashes did not move. On the same host the branch before the merge of `main` at
+`4dff3d0d` moved exactly these ten against the manifest of its own base and no other screen, and
+five `--determinism` runs of the merged tree agreed on all forty. The hashes are from run 1.
+
+`mobile-portrait-3-storage` and `mobile-landscape-3-storage` were re-recorded 2026-12-05 (macOS
+26.5, Apple silicon, .NET SDK 10.0.303) for the shared `paneContent` column (#820, #827). The
+column now stretches to the pane width up to its 880 px cap; it was centred and only as wide as its
+widest child. With no sessions, the Refresh / Export all / Delete all row now starts at the 16 px
+gutter under the pivot strip: by 2 px in portrait, and in landscape from the middle of the pane. The
+mobile Profiles screens use the same column, but with no profiles it is empty (the empty state is
+in its own centred panel), so their hashes did not move. The mobile DEVICE LOGS pivot also uses the
+column, but the sweep does not capture it (the `devicelogs-*` screens are the desktop pane). A
+scratch capture of it at 820 px moved only its right edge, by 1 px. The other thirty-eight
+hashes did not move. On the same host, the branch with only the Profiles view stretched reproduced
+the old manifest on all forty, three `--determinism` runs of the branch (merged with `main` at
+`24c08c10`) agreed on all forty, and the hashes are from run 1.
+
 Thirteen screens were re-recorded 2026-12-05 (macOS 26.5, Apple silicon, .NET SDK 10.0.303) for
 the first connection on desktop (#772). With no device, the Live Graph now says
 `NO DEVICE CONNECTED` and shows a `CONNECT A DEVICE` button: `desktop-1-livegraph`, and
@@ -574,6 +603,12 @@ harness now seeds that selection, because its seed bypasses the discovery path t
 that capture changes only the empty-state block, the Connect button, and the USB tile. The other
 twenty-seven hashes did not move. Five `--determinism` runs agreed on all forty, and the hashes
 are from determinism run 1.
+
+`devicelogs-2-no-files` to `devicelogs-5-sd-card-error` were re-recorded again 2026-12-05 (macOS
+26.5, Apple silicon, .NET SDK 10.0.303) for #815. IMPORT ALL is now disabled unless the card lists
+at least one file, so it is dimmed in all four. In the no-card, busy and error states the status
+line now says only `USB Connected`, without "SD Card Access Available". The other thirty-six hashes
+did not move. Three local `--determinism` runs agreed on all forty, and the hashes are from run 1.
 
 `devicelogs-2-no-files` to `devicelogs-5-sd-card-error` were re-recorded 2026-12-05 (macOS 26.5,
 Apple silicon, .NET SDK 10.0.303) for the DEVICE picker text (#776). The picker showed the posed
@@ -593,6 +628,11 @@ stream screen behind its drawer. The other thirty-seven hashes did not move. On 
 runs of the branch (merged with `main` at `895bc088`) agreed on all forty, and the hashes are from
 run 1. The mobile phase also runs `ip-row-holds-still`, which saves no screen: it fails the run
 when the IP box moves between the idle, scanning, no-device and connect-error status texts.
+
+The mobile phase ends with `devicelogs-no-device-connect` (#819), which also saves no screen. It
+opens Logged Data → DEVICE LOGS with no device, and fails the run when the device picker shows or
+the "Connect a device" button does not, or when that button does not show Live Graph. It runs
+after the last mobile capture because it leaves the Storage pane on DEVICE LOGS.
 
 `mobile-portrait-1-stream`, `mobile-landscape-1-stream` and `mobile-portrait-5-settings` were
 re-recorded 2026-11-29 for the Live Graph tablet layout (#742). The phone stream screen's column

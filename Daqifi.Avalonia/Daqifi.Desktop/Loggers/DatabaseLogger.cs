@@ -222,6 +222,12 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
 
     #region Visible-range statistics
     /// <summary>
+    /// The unit the statistics write for raw ADC counts (#801). Shorter than the CSV header's
+    /// "raw counts", so "≈2048 counts" still fits the card's 80 px column.
+    /// </summary>
+    internal const string RAW_COUNTS_STATS_UNIT = "counts";
+
+    /// <summary>
     /// Every plot update (pan, zoom, refined data arriving, a series shown or hidden) restarts the
     /// statistics timer, so the statistics are recomputed once the plot has been still for a moment
     /// rather than on every frame of a drag.
@@ -258,7 +264,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
         foreach (var item in LegendItems)
         {
             item.VisibleStats = item.IsVisible
-                ? ComputeVisibleStats(item.ActualSeries, xMin, xMax)
+                ? ComputeVisibleStats(item.ActualSeries, xMin, xMax) with { Unit = item.Unit }
                 : VisibleRangeStats.Empty;
         }
     }
@@ -410,6 +416,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             CurrentSessionSampleCount = 0;
             PlotModel.Series.Clear();
             PlotModelFactory.ShowDigitalAxisOnlyWhenUsed(PlotModel);
+            PlotModelFactory.LabelAnalogAxis(PlotModel, rawCounts: false);
             LegendItems.Clear();
             DeviceLegendGroups.Clear();
             PlotModel.Title = string.Empty;
@@ -458,6 +465,9 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             // Load per-device sampling frequency from session metadata.
             // Built on this background thread; swapped to shared state on the UI thread.
             var localDeviceFrequency = _sessionDataRepository.LoadSessionDeviceFrequency(session.ID);
+            var storedLabels = _sessionDataRepository.LoadSessionDeviceLabels(session.ID);
+            var recordedChannels = _sessionDataRepository.LoadRecordedChannels(session.ID);
+            var analogUnit = session.AnalogValuesAreRawCounts ? RAW_COUNTS_STATS_UNIT : null;
 
             // ── Phase 1: Fast initial load (<1s) ──────────────────────────
             // Load a small initial batch for immediate display, discover the channels in it (#677),
@@ -480,6 +490,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
                     PlotModel.Title = string.Empty;
                     // The load finished; the session IS open, it just has nothing to draw.
                     CurrentSession = session;
+                    PlotModelFactory.LabelAnalogAxis(PlotModel, session.AnalogValuesAreRawCounts);
                     CurrentSessionSampleCount = 0;
                     HasSessionData = false;
                     PlotModel.InvalidatePlot(true);
@@ -490,7 +501,14 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             foreach (var chInfo in initial.Channels)
             {
                 var (series, legendItem) = _plotModelFactory.CreateChannelSeries(
-                    chInfo.ChannelName, chInfo.DeviceSerialNo, chInfo.Type, chInfo.Color, PlotModel, this);
+                    chInfo.ChannelName, chInfo.DeviceSerialNo, chInfo.Type, chInfo.Color, PlotModel, this,
+                    storedLabels.TryGetValue(chInfo.DeviceSerialNo, out var stored)
+                        ? stored
+                        : DeviceLabels.ForStored(chInfo.DeviceName, chInfo.DeviceSerialNo));
+                legendItem.Unit = RecordedChannel.UnitOf(
+                    chInfo.Type,
+                    recordedChannels.GetValueOrDefault((chInfo.DeviceSerialNo, chInfo.ChannelName)),
+                    analogUnit);
                 tempSeriesList.Add(series);
                 tempLegendItemsList.Add(legendItem);
             }
@@ -513,6 +531,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
                 PlotModel.Title = string.Empty;
                 // The load finished, so the header strip has a session to name.
                 CurrentSession = session;
+                PlotModelFactory.LabelAnalogAxis(PlotModel, session.AnalogValuesAreRawCounts);
                 PlotModel.Subtitle = totalSamplesCount > SessionDataRepository.INITIAL_LOAD_POINTS
                     ? "\nLoading full dataset..."
                     : string.Empty;
@@ -663,7 +682,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
         {
             if (!groupDict.TryGetValue(legendItem.DeviceSerialNo, out var group))
             {
-                group = new DeviceLegendGroup(legendItem.DeviceSerialNo);
+                group = new DeviceLegendGroup(legendItem.DeviceSerialNo, legendItem.DeviceLabel);
                 if (_sessionDeviceFrequencyHz.TryGetValue(legendItem.DeviceSerialNo, out var freqHz) && freqHz > 0)
                 {
                     group.SamplingFrequencyHz = freqHz;
@@ -775,7 +794,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
     /// drained at the moment Active flipped to false.
     /// </summary>
     // @port: Daqifi.Desktop.Logger.DatabaseLogger.WaitForIdle
-    public void WaitForIdle(TimeSpan timeout) => _sampleWriter.WaitForIdle(timeout);
+    public bool WaitForIdle(TimeSpan timeout) => _sampleWriter.WaitForIdle(timeout);
 
     /// <inheritdoc cref="SessionSampleWriter.HasUnsavedSamples"/>
     public bool HasUnsavedSamples => _sampleWriter.HasUnsavedSamples;
