@@ -35,6 +35,7 @@ using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Daqifi.Core.Device.Network;
 using Daqifi.Core.Device.SdCard;
 using Daqifi.Core.Export;
 using ChannelType = Daqifi.Core.Channel.ChannelType;
@@ -2085,6 +2086,66 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         }
     }
 
+    /// <summary>The drawer's SSID box: the selected device's <see cref="NetworkConfiguration.Ssid"/>.</summary>
+    /// <remarks>
+    /// The drawer used to bind straight to the device's <see cref="NetworkConfiguration"/>, a Core
+    /// class with no change notification, so nothing could check a value as it was typed (issue
+    /// #700). These three properties write to the same object, then check it again.
+    /// </remarks>
+    // Downstream-only: no upstream counterpart.
+    public string NetworkSsid
+    {
+        get => SelectedDevice?.NetworkConfiguration.Ssid ?? string.Empty;
+        set => EditNetworkConfiguration(configuration => configuration.Ssid = value ?? string.Empty);
+    }
+
+    /// <summary>The drawer's PASSWORD box: the selected device's <see cref="NetworkConfiguration.Password"/>.</summary>
+    // Downstream-only: no upstream counterpart.
+    public string NetworkPassword
+    {
+        get => SelectedDevice?.NetworkConfiguration.Password ?? string.Empty;
+        set => EditNetworkConfiguration(configuration => configuration.Password = value ?? string.Empty);
+    }
+
+    /// <summary>The drawer's SECURITY box. The password rule depends on it.</summary>
+    // Downstream-only: no upstream counterpart.
+    public WifiSecurityType NetworkSecurityType
+    {
+        get => SelectedDevice?.NetworkConfiguration.SecurityType ?? WifiSecurityType.WpaPskPhrase;
+        set => EditNetworkConfiguration(configuration => configuration.SecurityType = value);
+    }
+
+    /// <summary>Why the device cannot take the SSID in the box, or null (issue #700).</summary>
+    // Downstream-only: no upstream counterpart.
+    public string? NetworkSsidError =>
+        SelectedDevice is { } device ? WifiSettingsRule.DescribeSsid(device.NetworkConfiguration.Ssid) : null;
+
+    /// <summary>Why the device cannot take the password in the box, or null (issue #700).</summary>
+    // Downstream-only: no upstream counterpart.
+    public string? NetworkPasswordError =>
+        SelectedDevice is { NetworkConfiguration: var configuration }
+            ? WifiSettingsRule.DescribePassword(configuration.Password, configuration.SecurityType)
+            : null;
+
+    private void EditNetworkConfiguration(Action<NetworkConfiguration> edit)
+    {
+        if (SelectedDevice is not { } device) return;
+        edit(device.NetworkConfiguration);
+        RaiseNetworkConfigurationChanged();
+    }
+
+    /// <summary>Makes the NETWORK boxes, their rule lines and APPLY read the selected device's
+    /// settings again. Call on the UI thread: APPLY's button reacts to the command at once.</summary>
+    private void RaiseNetworkConfigurationChanged()
+    {
+        OnPropertyChanged(nameof(NetworkSsid));
+        OnPropertyChanged(nameof(NetworkPassword));
+        OnPropertyChanged(nameof(NetworkSecurityType));
+        OnPropertyChanged(nameof(NetworkSsidError));
+        OnPropertyChanged(nameof(NetworkPasswordError));
+        UpdateNetworkConfigurationCommand.NotifyCanExecuteChanged();
+    }
+
     [RelayCommand(CanExecute = nameof(CanUpdateNetworkConfiguration))]
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.UpdateNetworkConfiguration
     public async Task UpdateNetworkConfiguration()
@@ -2115,10 +2176,26 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             return;
         }
 
+        // APPLY is already disabled for these (CanUpdateNetworkConfiguration); this covers a caller
+        // that executes the command without asking, and keeps the LAN commands unreachable for it.
+        if ((NetworkSsidError ?? NetworkPasswordError) is { } problem)
+        {
+            NetworkSettingsError = problem;
+            return;
+        }
+
         try
         {
             await device.UpdateNetworkConfiguration();
             _ = ShowNetworkSettingsAppliedStatusAsync();
+        }
+        catch (ArgumentException ex)
+        {
+            // Core refuses such a value once daqifi/daqifi-core#992 lands, before it sends
+            // anything. Reached only if its rule and WifiSettingsRule disagree. Never show
+            // ex.Message: it is developer text that ends in "(Parameter '...')".
+            _appLogger.Warning(ex, $"Rejected WiFi settings for device {device.DeviceDisplayName}");
+            NetworkSettingsError = WifiSettingsRule.RuleText;
         }
         catch (Exception ex)
         {
@@ -2261,9 +2338,15 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     // Downstream-only: no upstream counterpart.
     private bool CanUseDeviceCommands() => DeviceCommandAvailability.IsAvailable(SelectedDevice);
 
-    /// <summary>APPLY NETWORK SETTINGS: <see cref="CanUseDeviceCommands"/>, and no run (#699).</summary>
+    /// <summary>
+    /// APPLY NETWORK SETTINGS: <see cref="CanUseDeviceCommands"/>, no run (#699), and settings the
+    /// device can take as typed (#700), so it cannot save and apply a changed or partial SSID or
+    /// password and then say "Settings applied".
+    /// </summary>
     // Downstream-only: no upstream counterpart.
-    private bool CanUpdateNetworkConfiguration() => CanUseDeviceCommands() && !IsDeviceSetupLockedByRun;
+    private bool CanUpdateNetworkConfiguration() =>
+        CanUseDeviceCommands() && !IsDeviceSetupLockedByRun
+        && NetworkSsidError is null && NetworkPasswordError is null;
 
     /// <summary>
     /// True while a run is ON or starting (issue #699): a recording, a live preview, a device that
@@ -2418,10 +2501,37 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         if (oldValue is INotifyPropertyChanged oldNotifier)
         {
             oldNotifier.PropertyChanged -= OnSelectedDeviceFriendlyNameChanged;
+            oldNotifier.PropertyChanged -= OnSelectedDeviceNetworkConfigurationChanged;
         }
         if (newValue is INotifyPropertyChanged newNotifier)
         {
             newNotifier.PropertyChanged += OnSelectedDeviceFriendlyNameChanged;
+            newNotifier.PropertyChanged += OnSelectedDeviceNetworkConfigurationChanged;
+        }
+
+        RaiseNetworkConfigurationChanged();
+    }
+
+    /// <summary>
+    /// The device replaces its <see cref="IStreamingDevice.NetworkConfiguration"/> when it reports
+    /// new WiFi settings (#565), on Core's callback thread. The NETWORK boxes and APPLY must then
+    /// read the new instance.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    private void OnSelectedDeviceNetworkConfigurationChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != nameof(IStreamingDevice.NetworkConfiguration) || sender != SelectedDevice)
+        {
+            return;
+        }
+
+        if (Dispatcher.UIThread.CheckAccess())
+        {
+            RaiseNetworkConfigurationChanged();
+        }
+        else
+        {
+            Dispatcher.UIThread.Post(RaiseNetworkConfigurationChanged);
         }
     }
 
@@ -4628,12 +4738,13 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         // Transient device-name "applied" status timer.
         CancelAndDisposeFriendlyNameAppliedCts();
 
-        // Friendly-name sync subscribes OnSelectedDeviceFriendlyNameChanged on the selected device
+        // Friendly-name and WiFi-settings sync subscribe on the selected device
         // (OnSelectedDeviceChanged), and that device is rooted by ConnectionManager.Instance.ConnectedDevices,
         // so without this the disposed VM stays reachable via the device's PropertyChanged delegate.
-        if (SelectedDevice is INotifyPropertyChanged friendlyNameNotifier)
+        if (SelectedDevice is INotifyPropertyChanged selectedNotifier)
         {
-            friendlyNameNotifier.PropertyChanged -= OnSelectedDeviceFriendlyNameChanged;
+            selectedNotifier.PropertyChanged -= OnSelectedDeviceFriendlyNameChanged;
+            selectedNotifier.PropertyChanged -= OnSelectedDeviceNetworkConfigurationChanged;
         }
 
         // Logging elapsed-time DispatcherTimer.

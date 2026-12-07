@@ -312,6 +312,9 @@ public class DrawerCommandsDuringFirmwareUpdateTests : IDisposable
         pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(device));
         // A name the device accepts, so SAVE NAME depends only on the update state.
         shell.PendingFriendlyName = "Lab Nyquist";
+        // WiFi settings the device accepts, so APPLY depends only on the update state (#700).
+        shell.NetworkSsid = "Lab B 2.4";
+        shell.NetworkPassword = "site-passphrase";
         return (shell, pane, device);
     }
 

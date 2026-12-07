@@ -184,7 +184,13 @@ internal sealed class RecordingStreamingDevice : IStreamingDevice
 
     public string DevicePartNumber => string.Empty;
 
-    public NetworkConfiguration NetworkConfiguration { get; } = new();
+    /// <summary>Settings the device can take, so APPLY NETWORK SETTINGS is enabled by default (issue
+    /// #700). Core's own default has an empty SSID, which the drawer refuses.</summary>
+    public NetworkConfiguration NetworkConfiguration { get; } = new()
+    {
+        Ssid = "DAQiFi",
+        Password = "test-passphrase",
+    };
 
     public string MacAddress { get; set; } = string.Empty;
 
@@ -301,13 +307,18 @@ internal sealed class RecordingStreamingDevice : IStreamingDevice
 
     public void SetChannelPwmDutyCycle(IChannel channel, int dutyCyclePercent) { }
 
-    /// <summary>How many times <see cref="UpdateNetworkConfiguration"/> ran (issue #699).</summary>
-    internal int NetworkConfigurationUpdates { get; private set; }
+    /// <summary>How many times the drawer's APPLY NETWORK SETTINGS reached this device.</summary>
+    internal int UpdateNetworkConfigurationCalls { get; private set; }
+
+    /// <summary>What <see cref="UpdateNetworkConfiguration"/> throws, if anything.</summary>
+    internal Exception? UpdateNetworkConfigurationFailure { get; set; }
 
     public Task UpdateNetworkConfiguration()
     {
-        NetworkConfigurationUpdates++;
-        return Task.CompletedTask;
+        UpdateNetworkConfigurationCalls++;
+        return UpdateNetworkConfigurationFailure is { } failure
+            ? Task.FromException(failure)
+            : Task.CompletedTask;
     }
 
     /// <summary>

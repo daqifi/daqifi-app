@@ -76,7 +76,7 @@ public class DeviceSetupDuringRunTests : IDisposable
         // Executed anyway, as a route that does not read CanExecute would.
         await _viewModel.UpdateNetworkConfigurationCommand.ExecuteAsync(null);
 
-        Assert.Equal(0, _device.NetworkConfigurationUpdates);
+        Assert.Equal(0, _device.UpdateNetworkConfigurationCalls);
         Assert.Empty(_device.Commands);
         Assert.False(_viewModel.NetworkSettingsApplied);
         Assert.Equal(DaqifiViewModel.NetworkSettingsLockedByRunMessage, _viewModel.NetworkSettingsError);
@@ -114,7 +114,7 @@ public class DeviceSetupDuringRunTests : IDisposable
         Assert.False(_viewModel.UpdateNetworkConfigurationCommand.CanExecute(null));
         await _viewModel.UpdateNetworkConfigurationCommand.ExecuteAsync(null);
 
-        Assert.Equal(0, _device.NetworkConfigurationUpdates);
+        Assert.Equal(0, _device.UpdateNetworkConfigurationCalls);
         Assert.True(_device.IsLoggingToSdCard);
     }
 
@@ -135,7 +135,7 @@ public class DeviceSetupDuringRunTests : IDisposable
         Assert.False(_viewModel.IsDeviceSetupLockedByRun);
         await _viewModel.UpdateNetworkConfigurationCommand.ExecuteAsync(null);
 
-        Assert.Equal(1, _device.NetworkConfigurationUpdates);
+        Assert.Equal(1, _device.UpdateNetworkConfigurationCalls);
         Assert.Null(_viewModel.NetworkSettingsError);
         Assert.True(_viewModel.NetworkSettingsApplied);
     }
