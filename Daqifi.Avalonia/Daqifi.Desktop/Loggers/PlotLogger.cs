@@ -1229,7 +1229,16 @@ public partial class PlotLogger : ObservableObject, ILogger
         }
 
         var span = _timeWindow.Seconds * ElapsedTimeFormat.MS_PER_SECOND;
-        var minimum = _timeLabels.Mode == TimeLabelMode.TimeAgo ? _latestX - span : Math.Max(0, _latestX - span);
+        if (_timeLabels.Mode == TimeLabelMode.TimeAgo)
+        {
+            // The newest X itself, not (newest - span) + span: while the start is below zero it is
+            // rounded, and the end then misses the 0:00 tick by one rounding step.
+            timeAxis.Minimum = _latestX - span;
+            timeAxis.Maximum = _latestX;
+            return;
+        }
+
+        var minimum = Math.Max(0, _latestX - span);
         timeAxis.Minimum = minimum;
         timeAxis.Maximum = minimum + span;
     }

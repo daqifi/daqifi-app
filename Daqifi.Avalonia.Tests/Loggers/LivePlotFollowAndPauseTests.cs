@@ -245,8 +245,11 @@ public class LivePlotFollowAndPauseTests
     /// </summary>
     /// <remarks>
     /// At 100 Hz and at 7746 Hz, the bench board's one-channel cap, where the sample times are not
-    /// round. Checked at 40 instants each, so the <c>0:00</c> tick at the right edge, which sits exactly
-    /// on the axis maximum, is shown to stay.
+    /// round; checked at 40 instants each, inside the first window and past it. In the first window
+    /// the axis starts below zero. The bench run found the <c>0:00</c> label at the right edge
+    /// dropping in and out there on about one check in three, because the axis end was worked out as
+    /// <c>(newest - span) + span</c>: a negative start larger than the newest X is rounded, so the end
+    /// fell one rounding step short of the newest sample and its tick was left off the axis.
     /// </remarks>
     [Theory]
     [InlineData(100_000L)]
@@ -255,13 +258,13 @@ public class LivePlotFollowAndPauseTests
     {
         var perSecond = (int)(TimeSpan.TicksPerSecond / ticksPerSample);
         var plotter = new PlotLogger { TimeWindow = LiveGraphWindow.Default, TimeLabels = TimeAgo };
-        var next = 12 * perSecond;
+        var next = 2 * perSecond;
         Feed(plotter, 0, next, ticksPerSample);
         var first = Labels(plotter);
 
         for (var step = 0; step < 40; step++)
         {
-            var count = perSecond / 9 + step;
+            var count = perSecond / 4 + step;
             Feed(plotter, next, next + count, ticksPerSample);
             next += count;
             Assert.Equal(first, Labels(plotter));
