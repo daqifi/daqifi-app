@@ -1108,17 +1108,32 @@ public partial class ConnectionManager : ObservableObject
     {
         // Before the release below, which empties the logger's set for this device.
         RememberChannelSet(device);
-
-        foreach (var channel in ChannelsToRelease(device))
-        {
-            UnsubscribeChannel(channel);
-        }
+        ReleaseChannels(device);
 
         Disconnect(device);
 
         LastDisconnectReason = reason;
         LastDroppedDevice = device;
         NotifyConnection = true;
+    }
+
+    /// <summary>
+    /// Releases from the logger every channel it holds for <paramref name="device"/>: the drop
+    /// teardown and the drawer's DISCONNECT and REBOOT all release by this one rule (issue #899).
+    /// </summary>
+    /// <remarks>
+    /// Not filtered on <c>IsActive</c>. Core 2.0 records a channel as enabled only when its command
+    /// goes out, so a channel whose enable is still parked behind another operation is subscribed
+    /// but not active, and an <c>IsActive</c> filter left it subscribed. Call
+    /// <see cref="RememberChannelSet"/> first: it reads the same entries this releases.
+    /// </remarks>
+    // Downstream-only: no upstream counterpart.
+    internal void ReleaseChannels(IStreamingDevice device)
+    {
+        foreach (var channel in ChannelsToRelease(device))
+        {
+            UnsubscribeChannel(channel);
+        }
     }
 
     /// <summary>
@@ -1164,7 +1179,7 @@ public partial class ConnectionManager : ObservableObject
             AppLogger.Instance.Warning(
                 ex,
                 $"Could not determine which channels belong to {device.DeviceDisplayName} while " +
-                "tearing it down after a dropped connection; disconnecting it anyway.");
+                "tearing it down; disconnecting it anyway.");
             return [];
         }
     }
