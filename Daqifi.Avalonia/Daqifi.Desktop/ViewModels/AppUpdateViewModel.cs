@@ -144,6 +144,17 @@ public sealed partial class AppUpdateViewModel : ObservableObject, IDisposable
         }
     }
 
+    /// <summary>
+    /// Takes down a beta that is offered or ready while betas are off (#349 review), at the end of a
+    /// check, so that its button cannot download or install it when the check on the stable feed
+    /// fails. Until then the check disables the button. A stable version stays: it is in both feeds.
+    /// A download under way is left to finish, because no check runs during it.
+    /// </summary>
+    private void WithdrawUnwantedBeta()
+    {
+        if (!ReceiveBetaUpdates && UpdateChannel.IsPrerelease(_notifier.OfferedVersion)) { _notifier.Withdraw(); }
+    }
+
     /// <summary>The channel this copy follows: <c>Beta</c> or <c>Stable</c>.</summary>
     public string Channel => ReceiveBetaUpdates ? "Beta" : "Stable";
 
@@ -299,6 +310,9 @@ public sealed partial class AppUpdateViewModel : ObservableObject, IDisposable
                 answered = !_notifier.LastCheckFailed;
             }
             while (receivesBetas != ReceiveBetaUpdates);
+
+            // A beta offered before betas were turned off, which a failed check could not replace.
+            WithdrawUnwantedBeta();
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
         {
