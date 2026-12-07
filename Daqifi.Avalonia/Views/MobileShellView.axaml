@@ -340,8 +340,10 @@
 						     said that streamed sessions appear there. On, the next stream is recorded
 						     through the desktop's own logging path (LoggingManager + DatabaseLogger),
 						     so the session lands in APP LOGS with its plot, export and delete. First
-						     in the card so it is in reach without scrolling, in landscape too. -->
-						<Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+						     in the card so it is in reach without scrolling, in landscape too. Hidden in
+						     Log to device mode (#628): the samples then go to the SD card, not to APP LOGS. -->
+						<Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12"
+						      IsVisible="{Binding !IsLogToDeviceMode}">
 							<Border Grid.Column="0" Width="36" Height="36" CornerRadius="18"
 							        Background="{DynamicResource SurfaceActive}" VerticalAlignment="Center">
 								<Ellipse Width="12" Height="12" Fill="{DynamicResource StatusRed}"
@@ -360,7 +362,8 @@
 							              OnContent="" OffContent="" MinWidth="0"
 							              VerticalAlignment="Center" />
 						</Grid>
-						<Border Height="1" Background="{DynamicResource BorderDim}" />
+						<Border Height="1" Background="{DynamicResource BorderDim}"
+						        IsVisible="{Binding !IsLogToDeviceMode}" />
 
 						<Grid ColumnDefinitions="Auto,*,Auto,Auto" VerticalAlignment="Center">
 							<TextBlock Grid.Column="0" Text="Rate (Hz):"
