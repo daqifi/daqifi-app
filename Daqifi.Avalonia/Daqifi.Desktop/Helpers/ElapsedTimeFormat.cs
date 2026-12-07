@@ -119,6 +119,48 @@ public static class ElapsedTimeFormat
     }
 
     /// <summary>
+    /// The X values from <paramref name="minimum"/> to <paramref name="maximum"/> that sit
+    /// <paramref name="step"/> apart and where <c>X + offsetMs</c> is a whole multiple of the step.
+    /// So the ticks land on round values of the label (issue #499): with the offset at minus the newest
+    /// X, the ticks count back from the newest sample, and with the offset at the stream's start time
+    /// of day, they land on whole clock seconds or minutes. Values that are also a multiple of
+    /// <paramref name="skipMultiplesOf"/> are left out, so minor ticks do not repeat the major ones.
+    /// </summary>
+    public static List<double> TickValues(
+        double minimum, double maximum, double step, double offsetMs, double skipMultiplesOf = 0)
+    {
+        var ticks = new List<double>();
+        if (!double.IsFinite(minimum) || !double.IsFinite(maximum) || !double.IsFinite(step) || step <= 0
+            || maximum < minimum)
+        {
+            return ticks;
+        }
+
+        // A little slack at each end, so a tick that falls on an edge is not lost to rounding.
+        var first = Math.Ceiling((minimum + offsetMs) / step - 1e-9);
+        var last = Math.Floor((maximum + offsetMs) / step + 1e-9);
+        for (var k = first; k <= last && ticks.Count < MAX_TICKS; k++)
+        {
+            var label = k * step;
+            if (skipMultiplesOf > 0)
+            {
+                var multiple = label / skipMultiplesOf;
+                if (Math.Abs(multiple - Math.Round(multiple)) < 1e-6)
+                {
+                    continue;
+                }
+            }
+
+            ticks.Add(label - offsetMs);
+        }
+
+        return ticks;
+    }
+
+    /// <summary>The most ticks <see cref="TickValues"/> returns, as OxyPlot's own tick generator caps them.</summary>
+    private const int MAX_TICKS = 1000;
+
+    /// <summary>
     /// True when the visible range reaches an hour, so every label in it carries the hour field.
     /// Decided per range, not per label, so that one axis never mixes <c>59:00</c> with <c>1:00:00</c>.
     /// </summary>
@@ -206,9 +248,13 @@ public static class ElapsedTimeFormat
     /// and <c>0:00.0001</c> rather than the same millisecond. The tracker names a point, so it shows
     /// the point's own precision rather than the axis's tick precision.
     /// </summary>
-    public static string FormatPrecise(double valueMs, IFormatProvider? provider = null)
+    /// <param name="valueMs">The instant, in milliseconds.</param>
+    /// <param name="provider">The culture that gives the decimal separator.</param>
+    /// <param name="alwaysShowHours">True to write the hour field below an hour too, as a time of day needs.</param>
+    public static string FormatPrecise(double valueMs, IFormatProvider? provider = null, bool alwaysShowHours = false)
     {
-        var text = FormatWithDigits(valueMs, MAX_FRACTION_DIGITS, Math.Abs(valueMs) >= MS_PER_HOUR, provider);
+        var text = FormatWithDigits(
+            valueMs, MAX_FRACTION_DIGITS, alwaysShowHours || Math.Abs(valueMs) >= MS_PER_HOUR, provider);
 
         // Trim zeros past the millisecond; the separator and three digits always stay.
         var separator = NumberFormatInfo.GetInstance(provider ?? CultureInfo.CurrentCulture).NumberDecimalSeparator;

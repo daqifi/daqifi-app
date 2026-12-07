@@ -11,7 +11,8 @@ Needs an authenticated `gh` on PATH. Read-only: it only calls GET endpoints.
 
 What it measures, and how:
   * wall clock: run created -> last job completed, successful runs only. This is the
-    time a PR author waits for a green tick, including runner queueing.
+    time a PR author waits for a green tick, including runner queueing and, for a run
+    that went green only on a re-run, the failed attempt before it.
   * job duration: started -> completed; job queue: created -> started.
   * runner-minutes: the sum of job durations, split Linux / macOS. The repository is
     public, so these cost no money. They are the measure of runner CAPACITY, and macOS
@@ -29,14 +30,24 @@ import json
 import math
 import subprocess
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
 
-def gh(path: str) -> list:
-    out = subprocess.run(["gh", "api", "--paginate", "--slurp", path],
-                         check=True, capture_output=True, text=True).stdout
-    return json.loads(out)
+def gh(path: str, attempts: int = 5) -> list:
+    # Retried, because a window of a few hundred runs is a few hundred job-list calls,
+    # and GitHub's secondary rate limit refuses some of them when they arrive
+    # concurrently. Measured 2026-12-07: a 532-run window failed on every attempt with
+    # eight workers and no retry, so the script could not measure the window it exists
+    # to measure.
+    for attempt in range(attempts):
+        result = subprocess.run(["gh", "api", "--paginate", "--slurp", path],
+                                capture_output=True, text=True)
+        if result.returncode == 0:
+            return json.loads(result.stdout)
+        time.sleep(2 ** attempt)
+    raise SystemExit(f"gh api {path} failed {attempts} times; last error:\n{result.stderr}")
 
 
 def t(value: str | None) -> datetime | None:
@@ -79,7 +90,7 @@ def main() -> int:
         pages = gh(f"repos/{args.repo}/actions/runs/{run['id']}/jobs?filter=latest&per_page=100")
         return [j for page in pages for j in page["jobs"]]
 
-    with ThreadPoolExecutor(max_workers=8) as pool:
+    with ThreadPoolExecutor(max_workers=4) as pool:
         jobs = dict(zip((r["id"] for r in runs), pool.map(jobs_of, runs)))
 
     print(f"{args.repo} {args.workflow}, {args.since} .. {args.until or 'now'}: "
@@ -90,7 +101,7 @@ def main() -> int:
             continue
         outcome = collections.Counter(r["conclusion"] for r in selected)
         print(f"== {event}: {dict(outcome)}")
-        walls, linux, mac = [], 0.0, 0.0
+        walls, green, linux, mac = [], [], 0.0, 0.0
         per_job: dict[str, dict[str, list[float]]] = collections.defaultdict(
             lambda: {"dur": [], "queue": []})
         reused = 0
@@ -109,6 +120,7 @@ def main() -> int:
                     j["name"] == "iOS head" and j["conclusion"] == "skipped"
                     for j in jobs[run["id"]]):
                 reused += 1
+            green.append(run)
             walls.append((max(t(j["completed_at"]) for j in done)
                           - t(run["created_at"])).total_seconds() / 60)
             for job in done:
@@ -117,6 +129,11 @@ def main() -> int:
                 per_job[job["name"]]["queue"].append(
                     (t(job["started_at"]) - t(job["created_at"])).total_seconds() / 60)
         print(f"   time to green (min)      {dist(walls)}")
+        # A re-run keeps the run's created_at, so its wall clock includes the failed
+        # attempt and the wait before someone pressed re-run. Show both halves.
+        first = [w for w, r in zip(walls, green) if r["run_attempt"] == 1]
+        print(f"   first attempt only       {dist(first)}"
+              f"  (re-run to green: {len(walls) - len(first)})")
         print(f"   runner-minutes, all runs  linux={linux:.0f}  macOS={mac:.0f}"
               f"  per run: linux={linux / len(selected):.1f} macOS={mac / len(selected):.1f}")
         if event == "merge_group":

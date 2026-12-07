@@ -661,7 +661,12 @@
                                          Foreground="{DynamicResource Accent}"
                                          Margin="0,0,0,14"/>
                             <TextBlock Text="Waiting for the first sample from the device."
-                                       Classes="emptyBody"/>
+                                       Classes="emptyBody"
+                                       IsVisible="{Binding !IsFirstSampleOverdue}"/>
+                            <!-- After FirstSampleHintDelay with no sample, say what to do (#860). -->
+                            <TextBlock Text="No data yet. Check the device connection, then press STOP and START again."
+                                       Classes="emptyBody"
+                                       IsVisible="{Binding IsFirstSampleOverdue}"/>
                         </StackPanel>
                     </StackPanel>
                 </StackPanel>
@@ -785,15 +790,23 @@
                                    Foreground="{DynamicResource TextTertiary}"/>
                     </Border>
 
-                    <!-- Sidebar empty state — visible when no active channels -->
-                    <TextBlock Grid.Row="1"
-                               Text="No channels active yet."
-                               FontSize="11"
-                               Foreground="{DynamicResource TextTertiary}"
-                               TextWrapping="Wrap"
-                               Margin="14,12,14,0"
-                               VerticalAlignment="Top"
-                               IsVisible="{Binding !ActiveInputChannels.Count}"/>
+                    <!-- Sidebar empty state — visible when no active channels. With no device the
+                         line says so (#888): after a USB drop, "yet" said the wrong thing. -->
+                    <StackPanel Grid.Row="1"
+                                Margin="14,12,14,0"
+                                VerticalAlignment="Top"
+                                IsVisible="{Binding !ActiveInputChannels.Count}">
+                        <TextBlock Text="No device connected."
+                                   FontSize="11"
+                                   Foreground="{DynamicResource TextTertiary}"
+                                   TextWrapping="Wrap"
+                                   IsVisible="{Binding !ConnectedDevices.Count}"/>
+                        <TextBlock Text="No channels active yet."
+                                   FontSize="11"
+                                   Foreground="{DynamicResource TextTertiary}"
+                                   TextWrapping="Wrap"
+                                   IsVisible="{Binding !!ConnectedDevices.Count}"/>
+                    </StackPanel>
 
                     <!-- Channel list (divergence: upstream ListView with selection suppressed
                          via a bare-ContentPresenter item template → ScrollViewer + ItemsControl,

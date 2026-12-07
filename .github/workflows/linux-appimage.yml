@@ -18,8 +18,9 @@ name: Linux AppImage
 # user gave it. vpk's assets.linux.json is an index for `vpk upload` and is not shipped.
 #
 # The channel is "linux", Velopack's default on Linux, exactly as the Windows job uses the
-# default "win" channel and VelopackAppUpdateService asks for no channel. Channels are still an
-# open decision (#349) and this file does not take it. The Windows files of a release have
+# default "win" channel and VelopackAppUpdateService asks for no channel. Betas share that channel:
+# the GitHub prerelease flag marks them, and "Receive beta updates" in Settings decides whether
+# the updater reads them (#349). The Windows files of a release have
 # other names (releases.win.json, Daqifi.App-<version>-full.nupkg), so both platforms share one
 # release and one feed source without a collision.
 #

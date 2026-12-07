@@ -95,7 +95,16 @@ public partial class PlotLogger : ObservableObject, ILogger
     /// </summary>
     private LiveGraphSettingsStore? _settingsStore;
 
+    // The parameterless constructor keeps the axis as it was before issue #499 (Auto, elapsed labels);
+    // the app's plot takes the saved settings, or LiveGraphSettings' defaults on a new install.
     private LiveGraphWindow _timeWindow = LiveGraphWindow.Auto;
+    private LiveGraphTimeLabels _timeLabels = LiveGraphTimeLabels.From(TimeLabelMode.Elapsed);
+
+    /// <summary>
+    /// The X that "Time ago" labels count back from: the newest X while following, held while paused
+    /// so the labels of a held view do not change. NaN before the first sample.
+    /// </summary>
+    private double _labelNowX = double.NaN;
 
     /// <summary>
     /// True while the user holds the view (issue #499). Samples keep arriving into
@@ -129,7 +138,9 @@ public partial class PlotLogger : ObservableObject, ILogger
     internal const long STATS_INTERVAL_MS = 1000;
 
     /// <summary>
-    /// The fewest points each live series keeps once it is full: the width of the live window.
+    /// The fewest points each live series keeps once it is full. With Auto, or a time window that
+    /// holds fewer points than this, it is the whole history: a look back after a pause reaches this
+    /// far.
     /// </summary>
     private const int LIVE_WINDOW_POINTS = 5000;
 
@@ -137,9 +148,21 @@ public partial class PlotLogger : ObservableObject, ILogger
     /// How far a live series may grow past <see cref="LIVE_WINDOW_POINTS"/> before its oldest points
     /// are dropped in one go. A series holds 5,000 to 5,249 points, so the time axis stretches by at
     /// most 5% before it snaps back, and the buffer copy happens once per 250 samples instead of on
-    /// every sample.
+    /// every sample. A longer series drops a twentieth of itself at a time, for the same reason.
     /// </summary>
     private const int LIVE_TRIM_BATCH = 250;
+
+    /// <summary>
+    /// The most points all live series hold together (issue #499). A fixed time window keeps every
+    /// point inside it, so the history grows with window × rate, but never past this: 2,000,000
+    /// points are 32 MB, and up to 32 MB more for the copy a pause draws. Shared out evenly, never
+    /// below <see cref="LIVE_WINDOW_POINTS"/> a series. One channel at 1 kHz fills a 5 min window
+    /// with 300,000 points; at a higher rate, or with many channels, the left of a long window is empty.
+    /// </summary>
+    internal const int MAX_LIVE_POINTS = 2_000_000;
+
+    /// <summary><see cref="MAX_LIVE_POINTS"/>, lower in tests so the budget is reached with few samples.</summary>
+    internal int MaxLivePoints { get; init; } = MAX_LIVE_POINTS;
 
     /// <summary>
     /// The most samples the live plot holds between two drains. When the UI thread does not drain
@@ -254,8 +277,9 @@ public partial class PlotLogger : ObservableObject, ILogger
 
     /// <summary>
     /// How much time the X axis shows while it follows the live edge: Auto fits everything buffered;
-    /// a fixed window keeps the newest sample at the right edge. Each series still holds at most
-    /// about 5,000 points, so at a high sample rate a long window is partly empty on the left.
+    /// a fixed window keeps the newest sample at the right edge. Each series keeps every point inside
+    /// the window, up to its share of <see cref="MAX_LIVE_POINTS"/>, so only at a high rate or with
+    /// many channels is a long window partly empty on the left.
     /// </summary>
     public LiveGraphWindow TimeWindow
     {
@@ -269,6 +293,36 @@ public partial class PlotLogger : ObservableObject, ILogger
             }
 
             _timeWindow = value;
+            lock (PlotModel.SyncRoot)
+            {
+                ApplyFollowWindowLocked();
+            }
+
+            PlotModel.InvalidatePlot(true);
+            OnPropertyChanged();
+            SaveSettings();
+        }
+    }
+
+    /// <summary>The time-label choices the plot settings offer.</summary>
+    public IReadOnlyList<LiveGraphTimeLabels> TimeLabelChoices => LiveGraphTimeLabels.All;
+
+    /// <summary>
+    /// What the time axis labels read: time before the newest sample, time since the stream started,
+    /// or the PC's time of day (issue #499). The ticks land on round values of the label.
+    /// </summary>
+    public LiveGraphTimeLabels TimeLabels
+    {
+        get => _timeLabels;
+        set
+        {
+            value ??= LiveGraphTimeLabels.All[0];
+            if (_timeLabels == value)
+            {
+                return;
+            }
+
+            _timeLabels = value;
             lock (PlotModel.SyncRoot)
             {
                 ApplyFollowWindowLocked();
@@ -411,6 +465,7 @@ public partial class PlotLogger : ObservableObject, ILogger
     {
         var settings = settingsStore.Load();
         TimeWindow = LiveGraphWindow.FromSeconds(settings.WindowSeconds);
+        TimeLabels = LiveGraphTimeLabels.From(settings.TimeLabels);
         Precision = settings.Precision;
         ShowingMajorXAxisGrid = settings.MajorXGrid;
         ShowingMinorXAxisGrid = settings.MinorXGrid;
@@ -623,6 +678,10 @@ public partial class PlotLogger : ObservableObject, ILogger
             // removed it. Either way it is re-created here rather than dropping the sample.
             AddChannelSeries(dataSample.ChannelName, dataSample.DeviceSerialNo, dataSample.Type, dataSample.Color);
             addedSeries = true;
+
+            // Each share of the point budget is now smaller. A channel that went quiet gets no more
+            // samples, so TrimLocked would never cut it back: cut every series to its new share here.
+            ShrinkToShareLocked();
         }
         // Check for a change in color, by comparing the sample's string against the STRING that
         // produced the series' current colour rather than against that colour rendered back out.
@@ -669,15 +728,58 @@ public partial class PlotLogger : ObservableObject, ILogger
         }
 
         points.Add(new DataPoint(deltaTime, scaledSampleValue));
-
-        // Trim in batches, not one point per sample: RemoveAt(0) on a full list moved the whole
-        // buffer (about 80 KB) on every sample.
-        if (points.Count >= LIVE_WINDOW_POINTS + LIVE_TRIM_BATCH)
-        {
-            points.RemoveRange(0, points.Count - LIVE_WINDOW_POINTS);
-        }
+        TrimLocked(points);
 
         return addedSeries;
+    }
+
+    /// <summary>
+    /// Drops a series' oldest points once a batch of them has left the time window (issue #499), or
+    /// the series is past its share of <see cref="MAX_LIVE_POINTS"/>. Never below
+    /// <see cref="LIVE_WINDOW_POINTS"/>, so with Auto or a short window the series holds 5,000 to
+    /// 5,249 points as before. Trims in batches, not one point per sample: RemoveAt(0) on a full list
+    /// moved the whole buffer on every sample. The caller holds <c>PlotModel.SyncRoot</c>.
+    /// </summary>
+    private void TrimLocked(List<DataPoint> points)
+    {
+        var removable = points.Count - LIVE_WINDOW_POINTS;
+        if (removable < LIVE_TRIM_BATCH)
+        {
+            return;
+        }
+
+        var batch = Math.Min(removable, Math.Max(LIVE_TRIM_BATCH, points.Count / 20));
+        var ceiling = ShareLocked();
+
+        // Auto keeps no time window, so everything past the floor may go. A gap marker (NaN X) at the
+        // batch edge counts as old.
+        var horizon = _latestX - _timeWindow.Seconds * ElapsedTimeFormat.MS_PER_SECOND;
+        if (points.Count <= ceiling && points[batch - 1].X >= horizon)
+        {
+            return;
+        }
+
+        points.RemoveRange(0, batch);
+    }
+
+    /// <summary>The most points one live series may hold: an even share of the budget, never below the floor.</summary>
+    private int ShareLocked() => Math.Max(LIVE_WINDOW_POINTS, MaxLivePoints / Math.Max(1, LoggedPoints.Count));
+
+    /// <summary>
+    /// Cuts every live series down to its share of <see cref="MAX_LIVE_POINTS"/>, oldest points
+    /// first. Called when a series is added, because that is the only time the shares get smaller.
+    /// The caller holds <c>PlotModel.SyncRoot</c>.
+    /// </summary>
+    private void ShrinkToShareLocked()
+    {
+        var share = ShareLocked();
+        foreach (var points in LoggedPoints.Values)
+        {
+            if (points.Count > share)
+            {
+                points.RemoveRange(0, points.Count - share);
+            }
+        }
     }
 
     /// <summary>
@@ -961,10 +1063,10 @@ public partial class PlotLogger : ObservableObject, ILogger
             wasPaused = _isPaused;
             _isPaused = false;
             _latestX = double.NaN;
+            FirstTime = null;
             PlotModel.Axes[2].Reset();
             ApplyFollowWindowLocked();
             PlotModel.InvalidatePlot(true);
-            FirstTime = null;
         }
 
         if (wasPaused)
@@ -1122,13 +1224,27 @@ public partial class PlotLogger : ObservableObject, ILogger
     /// <summary>
     /// Sets the time axis' range for following the live edge: none for Auto, so OxyPlot fits the
     /// data, or the window ending at the newest sample. Until a full window has arrived the window
-    /// starts at zero, so the trace grows from the left. A paused or zoomed axis ignores this range
-    /// (its view range wins), so it is safe to call at any time. The caller holds
-    /// <c>PlotModel.SyncRoot</c>.
+    /// starts at zero, so the trace grows from the left; with "Time ago" labels it ends at the newest
+    /// sample from the start, so the labels never move. A paused or zoomed axis ignores this range
+    /// (its view range wins), so it is safe to call at any time. Also sets what the labels read.
+    /// The caller holds <c>PlotModel.SyncRoot</c>.
     /// </summary>
     private void ApplyFollowWindowLocked()
     {
-        var timeAxis = PlotModel.Axes[2];
+        var timeAxis = (ElapsedTimeAxis)PlotModel.Axes[2];
+        if (!_isPaused)
+        {
+            _labelNowX = _latestX;
+        }
+
+        timeAxis.LabelMode = _timeLabels.Mode;
+        timeAxis.LabelOffsetMs = _timeLabels.Mode switch
+        {
+            TimeLabelMode.TimeAgo when !double.IsNaN(_labelNowX) => -_labelNowX,
+            TimeLabelMode.Clock when FirstTime is { } first => first.TimeOfDay.TotalMilliseconds,
+            _ => 0
+        };
+
         if (_timeWindow.Seconds == 0 || double.IsNaN(_latestX))
         {
             timeAxis.Minimum = double.NaN;
@@ -1136,18 +1252,28 @@ public partial class PlotLogger : ObservableObject, ILogger
             return;
         }
 
-        var span = _timeWindow.Seconds * 1000.0;
+        var span = _timeWindow.Seconds * ElapsedTimeFormat.MS_PER_SECOND;
+        if (_timeLabels.Mode == TimeLabelMode.TimeAgo)
+        {
+            // The newest X itself, not (newest - span) + span: while the start is below zero it is
+            // rounded, and the end then misses the 0:00 tick by one rounding step.
+            timeAxis.Minimum = _latestX - span;
+            timeAxis.Maximum = _latestX;
+            return;
+        }
+
         var minimum = Math.Max(0, _latestX - span);
         timeAxis.Minimum = minimum;
         timeAxis.Maximum = minimum + span;
     }
 
     private void SaveSettings() => _settingsStore?.Save(new LiveGraphSettings(
-        _timeWindow.Seconds,
-        _precision,
-        ShowingMajorXAxisGrid,
-        ShowingMinorXAxisGrid,
-        ShowingMajorYAxisGrid,
-        ShowingMinorYAxisGrid));
+        WindowSeconds: _timeWindow.Seconds,
+        TimeLabels: _timeLabels.Mode,
+        Precision: _precision,
+        MajorXGrid: ShowingMajorXAxisGrid,
+        MinorXGrid: ShowingMinorXAxisGrid,
+        MajorYGrid: ShowingMajorYAxisGrid,
+        MinorYGrid: ShowingMinorYAxisGrid));
     #endregion
 }
