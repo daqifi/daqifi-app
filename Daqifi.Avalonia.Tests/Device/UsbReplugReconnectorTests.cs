@@ -231,6 +231,148 @@ public sealed class UsbReplugReconnectorTests
         Assert.Equal(0, _gaveUp);
     }
 
+    /// <summary>
+    /// Issue #903: a second drop of the same board before the first watch ended. The new watch
+    /// keeps the callbacks of the first, so the first notice also gets the good news, once.
+    /// </summary>
+    [Fact]
+    public async Task A_second_drop_before_the_first_watch_ended_calls_both_reconnect_callbacks()
+    {
+        var reconnector = NewReconnector();
+        var first = new List<IStreamingDevice>();
+        var second = new List<IStreamingDevice>();
+        reconnector.Watch(DroppedBoard(), first.Add, GaveUp);
+        reconnector.Watch(DroppedBoard(), second.Add, GaveUp);
+
+        _ports.Add(Port);
+        await reconnector.PollOnceAsync();
+        await reconnector.PollOnceAsync();
+
+        var device = Assert.Single(_connectAttempts);
+        Assert.Same(device, Assert.Single(first));
+        Assert.Same(device, Assert.Single(second));
+        Assert.Equal(0, _gaveUp);
+        Assert.False(reconnector.IsWatching);
+    }
+
+    /// <summary>Issue #903: the same, when the window ends without the board.</summary>
+    [Fact]
+    public async Task A_second_drop_before_the_first_watch_ended_calls_both_give_up_callbacks()
+    {
+        var reconnector = NewReconnector();
+        var firstGaveUp = 0;
+        var secondGaveUp = 0;
+        reconnector.Watch(DroppedBoard(), _reconnected.Add, () => firstGaveUp++);
+        reconnector.Watch(DroppedBoard(), _reconnected.Add, () => secondGaveUp++);
+
+        _now += UsbReplugReconnector.Window + TimeSpan.FromSeconds(1);
+        await reconnector.PollOnceAsync();
+        await reconnector.PollOnceAsync();
+
+        Assert.Equal(1, firstGaveUp);
+        Assert.Equal(1, secondGaveUp);
+        Assert.Empty(_reconnected);
+        Assert.False(reconnector.IsWatching);
+    }
+
+    /// <summary>
+    /// Review of PR #910: the first watch's connect is still running when the board drops again.
+    /// The replaced watch calls nothing when its connect ends. The new watch finds the connected
+    /// board on its next pass and calls both callbacks, once each, and nothing gives up.
+    /// </summary>
+    [Fact]
+    public async Task A_connect_that_ends_after_its_watch_was_replaced_reports_through_the_new_watch()
+    {
+        var connect = new TaskCompletionSource<ConnectionAttemptResult>();
+        var calls = new List<string>();
+        var reconnector = new UsbReplugReconnector(
+            () => _ports.ToList(),
+            port => Task.FromResult<IStreamingDevice?>(new SerialStreamingDevice(port) { DeviceSerialNo = Serial }),
+            device =>
+            {
+                _connectAttempts.Add(device);
+                return connect.Task;
+            },
+            _disconnected.Add,
+            () => _connected,
+            () => _now,
+            _ => new TaskCompletionSource().Task);
+        reconnector.Watch(DroppedBoard(), _ => calls.Add("first reconnected"), () => calls.Add("first gave up"));
+
+        _ports.Add(Port);
+        var pass = reconnector.PollOnceAsync();
+        var device = Assert.Single(_connectAttempts);
+        Assert.False(pass.IsCompleted);
+
+        reconnector.Watch(DroppedBoard(), _ => calls.Add("second reconnected"), () => calls.Add("second gave up"));
+        _connected.Add(device);
+        connect.SetResult(new ConnectionAttemptResult(device, DAQiFiConnectionStatus.Connected));
+        await pass;
+        Assert.Empty(calls);
+
+        // The cable goes out again before the next pass, and the window of the new watch ends.
+        _ports.Clear();
+        _now += UsbReplugReconnector.Window + TimeSpan.FromSeconds(1);
+        await reconnector.PollOnceAsync();
+
+        Assert.Equal(["first reconnected", "second reconnected"], calls);
+        Assert.Empty(_disconnected);
+        Assert.False(reconnector.IsWatching);
+    }
+
+    /// <summary>
+    /// Review of PR #910: a watch replaced during its discovery pass does not connect the board.
+    /// The new watch decides alone.
+    /// </summary>
+    [Fact]
+    public async Task A_watch_replaced_during_its_discovery_pass_does_not_connect()
+    {
+        var identify = new TaskCompletionSource<IStreamingDevice?>();
+        var reconnector = new UsbReplugReconnector(
+            () => _ports.ToList(),
+            _ => identify.Task,
+            device =>
+            {
+                _connectAttempts.Add(device);
+                return Task.FromResult(new ConnectionAttemptResult(device, DAQiFiConnectionStatus.Connected));
+            },
+            _disconnected.Add,
+            () => _connected,
+            () => _now,
+            _ => new TaskCompletionSource().Task);
+        var first = new List<IStreamingDevice>();
+        reconnector.Watch(DroppedBoard(), first.Add, GaveUp);
+
+        _ports.Add(Port);
+        var pass = reconnector.PollOnceAsync();
+        reconnector.Watch(DroppedBoard(), _reconnected.Add, GaveUp);
+        identify.SetResult(new SerialStreamingDevice(Port) { DeviceSerialNo = Serial });
+        await pass;
+
+        Assert.Empty(_connectAttempts);
+        Assert.Empty(first);
+        Assert.Equal(0, _gaveUp);
+        Assert.True(reconnector.IsWatching);
+    }
+
+    /// <summary>A drop of another board does not take the callbacks of a watch it does not replace.</summary>
+    [Fact]
+    public async Task A_drop_of_another_board_keeps_its_own_watch()
+    {
+        var reconnector = NewReconnector();
+        var first = new List<IStreamingDevice>();
+        var other = new List<IStreamingDevice>();
+        reconnector.Watch(DroppedBoard(), first.Add, GaveUp);
+        reconnector.Watch(DroppedBoard(serial: "SN-USB-888-B", port: "/dev/cu.usbmodem-other"), other.Add, GaveUp);
+
+        _ports.Add(Port);
+        await reconnector.PollOnceAsync();
+
+        Assert.Single(first);
+        Assert.Empty(other);
+        Assert.True(reconnector.IsWatching);
+    }
+
     /// <summary>A watch whose loop fails tells the caller, so the notice stops promising a reconnect.</summary>
     [Fact]
     public void A_loop_that_fails_tells_the_caller_it_gave_up()
