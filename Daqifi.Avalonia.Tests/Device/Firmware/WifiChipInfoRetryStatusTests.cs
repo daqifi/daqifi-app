@@ -52,6 +52,9 @@ namespace Daqifi.Avalonia.Tests.Device.Firmware;
 [Collection(ConnectionManagerSingletonCollection.Name)]
 public class WifiChipInfoRetryStatusTests : IDisposable
 {
+    private static readonly string MinimumWifiVersion =
+        FirmwareUpdateServiceOptions.DefaultMinimumSupportedWifiFirmwareVersion.ToString();
+
     private const string Checking = "Checking WiFi firmware version...";
 
     private const string Waiting =
@@ -125,7 +128,7 @@ public class WifiChipInfoRetryStatusTests : IDisposable
     [Fact]
     public async Task A_module_that_answers_the_second_attempt_ends_on_its_version()
     {
-        var device = ScriptedWincDevice.That([null, Chip(FirmwareUpdateCoordinator.MinimumWifiFirmwareVersion)]);
+        var device = ScriptedWincDevice.That([null, Chip(MinimumWifiVersion)]);
 
         await _ui.RunAsync(() => CreateCoordinator().UpdateWifiModuleAsync(device, CancellationToken.None));
 
@@ -133,7 +136,7 @@ public class WifiChipInfoRetryStatusTests : IDisposable
             [
                 Checking,
                 $"{Waiting} (attempt 2 of 3)...",
-                $"WiFi firmware already up to date ({FirmwareUpdateCoordinator.MinimumWifiFirmwareVersion}).",
+                $"WiFi firmware already up to date ({MinimumWifiVersion}).",
             ],
             await _ui.Get(() => _host.Writes.ToList()));
         Assert.Equal(2, device.Queries);
@@ -172,7 +175,7 @@ public class WifiChipInfoRetryStatusTests : IDisposable
     {
         const string LastUpdateOutcome = "Firmware update complete.";
         var device = ScriptedWincDevice.That(
-            [null, Chip(FirmwareUpdateCoordinator.MinimumWifiFirmwareVersion)], connected: true);
+            [null, Chip(MinimumWifiVersion)], connected: true);
         ConnectionManager.Instance.RegisterConnectedDevice(device);
         _registered.Add(device);
         var shell = ShellReadyToProbe();
@@ -189,7 +192,7 @@ public class WifiChipInfoRetryStatusTests : IDisposable
         await _ui.RunAsync(() => RunConnectTimeProbe(shell));
 
         Assert.Equal(2, device.Queries);
-        Assert.Equal(FirmwareUpdateCoordinator.MinimumWifiFirmwareVersion, device.WifiFirmwareVersion);
+        Assert.Equal(MinimumWifiVersion, device.WifiFirmwareVersion);
         Assert.Empty(await _ui.Get(() => statusWrites.ToList()));
         Assert.Equal(LastUpdateOutcome, shell.FirmwareUpdateStatusText);
     }
