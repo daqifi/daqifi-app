@@ -255,11 +255,11 @@ public static class DatabaseMigrator
         // The backup reads through the WAL, so it is complete whether or not this checkpoint finishes.
         CheckpointWal(databasePath);
         var backupPath = BackupDatabase(databasePath);
-        var quarantinedBefore = QuarantinedDatabasePath;
+        string? quarantinePath = null;
 
         try
         {
-            MigrateWithCorruptionRecovery(contextFactory, databasePath);
+            MigrateWithCorruptionRecovery(contextFactory, databasePath, ref quarantinePath);
         }
         catch (Exception ex)
         {
@@ -268,8 +268,10 @@ public static class DatabaseMigrator
             // No restore over the live database: it would delete what another process wrote after
             // the backup (#740, see the remarks). If the file was quarantined during the call above,
             // the backup is a copy of THAT damaged file, and the quarantined original is the copy
-            // worth keeping, so the redundant backup goes.
-            if (QuarantinedDatabasePath == quarantinedBefore)
+            // worth keeping, so the redundant backup goes. The call reports its own quarantine:
+            // QuarantinedDatabasePath is one value for the process, and a quarantine of a different
+            // database changes it too (#947).
+            if (quarantinePath is null)
             {
                 if (backupPath is not null)
                 {
@@ -302,6 +304,23 @@ public static class DatabaseMigrator
     /// <param name="databasePath">Full path to the SQLite database file.</param>
     public static void MigrateWithCorruptionRecovery(IDbContextFactory<LoggingContext> contextFactory, string databasePath)
     {
+        string? quarantinePath = null;
+        MigrateWithCorruptionRecovery(contextFactory, databasePath, ref quarantinePath);
+    }
+
+    /// <summary>
+    /// <see cref="MigrateWithCorruptionRecovery(IDbContextFactory{LoggingContext}, string)"/>, and it
+    /// tells the caller where it moved THIS database, also when the migration after the move fails.
+    /// </summary>
+    /// <param name="contextFactory">The DbContext factory registered in DI.</param>
+    /// <param name="databasePath">Full path to the SQLite database file.</param>
+    /// <param name="quarantinePath">
+    /// Set to the quarantine path as soon as the file is moved aside, before the second migration.
+    /// It stays <c>null</c> when nothing was moved.
+    /// </param>
+    private static void MigrateWithCorruptionRecovery(
+        IDbContextFactory<LoggingContext> contextFactory, string databasePath, ref string? quarantinePath)
+    {
         try
         {
             RunMigrations(contextFactory);
@@ -312,7 +331,8 @@ public static class DatabaseMigrator
             // schema catalog and __EFMigrationsHistory, so damage confined to pages the migration
             // itself rewrites surfaces here for the first time.
             AppLogger.Instance.Error(ex, "Database migration failed: the database file is corrupt");
-            if (QuarantineDatabase(databasePath, corruption) is null)
+            quarantinePath = QuarantineDatabase(databasePath, corruption);
+            if (quarantinePath is null)
             {
                 throw;
             }
