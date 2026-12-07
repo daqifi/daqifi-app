@@ -407,6 +407,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             // A stop now could reach a device before its start does and leave it streaming while
             // the app shows the run as ended, so the stop waits until the start ends, and
             // StartRunAsync then carries it out. A second start is not needed: one is running.
+            // A REC during a preview that saves its session row waits the same way (#897).
             if (IsStartingRun)
             {
                 _stopAfterStart |= !value;
@@ -618,8 +619,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     }
 
     /// <summary>
-    /// True while a start from START or REC waits for the devices (#871). START reads STARTING,
-    /// and START, REC and Ctrl/Cmd+L are disabled until the devices answer.
+    /// True while a start from START or REC waits for the devices (#871), or while a REC during a
+    /// preview saves its session row (#897). START reads STARTING, and START, REC and Ctrl/Cmd+L are
+    /// disabled until the start ends.
     /// </summary>
     [ObservableProperty]
     private bool _isStartingRun;
@@ -641,7 +643,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             : Task.FromResult(work());
 
     /// <summary>
-    /// Runs the session-row save of <see cref="StartRunAsync"/>, on the same rule as
+    /// Runs the session-row save of <see cref="StartRunAsync"/> and of a REC during a preview
+    /// (<see cref="StartRecordingDuringPreviewAsync"/>), on the same rule as
     /// <see cref="RunDeviceStart"/>: on the thread pool from the Avalonia UI thread, inline anywhere
     /// else.
     /// </summary>
@@ -676,7 +679,16 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     private async Task StartRunAsync()
     {
         // One start at a time: a second fan-out would race the first on the same devices.
-        if (IsStartingRun || !CanStartOnDiskSpace(out var warningShown))
+        if (IsStartingRun)
+        {
+            return;
+        }
+
+        // The same test as the start in LoggingManager.OnActiveChanged: only a Stream-mode
+        // recording opens a session.
+        var opensSession = !_isPreview && LoggingManager.Instance.CurrentMode == LoggingMode.Stream;
+        using var storeClaim = opensSession ? ClaimSessionStoreForRecording() : null;
+        if ((opensSession && storeClaim is null) || !CanStartOnDiskSpace(out var warningShown))
         {
             return;
         }
@@ -687,9 +699,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         FleetCommandResult? start = null;
         try
         {
-            // The same test as the start in LoggingManager.OnActiveChanged: only a Stream-mode
-            // recording opens a session.
-            if (!_isPreview && LoggingManager.Instance.CurrentMode == LoggingMode.Stream)
+            if (opensSession)
             {
                 await RunSessionSave(LoggingManager.Instance.PrepareApplicationSession);
             }
@@ -718,6 +728,28 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         {
             IsLogging = false;
         }
+    }
+
+    /// <summary>Why a recording cannot start while DELETE ALL replaces the database (review of #914).</summary>
+    internal const string RecordingWaitsForDeleteAllMessage = "Wait for DELETE ALL to finish, then turn REC on again.";
+
+    /// <summary>
+    /// Claims the session store for the session row of a recording start (review of #914). The row
+    /// is saved on another thread, and DELETE ALL replaces the database file on another thread, so
+    /// the two must not overlap: a recording would then record into a deleted session. The start
+    /// holds the claim until its session is open; after that, DELETE ALL sees the recording and
+    /// refuses. Returns null, and tells the user, while DELETE ALL holds the store.
+    /// </summary>
+    private IDisposable? ClaimSessionStoreForRecording()
+    {
+        var claim = _sessionStore.TryBeginImport();
+        if (claim is null)
+        {
+            OnPropertyChanged(nameof(IsRecording));
+            ReportLoggingProblem("Cannot Start Logging", RecordingWaitsForDeleteAllMessage);
+        }
+
+        return claim;
     }
 
     /// <summary>
@@ -776,7 +808,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
             if (value)
             {
-                StartRecordingDuringPreview();
+                _ = StartRecordingDuringPreviewAsync();
             }
             else if (_recordingReturnsToPreview)
             {
@@ -799,8 +831,27 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// gate and monitor as a recording start from idle; the same report when the session row
     /// cannot be written, after which the preview continues.
     /// </summary>
-    private void StartRecordingDuringPreview()
+    /// <remarks>
+    /// The session row is saved off the UI thread first, as <see cref="StartRunAsync"/> saves it
+    /// (#897): the first row in a process held the window for approximately 70 ms on the bench
+    /// board. The session opens only when the row exists. While the row is saved,
+    /// <see cref="IsStartingRun"/> is true, so REC, START, the channels and the rate are locked as
+    /// during a start, and a stop waits until the save ends.
+    /// </remarks>
+    private async Task StartRecordingDuringPreviewAsync()
     {
+        // One start at a time: the REC that is saving its row is still in progress.
+        if (IsStartingRun)
+        {
+            return;
+        }
+
+        using var storeClaim = ClaimSessionStoreForRecording();
+        if (storeClaim is null)
+        {
+            return;
+        }
+
         var suppressInitialWarning = false;
         if (_diskSpaceCoordinator != null)
         {
@@ -814,8 +865,29 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             suppressInitialWarning = decision.SuppressInitialWarning;
         }
 
+        _stopAfterStart = false;
+        IsStartingRun = true;
+        try
+        {
+            await RunSessionSave(LoggingManager.Instance.PrepareApplicationSession);
+        }
+        finally
+        {
+            IsStartingRun = false;
+        }
+
+        // A stop came during the save. The run ends, and nothing is recorded.
+        if (_stopAfterStart)
+        {
+            LoggingManager.Instance.DiscardPreparedApplicationSession();
+            IsLogging = false;
+            return;
+        }
+
         _isPreview = false;
+        // Opens the session in the row saved above.
         LoggingManager.Instance.IsPreview = false;
+        LoggingManager.Instance.DiscardPreparedApplicationSession();
         if (LoggingManager.Instance.SessionStartFailure is { } failure)
         {
             _isPreview = true;
@@ -4456,8 +4528,11 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
     /// <summary>True while logging is active. Sourced from <see cref="LoggingManager"/>.</summary>
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ILoggingSessionListHost.IsLoggingActive
-    // IsRecording, not Active (#845): a preview writes no row, so DELETE ALL cannot race it.
-    bool ILoggingSessionListHost.IsLoggingActive => LoggingManager.Instance.IsRecording;
+    // IsRecording, not Active (#845): a preview writes no row, so DELETE ALL cannot race it. And
+    // IsStartingRun: a recording start saves its session row before IsRecording reads true (review
+    // of #914). The session-store claim of the start is what keeps the purge out; this only makes
+    // DELETE ALL say why.
+    bool ILoggingSessionListHost.IsLoggingActive => LoggingManager.Instance.IsRecording || IsStartingRun;
 
     /// <summary>True while a stopped session is still being saved. Sourced from <see cref="LoggingManager"/>.</summary>
     bool ILoggingSessionListHost.IsSavingSession => LoggingManager.Instance.IsSavingSession;
