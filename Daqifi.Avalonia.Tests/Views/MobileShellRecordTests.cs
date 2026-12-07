@@ -820,6 +820,7 @@ public sealed class MobileShellRecordTests : IDisposable
         {
             "get_Name" => Path.GetFileName(_path),
             "OpenWriteAsync" => Task.FromResult<Stream>(new FileStream(_path, FileMode.Create, FileAccess.Write)),
+            "OpenReadAsync" => Task.FromResult<Stream>(File.OpenRead(_path)),
             "GetBasicPropertiesAsync" => Task.FromResult(new StorageItemProperties(
                 File.Exists(_path) ? (ulong)new FileInfo(_path).Length : null)),
             "DeleteAsync" => Task.Run(() => File.Delete(_path)),

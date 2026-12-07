@@ -138,6 +138,28 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
         }
     }
 
+    /// <summary>
+    /// The phone route (no usable path), Codex's repro on PR #939 and issue #943: the picked file holds
+    /// an earlier CSV, and its stream fails on flush. The earlier CSV is put back, and the outcome
+    /// says nothing was saved.
+    /// </summary>
+    [Fact]
+    public async Task On_a_phone_a_failed_copy_keeps_the_earlier_CSV()
+    {
+        Usb();
+        var vm = await OpenPane();
+        var destination = Path.Combine(_directory, "earlier.csv");
+        File.WriteAllText(destination, PreviousCsv);
+        vm.PickCsvFile = _ => Task.FromResult<IStorageFile?>(FailingFlushStorageFile.Create(destination));
+        vm.LocalPathOf = _ => null;
+
+        await vm.ExportFileToCsvCommand.ExecuteAsync(vm.DeviceFiles.Single());
+
+        Assert.True(vm.ImportOutcomeIsFailure);
+        Assert.StartsWith("Could not write earlier.csv. Nothing was saved.", vm.ImportOutcomeMessage);
+        Assert.Equal(PreviousCsv, File.ReadAllText(destination));
+    }
+
     /// <summary>A cancelled picker downloads nothing and says nothing.</summary>
     [Fact]
     public async Task A_cancelled_picker_downloads_nothing()
@@ -247,7 +269,12 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
             $"Exported {TheFile} to a.csv — 24 samples from 2 channels.\n\n{SdCardSessionImporter.CalibrationUnknownRawCounts}",
             raw.Message);
 
-        Assert.All([empty, nan, unfinished, unwritten, raw], outcome => Assert.True(outcome.IsExport));
+        var lost = DeviceLogsViewModel.DescribeCsvExport(TheFile, "a.csv", written: false,
+            Result(persisted: true, samples: 24), earlierContentLost: true);
+        Assert.True(lost.IsFailure);
+        Assert.StartsWith("Could not write a.csv, and its earlier content could not be put back.", lost.Message);
+
+        Assert.All([empty, nan, unfinished, unwritten, lost, raw], outcome => Assert.True(outcome.IsExport));
     }
 
     #region Helpers
@@ -255,12 +282,13 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
     private const string PreviousCsv = "Local time,AI0 (V)\n2026-12-01 09:00:00,1.25\n";
 
     /// <summary>
-    /// A picked local file whose write stream truncates the file, as every provider's does, and then
-    /// fails on flush, as a full disk does.
+    /// A picked local file whose first write stream truncates the file, as every provider's does, and
+    /// then fails on flush, as a full disk does. Later write streams work: the disk recovered.
     /// </summary>
     public class FailingFlushStorageFile : System.Reflection.DispatchProxy
     {
         private string _path = string.Empty;
+        private int _opens;
 
         public static IStorageFile Create(string path)
         {
@@ -272,7 +300,10 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
         protected override object? Invoke(System.Reflection.MethodInfo? targetMethod, object?[]? args) => targetMethod?.Name switch
         {
             "get_Name" => Path.GetFileName(_path),
-            "OpenWriteAsync" => Task.FromResult<Stream>(new FailingFlushStream(_path)),
+            "OpenWriteAsync" => Task.FromResult<Stream>(++_opens == 1
+                ? new FailingFlushStream(_path)
+                : new FileStream(_path, FileMode.Create, FileAccess.Write)),
+            "OpenReadAsync" => Task.FromResult<Stream>(File.OpenRead(_path)),
             "GetBasicPropertiesAsync" => Task.FromResult(new StorageItemProperties(
                 File.Exists(_path) ? (ulong)new FileInfo(_path).Length : null)),
             "DeleteAsync" => Task.Run(() => File.Delete(_path)),

@@ -33,17 +33,43 @@ namespace Daqifi.Avalonia.Views.Mobile;
 /// <para>
 /// No empty file is left on a failure. A pick on Android and on iOS creates the destination before
 /// the picker returns, so a failure before the copy deletes it when it is still empty (an empty
-/// file holds nothing to lose; a non-empty one is a prior file and stays). A failure during the
-/// copy deletes the partial file.
+/// file holds nothing to lose; a non-empty one is a prior file and stays).
+/// </para>
+/// <para>
+/// A failure during the copy never costs an earlier file (issue #943). The picked file's own
+/// stream truncates it when it opens (mode <c>wt</c> on Android), and a save-picker result gives
+/// access to that one document only, so a sibling file renamed over it is not possible. So before
+/// the copy, the destination's current bytes are read into a private backup file, and a failed
+/// copy writes them back. A destination that was empty is removed, as before: a partial CSV looks
+/// complete. A destination whose content cannot be read is not replaced at all.
 /// </para>
 /// </remarks>
 internal sealed class StorageExportWriter
 {
+    /// <summary>What <see cref="WriteAsync(IStorageFile, Func{string, bool})"/> did to the picked file.</summary>
+    internal enum ReplaceOutcome
+    {
+        /// <summary>The file holds the complete CSV.</summary>
+        Written,
+
+        /// <summary>No CSV was written, and the file is as it was before (an empty file the picker
+        /// made is removed).</summary>
+        NotWritten,
+
+        /// <summary>The copy failed part way, and the file's earlier content could not be written
+        /// back. The backup file is kept, and its path is in the log.</summary>
+        EarlierContentLost,
+    }
+
     /// <summary>Copy buffer, the same 1 MB the exporter writes with.</summary>
     private const int CopyBufferSize = 1024 * 1024;
 
     /// <summary>Prefix of the private staging file, so a human who finds an orphan knows what it is.</summary>
     private const string StagingPrefix = "daqifi-export-";
+
+    /// <summary>Prefix of the backup of a replaced file's earlier content (issue #943). One is left
+    /// behind only when it could not be written back, and the log names it.</summary>
+    internal const string BackupPrefix = "daqifi-export-backup-";
 
     private readonly IAppLogger _logger;
     private readonly string _stagingDirectory;
@@ -63,27 +89,130 @@ internal sealed class StorageExportWriter
     /// <param name="destination">The picked file. Not disposed here.</param>
     /// <param name="exportToPath">Writes the CSV to the local path it is given and returns true, or
     /// returns false (nothing to export) or throws (failure).</param>
-    /// <returns>True when <paramref name="destination"/> holds the complete CSV.</returns>
-    internal Task<bool> WriteAsync(IStorageFile destination, Func<string, bool> exportToPath) =>
+    /// <returns>What the file holds now. A picked file that already had content keeps it unless the
+    /// complete CSV replaced it (issue #943).</returns>
+    internal Task<ReplaceOutcome> WriteAsync(IStorageFile destination, Func<string, bool> exportToPath) =>
         WriteAsync(new StorageItemFile(destination), exportToPath);
 
     /// <summary>As <see cref="WriteAsync(IStorageFile, Func{string, bool})"/>, over the seam.</summary>
-    internal async Task<bool> WriteAsync(IExportFile destination, Func<string, bool> exportToPath)
+    internal async Task<ReplaceOutcome> WriteAsync(IExportFile destination, Func<string, bool> exportToPath)
     {
         var staging = NewStagingPath();
+        string? backup = null;
+        var keepBackup = false;
         try
         {
             if (!await ExportToStagingAsync(exportToPath, staging, destination.Name).ConfigureAwait(false))
             {
                 await DeleteIfEmptyAsync(destination).ConfigureAwait(false);
-                return false;
+                return ReplaceOutcome.NotWritten;
             }
 
-            return await CopyAsync(staging, destination).ConfigureAwait(false);
+            // Keep the earlier content before the destination's stream truncates it (issue #943).
+            var (readable, backupPath) = await BackUpAsync(destination).ConfigureAwait(false);
+            if (!readable)
+            {
+                return ReplaceOutcome.NotWritten;
+            }
+
+            backup = backupPath;
+            switch (await CopyAsync(staging, destination, removePartial: backup is null).ConfigureAwait(false))
+            {
+                case CopyResult.Written:
+                    return ReplaceOutcome.Written;
+                case CopyResult.NotOpened:
+                    return ReplaceOutcome.NotWritten;
+            }
+
+            // Partly written over an earlier file: put the earlier content back.
+            if (backup is null || await RestoreAsync(backup, destination).ConfigureAwait(false))
+            {
+                return ReplaceOutcome.NotWritten;
+            }
+
+            keepBackup = true;
+            _logger.Error(
+                $"Export: could not put back the earlier content of '{destination.Name}'. It is kept in '{backup}'.");
+            return ReplaceOutcome.EarlierContentLost;
         }
         finally
         {
             DeleteStaging(staging);
+            if (backup is not null && !keepBackup)
+            {
+                DeleteStaging(backup);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Reads the destination's current content into a new private backup file (issue #943).
+    /// </summary>
+    /// <returns><c>Readable</c> false when the destination may hold content that could not be read:
+    /// then it must not be replaced. Otherwise the backup's path, or null when the destination is
+    /// empty and there is nothing to keep.</returns>
+    private async Task<(bool Readable, string? Path)> BackUpAsync(IExportFile destination)
+    {
+        ulong? size = null;
+        try
+        {
+            size = await destination.GetSizeAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            // Unknown, so read it to find out.
+            _logger.Warning(ex, $"Export: could not read the size of '{destination.Name}'");
+        }
+
+        if (size == 0)
+        {
+            return (true, null);
+        }
+
+        var path = Path.Combine(_stagingDirectory, BackupPrefix + Path.GetRandomFileName());
+        try
+        {
+            await Task.Run(async () =>
+            {
+                var source = await destination.OpenReadAsync().ConfigureAwait(false);
+                await using (source.ConfigureAwait(false))
+                await using (var target = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                                 CopyBufferSize, useAsync: true))
+                {
+                    await source.CopyToAsync(target, CopyBufferSize).ConfigureAwait(false);
+                }
+            }).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.Error(ex, $"Export: could not read the earlier content of '{destination.Name}', so it was not replaced");
+            DeleteStaging(path);
+            return (false, null);
+        }
+
+        if (new FileInfo(path).Length == 0)
+        {
+            DeleteStaging(path);
+            return (true, null);
+        }
+
+        return (true, path);
+    }
+
+    /// <summary>Writes <paramref name="backup"/> back into <paramref name="destination"/>.</summary>
+    /// <returns>True when the destination holds its earlier content again.</returns>
+    private async Task<bool> RestoreAsync(string backup, IExportFile destination)
+    {
+        try
+        {
+            await Task.Run(() => WriteFileIntoAsync(backup, destination)).ConfigureAwait(false);
+            _logger.Warning($"Export: put back the earlier content of '{destination.Name}' after the failed copy");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _logger.Error(ex, $"Export: could not put back the earlier content of '{destination.Name}'");
+            return false;
         }
     }
 
@@ -151,7 +280,7 @@ internal sealed class StorageExportWriter
                 return null;
             }
 
-            return await CopyAsync(staging, file).ConfigureAwait(false) ? file.Name : null;
+            return await CopyAsync(staging, file).ConfigureAwait(false) == CopyResult.Written ? file.Name : null;
         }
         finally
         {
@@ -259,48 +388,70 @@ internal sealed class StorageExportWriter
         }
     }
 
-    private async Task<bool> CopyAsync(string staging, IExportFile destination)
+    /// <summary>What <see cref="CopyAsync"/> did.</summary>
+    private enum CopyResult
+    {
+        /// <summary>The destination holds the complete CSV.</summary>
+        Written,
+
+        /// <summary>The destination could not be opened, so it is as it was.</summary>
+        NotOpened,
+
+        /// <summary>The destination was opened (and so truncated) and the copy failed.</summary>
+        PartlyWritten,
+    }
+
+    /// <param name="removePartial">Delete the destination when the copy fails after it was opened:
+    /// true when it held nothing before. False when the caller writes the earlier content back.</param>
+    private async Task<CopyResult> CopyAsync(string staging, IExportFile destination, bool removePartial = true)
     {
         var opened = false;
         try
         {
-            await Task.Run(async () =>
-            {
-                await using var source = new FileStream(staging, FileMode.Open, FileAccess.Read, FileShare.Read,
-                    CopyBufferSize, FileOptions.SequentialScan);
-                var target = await destination.OpenWriteAsync().ConfigureAwait(false);
-                opened = true;
-                await using (target.ConfigureAwait(false))
-                {
-                    await source.CopyToAsync(target, CopyBufferSize).ConfigureAwait(false);
-
-                    // A stream that does not truncate on open would keep the tail of a longer prior
-                    // file past the new end. The Android stream ("wt") truncates and cannot seek;
-                    // this is for any provider that opens without truncating.
-                    if (target.CanSeek && target.Length > target.Position)
-                    {
-                        target.SetLength(target.Position);
-                    }
-
-                    await target.FlushAsync().ConfigureAwait(false);
-                }
-            }).ConfigureAwait(false);
-            return true;
+            await Task.Run(() => WriteFileIntoAsync(staging, destination, () => opened = true)).ConfigureAwait(false);
+            return CopyResult.Written;
         }
         catch (Exception ex)
         {
             _logger.Error(ex, $"Export: could not write '{destination.Name}'");
-            if (opened)
-            {
-                // Partly written: the old content is already gone, and a partial CSV looks complete.
-                await TryDeleteAsync(destination).ConfigureAwait(false);
-            }
-            else
+            if (!opened)
             {
                 await DeleteIfEmptyAsync(destination).ConfigureAwait(false);
+                return CopyResult.NotOpened;
             }
 
-            return false;
+            if (removePartial)
+            {
+                // Partly written over an empty file: a partial CSV looks complete.
+                await TryDeleteAsync(destination).ConfigureAwait(false);
+            }
+
+            return CopyResult.PartlyWritten;
+        }
+    }
+
+    /// <summary>Replaces the content of <paramref name="destination"/> with the file at
+    /// <paramref name="source"/>, through the destination's own stream.</summary>
+    /// <param name="onOpened">Called once the destination is open, and so truncated.</param>
+    private static async Task WriteFileIntoAsync(string source, IExportFile destination, Action? onOpened = null)
+    {
+        await using var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read,
+            CopyBufferSize, FileOptions.SequentialScan);
+        var target = await destination.OpenWriteAsync().ConfigureAwait(false);
+        onOpened?.Invoke();
+        await using (target.ConfigureAwait(false))
+        {
+            await input.CopyToAsync(target, CopyBufferSize).ConfigureAwait(false);
+
+            // A stream that does not truncate on open would keep the tail of a longer prior
+            // file past the new end. The Android stream ("wt") truncates and cannot seek;
+            // this is for any provider that opens without truncating.
+            if (target.CanSeek && target.Length > target.Position)
+            {
+                target.SetLength(target.Position);
+            }
+
+            await target.FlushAsync().ConfigureAwait(false);
         }
     }
 
@@ -356,6 +507,9 @@ internal sealed class StorageExportWriter
 
         Task<Stream> OpenWriteAsync();
 
+        /// <summary>Opens the file for reading, to keep its earlier content (issue #943).</summary>
+        Task<Stream> OpenReadAsync();
+
         /// <summary>The size in bytes, or null when the provider does not report it.</summary>
         Task<ulong?> GetSizeAsync();
 
@@ -382,6 +536,8 @@ internal sealed class StorageExportWriter
         public string Name => file.Name;
 
         public Task<Stream> OpenWriteAsync() => file.OpenWriteAsync();
+
+        public Task<Stream> OpenReadAsync() => file.OpenReadAsync();
 
         public async Task<ulong?> GetSizeAsync() => (await file.GetBasicPropertiesAsync().ConfigureAwait(false)).Size;
 
@@ -534,6 +690,21 @@ internal sealed class StorageExportWriter
             }
         }
 
+        public Task<Stream> OpenReadAsync()
+        {
+            var access = scope.Enter();
+            try
+            {
+                var stream = new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.Read);
+                return Task.FromResult<Stream>(new ScopeHoldingStream(stream, access));
+            }
+            catch
+            {
+                access.Dispose();
+                throw;
+            }
+        }
+
         public Task<ulong?> GetSizeAsync()
         {
             using (scope.Enter())
@@ -616,6 +787,11 @@ internal sealed class StorageExportWriter
         public string Name => file.Name;
 
         public Task<Stream> OpenWriteAsync() => file.OpenWriteAsync();
+
+        // Only a file this export just created is one of these, and only WriteNewAsync writes it,
+        // which keeps no backup: there is no earlier content.
+        public Task<Stream> OpenReadAsync() =>
+            throw new NotSupportedException("a file this export created has no earlier content to keep");
 
         public Task<ulong?> GetSizeAsync() => file.GetSizeAsync();
 

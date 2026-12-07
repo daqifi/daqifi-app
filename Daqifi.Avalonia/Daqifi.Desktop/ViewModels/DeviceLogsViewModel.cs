@@ -1155,6 +1155,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
                 SdCardImportResult? result = null;
                 bool written;
+                var earlierContentLost = false;
                 if (LocalPathOf(destination) is { } localPath)
                 {
                     // A local file (the desktop): the exporter writes the CSV beside it and renames
@@ -1172,7 +1173,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                     // picker created if nothing was written. It logs and swallows a failure of the
                     // callback, so the callback keeps the exception for the classifier below.
                     Exception? failure = null;
-                    written = await new StorageExportWriter(_logger).WriteAsync(destination, staging =>
+                    var outcome = await new StorageExportWriter(_logger).WriteAsync(destination, staging =>
                     {
                         try
                         {
@@ -1191,9 +1192,12 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                     {
                         ExceptionDispatchInfo.Throw(failure);
                     }
+
+                    written = outcome == StorageExportWriter.ReplaceOutcome.Written;
+                    earlierContentLost = outcome == StorageExportWriter.ReplaceOutcome.EarlierContentLost;
                 }
 
-                await ReportImportOutcome(DescribeCsvExport(file.FileName, destination.Name, written, result));
+                await ReportImportOutcome(DescribeCsvExport(file.FileName, destination.Name, written, result, earlierContentLost));
             }
             catch (Exception ex)
             {
@@ -1220,8 +1224,10 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     /// <param name="destinationName">The name of the picked file.</param>
     /// <param name="written">Whether the picked file holds the complete CSV.</param>
     /// <param name="result">What the import of the log said, or <c>null</c> when it did not run.</param>
+    /// <param name="earlierContentLost">The copy into a file that had content failed, and the
+    /// content could not be put back (#943).</param>
     internal static ImportOutcome DescribeCsvExport(
-        string fileName, string destinationName, bool written, SdCardImportResult? result)
+        string fileName, string destinationName, bool written, SdCardImportResult? result, bool earlierContentLost = false)
     {
         if (result is not { SessionPersisted: true })
         {
@@ -1243,6 +1249,15 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                 ? $"Every reading in {fileName} was NaN (it had no numeric value)"
                 : $"{fileName} holds no samples";
             return new ImportOutcome("Export Complete", $"{why}, so no CSV was written.", IsFailure: false, IsExport: true);
+        }
+
+        if (earlierContentLost)
+        {
+            return new ImportOutcome(
+                "Export Failed",
+                $"Could not write {destinationName}, and its earlier content could not be put back. " +
+                "A copy of the earlier content is kept in the app's temporary files; its location is in the app log.",
+                IsFailure: true, IsExport: true);
         }
 
         if (!written)
