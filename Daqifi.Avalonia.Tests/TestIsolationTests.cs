@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
+using Daqifi.Desktop.Models;
 using Xunit;
 
 namespace Daqifi.Avalonia.Tests;
@@ -19,18 +20,48 @@ public sealed class TestIsolationTests : IDisposable
     }
 
     [Fact]
-    public void This_process_uses_a_data_directory_of_its_own()
+    public void This_process_uses_the_data_directory_the_rule_chose()
     {
-        Assert.Equal(
-            Path.Combine(Path.GetTempPath(), "daqifi-avalonia-tests", $"process-{Environment.ProcessId}"),
+        Assert.StartsWith(
+            Path.Combine(Path.GetTempPath(), "daqifi-avalonia-tests", $"process-{Environment.ProcessId}-"),
             TestDataDirectory.ProcessDirectory);
+        Assert.Equal(
+            TestDataDirectory.ChooseDataDirectory(TestDataDirectory.SuppliedDataDirectory),
+            Environment.GetEnvironmentVariable("DAQIFI_DATA_DIR"));
+    }
 
-        // A harness can supply its own DAQIFI_DATA_DIR; the default is this process's directory.
-        var dataDirectory = Environment.GetEnvironmentVariable("DAQIFI_DATA_DIR")!;
-        if (dataDirectory.StartsWith(TestDataDirectory.Root, StringComparison.Ordinal))
-        {
-            Assert.Equal(TestDataDirectory.ProcessDirectory, dataDirectory);
-        }
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("  ")]
+    public void With_no_supplied_directory_the_process_directory_is_used(string? supplied) =>
+        Assert.Equal(TestDataDirectory.ProcessDirectory, TestDataDirectory.ChooseDataDirectory(supplied));
+
+    [Fact]
+    public void A_supplied_directory_wins_also_under_the_test_root()
+    {
+        var supplied = Path.Combine(TestDataDirectory.Root, "harness");
+
+        Assert.Equal(supplied, TestDataDirectory.ChooseDataDirectory(supplied));
+    }
+
+    /// <summary>
+    /// A run that gets the process ID of an earlier run must not load that run's settings: each
+    /// run has a new directory, and the directory of a running process ID is not deleted.
+    /// </summary>
+    [Fact]
+    public void Two_runs_with_one_process_id_do_not_share_settings()
+    {
+        const int processId = 103;
+        var earlier = TestDataDirectory.NewProcessDirectory(_root, processId);
+        new DaqifiSettings(Path.Combine(earlier, "DAQifiConfiguration.xml")).RememberStreamingFrequency("SN-900", 15492);
+
+        var later = TestDataDirectory.NewProcessDirectory(_root, processId);
+        TestDataDirectory.DeleteDirectoriesOfEndedProcesses(_root, id => id == processId);
+
+        Assert.NotEqual(earlier, later);
+        Assert.True(Directory.Exists(earlier));
+        Assert.Null(new DaqifiSettings(Path.Combine(later, "DAQifiConfiguration.xml")).RememberedStreamingFrequency("SN-900"));
     }
 
     [Fact]
@@ -38,8 +69,8 @@ public sealed class TestIsolationTests : IDisposable
     {
         const int ended = 101;
         const int running = 102;
-        var endedDirectory = MakeDirectory($"process-{ended}");
-        var runningDirectory = MakeDirectory($"process-{running}");
+        var endedDirectory = MakeDirectory(Path.GetFileName(TestDataDirectory.NewProcessDirectory(_root, ended)));
+        var runningDirectory = MakeDirectory(Path.GetFileName(TestDataDirectory.NewProcessDirectory(_root, running)));
         var otherDirectory = MakeDirectory("process-not-a-number");
         var testDirectory = MakeDirectory("mobile-rate-0123");
 

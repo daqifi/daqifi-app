@@ -22,9 +22,11 @@ namespace Daqifi.Avalonia.Tests;
 /// <c>DAQifiConfiguration.xml</c> (the remembered streaming rates and recent WiFi devices of a shell
 /// that has no settings of its own), the profile store writes <c>DAQifiProfilesConfiguration.xml</c>,
 /// and <c>LoggingManager</c> creates <c>DAQiFiDatabase.db</c>. So each test process gets its own
-/// directory, <c>daqifi-avalonia-tests/process-&lt;pid&gt;</c> under the temp root (issue #900). With
-/// one shared directory, two runs at the same time (two worktrees, for example) read each other's
-/// remembered rates, and two saves of one XML file can damage it.
+/// directory, <c>daqifi-avalonia-tests/process-&lt;pid&gt;-&lt;guid&gt;</c> under the temp root (issue
+/// #900). With one shared directory, two runs at the same time (two worktrees, for example) read
+/// each other's remembered rates, and two saves of one XML file can damage it. The GUID makes the
+/// directory new for each run, also when a run gets the process ID of an earlier run; the process
+/// ID tells a later run whether the directory can be deleted.
 /// </para>
 ///
 /// <para>
@@ -45,7 +47,10 @@ internal static class TestDataDirectory
     /// This test process's own directory. <c>DAQIFI_DATA_DIR</c> points here unless the caller
     /// supplied one, and <see cref="TestSettings.Private"/> puts its settings files here.
     /// </summary>
-    internal static string ProcessDirectory { get; } = Path.Combine(Root, ProcessDirectoryPrefix + Environment.ProcessId);
+    internal static string ProcessDirectory { get; } = NewProcessDirectory(Root, Environment.ProcessId);
+
+    /// <summary>The <c>DAQIFI_DATA_DIR</c> value the caller supplied, or <c>null</c>.</summary>
+    internal static string? SuppliedDataDirectory { get; private set; }
 
     [ModuleInitializer]
     internal static void RedirectAppDataDirectory()
@@ -53,18 +58,23 @@ internal static class TestDataDirectory
         // A process has no reliable last step to delete its own directory, so a later run does it.
         DeleteDirectoriesOfEndedProcesses(Root, IsRunning);
 
-        // An explicitly supplied value wins: a harness that wants to aim the run somewhere
-        // specific should not be overridden by this default.
-        if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("DAQIFI_DATA_DIR")))
-        {
-            return;
-        }
-
-        Environment.SetEnvironmentVariable("DAQIFI_DATA_DIR", ProcessDirectory);
+        SuppliedDataDirectory = Environment.GetEnvironmentVariable("DAQIFI_DATA_DIR");
+        Environment.SetEnvironmentVariable("DAQIFI_DATA_DIR", ChooseDataDirectory(SuppliedDataDirectory));
     }
 
     /// <summary>
-    /// Deletes each <c>process-&lt;pid&gt;</c> directory in <paramref name="root"/> whose process is
+    /// An explicitly supplied value wins, wherever it is: a harness that wants to aim the run
+    /// somewhere specific should not be overridden by this default.
+    /// </summary>
+    internal static string ChooseDataDirectory(string? supplied) =>
+        string.IsNullOrWhiteSpace(supplied) ? ProcessDirectory : supplied;
+
+    /// <summary>A directory for one run of process <paramref name="processId"/>, new each call.</summary>
+    internal static string NewProcessDirectory(string root, int processId) =>
+        Path.Combine(root, $"{ProcessDirectoryPrefix}{processId}-{Guid.NewGuid():N}");
+
+    /// <summary>
+    /// Deletes each <c>process-&lt;pid&gt;-&lt;guid&gt;</c> directory in <paramref name="root"/> whose process is
     /// not running. A directory of a running process stays, also when the process is not a test
     /// run (its ID was used again): a directory left behind costs nothing, and a directory deleted
     /// under a running test run breaks it. Other directories in <paramref name="root"/> stay.
@@ -82,8 +92,9 @@ internal static class TestDataDirectory
 
         foreach (var directory in directories)
         {
-            var name = Path.GetFileName(directory);
-            if (!int.TryParse(name.AsSpan(ProcessDirectoryPrefix.Length), out var processId)
+            var name = Path.GetFileName(directory).AsSpan(ProcessDirectoryPrefix.Length);
+            var end = name.IndexOf('-');
+            if (!int.TryParse(end < 0 ? name : name[..end], out var processId)
                 || isRunning(processId))
             {
                 continue;
