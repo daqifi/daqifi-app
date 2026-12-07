@@ -10,6 +10,8 @@ namespace Daqifi.Desktop.Logger;
 /// ends is deleted with it (#682 review).
 /// </summary>
 /// <remarks>
+/// <para>A recording start claims an import too, while it saves its session row on another thread
+/// (review of #914): a purge in that time would delete the row the recording then records into.</para>
 /// <para>Every import entry point claims an import before it writes, and the purge claims the store
 /// before it starts. A claim is atomic, so there is no window between a check and the work. Imports
 /// may overlap each other (two devices at once); the purge needs the store to itself. Dispose the

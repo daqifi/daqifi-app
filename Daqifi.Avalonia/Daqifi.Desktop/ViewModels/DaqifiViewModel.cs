@@ -678,7 +678,16 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     private async Task StartRunAsync()
     {
         // One start at a time: a second fan-out would race the first on the same devices.
-        if (IsStartingRun || !CanStartOnDiskSpace(out var warningShown))
+        if (IsStartingRun)
+        {
+            return;
+        }
+
+        // The same test as the start in LoggingManager.OnActiveChanged: only a Stream-mode
+        // recording opens a session.
+        var opensSession = !_isPreview && LoggingManager.Instance.CurrentMode == LoggingMode.Stream;
+        using var storeClaim = opensSession ? ClaimSessionStoreForRecording() : null;
+        if ((opensSession && storeClaim is null) || !CanStartOnDiskSpace(out var warningShown))
         {
             return;
         }
@@ -689,9 +698,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         FleetCommandResult? start = null;
         try
         {
-            // The same test as the start in LoggingManager.OnActiveChanged: only a Stream-mode
-            // recording opens a session.
-            if (!_isPreview && LoggingManager.Instance.CurrentMode == LoggingMode.Stream)
+            if (opensSession)
             {
                 await RunSessionSave(LoggingManager.Instance.PrepareApplicationSession);
             }
@@ -720,6 +727,28 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         {
             IsLogging = false;
         }
+    }
+
+    /// <summary>Why a recording cannot start while DELETE ALL replaces the database (review of #914).</summary>
+    internal const string RecordingWaitsForDeleteAllMessage = "Wait for DELETE ALL to finish, then turn REC on again.";
+
+    /// <summary>
+    /// Claims the session store for the session row of a recording start (review of #914). The row
+    /// is saved on another thread, and DELETE ALL replaces the database file on another thread, so
+    /// the two must not overlap: a recording would then record into a deleted session. The start
+    /// holds the claim until its session is open; after that, DELETE ALL sees the recording and
+    /// refuses. Returns null, and tells the user, while DELETE ALL holds the store.
+    /// </summary>
+    private IDisposable? ClaimSessionStoreForRecording()
+    {
+        var claim = _sessionStore.TryBeginImport();
+        if (claim is null)
+        {
+            OnPropertyChanged(nameof(IsRecording));
+            ReportLoggingProblem("Cannot Start Logging", RecordingWaitsForDeleteAllMessage);
+        }
+
+        return claim;
     }
 
     /// <summary>
@@ -812,6 +841,12 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     {
         // One start at a time: the REC that is saving its row is still in progress.
         if (IsStartingRun)
+        {
+            return;
+        }
+
+        using var storeClaim = ClaimSessionStoreForRecording();
+        if (storeClaim is null)
         {
             return;
         }
@@ -4393,8 +4428,11 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
     /// <summary>True while logging is active. Sourced from <see cref="LoggingManager"/>.</summary>
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ILoggingSessionListHost.IsLoggingActive
-    // IsRecording, not Active (#845): a preview writes no row, so DELETE ALL cannot race it.
-    bool ILoggingSessionListHost.IsLoggingActive => LoggingManager.Instance.IsRecording;
+    // IsRecording, not Active (#845): a preview writes no row, so DELETE ALL cannot race it. And
+    // IsStartingRun: a recording start saves its session row before IsRecording reads true (review
+    // of #914). The session-store claim of the start is what keeps the purge out; this only makes
+    // DELETE ALL say why.
+    bool ILoggingSessionListHost.IsLoggingActive => LoggingManager.Instance.IsRecording || IsStartingRun;
 
     /// <summary>True while a stopped session is still being saved. Sourced from <see cref="LoggingManager"/>.</summary>
     bool ILoggingSessionListHost.IsSavingSession => LoggingManager.Instance.IsSavingSession;

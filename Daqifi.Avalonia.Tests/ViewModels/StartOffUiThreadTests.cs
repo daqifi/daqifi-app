@@ -518,6 +518,129 @@ public sealed class StartOffUiThreadTests : IDisposable
     }
 
     /// <summary>
+    /// Review of #914: DELETE ALL is confirmed while a REC during a preview saves its session row.
+    /// The purge must not run, because the recording would then record into a deleted session.
+    /// </summary>
+    /// <remarks>
+    /// The Logged Data list runs over the real shell as its host, as in the app. Its purge stops at
+    /// its first step, the factory resolver, which counts the call: no file is touched.
+    /// </remarks>
+    [Fact]
+    public void Delete_all_confirmed_while_a_rec_during_a_preview_saves_its_row_deletes_nothing()
+    {
+        using var uiThread = _uiThread.MakeCurrent();
+        StartAPreview();
+        ILoggingSessionListHost host = _viewModel;
+        var purges = 0;
+        var list = new LoggingSessionListViewModel(
+            _viewModel,
+            () =>
+            {
+                purges++;
+                throw new InvalidOperationException("test: the purge stops here");
+            },
+            Path.Combine(Path.GetTempPath(), "daqifi-avalonia-tests", "rec-delete-all", "DAQiFiDatabase.db"),
+            new RecordingAppLogger());
+        // DELETE ALL asks only when the list has a session.
+        var placeholder = new LoggingSession { ID = int.MaxValue, Name = "placeholder" };
+        _viewModel.LoggingSessions.Add(placeholder);
+        try
+        {
+            var rowsBefore = SessionRows();
+            var deleteAll = list.DeleteAllSessionsAsync();
+            Assert.True(_viewModel.ConfirmOverlay.IsOpen);
+
+            using var saveEnds = new ManualResetEventSlim(false);
+            using var saveEntered = new ManualResetEventSlim(false);
+            HoldTheSessionSave(saveEntered, saveEnds);
+            _viewModel.IsRecording = true;
+            Assert.True(saveEntered.Wait(HangGuard), "the session row was not saved through RunSessionSave");
+            // DELETE ALL sees the start as logging, so it says why it refuses.
+            Assert.True(host.IsLoggingActive);
+
+            _viewModel.ConfirmOverlay.AffirmativeCommand.Execute(null);
+            _uiThread.PumpUntil(() => deleteAll.IsCompleted);
+            Assert.Equal(0, purges);
+
+            saveEnds.Set();
+            _uiThread.PumpUntil(() => !_viewModel.IsStartingRun);
+
+            Assert.True(_viewModel.IsRecording);
+            Assert.Equal(rowsBefore + 1, SessionRows());
+            using var context = ((IDbContextFactory<LoggingContext>)AppDatabaseField.GetValue(LoggingManager.Instance)!).CreateDbContext();
+            Assert.Contains(context.Sessions, row => row.ID == LoggingManager.Instance.Session.ID);
+        }
+        finally
+        {
+            _viewModel.LoggingSessions.Remove(placeholder);
+        }
+    }
+
+    /// <summary>
+    /// Review of #914: REC during a preview while DELETE ALL already replaces the database. No
+    /// recording starts and no row is saved, and the user is told to wait. REC works again after
+    /// the purge.
+    /// </summary>
+    [Fact]
+    public void A_rec_during_a_preview_does_not_start_while_delete_all_runs()
+    {
+        using var uiThread = _uiThread.MakeCurrent();
+        StartAPreview();
+        ILoggingSessionListHost host = _viewModel;
+        using var saveEnds = new ManualResetEventSlim(true);
+        using var saveEntered = new ManualResetEventSlim(false);
+        var save = HoldTheSessionSave(saveEntered, saveEnds);
+
+        using (var purge = host.SessionStore.TryBeginPurge())
+        {
+            Assert.NotNull(purge);
+
+            _viewModel.IsRecording = true;
+
+            Assert.Equal(0, save().Saves);
+            Assert.False(_viewModel.IsStartingRun);
+            Assert.False(_viewModel.IsRecording);
+            Assert.True(_viewModel.IsPreviewing);
+            Assert.False(LoggingManager.Instance.IsRecording);
+            Assert.Contains(_viewModel.NotificationList, n => n.Message == DaqifiViewModel.RecordingWaitsForDeleteAllMessage);
+        }
+
+        _viewModel.IsRecording = true;
+        _uiThread.PumpUntil(() => save().Saved && !_viewModel.IsStartingRun);
+
+        Assert.True(_viewModel.IsRecording);
+        Assert.True(LoggingManager.Instance.IsRecording);
+    }
+
+    /// <summary>Review of #914: the same for REC from idle, which saves its row the same way (#882).</summary>
+    [Fact]
+    public void A_rec_from_idle_does_not_start_while_delete_all_runs()
+    {
+        using var uiThread = _uiThread.MakeCurrent();
+        ILoggingSessionListHost host = _viewModel;
+        var saves = 0;
+        _viewModel.RunSessionSave = work =>
+        {
+            saves++;
+            return Task.Run(work);
+        };
+
+        using (var purge = host.SessionStore.TryBeginPurge())
+        {
+            Assert.NotNull(purge);
+
+            _viewModel.IsRecording = true;
+
+            Assert.Equal(0, saves);
+            Assert.False(_viewModel.IsStartingRun);
+            Assert.False(_viewModel.IsLogging);
+            Assert.False(LoggingManager.Instance.Active);
+            Assert.Empty(_device.Commands);
+            Assert.Contains(_viewModel.NotificationList, n => n.Message == DaqifiViewModel.RecordingWaitsForDeleteAllMessage);
+        }
+    }
+
+    /// <summary>
     /// The test thread as a UI thread: continuations posted to it wait in a queue until the test
     /// pumps them, as Avalonia's dispatcher runs them in the app.
     /// </summary>
