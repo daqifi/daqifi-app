@@ -124,17 +124,29 @@ public sealed class MdnsWifiDiscoveryTests
     }
 
     [Fact]
-    public async Task A_broadcast_failure_still_fails_the_pass_and_ends_the_mdns_browse()
+    public async Task A_board_found_by_mdns_is_kept_when_the_broadcast_pass_fails()
+    {
+        // The mDNS browse listens to the end of its window, as a real one does: the broadcast failure
+        // must not cut it short.
+        var mdns = new ScriptedFinder(MdnsRecord) { RunUntilCancelled = true };
+        using var finder = new RecentWifiDeviceFinder(
+            new ScriptedFinder { Failure = new SocketException((int)SocketError.AddressAlreadyInUse) }, [], NoProbe, mdns);
+
+        var found = await finder.DiscoverAsync(Pass);
+
+        Assert.Same(MdnsRecord, Assert.Single(found));
+    }
+
+    [Fact]
+    public async Task A_broadcast_failure_fails_the_pass_when_no_path_found_a_device()
     {
         var broadcastFailure = new SocketException((int)SocketError.AddressAlreadyInUse);
-        var mdns = new ScriptedFinder(MdnsRecord) { RunUntilCancelled = true };
-        using var finder = new RecentWifiDeviceFinder(new ScriptedFinder { Failure = broadcastFailure }, [], NoProbe, mdns);
+        using var finder = new RecentWifiDeviceFinder(
+            new ScriptedFinder { Failure = broadcastFailure }, [], NoProbe, new ScriptedFinder { RunUntilCancelled = true });
 
-        // An infinite window: only the broadcast failure can end the browse.
-        var thrown = await Assert.ThrowsAsync<SocketException>(() => finder.DiscoverAsync(Timeout.InfiniteTimeSpan));
+        var thrown = await Assert.ThrowsAsync<SocketException>(() => finder.DiscoverAsync(Pass));
 
         Assert.Same(broadcastFailure, thrown);
-        Assert.Equal(1, mdns.Passes);
     }
 
     [Fact]
@@ -168,6 +180,31 @@ public sealed class MdnsWifiDiscoveryTests
                 Assert.Equal(
                     [OtherMdnsRecord.SerialNumber, MdnsRecord.SerialNumber],
                     viewModel.AvailableWiFiDevices.Select(d => d.DeviceSerialNo).Order());
+            }
+        }
+        finally
+        {
+            viewModel.Close();
+        }
+    }
+
+    [Fact]
+    public void The_connect_dialog_lists_two_mdns_boards_that_advertise_no_serial_number()
+    {
+        // Core gives an empty serial number when the TXT record has no "sn", and an mDNS record never
+        // has a MAC address. The two boards differ only by address.
+        var first = new DeviceInfo { Name = "a", SerialNumber = "", IpAddress = IPAddress.Parse("192.168.1.60"), Port = 9760, ConnectionType = ConnectionType.Wifi };
+        var second = new DeviceInfo { Name = "b", SerialNumber = "", IpAddress = IPAddress.Parse("192.168.1.61"), Port = 9760, ConnectionType = ConnectionType.Wifi };
+        var (viewModel, _) = DialogWith(broadcast: new ScriptedFinder(), mdns: new ScriptedFinder(first, second));
+        try
+        {
+            InvokePrivate(viewModel, "StartWiFiDiscovery");
+
+            Assert.True(WaitUntil(() => { lock (viewModel) { return viewModel.AvailableWiFiDevices.Count == 2; } }),
+                "The two mDNS boards without a serial number were never both listed.");
+            lock (viewModel)
+            {
+                Assert.Equal(["192.168.1.60", "192.168.1.61"], viewModel.AvailableWiFiDevices.Select(d => d.IpAddress).Order());
             }
         }
         finally

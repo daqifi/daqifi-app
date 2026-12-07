@@ -35,6 +35,11 @@ namespace Daqifi.Desktop.Device.WiFiDevice;
 /// broadcast reply is the record to keep when both find the same board.
 /// </para>
 /// <para>
+/// The reverse holds too: when the broadcast pass fails, the probes and the mDNS browse still run
+/// to the end of the window, and the pass returns what they found. It fails with the broadcast
+/// error only when no path found a device.
+/// </para>
+/// <para>
 /// Core 2.0's <see cref="WifiDeviceFinder"/> has no way to add unicast targets to its pass, and
 /// its one unicast probe (<see cref="WifiDeviceFinder.ProbeTcpDataPortAsync(IPAddress, TimeSpan, CancellationToken)"/>)
 /// returns only the TCP port. So the probe is here, with Core's query bytes and Core's public
@@ -63,6 +68,9 @@ public sealed class RecentWifiDeviceFinder : IDeviceFinder
 
     /// <summary>Set when the first mDNS failure was logged, so a failing socket logs once and not on every pass.</summary>
     private int _mdnsFailureLogged;
+
+    /// <summary>The same, for a broadcast failure on a pass that another path still found devices on.</summary>
+    private int _broadcastFailureLogged;
 
     /// <summary>The devices this pass has announced through <see cref="DeviceDiscovered"/>.</summary>
     private readonly List<IDeviceInfo> _announced = [];
@@ -123,8 +131,29 @@ public sealed class RecentWifiDeviceFinder : IDeviceFinder
             {
                 broadcastResults = await _broadcastFinder.DiscoverAsync(timeout, cancellationToken).ConfigureAwait(false);
             }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                // The broadcast socket failed, but the probes and the mDNS browse are separate paths:
+                // let them finish their window and keep what they found, so a board that one of them
+                // reached is still connectable. Only a pass that found nothing on any path fails, so
+                // the dialog still gives up when WiFi discovery cannot work at all (issue #290).
+                var unicast = await Task.WhenAll(probes).ConfigureAwait(false);
+                var others = Merge([], unicast.Concat(await browse.ConfigureAwait(false)));
+                if (others.Count == 0)
+                {
+                    throw;
+                }
+
+                if (Interlocked.Exchange(ref _broadcastFailureLogged, 1) == 0)
+                {
+                    AppLogger.Instance.Warning(ex, "WiFi broadcast discovery failed. The devices found by mDNS or unicast are still listed.");
+                }
+
+                return others;
+            }
             catch
             {
+                // Cancelled by the caller.
                 await probesEnd.CancelAsync().ConfigureAwait(false);
                 await Task.WhenAll(probes).ConfigureAwait(false);
                 await browse.ConfigureAwait(false);

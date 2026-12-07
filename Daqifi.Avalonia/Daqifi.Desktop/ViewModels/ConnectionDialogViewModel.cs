@@ -582,7 +582,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
             {
                 Interval = _wifiScanInterval,
                 PassTimeout = _wifiPassTimeout,
-                IdentitySelector = static device => WifiDeviceKey(device.SerialNumber, device.MacAddress) ?? string.Empty,
+                IdentitySelector = static device => WifiDeviceKey(device) ?? string.Empty,
                 Progress = new PassReportSink(report =>
                 {
                     if (report.Outcome == DiscoveryPassOutcome.Completed && ReferenceEquals(finder, _wifiFinder))
@@ -1242,14 +1242,14 @@ public partial class ConnectionDialogViewModel : ObservableObject
     {
         try
         {
-            var key = WifiDeviceKey(e.DeviceInfo.SerialNumber, e.DeviceInfo.MacAddress);
+            var key = WifiDeviceKey(e.DeviceInfo);
             if (key is null) { return; }
 
             _marshalToUiThread(() =>
             {
                 if (!ReferenceEquals(sender, _wifiFinder)) { return; }
 
-                var listed = AvailableWiFiDevices.FirstOrDefault(d => WifiDeviceKey(d.DeviceSerialNo, d.MacAddress) == key);
+                var listed = AvailableWiFiDevices.FirstOrDefault(d => WifiDeviceKey(d) == key);
                 if (listed == null) { return; }
 
                 AvailableWiFiDevices.Remove(listed);
@@ -1388,8 +1388,8 @@ public partial class ConnectionDialogViewModel : ObservableObject
             // list outlives a single scan — StartWiFiDiscovery's clear fires on scan recreate, not per
             // pass, so a device listed by the previous scan is still here when the next one finds it
             // again. (issue #621)
-            var key = WifiDeviceKey(wifiDevice.DeviceSerialNo, wifiDevice.MacAddress);
-            if (AvailableWiFiDevices.Any(d => WifiDeviceKey(d.DeviceSerialNo, d.MacAddress) == key)) return;
+            var key = WifiDeviceKey(wifiDevice);
+            if (AvailableWiFiDevices.Any(d => WifiDeviceKey(d) == key)) return;
             AvailableWiFiDevices.Add(wifiDevice);
             AfterDeviceListsChanged();
         });
@@ -1397,13 +1397,21 @@ public partial class ConnectionDialogViewModel : ObservableObject
 
     /// <summary>
     /// The key the WiFi tab lists a board by: its serial number, which a broadcast reply and an mDNS
-    /// record both carry (issue #333). The MAC address only for a reply with no serial number, and
-    /// <c>null</c> when there is neither.
+    /// record both carry (issue #333). The MAC address for a reply with no serial number, then the
+    /// address and port (an mDNS record whose TXT has no serial number has no MAC address either),
+    /// and <c>null</c> when there is none of them.
     /// </summary>
-    internal static string? WifiDeviceKey(string? serialNumber, string? macAddress) =>
+    private static string? WifiDeviceKey(string? serialNumber, string? macAddress, string? endpoint) =>
         !string.IsNullOrWhiteSpace(serialNumber) ? "sn:" + serialNumber.Trim().ToUpperInvariant()
         : !string.IsNullOrWhiteSpace(macAddress) ? "mac:" + macAddress.Trim().ToLowerInvariant()
+        : !string.IsNullOrWhiteSpace(endpoint) ? "ep:" + endpoint
         : null;
+
+    private static string? WifiDeviceKey(CoreDeviceInfo device) =>
+        WifiDeviceKey(device.SerialNumber, device.MacAddress, device.IpAddress is null ? null : $"{device.IpAddress}:{device.Port}");
+
+    private static string? WifiDeviceKey(DaqifiStreamingDevice device) =>
+        WifiDeviceKey(device.DeviceSerialNo, device.MacAddress, string.IsNullOrWhiteSpace(device.IpAddress) ? null : $"{device.IpAddress}:{device.Port}");
 
     // @port: Daqifi.Desktop.ViewModels.ConnectionDialogViewModel.Close
     public void Close()
