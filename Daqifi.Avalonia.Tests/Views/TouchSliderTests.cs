@@ -15,13 +15,12 @@ namespace Daqifi.Avalonia.Tests.Views;
 /// makes for each touch, and writes to a real <see cref="ProfileDevice"/> only when the gesture says
 /// the slider value must move, the way the slider does. The track is 300 px wide and holds the ten
 /// stops of a 1000 Hz profile, so 10 Hz is at x = 100 and 50 Hz is at x = 167. The second half reads
-/// <c>ProfilesMobileView.axaml</c>: this test project cannot host an Avalonia control (no lifetime),
-/// so the sliders that must use the behaviour are guarded as markup.
+/// the phone views: this test project cannot host an Avalonia control (no lifetime), so the
+/// sliders that must use the behaviour are guarded as markup.
 /// </para>
 /// </summary>
 public sealed class TouchSliderTests
 {
-    private const string View = "Daqifi.Avalonia/Views/Mobile/ProfilesMobileView.axaml";
     private const double TrackWidth = 300;
     private const double LockDistance = 5;
 
@@ -129,20 +128,23 @@ public sealed class TouchSliderTests
         Assert.Equal(expected, TouchSlider.ValueAt(raw, minimum, tick, snap), 6);
 
     /// <summary>
-    /// Both FREQ sliders in the Profiles drawer (the edit card and the new-profile form) are in the
-    /// drawer's scroll, so both must decide the direction first.
+    /// Every slider on a phone page that scrolls must decide the direction first: both FREQ sliders
+    /// in the Profiles drawer (the edit card and the new-profile form), and the PWM duty-cycle
+    /// slider in the Channels pane, where a swipe changed the duty cycle of a live output.
     /// </summary>
-    [Fact]
-    public void Every_slider_in_the_profiles_drawer_is_scroll_safe()
+    [Theory]
+    [InlineData("Daqifi.Avalonia/Views/Mobile/ProfilesMobileView.axaml", 2)]
+    [InlineData("Daqifi.Avalonia/Views/Mobile/ChannelsMobileView.axaml", 1)]
+    public void Every_slider_in_a_scrolling_phone_view_is_scroll_safe(string view, int sliderCount)
     {
-        var root = XDocument.Parse(BindingFacts.Source(View)).Root!;
+        var root = XDocument.Parse(BindingFacts.Source(view)).Root!;
         XNamespace avalonia = "https://github.com/avaloniaui";
         Assert.Equal("using:Daqifi.Avalonia.Views.Mobile", root.Attribute(XNamespace.Xmlns + "mobile")?.Value);
         XNamespace mobile = "using:Daqifi.Avalonia.Views.Mobile";
 
         var sliders = root.Descendants(avalonia + "Slider").ToList();
 
-        Assert.Equal(2, sliders.Count);
+        Assert.Equal(sliderCount, sliders.Count);
         Assert.All(sliders, slider => Assert.Equal("True", slider.Attribute(mobile + "TouchSlider.ScrollSafe")?.Value));
     }
 }
