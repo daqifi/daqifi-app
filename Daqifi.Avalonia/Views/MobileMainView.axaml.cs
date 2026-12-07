@@ -423,15 +423,36 @@ public partial class MobileMainView : UserControl
         ShowSecondary(
             _channelsPage ??= BuildPage(
                 "Channels",
-                static () => new ChannelsMobileView { DataContext = new ChannelsPaneViewModel() }),
+                () => new ChannelsMobileView { DataContext = new ChannelsPaneViewModel(StreamHost) }),
             2);
 
     private void OnProfiles(object? sender, RoutedEventArgs e) =>
         ShowSecondary(
             _profilesPage ??= BuildPage(
                 "Profiles",
-                static () => new ProfilesMobileView { DataContext = new ProfilesPaneViewModel() }),
+                () => new ProfilesMobileView { DataContext = new ProfilesPaneViewModel(StreamHost) }),
             3);
+
+    /// <summary>
+    /// The Channels and Profiles tabs change a stream with no recording through the Stream tab's
+    /// shell, which stops it, applies the change and starts it again (#898).
+    /// </summary>
+    private IChannelSelectionHost StreamHost => _streamHost ??= new CurrentShellHost(() => StreamView.DataContext as IChannelSelectionHost);
+
+    private IChannelSelectionHost? _streamHost;
+
+    /// <summary>
+    /// Sends each call to the shell the Stream tab shows now. The tabs are built once, but the
+    /// Stream tab binds a new shell when it attaches again (#763). With no shell, no stream runs.
+    /// </summary>
+    private sealed class CurrentShellHost(Func<IChannelSelectionHost?> current) : IChannelSelectionHost
+    {
+        public bool IsPreviewRunning => current()?.IsPreviewRunning == true;
+
+        public void RestartPreview(Action applyChange) => current()?.RestartPreview(applyChange);
+
+        public void StopRecording() => current()?.StopRecording();
+    }
 
     /// <summary>
     /// Build a projected pane, or a placeholder if its shared ViewModel fails to
