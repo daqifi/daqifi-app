@@ -22,6 +22,7 @@
 # Usage:   ./run.sh [out-dir]
 #          ./run.sh --determinism [out-dir]          # 5 runs by default
 #          DETERMINISM_RUNS=10 ./run.sh --determinism [out-dir]
+#          DETERMINISM_PARALLEL=5 ./run.sh --determinism [out-dir]   # runs side by side
 #          ./run.sh --check-baseline [out-dir]       # capture once, diff vs the manifest
 #          ./run.sh --check-captured <capture-dir>   # diff an EXISTING capture, no capture
 #
@@ -141,12 +142,33 @@ AVALONIA_CSPROJ="$HERE/AvaloniaCapture/AvaloniaCapture.csproj"
 # would move desktop-6 and desktop-min-6. A global property also reaches the
 # referenced Daqifi.Avalonia project, which is where AppVersion reads it, and
 # SourceLink cannot overwrite a global property.
+#
+# NO_BUILD=1 adds --no-build. --determinism sets it after building ONCE (build_capture),
+# because N runs of the same binary are the whole point of that mode, and letting each
+# run re-check the build costs an MSBuild evaluation per run and lets runs started side
+# by side race each other over obj/. The build uses the same properties as the run, so
+# the bytes are the ones a plain `dotnet run` would have produced.
+NO_BUILD=0
+build_capture() {
+  local csproj="$1" log="$OUT/.build.log"
+  echo "== build =="
+  if ! "$DOTNET" build "$(to_native "$csproj")" -c Release -p:SourceRevisionId=capture \
+        >"$log" 2>&1; then
+    tail -n 40 "$log" >&2
+    echo "!! build failed (see $log)" >&2
+    return 1
+  fi
+  NO_BUILD=1
+}
+
 run_capture() {
   local label="$1" csproj="$2" dir="$3" log="$OUT/.capture-$1.log"
+  local -a no_build=()
+  [ "$NO_BUILD" = 1 ] && no_build=(--no-build)
   mkdir -p "$dir"
   echo "== $label =="
   if ! "$DOTNET" run --project "$(to_native "$csproj")" -c Release -p:SourceRevisionId=capture \
-        -- "$(to_native "$dir")" >"$log" 2>&1; then
+        ${no_build[@]+"${no_build[@]}"} -- "$(to_native "$dir")" >"$log" 2>&1; then
     grep -E '\[OK\]|\[FAIL\]|\[SKIP\]|\[INFO\]|\[WARN\]|done' "$log" || true
     echo "!! $label failed (see $log)" >&2
     return 1
@@ -334,13 +356,43 @@ if [ "$MODE" = "determinism" ]; then
     exit 1
   fi
 
+  parallel="${DETERMINISM_PARALLEL:-1}"
+  case "$parallel" in
+    ''|*[!0-9]*|0) echo "DETERMINISM_PARALLEL must be a whole number >= 1 (got '$parallel')" >&2
+                   exit 1 ;;
+  esac
+
   clean_dirs "$OUT/determinism"
-  echo "== determinism ($runs runs of the Avalonia leg, byte-compared) =="
+  echo "== determinism ($runs runs of the Avalonia leg, $parallel at a time, byte-compared) =="
+  build_capture "$AVALONIA_CSPROJ"
+  # Up to $parallel runs at once, each a separate process into its own directory. Their
+  # status lines are buffered per run and printed in run order once all have finished,
+  # so the log reads the same as a serial one. Every run's exit code is collected before
+  # anything is compared: one failed run fails the mode, exactly as it did serially.
+  #
+  # Side by side is a HARDER test than one after another, not a weaker one: the runs
+  # contend for the CPU, which is the condition that made the settle loop lose its race
+  # before (#278/#297). A capture that is only deterministic on an idle host is not
+  # deterministic.
+  failed_runs=()
   i=1
   while [ "$i" -le "$runs" ]; do
-    run_capture "determinism-$i" "$AVALONIA_CSPROJ" "$OUT/determinism/r$i"
-    i=$((i + 1))
+    batch=()
+    while [ "$i" -le "$runs" ] && [ "${#batch[@]}" -lt "$parallel" ]; do
+      run_capture "determinism-$i" "$AVALONIA_CSPROJ" "$OUT/determinism/r$i" \
+        >"$OUT/.summary-$i.txt" 2>&1 &
+      batch+=("$i:$!")
+      i=$((i + 1))
+    done
+    for entry in "${batch[@]}"; do
+      if ! wait "${entry#*:}"; then failed_runs+=("${entry%%:*}"); fi
+    done
   done
+  for ((n = 1; n <= runs; n++)); do cat "$OUT/.summary-$n.txt"; done
+  if [ "${#failed_runs[@]}" -ne 0 ]; then
+    echo "!! determinism: run(s) ${failed_runs[*]} failed to capture, see the lines above" >&2
+    exit 1
+  fi
 
   # A comparison of nothing must never read as success — the same failure pixdiff.py
   # guards against. Checked ONCE, here, rather than inside the pairwise comparison: an

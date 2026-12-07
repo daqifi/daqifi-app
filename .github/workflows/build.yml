@@ -157,14 +157,16 @@ jobs:
           set -euo pipefail
           tree=$(git rev-parse 'HEAD^{tree}')
           echo "queue entry ${GITHUB_SHA} has tree ${tree}"
-          # The six required checks (.github/merge-queue/README.md). The script also
-          # refuses any run in which a job other than this one did not succeed.
+          # The six required checks (.github/merge-queue/README.md), plus the one
+          # job a required check carries (headlessbench). The script also refuses any
+          # run in which a job other than this one did not succeed.
           python3 .github/scripts/merge_queue_reuse.py \
             --repo "${GITHUB_REPOSITORY}" --tree "${tree}" \
             --workflow-path .github/workflows/build.yml \
             --skip-job "Merge-queue reuse check" \
             --required "CI script self-tests" \
             --required "Library + Desktop head + capture harness" \
+            --required "HeadlessBench scripted states" \
             --required "Desktop head on macOS" \
             --required "Android head" \
             --required "iOS head" \
@@ -264,9 +266,10 @@ jobs:
       # succeed is how a gate arrives broken. That is its own change, with its own
       # evidence.
       #
-      # tools/system-test/HeadlessBench is compiled here for the same reason, and since
-      # #304 it is also RUN — but only its `--scripted` states, in the step below. Its
-      # hardware rows cannot run on any runner: they drive a real DAQiFi board over serial.
+      # tools/system-test/HeadlessBench is restored here (so this job's lock-file checks
+      # cover it) but compiled and RUN in the headlessbench job below, which runs beside
+      # this one rather than after its test suite. Only its `--scripted` states run: its
+      # hardware rows drive a real DAQiFi board over serial, which no runner has.
       # What a compile buys on its own is the thing the rig was missing while it sat
       # untracked (#254): it reaches deep into the app's internals — DaqifiViewModel,
       # ConnectionDialogViewModel.ConnectManualSerialCommand, LoggingManager.Subscribe,
@@ -281,8 +284,6 @@ jobs:
           dotnet build Daqifi.Avalonia.Desktop/Daqifi.Avalonia.Desktop.csproj \
             -c Release --no-restore
           dotnet build tools/parity-audit/AvaloniaCapture/AvaloniaCapture.csproj \
-            -c Release --no-restore
-          dotnet build tools/system-test/HeadlessBench/HeadlessBench.csproj \
             -c Release --no-restore
 
       # Runs BEFORE the suite, because it is the one #210 invariant the suite cannot
@@ -334,6 +335,106 @@ jobs:
           print(f"{passed}/{total} tests passed")
           PY
 
+      - name: Upload dependency graphs
+        uses: actions/upload-artifact@v7
+        with:
+          name: assets-desktop
+          path: '**/obj/project.assets.json'
+          if-no-files-found: error
+
+      # THE CANONICAL COPY OF THIS CHECK — the android and ios jobs run the same thing
+      # against their own heads and point back here.
+      #
+      # Everything above only sees drift that a PLAIN restore reacts to, and a plain
+      # restore that finds a CONSISTENT lock file leaves it byte-for-byte alone. NuGet
+      # compares ids case-insensitively when deciding that, so a lock file whose entries
+      # are merely SPELLED differently from what a fresh derivation produces is
+      # "consistent": it satisfies locked mode, survives the check above, and stays stale
+      # indefinitely. Nothing in this repo could see that class of difference before.
+      #
+      # #106 is what it cost. The vendored project's key sat as `Oxyplot.Avalonia` in
+      # four of the five lock files that carry it, while a macOS restore derived
+      # `oxyplot.avalonia`. So every Mac contributor who ran --force-evaluate — which the
+      # error text above tells them to run, and which .github/scripts/refresh_lock_files.sh
+      # runs on every project — got a one-line diff out of an untouched tree and had to
+      # know to throw it away.
+      #
+      # The cause was a case-only mismatch between the vendored project's PackageId and
+      # its project name, which macOS and Linux resolved differently; removing it is the
+      # other half of #106. This check is what proves that stayed fixed: the derivation
+      # now runs on BOTH hosts (here and the android job on ubuntu, the ios job on
+      # macOS), so a key that is host-dependent again fails on one of them.
+      #
+      # It runs LAST and does not replace the restore above, because --force-evaluate
+      # also overrides RestoreLockedMode — this is a staleness check, not a substitute
+      # for the drift gate.
+      - name: Lock files must equal a from-scratch derivation
+        run: |
+          set -euo pipefail
+          dotnet restore Daqifi.Avalonia/Daqifi.Avalonia.csproj --force-evaluate
+          dotnet restore Daqifi.Avalonia.Desktop/Daqifi.Avalonia.Desktop.csproj --force-evaluate
+          # Listed in its own right: a --force-evaluate restore walks project references
+          # DOWNWARDS, so restoring Daqifi.Avalonia never reaches the test project that
+          # references it. Without this line Daqifi.Avalonia.Tests/packages.lock.json is
+          # the one lock file in the repo no job derives from scratch.
+          dotnet restore Daqifi.Avalonia.Tests/Daqifi.Avalonia.Tests.csproj --force-evaluate
+          dotnet restore tools/parity-audit/AvaloniaCapture/AvaloniaCapture.csproj \
+            --force-evaluate
+          dotnet restore tools/system-test/HeadlessBench/HeadlessBench.csproj \
+            --force-evaluate
+          if ! git diff --quiet -- '**/packages.lock.json'; then
+            echo "::error::a from-scratch restore derives lock files different from the" \
+                 "committed ones. They are stale rather than drifted, which is why every" \
+                 "other check passed. Regenerate with .github/scripts/refresh_lock_files.sh" \
+                 "and commit the result."
+            # The full diff, not --stat. A staleness failure is usually a handful of
+            # lines and the CONTENT is the whole diagnosis — a file name alone leaves
+            # the reader to re-derive it locally, on a host that may not reproduce it.
+            git diff -- '**/packages.lock.json'
+            exit 1
+          fi
+          echo "lock files match a from-scratch derivation"
+
+  # The HeadlessBench `--scripted` states (#304), split out of the desktop job on
+  # 2026-12-07. There they ran AFTER the unit suite on the same runner, which put 111 s
+  # of serial rig time on the critical path of every run: the desktop job took 4.4 min
+  # at p50, and was the last job to finish. Here they run beside it. Linux runners are
+  # not the scarce resource (see the macos job), so this job rebuilds what it needs
+  # rather than waiting for the desktop job's output.
+  #
+  # NOT a required check by name, so the six required checks in
+  # .github/merge-queue/README.md are unchanged. It gates through one instead: the
+  # Avalonia version lockstep job needs this job and FAILS, not skips, unless it
+  # passed. A skipped required check reports as a pass, so a gate that merely
+  # skipped would let a red rig merge.
+  headlessbench:
+    name: HeadlessBench scripted states
+    needs: queue-reuse
+    # See the queue-reuse job: `!cancelled()`, never the implicit `success()`.
+    if: ${{ !cancelled() && needs.queue-reuse.outputs.reuse != 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # Same SDK resolution as the desktop job, and no package cache, for the reasons
+      # given there.
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      # Locked restore of the one project this job builds. The desktop job restores it
+      # too and owns every lock-file check on it; this restore is locked as well
+      # (Directory.Build.props), so a drifted lock file fails here just the same.
+      - name: Restore
+        run: dotnet restore tools/system-test/HeadlessBench/HeadlessBench.csproj
+
+      # The compile gate the desktop job's Build note describes: the rig reaches into
+      # non-public app internals, so a member deleted from the app breaks this build.
+      - name: Build
+        run: |
+          dotnet build tools/system-test/HeadlessBench/HeadlessBench.csproj \
+            -c Release --no-restore
+
       # The system-test rig's T1 rows, RUN rather than merely compiled (#304). Until now
       # everything HeadlessBench checks lived on one bench Mac and CI could only say that it
       # still built — see the note on the Build step above. The ten `--scripted` states open
@@ -365,16 +466,58 @@ jobs:
       # out of every run, so a state whose Step stopped being reached would still write a
       # file with a record in it and pass a "not empty" test. This is the same defect the
       # rig itself exists to catch, one level up (Qodo round 1 on #324).
+      #
+      # The states run IN PARALLEL, one process each, and that is safe for the reason the
+      # paragraph above gives: each process has its own --out, and the rig points
+      # DAQIFI_DATA_DIR inside it, so no two states share a file. Serially they took 111 s
+      # (2026-12-06, run 47687992051), 27 s of it session-name-box alone; four at a time,
+      # longest first, the step is bounded by that one state. Every state's log is still
+      # printed whole, in its own group, after all of them finish.
       - name: Run the HeadlessBench --scripted states
+        env:
+          OUT: ${{ runner.temp }}/headlessbench
+          LOGS: ${{ runner.temp }}/headlessbench-logs
         run: |
           set -euo pipefail
-          for state in sessions-500 session-10h export-readonly sd-empty drop-mid-stream disconnect-mid-stream mode-change-mid-session name-refused session-name-box session-id-reuse session-list-keys legend-chip-trim first-live-trace; do
-            echo "::group::--scripted ${state}"
+          # Longest first (durations from the serial run above), so the 27 s state starts
+          # at once instead of last.
+          states=(session-name-box mode-change-mid-session session-list-keys session-10h
+                  first-live-trace session-id-reuse disconnect-mid-stream drop-mid-stream
+                  legend-chip-trim name-refused sd-empty sessions-500 export-readonly)
+          mkdir -p "${OUT}" "${LOGS}"
+          export OUT LOGS
+          # xargs's own exit status is not trusted: each state writes its exit code to a
+          # file, and a state with no file is a state that never ran. The single quotes
+          # are deliberate: $1, OUT and LOGS expand in the child shell, not here.
+          # shellcheck disable=SC2016
+          printf '%s\n' "${states[@]}" | xargs -P 4 -I{} bash -c '
+            started=$(date +%s)
+            rc=0
             dotnet run --project tools/system-test/HeadlessBench/HeadlessBench.csproj \
-              -c Release --no-build -- \
-              --scripted "${state}" --out "${RUNNER_TEMP}/headlessbench/${state}"
+              -c Release --no-build -- --scripted "$1" --out "${OUT}/$1" \
+              >"${LOGS}/$1.log" 2>&1 || rc=$?
+            echo "${rc} $(( $(date +%s) - started ))" >"${LOGS}/$1.rc"' _ {} || true
+          failed=()
+          for state in "${states[@]}"; do
+            echo "::group::--scripted ${state}"
+            cat "${LOGS}/${state}.log" 2>/dev/null || true
             echo "::endgroup::"
+            if [ ! -f "${LOGS}/${state}.rc" ]; then
+              echo "::error::'${state}' never ran: it wrote no exit code."
+              failed+=("${state}")
+              continue
+            fi
+            read -r rc seconds <"${LOGS}/${state}.rc"
+            echo "${state}: exit ${rc} after ${seconds} s"
+            if [ "${rc}" != 0 ]; then
+              echo "::error::'${state}' exited ${rc}. Its log is in the group above."
+              failed+=("${state}")
+            fi
           done
+          if [ "${#failed[@]}" -ne 0 ]; then
+            echo "::error::${#failed[@]} state(s) failed: ${failed[*]}"
+            exit 1
+          fi
           python3 - "${RUNNER_TEMP}/headlessbench" <<'PY'
           import json, pathlib, sys
 
@@ -457,65 +600,6 @@ jobs:
           path: ${{ runner.temp }}/headlessbench
           if-no-files-found: ignore
 
-      - name: Upload dependency graphs
-        uses: actions/upload-artifact@v7
-        with:
-          name: assets-desktop
-          path: '**/obj/project.assets.json'
-          if-no-files-found: error
-
-      # THE CANONICAL COPY OF THIS CHECK — the android and ios jobs run the same thing
-      # against their own heads and point back here.
-      #
-      # Everything above only sees drift that a PLAIN restore reacts to, and a plain
-      # restore that finds a CONSISTENT lock file leaves it byte-for-byte alone. NuGet
-      # compares ids case-insensitively when deciding that, so a lock file whose entries
-      # are merely SPELLED differently from what a fresh derivation produces is
-      # "consistent": it satisfies locked mode, survives the check above, and stays stale
-      # indefinitely. Nothing in this repo could see that class of difference before.
-      #
-      # #106 is what it cost. The vendored project's key sat as `Oxyplot.Avalonia` in
-      # four of the five lock files that carry it, while a macOS restore derived
-      # `oxyplot.avalonia`. So every Mac contributor who ran --force-evaluate — which the
-      # error text above tells them to run, and which .github/scripts/refresh_lock_files.sh
-      # runs on every project — got a one-line diff out of an untouched tree and had to
-      # know to throw it away.
-      #
-      # The cause was a case-only mismatch between the vendored project's PackageId and
-      # its project name, which macOS and Linux resolved differently; removing it is the
-      # other half of #106. This check is what proves that stayed fixed: the derivation
-      # now runs on BOTH hosts (here and the android job on ubuntu, the ios job on
-      # macOS), so a key that is host-dependent again fails on one of them.
-      #
-      # It runs LAST and does not replace the restore above, because --force-evaluate
-      # also overrides RestoreLockedMode — this is a staleness check, not a substitute
-      # for the drift gate.
-      - name: Lock files must equal a from-scratch derivation
-        run: |
-          set -euo pipefail
-          dotnet restore Daqifi.Avalonia/Daqifi.Avalonia.csproj --force-evaluate
-          dotnet restore Daqifi.Avalonia.Desktop/Daqifi.Avalonia.Desktop.csproj --force-evaluate
-          # Listed in its own right: a --force-evaluate restore walks project references
-          # DOWNWARDS, so restoring Daqifi.Avalonia never reaches the test project that
-          # references it. Without this line Daqifi.Avalonia.Tests/packages.lock.json is
-          # the one lock file in the repo no job derives from scratch.
-          dotnet restore Daqifi.Avalonia.Tests/Daqifi.Avalonia.Tests.csproj --force-evaluate
-          dotnet restore tools/parity-audit/AvaloniaCapture/AvaloniaCapture.csproj \
-            --force-evaluate
-          dotnet restore tools/system-test/HeadlessBench/HeadlessBench.csproj \
-            --force-evaluate
-          if ! git diff --quiet -- '**/packages.lock.json'; then
-            echo "::error::a from-scratch restore derives lock files different from the" \
-                 "committed ones. They are stale rather than drifted, which is why every" \
-                 "other check passed. Regenerate with .github/scripts/refresh_lock_files.sh" \
-                 "and commit the result."
-            # The full diff, not --stat. A staleness failure is usually a handful of
-            # lines and the CONTENT is the whole diagnosis — a file name alone leaves
-            # the reader to re-derive it locally, on a host that may not reproduce it.
-            git diff -- '**/packages.lock.json'
-            exit 1
-          fi
-          echo "lock files match a from-scratch derivation"
 
   macos:
     name: Desktop head on macOS
@@ -777,6 +861,15 @@ jobs:
       # taste: two runs miss a 50/50 per-run flip half the time, five miss it ~6% of
       # the time. DETERMINISM_RUNS raises it when someone is chasing a flake.
       #
+      # The five run SIDE BY SIDE (DETERMINISM_PARALLEL), from one build. One after
+      # another they took 147 s of this job's 235 s (2026-12-06, run 47687992051), run 1
+      # alone 41 s because it also rebuilt the harness. A run is light on CPU (about 0.65
+      # of a core), so five fit on this runner's three cores. Contention is the point
+      # rather than a risk to it: the settle-loop races above lost under CPU load
+      # (#278/#297), so runs that agree while competing for the CPU are stronger
+      # evidence than runs that agreed on an idle machine. A run that fails to capture
+      # still fails the step, and the screen count below must still be 40.
+      #
       # This step asserts NOTHING about cross-machine reproducibility: it compares this
       # runner against itself. That is deliberate, and it is also why it has to come
       # first — the baseline step below is the one that compares this runner against
@@ -804,6 +897,8 @@ jobs:
           # cannot be hoisted to a job-level `env:`, because the `runner` context is
           # not available there; only steps can read `runner.temp`.
           PARITY_OUT: ${{ runner.temp }}/parity-audit
+          # See the note above the step: the five runs go side by side.
+          DETERMINISM_PARALLEL: '5'
         run: |
           set -euo pipefail
           bash tools/parity-audit/run.sh --determinism "${PARITY_OUT}"
@@ -964,6 +1059,12 @@ jobs:
             cp "${log}" "${dest}/${name#.}"
             found=$((found + 1))
           done
+          # The one build before the runs (run.sh's build_capture). A build failure
+          # stops the mode before any run starts, so its log is the only one there is.
+          if [ -e "${PARITY_OUT}/.build.log" ]; then
+            cp "${PARITY_OUT}/.build.log" "${dest}/build.log"
+            found=$((found + 1))
+          fi
 
           # This step is the one place that knows run.sh's log naming, so a rename
           # there must not quietly produce a plausible-looking artifact with the logs
@@ -1460,14 +1561,31 @@ jobs:
     # invisible when looking at any single project. iOS is in this list because it pins
     # Avalonia.iOS by hand; a head whose graph nobody uploads is a head this gate does
     # not actually cover.
-    needs: [desktop, android, ios]
+    #
+    # It also needs headlessbench, but for a different reason: that job is not a
+    # required check by name, and this one carries it (see the note on that job).
+    needs: [desktop, android, ios, headlessbench]
     # Explicit results rather than the implicit `success()`, which also looks at the
     # skipped queue-reuse job further up the chain. Skipped here when the heads were
-    # skipped by a verified reuse, and when any head failed (as before).
+    # skipped by a verified reuse, and when any head failed (as before). headlessbench
+    # is deliberately NOT in this condition: a failed headlessbench must turn this
+    # required check RED, and a job skipped by its `if:` reports as a pass.
     if: >-
       ${{ !cancelled() && needs.desktop.result == 'success'
           && needs.android.result == 'success' && needs.ios.result == 'success' }}
     steps:
+      - name: HeadlessBench scripted states must have passed
+        env:
+          RESULT: ${{ needs.headlessbench.result }}
+        run: |
+          if [ "${RESULT}" != "success" ]; then
+            echo "::error::the HeadlessBench scripted states job finished '${RESULT}'," \
+                 "not 'success'. This required check carries that job's verdict, so it" \
+                 "fails too. The cause is in that job's log, not this one."
+            exit 1
+          fi
+          echo "HeadlessBench scripted states: ${RESULT}"
+
       - uses: actions/checkout@v7
 
       # One directory PER ARTIFACT (which is what omitting merge-multiple gets you),
@@ -1509,10 +1627,11 @@ jobs:
   # time to a green PR.
   record-tree:
     name: Record the green tree
-    needs: [scripts, desktop, macos, android, ios, avalonia-graph]
+    needs: [scripts, desktop, headlessbench, macos, android, ios, avalonia-graph]
     if: >-
       ${{ github.event_name == 'pull_request' && !cancelled()
           && needs.scripts.result == 'success' && needs.desktop.result == 'success'
+          && needs.headlessbench.result == 'success'
           && needs.macos.result == 'success' && needs.android.result == 'success'
           && needs.ios.result == 'success' && needs.avalonia-graph.result == 'success' }}
     runs-on: ubuntu-latest

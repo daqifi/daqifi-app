@@ -1,0 +1,48 @@
+name: Re-run starved macOS jobs
+
+# GitHub sometimes never gives a macOS job a runner: it waits, then GitHub cancels it with
+# no runner and no steps, and the Build run fails for a reason that is not in the diff.
+# Over 2026-11-23..12-07 that was 20 of 319 green pull-request runs, and each waited a
+# median 18 min (worst 122) for a person to press re-run. This presses it.
+#
+# .github/scripts/rerun_starved_jobs.py decides, and it refuses anything else: a real
+# failure, a merge_group run, a superseded commit, a third attempt. Replayed over that
+# window it would have re-run 25 runs, 15 of them ones a person did re-run to green, and
+# none of the 33 with a real failure. See the script's docstring for every rule.
+#
+# Kill switch: set the repository variable CI_RERUN_STARVED to 'off'.
+#
+# Why workflow_run, and why that is safe here: this workflow runs from the DEFAULT branch
+# with a token that can re-run jobs, whoever opened the PR. It never checks out or runs
+# the PR's code: the checkout below is of the default branch, for the script only, and the
+# script reads run metadata through the API. A consequence: an edit to this file or the
+# script takes effect only once it is on main.
+on:
+  workflow_run:
+    workflows: [Build]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  rerun:
+    name: Re-run if a macOS job never got a runner
+    if: >-
+      ${{ github.event.workflow_run.event == 'pull_request'
+          && github.event.workflow_run.conclusion == 'failure'
+          && vars.CI_RERUN_STARVED != 'off' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Decide, and re-run the failed jobs if every rule holds
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: python3 .github/scripts/rerun_starved_jobs.py --repo "${GITHUB_REPOSITORY}" --run-id "${RUN_ID}"
