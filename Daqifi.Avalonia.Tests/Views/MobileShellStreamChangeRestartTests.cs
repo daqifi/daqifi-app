@@ -101,6 +101,52 @@ public sealed class MobileShellStreamChangeRestartTests : IDisposable
         AssertOneStopThenOneStart();
     }
 
+    /// <summary>
+    /// Review of PR #913: Core can park the enable behind another operation that starts when the
+    /// stream stops (a DEVICE LOGS listing, #780). The restart must wait for it and stream AI0 and
+    /// AI1, not start again with AI0 alone.
+    /// </summary>
+    [Fact]
+    public async Task A_channel_change_that_Core_parks_is_streamed_once_it_goes_out()
+    {
+        OnlyAi0Active();
+        StartStream();
+        var holding = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task? hold = null;
+        void HoldTheDevice()
+        {
+            if (hold != null || _shell.IsStreaming) { return; }   // only for this shell's stop
+            hold = _core.RunExclusiveAsync(async _ =>
+            {
+                holding.TrySetResult();
+                await release.Task.ConfigureAwait(false);
+            });
+            Assert.True(holding.Task.Wait(SendTimeout), "Arrangement: the device was not held.");
+        }
+
+        MobileShellViewModel.StreamingStopped += HoldTheDevice;
+        try
+        {
+            ChannelsTab.ToggleChannelCommand.Execute(AnalogTile(1));
+
+            Assert.NotNull(hold);
+            Assert.False(_shell.IsStreaming, "The stream started again before the change went out.");
+            Assert.StartsWith("Waiting for the device to take the channel change.", _shell.Status, StringComparison.Ordinal);
+        }
+        finally
+        {
+            MobileShellViewModel.StreamingStopped -= HoldTheDevice;
+            release.TrySetResult();
+            if (hold != null) { await hold.WaitAsync(SendTimeout); }
+        }
+
+        await WaitUntil(() => _shell.IsStreaming);
+        Assert.Equal([0, 1], ActiveAnalogIndexes());
+        Assert.Equal(["AI0", "AI1"], _shell.Series.Select(s => s.Name));
+        Assert.StartsWith("Streaming 2 channels @", _shell.Status, StringComparison.Ordinal);
+    }
+
     /// <summary>A tap that turns off the last input leaves the stream stopped and says why.</summary>
     [Fact]
     public void A_tap_that_turns_off_the_last_input_leaves_the_stream_stopped()
@@ -291,6 +337,16 @@ public sealed class MobileShellStreamChangeRestartTests : IDisposable
             .Select(c => c.Index)
             .OrderBy(i => i)
             .ToArray();
+
+    private static async Task WaitUntil(Func<bool> condition)
+    {
+        var deadline = DateTime.UtcNow + SendTimeout;
+        while (!condition())
+        {
+            Assert.True(DateTime.UtcNow < deadline, "Timed out waiting for the condition.");
+            await Task.Delay(20);
+        }
+    }
 
     private static int Occurrences(string text, string fragment)
     {

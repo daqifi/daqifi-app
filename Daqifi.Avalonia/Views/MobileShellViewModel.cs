@@ -502,16 +502,47 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// <remarks>
     /// A refused stop does not apply the change and says why. A change that leaves no input active
     /// leaves the stream stopped, and the start says to select a channel.
+    /// <para>
+    /// Core can park the change behind another operation (a DEVICE LOGS listing that the stop
+    /// starts, #780) and record it only when it goes out. The start then waits for it, so it streams
+    /// the new set and not the old one (review of PR #913).
+    /// </para>
     /// </remarks>
     public void RestartPreview(Action applyChange)
     {
         if (!((IChannelSelectionHost)this).IsPreviewRunning) { return; }
 
+        var device = _connected!;
         AppLogger.Instance.AddBreadcrumb("ui", "Changed the channels while streaming — restarting the stream");
-        if (!TryStopStreamForChange(_connected!, "The channels did not change")) { return; }
+        if (!TryStopStreamForChange(device, "The channels did not change")) { return; }
 
         applyChange();
-        StreamToggle();
+        if (device.WhenChannelChangesSentAsync().IsCompleted)
+        {
+            StreamToggle();
+            return;
+        }
+
+        Status = "Waiting for the device to take the channel change. Streaming starts when it does.";
+        _ = StartWhenChannelChangesSentAsync(device);
+    }
+
+    /// <summary>
+    /// Starts the stream once every channel change Core parked has gone out. A change made while
+    /// it waits is waited for too. Nothing starts when the device went away or a stream runs.
+    /// </summary>
+    private async Task StartWhenChannelChangesSentAsync(AbstractStreamingDevice device)
+    {
+        Task sent;
+        while (!(sent = device.WhenChannelChangesSentAsync()).IsCompleted)
+        {
+            await sent.ConfigureAwait(false);
+        }
+
+        PostToUiThread(() =>
+        {
+            if (ReferenceEquals(_connected, device) && !IsStreaming && !IsStartingStream) { StreamToggle(); }
+        });
     }
 
     /// <summary>A recording lasts as long as its stream, so ending it stops the stream.</summary>

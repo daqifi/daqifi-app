@@ -2925,6 +2925,29 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     private readonly Dictionary<(object Target, string Property), Task> _followUps = [];
 
     /// <summary>
+    /// Completes when every channel enable or disable that Core parked behind another operation has
+    /// gone out, or its follow-up gave up (<see cref="FollowParkedCommand{T}"/>). Already complete
+    /// when Core sent every change at once. Never faults.
+    /// </summary>
+    /// <remarks>
+    /// The phone restarts a stream around a channel change (#898). The restart must stream the new
+    /// set, so it waits for this before it reads which channels are active.
+    /// </remarks>
+    // Downstream-only: no upstream counterpart.
+    public Task WhenChannelChangesSentAsync()
+    {
+        lock (_followUps)
+        {
+            var pending = _followUps
+                .Where(followUp => followUp.Key.Property == ActiveProperty && !followUp.Value.IsCompleted)
+                .Select(followUp => followUp.Value)
+                .Distinct()
+                .ToList();
+            return pending.Count == 0 ? Task.CompletedTask : Task.WhenAll(pending);
+        }
+    }
+
+    /// <summary>
     /// How many parked commands Core sends when an exclusive operation ends. Core 2.0.0's private
     /// <c>OperationSerializer.MaxDeferredSendsPerFlush</c>; re-check it on a Core uptake.
     /// </summary>
