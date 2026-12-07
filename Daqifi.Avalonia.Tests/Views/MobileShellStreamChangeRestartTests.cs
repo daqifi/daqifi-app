@@ -32,7 +32,8 @@ public sealed class MobileShellStreamChangeRestartTests : IDisposable
     private static readonly TimeSpan SendTimeout = TimeSpan.FromSeconds(5);
 
     private readonly MobileShellViewModel _shell = new();
-    private readonly CapturingTransport _transport = new();
+    private readonly List<(CapturingTransport Transport, CoreStreamingDevice Core)> _boards = [];
+    private readonly CapturingTransport _transport;
     private readonly CoreStreamingDevice _core;
     private readonly ShellTestDevice _device;
     private ChannelsPaneViewModel? _channelsTab;
@@ -44,22 +45,31 @@ public sealed class MobileShellStreamChangeRestartTests : IDisposable
         _shell.PostToUiThread = action => action();
         _shell.WatchdogClock = new ManualClock();
 
-        _core = new TestCoreDevice("core", _transport, NullLogger.Instance);
-        _core.Connect();
-        _core.PopulateChannelsFromStatus(new DaqifiOutMessage
+        (_transport, _core, _device) = NewBoard(Serial);
+        _device.AdoptInto(_shell);
+        Assert.Equal(AnalogPorts, _shell.Channels.Count);
+    }
+
+    /// <summary>The app's device wrapper over a real Core device on a capturing transport.</summary>
+    private (CapturingTransport Transport, CoreStreamingDevice Core, ShellTestDevice Device) NewBoard(string serial)
+    {
+        var transport = new CapturingTransport();
+        var core = new TestCoreDevice("core", transport, NullLogger.Instance);
+        _boards.Add((transport, core));
+        core.Connect();
+        core.PopulateChannelsFromStatus(new DaqifiOutMessage
         {
             AnalogInPortNum = AnalogPorts,
             AnalogInRes = 65535,
             DigitalPortNum = 2,
         });
-        _device = new ShellTestDevice("Stream change test device");
-        _device.Metadata = _device.Metadata with { Capabilities = new DeviceCapabilities { MaximumSampleRateHz = 1000 } };
-        _device.AttachCore(_core);
-        _device.SyncFromCore(_core);
-        _device.DeviceSerialNo = Serial;   // after the sync, so a saved profile matches this device again
-        _device.MarshalChannelNotification = notify => notify();
-        _device.AdoptInto(_shell);
-        Assert.Equal(AnalogPorts, _shell.Channels.Count);
+        var device = new ShellTestDevice("Stream change test device " + serial);
+        device.Metadata = device.Metadata with { Capabilities = new DeviceCapabilities { MaximumSampleRateHz = 1000 } };
+        device.AttachCore(core);
+        device.SyncFromCore(core);
+        device.DeviceSerialNo = serial;   // after the sync, so a saved profile matches this device again
+        device.MarshalChannelNotification = notify => notify();
+        return (transport, core, device);
     }
 
     public void Dispose()
@@ -76,9 +86,12 @@ public sealed class MobileShellStreamChangeRestartTests : IDisposable
         _profilesTab?.Cleanup();
         _channelsTab?.Dispose();
         _shell.Dispose();
-        _transport.CloseStream();
-        _core.Dispose();
-        _transport.Dispose();
+        foreach (var (transport, core) in _boards)
+        {
+            transport.CloseStream();
+            core.Dispose();
+            transport.Dispose();
+        }
     }
 
     /// <summary>
@@ -158,35 +171,77 @@ public sealed class MobileShellStreamChangeRestartTests : IDisposable
     /// </summary>
     private async Task TapAi1WhileCoreParksTheEnableAsync(Action whileWaiting)
     {
-        var holding = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        Task? hold = null;
-        void HoldTheDevice()
-        {
-            if (hold != null || _shell.IsStreaming) { return; }   // only for this shell's stop
-            hold = _core.RunExclusiveAsync(async _ =>
-            {
-                holding.TrySetResult();
-                await release.Task.ConfigureAwait(false);
-            });
-            Assert.True(holding.Task.Wait(SendTimeout), "Arrangement: the device was not held.");
-        }
-
-        MobileShellViewModel.StreamingStopped += HoldTheDevice;
+        var hold = new HoldOnStop(_core, _shell);
         try
         {
             ChannelsTab.ToggleChannelCommand.Execute(AnalogTile(1));
 
-            Assert.NotNull(hold);
+            Assert.True(hold.IsHolding, "Arrangement: the stop did not start the hold.");
             Assert.False(_shell.IsStreaming, "The stream started again before the change went out.");
             Assert.StartsWith("Waiting for the device to take the channel change.", _shell.Status, StringComparison.Ordinal);
             whileWaiting();
         }
         finally
         {
-            MobileShellViewModel.StreamingStopped -= HoldTheDevice;
-            release.TrySetResult();
-            if (hold != null) { await hold.WaitAsync(SendTimeout); }
+            await hold.ReleaseAsync();
+        }
+    }
+
+    /// <summary>
+    /// Third review of PR #913: the wait belonged to the shell, and only the old board's late
+    /// completion cleared it. A board connected in the meantime read "Starting…" with Start
+    /// disabled. Another device now ends the wait, and the old wait, ending late, does not end a
+    /// newer wait on the new board.
+    /// </summary>
+    [Fact]
+    public async Task A_new_board_can_start_during_the_old_board_s_wait_and_the_old_wait_does_not_end_a_new_one()
+    {
+        OnlyAi0Active();
+        StartStream();
+        var holdA = new HoldOnStop(_core, _shell);
+        HoldOnStop? holdB = null;
+        try
+        {
+            ChannelsTab.ToggleChannelCommand.Execute(AnalogTile(1));
+            holdA.StopWatching();
+            Assert.True(_shell.IsWaitingForChannelChange, "Arrangement: board A's change is not waiting.");
+
+            // Board B connects while board A's operation still holds A.
+            var (_, coreB, deviceB) = NewBoard("SHELL-898-B");
+            deviceB.AdoptInto(_shell);
+
+            Assert.False(_shell.IsWaitingForChannelChange, "Board A's wait still holds Start on board B.");
+            Assert.True(_shell.StreamToggleCommand.CanExecute(null));
+            Assert.Equal("Start streaming", _shell.StreamButtonText);
+
+            // Board B streams AI0, then a change on B waits for its own parked enable.
+            _shell.SelectNoChannelsCommand.Execute(null);
+            _shell.Channels[0].IsSelected = true;
+            _shell.StreamToggleCommand.Execute(null);
+            Assert.True(_shell.IsStreaming, $"Board B did not start ({_shell.Status}).");
+            holdB = new HoldOnStop(coreB, _shell);
+            var ai1B = deviceB.DataChannels.Single(c => c.Type == ChannelType.Analog && c.Index == 1);
+            ((IChannelSelectionHost)_shell).RestartPreview(() => deviceB.AddChannel(ai1B));
+            holdB.StopWatching();
+            Assert.True(holdB.IsHolding, "Arrangement: board B's stop did not start the hold.");
+            Assert.True(_shell.IsWaitingForChannelChange, "Arrangement: board B's change is not waiting.");
+
+            // Board A's operation ends, so A's wait ends late. B's wait must go on.
+            await holdA.ReleaseAsync();
+            await _device.WhenChannelChangesSentAsync().WaitAsync(SendTimeout);
+            await Task.Delay(200);
+            Assert.True(_shell.IsWaitingForChannelChange, "Board A's late completion ended board B's wait.");
+            Assert.False(_shell.IsStreaming);
+
+            await holdB.ReleaseAsync();
+            await WaitUntil(() => _shell.IsStreaming);
+            Assert.False(_shell.IsWaitingForChannelChange);
+            Assert.Equal(["AI0", "AI1"], _shell.Series.Select(s => s.Name));
+        }
+        finally
+        {
+            await holdA.ReleaseAsync();
+            if (holdB != null) { await holdB.ReleaseAsync(); }
         }
     }
 
@@ -380,6 +435,48 @@ public sealed class MobileShellStreamChangeRestartTests : IDisposable
             .Select(c => c.Index)
             .OrderBy(i => i)
             .ToArray();
+
+    /// <summary>
+    /// Holds <paramref name="core"/> with an exclusive operation that starts when the shell's stream
+    /// stops, so Core parks the channel change that follows, as it does behind a DEVICE LOGS listing.
+    /// </summary>
+    private sealed class HoldOnStop
+    {
+        private readonly CoreStreamingDevice _core;
+        private readonly MobileShellViewModel _shell;
+        private readonly TaskCompletionSource _holding = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private Task? _hold;
+
+        public HoldOnStop(CoreStreamingDevice core, MobileShellViewModel shell)
+        {
+            _core = core;
+            _shell = shell;
+            MobileShellViewModel.StreamingStopped += OnStreamingStopped;
+        }
+
+        public bool IsHolding => _hold != null;
+
+        public void StopWatching() => MobileShellViewModel.StreamingStopped -= OnStreamingStopped;
+
+        public async Task ReleaseAsync()
+        {
+            StopWatching();
+            _release.TrySetResult();
+            if (_hold != null) { await _hold.WaitAsync(SendTimeout); }
+        }
+
+        private void OnStreamingStopped()
+        {
+            if (_hold != null || _shell.IsStreaming) { return; }   // only for this shell's stop
+            _hold = _core.RunExclusiveAsync(async _ =>
+            {
+                _holding.TrySetResult();
+                await _release.Task.ConfigureAwait(false);
+            });
+            Assert.True(_holding.Task.Wait(SendTimeout), "Arrangement: the device was not held.");
+        }
+    }
 
     private static async Task WaitUntil(Func<bool> condition)
     {

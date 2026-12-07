@@ -533,9 +533,24 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             return;
         }
 
+        var generation = ++_channelChangeWaitGeneration;
         IsWaitingForChannelChange = true;
         Status = "Waiting for the device to take the channel change. Streaming starts when it does.";
-        _ = StartWhenChannelChangesSentAsync(device);
+        _ = StartWhenChannelChangesSentAsync(device, generation);
+    }
+
+    /// <summary>
+    /// Which restart owns <see cref="IsWaitingForChannelChange"/>. A disconnect or another device
+    /// ends the wait, and a newer restart takes it over, so an older wait that ends late changes
+    /// nothing (third review of PR #913).
+    /// </summary>
+    private int _channelChangeWaitGeneration;
+
+    /// <summary>Ends the wait for a parked channel change: the device it was for is gone or replaced.</summary>
+    private void CancelChannelChangeWait()
+    {
+        _channelChangeWaitGeneration++;
+        IsWaitingForChannelChange = false;
     }
 
     /// <summary>
@@ -543,7 +558,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// it waits is waited for too. Start is disabled until then (<see cref="IsWaitingForChannelChange"/>).
     /// Nothing starts when the device went away or a stream runs.
     /// </summary>
-    private async Task StartWhenChannelChangesSentAsync(AbstractStreamingDevice device)
+    private async Task StartWhenChannelChangesSentAsync(AbstractStreamingDevice device, int generation)
     {
         Task sent;
         while (!(sent = device.WhenChannelChangesSentAsync()).IsCompleted)
@@ -553,6 +568,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
 
         PostToUiThread(() =>
         {
+            if (generation != _channelChangeWaitGeneration) { return; }
             IsWaitingForChannelChange = false;
             if (ReferenceEquals(_connected, device) && !IsStreaming && !IsStartingStream) { StreamToggle(); }
         });
@@ -1062,6 +1078,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         {
             ReleaseDevice(previous);
         }
+        CancelChannelChangeWait();
         _connected = device;
         // Follow the device's own state instead of trusting the snapshot taken when streaming
         // started. Without this the shell keeps reporting a live stream after the socket dies,
@@ -2024,6 +2041,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     private void ForgetConnectedDevice()
     {
         CancelConnectDefault();
+        CancelChannelChangeWait();
         _connected = null;
         IsStreaming = false;
         IsConnected = false;
