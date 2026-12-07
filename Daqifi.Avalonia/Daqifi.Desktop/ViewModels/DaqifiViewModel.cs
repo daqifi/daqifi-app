@@ -1608,8 +1608,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                     // Manage data for plotting
                     LoggingManager.Instance.PropertyChanged += UpdateUi;
                     _loggingSessionList.AttachCollection(LoggingManager.Instance.LoggingSessions);
-                    // The grid lines, precision and time window the user chose last run; the
-                    // defaults (minor grid lines off) on a new install (#499).
+                    // The grid lines, precision, time window and time labels the user chose last
+                    // run; the defaults (10 s, "Time ago", minor grid lines off) on a new install (#499).
                     Plotter = new PlotLogger(LiveGraphSettingsStore.CreateDefault());
                     LoggingManager.Instance.AddLogger(Plotter);
 

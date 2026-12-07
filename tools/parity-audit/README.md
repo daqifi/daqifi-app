@@ -563,6 +563,12 @@ captures once and verifies against the one for the current host, failing on a ch
 screen, a missing one, and one the baseline does not list (`shasum -c` only checks the
 names it was given, so the extra-file direction is checked separately).
 
+`desktop-8-livegraph-settings-flyout` and `desktop-min-8-livegraph-settings-flyout` were
+re-recorded 2026-12-07 (macOS 26.5, Apple silicon, .NET SDK 10.0.303) for the Live Graph time
+labels (#499). Plot Settings has a new TIME LABELS section under TIME WINDOW, and a new install
+shows a 10 s window (it showed Auto) and "Time ago" labels. The other thirty-eight hashes did not
+move. Five `--determinism` runs agreed on all forty, and the hashes are from run 1.
+
 `desktop-1-livegraph` and `desktop-min-1-livegraph` were re-recorded 2026-12-07 (macOS 26.5, Apple
 silicon, .NET SDK 10.0.303) for the Live Graph legend (#888). With no device, the CHANNELS legend now
 says `No device connected.` where it said `No channels active yet.` A pixel diff changes only that

@@ -63,6 +63,20 @@
                     </StackPanel>
                 </Border>
 
+                <!-- ── Time labels (#499): time ago, elapsed since the stream started, or the
+                     PC's time of day. ── -->
+                <Border Classes="drawerSection">
+                    <StackPanel>
+                        <TextBlock Text="TIME LABELS" Classes="drawerSectionLabel"/>
+
+                        <ComboBox AutomationProperties.Name="Time labels"
+                                  HorizontalAlignment="Stretch"
+                                  FontSize="12"
+                                  ItemsSource="{Binding Plotter.TimeLabelChoices}"
+                                  SelectedItem="{Binding Plotter.TimeLabels, Mode=TwoWay}"/>
+                    </StackPanel>
+                </Border>
+
                 <!-- ── Grid visibility ── -->
                 <Border Classes="drawerSection">
                     <StackPanel>
