@@ -8,6 +8,10 @@ against the tree; every claim about a store's rules carries its source. Where a 
 settled from a primary source it is in [§9](#9-open-questions--verify-before-committing) as a
 question, not asserted here as a fact.
 
+**Status update, 2026-12-07.** §1, the State column of §4, §6 and the start of §7 show the state
+on that date. The other sections are the research of 2026-10-29. Their reasons still apply, but
+their "today" is that date. The tracker is #480.
+
 This is the channel strategy. It is **not** a restatement of #341, which decides how the desktop
 app *updates itself* once installed. The two are tightly coupled — [§3](#3-one-updater-per-channel-the-rule-that-keeps-channels-from-fighting)
 is the coupling — but "which stores do we appear in" and "how does an installed copy get the next
@@ -17,27 +21,27 @@ version" are different questions and #341 only answers the second.
 
 ## 1. Where we actually are
 
-Not aspirationally. This is what exists in the tree and in the world today.
+This is what exists in the tree and in the world on 2026-12-07.
 
 | Head | Packaging that exists | Signed? | Published anywhere? |
 |---|---|---|---|
-| **Windows** (`win-x64`) | None. `dotnet publish` output, no installer. | No | One hand-built 54 MB zip, `v3.3.0-beta.1`, **0 downloads** |
-| **macOS** (`osx-arm64`, `osx-x64`) | `DAQiFi.app` bundle via `Daqifi.Avalonia.Desktop/macOS/MacAppBundle.targets` — complete Info.plist, icon, `NSLocalNetworkUsageDescription` | **No** — deliberately not even ad-hoc (#350) | No |
-| **Linux** (`linux-x64`) | None. CI builds the head on `ubuntu-latest` every PR and publishes nothing. | n/a | No |
-| **Android** | Release `aab`, API 36, signing wired through `env:` indirection, `tools/play/build-release-aab.sh`, `tools/play/publish.py` | **Yes** — `daqifi-upload`, SHA-256 recorded in the csproj | **Play internal track, versionCode 4** |
-| **iOS** | Simulator builds only. CI gates `iossimulator-arm64`. | No — no Apple account (#109) | No |
+| **Windows** (`win-x64`, `win-arm64`) | Velopack MSI from `release.yml` on a `v*` tag. The x64 MSI ships. The workflow also builds a `win-arm64` MSI on its own update channel (#881, merged 2026-12-06); no release carries it yet (#875). | **Yes** — Azure Artifact Signing, signer `DAQiFi, LLC` (#342), from v4.0.1 | **GitHub Releases, v4.0.1** (MSI). The WinGet submission waits for a moderator (#481). |
+| **macOS** (`osx-arm64`, `osx-x64`) | `DAQiFi.app` bundle via `Daqifi.Avalonia.Desktop/macOS/MacAppBundle.targets` — complete Info.plist, icon, `NSLocalNetworkUsageDescription`. The `macos` job of `release.yml` packs it with Velopack as a zip per CPU, each on its own update channel (#350). | **From the next tag.** The `macos` job signs with the Developer ID certificate and notarizes with the key in the `release` environment. No tagged run has done it yet. | No |
+| **Linux** (`linux-x64`) | AppImage from `release.yml`, self-updating through Velopack (#351) | n/a | **GitHub Releases, v4.0.1** (AppImage) |
+| **Android** | Release `aab`, API 36, signing wired through `env:` indirection, `tools/play/build-release-aab.sh`, `tools/play/publish.py` | **Yes** — `daqifi-upload`, SHA-256 recorded in the csproj | **Play: version 4.0.2 (versionCode 7) in production review since 2026-12-04.** versionCode 5 (4.0.0) is on the internal track. |
+| **iOS** | Device builds. The App ID, provisioning profile and multicast entitlement exist (#109). | **Yes** | **TestFlight build 4.0.2 only.** The App Store submission is #104. |
 
 Two things to take from this table.
 
-**Android is almost done and everything else is at zero.** Android has a keystore, a dedicated
-publishing GCP project with a correctly minimised blast radius, a dry-run-first upload script, a
-versionCode-to-commit ledger, finished listing copy and five store graphics. That is the full
-apparatus of a shipping channel. The other four heads have between a bundle layout and nothing.
+**Windows and Linux have public downloads. Android and iOS have test builds only. macOS has
+nothing.** Android testers get 4.0.2 from the internal track. Public Play availability waits for
+the production review. iOS testers get TestFlight build 4.0.2. All Apple signing and notarization
+secrets now exist in the `release` environment, so #350 is engineering work, not waiting. The
+Homebrew tap (#482) waits for #350.
 
-**There is no release pipeline at all.** `.github/workflows/` holds a compile gate and three
-policy guards. #344 already says this. It bears repeating here because *every* channel below
-consumes a release artifact, so #344 is not one item among many — it is the floor under all of
-them.
+**The release pipeline exists.** A `v*` tag builds, signs and attaches a draft release with the
+Windows MSI and the Linux AppImage (`docs/RUNBOOK-release.md`). #344 stays open for the macOS
+packages.
 
 For reference, the thing being replaced: `daqifi-desktop` ships exactly one channel, a WiX MSI
 built by `release.yaml` on a version tag and attached to a **draft** GitHub Release. Unsigned.
@@ -161,25 +165,25 @@ This is the one architectural consequence of this document, and it is cheap only
 
 ## 4. The recommendation
 
-| Platform | Channel | Verdict | Gate |
-|---|---|---|---|
-| **Windows** | Direct download — Velopack **MSI** (whole-PC default, "just me" option) | **Ship first** | #343, #344 |
-| | Portable `.zip` alongside it | **Proposed**, not agreed | #480 |
-| | WinGet | **Ship second** — cheapest reach we have | A signed MSI |
-| | Microsoft Store (MSI/EXE) | **Worth it** | Authenticode cert (#342) |
-| | Microsoft Store (MSIX) | **Investigate** — free signing, manifest firewall rules | A feasibility spike |
-| **macOS** | Direct download (Velopack zip of `DAQiFi.app`), signed + notarized; a `.pkg` needs a Developer ID Installer certificate | **In the release pipeline** (#350) | The first update between two tagged releases |
-| | Own Homebrew tap | **Ship second** — trivial once notarized | A notarized release |
-| | `homebrew/cask` proper | **Blocked, not by us** | Notability: needs 225 stars / 90 forks / 90 watchers |
-| | Mac App Store | **Open question, not now** | Test single-file CoreCLR before assuming #102 |
-| **Linux** | AppImage | **Ship first** | #351 |
-| | Flathub | **Worth it, later** | An offline NuGet build |
-| | Snap Store | **Skip** | `serial-port` is a restricted interface |
-| | `.deb` / `.rpm` | **Skip** | Decided in #351; Flathub is the better answer |
-| **Android** | Google Play | **Already live, internal track** | Production rollout gated on #119 |
-| | F-Droid | **Possible, low value** | Opt-in Sentry; build-from-source |
-| | Amazon / Samsung / Huawei | **Skip** | No audience overlap |
-| **iOS** | App Store (+ TestFlight) | **Only channel that exists** | #109, #104, #102 |
+| Platform | Channel | Verdict | Gate | State on 2026-12-07 |
+|---|---|---|---|---|
+| **Windows** | Direct download — Velopack **MSI** (whole-PC default, "just me" option) | **Ship first** | #343, #344 | **Ships.** Signed `win-x64` MSI since v4.0.1. The `win-arm64` MSI is built (#881) but not released yet (#875). |
+| | Portable `.zip` alongside it | **Proposed**, not agreed | #480 | Not built (`--noPortable`) |
+| | WinGet | **Ship second** — cheapest reach we have | A signed MSI | Submitted as microsoft/winget-pkgs#496171. Validation passed. It waits for a moderator (#481). |
+| | Microsoft Store (MSI/EXE) | **Worth it** | Authenticode cert (#342) | #342 is done. It waits for Microsoft to verify the company in Partner Center (#483). |
+| | Microsoft Store (MSIX) | **Investigate** — free signing, manifest firewall rules | A feasibility spike | **Closed.** #484 is superseded: #342 removed the signing reason. |
+| **macOS** | Direct download (Velopack zip of `DAQiFi.app`), signed + notarized; a `.pkg` needs a Developer ID Installer certificate | **Ship first** | #109, #350 | **Next.** #109 is done and all signing and notarization secrets exist. The `macos` job of `release.yml` signs, notarizes and attaches `osx-arm64` and `osx-x64` zips from the next tag. Nothing is published yet, and no update between two tagged macOS releases is tested (#350). |
+| | Own Homebrew tap | **Ship second** — trivial once notarized | A notarized release | Waits for #350 (#482) |
+| | `homebrew/cask` proper | **Blocked, not by us** | Notability: needs 225 stars / 90 forks / 90 watchers | Unchanged |
+| | Mac App Store | **Open question, not now** | Test single-file CoreCLR before assuming #102 | Unchanged |
+| **Linux** | AppImage | **Ship first** | #351 | **Ships** since v4.0.0 |
+| | Flathub | **Worth it, later** | An offline NuGet build | Later (#485) |
+| | Snap Store | **Skip** | `serial-port` is a restricted interface | — |
+| | `.deb` / `.rpm` | **Skip** | Decided in #351; Flathub is the better answer | — |
+| **Android** | Google Play | **Already live, internal track** | Production rollout gated on #119 | 4.0.2 (versionCode 7) in production review since 2026-12-04 |
+| | F-Droid | **Possible, low value** | Opt-in Sentry; build-from-source | Unchanged |
+| | Amazon / Samsung / Huawei | **Skip** | No audience overlap | — |
+| **iOS** | App Store (+ TestFlight) | **Only channel that exists** | #109, #104, #102 | #109 is done. TestFlight has build 4.0.2. The App Store submission is #104. |
 
 ---
 
@@ -517,30 +521,40 @@ The engineering above is weeks of work. The identity below is weeks of *waiting*
 thing that actually sets the schedule. Both #341 and #119 already say this about their own
 dependencies; collected, it is the plan's real spine.
 
-| Item | Lead time | Blocks | State |
+| Item | Lead time | Blocks | State on 2026-12-07 |
 |---|---|---|---|
-| **Apple Developer account (#109)** | Days–weeks (D-U-N-S) | All iOS, all macOS signing, both Apple stores | **Not started** |
-| Apple multicast entitlement (#104) | Separate review, after enrolment | iOS discovery | Blocked by #109 |
-| **Windows Authenticode (#342)** | Days–weeks | Microsoft Store (**hard gate**), SmartScreen | **Not started** |
-| Play Console listing + App content | Maintainer's queue | Production rollout | Assets ready in `store/` |
-| Privacy policy URL | Ours to host | Every store listing | README has the text; **no hosted URL** |
+| **Apple Developer account (#109)** | Days–weeks (D-U-N-S) | All iOS, all macOS signing, both Apple stores | **Done.** The organization account, Developer ID certificate, App ID, profile and App Store Connect API key exist. |
+| Apple multicast entitlement (#104) | Separate review, after enrolment | iOS discovery | **Granted.** On 2026-12-05, TestFlight build 4.0.2 on a real iPhone found two Nyquist boards in about 3 s, then connected, streamed and recorded 16 channels at 100 Hz. Not tested yet: a dismissed or denied Local Network prompt (#104). |
+| **Windows Authenticode (#342)** | Days–weeks | Microsoft Store (**hard gate**), SmartScreen | **Done.** Azure Artifact Signing. The v4.0.1 MSI and app files are signed `DAQiFi, LLC`. |
+| Microsoft Partner Center (#483) | Microsoft's queue | Microsoft Store | Microsoft is verifying the company |
+| Play Console listing + App content | Maintainer's queue | Production rollout | 4.0.2 sent for production review on 2026-12-04 |
+| Privacy policy URL (#487) | Ours to host | Every store listing | **Live:** https://daqifi.com/privacy-policy/. Source text: `store/privacy-policy-apps-section.md`. |
 
-Three notes:
+Three notes, as written on 2026-10-29 (the result is in brackets):
 
 1. **#109 and #342 should be started in the same sitting, today.** Neither depends on any code in
    this repo. Both are pure waiting. Every week they are not started is a week added to the end.
+   [Both are done.]
 2. **Apply to SignPath Foundation before buying a Windows certificate.** If it comes through, #342
    costs nothing; if it does not, Azure Artifact Signing is next and Velopack already speaks it.
+   [#342 used Azure Artifact Signing.]
 3. **The privacy policy needs a URL, not a README section.** Play already required one for the
    live listing, so one may exist — if it does it should be linked from this repo, because Apple
    and Microsoft will both ask, and `store/listing-copy.md` warns that Play checks the listing text
-   against the Data safety answers and the published policy for consistency.
+   against the Data safety answers and the published policy for consistency. [The URL is live.
+   The README and `store/listing-copy.md` link to it (#487).]
 
 ---
 
 ## 7. Sequencing
 
 Ordered by what unblocks the most, not by platform.
+
+**State on 2026-12-07.** Steps 1, 2, 3, 5, 7 and 8 are done. Step 4 is in Play's production
+review. Step 6 ships Windows and Linux; #344 stays open for macOS. Step 9 (#350) is next. Steps 10
+and 12 wait for Microsoft (a WinGet moderator and Partner Center verification). Step 11 waits for
+step 9. Step 13 is closed (#484). Step 14 is later (#485). Step 15 has a TestFlight build and
+continues in #104. The 16 KB page-size check passed on 2026-11-29 (#486).
 
 **Now, in parallel, no code involved**
 1. Start Apple Developer enrolment (#109).

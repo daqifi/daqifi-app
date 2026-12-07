@@ -616,6 +616,27 @@ public sealed class MobileShellRecordTests : IDisposable
         Assert.DoesNotContain("SYSTem:StopStreamData", _transport.SentText, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// #898: a recording keeps one channel set. The shell does not offer the Channels and Profiles
+    /// tabs a restart then, and a restart asked for anyway neither stops the stream nor applies the change.
+    /// </summary>
+    [Fact]
+    public void A_recording_is_not_restarted_for_a_channel_change()
+    {
+        _shell.RecordStream = true;
+        StartStream();
+        var host = (Daqifi.Desktop.ViewModels.IChannelSelectionHost)_shell;
+        var changed = false;
+
+        host.RestartPreview(() => changed = true);
+
+        Assert.False(host.IsPreviewRunning);
+        Assert.False(changed);
+        Assert.True(_shell.IsRecording);
+        Assert.Equal(0, _recorder.Stops);
+        Assert.DoesNotContain("SYSTem:StopStreamData", _transport.SentText, StringComparison.Ordinal);
+    }
+
     /// <summary>#876: the picker shows during a stream, and a recording disables it and says why.</summary>
     [Fact]
     public void The_rate_picker_shows_during_a_stream_and_a_recording_locks_it()

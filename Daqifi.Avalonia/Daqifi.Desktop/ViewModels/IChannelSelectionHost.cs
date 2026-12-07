@@ -1,12 +1,16 @@
+using Daqifi.Desktop.Logger;
+
 namespace Daqifi.Desktop.ViewModels;
 
 /// <summary>
-/// The run controls the Channels pane needs from the shell, which owns the run (#859).
+/// The run controls the Channels pane needs from the shell, which owns the run (#859). The phone's
+/// Profiles pane uses them too (#898).
 /// </summary>
 /// <remarks>
 /// The device refuses a channel change while it streams. In a live preview the pane therefore
 /// asks the shell to stop the stream, apply the change and start the preview again. While a run
-/// records, the channel set stays locked, and the pane offers to stop the recording.
+/// records, the channel set stays locked, and the pane offers to stop the recording. On the phone,
+/// a stream with no recording is the live preview.
 /// </remarks>
 // Downstream-only: no upstream counterpart.
 public interface IChannelSelectionHost
@@ -18,6 +22,14 @@ public interface IChannelSelectionHost
     /// The device drawer uses the same path for a rate change (#876).
     /// </summary>
     void RestartPreview(Action applyChange);
+
+    /// <summary>
+    /// True while a live preview runs, so a change must go through <see cref="RestartPreview"/>.
+    /// The default reads the desktop run from <see cref="LoggingManager"/>. The phone shell does not
+    /// set <see cref="LoggingManager.Active"/> for a stream with no recording, so it gives its own
+    /// answer (#898).
+    /// </summary>
+    bool IsPreviewRunning => LoggingManager.Instance.Active && LoggingManager.Instance.IsPreview;
 
     /// <summary>Ends the recording, as the REC switch does when it goes off.</summary>
     void StopRecording();

@@ -617,6 +617,16 @@ public class WifiHeartbeatTests
             return CoreDevice;
         }
 
+        /// <summary>
+        /// Drops the frame's device message. The base sends it to the global
+        /// <c>LoggingManager.Instance</c> from the stream thread, which needs the application host
+        /// and puts these frames into any other test's singleton (issue #901). These tests do not
+        /// read device messages.
+        /// </summary>
+        protected override void DispatchDeviceMessage(DeviceMessage deviceMessage)
+        {
+        }
+
         /// <summary>Replays a Core state change, as Core raises it during its reconnect.</summary>
         public void ReplayCoreState(DeviceState previous, DeviceState current) =>
             OnCoreStatusChanged(Core, new DeviceStateChangedEventArgs(previous, current));
