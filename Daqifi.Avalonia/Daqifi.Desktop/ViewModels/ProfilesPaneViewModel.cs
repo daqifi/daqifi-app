@@ -218,7 +218,10 @@ public partial class ProfilesPaneViewModel : ObservableObject
         var identifier = string.IsNullOrWhiteSpace(pd.DeviceSerialNo)
             ? $"MAC address {pd.MacAddress}"
             : $"serial number {DeviceSerials.ToDisplay(pd.DeviceSerialNo)}";
-        var device = string.IsNullOrWhiteSpace(pd.DeviceName) ? identifier : $"\"{pd.DeviceName}\" ({identifier})";
+        // The device by the label the profile list shows (ProfileDevice.DeviceLabel, issue #816), not
+        // the raw stored name ("Nq1" or a WiFi host name).
+        var hasName = !string.IsNullOrWhiteSpace(pd.DeviceName) || !string.IsNullOrWhiteSpace(pd.DevicePartName);
+        var device = hasName ? $"\"{pd.DeviceLabel}\" ({identifier})" : identifier;
         return $"This profile is for the device {device}, which is not connected. " +
                "The profile does not change a different device. Connect that device, or capture the profile again from the connected device.";
     }

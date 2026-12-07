@@ -868,8 +868,10 @@ public partial class ConnectionDialogViewModel : ObservableObject
 
             // Named off the result, not off the loop variable: the message and the outcome it
             // describes then cannot come from two different devices, whatever else is in flight.
+            // The name is the row's title (DeviceLabels.ForDiscovery, issue #816), so the error names
+            // the device the way the list the user just clicked does.
             SerialConnectError =
-                $"Could not connect to '{result.Device.Name}'. " +
+                $"Could not connect to '{DeviceLabels.ForDiscovery(result.Device)}'. " +
                 DescribeSerialConnectFailure(
                     result.Device, "The device may be in use by another application or not responding.");
             // Resume the discovery this method drained above, so the dialog is not left with a

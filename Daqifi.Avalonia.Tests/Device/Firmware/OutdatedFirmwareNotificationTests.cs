@@ -81,8 +81,10 @@ public class OutdatedFirmwareNotificationTests : IDisposable
         await CreateCoordinator().RefreshFirmwareUpdatesAsync();
 
         var message = _host.Notifications.Single().Message;
-        Assert.Equal("Nq1 has firmware 3.8.0. Version 3.9.0 is available.", message);
+        // The device's short label, as on the Devices tile (issue #816), not the part number.
+        Assert.Equal("Nyquist 1 E898 has firmware 3.8.0. Version 3.9.0 is available.", message);
         Assert.DoesNotContain("9090539562006014104", message);
+        Assert.DoesNotContain("7E2815916200E898", message);
     }
 
     [Fact]
@@ -103,13 +105,34 @@ public class OutdatedFirmwareNotificationTests : IDisposable
     {
         var first = Nq1("9090539562006014104", "3.8.0");
         var second = Nq1("9090539562006014105", "3.8.0");
+        first.FriendlyName = second.FriendlyName = "Bench rig";
         _host.SetConnectedDevices(first, second);
 
         await CreateCoordinator().RefreshFirmwareUpdatesAsync();
 
         var messages = _host.Notifications.Select(n => n.Message).ToList();
-        Assert.Contains("Nq1 (serial 7E2815916200E898) has firmware 3.8.0. Version 3.9.0 is available.", messages);
-        Assert.Contains("Nq1 (serial 7E2815916200E899) has firmware 3.8.0. Version 3.9.0 is available.", messages);
+        Assert.Contains("Bench rig (serial 7E2815916200E898) has firmware 3.8.0. Version 3.9.0 is available.", messages);
+        Assert.Contains("Bench rig (serial 7E2815916200E899) has firmware 3.8.0. Version 3.9.0 is available.", messages);
+    }
+
+    /// <summary>
+    /// Two Nyquists with no friendly name have two labels ("Nyquist 1 E898", "Nyquist 1 E899"), so
+    /// the label alone tells them apart and the full serial is not added (issue #816).
+    /// </summary>
+    [Fact]
+    public async Task Two_unnamed_boards_are_told_apart_by_their_labels()
+    {
+        _host.SetConnectedDevices(Nq1("9090539562006014104", "3.8.0"), Nq1("9090539562006014105", "3.8.0"));
+
+        await CreateCoordinator().RefreshFirmwareUpdatesAsync();
+
+        Assert.Equal(
+            new[]
+            {
+                "Nyquist 1 E898 has firmware 3.8.0. Version 3.9.0 is available.",
+                "Nyquist 1 E899 has firmware 3.8.0. Version 3.9.0 is available.",
+            },
+            _host.Notifications.Select(n => n.Message).Order());
     }
 
     [Fact]
@@ -138,27 +161,29 @@ public class OutdatedFirmwareNotificationTests : IDisposable
     /// <summary>
     /// The rule: the serial is in the text while another connected device has the same name, and
     /// only then. The check runs again on every connect and disconnect, so the first device's notice
-    /// gains the serial when the second Nq1 connects and loses it when that device goes away.
+    /// gains the serial when a second board of the same name connects and loses it when that board
+    /// goes away.
     /// </summary>
     [Fact]
-    public async Task The_first_notice_gains_the_serial_when_a_second_Nq1_connects_and_loses_it_when_it_leaves()
+    public async Task The_first_notice_gains_the_serial_when_a_second_board_of_its_name_connects_and_loses_it_when_it_leaves()
     {
         var first = Nq1("9090539562006014104", "3.8.0");
         var second = Nq1("9090539562006014105", "3.8.0");
+        first.FriendlyName = second.FriendlyName = "Bench rig";
         var coordinator = CreateCoordinator();
 
         _host.SetConnectedDevices(first);
         await coordinator.RefreshFirmwareUpdatesAsync();
-        Assert.Equal("Nq1 has firmware 3.8.0. Version 3.9.0 is available.", NoticeFor(first).Message);
+        Assert.Equal("Bench rig has firmware 3.8.0. Version 3.9.0 is available.", NoticeFor(first).Message);
 
         _host.SetConnectedDevices(first, second);
         await coordinator.RefreshFirmwareUpdatesAsync();
-        Assert.Equal("Nq1 (serial 7E2815916200E898) has firmware 3.8.0. Version 3.9.0 is available.", NoticeFor(first).Message);
+        Assert.Equal("Bench rig (serial 7E2815916200E898) has firmware 3.8.0. Version 3.9.0 is available.", NoticeFor(first).Message);
         Assert.Equal(2, _host.Notifications.Count);
 
         _host.SetConnectedDevices(first);
         await coordinator.RefreshFirmwareUpdatesAsync();
-        Assert.Equal("Nq1 has firmware 3.8.0. Version 3.9.0 is available.", NoticeFor(first).Message);
+        Assert.Equal("Bench rig has firmware 3.8.0. Version 3.9.0 is available.", NoticeFor(first).Message);
     }
 
     [Fact]
@@ -173,7 +198,7 @@ public class OutdatedFirmwareNotificationTests : IDisposable
         await coordinator.RefreshFirmwareUpdatesAsync();
 
         var notice = Assert.Single(_host.Notifications);
-        Assert.Equal("Nq1 has firmware 3.8.0. Version 3.10.0 is available.", notice.Message);
+        Assert.Equal("Nyquist 1 E898 has firmware 3.8.0. Version 3.10.0 is available.", notice.Message);
     }
 
     /// <summary>
@@ -185,6 +210,8 @@ public class OutdatedFirmwareNotificationTests : IDisposable
     {
         var first = Nq1("9090539562006014104", "3.8.0");
         var second = Nq1("9090539562006014105", "3.8.0");
+        // One name on both boards, so the second connect adds the serial to the first notice.
+        first.FriendlyName = second.FriendlyName = "Bench rig";
         var coordinator = CreateCoordinator();
         _host.Notifications.Add(new Notifications { Message = "An unrelated notice above it" });
         _host.SetConnectedDevices(first);
@@ -266,7 +293,7 @@ public class OutdatedFirmwareNotificationTests : IDisposable
 
         await CreateCoordinator().RefreshFirmwareUpdatesAsync();
 
-        Assert.Equal("Nq1 has firmware 3.7.0. Version 3.9.0 is available.", Assert.Single(_host.Notifications).Message);
+        Assert.Equal("Nyquist 1 E898 has firmware 3.7.0. Version 3.9.0 is available.", Assert.Single(_host.Notifications).Message);
         Assert.Equal((device, "3.7.0", "3.9.0", true), Assert.Single(_host.Comparisons));
     }
 
@@ -428,6 +455,8 @@ public class OutdatedFirmwareNotificationTests : IDisposable
     {
         var device = new SerialStreamingDevice("COM-TEST-569", "DAQiFi Nq1", serial, firmwareVersion);
         device.Metadata = device.Metadata with { PartNumber = "Nq1" };
+        // The type a real Nq1 reports; the connect sets it from the part number.
+        device.DeviceType = Daqifi.Core.Device.DeviceType.Nyquist1;
         return device;
     }
 

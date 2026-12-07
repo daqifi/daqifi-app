@@ -1399,7 +1399,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         if (occurrence == 1)
         {
             StreamGapDetected?.Invoke(
-                this, Notifications.ForDevice(DeviceSerialNo, DescribeStreamGap(DeviceDisplayName, gap)));
+                this, Notifications.ForDevice(DeviceSerialNo, DescribeStreamGap(ShortLabel, gap)));
         }
     }
 

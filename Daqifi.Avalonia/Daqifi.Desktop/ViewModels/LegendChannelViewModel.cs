@@ -102,10 +102,11 @@ public sealed class LegendChannelViewModel : ObservableObject, IDisposable
     {
         var device = devices.FirstOrDefault(d => DeviceSerials.SameDevice(d.DeviceSerialNo, channel.DeviceSerialNo));
         // A channel whose device has already gone keeps a label from what the channel itself holds:
-        // its part number and its serial.
+        // its part number and its serial. ForStored turns the part number ("Nq1") into the type name,
+        // so the row keeps the "Nyquist 1 E898" it had while the device was there (issue #816).
         return device != null
             ? new LegendChannelViewModel(channel, device)
-            : new LegendChannelViewModel(channel, DeviceLabels.Compose(null, channel.DeviceName, channel.DeviceSerialNo));
+            : new LegendChannelViewModel(channel, DeviceLabels.ForStored(channel.DeviceName, channel.DeviceSerialNo));
     }
 
     private void OnDevicePropertyChanged(object? sender, PropertyChangedEventArgs e)

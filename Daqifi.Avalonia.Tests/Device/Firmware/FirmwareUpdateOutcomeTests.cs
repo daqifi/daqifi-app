@@ -402,19 +402,7 @@ public class FirmwareUpdateOutcomeTests : IDisposable
         Assert.Equal(0, _postRestartReads);
     }
 
-    /// <summary>The friendly name, when the user set one, is the name the dialog uses.</summary>
-    [Fact]
-    public void The_device_name_prefers_the_friendly_name_then_the_part_number()
-    {
-        var device = new SerialStreamingDevice("COM-TEST-570");
-        Assert.Equal("COM-TEST-570", FirmwareUpdateMessages.DeviceNameFor(device));
 
-        device.Metadata = device.Metadata with { PartNumber = "Nq1" };
-        Assert.Equal("Nq1", FirmwareUpdateMessages.DeviceNameFor(device));
-
-        device.FriendlyName = "Bench rig";
-        Assert.Equal("Bench rig", FirmwareUpdateMessages.DeviceNameFor(device));
-    }
     #endregion
 
     #region 3. Progress after the update
@@ -697,19 +685,23 @@ public class FirmwareUpdateOutcomeTests : IDisposable
     {
         using var harness = ConnectedDevice(versionBeforeFlash: "3.9.0");
         harness.Device.DeviceSerialNo = "9090539562006014104";
+        harness.Device.DeviceType = Daqifi.Core.Device.DeviceType.Nyquist1;
         _host.SelectedDevice = harness.Device;
         _host.FirmwareFilePath = FirmwareFile();
         _postRestartVersion = "3.9.1";
 
         await CreateCoordinator().UploadFirmwareAsync().WaitAsync(Timeout);
 
-        var name = FirmwareUpdateMessages.DeviceNameFor(harness.Device);
-        Assert.Equal("Nq1", name);
+        // The label the Devices tile and the rest of the app show (issue #816), not the part number.
+        var name = Daqifi.Desktop.Device.DeviceLabels.For(harness.Device);
+        Assert.Equal("Nyquist 1 E898", name);
         var serialAsShown = Daqifi.Desktop.Device.DeviceSerials.ToDisplay(harness.Device.DeviceSerialNo);
         var dialog = Assert.Single(_host.SuccessMessages);
         var notification = Assert.Single(_host.Notifications).Message;
-        Assert.StartsWith("Nq1 now has firmware", dialog);
-        Assert.Contains(" of Nq1.", notification);
+        Assert.StartsWith("Nyquist 1 E898 now has firmware", dialog);
+        Assert.Contains(" of Nyquist 1 E898.", notification);
+        Assert.DoesNotContain("Nq1", dialog);
+        Assert.DoesNotContain("Nq1", notification);
         Assert.DoesNotContain(serialAsShown, dialog);
         Assert.DoesNotContain(serialAsShown, notification);
     }
