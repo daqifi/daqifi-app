@@ -166,7 +166,7 @@ public sealed class MdnsWifiDiscoveryTests
             lock (viewModel)
             {
                 Assert.Equal(
-                    [MdnsRecord.SerialNumber, OtherMdnsRecord.SerialNumber],
+                    [OtherMdnsRecord.SerialNumber, MdnsRecord.SerialNumber],
                     viewModel.AvailableWiFiDevices.Select(d => d.DeviceSerialNo).Order());
             }
         }
@@ -246,7 +246,10 @@ public sealed class MdnsWifiDiscoveryTests
         return (viewModel, maxListed);
     }
 
-    /// <summary>Runs a mobile Scan with the given finders and returns the IP address of the one board it lists.</summary>
+    /// <summary>
+    /// Runs a mobile Scan with the given finders, checks that the sweep is still running after
+    /// several passes, and returns the IP address of the one board it lists.
+    /// </summary>
     private static string MobileScanLists(ScriptedFinder broadcast, ScriptedFinder mdns)
     {
         var previousScope = NetworkDiscoveryScope.Current;
@@ -267,8 +270,13 @@ public sealed class MdnsWifiDiscoveryTests
         {
             shell.ScanCommand.Execute(null);
 
-            Assert.True(WaitUntil(() => { lock (gate) { return shell.Devices.Count > 0; } }), "No board was ever listed.");
-            lock (gate) { return Assert.Single(shell.Devices).Ip; }
+            // A pass that failed would have ended the sweep after its first pass.
+            Assert.True(WaitUntil(() => broadcast.Passes >= 3), "The sweep stopped.");
+            lock (gate)
+            {
+                Assert.True(shell.IsScanning, shell.Status);
+                return Assert.Single(shell.Devices).Ip;
+            }
         }
         finally
         {

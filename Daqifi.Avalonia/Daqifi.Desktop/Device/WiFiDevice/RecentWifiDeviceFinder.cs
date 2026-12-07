@@ -64,8 +64,8 @@ public sealed class RecentWifiDeviceFinder : IDeviceFinder
     /// <summary>Set when the first mDNS failure was logged, so a failing socket logs once and not on every pass.</summary>
     private int _mdnsFailureLogged;
 
-    /// <summary>The devices this pass has announced through <see cref="DeviceDiscovered"/>, by <see cref="DeviceKey"/>.</summary>
-    private readonly HashSet<string> _announced = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>The devices this pass has announced through <see cref="DeviceDiscovered"/>.</summary>
+    private readonly List<IDeviceInfo> _announced = [];
 
     /// <param name="broadcastFinder">The broadcast finder. This finder owns it and disposes it.</param>
     /// <param name="recentDevices">The devices to probe by unicast on every pass.</param>
@@ -154,8 +154,9 @@ public sealed class RecentWifiDeviceFinder : IDeviceFinder
     }
 
     /// <summary>
-    /// The broadcast results, then each unicast or mDNS reply that no earlier result has the
-    /// <see cref="DeviceKey"/> of. A null entry is a probe that got no reply, and adds nothing.
+    /// The broadcast results, then each unicast or mDNS reply that is not the
+    /// <see cref="SameDevice"/> as an earlier result. A null entry is a probe that got no reply, and
+    /// adds nothing.
     /// </summary>
     internal static IReadOnlyList<IDeviceInfo> Merge(
         IReadOnlyList<IDeviceInfo> broadcastResults, IEnumerable<IDeviceInfo?> otherResults)
@@ -163,7 +164,7 @@ public sealed class RecentWifiDeviceFinder : IDeviceFinder
         var merged = new List<IDeviceInfo>(broadcastResults);
         foreach (var reply in otherResults)
         {
-            if (reply is not null && !merged.Any(found => DeviceKey(found) == DeviceKey(reply)))
+            if (reply is not null && !merged.Any(found => SameDevice(found, reply)))
             {
                 merged.Add(reply);
             }
@@ -333,15 +334,17 @@ public sealed class RecentWifiDeviceFinder : IDeviceFinder
 
     private void OnDeviceDiscovered(object? sender, DeviceDiscoveredEventArgs e) => Announce(e.DeviceInfo);
 
-    /// <summary>Raises <see cref="DeviceDiscovered"/> once per <see cref="DeviceKey"/> in a pass.</summary>
+    /// <summary>Raises <see cref="DeviceDiscovered"/> once per device (<see cref="SameDevice"/>) in a pass.</summary>
     private void Announce(IDeviceInfo device)
     {
         lock (_announced)
         {
-            if (!_announced.Add(DeviceKey(device)))
+            if (_announced.Any(earlier => SameDevice(earlier, device)))
             {
                 return;
             }
+
+            _announced.Add(device);
 
             // Under the lock, so subscribers see one announcement at a time, as Core's finder does.
             DeviceDiscovered?.Invoke(this, new DeviceDiscoveredEventArgs(device));
@@ -349,11 +352,12 @@ public sealed class RecentWifiDeviceFinder : IDeviceFinder
     }
 
     /// <summary>
-    /// The key one board has in every reply: its serial number. A broadcast reply always has one; an
-    /// mDNS record from a responder that does not advertise one falls back to its IP address.
+    /// Whether two replies are from one board: the same serial number. A broadcast reply always has
+    /// one; when an mDNS record from a responder that does not advertise one is compared, the same
+    /// IP address.
     /// </summary>
-    private static string DeviceKey(IDeviceInfo device) =>
-        !string.IsNullOrWhiteSpace(device.SerialNumber)
-            ? "sn:" + device.SerialNumber.ToUpperInvariant()
-            : "ip:" + device.IpAddress;
+    private static bool SameDevice(IDeviceInfo a, IDeviceInfo b) =>
+        !string.IsNullOrWhiteSpace(a.SerialNumber) && !string.IsNullOrWhiteSpace(b.SerialNumber)
+            ? string.Equals(a.SerialNumber, b.SerialNumber, StringComparison.OrdinalIgnoreCase)
+            : Equals(a.IpAddress, b.IpAddress);
 }
