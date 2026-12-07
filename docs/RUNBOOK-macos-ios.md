@@ -39,10 +39,25 @@ dotnet publish Daqifi.Avalonia.Desktop/Daqifi.Avalonia.Desktop.csproj \
 → Daqifi.Avalonia.Desktop/bin/Release/net10.0/osx-arm64/DAQiFi.app
 ```
 
-It is **unsigned** — Gatekeeper quarantines it if it arrives by download, and
-the first launch then needs right-click → Open. Signing and notarization wait on
-an Apple Developer account (#109). See
-`Daqifi.Avalonia.Desktop/macOS/MacAppBundle.targets`.
+A local publish is **unsigned** — Gatekeeper quarantines it if it arrives by
+download, and the first launch then needs right-click → Open. The release
+pipeline signs and notarizes it (#350): the `macos` job in
+`.github/workflows/release.yml` publishes `osx-arm64` and `osx-x64`, and
+`vpk pack` signs each bundle with the Developer ID Application certificate
+(hardened runtime, `Daqifi.Avalonia.Desktop/macOS/DAQiFi.entitlements`),
+notarizes it with `notarytool` and staples the ticket. The certificate and the
+notarization key are secrets of the `release` environment; see
+`docs/RUNBOOK-release.md`. `osx-x64` is built only there.
+
+To try the same signing on this Mac without a release, give `vpk pack` the
+published `DAQiFi.app` as `--packDir`, plus `--signAppIdentity "<name or SHA-1>"`
+and `--signEntitlements`, and leave out `--notaryProfile`. Apple notarizes only
+a Developer ID signature: on 2026-12-07 a build signed with the Apple
+Distribution identity was refused, with "The binary is not signed with a valid
+Developer ID certificate" as the only issue. That build, with these
+entitlements and no `disable-library-validation`, started, opened its database
+and rendered (the plot's first render tick fired) on Apple silicon, natively and
+as `osx-x64` under Rosetta.
 
 **macOS needs no new project.** `Daqifi.Avalonia.Desktop` already declares
 `osx-x64;osx-arm64` in its `RuntimeIdentifiers` — written during the
@@ -52,7 +67,7 @@ it — by hand, and now in CI as well. The `macos` job in
 the result is an arm64 Mach-O whose macOS native libraries are all present and all
 carry an arm64 slice (#88). It runs on every pull request and on pushes to `main`
 — which is this workflow's trigger, so a feature branch is covered from the moment
-it has a PR and not before. `osx-x64` is declared but still built by nobody.
+it has a PR and not before. `osx-x64` is built only by the release workflow.
 
 So the remaining macOS work is not "will it compile" — it is:
 

@@ -169,6 +169,7 @@ public sealed class ConnectionDialogManualEntryMemoryTests : IDisposable
             viewModel.Value,
             "_createWifiFinder",
             (Func<WifiDeviceFinder>)(() => new BlockingWiFiFinder(passCanFinish.Task)));
+        SetPrivateField(viewModel.Value, "_createMdnsFinder", (Func<Daqifi.Core.Device.Discovery.IDeviceFinder?>)(static () => null));
         typeof(ConnectionDialogViewModel)
             .GetMethod("StartWiFiDiscovery", BindingFlags.Instance | BindingFlags.NonPublic)!
             .Invoke(viewModel.Value, null);
@@ -245,6 +246,7 @@ public sealed class ConnectionDialogManualEntryMemoryTests : IDisposable
             viewModel,
             "_createWifiFinder",
             (Func<WifiDeviceFinder>)(() => new BlockingWiFiFinder(Task.CompletedTask)));
+        SetPrivateField(viewModel, "_createMdnsFinder", (Func<Daqifi.Core.Device.Discovery.IDeviceFinder?>)(static () => null));
         return new ClosingViewModel(viewModel);
     }
 

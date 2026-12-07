@@ -291,6 +291,7 @@ public sealed class RecentWifiDeviceDiscoveryTests : IDisposable
         };
         shell.PostToUiThread = action => { lock (gate) { action(); } };
         shell.CreateWifiFinder = static () => new SilentWifiFinder();
+        shell.CreateMdnsFinder = static () => null;
         shell.ProbeWifiDevice = (_, _, _) => Task.FromResult<IDeviceInfo?>(Board);
         try
         {
@@ -371,6 +372,7 @@ public sealed class RecentWifiDeviceDiscoveryTests : IDisposable
         var viewModel = new ConnectionDialogViewModel(null!);
         SetPrivateField(viewModel, "_marshalToUiThread", (Action<Action>)(action => { lock (viewModel) { action(); } }));
         SetPrivateField(viewModel, "_createWifiFinder", (Func<WifiDeviceFinder>)(() => new SilentWifiFinder()));
+        SetPrivateField(viewModel, "_createMdnsFinder", (Func<Daqifi.Core.Device.Discovery.IDeviceFinder?>)(static () => null));
         SetPrivateField(viewModel, "_wifiScanInterval", TimeSpan.FromMilliseconds(10));
         SetPrivateField(viewModel, "_wifiPassTimeout", TimeSpan.FromMilliseconds(40));
         SetPrivateField(viewModel, "_recentWifiDevices", (Func<IReadOnlyList<RecentWifiDevice>>)(() => [Recent]));

@@ -183,4 +183,60 @@ public class ElapsedTimeFormatTests
     {
         Assert.Equal(Second, ElapsedTimeFormat.ChooseMajorStep(rangeMs, 1200, 80));
     }
+
+    /// <summary>
+    /// Issue #499, "Time ago": with the offset at minus the newest X, the ticks count back from the
+    /// newest sample, so a 10 s window shows the same labels at the same places on every redraw.
+    /// </summary>
+    [Theory]
+    [InlineData(41_234.5)]
+    [InlineData(10_000)]
+    [InlineData(987_654.321)]
+    public void Time_ago_ticks_count_back_from_the_newest_sample(double newest)
+    {
+        var ticks = ElapsedTimeFormat.TickValues(newest - 10 * Second, newest, 2 * Second, -newest);
+
+        Assert.Equal(new double[] { -10_000, -8_000, -6_000, -4_000, -2_000, 0 }, ticks.Select(x => Math.Round(x - newest, 6)));
+        Assert.Equal(
+            new[] { "-0:10", "-0:08", "-0:06", "-0:04", "-0:02", "0:00" },
+            ticks.Select(x => Format(x - newest, 2 * Second, false)));
+    }
+
+    /// <summary>Issue #499, "Clock": ticks land on whole clock seconds, wherever in a second the stream started.</summary>
+    [Fact]
+    public void Clock_ticks_land_on_whole_seconds_of_the_time_of_day()
+    {
+        // The stream started at 14:03:20.250; X runs from 0 to 5 s.
+        var start = (14 * Hour) + (3 * Minute) + (20 * Second) + 250;
+
+        var ticks = ElapsedTimeFormat.TickValues(0, 5 * Second, Second, start);
+
+        Assert.Equal(new double[] { 750, 1_750, 2_750, 3_750, 4_750 }, ticks);
+        Assert.Equal(
+            new[] { "14:03:21", "14:03:22", "14:03:23", "14:03:24", "14:03:25" },
+            ticks.Select(x => Format(x + start, Second, true)));
+    }
+
+    [Fact]
+    public void Minor_ticks_leave_out_the_major_ones()
+    {
+        var minor = ElapsedTimeFormat.TickValues(-5_000, 0, 500, 0, skipMultiplesOf: Second);
+
+        Assert.Equal(new double[] { -4_500, -3_500, -2_500, -1_500, -500 }, minor);
+    }
+
+    [Theory]
+    [InlineData(double.NaN, 1_000, 100)]
+    [InlineData(0, double.PositiveInfinity, 100)]
+    [InlineData(0, 1_000, 0)]
+    [InlineData(1_000, 0, 100)]
+    public void A_degenerate_range_gets_no_ticks(double minimum, double maximum, double step) =>
+        Assert.Empty(ElapsedTimeFormat.TickValues(minimum, maximum, step, 0));
+
+    [Fact]
+    public void A_time_of_day_tracker_value_always_carries_the_hour()
+    {
+        Assert.Equal("0:30:00.000", ElapsedTimeFormat.FormatPrecise(30 * Minute, CultureInfo.InvariantCulture, alwaysShowHours: true));
+        Assert.Equal("30:00.000", ElapsedTimeFormat.FormatPrecise(30 * Minute, CultureInfo.InvariantCulture));
+    }
 }

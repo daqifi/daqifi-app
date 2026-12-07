@@ -1,10 +1,27 @@
-# Proposed text for the apps section of daqifi.com/privacy-policy
+# Published source text of the apps section of daqifi.com/privacy-policy
 
-The policy at https://daqifi.com/privacy-policy/ is the URL that Play, the App Store and the WinGet
-manifest give. Its section "DAQiFi Mobile Applications" (read 2026-11-30) no longer matches the
-app:
+The text below the line is the published section "DAQiFi Applications" of
+https://daqifi.com/privacy-policy/. Play, the App Store and the WinGet manifest give this URL. On
+2026-12-07 the live section and the text below had the same words.
 
-| The published section says | The app does |
+This file is the source text. The site does not update from it: a person must edit the page by
+hand. When the app starts to send, collect or ask for something new, change these together, in
+the same change where possible:
+
+1. This file, then the live page.
+2. The Play Data safety answers (see `listing-copy.md`).
+3. The Apple App Privacy answers (see `apple-listing-copy.md`).
+4. The "Privacy" section of the repository `README.md`, and the PRIVACY paragraphs of the two
+   listing copies.
+
+Play and Apple compare the listing, their questionnaire and the policy. If they do not agree, a
+review can stop the release. Issue #487 tracked the policy URL.
+
+## Why the section was rewritten
+
+On 2026-11-30 the section was "DAQiFi Mobile Applications". It did not agree with the app:
+
+| The 2026-11-30 section said | The app does |
 |---|---|
 | Crash reports are "anonymous" and "not linked to your identity" | Every report carries the same random installation ID (Sentry 7.1.0, global mode), and a report made while streaming carries the Nyquist serial number. Play declares Device or other IDs; the App Store answer is "linked" (see `apple-listing-copy.md`). |
 | Android may request location permission | The app requests no location permission. |
@@ -15,9 +32,7 @@ app:
 | (not mentioned) | The desktop app on Windows, macOS and Linux asks GitHub for the latest Nyquist firmware release while a device is connected (`DaqifiViewModel.UpdateUi` → `FirmwareUpdateCoordinator.RefreshFirmwareUpdatesAsync` → `GitHubFirmwareDownloadService`), and downloads firmware from GitHub when the user updates a device. The mobile apps do not. |
 | Covers "mobile applications" only | The Windows, macOS and Linux app sends the same crash reports, and the WinGet manifest points to this policy. |
 
-Replace that section with the text below. It is a proposal: someone who owns the policy must
-approve it (the serial-number sentence especially), and the site must be edited by hand. Issue #487
-tracks the policy.
+The text below replaced that section (daqifi-wp#28). It is live since 2026-12-01.
 
 ---
 

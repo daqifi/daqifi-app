@@ -1,6 +1,7 @@
 using System.Globalization;
 using Daqifi.Desktop.Common;
 using Daqifi.Desktop.Common.Loggers;
+using Daqifi.Desktop.Helpers;
 
 namespace Daqifi.Desktop.Logger;
 
@@ -12,19 +13,48 @@ public sealed record LiveGraphWindow(int Seconds)
 {
     public static LiveGraphWindow Auto { get; } = new(0);
 
-    /// <summary>The choices the plot settings offer, in the order shown.</summary>
-    public static IReadOnlyList<LiveGraphWindow> All { get; } = [Auto, new(5), new(10), new(30), new(60)];
+    /// <summary>
+    /// The window a new install shows: 10 s. With Auto, a long preview packed thousands of points into
+    /// the plot width and the trace became a solid block (issue #499, QA 2026-12-06).
+    /// </summary>
+    public static LiveGraphWindow Default { get; } = new(10);
 
-    /// <summary>The choice for <paramref name="seconds"/>, or Auto when it is not one of <see cref="All"/>.</summary>
-    public static LiveGraphWindow FromSeconds(int seconds) => All.FirstOrDefault(w => w.Seconds == seconds) ?? Auto;
+    /// <summary>The choices the plot settings offer, in the order shown.</summary>
+    public static IReadOnlyList<LiveGraphWindow> All { get; } = [Auto, new(5), Default, new(30), new(60), new(300)];
+
+    /// <summary>The choice for <paramref name="seconds"/>, or <see cref="Default"/> when it is not one of <see cref="All"/>.</summary>
+    public static LiveGraphWindow FromSeconds(int seconds) => All.FirstOrDefault(w => w.Seconds == seconds) ?? Default;
 
     /// <summary>The label the plot settings show.</summary>
-    public override string ToString() => Seconds == 0 ? "Auto" : $"{Seconds} s";
+    public override string ToString() => Seconds switch
+    {
+        0 => "Auto",
+        < 120 => $"{Seconds} s",
+        _ => $"{Seconds / 60} min"
+    };
+}
+
+/// <summary>One choice of what the Live Graph's time labels read (issue #499), with the text the plot settings show.</summary>
+public sealed record LiveGraphTimeLabels(TimeLabelMode Mode, string Label)
+{
+    /// <summary>The choices the plot settings offer, in the order shown. The first is the default.</summary>
+    public static IReadOnlyList<LiveGraphTimeLabels> All { get; } =
+    [
+        new(TimeLabelMode.TimeAgo, "Time ago"),
+        new(TimeLabelMode.Elapsed, "Elapsed"),
+        new(TimeLabelMode.Clock, "Clock")
+    ];
+
+    /// <summary>The choice for <paramref name="mode"/>.</summary>
+    public static LiveGraphTimeLabels From(TimeLabelMode mode) => All.FirstOrDefault(c => c.Mode == mode) ?? All[0];
+
+    public override string ToString() => Label;
 }
 
 /// <summary>The Live Graph settings that are kept between runs. The defaults are what a new install shows.</summary>
 public sealed record LiveGraphSettings(
-    int WindowSeconds = 0,
+    int WindowSeconds = 10,
+    TimeLabelMode TimeLabels = TimeLabelMode.TimeAgo,
     int Precision = 4,
     bool MajorXGrid = true,
     bool MinorXGrid = false,
@@ -79,6 +109,8 @@ public sealed class LiveGraphSettingsStore(string path)
             settings = line[..separator].Trim() switch
             {
                 "window" when isInt => settings with { WindowSeconds = LiveGraphWindow.FromSeconds(number).Seconds },
+                "labels" when !isInt && Enum.TryParse(value, out TimeLabelMode labels) && Enum.IsDefined(labels)
+                    => settings with { TimeLabels = labels },
                 "precision" when isInt => settings with { Precision = Math.Clamp(number, 0, LiveGraphSettings.MAX_PRECISION) },
                 "majorXGrid" when isBool => settings with { MajorXGrid = flag },
                 "minorXGrid" when isBool => settings with { MinorXGrid = flag },
@@ -95,6 +127,7 @@ public sealed class LiveGraphSettingsStore(string path)
     {
         var text = string.Join('\n',
             $"window={settings.WindowSeconds.ToString(CultureInfo.InvariantCulture)}",
+            $"labels={settings.TimeLabels}",
             $"precision={settings.Precision.ToString(CultureInfo.InvariantCulture)}",
             $"majorXGrid={settings.MajorXGrid}",
             $"minorXGrid={settings.MinorXGrid}",

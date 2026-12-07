@@ -290,6 +290,7 @@ public class ConnectionDialogFirstConnectTests
         SetPrivateField(viewModel, "_marshalToUiThread", (Action<Action>)(action => action()));
         SetPrivateField(viewModel, "_createSerialFinder", (Func<SerialDeviceFinder>)(() => new SilentSerialFinder()));
         SetPrivateField(viewModel, "_createWifiFinder", (Func<WifiDeviceFinder>)(() => new SilentWiFiFinder()));
+        SetPrivateField(viewModel, "_createMdnsFinder", (Func<Daqifi.Core.Device.Discovery.IDeviceFinder?>)(static () => null));
         InvokePrivate(viewModel, "StartWiFiDiscovery");
         InvokePrivate(viewModel, "StartSerialDiscovery");
         return new ClosingViewModel(viewModel);

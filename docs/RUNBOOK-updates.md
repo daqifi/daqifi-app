@@ -254,7 +254,11 @@ Per-user install only. This simulates a withdrawal: the GitHub step (back to a d
 - **The restart gates on real hardware:** a restart must not occur during a logging session or a
   firmware update. Unit tests cover the gates; a run with a Nyquist connected in the VM does not
   exist yet.
-- **macOS:** no updater until notarisation (#350).
+- **macOS:** since #350 each release has a signed, notarized app and an update package for
+  `osx-arm64` and `osx-x64`, each on its own channel. No update from one tagged macOS release
+  to the next has been done; it needs two such releases. Test both an app in a folder the user
+  can write and an app in `/Applications` that a standard user cannot write: there Velopack asks
+  for an administrator password through AppleScript (`osascript`).
 - **Linux:** each release run of `linux-appimage.yml` applies the new package over an older
   AppImage ("Update the AppImage from an older version"). A real desktop update from N-1 has not
   been done.
