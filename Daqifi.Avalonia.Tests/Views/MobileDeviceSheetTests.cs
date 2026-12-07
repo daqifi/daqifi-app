@@ -342,6 +342,77 @@ public sealed class MobileDeviceSheetTests : IDisposable
         Assert.False(sheet.NetworkSettingsApplied);
     }
 
+    /// <summary>
+    /// Starts an apply of SSID "FirstNetwork" that waits, as the device does while its WiFi module
+    /// restarts, until the returned source completes. <paramref name="sentSsid"/> gets the SSID
+    /// the apply read when it started.
+    /// </summary>
+    private (Task Apply, TaskCompletionSource<string?> Release) StartHeldApply(
+        MobileDeviceSheetViewModel sheet, Action<string?> sentSsid)
+    {
+        sheet.NetworkMode = WifiMode.ExistingNetwork;
+        sheet.NetworkSecurityType = WifiSecurityType.None;
+        sheet.NetworkSsid = "FirstNetwork";
+        var release = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        sheet.ApplyNetworkConfiguration = () =>
+        {
+            sentSsid(_device.NetworkConfiguration.Ssid);
+            return release.Task;
+        };
+        var apply = sheet.ApplyNetworkSettingsCommand.ExecuteAsync(null);
+        Assert.True(sheet.IsApplyingNetworkSettings);
+        return (apply, release);
+    }
+
+    /// <summary>
+    /// Review of PR #950: an edit made while the apply waits was shown as applied, but the device
+    /// got the values read at the tap. The edit is now refused, so the confirmation names what
+    /// was sent.
+    /// </summary>
+    [Fact]
+    public async Task An_edit_while_the_apply_waits_is_refused_and_the_confirmation_names_what_was_sent()
+    {
+        var sheet = OpenSheet(ConnectionType.Usb);
+        string? sent = null;
+        var (apply, release) = StartHeldApply(sheet, ssid => sent = ssid);
+
+        sheet.NetworkSsid = "SecondNetwork";
+        sheet.NetworkMode = WifiMode.SelfHosted;
+        Assert.Equal("FirstNetwork", sheet.NetworkSsid);
+        Assert.Equal("FirstNetwork", _device.NetworkConfiguration.Ssid);
+        Assert.Equal(WifiMode.ExistingNetwork, _device.NetworkConfiguration.Mode);
+
+        release.SetResult(null);
+        await apply;
+
+        Assert.Equal("FirstNetwork", sent);
+        Assert.True(sheet.NetworkSettingsApplied);
+        Assert.Null(sheet.NetworkSettingsError);
+        Assert.False(sheet.IsApplyingNetworkSettings);
+
+        sheet.NetworkSsid = "SecondNetwork";
+        Assert.Equal("SecondNetwork", _device.NetworkConfiguration.Ssid);
+        Assert.False(sheet.NetworkSettingsApplied);
+    }
+
+    /// <summary>
+    /// Any other route that changes the configuration while the apply waits: the boxes then hold
+    /// settings the device did not get, so "Settings applied" does not show, and the sheet says why.
+    /// </summary>
+    [Fact]
+    public async Task A_change_by_another_route_while_the_apply_waits_is_not_shown_as_applied()
+    {
+        var sheet = OpenSheet(ConnectionType.Usb);
+        var (apply, release) = StartHeldApply(sheet, _ => { });
+
+        _device.NetworkConfiguration.Ssid = "SecondNetwork";
+        release.SetResult(null);
+        await apply;
+
+        Assert.False(sheet.NetworkSettingsApplied);
+        Assert.Equal(MobileDeviceSheetViewModel.NetworkSettingsChangedDuringApplyText, sheet.NetworkSettingsError);
+    }
+
     /// <summary>Item 5: REBOOT asks first, then sends the reboot and lets go of the device.</summary>
     [Fact]
     public async Task Reboot_asks_first_then_reboots_and_releases_the_device()

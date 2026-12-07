@@ -45,6 +45,22 @@ public class DeviceMobileViewBindingTests
         Assert.Equal(selected, button.Attribute("Classes.selected")?.Value);
     }
 
+    /// <summary>
+    /// The network boxes are disabled while an apply runs (review of PR #950): the device gets the
+    /// values read at the tap, so an edit during the wait would not be sent.
+    /// </summary>
+    [Theory]
+    [InlineData("SelectedItem", "{Binding NetworkMode}")]
+    [InlineData("SelectedItem", "{Binding NetworkSecurityType}")]
+    [InlineData("Text", "{Binding NetworkSsid, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}")]
+    [InlineData("Text", "{Binding NetworkPassword, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}")]
+    public void The_network_boxes_are_disabled_while_an_apply_runs(string attribute, string binding)
+    {
+        var box = Assert.Single(XDocument.Parse(BindingFacts.Source(View)).Root!.Descendants(),
+            e => e.Attribute(attribute)?.Value == binding);
+        Assert.Equal("{Binding !IsApplyingNetworkSettings}", box.Attribute("IsEnabled")?.Value);
+    }
+
     private static IEnumerable<XElement> ButtonsFor(string command) =>
         XDocument.Parse(BindingFacts.Source(View)).Root!.Descendants()
             .Where(e => e.Name.LocalName == "Button" && e.Attribute("Command")?.Value == command);

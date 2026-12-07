@@ -37,6 +37,7 @@ public sealed partial class MobileDeviceSheetViewModel : ObservableObject, IDisp
         Tile = new DeviceTileViewModel(device);
         Tile.PropertyChanged += OnTilePropertyChanged;
         _shell.PropertyChanged += OnShellPropertyChanged;
+        ApplyNetworkConfiguration = () => WifiSettingsRule.ApplyAsync(Device, AppLogger.Instance);
     }
 
     /// <summary>The close button: back to Live Graph.</summary>
@@ -179,11 +180,34 @@ public sealed partial class MobileDeviceSheetViewModel : ObservableObject, IDisp
     [NotifyCanExecuteChangedFor(nameof(ApplyNetworkSettingsCommand))]
     private bool _isApplyingNetworkSettings;
 
+    /// <summary>Shown when the settings in the boxes are not the ones the last apply sent.</summary>
+    internal const string NetworkSettingsChangedDuringApplyText =
+        "The device got the settings from before your change. Tap APPLY NETWORK SETTINGS to send the new ones.";
+
+    /// <summary>
+    /// The apply itself. A seam so a test can hold the apply open the way the device does while its
+    /// WiFi module restarts.
+    /// </summary>
+    internal Func<Task<string?>> ApplyNetworkConfiguration { get; set; }
+
+    /// <summary>The settings an apply sends, read at the tap.</summary>
+    private readonly record struct SentNetworkSettings(WifiMode Mode, WifiSecurityType SecurityType, string? Ssid, string? Password)
+    {
+        public static SentNetworkSettings From(NetworkConfiguration configuration) =>
+            new(configuration.Mode, configuration.SecurityType, configuration.Ssid, configuration.Password);
+    }
+
     private void EditNetworkConfiguration(Action<NetworkConfiguration> edit)
     {
-        edit(Device.NetworkConfiguration);
-        NetworkSettingsApplied = false;
-        NetworkSettingsError = null;
+        // The boxes are disabled while an apply runs; this is the backstop. The device gets the
+        // values read at the tap, so an edit now would show as applied when it was not sent
+        // (review of PR #950). The change notifications below put the boxes back.
+        if (!IsApplyingNetworkSettings)
+        {
+            edit(Device.NetworkConfiguration);
+            NetworkSettingsApplied = false;
+            NetworkSettingsError = null;
+        }
         OnPropertyChanged(nameof(NetworkMode));
         OnPropertyChanged(nameof(NetworkSecurityType));
         OnPropertyChanged(nameof(NetworkSsid));
@@ -219,12 +243,18 @@ public sealed partial class MobileDeviceSheetViewModel : ObservableObject, IDisp
         }
 
         AppLogger.Instance.AddBreadcrumb("ui", "Tapped Apply network settings");
+        var sent = SentNetworkSettings.From(Device.NetworkConfiguration);
         IsApplyingNetworkSettings = true;
         try
         {
-            var failure = await WifiSettingsRule.ApplyAsync(Device, AppLogger.Instance);
-            NetworkSettingsApplied = failure is null;
-            NetworkSettingsError = failure;
+            var failure = await ApplyNetworkConfiguration();
+
+            // "Settings applied" names what is in the boxes, so it shows only when the boxes still
+            // hold the values the apply sent. Any other route that changed the configuration
+            // during the wait gets the reason instead.
+            var unchanged = SentNetworkSettings.From(Device.NetworkConfiguration) == sent;
+            NetworkSettingsApplied = failure is null && unchanged;
+            NetworkSettingsError = failure ?? (unchanged ? null : NetworkSettingsChangedDuringApplyText);
         }
         finally
         {

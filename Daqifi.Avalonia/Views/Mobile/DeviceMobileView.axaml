@@ -147,7 +147,9 @@
           </StackPanel>
         </Border>
 
-        <!-- NETWORK (item 3): the drawer's settings, rule lines and apply. -->
+        <!-- NETWORK (item 3): the drawer's settings, rule lines and apply. The boxes are disabled
+             while an apply runs: the device gets the values read at the tap, and an edit made
+             during the wait would not be sent (review of PR #950). -->
         <Border Classes="card">
           <StackPanel Spacing="8">
             <TextBlock Text="NETWORK" Classes="sectionLabel" />
@@ -155,7 +157,8 @@
             <ComboBox HorizontalAlignment="Stretch" MinHeight="44"
                       AutomationProperties.Name="Wi-Fi mode"
                       ItemsSource="{Binding NetworkModes}"
-                      SelectedItem="{Binding NetworkMode}">
+                      SelectedItem="{Binding NetworkMode}"
+                      IsEnabled="{Binding !IsApplyingNetworkSettings}">
               <ComboBox.ItemTemplate>
                 <DataTemplate>
                   <TextBlock Text="{Binding Converter={StaticResource EnumDescription}}" />
@@ -166,7 +169,8 @@
             <ComboBox HorizontalAlignment="Stretch" MinHeight="44"
                       AutomationProperties.Name="Wi-Fi security"
                       ItemsSource="{Binding SecurityTypes}"
-                      SelectedItem="{Binding NetworkSecurityType}">
+                      SelectedItem="{Binding NetworkSecurityType}"
+                      IsEnabled="{Binding !IsApplyingNetworkSettings}">
               <ComboBox.ItemTemplate>
                 <DataTemplate>
                   <TextBlock Text="{Binding Converter={StaticResource EnumDescription}}" />
@@ -176,13 +180,15 @@
             <TextBlock Text="SSID" Classes="infoLabel" Margin="0,6,0,0" />
             <TextBox MinHeight="44" AutomationProperties.Name="WiFi network name (SSID)"
                      FontSize="{DynamicResource FontSizeBody}"
-                     Text="{Binding NetworkSsid, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                     Text="{Binding NetworkSsid, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                     IsEnabled="{Binding !IsApplyingNetworkSettings}" />
             <TextBlock Classes="error" Text="{Binding NetworkSsidError}"
                        IsVisible="{Binding NetworkSsidError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
             <TextBlock Text="PASSWORD" Classes="infoLabel" Margin="0,6,0,0" />
             <TextBox MinHeight="44" AutomationProperties.Name="WiFi password"
                      FontSize="{DynamicResource FontSizeBody}"
-                     Text="{Binding NetworkPassword, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                     Text="{Binding NetworkPassword, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                     IsEnabled="{Binding !IsApplyingNetworkSettings}" />
             <TextBlock Classes="error" Text="{Binding NetworkPasswordError}"
                        IsVisible="{Binding NetworkPasswordError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
             <TextBlock Classes="hint" IsVisible="{Binding !Tile.IsUsb}" Margin="0,4,0,0"
