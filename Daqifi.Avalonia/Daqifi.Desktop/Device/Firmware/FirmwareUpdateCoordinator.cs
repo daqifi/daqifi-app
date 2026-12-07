@@ -110,10 +110,6 @@ public class FirmwareUpdateCoordinator
     // reached the device's serial transport before the tool started.
     private readonly IExternalProcessRunner _wifiFlashToolRunner;
 
-    /// <summary>Minimum supported WiFi module firmware version. A device below this — or whose WiFi
-    /// chip info cannot be read — is flagged as needing a WiFi-only flash.</summary>
-    public const string MinimumWifiFirmwareVersion = "19.7.7";
-
     /// <summary>
     /// Whether the WINC WiFi module can be flashed on the machine the app is running on. The single
     /// answer both the firmware flow and the FLASH WIFI button ask, so they can never disagree
@@ -1019,7 +1015,7 @@ public class FirmwareUpdateCoordinator
         // The check runs BEFORE the platform gate (issue #567). It used to run after it, so on
         // macOS and Linux the version was never read and every automatic update told the user
         // "the WiFi module firmware was not updated" — also for a module already at
-        // MinimumWifiFirmwareVersion, which needed no update. The check is safe ahead of the gate:
+        // Core's minimum WiFi version, which needed no update. The check is safe ahead of the gate:
         // it sends SYSTem:POWer:STATe 1 and GETChipInfo? only — the same two commands the
         // connect-time probe sends on every platform — and it never puts the device into WiFi update
         // mode, which is the step issue #330 keeps off a computer that cannot flash.
@@ -1085,7 +1081,7 @@ public class FirmwareUpdateCoordinator
                     $"WiFi chip info query succeeded. Device WiFi firmware version: {chipInfo.FirmwareVersion}.");
 
                 // Use the same target version + decision helper as the connect-time probe
-                // (WifiFirmwareNeedsFlash against MinimumWifiFirmwareVersion) so the two surfaces
+                // (WifiFirmwareNeedsFlash against Core's minimum) so the two surfaces
                 // never disagree about whether a module is out of date.
                 if (!WifiFirmwareNeedsFlash(chipInfo, out var reportedWifiVersion))
                 {
@@ -1093,7 +1089,7 @@ public class FirmwareUpdateCoordinator
                     // notice an earlier run left for this device is no longer true.
                     _host.FirmwareUpdateStatusText = $"WiFi firmware already up to date ({reportedWifiVersion}).";
                     _appLogger.Information(
-                        $"WiFi firmware is already up to date (device: {reportedWifiVersion}, target: {MinimumWifiFirmwareVersion}); skipping WiFi flash.");
+                        $"WiFi firmware is already up to date (device: {reportedWifiVersion}, target: {FirmwareUpdateServiceOptions.DefaultMinimumSupportedWifiFirmwareVersion}); skipping WiFi flash.");
                     _host.UploadWiFiProgress = 100;
                     WithdrawWifiModuleNotUpdatedNotice(serialStreamingDevice);
                     return;
@@ -1116,9 +1112,9 @@ public class FirmwareUpdateCoordinator
 
                 if (_canFlashWifiModule)
                 {
-                    _host.FirmwareUpdateStatusText = $"WiFi update available ({reportedWifiVersion} → {MinimumWifiFirmwareVersion}). Downloading...";
+                    _host.FirmwareUpdateStatusText = $"WiFi update available ({reportedWifiVersion} → {FirmwareUpdateServiceOptions.DefaultMinimumSupportedWifiFirmwareVersion}). Downloading...";
                     _appLogger.Information(
-                        $"WiFi firmware update required (device: {reportedWifiVersion}, target: {MinimumWifiFirmwareVersion}); proceeding with WiFi flash.");
+                        $"WiFi firmware update required (device: {reportedWifiVersion}, target: {FirmwareUpdateServiceOptions.DefaultMinimumSupportedWifiFirmwareVersion}); proceeding with WiFi flash.");
                 }
             }
         }
@@ -1224,7 +1220,7 @@ public class FirmwareUpdateCoordinator
             // marker never appears — e.g. the port wasn't released and the tool couldn't run).
             //
             // SkipVersionCheck: the app has already decided to flash — from its own check against
-            // MinimumWifiFirmwareVersion, or because the user asked for it (force). Core's check
+            // Core's minimum WiFi version, or because the user asked for it (force). Core's check
             // compares the module with the latest WiFi release instead, and on a match it would
             // skip a flash that the user asked for. The adapter used before did not implement
             // IWifiChipInfoProvider, so Core never ran that check; the real device does.
@@ -1292,8 +1288,9 @@ public class FirmwareUpdateCoordinator
 
     /// <summary>
     /// Determines whether the WiFi module firmware needs to be flashed. A null chip-info
-    /// result (GETChipInfo? failed) or a version below <see cref="MinimumWifiFirmwareVersion"/>
-    /// both require a flash.
+    /// result (GETChipInfo? failed) or a version below Core's
+    /// <see cref="FirmwareUpdateServiceOptions.DefaultMinimumSupportedWifiFirmwareVersion"/> both
+    /// require a flash.
     /// </summary>
     // @port: Daqifi.Desktop.Device.Firmware.FirmwareUpdateCoordinator.WifiFirmwareNeedsFlash
     public static bool WifiFirmwareNeedsFlash(WifiChipInfo? chipInfo, out string reportedVersion)
@@ -1306,14 +1303,13 @@ public class FirmwareUpdateCoordinator
 
         reportedVersion = chipInfo.FirmwareVersion;
 
-        if (!FirmwareVersion.TryParse(chipInfo.FirmwareVersion, out var current) ||
-            !FirmwareVersion.TryParse(MinimumWifiFirmwareVersion, out var minimum))
+        if (!FirmwareVersion.TryParse(chipInfo.FirmwareVersion, out var current))
         {
             // A version we can't trust — treat as needing a flash.
             return true;
         }
 
-        return current < minimum;
+        return current < FirmwareUpdateServiceOptions.DefaultMinimumSupportedWifiFirmwareVersion;
     }
 
     /// <summary>
@@ -1749,8 +1745,8 @@ public class FirmwareUpdateCoordinator
         var versionText = !moduleWasAsked
             ? string.Empty
             : reportedModuleVersion is null
-                ? $"The app could not read the firmware version of the module. Version {MinimumWifiFirmwareVersion} is necessary. "
-                : $"The module has firmware {reportedModuleVersion}. Version {MinimumWifiFirmwareVersion} is necessary. ";
+                ? $"The app could not read the firmware version of the module. Version {FirmwareUpdateServiceOptions.DefaultMinimumSupportedWifiFirmwareVersion} is necessary. "
+                : $"The module has firmware {reportedModuleVersion}. Version {FirmwareUpdateServiceOptions.DefaultMinimumSupportedWifiFirmwareVersion} is necessary. ";
         var message =
             $"{DeviceLabels.For(serialStreamingDevice)}: {WifiModuleNotUpdatedPhrase}. {versionText}{WifiFlashUnavailableMessage}";
         var serial = serialStreamingDevice.DeviceSerialNo;

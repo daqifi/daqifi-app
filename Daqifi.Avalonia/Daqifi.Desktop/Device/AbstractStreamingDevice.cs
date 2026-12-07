@@ -1543,6 +1543,12 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// Core's transport thread, so blocking here stalls Core. The flag and its notification are all
     /// that is needed; the transport is already gone, and teardown belongs to whoever owns the
     /// device lifetime.
+    /// <para>
+    /// At Core 2.0 a real drop would not reach the wire anyway: Core leaves Connected before it
+    /// reports <see cref="DeviceState.Lost"/>, so its <c>StopStreaming</c> refuses the write. The
+    /// app does not rely on that order. <c>ConnectionLostSendsNoStopTests</c> replays the report
+    /// while Core still reads connected, and fails if this method writes a stop command (#690).
+    /// </para>
     /// </remarks>
     private void OnConnectionLost()
     {
@@ -2913,6 +2919,29 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     private readonly Dictionary<(object Target, string Property), Task> _followUps = [];
 
     /// <summary>
+    /// Completes when every channel enable or disable that Core parked behind another operation has
+    /// gone out, or its follow-up gave up (<see cref="FollowParkedCommand{T}"/>). Already complete
+    /// when Core sent every change at once. Never faults.
+    /// </summary>
+    /// <remarks>
+    /// The phone restarts a stream around a channel change (#898). The restart must stream the new
+    /// set, so it waits for this before it reads which channels are active.
+    /// </remarks>
+    // Downstream-only: no upstream counterpart.
+    public Task WhenChannelChangesSentAsync()
+    {
+        lock (_followUps)
+        {
+            var pending = _followUps
+                .Where(followUp => followUp.Key.Property == ActiveProperty && !followUp.Value.IsCompleted)
+                .Select(followUp => followUp.Value)
+                .Distinct()
+                .ToList();
+            return pending.Count == 0 ? Task.CompletedTask : Task.WhenAll(pending);
+        }
+    }
+
+    /// <summary>
     /// How many parked commands Core sends when an exclusive operation ends. Core 2.0.0's private
     /// <c>OperationSerializer.MaxDeferredSendsPerFlush</c>; re-check it on a Core uptake.
     /// </summary>
@@ -3161,7 +3190,17 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.RemoveAllChannels
     public void RemoveAllChannels()
     {
-        var sent = ExecuteDeviceCommand("disable all channels", coreDevice => coreDevice.DisableAllChannels());
+        // Core throws for this while the device streams. That is an expected condition, so it is
+        // refused with a Warning, as SetChannelsEnabled does, not logged as an Error (#898).
+        if (CoreDevice is { IsStreaming: true })
+        {
+            AppLogger.Warning(
+                $"Ignored disabling every channel on device {DeviceDisplayName}: it is streaming, and the " +
+                "device refuses a channel change until the stream stops.");
+            return;
+        }
+
+        var sent =ExecuteDeviceCommand("disable all channels", coreDevice => coreDevice.DisableAllChannels());
 
         // A parked disable is followed until it lands; see SetChannelsEnabled. Read before the
         // first announcement, for the same reason.

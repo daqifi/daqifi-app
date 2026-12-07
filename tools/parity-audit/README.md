@@ -563,6 +563,15 @@ captures once and verifies against the one for the current host, failing on a ch
 screen, a missing one, and one the baseline does not list (`shasum -c` only checks the
 names it was given, so the extra-file direction is checked separately).
 
+`desktop-1-livegraph` and `desktop-min-1-livegraph` were re-recorded 2026-12-07 (macOS 26.5, Apple
+silicon, .NET SDK 10.0.303) for the Live Graph legend (#888). With no device, the CHANNELS legend now
+says `No device connected.` where it said `No channels active yet.` A pixel diff changes only that
+line (a 104 x 13 px box in the legend). `desktop-6` to `desktop-9` show the Live Graph behind their
+drawer, but the drawer covers the legend, so their hashes did not move. The other thirty-eight
+hashes did not move. On the same host, `main` at `ad368e51` reproduced the old manifest on all forty,
+three `--determinism` runs of the branch (merged with that `main`) agreed on all forty, and the
+hashes are from run 1.
+
 `mobile-portrait-2-channels` and `mobile-landscape-2-channels` were re-recorded 2026-12-06 (macOS
 26.5, Apple silicon, .NET SDK 10.0.303) for the Android font size (#865). The empty state's "Scan for
 a device on the Live Graph tab to get started" now wraps and is centred, so that it is not cut off

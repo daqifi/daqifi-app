@@ -22,7 +22,8 @@ namespace Daqifi.Avalonia.Tests.Device.Firmware;
 /// </remarks>
 public class WifiFirmwareProbeTests
 {
-    private const string Current = FirmwareUpdateCoordinator.MinimumWifiFirmwareVersion;
+    private static readonly string Current =
+        FirmwareUpdateServiceOptions.DefaultMinimumSupportedWifiFirmwareVersion.ToString();
     private const string Old = "19.5.4";
 
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);

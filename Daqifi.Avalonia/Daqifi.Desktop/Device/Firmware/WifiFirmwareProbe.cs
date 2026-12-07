@@ -137,7 +137,7 @@ public sealed class WifiFirmwareProbe
 
     /// <summary>
     /// Probes the WiFi module firmware for each connected USB device and flags any whose
-    /// firmware is below <see cref="FirmwareUpdateCoordinator.MinimumWifiFirmwareVersion"/> — or whose
+    /// firmware is below <see cref="FirmwareUpdateServiceOptions.DefaultMinimumSupportedWifiFirmwareVersion"/> — or whose
     /// chip info cannot be read (<c>SYSTem:COMMunicate:LAN:GETChipInfo?</c> fails) — as needing a
     /// WiFi-only flash. The probe powers on the WiFi module (<c>SYSTem:POWer:STATe 1</c>) and is run at
     /// most once per device connection. Only USB-connected serial devices can be probed or flashed.
@@ -305,7 +305,7 @@ public sealed class WifiFirmwareProbe
                 }
 
                 _appLogger.Information(needsFlash
-                    ? $"WiFi firmware for {key} needs a flash (reported: {reportedVersion}, minimum: {FirmwareUpdateCoordinator.MinimumWifiFirmwareVersion}){FirmwareUpdateCoordinator.DescribeUnreadableModule(probe)}."
+                    ? $"WiFi firmware for {key} needs a flash (reported: {reportedVersion}, minimum: {FirmwareUpdateServiceOptions.DefaultMinimumSupportedWifiFirmwareVersion}){FirmwareUpdateCoordinator.DescribeUnreadableModule(probe)}."
                     : $"WiFi firmware for {key} is up to date ({reportedVersion}).");
             }
             catch (OperationCanceledException)
@@ -413,7 +413,7 @@ public sealed class WifiFirmwareProbe
         // The text shows the serial in its display form (#493); the notice keeps the stored serial
         // below, because de-duplication and the per-device pruning compare that one.
         var message = $"Device {DeviceSerials.ToDisplay(device.DeviceSerialNo)}: WiFi module firmware {versionText} " +
-                      $"(minimum {FirmwareUpdateCoordinator.MinimumWifiFirmwareVersion}). Click below to update just the WiFi module.";
+                      $"(minimum {FirmwareUpdateServiceOptions.DefaultMinimumSupportedWifiFirmwareVersion}). Click below to update just the WiFi module.";
 
         var existingNotification = _notifications.FirstOrDefault(n => n.IsWifiFirmwareUpdate
                                                                       && !string.IsNullOrWhiteSpace(n.DeviceSerialNo)
