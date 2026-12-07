@@ -227,4 +227,30 @@ public class SerialPortHolderCheckTests
 
         Assert.StartsWith("screen has /dev/cu.usbmodem1101 open.", hint);
     }
+
+    /// <summary>
+    /// The hint on a listed row of the USB tab (#902): the row already shows the port, so the text
+    /// names the program and says what to do.
+    /// </summary>
+    [Fact]
+    public void The_row_hint_names_the_program_and_says_what_to_do()
+    {
+        Assert.Equal(
+            "cat has this port open. Close it, then connect.",
+            SerialPortHolderCheck.DescribeListedPortHolders(["cat"]));
+    }
+
+    [Fact]
+    public void The_row_hint_names_every_holder()
+    {
+        Assert.Equal(
+            "cat and screen have this port open. Close them, then connect.",
+            SerialPortHolderCheck.DescribeListedPortHolders(["cat", "screen"]));
+    }
+
+    [Fact]
+    public void No_holder_gives_no_row_hint()
+    {
+        Assert.Null(SerialPortHolderCheck.DescribeListedPortHolders([]));
+    }
 }

@@ -35,6 +35,13 @@ internal static class SerialPortHolderCheck
     private static readonly string[] LsofPaths = ["/usr/sbin/lsof", "/usr/bin/lsof", "/sbin/lsof", "/bin/lsof"];
 
     /// <summary>
+    /// Whether the discovery hints can ask <c>lsof</c>. Without it there is no answer, and a check on
+    /// every pass would only log the same warning again and again.
+    /// </summary>
+    private static bool CanCheck =>
+        (OperatingSystem.IsMacOS() || OperatingSystem.IsLinux()) && LsofPaths.Any(File.Exists);
+
+    /// <summary>
     /// The names of the other programs that have <paramref name="portName"/> open. Empty when there
     /// are none, on Windows and mobile, and when the check itself fails.
     /// </summary>
@@ -89,9 +96,8 @@ internal static class SerialPortHolderCheck
     /// </remarks>
     internal static string? DescribeBusyUsbModemPorts()
     {
-        if (!(OperatingSystem.IsMacOS() || OperatingSystem.IsLinux()) || !LsofPaths.Any(File.Exists))
+        if (!CanCheck)
         {
-            // No lsof, no answer: the per-port check would only log the same warning on every pass.
             return null;
         }
 
@@ -130,6 +136,27 @@ internal static class SerialPortHolderCheck
 
         return null;
     }
+
+    /// <summary>
+    /// A hint for a listed row of the USB tab: the other programs that have the row's port open, and
+    /// what to do. Null when there are none, on Windows and mobile, and when <c>lsof</c> is not
+    /// installed (#902).
+    /// </summary>
+    /// <remarks>
+    /// The search lists a device, then the user starts a serial monitor on its port. A connect from
+    /// that row stops with the same names (#889), but only after the user tries it. Starts a process,
+    /// so do not call this on the UI thread.
+    /// </remarks>
+    internal static string? DescribeListedPortHolders(string portName) =>
+        CanCheck ? DescribeListedPortHolders(FindOtherHolders(portName)) : null;
+
+    /// <summary>The text behind <see cref="DescribeListedPortHolders(string)"/>.</summary>
+    internal static string? DescribeListedPortHolders(IReadOnlyList<string> holders) => holders.Count switch
+    {
+        0 => null,
+        1 => $"{holders[0]} has this port open. Close it, then connect.",
+        _ => $"{JoinNames(holders)} have this port open. Close them, then connect.",
+    };
 
     /// <summary>
     /// The ports that can be a DAQiFi device: USB CDC ports, which macOS names

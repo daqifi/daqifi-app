@@ -120,6 +120,12 @@ public partial class ConnectionDialogViewModel : ObservableObject
     private Func<string?> _describeBusySerialPorts = SerialPortHolderCheck.DescribeBusyUsbModemPorts;
 
     /// <summary>
+    /// How a listed USB row learns that another program has its port open (#902). The same test-only
+    /// seam as <see cref="_describeBusySerialPorts"/>.
+    /// </summary>
+    private Func<string, string?> _describeListedSerialPortHolders = SerialPortHolderCheck.DescribeListedPortHolders;
+
+    /// <summary>
     /// The shortest time between two busy-port checks. Each check starts <c>lsof</c>, and the scan
     /// cadence is not a safe limit by itself (the tests run it at milliseconds).
     /// </summary>
@@ -675,7 +681,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
                     if (report.Outcome == DiscoveryPassOutcome.Completed && ReferenceEquals(finder, _serialFinder))
                     {
                         _serialConsecutiveFaults = 0;
-                        UpdateSerialPortBusyHint(report.LiveDeviceCount);
+                        UpdateSerialPortBusyHints(finder!, report.LiveDeviceCount);
                     }
                 }),
 
@@ -701,20 +707,16 @@ public partial class ConnectionDialogViewModel : ObservableObject
     }
 
     /// <summary>
-    /// After a completed serial pass: with no device listed, names the program that has a USB modem
-    /// port open, if one does; with a device listed, clears the hint (#885). Runs on Core's scan
-    /// thread, so <c>lsof</c> never blocks the UI thread.
+    /// After a completed serial pass, names the other programs that have a USB port open. With no
+    /// device listed, the hint goes under the tab's "Scanning…" text (#885). With devices listed, each
+    /// row whose port another program has open gets its own hint, and the tab hint is cleared (#902).
+    /// Runs on Core's scan thread, so <c>lsof</c> never blocks the UI thread.
     /// </summary>
-    private void UpdateSerialPortBusyHint(int liveDeviceCount)
+    private void UpdateSerialPortBusyHints(ContinuousDeviceFinder finder, int liveDeviceCount)
     {
-        if (liveDeviceCount > 0)
+        if (liveDeviceCount > 0 && SerialPortBusyHint is not null)
         {
-            if (SerialPortBusyHint is not null)
-            {
-                _marshalToUiThread(() => SerialPortBusyHint = null);
-            }
-
-            return;
+            _marshalToUiThread(() => SerialPortBusyHint = null);
         }
 
         var now = Environment.TickCount64;
@@ -724,8 +726,40 @@ public partial class ConnectionDialogViewModel : ObservableObject
         }
 
         _lastBusySerialPortCheck = now;
-        var hint = _describeBusySerialPorts();
-        _marshalToUiThread(() => SerialPortBusyHint = hint);
+        var rowHints = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        if (liveDeviceCount == 0)
+        {
+            var hint = _describeBusySerialPorts();
+            _marshalToUiThread(() =>
+            {
+                SerialPortBusyHint = hint;
+                SetSerialRowBusyHints(rowHints);
+            });
+            return;
+        }
+
+        // Core's snapshot of the live set, which is safe to read on this thread; the bound list is
+        // not. The live set is keyed by port, so each port comes once.
+        foreach (var device in finder.Devices)
+        {
+            var portName = device.PortName?.Trim();
+            if (!string.IsNullOrWhiteSpace(portName) && _describeListedSerialPortHolders(portName) is { } rowHint)
+            {
+                rowHints[portName] = rowHint;
+            }
+        }
+
+        _marshalToUiThread(() => SetSerialRowBusyHints(rowHints));
+    }
+
+    /// <summary>Gives each listed USB row its hint from <paramref name="rowHints"/>, or none.</summary>
+    private void SetSerialRowBusyHints(IReadOnlyDictionary<string, string> rowHints)
+    {
+        foreach (var device in AvailableSerialDevices)
+        {
+            device.PortBusyHint = rowHints.GetValueOrDefault(device.PortName);
+        }
     }
 
     /// <summary>

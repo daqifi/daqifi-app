@@ -387,6 +387,85 @@ public class ConnectionDialogDiscoveryFailureTests
 
     #endregion
 
+    #region Busy port on a listed row (#902)
+
+    private const string RowHint = "cat has this port open. Close it, then connect.";
+
+    /// <summary>
+    /// The search lists the device, then another program opens its port. The row must say so before
+    /// the user presses Connect, and the tab hint must not show, because the list is not empty.
+    /// </summary>
+    [Fact]
+    public async Task A_listed_row_names_the_program_that_has_its_port_open()
+    {
+        const string port = "/dev/cu.usbmodem1101";
+        var asked = new List<string>();
+        var script = new SweepScript(_ => OneDeviceOn(port));
+        using var viewModel = CreateViewModel(
+            script,
+            describeBusySerialPorts: () => BusyHint,
+            describeListedSerialPortHolders: p =>
+            {
+                lock (asked) { asked.Add(p); }
+                return p == port ? RowHint : null;
+            });
+        StartSerialDiscovery(viewModel.Value);
+
+        await WaitFor(
+            () => viewModel.Value.AvailableSerialDevices.FirstOrDefault()?.PortBusyHint == RowHint,
+            "A listed row whose port another program has open must name that program.");
+
+        Assert.Null(viewModel.Value.SerialPortBusyHint);
+        lock (asked) { Assert.All(asked, p => Assert.Equal(port, p)); }
+    }
+
+    /// <summary>When the other program closes the port, the row hint goes away.</summary>
+    [Fact]
+    public async Task The_row_hint_goes_away_when_the_other_program_closes_the_port()
+    {
+        const string port = "/dev/cu.usbmodem1101";
+        var held = 1;
+        var script = new SweepScript(_ => OneDeviceOn(port));
+        using var viewModel = CreateViewModel(
+            script,
+            describeListedSerialPortHolders: _ => Volatile.Read(ref held) == 1 ? RowHint : null);
+        StartSerialDiscovery(viewModel.Value);
+
+        await WaitFor(
+            () => viewModel.Value.AvailableSerialDevices.FirstOrDefault()?.PortBusyHint == RowHint,
+            "Arrangement: the row never showed the hint.");
+        var row = viewModel.Value.AvailableSerialDevices[0];
+
+        Volatile.Write(ref held, 0);
+
+        await WaitFor(() => row.PortBusyHint is null, "The row hint must go away when the port is free.");
+        Assert.Same(row, viewModel.Value.AvailableSerialDevices[0]);
+    }
+
+    /// <summary>With no other holder, a listed row shows no hint.</summary>
+    [Fact]
+    public async Task A_listed_row_with_no_other_holder_shows_no_hint()
+    {
+        var checks = 0;
+        var script = new SweepScript(_ => OneDeviceOn("/dev/cu.usbmodem1101"));
+        using var viewModel = CreateViewModel(
+            script,
+            describeListedSerialPortHolders: _ =>
+            {
+                Interlocked.Increment(ref checks);
+                return null;
+            });
+        StartSerialDiscovery(viewModel.Value);
+
+        await WaitFor(
+            () => Volatile.Read(ref checks) >= 1 && viewModel.Value.AvailableSerialDevices.Count == 1,
+            "The row check never ran.");
+
+        Assert.Null(viewModel.Value.AvailableSerialDevices[0].PortBusyHint);
+    }
+
+    #endregion
+
     #region WiFi
 
     /// <summary>The WiFi counterpart of <see cref="A_faulting_serial_pass_ends_the_pass_not_the_scan"/>.</summary>
@@ -601,18 +680,23 @@ public class ConnectionDialogDiscoveryFailureTests
     /// <summary>
     /// A view model with no bootloader watcher, its UI marshal replaced by a direct call (outside a
     /// running Avalonia app <c>Dispatcher.UIThread</c> is never pumped), both finder seams replaced by
-    /// scripted stand-ins that open nothing, the busy-port check replaced so that no <c>lsof</c>
+    /// scripted stand-ins that open nothing, both busy-port checks replaced so that no <c>lsof</c>
     /// starts, and the scan cadence shortened.
     /// </summary>
     private static ClosingViewModel CreateViewModel(
         SweepScript script,
         SweepScript? wifiScript = null,
         Action<ScriptedSerialFinder>? onSerialFinderCreated = null,
-        Func<string?>? describeBusySerialPorts = null)
+        Func<string?>? describeBusySerialPorts = null,
+        Func<string, string?>? describeListedSerialPortHolders = null)
     {
         var viewModel = new ConnectionDialogViewModel(null!, null);
         SetPrivateField(viewModel, "_marshalToUiThread", (Action<Action>)(action => action()));
         SetPrivateField(viewModel, "_describeBusySerialPorts", describeBusySerialPorts ?? (() => null));
+        SetPrivateField(
+            viewModel,
+            "_describeListedSerialPortHolders",
+            describeListedSerialPortHolders ?? (_ => null));
         SetPrivateField(
             viewModel,
             "_createSerialFinder",
