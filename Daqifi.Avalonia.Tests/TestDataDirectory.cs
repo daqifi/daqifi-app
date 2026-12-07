@@ -45,12 +45,12 @@ internal static class TestDataDirectory
     /// This test process's own directory. <c>DAQIFI_DATA_DIR</c> points here unless the caller
     /// supplied one, and <see cref="TestSettings.Private"/> puts its settings files here.
     /// </summary>
-    internal static string ProcessDirectory { get; } = ProcessDirectoryFor(Environment.ProcessId);
+    internal static string ProcessDirectory { get; } = Path.Combine(Root, ProcessDirectoryPrefix + Environment.ProcessId);
 
     [ModuleInitializer]
     internal static void RedirectAppDataDirectory()
     {
-        // A process cannot delete its own directory when it ends, so the next run does it.
+        // A process has no reliable last step to delete its own directory, so a later run does it.
         DeleteDirectoriesOfEndedProcesses(Root, IsRunning);
 
         // An explicitly supplied value wins: a harness that wants to aim the run somewhere
@@ -62,9 +62,6 @@ internal static class TestDataDirectory
 
         Environment.SetEnvironmentVariable("DAQIFI_DATA_DIR", ProcessDirectory);
     }
-
-    internal static string ProcessDirectoryFor(int processId) =>
-        Path.Combine(Root, ProcessDirectoryPrefix + processId);
 
     /// <summary>
     /// Deletes each <c>process-&lt;pid&gt;</c> directory in <paramref name="root"/> whose process is
@@ -87,7 +84,6 @@ internal static class TestDataDirectory
         {
             var name = Path.GetFileName(directory);
             if (!int.TryParse(name.AsSpan(ProcessDirectoryPrefix.Length), out var processId)
-                || processId == Environment.ProcessId
                 || isRunning(processId))
             {
                 continue;

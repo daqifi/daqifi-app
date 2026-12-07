@@ -40,7 +40,6 @@ public sealed class TestIsolationTests : IDisposable
         const int running = 102;
         var endedDirectory = MakeDirectory($"process-{ended}");
         var runningDirectory = MakeDirectory($"process-{running}");
-        var ownDirectory = MakeDirectory($"process-{Environment.ProcessId}");
         var otherDirectory = MakeDirectory("process-not-a-number");
         var testDirectory = MakeDirectory("mobile-rate-0123");
 
@@ -48,7 +47,6 @@ public sealed class TestIsolationTests : IDisposable
 
         Assert.False(Directory.Exists(endedDirectory));
         Assert.True(Directory.Exists(runningDirectory));
-        Assert.True(Directory.Exists(ownDirectory));
         Assert.True(Directory.Exists(otherDirectory));
         Assert.True(Directory.Exists(testDirectory));
     }
