@@ -240,12 +240,13 @@ public sealed class StorageExportWriterTests : IDisposable
 
     /// <summary>The APP LOGS status line for each of the three outcomes (#943).</summary>
     [Theory]
-    [InlineData(StorageExportWriter.ReplaceOutcome.Written, "Exported 1 session to Run.csv.")]
-    [InlineData(StorageExportWriter.ReplaceOutcome.NotWritten, "Couldn't export to Run.csv. Nothing was saved — see logs.")]
-    [InlineData(StorageExportWriter.ReplaceOutcome.EarlierContentLost,
+    [InlineData(nameof(StorageExportWriter.ReplaceOutcome.Written), "Exported 1 session to Run.csv.")]
+    [InlineData(nameof(StorageExportWriter.ReplaceOutcome.NotWritten), "Couldn't export to Run.csv. Nothing was saved — see logs.")]
+    [InlineData(nameof(StorageExportWriter.ReplaceOutcome.EarlierContentLost),
         "Couldn't export to Run.csv, and its earlier content could not be put back — see logs.")]
-    public void The_status_line_says_what_happened_to_the_picked_file(StorageExportWriter.ReplaceOutcome outcome, string expected) =>
-        Assert.Equal(expected, LoggedSessionsMobileViewModel.SingleExportStatus(outcome, "Run.csv"));
+    public void The_status_line_says_what_happened_to_the_picked_file(string outcome, string expected) =>
+        Assert.Equal(expected, LoggedSessionsMobileViewModel.SingleExportStatus(
+            Enum.Parse<StorageExportWriter.ReplaceOutcome>(outcome), "Run.csv"));
 
     /// <summary>A provider that opens without truncating must not keep the tail of a longer prior file.</summary>
     [Fact]

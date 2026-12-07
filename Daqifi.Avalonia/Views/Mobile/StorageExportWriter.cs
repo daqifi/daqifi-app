@@ -183,6 +183,12 @@ internal sealed class StorageExportWriter
                 }
             }).ConfigureAwait(false);
         }
+        catch (FileNotFoundException)
+        {
+            // No file yet (a desktop save panel returns a name that does not exist): nothing to keep.
+            DeleteStaging(path);
+            return (true, null);
+        }
         catch (Exception ex)
         {
             _logger.Error(ex, $"Export: could not read the earlier content of '{destination.Name}', so it was not replaced");
