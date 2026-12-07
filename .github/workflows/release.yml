@@ -223,7 +223,8 @@ jobs:
         run: dotnet restore Daqifi.Avalonia.Desktop/Daqifi.Avalonia.Desktop.csproj
 
       # -p:Version carries the full tag version, prerelease suffix included, into every
-      # assembly. The update service reads it back (a '-' means "follow prereleases"), and so
+      # assembly. The update service reads it back (a '-' means "follow prereleases" until the
+      # user sets "Receive beta updates" in Settings, #349), and so
       # do the in-app version text and the Sentry release.
       #
       # One self-contained publish per RID, each into publish/<rid>. ReadyToRun for win-arm64 is

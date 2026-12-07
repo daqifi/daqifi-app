@@ -374,8 +374,8 @@ public class DaqifiSettings
     /// <summary>
     /// Whether the in-app updater offers betas (#349): <c>true</c> or <c>false</c> once the user
     /// chose in Settings, <c>null</c> before that, when <see cref="Daqifi.Desktop.UpdateVersion.UpdateChannel"/>
-    /// decides from the installed version. Setting a new value saves it. Best effort: a failed save
-    /// is logged, and the value is still used for this session.
+    /// decides from the installed version. Setting it saves it. Best effort: a failed save is
+    /// logged, and the value is still used for this session.
     /// </summary>
     /// <remarks>Downstream addition, so no <c>@port</c> marker.</remarks>
     internal bool? ReceiveBetaUpdates
@@ -383,11 +383,6 @@ public class DaqifiSettings
         get => _receiveBetaUpdates;
         set
         {
-            if (_receiveBetaUpdates == value)
-            {
-                return;
-            }
-
             _receiveBetaUpdates = value;
             SaveSettings();
         }
@@ -738,13 +733,13 @@ public class DaqifiSettings
     /// value that is not <c>true</c> or <c>false</c> counts as no choice, so the installed version decides.
     /// </summary>
     private void LoadReceiveBetaUpdates(XElement? settings) =>
-        _receiveBetaUpdates = bool.TryParse(settings?.Element(ReceiveBetaUpdatesElement)?.Value?.Trim(), out var chosen)
+        _receiveBetaUpdates = bool.TryParse(settings?.Element(ReceiveBetaUpdatesElement)?.Value, out var chosen)
             ? chosen
             : null;
 
     /// <summary>The choice as the element <see cref="LoadReceiveBetaUpdates"/> reads; <c>null</c> until the user chooses.</summary>
     private XElement? ReceiveBetaUpdatesToXml() =>
-        ReceiveBetaUpdates is { } chosen ? new XElement(ReceiveBetaUpdatesElement, chosen ? "true" : "false") : null;
+        ReceiveBetaUpdates is { } chosen ? new XElement(ReceiveBetaUpdatesElement, chosen) : null;
 
     private const string ReceiveBetaUpdatesElement = "ReceiveBetaUpdates";
 
