@@ -34,17 +34,26 @@ internal sealed class SdCardCsvExporter
     private readonly IAppLogger _logger;
     private readonly SdCardLogChannelStore? _channelStore;
     private readonly TimeSpan _downloadStallTimeout;
+    private readonly string _workRoot;
 
     /// <param name="logger">Where the import and the export log; <see cref="AppLogger.Instance"/> when null.</param>
     /// <param name="channelStore">The app's record of the channels of each log; the app's own when null.</param>
     /// <param name="downloadStallTimeout">The import's download stall timeout; its default when null.</param>
+    /// <param name="workRoot">Where the private database's folder is made; the temp folder when null.</param>
     internal SdCardCsvExporter(
-        IAppLogger? logger = null, SdCardLogChannelStore? channelStore = null, TimeSpan? downloadStallTimeout = null)
+        IAppLogger? logger = null,
+        SdCardLogChannelStore? channelStore = null,
+        TimeSpan? downloadStallTimeout = null,
+        string? workRoot = null)
     {
         _logger = logger ?? AppLogger.Instance;
         _channelStore = channelStore;
         _downloadStallTimeout = downloadStallTimeout ?? SdCardSessionImporter.DOWNLOAD_STALL_TIMEOUT;
+        _workRoot = workRoot ?? Path.GetTempPath();
     }
+
+    /// <summary>The start of the name of the private database's folder.</summary>
+    internal const string WorkFolderPrefix = "daqifi-sd-csv-";
 
     /// <summary>
     /// Downloads <paramref name="fileName"/> from <paramref name="device"/> and writes it as CSV to
@@ -62,7 +71,7 @@ internal sealed class SdCardCsvExporter
         IProgress<ImportProgress>? progress,
         CancellationToken ct)
     {
-        var folder = Path.Combine(Path.GetTempPath(), "daqifi-sd-csv-" + Guid.NewGuid().ToString("N"));
+        var folder = Path.Combine(_workRoot, WorkFolderPrefix + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
         try
         {
