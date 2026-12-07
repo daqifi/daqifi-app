@@ -33,6 +33,14 @@ public sealed class SdDownloadDropTeardownTests
     /// <summary>The bar from the issue. The teardown itself must take far less.</summary>
     private static readonly TimeSpan Promptly = TimeSpan.FromSeconds(1);
 
+    /// <summary>
+    /// How long a setup step may take: the download ending on its cancel, or the device reporting
+    /// the link lost. These steps are not what the tests measure, and on a loaded CI runner they
+    /// took more than 1 s (a TimeoutException at the cancelled download's wait). The limit only
+    /// stops a hang. The teardown itself is still held to <see cref="Promptly"/>.
+    /// </summary>
+    private static readonly TimeSpan StepTimeout = TimeSpan.FromSeconds(15);
+
     [Fact]
     public async Task The_drop_teardown_does_not_wait_for_a_cancelled_SD_download()
     {
@@ -47,7 +55,7 @@ public sealed class SdDownloadDropTeardownTests
             // The unplug: the link reports itself gone. Core reports the device lost, and the
             // ConnectionLost handler cancels the download, as the importer does.
             transport.Disconnect();
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => download.WaitAsync(Promptly));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => download.WaitAsync(StepTimeout));
 
             // What ConnectionManager's drop teardown calls on the UI thread.
             var clock = Stopwatch.StartNew();
@@ -84,7 +92,7 @@ public sealed class SdDownloadDropTeardownTests
             var download = Task.Run(() => device.DownloadSdCardFileAsync(FileName, null, cancel.Token));
             await UntilTheBoardWasAskedForTheFile(transport, download);
             transport.Disconnect();
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => download.WaitAsync(Promptly));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => download.WaitAsync(StepTimeout));
             device.Disconnect();
 
             var commandsBefore = transport.Commands.Count;
@@ -124,7 +132,7 @@ public sealed class SdDownloadDropTeardownTests
             transport.OnDisconnectAsync = () => letGo.Task;
 
             transport.Disconnect();
-            await lost.Task.WaitAsync(Promptly);
+            await lost.Task.WaitAsync(StepTimeout);
 
             // On a worker, so a regression fails here instead of hanging on the held close.
             var teardown = Task.Run(device.Disconnect);
@@ -155,7 +163,7 @@ public sealed class SdDownloadDropTeardownTests
             var download = Task.Run(() => device.DownloadSdCardFileAsync(FileName, null, cancel.Token));
             await UntilTheBoardWasAskedForTheFile(transport, download);
             transport.Disconnect();
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => download.WaitAsync(Promptly));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => download.WaitAsync(StepTimeout));
             device.Disconnect();
 
             // The first link's release is still parked; the second board connects all the same.

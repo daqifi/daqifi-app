@@ -3,6 +3,19 @@ using OxyPlot.Axes;
 
 namespace Daqifi.Desktop.Helpers;
 
+/// <summary>What the time axis labels read (issue #499).</summary>
+public enum TimeLabelMode
+{
+    /// <summary>Time before the newest sample: <c>-0:10</c> … <c>0:00</c>. The labels hold still while live.</summary>
+    TimeAgo,
+
+    /// <summary>Time since the stream started: <c>0:00</c>, <c>0:05</c> …</summary>
+    Elapsed,
+
+    /// <summary>The PC's time of day: <c>14:03:20</c> …</summary>
+    Clock
+}
+
 /// <summary>
 /// The horizontal time axis of the Live Graph and the Logged Data plot. X is milliseconds since the
 /// first sample, as before; the labels read as a clock (<c>0:00</c> … <c>16:40</c>, or
@@ -56,13 +69,65 @@ public sealed class ElapsedTimeAxis : LinearAxis
         IntervalLength = 80;
     }
 
+    /// <summary>The title in <see cref="TimeLabelMode.TimeAgo"/>: labels count back from the newest sample.</summary>
+    public const string TIME_AGO_TITLE = "Time ago";
+
+    /// <summary>The title in <see cref="TimeLabelMode.Clock"/>: labels are the PC's time of day.</summary>
+    public const string CLOCK_TITLE = "Time of day";
+
+    private TimeLabelMode _labelMode = TimeLabelMode.Elapsed;
+
+    /// <summary>
+    /// What the labels read (issue #499). X itself is always milliseconds since the first sample;
+    /// only the labels, the ticks and the title follow the mode. The Logged Data plot keeps
+    /// <see cref="TimeLabelMode.Elapsed"/>.
+    /// </summary>
+    public TimeLabelMode LabelMode
+    {
+        get => _labelMode;
+        set
+        {
+            _labelMode = value;
+            Title = value switch
+            {
+                TimeLabelMode.TimeAgo => TIME_AGO_TITLE,
+                TimeLabelMode.Clock => CLOCK_TITLE,
+                _ => TITLE
+            };
+        }
+    }
+
+    /// <summary>
+    /// Added to X to get the value a label shows, in milliseconds: minus the newest X for
+    /// <see cref="TimeLabelMode.TimeAgo"/>, the time of day of X = 0 for
+    /// <see cref="TimeLabelMode.Clock"/>, and 0 for <see cref="TimeLabelMode.Elapsed"/>. The ticks
+    /// land on round values of the label, so in Time ago they hold still while the data scrolls.
+    /// </summary>
+    public double LabelOffsetMs { get; set; }
+
+    /// <summary>The value the label shows for <paramref name="x"/>; a time of day wraps at midnight.</summary>
+    private double LabelValue(double x)
+    {
+        var value = x + LabelOffsetMs;
+        if (_labelMode != TimeLabelMode.Clock)
+        {
+            return value;
+        }
+
+        value %= ElapsedTimeFormat.MS_PER_DAY;
+        return value < 0 ? value + ElapsedTimeFormat.MS_PER_DAY : value;
+    }
+
     /// <inheritdoc />
     /// <remarks>Also settles the title's unit for this layout pass, since both depend on the same
     /// visible range and OxyPlot calls this once per pass, before any label is drawn.</remarks>
     protected override double CalculateActualInterval(
         double availableSize, double maxIntervalSize, double minIntervalCount, double maxIntervalCount)
     {
-        Unit = ElapsedTimeFormat.NeedsHours(ActualMinimum, ActualMaximum) ? HOURS_UNIT : MINUTES_UNIT;
+        Unit = _labelMode == TimeLabelMode.Clock
+               || ElapsedTimeFormat.NeedsHours(ActualMinimum + LabelOffsetMs, ActualMaximum + LabelOffsetMs)
+            ? HOURS_UNIT
+            : MINUTES_UNIT;
         return ElapsedTimeFormat.ChooseMajorStep(
             ActualMaximum - ActualMinimum, availableSize, maxIntervalSize, maxIntervalCount);
     }
@@ -72,15 +137,33 @@ public sealed class ElapsedTimeAxis : LinearAxis
         ElapsedTimeFormat.MinorStepFor(majorInterval);
 
     /// <inheritdoc />
+    /// <remarks>With no offset, OxyPlot's own ticks are already whole multiples of the step.</remarks>
+    public override void GetTickValues(
+        out IList<double> majorLabelValues, out IList<double> majorTickValues, out IList<double> minorTickValues)
+    {
+        if (LabelOffsetMs == 0)
+        {
+            base.GetTickValues(out majorLabelValues, out majorTickValues, out minorTickValues);
+            return;
+        }
+
+        majorTickValues = ElapsedTimeFormat.TickValues(ClipMinimum, ClipMaximum, ActualMajorStep, LabelOffsetMs);
+        minorTickValues = ElapsedTimeFormat.TickValues(
+            ClipMinimum, ClipMaximum, ActualMinorStep, LabelOffsetMs, skipMultiplesOf: ActualMajorStep);
+        majorLabelValues = majorTickValues;
+    }
+
+    /// <inheritdoc />
     protected override string FormatValueOverride(double x) =>
-        ElapsedTimeFormat.Format(x, ActualMajorStep, Unit == HOURS_UNIT, ActualCulture);
+        ElapsedTimeFormat.Format(LabelValue(x), ActualMajorStep, Unit == HOURS_UNIT, ActualCulture);
 
     /// <summary>
     /// The value the hover tracker shows for <paramref name="x"/>: the instant to the millisecond or
     /// finer when the sample has it (see <see cref="ElapsedTimeFormat.FormatPrecise"/>), already written as a clock reading (so a tracker format uses it as <c>{2}</c>, with no
     /// numeric format).
     /// </summary>
-    public override object GetValue(double x) => ElapsedTimeFormat.FormatPrecise(x, ActualCulture);
+    public override object GetValue(double x) =>
+        ElapsedTimeFormat.FormatPrecise(LabelValue(x), ActualCulture, alwaysShowHours: _labelMode == TimeLabelMode.Clock);
 
     /// <inheritdoc />
     protected override double CalculateActualMaximum() =>

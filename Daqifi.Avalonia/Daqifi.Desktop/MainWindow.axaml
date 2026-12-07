@@ -506,6 +506,28 @@
                                            FontSize="{DynamicResource FontSizeBody}"
                                            Margin="0,4,0,0"/>
 
+                                <!-- The channel and "Receive beta updates" (#349), only on a copy
+                                     that updates itself. The help line says what turning betas off
+                                     does on a beta: it stays until a stable release is newer. -->
+                                <StackPanel IsVisible="{Binding AppUpdate.HasChannel}" Margin="0,16,0,16">
+                                    <Grid ColumnDefinitions="*,Auto">
+                                        <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                            <TextBlock Text="CHANNEL" Classes="drawerRowLabel"/>
+                                            <TextBlock Text="{Binding AppUpdate.Channel}"
+                                                       FontSize="{DynamicResource FontSizeBody}"
+                                                       Margin="0,4,0,0"/>
+                                        </StackPanel>
+                                        <ToggleSwitch Grid.Column="1"
+                                                      Classes="drawerToggle"
+                                                      OnContent="Receive beta updates"
+                                                      OffContent="Receive beta updates"
+                                                      AutomationProperties.Name="Receive beta updates"
+                                                      IsChecked="{Binding AppUpdate.ReceiveBetaUpdates, Mode=TwoWay}"/>
+                                    </Grid>
+                                    <TextBlock Text="{Binding AppUpdate.ChannelHelp}"
+                                               Classes="appSettingsHelpText"/>
+                                </StackPanel>
+
                                 <StackPanel IsVisible="{Binding AppUpdate.HasStatus}">
                                     <TextBlock Text="{Binding AppUpdate.Status}"
                                                Classes="appSettingsHelpText"/>

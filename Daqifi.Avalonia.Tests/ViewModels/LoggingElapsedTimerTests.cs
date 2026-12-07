@@ -2,11 +2,13 @@ using System.Reflection;
 using Avalonia.Threading;
 using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Core.Device;
+using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.DialogService;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels;
 using DeviceMode = Daqifi.Desktop.Device.DeviceMode;
 using Xunit;
+using ChannelType = Daqifi.Core.Channel.ChannelType;
 
 namespace Daqifi.Avalonia.Tests.ViewModels;
 
@@ -153,6 +155,78 @@ public sealed class LoggingElapsedTimerTests : IDisposable
         Assert.Null(RunningTimer());
     }
 
+    /// <summary>
+    /// Issue #860: the STARTING STREAM state says what to do when no sample has come after
+    /// <see cref="DaqifiViewModel.FirstSampleHintDelay"/>. The flag is read again on the elapsed
+    /// clock's tick, so the tick must announce it.
+    /// </summary>
+    [Fact]
+    public void AStreamWithNoSample_IsOverdueAtTheHintDelay_AndTheTickAnnouncesIt()
+    {
+        _viewModel.ConnectedDevices.Add(new RecordingStreamingDevice("Nq1-STREAM"));
+        _viewModel.IsLogging = true;
+        Assert.False(_viewModel.IsFirstSampleOverdue);
+
+        _clock.Advance(DaqifiViewModel.FirstSampleHintDelay - TimeSpan.FromSeconds(1));
+        Tick();
+        Assert.False(_viewModel.IsFirstSampleOverdue);
+
+        var announced = AnnouncementsOf(nameof(DaqifiViewModel.IsFirstSampleOverdue));
+        _clock.Advance(TimeSpan.FromSeconds(1));
+        Tick();
+        Assert.True(_viewModel.IsFirstSampleOverdue);
+        Assert.True(announced.Count > 0, "The tick must announce IsFirstSampleOverdue so the pane re-reads it.");
+    }
+
+    /// <summary>Issue #860: the first sample on the plot clears the hint.</summary>
+    [Fact]
+    public void TheFirstSampleOnThePlot_ClearsTheHint()
+    {
+        var plotter = new PlotLogger();
+        typeof(DaqifiViewModel).GetProperty(nameof(DaqifiViewModel.Plotter))!.SetValue(_viewModel, plotter);
+        _viewModel.ConnectedDevices.Add(new RecordingStreamingDevice("Nq1-STREAM"));
+        _viewModel.IsLogging = true;
+        _clock.Advance(DaqifiViewModel.FirstSampleHintDelay);
+        Assert.True(_viewModel.IsFirstSampleOverdue);
+
+        plotter.Log(new DataSample
+        {
+            ChannelName = "AI0",
+            DeviceName = "Nyquist",
+            DeviceSerialNo = "SN-1",
+            Type = ChannelType.Analog,
+            Color = "#FFD32F2F",
+            Value = 1.25,
+            TimestampTicks = 638000000000000000
+        });
+        plotter.DrainPendingSamples();
+
+        Assert.False(_viewModel.IsFirstSampleOverdue);
+    }
+
+    /// <summary>
+    /// Issue #860: a stop clears the hint and announces it, and the next stream waits the full
+    /// delay again.
+    /// </summary>
+    [Fact]
+    public void StoppingTheStream_ClearsTheHint_AndTheNextStreamWaitsTheFullDelay()
+    {
+        _viewModel.ConnectedDevices.Add(new RecordingStreamingDevice("Nq1-STREAM"));
+        _viewModel.IsLogging = true;
+        _clock.Advance(DaqifiViewModel.FirstSampleHintDelay);
+        Assert.True(_viewModel.IsFirstSampleOverdue);
+
+        var announced = AnnouncementsOf(nameof(DaqifiViewModel.IsFirstSampleOverdue));
+        _viewModel.IsLogging = false;
+
+        Assert.False(_viewModel.IsFirstSampleOverdue);
+        Assert.True(announced.Count > 0, "The stop must announce IsFirstSampleOverdue so the pane re-reads it.");
+
+        _viewModel.IsLogging = true;
+        _clock.Advance(DaqifiViewModel.FirstSampleHintDelay - TimeSpan.FromSeconds(1));
+        Assert.False(_viewModel.IsFirstSampleOverdue);
+    }
+
     private DispatcherTimer? RunningTimer()
         => (DispatcherTimer?)typeof(DaqifiViewModel)
             .GetField("_loggingElapsedTimer", BindingFlags.Instance | BindingFlags.NonPublic)!
@@ -162,11 +236,15 @@ public sealed class LoggingElapsedTimerTests : IDisposable
     private bool TickAnnouncesElapsed()
     {
         var announced = AnnouncementsOf(nameof(DaqifiViewModel.LoggingElapsed));
-        typeof(DaqifiViewModel)
-            .GetMethod("OnLoggingElapsedTimerTick", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .Invoke(_viewModel, [RunningTimer(), EventArgs.Empty]);
+        Tick();
         return announced.Count > 0;
     }
+
+    /// <summary>Raises the 1 Hz tick through its handler.</summary>
+    private void Tick()
+        => typeof(DaqifiViewModel)
+            .GetMethod("OnLoggingElapsedTimerTick", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(_viewModel, [RunningTimer(), EventArgs.Empty]);
 
     private List<string> AnnouncementsOf(string propertyName)
     {

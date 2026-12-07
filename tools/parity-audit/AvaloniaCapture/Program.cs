@@ -608,7 +608,7 @@ internal static class AvaloniaCapture
         Capture("mobile-portrait-1-stream", host);
         CheckIpRowHoldsStill(mobile, host);
         if (NavClick(mobile, "NavChannels")) { Capture("mobile-portrait-2-channels", host); }
-        if (NavClick(mobile, "NavStorage"))  { Capture("mobile-portrait-3-storage", host); }
+        if (NavClick(mobile, "NavStorage"))  { Capture("mobile-portrait-3-storage", host, StorageLoaded(mobile)); }
         if (NavClick(mobile, "NavProfiles")) { Capture("mobile-portrait-4-profiles", host); }
 
         // Back to Stream. This one is not followed by a capture of its own, but the two that
@@ -647,7 +647,7 @@ internal static class AvaloniaCapture
             Console.WriteLine("[SKIP] mobile-landscape-1-stream: the view is not on Stream");
         }
         if (NavClick(mobile, "RailChannels")) { Capture("mobile-landscape-2-channels", host); }
-        if (NavClick(mobile, "RailStorage"))  { Capture("mobile-landscape-3-storage", host); }
+        if (NavClick(mobile, "RailStorage"))  { Capture("mobile-landscape-3-storage", host, StorageLoaded(mobile)); }
         if (NavClick(mobile, "RailProfiles")) { Capture("mobile-landscape-4-profiles", host); }
         NavClick(mobile, "RailStream");
 
@@ -1622,6 +1622,43 @@ internal static class AvaloniaCapture
         /// </summary>
         public required Func<string?> Violation { get; init; }
     }
+
+    /// <summary>
+    /// The mobile Storage pane's APP LOGS list has finished loading: its view model is not
+    /// <c>IsBusy</c>.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The pane re-reads the session database on EVERY visit, behind a scrim with a progress bar
+    /// (<c>LoggedSessionsMobileView</c>'s busy overlay). The read runs off the UI thread, so how
+    /// long the overlay stays up depends on the host's load, not on anything the harness pumps.
+    /// Found by running --determinism with five captures side by side under extra CPU load
+    /// (2026-12-07): 2 sets of 30 saved mobile-landscape-3-storage with the overlay still up,
+    /// "settled in 2 round(s)", because a scrim over an empty list is perfectly still. That is
+    /// the same lesson as <see cref="SettleStableSamples"/>: stillness under load is cheap to fake,
+    /// and only a state the app declares can be checked.
+    /// </para>
+    /// <para>
+    /// Resolved on every round rather than once, because the pane's content is created by the
+    /// navigation that precedes the capture. A missing pane or view model is a violation, not a
+    /// pass, for the reason <see cref="DesktopPaneAtRest"/> gives about ambiguity.
+    /// </para>
+    /// </remarks>
+    private static EndState StorageLoaded(MobileMainView mobile) => new()
+    {
+        What = "the Storage pane's APP LOGS list (LoggedSessionsMobileViewModel.IsBusy)",
+        Violation = () =>
+        {
+            var storage = mobile.FindControl<ContentControl>("SecondaryHost")?.Content
+                as Daqifi.Avalonia.Views.Mobile.StorageMobileView;
+            var list = storage?.FindControl<Daqifi.Avalonia.Views.Mobile.LoggedSessionsMobileView>("AppLogsHost");
+            if (list?.DataContext is not Daqifi.Avalonia.Views.Mobile.LoggedSessionsMobileViewModel vm)
+            {
+                return "no Storage pane, no AppLogsHost, or no LoggedSessionsMobileViewModel behind it";
+            }
+            return vm.IsBusy ? "IsBusy is true: the session list is still loading" : null;
+        },
+    };
 
     // Avalonia's SplitView template part that carries the pane, and the thing the theme
     // animates: Fluent's SplitView ControlTheme gives it a DoubleTransition on Width (200 ms to

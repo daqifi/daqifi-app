@@ -55,6 +55,7 @@ public sealed class MobileShellWiFiDiscoveryTests : IDisposable
         NetworkDiscoveryScope.Current = _scope;
         _shell.WifiPassWindow = TestWindow;
         _shell.WifiPassPause = TestPause;
+        _shell.CreateMdnsFinder = static () => null;
         // No dispatcher runs in the test project, so a posted job would never run. Run it inline,
         // under a gate the assertions also take, because the finder reports on a pool thread.
         _shell.PostToUiThread = action => { lock (_uiGate) { action(); } };

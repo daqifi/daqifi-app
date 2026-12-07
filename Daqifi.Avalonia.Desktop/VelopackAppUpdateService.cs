@@ -1,7 +1,7 @@
 using System.Reflection;
 using Daqifi.Desktop.UpdateVersion;
 using Velopack;
-using Velopack.Sources;
+using Velopack.Locators;
 
 namespace Daqifi.Avalonia;
 
@@ -27,7 +27,7 @@ internal sealed class VelopackAppUpdateService : IAppUpdateService
     {
         var feed = Environment.GetEnvironmentVariable(FEED_OVERRIDE_VARIABLE);
         _manager = string.IsNullOrWhiteSpace(feed)
-            ? new UpdateManager(new GithubSource(REPOSITORY, accessToken: null, prerelease: IsPrerelease()))
+            ? new UpdateManager(new UpdateChannelSource(REPOSITORY, UpdateChannel.ReceivesBetas))
             : new UpdateManager(feed.Trim());
 
         Support = AppUpdates.ResolveSupport(_manager.IsInstalled, IsOwnedExternally(), MachinePolicy.DisableUpdates);
@@ -114,10 +114,6 @@ internal sealed class VelopackAppUpdateService : IAppUpdateService
             .Any(a => a.Key == "DaqifiUpdatesOwnedExternally"
                       && string.Equals(a.Value, "true", StringComparison.OrdinalIgnoreCase));
 
-    private static bool IsPrerelease() =>
-        typeof(VelopackAppUpdateService).Assembly
-            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Contains('-') == true;
-
     /// <summary>
     /// Velopack installs to <c>{root}\current\</c>; this exe runs from <c>current</c>, and updates
     /// replace it from <c>{root}</c>. An install for all users puts <c>{root}</c> in Program Files.
@@ -151,6 +147,33 @@ internal sealed class VelopackAppUpdateService : IAppUpdateService
         using var self = System.Diagnostics.Process.GetCurrentProcess();
         var copy = new AppCopy(user, self.SessionId, self.Id, self.ProcessName);
         return new PendingUpdateMarker(Path.Combine(machineWide, "DAQiFi-updates"), root, copy);
+    }
+
+    /// <summary>
+    /// Removes this user's update download folder of an install for all users (#747). See
+    /// <see cref="UpdateDownloadFolder"/>. Call after <c>VelopackApp.Run()</c>, which sets the
+    /// locator. With <paramref name="keepWaitingUpdate"/>, keeps the folder while a downloaded
+    /// update waits to be installed. Never throws: a failure only leaves the folder.
+    /// </summary>
+    internal static void RemoveDownloadFolder(bool keepWaitingUpdate)
+    {
+        try
+        {
+            if (!OperatingSystem.IsWindows()) { return; }
+
+            var locator = VelopackLocator.Current;
+            var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            if (UpdateDownloadFolder.Find(localAppData, locator.AppId, locator.RootAppDir) is not { } folder) { return; }
+
+            UpdateDownloadFolder.Remove(folder, () => keepWaitingUpdate
+                                                      && locator.GetLatestLocalFullPackage() is { } latest
+                                                      && locator.CurrentlyInstalledVersion is { } installed
+                                                      && latest.Version > installed);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.WriteLine($"Update download folder not removed: {ex}");
+        }
     }
 
     private static bool IsInstallFolderWritable()
