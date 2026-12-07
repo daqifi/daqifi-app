@@ -87,22 +87,36 @@ public sealed class TestIsolationTests : IDisposable
     }
 
     /// <summary>
-    /// A directory the caller supplied in <c>DAQIFI_DATA_DIR</c> keeps its files, also when its
-    /// name is one this class makes and its process ID is not running.
+    /// A directory the caller supplied in <c>DAQIFI_DATA_DIR</c> keeps its files, also when it is,
+    /// or is under, a directory with the name of an ended run. With a supplied directory, nothing
+    /// is deleted.
     /// </summary>
-    [Fact]
-    public void The_supplied_directory_keeps_its_files()
+    [Theory]
+    [InlineData("")]
+    [InlineData("fixture")]
+    public void The_supplied_directory_keeps_its_files(string child)
     {
         const int ended = 104;
-        var supplied = TestDataDirectory.NewProcessDirectory(_root, ended);
+        var runShaped = TestDataDirectory.NewProcessDirectory(_root, ended);
+        var supplied = Path.Combine(runShaped, child);
         Directory.CreateDirectory(supplied);
         var marker = Path.Combine(supplied, "marker.txt");
         File.WriteAllText(marker, "harness");
 
-        var chosen = TestDataDirectory.Initialize(_root, supplied + Path.DirectorySeparatorChar, _ => false);
+        var chosen = TestDataDirectory.Initialize(_root, supplied, _ => false);
 
         Assert.True(File.Exists(marker));
-        Assert.Equal(supplied + Path.DirectorySeparatorChar, chosen);
+        Assert.Equal(supplied, chosen);
+    }
+
+    [Fact]
+    public void With_no_supplied_directory_the_directories_of_ended_runs_are_deleted()
+    {
+        var ended = MakeDirectory(Path.GetFileName(TestDataDirectory.NewProcessDirectory(_root, 105)));
+
+        TestDataDirectory.Initialize(_root, null, _ => false);
+
+        Assert.False(Directory.Exists(ended));
     }
 
     [Fact]

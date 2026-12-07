@@ -65,13 +65,19 @@ internal static class TestDataDirectory
     }
 
     /// <summary>
-    /// Deletes the directories of ended runs in <paramref name="root"/> and returns the data
-    /// directory to use. A process has no reliable last step to delete its own directory, so a
-    /// later run does it. The directory the caller supplied is never deleted, whatever its name.
+    /// Returns the data directory to use. With no supplied directory, first deletes the
+    /// directories of ended runs in <paramref name="root"/>: a process has no reliable last step to
+    /// delete its own directory, so a later run does it. With a supplied directory, deletes
+    /// nothing: the supplied directory can be in, or under, a directory that looks like an ended
+    /// run, and the caller owns it.
     /// </summary>
     internal static string Initialize(string root, string? supplied, Func<int, bool> isRunning)
     {
-        DeleteDirectoriesOfEndedProcesses(root, isRunning, supplied);
+        if (string.IsNullOrWhiteSpace(supplied))
+        {
+            DeleteDirectoriesOfEndedProcesses(root, isRunning);
+        }
+
         return ChooseDataDirectory(supplied);
     }
 
@@ -90,14 +96,11 @@ internal static class TestDataDirectory
     /// Deletes each <c>process-&lt;pid&gt;-&lt;guid&gt;</c> directory in <paramref name="root"/> whose process is
     /// not running. A directory of a running process stays, also when the process is not a test
     /// run (its ID was used again): a directory left behind costs nothing, and a directory deleted
-    /// under a running test run breaks it. Other directories in <paramref name="root"/> stay, and so
-    /// does <paramref name="keep"/> (the directory a caller supplied).
+    /// under a running test run breaks it. Other directories in <paramref name="root"/> stay.
     /// Best effort: a directory that cannot be deleted stays for the next run.
     /// </summary>
-    internal static void DeleteDirectoriesOfEndedProcesses(string root, Func<int, bool> isRunning, string? keep = null)
+    internal static void DeleteDirectoriesOfEndedProcesses(string root, Func<int, bool> isRunning)
     {
-        var kept = string.IsNullOrWhiteSpace(keep) ? null : Path.GetFullPath(keep).TrimEnd(Path.DirectorySeparatorChar);
-
         string[] directories;
         try
         {
@@ -111,7 +114,6 @@ internal static class TestDataDirectory
             var match = OwnedName.Match(Path.GetFileName(directory));
             if (!match.Success
                 || !int.TryParse(match.Groups[1].ValueSpan, out var processId)
-                || string.Equals(Path.GetFullPath(directory), kept, StringComparison.Ordinal)
                 || isRunning(processId))
             {
                 continue;
