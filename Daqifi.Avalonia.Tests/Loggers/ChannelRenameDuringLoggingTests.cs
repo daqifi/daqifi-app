@@ -269,6 +269,42 @@ public sealed class ChannelRenameDuringLoggingTests : IDisposable
         Assert.All(_writer.LegendItems, item => Assert.Equal("Kiln rig", item.DeviceLabel));
     }
 
+    /// <summary>
+    /// #677 / #938 review: Logged Data trusts a session's channel list, so the list must name a board
+    /// with a blank serial too, under the blank serial its samples carry.
+    /// </summary>
+    [Fact]
+    public async Task A_board_with_a_blank_serial_gets_its_channel_list()
+    {
+        var blank = new BenchDevice { Name = DeviceName, DeviceSerialNo = string.Empty };
+        var ai0 = new AnalogChannel(blank, new CoreAnalogChannel(0)) { Name = "AI0" };
+        blank.DataChannels.Add(ai0);
+        ConnectionManager.Instance.ConnectedDevices.Add(blank);
+        LoggingSession session;
+        try
+        {
+            var recorder = new LoggingManagerStreamRecorder(
+                () => _manager, () => _contexts, _ => _writer, TimeSpan.FromSeconds(30));
+            Assert.Null(recorder.Start([ai0]));
+            session = _manager.Session;
+            ai0.ActiveSample = new DataSample(blank, ai0, new DateTime(_ticks, DateTimeKind.Utc), Ai0Reading);
+            var result = await recorder.StopAsync().WaitAsync(TimeSpan.FromSeconds(60));
+            Assert.True(result.IsSaved, result.Problem);
+        }
+        finally
+        {
+            ConnectionManager.Instance.ConnectedDevices.Remove(blank);
+        }
+
+        using var context = _contexts.CreateDbContext();
+        var stored = Assert.Single(context.SessionDeviceMetadata.Where(m => m.LoggingSessionID == session.ID).ToList());
+        Assert.Equal(string.Empty, stored.DeviceSerialNo);
+        Assert.Equal(["AI0"], stored.ReadChannels().Select(c => c.Name));
+        Assert.Equal(
+            [string.Empty],
+            context.Samples.Where(s => s.LoggingSessionID == session.ID).Select(s => s.DeviceSerialNo).Distinct().ToList());
+    }
+
     // ---- helpers -------------------------------------------------------------------------------
 
     /// <summary>A wrapper with no transport. Nothing here reads what it would send.</summary>

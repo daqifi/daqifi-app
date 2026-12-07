@@ -1191,9 +1191,11 @@ public partial class LoggingManager : ObservableObject
         var connectedDevicesSnapshot = ConnectionManager.Instance.ConnectedDevices?.ToList()
             ?? new List<IStreamingDevice>();
 
+        // A device with a blank serial gets a row too, under the blank serial its samples carry, so
+        // the channel list names every device that records (Logged Data trusts it, #677). Two such
+        // devices share the blank serial, as their samples do, and so share one row.
         var subscribedSerials = subscribedChannelsSnapshot
-            .Select(c => c.DeviceSerialNo)
-            .Where(s => !string.IsNullOrEmpty(s))
+            .Select(c => c.DeviceSerialNo ?? string.Empty)
             .ToHashSet(StringComparer.Ordinal);
 
         if (subscribedSerials.Count == 0)
@@ -1205,12 +1207,13 @@ public partial class LoggingManager : ObservableObject
 
         foreach (var device in connectedDevicesSnapshot)
         {
-            if (device == null || string.IsNullOrEmpty(device.DeviceSerialNo))
+            if (device == null)
             {
                 continue;
             }
 
-            if (!subscribedSerials.Contains(device.DeviceSerialNo))
+            var serial = device.DeviceSerialNo ?? string.Empty;
+            if (!subscribedSerials.Contains(serial))
             {
                 continue;
             }
@@ -1219,7 +1222,7 @@ public partial class LoggingManager : ObservableObject
             // same serial (e.g., during USB re-enumeration). The composite primary
             // key on (LoggingSessionID, DeviceSerialNo) would otherwise reject the
             // second row and abort the session start.
-            if (!emittedSerials.Add(device.DeviceSerialNo))
+            if (!emittedSerials.Add(serial))
             {
                 continue;
             }
@@ -1227,14 +1230,14 @@ public partial class LoggingManager : ObservableObject
             result.Add(new SessionDeviceMetadata
             {
                 LoggingSessionID = sessionId,
-                DeviceSerialNo = device.DeviceSerialNo,
+                DeviceSerialNo = serial,
                 DeviceName = device.Name ?? string.Empty,
                 // The name the live screens show, kept for Logged Data (issue #836).
                 DeviceLabel = device.ShortLabel,
                 SamplingFrequencyHz = device.StreamingFrequency,
                 // After FixRecordedNames, so each name is the one this device's samples will carry.
                 Channels = SessionDeviceMetadata.SerializeChannels(subscribedChannelsSnapshot
-                    .Where(c => string.Equals(c.DeviceSerialNo, device.DeviceSerialNo, StringComparison.Ordinal))
+                    .Where(c => string.Equals(c.DeviceSerialNo ?? string.Empty, serial, StringComparison.Ordinal))
                     .Select(c => new RecordedChannel(
                         c.RecordedName, InputLabel(c), c.IsScalingActive && !string.IsNullOrWhiteSpace(c.ScaleExpression))))
             });

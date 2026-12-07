@@ -394,6 +394,75 @@ public sealed class LoggedDataChannelDiscoveryTests : IDisposable
         Assert.Equal(["S1", "S2"], logger.DeviceLegendGroups.Select(g => g.DeviceSerialNo).OrderBy(s => s).ToList());
     }
 
+    /// <summary>
+    /// A channel list that does not name every device is not trusted (#938 review). A build that
+    /// wrote no metadata row for a board with a blank serial stored a list for the first board only.
+    /// That board's channels and the blank-serial board's AI0 are in the batch; the blank-serial
+    /// board's AI1 starts after it. All three must be found.
+    /// </summary>
+    [Fact]
+    public void A_channel_list_that_misses_a_device_in_the_batch_falls_back_to_the_stored_rows()
+    {
+        var path = Path.Combine(_directory, "DAQiFiDatabase.db");
+        var contexts = TestDatabase.Contexts(path);
+        DatabaseMigrator.ApplyMigrations(contexts, path);
+
+        const int leadFrames = SessionDataRepository.INITIAL_LOAD_POINTS;
+        var rows = new List<Row>();
+        for (var frame = 0; frame < leadFrames + 1_000; frame++)
+        {
+            var ticks = Start + frame * FramePeriodTicks;
+            rows.Add(new Row("S1", "AI0", ticks, 1));
+            rows.Add(new Row("", "AI0", ticks + 30_000, 2));
+            if (frame >= leadFrames)
+            {
+                rows.Add(new Row("", "AI1", ticks + 30_000, 3));
+            }
+        }
+
+        Insert(path, 1, rows);
+        ListChannels(path, 1, "S1", "AI0");
+
+        var load = new SessionDataRepository(contexts, new RecordingAppLogger()).LoadInitialSession(1);
+        Assert.Equal(
+            [("", "AI0"), ("", "AI1"), ("S1", "AI0")],
+            load.Channels.Select(c => (c.DeviceSerialNo, c.ChannelName)).OrderBy(k => k).ToList());
+    }
+
+    /// <summary>
+    /// A sparse channel can fall between every Phase 2 seek window (#938 review): here a second
+    /// device with two rows just after the batch, and then a long gap to the session's last row.
+    /// Phase 1 finds it, so Phase 2 must give it a trace: its oldest and newest rows at least.
+    /// </summary>
+    [Fact]
+    public void A_sparse_late_channel_between_the_seek_windows_still_gets_its_first_and_last_rows()
+    {
+        var path = Path.Combine(_directory, "DAQiFiDatabase.db");
+        var contexts = TestDatabase.Contexts(path);
+        DatabaseMigrator.ApplyMigrations(contexts, path);
+
+        var rows = Enumerable.Range(0, SessionDataRepository.INITIAL_LOAD_POINTS + 1)
+            .Select(i => new Row("S1", "AI0", Start + i * FramePeriodTicks, 1))
+            .ToList();
+        var lateStart = Start + (SessionDataRepository.INITIAL_LOAD_POINTS + 1) * FramePeriodTicks + 30_000;
+        rows.Add(new Row("S2", "AI0", lateStart, 2));
+        rows.Add(new Row("S2", "AI0", lateStart + FramePeriodTicks, 3));
+        // The last row is 1,234,567 s in: the seeks are about 411 s apart and each reads about 1 s,
+        // so no seek window reaches the two rows of S2 at about 1000 s.
+        rows.Add(new Row("S1", "AI0", Start + 1_234_567 * TimeSpan.TicksPerSecond, 1));
+        Insert(path, 1, rows);
+
+        var repository = new SessionDataRepository(contexts, new RecordingAppLogger());
+        var load = repository.LoadInitialSession(1);
+        Assert.Contains(load.Channels, c => c is { DeviceSerialNo: "S2", ChannelName: "AI0" });
+
+        var seeded = load.Channels.ToDictionary(c => (c.DeviceSerialNo, c.ChannelName), _ => new List<DataPoint>());
+        Assert.NotNull(repository.LoadSampledData(1, load.Channels.Count, seeded));
+        Assert.Equal(
+            [new DataPoint((lateStart - Start) / 10000.0, 2), new DataPoint((lateStart + FramePeriodTicks - Start) / 10000.0, 3)],
+            seeded[("S2", "AI0")]);
+    }
+
     /// <summary>One stored sample row.</summary>
     private sealed record Row(string Serial, string Name, long Ticks, double Value);
 
