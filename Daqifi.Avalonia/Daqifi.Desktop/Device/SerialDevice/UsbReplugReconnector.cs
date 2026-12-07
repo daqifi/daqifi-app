@@ -274,6 +274,13 @@ public sealed class UsbReplugReconnector
         var identifying = Stopwatch.StartNew();
         var device = await _identify(watch.PortName);
         var identifyMs = identifying.ElapsedMilliseconds;
+        if (!_watches.Contains(watch))
+        {
+            // A new drop of the board replaced this watch during the discovery pass. The new watch
+            // has this watch's callbacks and decides alone (issue #903).
+            return;
+        }
+
         if (device is null)
         {
             // Nothing answered yet: the board can still be starting up. The next pass asks again.
@@ -303,7 +310,7 @@ public sealed class UsbReplugReconnector
             return;
         }
 
-        _watches.Remove(watch);
+        var stillWatched = _watches.Remove(watch);
 
         // The connect reads the serial number again from the device itself. Discovery said it was
         // this board, so a mismatch here is not expected; it is still not kept.
@@ -312,7 +319,18 @@ public sealed class UsbReplugReconnector
             AppLogger.Instance.Warning(
                 $"The device connected on {watch.PortName} reported another serial number; disconnecting it.");
             _disconnect(device);
-            GiveUp(watch);
+            if (stillWatched)
+            {
+                GiveUp(watch);
+            }
+
+            return;
+        }
+
+        if (!stillWatched)
+        {
+            // A new drop replaced this watch during the connect. The board is connected now, so the
+            // new watch finds it on its next pass and calls every callback, this watch's included.
             return;
         }
 

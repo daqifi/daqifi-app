@@ -275,6 +275,86 @@ public sealed class UsbReplugReconnectorTests
         Assert.False(reconnector.IsWatching);
     }
 
+    /// <summary>
+    /// Review of PR #910: the first watch's connect is still running when the board drops again.
+    /// The replaced watch calls nothing when its connect ends. The new watch finds the connected
+    /// board on its next pass and calls both callbacks, once each, and nothing gives up.
+    /// </summary>
+    [Fact]
+    public async Task A_connect_that_ends_after_its_watch_was_replaced_reports_through_the_new_watch()
+    {
+        var connect = new TaskCompletionSource<ConnectionAttemptResult>();
+        var calls = new List<string>();
+        var reconnector = new UsbReplugReconnector(
+            () => _ports.ToList(),
+            port => Task.FromResult<IStreamingDevice?>(new SerialStreamingDevice(port) { DeviceSerialNo = Serial }),
+            device =>
+            {
+                _connectAttempts.Add(device);
+                return connect.Task;
+            },
+            _disconnected.Add,
+            () => _connected,
+            () => _now,
+            _ => new TaskCompletionSource().Task);
+        reconnector.Watch(DroppedBoard(), _ => calls.Add("first reconnected"), () => calls.Add("first gave up"));
+
+        _ports.Add(Port);
+        var pass = reconnector.PollOnceAsync();
+        var device = Assert.Single(_connectAttempts);
+        Assert.False(pass.IsCompleted);
+
+        reconnector.Watch(DroppedBoard(), _ => calls.Add("second reconnected"), () => calls.Add("second gave up"));
+        _connected.Add(device);
+        connect.SetResult(new ConnectionAttemptResult(device, DAQiFiConnectionStatus.Connected));
+        await pass;
+        Assert.Empty(calls);
+
+        // The cable goes out again before the next pass, and the window of the new watch ends.
+        _ports.Clear();
+        _now += UsbReplugReconnector.Window + TimeSpan.FromSeconds(1);
+        await reconnector.PollOnceAsync();
+
+        Assert.Equal(["first reconnected", "second reconnected"], calls);
+        Assert.Empty(_disconnected);
+        Assert.False(reconnector.IsWatching);
+    }
+
+    /// <summary>
+    /// Review of PR #910: a watch replaced during its discovery pass does not connect the board.
+    /// The new watch decides alone.
+    /// </summary>
+    [Fact]
+    public async Task A_watch_replaced_during_its_discovery_pass_does_not_connect()
+    {
+        var identify = new TaskCompletionSource<IStreamingDevice?>();
+        var reconnector = new UsbReplugReconnector(
+            () => _ports.ToList(),
+            _ => identify.Task,
+            device =>
+            {
+                _connectAttempts.Add(device);
+                return Task.FromResult(new ConnectionAttemptResult(device, DAQiFiConnectionStatus.Connected));
+            },
+            _disconnected.Add,
+            () => _connected,
+            () => _now,
+            _ => new TaskCompletionSource().Task);
+        var first = new List<IStreamingDevice>();
+        reconnector.Watch(DroppedBoard(), first.Add, GaveUp);
+
+        _ports.Add(Port);
+        var pass = reconnector.PollOnceAsync();
+        reconnector.Watch(DroppedBoard(), _reconnected.Add, GaveUp);
+        identify.SetResult(new SerialStreamingDevice(Port) { DeviceSerialNo = Serial });
+        await pass;
+
+        Assert.Empty(_connectAttempts);
+        Assert.Empty(first);
+        Assert.Equal(0, _gaveUp);
+        Assert.True(reconnector.IsWatching);
+    }
+
     /// <summary>A drop of another board does not take the callbacks of a watch it does not replace.</summary>
     [Fact]
     public async Task A_drop_of_another_board_keeps_its_own_watch()
