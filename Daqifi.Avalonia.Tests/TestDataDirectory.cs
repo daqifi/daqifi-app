@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
+using System.Text.RegularExpressions;
 
 namespace Daqifi.Avalonia.Tests;
 
@@ -40,6 +41,10 @@ internal static class TestDataDirectory
 {
     private const string ProcessDirectoryPrefix = "process-";
 
+    // Only the names this class makes: process-<pid>-<32 hex digits>, and process-<pid> from the
+    // first version of this change. Any other name under the root belongs to someone else.
+    private static readonly Regex OwnedName = new(@"^process-(\d+)(-[0-9a-f]{32})?$", RegexOptions.CultureInvariant);
+
     /// <summary>The parent of every test process's directory.</summary>
     internal static string Root { get; } = Path.Combine(Path.GetTempPath(), "daqifi-avalonia-tests");
 
@@ -55,11 +60,19 @@ internal static class TestDataDirectory
     [ModuleInitializer]
     internal static void RedirectAppDataDirectory()
     {
-        // A process has no reliable last step to delete its own directory, so a later run does it.
-        DeleteDirectoriesOfEndedProcesses(Root, IsRunning);
-
         SuppliedDataDirectory = Environment.GetEnvironmentVariable("DAQIFI_DATA_DIR");
-        Environment.SetEnvironmentVariable("DAQIFI_DATA_DIR", ChooseDataDirectory(SuppliedDataDirectory));
+        Environment.SetEnvironmentVariable("DAQIFI_DATA_DIR", Initialize(Root, SuppliedDataDirectory, IsRunning));
+    }
+
+    /// <summary>
+    /// Deletes the directories of ended runs in <paramref name="root"/> and returns the data
+    /// directory to use. A process has no reliable last step to delete its own directory, so a
+    /// later run does it. The directory the caller supplied is never deleted, whatever its name.
+    /// </summary>
+    internal static string Initialize(string root, string? supplied, Func<int, bool> isRunning)
+    {
+        DeleteDirectoriesOfEndedProcesses(root, isRunning, supplied);
+        return ChooseDataDirectory(supplied);
     }
 
     /// <summary>
@@ -77,11 +90,14 @@ internal static class TestDataDirectory
     /// Deletes each <c>process-&lt;pid&gt;-&lt;guid&gt;</c> directory in <paramref name="root"/> whose process is
     /// not running. A directory of a running process stays, also when the process is not a test
     /// run (its ID was used again): a directory left behind costs nothing, and a directory deleted
-    /// under a running test run breaks it. Other directories in <paramref name="root"/> stay.
+    /// under a running test run breaks it. Other directories in <paramref name="root"/> stay, and so
+    /// does <paramref name="keep"/> (the directory a caller supplied).
     /// Best effort: a directory that cannot be deleted stays for the next run.
     /// </summary>
-    internal static void DeleteDirectoriesOfEndedProcesses(string root, Func<int, bool> isRunning)
+    internal static void DeleteDirectoriesOfEndedProcesses(string root, Func<int, bool> isRunning, string? keep = null)
     {
+        var kept = string.IsNullOrWhiteSpace(keep) ? null : Path.GetFullPath(keep).TrimEnd(Path.DirectorySeparatorChar);
+
         string[] directories;
         try
         {
@@ -92,9 +108,10 @@ internal static class TestDataDirectory
 
         foreach (var directory in directories)
         {
-            var name = Path.GetFileName(directory).AsSpan(ProcessDirectoryPrefix.Length);
-            var end = name.IndexOf('-');
-            if (!int.TryParse(end < 0 ? name : name[..end], out var processId)
+            var match = OwnedName.Match(Path.GetFileName(directory));
+            if (!match.Success
+                || !int.TryParse(match.Groups[1].ValueSpan, out var processId)
+                || string.Equals(Path.GetFullPath(directory), kept, StringComparison.Ordinal)
                 || isRunning(processId))
             {
                 continue;

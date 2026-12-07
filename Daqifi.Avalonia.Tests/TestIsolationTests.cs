@@ -72,14 +72,37 @@ public sealed class TestIsolationTests : IDisposable
         var endedDirectory = MakeDirectory(Path.GetFileName(TestDataDirectory.NewProcessDirectory(_root, ended)));
         var runningDirectory = MakeDirectory(Path.GetFileName(TestDataDirectory.NewProcessDirectory(_root, running)));
         var otherDirectory = MakeDirectory("process-not-a-number");
+        var harnessDirectory = MakeDirectory($"process-{ended}-fixture");
+        var legacyDirectory = MakeDirectory($"process-{ended}");
         var testDirectory = MakeDirectory("mobile-rate-0123");
 
         TestDataDirectory.DeleteDirectoriesOfEndedProcesses(_root, processId => processId != ended);
 
         Assert.False(Directory.Exists(endedDirectory));
+        Assert.False(Directory.Exists(legacyDirectory));
+        Assert.True(Directory.Exists(harnessDirectory));
         Assert.True(Directory.Exists(runningDirectory));
         Assert.True(Directory.Exists(otherDirectory));
         Assert.True(Directory.Exists(testDirectory));
+    }
+
+    /// <summary>
+    /// A directory the caller supplied in <c>DAQIFI_DATA_DIR</c> keeps its files, also when its
+    /// name is one this class makes and its process ID is not running.
+    /// </summary>
+    [Fact]
+    public void The_supplied_directory_keeps_its_files()
+    {
+        const int ended = 104;
+        var supplied = TestDataDirectory.NewProcessDirectory(_root, ended);
+        Directory.CreateDirectory(supplied);
+        var marker = Path.Combine(supplied, "marker.txt");
+        File.WriteAllText(marker, "harness");
+
+        var chosen = TestDataDirectory.Initialize(_root, supplied + Path.DirectorySeparatorChar, _ => false);
+
+        Assert.True(File.Exists(marker));
+        Assert.Equal(supplied + Path.DirectorySeparatorChar, chosen);
     }
 
     [Fact]
