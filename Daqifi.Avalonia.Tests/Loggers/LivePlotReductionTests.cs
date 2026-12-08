@@ -157,14 +157,92 @@ public class LivePlotReductionTests
         Assert.Single(Drawn(plotter), point => double.IsNaN(point.X));
     }
 
+    /// <summary>
+    /// Review of PR #963: 1 kHz in a 10 s window, 0 V with 1 V at every tenth sample, and 0.015 V at
+    /// 3.004 s. A column holds about ten samples, so the 0.015 V sample is not its first, lowest,
+    /// highest or last, and it is not drawn. The tracker at its position must still show it.
+    /// </summary>
+    [Fact]
+    public void The_tracker_reads_a_sample_that_is_not_drawn()
+    {
+        var plotter = new PlotLogger { TimeWindow = LiveGraphWindow.FromSeconds(10) };
+        static double Value(int i) => i == 3_004 ? 0.015 : i % 10 == 0 ? 1 : 0;
+        Feed(plotter, 0, 6_000, Ticks1kHz, value: Value);
+        SvgExporter.ExportToString(plotter.PlotModel, 1200, 500, isDocument: false);
+
+        var series = plotter.LoggedChannels.Values.Single();
+        var sample = plotter.LoggedPoints.Values.Single().Single(p => p.X == 3_004);
+        Assert.DoesNotContain(sample, Drawn(plotter));
+
+        var hit = series.GetNearestPoint(series.Transform(sample), interpolate: false);
+        Assert.NotNull(hit);
+        Assert.Equal(sample, hit.DataPoint);
+        Assert.Equal(sample, hit.Item);
+        Assert.Contains("0.015", hit.Text);
+    }
+
+    [Fact]
+    public void A_held_view_and_the_sweep_echo_read_the_tracker_from_every_sample()
+    {
+        var plotter = new PlotLogger
+        {
+            TimeWindow = LiveGraphWindow.FromSeconds(10),
+            Display = LiveGraphDisplay.From(LiveGraphDisplayMode.Sweep)
+        };
+        Feed(plotter, 0, 15_000, Ticks1kHz);
+        var all = plotter.LoggedPoints.Values.Single();
+        var live = (LiveLineSeries)plotter.LoggedChannels.Values.Single();
+        var echo = Assert.Single(plotter.PlotModel.Series.OfType<LiveLineSeries>(), s => s.XAxisKey == PlotLogger.SWEEP_ECHO_AXIS_KEY);
+        Assert.Same(all, live.TrackerPoints);
+        Assert.Same(all, echo.TrackerPoints);
+
+        // A held view draws a copy of every sample, so the tracker reads what it draws.
+        plotter.PauseCommand.Execute(null);
+        Assert.Null(live.TrackerPoints);
+        Assert.Null(echo.TrackerPoints);
+
+        plotter.FollowLiveCommand.Execute(null);
+        Assert.Same(all, live.TrackerPoints);
+    }
+
+    [Fact]
+    public void A_resized_plot_reduces_again_only_when_the_new_width_holds()
+    {
+        var plotter = new PlotLogger { TimeWindow = LiveGraphWindow.FromSeconds(300) };
+        SvgExporter.ExportToString(plotter.PlotModel, 800, 500, isDocument: false);
+        Feed(plotter, 0, 120_000, Ticks1kHz);
+        var narrow = Drawn(plotter).Count;
+
+        // While a drag of the window edge goes on, the copies keep the old column width.
+        var next = 120_000;
+        for (var sync = 1; sync < PlotLogger.WIDTH_SETTLE_SYNCS; sync++)
+        {
+            SvgExporter.ExportToString(plotter.PlotModel, 1600, 500, isDocument: false);
+            Feed(plotter, next, next + 1, Ticks1kHz);
+            next++;
+        }
+
+        Assert.InRange(Drawn(plotter).Count, narrow - 8, narrow + 8);
+
+        // The width held for WIDTH_SETTLE_SYNCS syncs: the copies are built again, about twice as fine.
+        Feed(plotter, next, next + 1, Ticks1kHz);
+        Assert.InRange(Drawn(plotter).Count, (int)(1.8 * narrow), (int)(2.4 * narrow));
+    }
+
     private static List<DataPoint> Drawn(PlotLogger plotter) =>
         (List<DataPoint>)plotter.LoggedChannels.Values.First().ItemsSource;
 
-    private static void Feed(PlotLogger plotter, int from, int to, long ticksPerSample, string channel = "AI0", int? spikeAt = null)
+    private static void Feed(PlotLogger plotter, int from, int to, long ticksPerSample, string channel = "AI0", int? spikeAt = null, Func<int, double>? value = null)
     {
         for (var i = from; i < to; i++)
         {
-            plotter.Log(Sample(i, ticksPerSample, channel, spikeAt));
+            var sample = Sample(i, ticksPerSample, channel, spikeAt);
+            if (value is not null)
+            {
+                sample.Value = value(i);
+            }
+
+            plotter.Log(sample);
 
             if (i % 500 == 499 || i == to - 1)
             {
