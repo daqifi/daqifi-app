@@ -185,7 +185,10 @@
             <TextBlock Classes="error" Text="{Binding NetworkSsidError}"
                        IsVisible="{Binding NetworkSsidError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
             <TextBlock Text="PASSWORD" Classes="infoLabel" Margin="0,6,0,0" />
+            <!-- Masked (review of PR #950): the sheet also opens just to read the device
+                 information, and a screen recording must not show the WiFi passphrase. -->
             <TextBox MinHeight="44" AutomationProperties.Name="WiFi password"
+                     PasswordChar="•"
                      FontSize="{DynamicResource FontSizeBody}"
                      Text="{Binding NetworkPassword, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                      IsEnabled="{Binding !IsApplyingNetworkSettings}" />

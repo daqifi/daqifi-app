@@ -61,6 +61,18 @@ public class DeviceMobileViewBindingTests
         Assert.Equal("{Binding !IsApplyingNetworkSettings}", box.Attribute("IsEnabled")?.Value);
     }
 
+    /// <summary>
+    /// The password box is masked (review of PR #950): a screen recording of the sheet must not
+    /// show the WiFi passphrase.
+    /// </summary>
+    [Fact]
+    public void The_password_box_is_masked()
+    {
+        var box = Assert.Single(XDocument.Parse(BindingFacts.Source(View)).Root!.Descendants(),
+            e => e.Attribute("Text")?.Value == "{Binding NetworkPassword, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}");
+        Assert.Equal("•", box.Attribute("PasswordChar")?.Value);
+    }
+
     private static IEnumerable<XElement> ButtonsFor(string command) =>
         XDocument.Parse(BindingFacts.Source(View)).Root!.Descendants()
             .Where(e => e.Name.LocalName == "Button" && e.Attribute("Command")?.Value == command);
