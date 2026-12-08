@@ -97,6 +97,13 @@ public sealed class SessionDataRepository
     internal const int SAMPLED_POINTS_PER_CHANNEL = 3000;
 
     /// <summary>
+    /// The longest time <see cref="TopUpUnderSampledChannels"/> may read for one load (#945). The
+    /// shared seeks give a slow device next to a fast one only its share of their rows; the top-up
+    /// adds rows of that device, and stops here so that a very large session still opens fast.
+    /// </summary>
+    internal static readonly TimeSpan TOP_UP_BUDGET = TimeSpan.FromSeconds(1);
+
+    /// <summary>
     /// The stored tick values this repository can put on a time axis — exactly what
     /// <c>new DateTime(long)</c> accepts.
     /// <para>
@@ -123,6 +130,9 @@ public sealed class SessionDataRepository
     private readonly IDbContextFactory<LoggingContext> _loggingContext;
     private readonly IAppLogger _appLogger;
     #endregion
+
+    /// <summary>The time limit of the top-up in <see cref="LoadSampledData"/>; a test sets its own.</summary>
+    internal TimeSpan TopUpBudget { get; init; } = TOP_UP_BUDGET;
 
     #region Constructor
     /// <summary>
@@ -506,7 +516,8 @@ public sealed class SessionDataRepository
 
         var localFirstTime = new DateTime(minTicks);
         var tickStep = Math.Max(1, (maxTicks - minTicks) / SAMPLED_POINTS_PER_CHANNEL);
-        // Read at least channelCount rows per seek to get one sample per channel
+        // At least two rows per channel. That gives each channel a sample only when the devices have
+        // similar rates; TopUpUnderSampledChannels below adds rows for a slow device (#945).
         var batchSize = Math.Max(channelCount * 2, 100);
 
         // Prepared statement for repeated seeks. Only the upper end of the readable range is restated:
@@ -535,20 +546,26 @@ public sealed class SessionDataRepository
 
         // Use <= so the final iteration (i == SAMPLED_POINTS_PER_CHANNEL)
         // seeks at maxTicks, ensuring the session tail is always included
+        long SeekAt(int i) => i < SAMPLED_POINTS_PER_CHANNEL ? minTicks + i * tickStep
+            : i == SAMPLED_POINTS_PER_CHANNEL ? maxTicks
+            : maxTicks + 1;
+        var coverage = new SeekCoverage(batchSize);
         for (var i = 0; i <= SAMPLED_POINTS_PER_CHANNEL; i++)
         {
-            var seekTimestamp = i < SAMPLED_POINTS_PER_CHANNEL
-                ? minTicks + i * tickStep
-                : maxTicks;
+            var seekTimestamp = SeekAt(i);
             seekTParam.Value = seekTimestamp;
 
             using var reader = seekCmd.ExecuteReader();
+            var rowsRead = 0;
+            var lastTicks = seekTimestamp;
             while (reader.Read())
             {
                 var channelName = reader.GetString(0);
                 var deviceSerialNo = reader.GetString(1);
                 var timestampTicks = reader.GetInt64(2);
                 var value = reader.GetDouble(3);
+                rowsRead++;
+                lastTicks = timestampTicks;
 
                 var key = (deviceSerialNo, channelName);
 
@@ -566,6 +583,14 @@ public sealed class SessionDataRepository
                     points.Add(new DataPoint(deltaTime, value));
                 }
             }
+
+            coverage.Record(rowsRead, lastTicks, SeekAt(i + 1));
+        }
+
+        if (!coverage.ReadEveryRow)
+        {
+            TopUpUnderSampledChannels(
+                connection, sessionId, minTicks, maxTicks, minTicks, localPoints, SAMPLED_POINTS_PER_CHANNEL, TopUpBudget);
         }
 
         // A sparse channel, such as a late device with a few rows, can fall between every seek window
@@ -598,6 +623,191 @@ public sealed class SessionDataRepository
         }
 
         return localFirstTime;
+    }
+
+    /// <summary>
+    /// Adds rows to each channel that the shared seeks gave fewer than half of
+    /// <paramref name="segments"/> points (#945). The shared seeks read a fixed number of rows of
+    /// all devices together, so a slow device next to a fast one gets only its share of them: about
+    /// 19 points for a 1 Hz device next to 16 channels at 1000 Hz.
+    /// <para>
+    /// The range from <paramref name="fromTicks"/> to <paramref name="toTicks"/> is cut into
+    /// <paramref name="segments"/> parts. In each part, one query for each device reads the first
+    /// row of each of its channels, off the composite index, and stops at the end of the part. No
+    /// index covers the channel columns, so each query reads the rows of the other devices on its
+    /// way; the queries of one device together read the range once at most. The parts are read in an order that spreads
+    /// them over the whole range (bit-reversed), so that when <paramref name="budget"/> runs out the
+    /// rows found so far still cover the range. The points of the other channels do not change.
+    /// </para>
+    /// <para>
+    /// The callers do not call it when <see cref="SeekCoverage"/> tells them that the shared seeks
+    /// read every row of the range (a deep zoom, or a short session).
+    /// </para>
+    /// </summary>
+    /// <param name="connection">An open connection to the logging database.</param>
+    /// <param name="sessionId">The session to read.</param>
+    /// <param name="fromTicks">The start of the range.</param>
+    /// <param name="toTicks">The end of the range, included.</param>
+    /// <param name="originTicks">The time of X = 0.</param>
+    /// <param name="points">The point lists from the shared seeks; the under-sampled ones get the new rows, in time order.</param>
+    /// <param name="segments">The number of parts, which is also the target number of points of a channel.</param>
+    /// <param name="budget">The longest time to read for.</param>
+    /// <param name="cancellationToken">Stops the reads early; the rows found so far are kept.</param>
+    internal static void TopUpUnderSampledChannels(
+        DbConnection connection,
+        int sessionId,
+        long fromTicks,
+        long toTicks,
+        long originTicks,
+        Dictionary<(string deviceSerial, string channelName), List<DataPoint>> points,
+        int segments,
+        TimeSpan budget,
+        CancellationToken cancellationToken = default)
+    {
+        var wanted = points.Where(kv => kv.Value.Count < segments / 2).Select(kv => kv.Key).ToList();
+        fromTicks = Math.Max(fromTicks, MIN_READABLE_TICKS);
+        toTicks = Math.Min(toTicks, MAX_READABLE_TICKS - 1);
+
+        // One query per device: the channels of one device share their timestamps, so the first rows
+        // of a part are one row of each of them. A query over two devices could fill its row limit
+        // with the faster one.
+        var queries = wanted
+            .GroupBy(k => k.deviceSerial, StringComparer.Ordinal)
+            .Select(device => DeviceQuery(connection, sessionId, device.Key, device.Select(k => k.channelName).ToList()))
+            .ToList();
+        var found = wanted.ToDictionary(k => k, _ => new List<DataPoint>());
+        var step = Math.Max(1, (toTicks - fromTicks) / segments);
+        var bits = 0;
+        while ((1 << bits) < segments)
+        {
+            bits++;
+        }
+
+        var clock = Stopwatch.StartNew();
+        try
+        {
+            for (var n = 0; n < 1 << bits && clock.Elapsed < budget && !cancellationToken.IsCancellationRequested; n++)
+            {
+                // A range shorter than the number of parts has a step of one tick, so its last parts
+                // start after the range.
+                var part = ReverseBits(n, bits);
+                var partStart = fromTicks + part * step;
+                if (part >= segments || partStart > toTicks)
+                {
+                    continue;
+                }
+
+                var partEnd = part == segments - 1 ? toTicks + 1 : Math.Min(toTicks + 1, partStart + step);
+                foreach (var (command, from, to) in queries)
+                {
+                    from.Value = partStart;
+                    to.Value = partEnd;
+                    using var reader = command.ExecuteReader();
+                    while (reader.Read())
+                    {
+                        found[(reader.GetString(1), reader.GetString(0))]
+                            .Add(new DataPoint((reader.GetInt64(2) - originTicks) / 10000.0, reader.GetDouble(3)));
+                    }
+                }
+            }
+        }
+        finally
+        {
+            foreach (var (command, _, _) in queries)
+            {
+                command.Dispose();
+            }
+        }
+
+        foreach (var (key, rows) in found)
+        {
+            if (rows.Count == 0)
+            {
+                continue;
+            }
+
+            // In time order, and one point per timestamp: a shared seek can have read the same row.
+            var merged = points[key].Concat(rows).OrderBy(p => p.X).ToList();
+            points[key].Clear();
+            foreach (var point in merged)
+            {
+                if (points[key].Count == 0 || point.X > points[key][^1].X)
+                {
+                    points[key].Add(point);
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// The prepared query of <see cref="TopUpUnderSampledChannels"/> for one device: the first rows of
+    /// <paramref name="channelNames"/> from <c>@from</c> on and before <c>@to</c>, one for each channel.
+    /// </summary>
+    private static (DbCommand Command, DbParameter From, DbParameter To) DeviceQuery(
+        DbConnection connection, int sessionId, string deviceSerial, List<string> channelNames)
+    {
+        var command = connection.CreateCommand();
+        command.CommandText = $@"
+            SELECT ChannelName, DeviceSerialNo, TimestampTicks, Value
+            FROM Samples
+            WHERE LoggingSessionID = @id
+              AND TimestampTicks >= @from
+              AND TimestampTicks < @to
+              AND DeviceSerialNo = @serial
+              AND ChannelName IN ({string.Join(", ", channelNames.Select((_, i) => $"@c{i}"))})
+            ORDER BY TimestampTicks
+            LIMIT @limit";
+        AddParameter(command, "@id", sessionId);
+        var from = AddParameter(command, "@from", 0L);
+        var to = AddParameter(command, "@to", 0L);
+        AddParameter(command, "@serial", deviceSerial);
+        AddParameter(command, "@limit", channelNames.Count);
+        for (var i = 0; i < channelNames.Count; i++)
+        {
+            AddParameter(command, $"@c{i}", channelNames[i]);
+        }
+
+        command.Prepare();
+        return (command, from, to);
+    }
+
+    /// <summary>
+    /// Tells whether a series of shared seeks read every row of its range (#957 review). A seek reads
+    /// up to its row limit from its position on, in timestamp order. When it reads fewer rows than the
+    /// limit, it read every row to the end of the range. When it reads the limit, it read every row
+    /// before its last timestamp, and the rows from the next seek position on belong to the next seek.
+    /// So rows stay unread only when a seek reads the limit and its last row comes before the next seek
+    /// position. A point count cannot tell this: a long gap with no rows lowers every count.
+    /// </summary>
+    /// <param name="limit">The row limit of each seek.</param>
+    internal sealed class SeekCoverage(int limit)
+    {
+        /// <summary>True until a seek leaves rows unread.</summary>
+        public bool ReadEveryRow { get; private set; } = true;
+
+        /// <summary>Records one seek.</summary>
+        /// <param name="rowsRead">The number of rows that the seek returned.</param>
+        /// <param name="lastTicks">The timestamp of the last row that the seek returned.</param>
+        /// <param name="nextSeekTicks">The position of the next seek, or the end of the range plus one tick after the last seek.</param>
+        public void Record(int rowsRead, long lastTicks, long nextSeekTicks)
+        {
+            if (rowsRead >= limit && lastTicks < nextSeekTicks)
+            {
+                ReadEveryRow = false;
+            }
+        }
+    }
+
+    /// <summary>The lowest <paramref name="bits"/> bits of <paramref name="value"/>, in reverse order.</summary>
+    private static int ReverseBits(int value, int bits)
+    {
+        var result = 0;
+        for (var i = 0; i < bits; i++)
+        {
+            result = (result << 1) | ((value >> i) & 1);
+        }
+
+        return result;
     }
 
     /// <summary>

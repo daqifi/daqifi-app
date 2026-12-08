@@ -501,6 +501,226 @@ public sealed class LoggedDataChannelDiscoveryTests : IDisposable
             seeded[("S2", "AI0")]);
     }
 
+    /// <summary>
+    /// #945: a slow device next to a fast one. The shared Phase 2 seeks read 100 rows of all
+    /// devices together, so S2 (one channel at 1 Hz) next to S1 (four channels at 1000 Hz) gets only
+    /// its share of them: about 75 of its 150 rows. The top-up must give S2 at least 90 % of its rows
+    /// and leave the S1 point lists as the shared seeks made them. The zoom refresh calls the same
+    /// top-up over the visible range, so a zoom to the second half must give S2 its rows there too.
+    /// The budget is set high here, so a busy test machine cannot cut the top-up short.
+    /// </summary>
+    [Fact]
+    public void A_slow_device_next_to_a_fast_one_gets_its_rows_in_the_full_range_load()
+    {
+        var path = Path.Combine(_directory, "DAQiFiDatabase.db");
+        var contexts = TestDatabase.Contexts(path);
+        DatabaseMigrator.ApplyMigrations(contexts, path);
+
+        // S2 has a period of 1013 ms, not 1 s. A whole-second period is a multiple of the seek step
+        // (session length / 3000), so each seek would start just before an S2 row and catch it. Real
+        // devices start at different times, so their rows do not align with the seeks.
+        const int seconds = 150;
+        const long fastPeriod = TimeSpan.TicksPerMillisecond;
+        const long slowPeriod = 1013 * TimeSpan.TicksPerMillisecond;
+        var rows = new List<Row>(seconds * 4001);
+        for (long t = 0; t < seconds * TimeSpan.TicksPerSecond; t += fastPeriod)
+        {
+            if (t % slowPeriod == 0)
+            {
+                rows.Add(new Row("S2", "AI0", Start + t + 3_000, 2));
+            }
+
+            for (var channel = 0; channel < 4; channel++)
+            {
+                rows.Add(new Row("S1", $"AI{channel}", Start + t, 1));
+            }
+        }
+
+        Insert(path, 1, rows);
+        var slowRows = rows.Count(r => r.Serial == "S2");
+
+        var shared = new SessionDataRepository(contexts, new RecordingAppLogger()) { TopUpBudget = TimeSpan.Zero };
+        var load = shared.LoadInitialSession(1);
+        Assert.Equal(5, load.Channels.Count);
+        var sharedOnly = load.Channels.ToDictionary(c => (c.DeviceSerialNo, c.ChannelName), _ => new List<DataPoint>());
+        Assert.NotNull(shared.LoadSampledData(1, load.Channels.Count, sharedOnly));
+        Assert.True(sharedOnly[("S2", "AI0")].Count < 0.9 * slowRows,
+            $"premise: the shared seeks alone gave S2 {sharedOnly[("S2", "AI0")].Count} of {slowRows} rows");
+
+        var toppedUp = new SessionDataRepository(contexts, new RecordingAppLogger()) { TopUpBudget = TimeSpan.FromMinutes(1) };
+        var full = load.Channels.ToDictionary(c => (c.DeviceSerialNo, c.ChannelName), _ => new List<DataPoint>());
+        Assert.NotNull(toppedUp.LoadSampledData(1, load.Channels.Count, full));
+
+        var slow = full[("S2", "AI0")];
+        Assert.True(slow.Count >= 0.9 * slowRows, $"S2 got {slow.Count} of {slowRows} rows");
+        Assert.All(slow, p => Assert.Equal(2, p.Y));
+        Assert.Equal(slow.OrderBy(p => p.X).Select(p => p.X).Distinct(), slow.Select(p => p.X));
+        foreach (var channel in Enumerable.Range(0, 4).Select(i => ("S1", $"AI{i}")))
+        {
+            Assert.True(full[channel].Count >= SessionDataRepository.SAMPLED_POINTS_PER_CHANNEL, $"{channel}: {full[channel].Count} points");
+            Assert.Equal(sharedOnly[channel], full[channel]);
+        }
+
+        // The zoom refresh: the second half of the session. The S1 channels have the points the shared
+        // seeks gave them there; S2 has none.
+        var half = Start + seconds / 2 * TimeSpan.TicksPerSecond;
+        var end = Start + seconds * TimeSpan.TicksPerSecond;
+        var halfX = (half - Start) / 10000.0;
+        var zoom = new Dictionary<(string deviceSerial, string channelName), List<DataPoint>> { [("S2", "AI0")] = [] };
+        foreach (var channel in Enumerable.Range(0, 4).Select(i => ("S1", $"AI{i}")))
+        {
+            zoom[channel] = full[channel].Where(p => p.X >= halfX).ToList();
+        }
+
+        var fastBefore = zoom.Where(kv => kv.Key.Item1 == "S1").ToDictionary(kv => kv.Key, kv => kv.Value.ToList());
+        using (var context = contexts.CreateDbContext())
+        {
+            var connection = context.Database.GetDbConnection();
+            connection.Open();
+            SessionDataRepository.TopUpUnderSampledChannels(
+                connection, 1, half, end, Start, zoom, 2000, TimeSpan.FromMinutes(1));
+        }
+
+        var inHalf = rows.Count(r => r.Serial == "S2" && r.Ticks >= half);
+        Assert.True(zoom[("S2", "AI0")].Count >= 0.9 * inHalf, $"zoom: S2 got {zoom[("S2", "AI0")].Count} of {inHalf} rows");
+        Assert.All(zoom[("S2", "AI0")], p => Assert.InRange(p.X, halfX, (end - Start) / 10000.0));
+        Assert.All(fastBefore, kv => Assert.Equal(kv.Value, zoom[kv.Key]));
+
+        // The desktop Logged Data pane, with the default time limit: the full-range trace, then the
+        // zoom refresh over the second half.
+        using var logger = new DatabaseLogger(contexts);
+        typeof(DatabaseLogger)
+            .GetField("_marshalToUiThread", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(logger, (Action<Action>)(action => action()));
+        logger.DisplayLoggingSession(new LoggingSession(1, "Session 1"));
+        int TracePoints() => ((IEnumerable<DataPoint>)Assert.Single(logger.PlotModel.Series.OfType<LineSeries>(),
+            s => s.Tag is (string serial, string _) && serial == "S2").ItemsSource!).Count();
+        Assert.True(TracePoints() >= 0.9 * slowRows, $"desktop: S2 trace has {TracePoints()} of {slowRows} rows");
+
+        typeof(DatabaseLogger)
+            .GetMethod("FetchViewportDataFromDb", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(logger, [halfX, (end - Start) / 10000.0]);
+        Assert.True(SpinWait.SpinUntil(() => !logger.IsRefiningData, TimeSpan.FromSeconds(30)), "the zoom refresh did not finish");
+        Assert.True(TracePoints() >= 0.9 * inHalf, $"desktop zoom: S2 trace has {TracePoints()} of {inHalf} rows");
+    }
+
+    [Fact]
+    public void A_faster_under_sampled_device_does_not_take_the_reads_of_a_slower_one()
+    {
+        var path = Path.Combine(_directory, "DAQiFiDatabase.db");
+        var contexts = TestDatabase.Contexts(path);
+        DatabaseMigrator.ApplyMigrations(contexts, path);
+
+        // 100 s. S3 has 50 rows a second, S2 has 1 row in the middle of each second. One query over
+        // both devices would get only S3 rows in each part.
+        var rows = new List<Row>();
+        for (var second = 0; second < 100; second++)
+        {
+            for (var i = 0; i < 50; i++)
+            {
+                rows.Add(new Row("S3", "AI0", Start + second * TimeSpan.TicksPerSecond + i * 20 * TimeSpan.TicksPerMillisecond, 3));
+            }
+
+            rows.Add(new Row("S2", "AI0", Start + second * TimeSpan.TicksPerSecond + 500 * TimeSpan.TicksPerMillisecond + 1, 2));
+        }
+
+        Insert(path, 1, rows);
+        var points = new Dictionary<(string deviceSerial, string channelName), List<DataPoint>>
+        {
+            // A fast device that the shared seeks gave a point in each part.
+            [("S1", "AI0")] = Enumerable.Range(0, 100).Select(i => new DataPoint(i * 1000.0, 1)).ToList(),
+            [("S2", "AI0")] = [],
+            [("S3", "AI0")] = [],
+        };
+
+        using var context = contexts.CreateDbContext();
+        var connection = context.Database.GetDbConnection();
+        connection.Open();
+        SessionDataRepository.TopUpUnderSampledChannels(
+            connection, 1, Start, Start + 100 * TimeSpan.TicksPerSecond - 1, Start, points, 100, TimeSpan.FromMinutes(1));
+
+        Assert.Equal(100, points[("S2", "AI0")].Count);
+        Assert.All(points[("S2", "AI0")], p => Assert.Equal(2, p.Y));
+        Assert.Equal(100, points[("S3", "AI0")].Count);
+        Assert.Equal(100, points[("S1", "AI0")].Count);
+    }
+
+    [Fact]
+    public void The_top_up_reads_no_row_after_the_end_of_a_range_shorter_than_its_parts()
+    {
+        var path = Path.Combine(_directory, "DAQiFiDatabase.db");
+        var contexts = TestDatabase.Contexts(path);
+        DatabaseMigrator.ApplyMigrations(contexts, path);
+        Insert(path, 1, Enumerable.Range(0, 20).Select(t => new Row("S2", "AI0", Start + t, 2)).ToList());
+        var points = new Dictionary<(string deviceSerial, string channelName), List<DataPoint>>
+        {
+            [("S1", "AI0")] = Enumerable.Range(0, 100).Select(i => new DataPoint(i, 1)).ToList(),
+            [("S2", "AI0")] = [],
+        };
+
+        using var context = contexts.CreateDbContext();
+        var connection = context.Database.GetDbConnection();
+        connection.Open();
+        SessionDataRepository.TopUpUnderSampledChannels(connection, 1, Start, Start + 9, Start, points, 100, TimeSpan.FromMinutes(1));
+
+        Assert.Equal(Enumerable.Range(0, 10).Select(t => t / 10000.0), points[("S2", "AI0")].Select(p => p.X));
+    }
+
+    /// <summary>
+    /// #957 review: a recording with a long gap. S1 has 16 channels at 1000 Hz for 12 s and one more
+    /// row at 600 s. S2 has 1 channel at 1 Hz from 0.1 s, with one reading of 42. The seeks in the gap
+    /// find only the last row, so no channel gets half of the target points. But the seeks in the
+    /// first 12 s did not read every row, so S2 must get its rows from the top-up.
+    /// </summary>
+    [Fact]
+    public void A_slow_channel_keeps_its_readings_when_the_recording_has_a_long_gap()
+    {
+        var path = Path.Combine(_directory, "DAQiFiDatabase.db");
+        var contexts = TestDatabase.Contexts(path);
+        DatabaseMigrator.ApplyMigrations(contexts, path);
+
+        var rows = new List<Row>(16 * 12_000 + 13);
+        for (long ms = 0; ms < 12_000; ms++)
+        {
+            for (var channel = 0; channel < 16; channel++)
+            {
+                rows.Add(new Row("S1", $"AI{channel}", Start + ms * TimeSpan.TicksPerMillisecond, 1));
+            }
+        }
+
+        for (var second = 0; second < 12; second++)
+        {
+            rows.Add(new Row("S2", "AI0", Start + (100 + second * 1000) * TimeSpan.TicksPerMillisecond, second == 5 ? 42 : 2));
+        }
+
+        rows.Add(new Row("S1", "AI0", Start + 600 * TimeSpan.TicksPerSecond, 1));
+        Insert(path, 1, rows.OrderBy(r => r.Ticks).ToList());
+
+        var repository = new SessionDataRepository(contexts, new RecordingAppLogger());
+        var load = repository.LoadInitialSession(1);
+        var seeded = load.Channels.ToDictionary(c => (c.DeviceSerialNo, c.ChannelName), _ => new List<DataPoint>());
+        Assert.NotNull(repository.LoadSampledData(1, load.Channels.Count, seeded));
+
+        Assert.True(seeded.Values.Max(p => p.Count) < SessionDataRepository.SAMPLED_POINTS_PER_CHANNEL / 2,
+            $"premise: the busiest channel has {seeded.Values.Max(p => p.Count)} points");
+        var slow = seeded[("S2", "AI0")];
+        Assert.Equal(Enumerable.Range(0, 12).Select(second => (100 + second * 1000.0, second == 5 ? 42.0 : 2.0)),
+            slow.Select(p => (p.X, p.Y)));
+    }
+
+    [Theory]
+    [InlineData(99, 5, 10, true)]   // fewer rows than the limit: it read to the end of the range
+    [InlineData(100, 10, 10, true)] // the last row is at the next seek position
+    [InlineData(100, 11, 10, true)] // the last row is after the next seek position
+    [InlineData(100, 9, 10, false)] // rows between the last row and the next seek position are unread
+    public void Seek_coverage_is_lost_only_when_a_full_seek_stops_before_the_next_one(int rowsRead, long lastTicks, long nextSeekTicks, bool readEveryRow)
+    {
+        var coverage = new SessionDataRepository.SeekCoverage(100);
+        coverage.Record(rowsRead, lastTicks, nextSeekTicks);
+        coverage.Record(1, 20, 30);
+        Assert.Equal(readEveryRow, coverage.ReadEveryRow);
+    }
+
     /// <summary>One stored sample row.</summary>
     private sealed record Row(string Serial, string Name, long Ticks, double Value);
 
