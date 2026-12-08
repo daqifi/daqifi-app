@@ -1129,6 +1129,12 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
                         }
                     }
                 }
+
+                // A slow device next to a fast one gets few rows from the shared seeks (#945).
+                SessionDataRepository.TopUpUnderSampledChannels(
+                    connection, sessionId, minTicks, maxTicks, firstTimeTicks, dbPoints, seekCount,
+                    SessionDataRepository.TOP_UP_BUDGET, ct);
+                ct.ThrowIfCancellationRequested();
             }
             catch (OperationCanceledException)
             {
