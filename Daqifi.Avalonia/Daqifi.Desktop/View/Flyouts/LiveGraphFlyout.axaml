@@ -49,6 +49,20 @@
                       HorizontalScrollBarVisibility="Disabled">
             <StackPanel>
 
+                <!-- ── Mode (#499): Strip scrolls the trace; Sweep holds the axis still and writes
+                     over the last sweep. ── -->
+                <Border Classes="drawerSection">
+                    <StackPanel>
+                        <TextBlock Text="MODE" Classes="drawerSectionLabel"/>
+
+                        <ComboBox AutomationProperties.Name="Display mode"
+                                  HorizontalAlignment="Stretch"
+                                  FontSize="12"
+                                  ItemsSource="{Binding Plotter.DisplayChoices}"
+                                  SelectedItem="{Binding Plotter.Display, Mode=TwoWay}"/>
+                    </StackPanel>
+                </Border>
+
                 <!-- ── Time window (#499): how much time the X axis shows while it follows live.
                      Auto fits everything buffered, as before. ── -->
                 <Border Classes="drawerSection">
@@ -64,7 +78,8 @@
                 </Border>
 
                 <!-- ── Time labels (#499): time ago, elapsed since the stream started, or the
-                     PC's time of day. ── -->
+                     PC's time of day. Sweep labels always count from its left edge, so the
+                     choice is off there. ── -->
                 <Border Classes="drawerSection">
                     <StackPanel>
                         <TextBlock Text="TIME LABELS" Classes="drawerSectionLabel"/>
@@ -72,6 +87,7 @@
                         <ComboBox AutomationProperties.Name="Time labels"
                                   HorizontalAlignment="Stretch"
                                   FontSize="12"
+                                  IsEnabled="{Binding !Plotter.IsSweep}"
                                   ItemsSource="{Binding Plotter.TimeLabelChoices}"
                                   SelectedItem="{Binding Plotter.TimeLabels, Mode=TwoWay}"/>
                     </StackPanel>

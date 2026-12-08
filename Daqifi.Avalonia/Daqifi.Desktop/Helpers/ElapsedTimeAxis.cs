@@ -75,6 +75,9 @@ public sealed class ElapsedTimeAxis : LinearAxis
     /// <summary>The title in <see cref="TimeLabelMode.Clock"/>: labels are the PC's time of day.</summary>
     public const string CLOCK_TITLE = "Time of day";
 
+    /// <summary>The Live Graph's title in Sweep mode (issue #499): labels count from the left edge, 0 to the window.</summary>
+    public const string SWEEP_TITLE = "Time in sweep";
+
     private TimeLabelMode _labelMode = TimeLabelMode.Elapsed;
 
     /// <summary>
