@@ -1955,7 +1955,10 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             DispatchDeviceMessage(new DeviceMessage
             {
                 DeviceName = Name,
-                DeviceSerialNo = message.DeviceSn.ToString(CultureInfo.InvariantCulture),
+                // The device's own serial, not the frame's DeviceSn: streaming frames leave it out
+                // (it decodes to 0), and the channel samples carry this one, so the two agree on
+                // which device they came from (#955).
+                DeviceSerialNo = DeviceSerialNo,
                 DeviceVersion = message.DeviceFwRev,
                 TimestampTicks = timestamp.Ticks,
                 AppTicks = frame.Arrival.Ticks,
