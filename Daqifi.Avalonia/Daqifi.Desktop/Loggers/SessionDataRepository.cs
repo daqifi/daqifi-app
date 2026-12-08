@@ -31,12 +31,12 @@ internal sealed record SessionChannelInfo(
     string ChannelName, string DeviceSerialNo, ChannelType Type, string Color, string? DeviceName = null);
 
 /// <summary>
-/// Result of the fast Phase-1 session load: the channels discovered in the initial batch, an
+/// Result of the fast Phase-1 session load: the channels of the session, an
 /// initial point batch for each of them, the session's first timestamp, and the total sample
 /// count. <see cref="IsEmpty"/> is true for a session with no samples.
 /// </summary>
-/// <param name="Channels">Channels that have a row in the initial batch, naturally ordered and de-duplicated.</param>
-/// <param name="Points">One point list per discovered channel, filled with up to the initial-load cap of samples.</param>
+/// <param name="Channels">Channels that have a row in the session, naturally ordered and de-duplicated.</param>
+/// <param name="Points">One point list per discovered channel, filled with its rows in the initial batch (empty for a channel that starts after it).</param>
 /// <param name="FirstTime">The session's earliest readable timestamp (the delta-time origin), or null for an empty session.</param>
 /// <param name="TotalSampleCount">
 /// Count of the session's sample rows that can be placed on a time axis. Rows whose stored tick value
@@ -140,16 +140,16 @@ public sealed class SessionDataRepository
     #region Channel discovery + initial load
     /// <summary>
     /// Phase 1 of a session display (&lt;1s): loads a small initial batch of points for immediate
-    /// display, discovers the session's channels from the rows of that batch, and counts the session's
+    /// display, discovers the session's channels, and counts the session's
     /// total samples. Designed to be called from a background thread; performs no UI or plot work.
     /// Returns <see cref="InitialSessionLoad.Empty"/> for a session with no samples.
     /// <para>
-    /// Every (serial, channel) key with a row in the batch is a channel, whatever timestamp its first
-    /// row has. When the batch ends inside one timestamp, every key on that timestamp is a channel too. Discovery used to read the first timestamp only, which lost a second device (each
-    /// device's clock starts at its own first frame) and a channel whose first scaled reading was
-    /// refused (#677). For a session larger than <see cref="INITIAL_LOAD_POINTS"/>, a channel whose first
-    /// row comes after the batch is still not discovered: a complete scan costs about 0.15 s per million
-    /// rows (no index covers the channel columns), which this fast path does not pay.
+    /// Every (serial, channel) key with a row in the session is a channel, whatever timestamp its first
+    /// row has. The batch finds most of them. When the batch does not hold the whole session, the
+    /// channels whose rows all come after it are found too (<see cref="FindChannelsAfterBatch"/>), and
+    /// their point lists start empty. Discovery used to read the first timestamp only, which lost a
+    /// second device (each device's clock starts at its own first frame) and a channel whose first
+    /// scaled reading was refused (#677).
     /// </para>
     /// <para>
     /// A channel can have several rows at one timestamp (firmware that emits multiple messages per
@@ -264,31 +264,16 @@ public sealed class SessionDataRepository
             lastTicks = sample.TimestampTicks;
         }
 
-        // A full batch can end inside one timestamp, and then a channel whose rows on that timestamp all
-        // come after the cut is not in the batch. An SD import whose timestamps could not be rebuilt puts
-        // every row on one tick, so this is how such a session would lose a channel (review of #737).
-        // Group the rows of that one timestamp, off the composite index, and add what the batch missed.
-        // Its points come later: Phase 2 seeks, or the single-tick value spread.
+        // A full batch did not read the whole session, so a channel whose first row comes after it (a
+        // second device that started late, a channel whose readings were refused for a long time, or a
+        // channel after the cut on one timestamp of an SD import) is not in it yet (#677). Its points
+        // come later: Phase 2 seeks, or the single-tick value spread.
         if (rowsRead == INITIAL_LOAD_POINTS)
         {
-            foreach (var group in readableQuery
-                .Where(s => s.TimestampTicks == lastTicks)
-                .GroupBy(s => new { s.DeviceSerialNo, s.ChannelName })
-                .Select(g => new
-                {
-                    g.Key.DeviceSerialNo,
-                    g.Key.ChannelName,
-                    Type = g.Min(s => (int)s.Type),
-                    Color = g.Min(s => s.Color),
-                    DeviceName = g.Min(s => s.DeviceName)
-                })
-                .ToList())
+            foreach (var channel in FindChannelsAfterBatch(sessionId, readableQuery, lastTicks, points))
             {
-                if (points.TryAdd((group.DeviceSerialNo, group.ChannelName), []))
-                {
-                    discovered.Add(new SessionChannelInfo(
-                        group.ChannelName, group.DeviceSerialNo, (ChannelType)group.Type, group.Color, group.DeviceName));
-                }
+                points[(channel.DeviceSerialNo, channel.ChannelName)] = [];
+                discovered.Add(channel);
             }
         }
 
@@ -297,6 +282,129 @@ public sealed class SessionDataRepository
         var totalSampleCount = readableQuery.Count();
 
         return new InitialSessionLoad(channels, points, firstTime, totalSampleCount);
+    }
+
+    /// <summary>
+    /// The channels of a session that have rows but none in the initial batch, which ended at
+    /// <paramref name="batchEndTicks"/> (#677). <paramref name="known"/> holds the channels the batch found.
+    /// <para>
+    /// The candidates are the channels the session lists (<see cref="SessionDeviceMetadata.Channels"/>,
+    /// written since #805; the channel selection is locked while a session records, so the list is
+    /// complete), or for an older session or an import, the distinct channels of the rows after the
+    /// batch. Each candidate the batch missed is then looked for newest row first, off the composite
+    /// index: a channel that runs to the end of the session, as a late second device does, is found at
+    /// once, and the look-ups together never walk the session more than once. A listed channel with no
+    /// rows gets no series, as before. This runs on the loader's background thread, and only for a
+    /// session larger than the batch.
+    /// </para>
+    /// </summary>
+    private List<SessionChannelInfo> FindChannelsAfterBatch(
+        int sessionId,
+        IQueryable<DataSample> readableQuery,
+        long batchEndTicks,
+        Dictionary<(string deviceSerial, string channelName), List<DataPoint>> known)
+    {
+        // A session recorded since #805 lists its channels. The lists are trusted only when this build's
+        // session start wrote them, which writes a row for every device that records
+        // (SessionDeviceMetadata.ListsEveryDevice), and when they name the device of every channel in
+        // the batch. An earlier build wrote no row for a device with a blank serial, so its lists can
+        // leave out a whole board (#938 review). Otherwise, and for an older session or an import,
+        // the candidates are the distinct channels of the rows from the batch end on. No index covers
+        // the channel columns, so that reads each of those rows; asking for the key only keeps it to
+        // about 0.15 s per million rows (grouping with the type and colour as well took five times as
+        // long).
+        var (recorded, listsEveryDevice) = LoadChannelLists(sessionId);
+        var listedSerials = recorded.Select(k => k.DeviceSerialNo).ToHashSet(StringComparer.Ordinal);
+        var candidates = listsEveryDevice && known.Keys.All(k => listedSerials.Contains(k.deviceSerial))
+            ? recorded
+            : readableQuery
+                .Where(s => s.TimestampTicks >= batchEndTicks)
+                .Select(s => new { s.DeviceSerialNo, s.ChannelName })
+                .Distinct()
+                .AsEnumerable()
+                .Select(k => (k.DeviceSerialNo, k.ChannelName))
+                .ToList();
+
+        return EdgeRows(readableQuery, candidates.Where(k => !known.ContainsKey(k)), newest: true)
+            .Select(row => new SessionChannelInfo(row.ChannelName, row.DeviceSerialNo, row.Type, row.Color!, row.DeviceName))
+            .ToList();
+    }
+
+    /// <summary>
+    /// The channels a session lists, and whether every list was written by a session start that
+    /// lists every device (false when the session has none).
+    /// </summary>
+    private (List<(string DeviceSerialNo, string Name)> Channels, bool ListsEveryDevice) LoadChannelLists(int sessionId)
+    {
+        try
+        {
+            using var context = _loggingContext.CreateDbContext();
+            var lists = context.SessionDeviceMetadata.AsNoTracking()
+                .Where(m => m.LoggingSessionID == sessionId && m.Channels != null)
+                .ToList();
+            return (
+                lists.SelectMany(m => m.ReadChannels().Select(c => (m.DeviceSerialNo ?? string.Empty, c.Name))).ToList(),
+                lists.Count > 0 && lists.All(m => m.ListsEveryDevice()));
+        }
+        catch (Exception ex)
+        {
+            _appLogger.Error(ex, "Failed to load the recorded channels");
+            return ([], false);
+        }
+    }
+
+    /// <summary>One sample row as <see cref="EdgeRows"/> reads it.</summary>
+    private sealed record EdgeRow(
+        string ChannelName, string DeviceSerialNo, ChannelType Type, string? Color, string? DeviceName,
+        long TimestampTicks, double Value);
+
+    /// <summary>
+    /// The newest (or, when <paramref name="newest"/> is false, the oldest) row of each channel in
+    /// <paramref name="keys"/> that has a row in <paramref name="samples"/>, off the composite index.
+    /// Each query asks for the first row, in that direction, of any channel still missing. The row
+    /// each other missing channel wants comes at or after it in the walk, so the next query starts
+    /// there, and the queries together walk the session once at most. A channel with no row costs
+    /// that one walk.
+    /// </summary>
+    private static List<EdgeRow> EdgeRows(
+        IQueryable<DataSample> samples, IEnumerable<(string deviceSerial, string channelName)> keys, bool newest)
+    {
+        // One key string per channel, so one query can ask for all of them. A device serial holds no
+        // line break, so two channels cannot make the same key.
+        var missing = keys.Select(k => k.deviceSerial + "\n" + k.channelName).ToHashSet(StringComparer.Ordinal);
+        var found = new List<EdgeRow>();
+        var bound = newest ? MAX_READABLE_TICKS : MIN_READABLE_TICKS;
+        while (missing.Count > 0)
+        {
+            var wanted = missing.ToList();
+            var matching = samples.Where(s => wanted.Contains(s.DeviceSerialNo + "\n" + s.ChannelName));
+            var ordered = newest
+                ? matching.Where(s => s.TimestampTicks <= bound).OrderByDescending(s => s.TimestampTicks)
+                : matching.Where(s => s.TimestampTicks >= bound).OrderBy(s => s.TimestampTicks);
+            var row = ordered
+                // The same nullable reads as the batch, for the same reason (#231).
+                .Select(s => new
+                {
+                    s.ChannelName,
+                    s.DeviceSerialNo,
+                    s.Type,
+                    Color = s.TimestampTicks >= MIN_READABLE_TICKS ? s.Color : null,
+                    DeviceName = s.TimestampTicks >= MIN_READABLE_TICKS ? s.DeviceName : null,
+                    s.TimestampTicks,
+                    s.Value
+                })
+                .FirstOrDefault();
+            if (row is null || !missing.Remove(row.DeviceSerialNo + "\n" + row.ChannelName))
+            {
+                break;
+            }
+
+            found.Add(new EdgeRow(
+                row.ChannelName, row.DeviceSerialNo, row.Type, row.Color, row.DeviceName, row.TimestampTicks, row.Value));
+            bound = row.TimestampTicks;
+        }
+
+        return found;
     }
 
     /// <summary>
@@ -456,6 +564,35 @@ public sealed class SessionDataRepository
                 if (localPoints.TryGetValue(key, out var points))
                 {
                     points.Add(new DataPoint(deltaTime, value));
+                }
+            }
+        }
+
+        // A sparse channel, such as a late device with a few rows, can fall between every seek window
+        // and get no point here, although Phase 1 found it (#938 review). A line needs two points, so
+        // each channel with fewer than two gets its oldest and newest rows.
+        var sparse = localPoints.Where(kv => kv.Value.Count < 2).Select(kv => kv.Key).ToList();
+        if (sparse.Count > 0)
+        {
+            var readable = context.Samples.AsNoTracking().Where(s => s.LoggingSessionID == sessionId
+                && s.TimestampTicks >= MIN_READABLE_TICKS && s.TimestampTicks <= MAX_READABLE_TICKS);
+            foreach (var row in EdgeRows(readable, sparse, newest: false))
+            {
+                var points = localPoints[(row.DeviceSerialNo, row.ChannelName)];
+                var point = new DataPoint((row.TimestampTicks - minTicks) / 10000.0, row.Value);
+                if (points.Count == 0 || point.X < points[0].X)
+                {
+                    points.Insert(0, point);
+                }
+            }
+
+            foreach (var row in EdgeRows(readable, sparse, newest: true))
+            {
+                var points = localPoints[(row.DeviceSerialNo, row.ChannelName)];
+                var point = new DataPoint((row.TimestampTicks - minTicks) / 10000.0, row.Value);
+                if (point.X > points[^1].X)
+                {
+                    points.Add(point);
                 }
             }
         }
