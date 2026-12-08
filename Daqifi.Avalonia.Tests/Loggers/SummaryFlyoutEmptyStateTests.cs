@@ -29,10 +29,10 @@ namespace Daqifi.Avalonia.Tests.Loggers;
 /// </summary>
 public class SummaryFlyoutEmptyStateTests
 {
-    private static DeviceMessage AMessageFrom(string deviceName = "Nq1-TEST") => new()
+    private static DeviceMessage AMessageFrom(string deviceName = "Nq1-TEST", string serialNumber = "SN-0001") => new()
     {
         DeviceName = deviceName,
-        DeviceSerialNo = "SN-0001",
+        DeviceSerialNo = serialNumber,
         DeviceStatus = 0,
     };
 
@@ -150,8 +150,9 @@ public class SummaryFlyoutEmptyStateTests
     {
         var logger = ARecordingLogger();
 
-        logger.Log(AMessageFrom("Nq1-AAAA"));
-        logger.Log(AMessageFrom("Nq1-BBBB"));
+        // Two boards: each has its own serial. One serial is one board (#955).
+        logger.Log(AMessageFrom("Nq1-AAAA", "SN-AAAA"));
+        logger.Log(AMessageFrom("Nq1-BBBB", "SN-BBBB"));
 
         Assert.True(logger.HasDevices);
         Assert.Collection(

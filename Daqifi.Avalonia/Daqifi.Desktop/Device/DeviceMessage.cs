@@ -16,6 +16,8 @@ public class DeviceMessage
     public long AppTicks { get; init; }
     // @port: Daqifi.Desktop.Device.DeviceMessage.DeviceName
     public string DeviceName { get; set; }
+    // The sending device's known serial, the same one its channel samples carry (#955). Not the
+    // frame's DeviceSn, which streaming frames leave out. Downstream divergence.
     // @port: Daqifi.Desktop.Device.DeviceMessage.DeviceSerialNo
     public string DeviceSerialNo { get; set; }
 

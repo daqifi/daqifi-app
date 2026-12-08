@@ -196,10 +196,13 @@ public partial class SummaryLogger : ObservableObject, ILogger
         internal LiveLosses Losses;
 
         /// <summary>
-        /// The serial number, once a device message has reported one. Blank until then — see
-        /// <see cref="GetDeviceState"/> for why it is not used as the key.
+        /// The serial number, once a sample or a device message has carried a real one. It is the
+        /// key too — see <see cref="IdentityOf"/>.
         /// </summary>
         internal string SerialNumber = string.Empty;
+
+        /// <summary>The device's name for the section header: the latest one it reported.</summary>
+        internal string DisplayName = string.Empty;
     }
     #endregion
 
@@ -218,7 +221,7 @@ public partial class SummaryLogger : ObservableObject, ILogger
     private readonly object _gate = new();
 
     /// <summary>
-    /// One entry per device that has reported, keyed by serial number. Core's aggregator is used
+    /// One entry per device that has reported, keyed by <see cref="IdentityOf"/>. Core's aggregator is used
     /// in its hand-fed mode: it subscribes to nothing and records only what
     /// <see cref="Log(DataSample)"/> passes it.
     /// </summary>
@@ -303,8 +306,7 @@ public partial class SummaryLogger : ObservableObject, ILogger
                 return;
             }
 
-            var state = GetDeviceState(dataSample.DeviceName);
-            NoteSerialNumber(state, dataSample.DeviceSerialNo);
+            var state = GetDeviceState(dataSample.DeviceName, dataSample.DeviceSerialNo);
             state.Statistics.Record(coreChannel, dataSample);
         }
     }
@@ -328,8 +330,7 @@ public partial class SummaryLogger : ObservableObject, ILogger
                 return;
             }
 
-            var state = GetDeviceState(dataSample.DeviceName);
-            NoteSerialNumber(state, dataSample.DeviceSerialNo);
+            var state = GetDeviceState(dataSample.DeviceName, dataSample.DeviceSerialNo);
             state.Statuses.Add(dataSample.DeviceStatus);
             state.Losses = state.Losses.Add(dataSample);
 
@@ -383,49 +384,60 @@ public partial class SummaryLogger : ObservableObject, ILogger
     /// <see cref="_gate"/>.
     /// </summary>
     /// <remarks>
-    /// <para>
-    /// Keyed by <see cref="IStreamingDevice.Name"/> — the port path or device name — because it is
-    /// the one identifier the two inputs agree on. Serial number is the more natural key and was
-    /// tried first; on the bench it split a single board into two sections, because the two carry
-    /// different values for it. <see cref="DataSample.DeviceSerialNo"/> is copied from the channel,
-    /// which took the device's populated serial, while <see cref="DeviceMessage.DeviceSerialNo"/>
-    /// is <c>DeviceSn</c> read off the streaming frame — and streaming frames do not carry it, so
-    /// it reads <c>"0"</c>. One board therefore appears under two different "serials".
-    /// </para>
-    /// <para>
-    /// The serial is display-only here, and taken from whichever input supplies a real one.
-    /// </para>
+    /// Keyed by <see cref="IdentityOf"/>, so two devices with the same name but different serials
+    /// get a section each (#955). Discovered serial and WiFi boards can share a name, and keyed by
+    /// name their counts were added together under one serial.
     /// </remarks>
-    private DeviceState GetDeviceState(string name)
+    private DeviceState GetDeviceState(string name, string serialNumber)
     {
-        var key = string.IsNullOrWhiteSpace(name) ? string.Empty : name;
+        var key = IdentityOf(name, serialNumber);
         if (!_devices.TryGetValue(key, out var state))
         {
             state = new DeviceState();
             _devices[key] = state;
         }
 
+        if (IsRealSerial(serialNumber))
+        {
+            state.SerialNumber = serialNumber;
+        }
+
+        if (!string.IsNullOrWhiteSpace(name))
+        {
+            state.DisplayName = name;
+        }
+
         return state;
     }
 
     /// <summary>
-    /// Records a serial number for display if it is a real one. Must be called under
-    /// <see cref="_gate"/>.
+    /// Which device a sample or a device message came from: its serial number when that is a real
+    /// one, otherwise its name.
     /// </summary>
     /// <remarks>
-    /// <c>"0"</c> is rejected as well as blank: that is what a streaming frame's absent
-    /// <c>DeviceSn</c> decodes to, and letting it overwrite a real serial would blank the section
-    /// header a few frames after it appeared.
+    /// <para>
+    /// Serial number was tried as the key once before and split one board into two sections: the
+    /// samples carried the device's serial (copied onto each channel), but the device messages
+    /// carried the streaming frame's <c>DeviceSn</c>, which frames leave out, so it read
+    /// <c>"0"</c>. The device messages now carry the device's own serial as well
+    /// (<c>AbstractStreamingDevice.CompleteStreamFrame</c>), so the two inputs agree.
+    /// </para>
+    /// <para>
+    /// The name is the fallback for a device whose serial is not known yet: blank, or the
+    /// <c>"0"</c> an absent <c>DeviceSn</c> decodes to.
+    /// </para>
     /// </remarks>
-    private static void NoteSerialNumber(DeviceState state, string serialNumber)
-    {
-        if (string.IsNullOrWhiteSpace(serialNumber) || serialNumber == "0")
-        {
-            return;
-        }
+    internal static string IdentityOf(string name, string serialNumber) =>
+        IsRealSerial(serialNumber)
+            ? "serial:" + serialNumber
+            : "name:" + (string.IsNullOrWhiteSpace(name) ? string.Empty : name);
 
-        state.SerialNumber = serialNumber;
-    }
+    /// <summary>
+    /// False for blank and for <c>"0"</c>, which is what a streaming frame's absent <c>DeviceSn</c>
+    /// decodes to.
+    /// </summary>
+    private static bool IsRealSerial(string serialNumber) =>
+        !string.IsNullOrWhiteSpace(serialNumber) && serialNumber != "0";
 
     /// <summary>
     /// Takes a fresh reading of every device and tells the bindings to re-read it.
@@ -447,18 +459,23 @@ public partial class SummaryLogger : ObservableObject, ILogger
         lock (_gate)
         {
             var summaries = new List<DeviceSummary>(_devices.Count);
-            foreach (var pair in _devices)
+            foreach (var state in _devices.Values)
             {
                 summaries.Add(new DeviceSummary(
-                    string.IsNullOrWhiteSpace(pair.Key) ? "Device" : pair.Key,
-                    pair.Value.SerialNumber,
-                    pair.Value.Statistics.Snapshot(),
-                    FormatStatuses(pair.Value.Statuses),
-                    pair.Value.Losses));
+                    string.IsNullOrWhiteSpace(state.DisplayName) ? "Device" : state.DisplayName,
+                    state.SerialNumber,
+                    state.Statistics.Snapshot(),
+                    FormatStatuses(state.Statuses),
+                    state.Losses));
             }
 
-            // Stable order so the sections do not shuffle between refreshes.
-            summaries.Sort(static (left, right) => string.CompareOrdinal(left.Name, right.Name));
+            // Stable order so the sections do not shuffle between refreshes. Two devices can share
+            // a name (#955), so the serial breaks the tie.
+            summaries.Sort(static (left, right) =>
+            {
+                var byName = string.CompareOrdinal(left.Name, right.Name);
+                return byName != 0 ? byName : string.CompareOrdinal(left.SerialNumber, right.SerialNumber);
+            });
 
             _summaries = summaries;
         }
