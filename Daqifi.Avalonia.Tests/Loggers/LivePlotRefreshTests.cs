@@ -19,11 +19,13 @@ public class LivePlotCadenceTests
 {
     [Theory]
     [InlineData(0, 0, false)]
-    [InlineData(32, 0, false)]   // the second 16 ms timer tick
-    [InlineData(48, 0, true)]    // the third tick: about 20 fps
+    [InlineData(16, 0, false)]   // the first 16 ms timer tick
+    [InlineData(17, 0, false)]   // the first tick, late by timer jitter
+    [InlineData(32, 0, true)]    // the second tick: about 30 fps (issue #944)
+    [InlineData(34, 0, true)]    // the second tick, late by timer jitter: still this tick, not the third
     [InlineData(100, 0, true)]   // false under the old 1 s throttle
     [InlineData(1048, 1000, true)]
-    public void Redraw_is_due_on_every_third_timer_tick(long now, long last, bool expected) =>
+    public void Redraw_is_due_on_every_second_timer_tick(long now, long last, bool expected) =>
         Assert.Equal(expected, PlotLogger.IsRedrawDue(now, last));
 
     [Fact]
@@ -33,12 +35,13 @@ public class LivePlotCadenceTests
 
     /// <summary>
     /// The redraw budget (issue #595): a redraw that costs the UI thread C ms is followed by at least
-    /// 3C ms of other work, between the 40 ms floor and the 250 ms ceiling. With 16 channels a redraw
-    /// costs tens of milliseconds, and a fixed 20 fps then kept the UI thread busy most of the time.
+    /// 3C ms of other work, between the 24 ms floor and the 250 ms ceiling. With 16 channels a redraw
+    /// costs tens of milliseconds, and a fixed frame rate then kept the UI thread busy most of the time.
     /// </summary>
     [Theory]
-    [InlineData(0, 40)]       // nothing measured yet: the normal cadence
-    [InlineData(10, 40)]      // a cheap redraw: still the normal cadence
+    [InlineData(0, 24)]       // nothing measured yet: the normal cadence
+    [InlineData(8, 24)]       // a cheap redraw: still the normal cadence
+    [InlineData(10, 30)]      // past 8 ms the budget, not the floor, sets the pace
     [InlineData(20, 60)]
     [InlineData(50, 150)]
     [InlineData(83.4, 250)]   // just past the ceiling: held to it
