@@ -1393,9 +1393,15 @@ public partial class PlotLogger : ObservableObject, ILogger
         var now = double.IsNaN(_labelNowX) ? 0 : _labelNowX;
         var start = Math.Floor(now / span) * span;
 
+        // After a pan or zoom the axis shows plain history, so it reads time since the stream started,
+        // not time in the live sweep.
         timeAxis.LabelMode = TimeLabelMode.Elapsed;
-        timeAxis.Title = ElapsedTimeAxis.SWEEP_TITLE;
-        timeAxis.LabelOffsetMs = -start;
+        if (!_heldByMove)
+        {
+            timeAxis.Title = ElapsedTimeAxis.SWEEP_TITLE;
+        }
+
+        timeAxis.LabelOffsetMs = _heldByMove ? 0 : -start;
         timeAxis.Minimum = start;
         timeAxis.Maximum = start + span;
 

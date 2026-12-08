@@ -169,6 +169,29 @@ public class LivePlotSweepModeTests
     }
 
     [Fact]
+    public void A_zoom_into_the_history_reads_time_since_the_stream_started()
+    {
+        var plotter = SweepPlotter();
+        Feed(plotter, 0, 23 * SamplesPerSecond);
+        SvgExporter.ExportToString(plotter.PlotModel, 1200, 500, isDocument: false);
+        plotter.PauseCommand.Execute(null);
+
+        TimeAxis(plotter).Zoom(10_000, 20_000);
+        Assert.False(Echo(plotter).IsVisible);
+
+        // The sample at 15 s reads 0:15, not -0:05 (15 s less the 20 s start of the live sweep).
+        var labels = Labels(plotter);
+        Assert.Contains(("0:15", 5_000.0), labels);
+        Assert.Equal(("0:10", 0.0), labels[0]);
+        Assert.Equal(ElapsedTimeAxis.TITLE, TimeAxis(plotter).Title);
+
+        // Back at the live edge the axis reads time in the sweep again.
+        plotter.FollowLiveCommand.Execute(null);
+        Assert.Equal(("0:00", 0.0), Labels(plotter)[0]);
+        Assert.Equal(ElapsedTimeAxis.SWEEP_TITLE, TimeAxis(plotter).Title);
+    }
+
+    [Fact]
     public void The_mouse_still_reaches_the_time_axis()
     {
         var plotter = SweepPlotter();
