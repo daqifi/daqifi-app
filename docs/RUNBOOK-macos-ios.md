@@ -417,11 +417,19 @@ fails to apply, `PlotView.OnApplyTemplate` silently no-ops and the plot renders
   If you have already run a pre-fix build, delete the two stray backslash-named
   files from `~/Library/Application Support/`; settings regenerate at defaults.
 
+**Verified since this PR — serial over USB:**
+
+- `System.IO.Ports` works on macOS with `/dev/cu.usbmodem*` device paths. A real
+  Nyquist board on USB has run discovery, connection, streaming, SD card import and
+  the PIC32 firmware update (fw 3.9.1, through the GUI, 2026-11-16). The WiFi module
+  (WINC) firmware update stays Windows-only.
+- A busy port: when another program holds the port, the app refuses the connect
+  and names that program (#889). Close that program, then connect again.
+- Known limit: a device scan can still miss a board whose port another program
+  holds, and it does not report the port as busy (#885, waits on core#1098).
+
 **Unverified — check these yourself:**
 
-- `System.IO.Ports` (serial/USB). It exists on macOS, but device paths differ
-  (`/dev/cu.usbmodem*` rather than `COM*`). I did not trace the enumeration code,
-  so treat serial-over-USB on macOS as an open question, not a working feature.
 - Firewall / privacy prompts. macOS will ask for local-network access on first
   discovery. Grant it — and note in the QA record that dismissing it produces a
   **silent** discovery failure, which is a support burden worth documenting.
