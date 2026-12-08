@@ -242,6 +242,31 @@ public sealed class StorageExportWriterTests : IDisposable
         AssertNoStagingLeft();
     }
 
+    /// <summary>
+    /// The review's repro: a provider that reports no size and then says "not found" when the
+    /// earlier content is read. Only a size known to be 0 or a backup that was read proves there is
+    /// nothing to lose, so the file is not opened for writing, and a copy that would fail cannot
+    /// delete it.
+    /// </summary>
+    [Fact]
+    public async Task A_file_of_unknown_size_whose_read_says_not_found_is_not_replaced()
+    {
+        var session = SeedSession("Run", "AI0", 1.25);
+        var file = MemoryStorageFile.Existing("Run.csv", PriorContent);
+        file.SizeUnknown = true;
+        file.FailOpenRead = true;
+        file.ReadSaysNotFound = true;
+        file.FailAfterBytes = 10;
+
+        var wrote = await Writer().WriteAsync(file, ExportTo(session));
+
+        Assert.Equal(StorageExportWriter.ReplaceOutcome.NotWritten, wrote);
+        Assert.Equal(0, file.OpenWriteCount);
+        Assert.False(file.Deleted);
+        Assert.Equal(PriorContent, file.Text);
+        AssertNoStagingLeft();
+    }
+
     /// <summary>The APP LOGS status line for each of the three outcomes (#943).</summary>
     [Theory]
     [InlineData(nameof(StorageExportWriter.ReplaceOutcome.Written), "Exported 1 session to Run.csv.")]

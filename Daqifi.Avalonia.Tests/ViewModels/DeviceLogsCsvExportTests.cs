@@ -62,6 +62,7 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
         var device = Usb();
         var vm = await OpenPane();
         var destination = Path.Combine(_directory, "picked.csv");
+        File.WriteAllText(destination, string.Empty); // what the Android and iOS pickers leave
         vm.PickCsvFile = name => Pick(name, destination);
         vm.LocalPathOf = _ => null;
 

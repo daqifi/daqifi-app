@@ -183,16 +183,11 @@ internal sealed class StorageExportWriter
                 }
             }).ConfigureAwait(false);
         }
-        catch (FileNotFoundException) when (size is null)
-        {
-            // No file yet (a desktop save panel returns a name that does not exist): nothing to keep.
-            // Only when the size was unknown too: a file that reported content is never treated as new,
-            // because a later failed copy would then delete it with nothing to put back.
-            DeleteStaging(path);
-            return (true, null);
-        }
         catch (Exception ex)
         {
+            // Any failure, "not found" included: only a size known to be 0 or a backup that was read
+            // proves there is nothing to lose, so anything else is refused. A provider can report a
+            // size it cannot read, or no size at all for a file that holds content.
             _logger.Error(ex, $"Export: could not read the earlier content of '{destination.Name}', so it was not replaced");
             DeleteStaging(path);
             return (false, null);

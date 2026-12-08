@@ -347,7 +347,9 @@ public sealed class MobileShellRecordTests : IDisposable
             database.Commit(new LoggingSession(7, "Session_7"));
             await _ui.Run(appLogs.RefreshSessions);
 
-            picker.SetResult(LocalStorageFile.Create(Path.Combine(directory.FullName, "Session_6.csv")));
+            var destination = Path.Combine(directory.FullName, "Session_6.csv");
+            File.WriteAllText(destination, string.Empty); // what the Android and iOS pickers leave
+            picker.SetResult(LocalStorageFile.Create(destination));
             await export.WaitAsync(SendTimeout);
             await WaitUntilListedAsync(appLogs, "Session_7");
 
@@ -375,6 +377,7 @@ public sealed class MobileShellRecordTests : IDisposable
             var picker = new TaskCompletionSource<IStorageFile?>(TaskCreationOptions.RunContinuationsAsynchronously);
             await _ui.Run(() => appLogs.SaveFileResolver = _ => picker.Task);
             var destination = Path.Combine(directory.FullName, "Session_6.csv");
+            File.WriteAllText(destination, string.Empty); // what the Android and iOS pickers leave
 
             var export = await _ui.Get(() => appLogs.ExportSessionCommand.ExecuteAsync(appLogs.Sessions[0]));
             Assert.True(await _ui.Get(() => appLogs.IsBusy), "Arrangement: the export must hold the list busy.");
