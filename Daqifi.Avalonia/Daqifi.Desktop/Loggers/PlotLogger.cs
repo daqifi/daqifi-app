@@ -126,6 +126,34 @@ public partial class PlotLogger : ObservableObject, ILogger
     private bool _heldByMove;
 
     /// <summary>
+    /// The reduced copy of each live series that the plot draws while it follows the live edge with a
+    /// fixed window (issue #961): at most four points per pixel column. Kept beside
+    /// <see cref="LoggedPoints"/>, which keeps every sample for Pause, pan and zoom. Changed only under
+    /// <c>PlotModel.SyncRoot</c>.
+    /// </summary>
+    private readonly Dictionary<(string deviceSerial, string channelName), LivePointReducer> _reducers = [];
+
+    /// <summary>The column width the reducers use, in milliseconds; 0 while the plot draws the full lists (Auto).</summary>
+    private double _reduceColumnMs;
+
+    /// <summary>The followed span (ms) and the plot width (px) that <see cref="_reduceColumnMs"/> was made from.</summary>
+    private double _reduceSpanMs, _reduceWidthPx;
+
+    /// <summary>A new plot width and for how many syncs in a row it has held, while a resize settles.</summary>
+    private double _settlingWidthPx;
+    private int _settlingSyncs;
+
+    /// <summary>The plot width the reducers assume before the plot has been laid out (and in tests).</summary>
+    internal const double DEFAULT_PLOT_WIDTH_PX = 1000;
+
+    /// <summary>
+    /// How many syncs (about one a redraw) a new plot width must hold before the reduced copies are
+    /// built again for it: about a quarter of a second, so a drag of the window edge does not read
+    /// every sample on each redraw (review of PR #963: about 21 ms a time at 1.9 million samples).
+    /// </summary>
+    internal const int WIDTH_SETTLE_SYNCS = 8;
+
+    /// <summary>
     /// The X that "Time ago" labels count back from: the newest X while following, held while paused
     /// so the labels of a held view do not change. NaN before the first sample.
     /// </summary>
@@ -716,9 +744,10 @@ public partial class PlotLogger : ObservableObject, ILogger
         if (Interlocked.Exchange(ref _pendingOverflowed, 0) == 1)
         {
             // Points were dropped between the last drain and this one: break every line once.
-            foreach (var points in LoggedPoints.Values)
+            foreach (var (key, points) in LoggedPoints)
             {
                 points.Add(DataPoint.Undefined);
+                ReduceLocked(key, DataPoint.Undefined);
             }
         }
 
@@ -802,9 +831,12 @@ public partial class PlotLogger : ObservableObject, ILogger
         if (dataSample.FollowsGap)
         {
             points.Add(DataPoint.Undefined);
+            ReduceLocked(key, DataPoint.Undefined);
         }
 
-        points.Add(new DataPoint(deltaTime, scaledSampleValue));
+        var point = new DataPoint(deltaTime, scaledSampleValue);
+        points.Add(point);
+        ReduceLocked(key, point);
         TrimLocked(points);
 
         return addedSeries;
@@ -886,7 +918,7 @@ public partial class PlotLogger : ObservableObject, ILogger
 
         var serialSuffix = DeviceSerials.ToShortDisplay(DeviceSerialNo);
 
-        var newLineSeries = new LineSeries
+        var newLineSeries = new LiveLineSeries
         {
             Title = channelName,
             // While paused the other series draw a copy taken when the pause began, so a series that
@@ -896,8 +928,9 @@ public partial class PlotLogger : ObservableObject, ILogger
             // Collapse the points that land on one pixel column to that column's first, min, max and
             // last before drawing, so the geometry drawn is at most about four points per pixel of
             // width and a spike narrower than a pixel still shows. Every buffered point is still
-            // transformed and grouped, so that part scales with the buffer. The tracker reads the
-            // undecimated points, so hover values are unchanged.
+            // transformed and grouped, so that part scales with the buffer (with a fixed window the
+            // series draws a reduced copy, issue #961). The tracker reads every sample, so hover
+            // values are unchanged (LiveLineSeries.TrackerPoints).
             Decimator = OxyPlot.Decimator.Decimate,
             TrackerFormatString = $"{channelName} ({serialSuffix})\n{{1}}: {{2}}\n{{3}}: {{4:0.######}}"
         };
@@ -926,6 +959,13 @@ public partial class PlotLogger : ObservableObject, ILogger
         // Structural Adds to the shared collections, under PlotModel.SyncRoot, which the caller (the
         // drain) holds. The caller raises the PlotModel change notification after releasing the lock.
         LoggedPoints.Add(key, newDataPoints);
+        var reducer = new LivePointReducer();
+        if (_reduceColumnMs > 0)
+        {
+            reducer.Reset(_reduceColumnMs);
+        }
+
+        _reducers.Add(key, reducer);
         LoggedChannels.Add(key, newLineSeries);
         // Indexer, not Add. The key cannot be present today — LoggedChannels.Add above would have
         // thrown first — but this is bookkeeping, and it should not be the thing that takes the
@@ -1139,6 +1179,7 @@ public partial class PlotLogger : ObservableObject, ILogger
             LoggedChannels.Clear();
             LoggedPoints.Clear();
             _sweepEchoes.Clear();
+            _reducers.Clear();
             _rawSeriesColors.Clear();
             PlotModel.Series.Clear();
             PlotModelFactory.ShowDigitalAxisOnlyWhenUsed(PlotModel);
@@ -1282,6 +1323,11 @@ public partial class PlotLogger : ObservableObject, ILogger
             foreach (var (key, series) in LoggedChannels)
             {
                 series.ItemsSource = new List<DataPoint>(LoggedPoints[key]);
+                if (series is LiveLineSeries live)
+                {
+                    // The copy holds every sample, so the tracker reads what is drawn.
+                    live.TrackerPoints = null;
+                }
             }
 
             // The echoes draw the same copies; after a pan or zoom they hide. Set after the Zoom above,
@@ -1337,6 +1383,7 @@ public partial class PlotLogger : ObservableObject, ILogger
             _labelNowX = _latestX;
         }
 
+        SyncReducedLocked();
         if (_display.Mode == LiveGraphDisplayMode.Sweep)
         {
             ApplySweepLocked(timeAxis);
@@ -1372,6 +1419,75 @@ public partial class PlotLogger : ObservableObject, ILogger
         var minimum = Math.Max(0, _latestX - span);
         timeAxis.Minimum = minimum;
         timeAxis.Maximum = minimum + span;
+    }
+
+    /// <summary>Adds a sample (or a gap marker) to the series' reduced copy, while the plot draws one.</summary>
+    private void ReduceLocked((string, string) key, DataPoint point)
+    {
+        if (_reduceColumnMs > 0)
+        {
+            _reducers[key].Add(point);
+        }
+    }
+
+    /// <summary>
+    /// Keeps the reduced copies in step with the plot (issue #961), and points each series at what it
+    /// should draw. With a fixed window a column is one pixel of it: the window over the plot width.
+    /// A new window builds the copies again from the full lists at once. A resized plot (more than
+    /// 2% wider or narrower) does so when the new width has held for <see cref="WIDTH_SETTLE_SYNCS"/>
+    /// syncs; until then the copies keep the old column width. The copies also drop what the full
+    /// lists trimmed. Auto draws the full lists, which it keeps short. A held view draws its own copy
+    /// of the full list, so a pan or zoom shows every sample. While a series draws its reduced copy,
+    /// its tracker reads the full list. The caller holds <c>PlotModel.SyncRoot</c>.
+    /// </summary>
+    private void SyncReducedLocked()
+    {
+        var span = FollowSpanMs;
+        var plotWidth = PlotModel.PlotArea.Width >= 100 ? PlotModel.PlotArea.Width : DEFAULT_PLOT_WIDTH_PX;
+        var rebuild = span != _reduceSpanMs;
+        if (!rebuild && span > 0 && Math.Abs(plotWidth / _reduceWidthPx - 1) > 0.02)
+        {
+            _settlingSyncs = plotWidth == _settlingWidthPx ? _settlingSyncs + 1 : 1;
+            _settlingWidthPx = plotWidth;
+            rebuild = _settlingSyncs >= WIDTH_SETTLE_SYNCS;
+        }
+
+        if (rebuild)
+        {
+            var columnMs = span > 0 ? span / plotWidth : 0;
+            _reduceSpanMs = span;
+            _reduceWidthPx = plotWidth;
+            _reduceColumnMs = columnMs;
+            _settlingSyncs = 0;
+            foreach (var (key, reducer) in _reducers)
+            {
+                reducer.Reset(columnMs);
+                if (columnMs > 0)
+                {
+                    reducer.AddRange(LoggedPoints[key]);
+                }
+            }
+        }
+
+        foreach (var (key, points) in LoggedPoints)
+        {
+            var reducer = _reducers[key];
+            if (_reduceColumnMs > 0)
+            {
+                var first = points.FirstOrDefault(p => !double.IsNaN(p.X));
+                reducer.TrimBefore(points.Count > 0 ? first.X : double.MaxValue);
+            }
+
+            if (!_isPaused)
+            {
+                var series = LoggedChannels[key];
+                series.ItemsSource = _reduceColumnMs > 0 ? reducer.Points : points;
+                if (series is LiveLineSeries live)
+                {
+                    live.TrackerPoints = _reduceColumnMs > 0 ? points : null;
+                }
+            }
+        }
     }
 
     /// <summary>
@@ -1446,7 +1562,7 @@ public partial class PlotLogger : ObservableObject, ILogger
         {
             if (!_sweepEchoes.TryGetValue(key, out var echo))
             {
-                echo = new LineSeries
+                echo = new LiveLineSeries
                 {
                     Title = series.Title,
                     XAxisKey = SWEEP_ECHO_AXIS_KEY,
@@ -1459,6 +1575,7 @@ public partial class PlotLogger : ObservableObject, ILogger
             }
 
             echo.ItemsSource = series.ItemsSource;
+            ((LiveLineSeries)echo).TrackerPoints = (series as LiveLineSeries)?.TrackerPoints;
             echo.Color = series.Color;
             echo.IsVisible = shown && series.IsVisible;
         }

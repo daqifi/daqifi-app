@@ -174,7 +174,10 @@ public class LivePlotFollowAndPauseTests
         Assert.False(plotter.IsPaused);
         Assert.Equal(newest - 5000, axis.ActualMinimum);
         Assert.Equal(newest, axis.ActualMaximum);
-        Assert.Same(plotter.LoggedPoints.Values.Single(), plotter.LoggedChannels.Values.Single().ItemsSource);
+
+        // The series draws the live points again, not the held copy: the next sample shows.
+        Feed(plotter, 20 * SamplesPerSecond, 20 * SamplesPerSecond + 1);
+        Assert.Equal(LastX(20 * SamplesPerSecond + 1), DrawnPoints(plotter)[^1].X);
     }
 
     [Fact]
