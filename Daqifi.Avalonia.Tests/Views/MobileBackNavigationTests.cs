@@ -162,8 +162,8 @@ public sealed class MobileBackNavigationTests : IDisposable
 
     /// <summary>
     /// The order of the steps: the shell's own overlays, then the visible pane, then Live Graph.
-    /// With nothing open on Live Graph, CloseTopmost returns false before it reaches ShowStream, so
-    /// Android moves the app to the background.
+    /// On Live Graph the Device sheet closes (#628). With nothing open there, CloseTopmost returns
+    /// false before it reaches ShowStream, so Android moves the app to the background.
     /// </summary>
     [Fact]
     public void The_shell_closes_the_top_most_item_first()
@@ -173,7 +173,7 @@ public sealed class MobileBackNavigationTests : IDisposable
         {
             "SettingsOverlay.IsVisible = false",
             "NotificationsOverlay.IsVisible = false",
-            "if (!SecondaryHost.IsVisible) { return false; }",
+            "if (!SecondaryHost.IsVisible) { return StreamView.CloseDeviceSheet(); }",
             "MobileBackNavigation.Close(profiles)",
             "MobileBackNavigation.Close(channels)",
             "MobileBackNavigation.Close(sessions)",

@@ -1,5 +1,6 @@
 using System.Text;
 using Daqifi.Core.Device.Network;
+using Daqifi.Desktop.Common.Loggers;
 
 namespace Daqifi.Desktop.Device;
 
@@ -79,6 +80,47 @@ public static class WifiSettingsRule
                ?? (password.Length is < PasswordMinLength or > PasswordMaxLength
                    ? $"A WPA password must have {PasswordMinLength} to {PasswordMaxLength} characters."
                    : null);
+    }
+
+    /// <summary>The message when the device did not take the settings for a reason the app cannot name.</summary>
+    public const string ApplyFailedText = "Failed to apply WiFi settings. See the application log for details.";
+
+    /// <summary>
+    /// Checks the WiFi settings that <paramref name="device"/> holds, then sends them. Returns
+    /// null when the device took them, or the sentence to show the user.
+    /// </summary>
+    /// <remarks>
+    /// The desktop device drawer and the phone's Device sheet (#628) both apply through here, so
+    /// they check and report in the same words. A value that breaks the rule is never sent, so the
+    /// LAN commands are unreachable for it.
+    /// </remarks>
+    public static async Task<string?> ApplyAsync(IStreamingDevice device, IAppLogger appLogger)
+    {
+        var configuration = device.NetworkConfiguration;
+        if ((DescribeSsid(configuration.Ssid)
+             ?? DescribePassword(configuration.Password, configuration.SecurityType)) is { } problem)
+        {
+            return problem;
+        }
+
+        try
+        {
+            await device.UpdateNetworkConfiguration();
+            return null;
+        }
+        catch (ArgumentException ex)
+        {
+            // Core refuses such a value once daqifi/daqifi-core#992 lands, before it sends
+            // anything. Reached only if its rule and this one disagree. Never show ex.Message: it
+            // is developer text that ends in "(Parameter '...')".
+            appLogger.Warning(ex, $"Rejected WiFi settings for device {device.DeviceDisplayName}");
+            return RuleText;
+        }
+        catch (Exception ex)
+        {
+            appLogger.Error(ex, "Failed to update network configuration");
+            return ApplyFailedText;
+        }
     }
 
     // Characters before length: an iPhone hotspot name has the right length, and its apostrophe

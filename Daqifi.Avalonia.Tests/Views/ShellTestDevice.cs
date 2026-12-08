@@ -21,13 +21,36 @@ internal sealed class ShellTestDevice : AbstractStreamingDevice
         Name = name;
     }
 
-    public override ConnectionType ConnectionType => ConnectionType.Wifi;
+    /// <summary>The transport the device reports. WiFi unless a test makes it a USB (OTG) device.</summary>
+    public ConnectionType Connection { get; set; } = ConnectionType.Wifi;
+
+    public override ConnectionType ConnectionType => Connection;
+
+    /// <summary>
+    /// When true, SD-card commands (an SD log stop) go to the same Core device, as they do for a
+    /// USB device. Off by default, so the tests that do not opt in keep the wrapper's own answer.
+    /// </summary>
+    public bool ServesSd { get; set; }
+
+    protected override DaqifiStreamingDevice? CoreDeviceForSd => ServesSd ? CoreDevice : null;
+
+    private readonly List<string> _sent = [];
+
+    /// <summary>The command text of every message the wrapper sent, in order.</summary>
+    public IReadOnlyList<string> Sent
+    {
+        get { lock (_sent) { return _sent.ToList(); } }
+    }
 
     protected override void SendMessage(IOutboundMessage<string> message)
     {
+        lock (_sent) { _sent.Add(message.Data); }
     }
 
     public void AttachCore(DaqifiStreamingDevice coreDevice) => CoreDevice = coreDevice;
+
+    /// <summary>Raises a change of <paramref name="propertyName"/>, as the device does when its state moves.</summary>
+    public void RaisePropertyChanged(string propertyName) => OnPropertyChanged(propertyName);
 
     /// <summary>
     /// Takes the Core device away without a disconnect, so the next streaming command throws

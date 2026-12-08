@@ -341,14 +341,16 @@ public partial class MobileMainView : UserControl
     /// <summary>
     /// Closes ONE item, the top-most first, and returns <c>true</c> when it did: the settings or
     /// notifications overlay (they cover the whole shell), then an item inside the visible pane
-    /// (<see cref="MobileBackNavigation"/>), then a secondary tab, which goes back to Live Graph.
+    /// (<see cref="MobileBackNavigation"/>, or the Device sheet on Live Graph), then a secondary
+    /// tab, which goes back to Live Graph.
     /// The hidden panes are not touched: an item the user cannot see is not the top-most one.
     /// </summary>
     private bool CloseTopmost()
     {
         if (SettingsOverlay.IsVisible) { SettingsOverlay.IsVisible = false; return true; }
         if (NotificationsOverlay.IsVisible) { NotificationsOverlay.IsVisible = false; return true; }
-        if (!SecondaryHost.IsVisible) { return false; }
+        // On Live Graph, the Device sheet is the one item that can be open (#628).
+        if (!SecondaryHost.IsVisible) { return StreamView.CloseDeviceSheet(); }
 
         var closedInPane = SecondaryHost.Content switch
         {

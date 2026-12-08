@@ -2248,31 +2248,16 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             return;
         }
 
-        // APPLY is already disabled for these (CanUpdateNetworkConfiguration); this covers a caller
-        // that executes the command without asking, and keeps the LAN commands unreachable for it.
-        if ((NetworkSsidError ?? NetworkPasswordError) is { } problem)
+        // APPLY is already disabled for settings the device cannot take (CanUpdateNetworkConfiguration);
+        // ApplyAsync checks them again for a caller that executes the command without asking.
+        var failure = await WifiSettingsRule.ApplyAsync(device, _appLogger);
+        if (failure is null)
         {
-            NetworkSettingsError = problem;
-            return;
-        }
-
-        try
-        {
-            await device.UpdateNetworkConfiguration();
             _ = ShowNetworkSettingsAppliedStatusAsync();
         }
-        catch (ArgumentException ex)
+        else
         {
-            // Core refuses such a value once daqifi/daqifi-core#992 lands, before it sends
-            // anything. Reached only if its rule and WifiSettingsRule disagree. Never show
-            // ex.Message: it is developer text that ends in "(Parameter '...')".
-            _appLogger.Warning(ex, $"Rejected WiFi settings for device {device.DeviceDisplayName}");
-            NetworkSettingsError = WifiSettingsRule.RuleText;
-        }
-        catch (Exception ex)
-        {
-            _appLogger.Error(ex, "Failed to update network configuration");
-            NetworkSettingsError = "Failed to apply WiFi settings. See the application log for details.";
+            NetworkSettingsError = failure;
         }
     }
 

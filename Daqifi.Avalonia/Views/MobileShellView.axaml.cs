@@ -137,4 +137,7 @@ public partial class MobileShellView : UserControl
     /// listens for it; ends a running discovery sweep (#591).
     /// </summary>
     internal void OnAppDeactivated() => ViewModel.StopScanForBackground();
+
+    /// <summary>The Android Back gesture on Live Graph: closes the Device sheet if it is open (#628).</summary>
+    internal bool CloseDeviceSheet() => ViewModel.CloseDeviceSheet();
 }

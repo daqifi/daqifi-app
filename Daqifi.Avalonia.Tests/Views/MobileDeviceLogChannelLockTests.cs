@@ -1,0 +1,181 @@
+using System.Reflection;
+using Daqifi.Avalonia.Tests.Device;
+using Daqifi.Avalonia.Views;
+using Daqifi.Core.Communication.Messages;
+using Daqifi.Core.Device;
+using Daqifi.Desktop.Device;
+using Daqifi.Desktop.Logger;
+using Daqifi.Desktop.Models;
+using Daqifi.Desktop.ViewModels;
+using Microsoft.Extensions.Logging.Abstractions;
+using Xunit;
+using ChannelType = Daqifi.Core.Channel.ChannelType;
+using ConnectionType = Daqifi.Desktop.Device.ConnectionType;
+using CoreStreamingDevice = Daqifi.Core.Device.DaqifiStreamingDevice;
+
+namespace Daqifi.Avalonia.Tests.Views;
+
+/// <summary>
+/// Review of PR #950 (#628): before the Device sheet the phone could not start an SD log, so the
+/// Channels tab never had to lock for one. With LOG TO DEVICE it can, and the tab stayed editable,
+/// because its lock reads <see cref="LoggingManager.Active"/> and the phone's SD log did not set it.
+/// The shell now puts a phone-started SD log in that state, as the desktop's <c>OpenRun</c> does for
+/// an SD-card run, so the tab locks the same way.
+/// </summary>
+/// <remarks>
+/// The real shell, sheet and Channels tab (with the shell as its host, as on the phone) over the
+/// app's device wrapper and a real Core device on a transport that never answers. The app
+/// services are set up, because the run state is the process-wide <see cref="LoggingManager"/>.
+/// The device half of the start is replaced through <see cref="MobileShellViewModel.RunDeviceStart"/>,
+/// because a real start waits for the device to answer.
+/// </remarks>
+[Collection(ConnectionManagerSingletonCollection.Name)]
+public sealed class MobileDeviceLogChannelLockTests : IDisposable
+{
+    private const int AnalogPorts = 4;
+
+    private readonly CapturingTransport _transport = new();
+    private readonly CoreStreamingDevice _core;
+    private readonly ShellTestDevice _device;
+    private readonly MobileShellViewModel _shell = new();
+    private ChannelsPaneViewModel? _channelsTab;
+
+    public MobileDeviceLogChannelLockTests()
+    {
+        Daqifi.Desktop.App.InitializeMobile();
+        _core = new TestCoreDevice("core", _transport, NullLogger.Instance);
+        _core.Connect();
+        _core.PopulateChannelsFromStatus(new DaqifiOutMessage
+        {
+            AnalogInPortNum = AnalogPorts,
+            AnalogInRes = 65535
+        });
+
+        _device = new ShellTestDevice("DAQiFi-SD-LOCK") { Connection = ConnectionType.Usb, ServesSd = true };
+        _device.Metadata = _device.Metadata with { Capabilities = new DeviceCapabilities { MaximumSampleRateHz = 1000 } };
+        _device.AttachCore(_core);
+        _device.SyncFromCore(_core);
+        _device.DeviceSerialNo = "SD-LOCK-950";
+        _device.MarshalChannelNotification = notify => notify();
+
+        _shell.PostToUiThread = action => action();
+    }
+
+    public void Dispose()
+    {
+        _channelsTab?.Dispose();
+        _shell.Dispose();
+        foreach (var channel in LoggingManager.Instance.SubscribedChannels.ToList())
+        {
+            try { LoggingManager.Instance.Unsubscribe(channel); } catch { /* best-effort cleanup */ }
+        }
+        try { LoggingManager.Instance.Active = false; } catch { /* best-effort cleanup */ }
+        try { LoggingManager.Instance.CurrentMode = LoggingMode.Stream; } catch { /* best-effort cleanup */ }
+        _transport.CloseStream();
+        _core.Dispose();
+        _transport.Dispose();
+    }
+
+    private ChannelsPaneViewModel ChannelsTab => _channelsTab ??= InlinePane();
+
+    /// <summary>
+    /// The Channels tab with the shell as its host, as on the phone. Its lock updates run inline:
+    /// the test project pumps no dispatcher, so a posted update would never run (the seam
+    /// <c>ChannelsPanePreviewRestartTests</c> uses).
+    /// </summary>
+    private ChannelsPaneViewModel InlinePane()
+    {
+        var pane = new ChannelsPaneViewModel(_shell);
+        var field = typeof(ChannelsPaneViewModel).GetField(
+            "_marshalToUiThread", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(field);
+        field.SetValue(pane, (Action<Action>)(action => action()));
+        return pane;
+    }
+
+    private ChannelTileViewModel AnalogTile(int index) =>
+        ChannelsTab.AnalogInputs.Single(t => t.Channel.Type == ChannelType.Analog && t.Channel.Index == index);
+
+    /// <summary>Connects over USB, selects LOG TO DEVICE on the sheet and starts the log from Live Graph.</summary>
+    private void StartLogFromTheSheet()
+    {
+        _device.AdoptInto(_shell);
+        _shell.OpenDeviceSheetCommand.Execute(null);
+        var sheet = Assert.IsType<Daqifi.Avalonia.Views.Mobile.MobileDeviceSheetViewModel>(_shell.DeviceSheet);
+        sheet.SelectLogToDeviceCommand.Execute(null);
+        Assert.Null(sheet.LoggingModeError);
+        _shell.CloseDeviceSheet();
+
+        Assert.False(ChannelsTab.IsSelectionLocked, "The tab was locked before the log started.");
+        Assert.True(ChannelsTab.ToggleChannelCommand.CanExecute(AnalogTile(0)));
+
+        _shell.RunDeviceStart = _ =>
+        {
+            typeof(AbstractStreamingDevice)
+                .GetProperty(nameof(AbstractStreamingDevice.IsLoggingToSdCard))!
+                .GetSetMethod(nonPublic: true)!
+                .Invoke(_device, [true]);
+            return Task.FromResult<Exception?>(null);
+        };
+        _shell.StreamToggleCommand.Execute(null);
+        Assert.True(_shell.IsLoggingToDevice, _shell.Status);
+    }
+
+    private void AssertLocked()
+    {
+        Assert.True(LoggingManager.Instance.Active);
+        Assert.Equal(LoggingMode.SdCard, LoggingManager.Instance.CurrentMode);
+        Assert.False(LoggingManager.Instance.IsPreview);
+        Assert.True(ChannelsTab.IsSelectionLocked);
+        Assert.NotNull(ChannelsTab.SelectionLockedText);
+        Assert.False(ChannelsTab.ToggleChannelCommand.CanExecute(AnalogTile(0)));
+        Assert.False(ChannelsTab.SelectAllCommand.CanExecute("AI"));
+        Assert.False(ChannelsTab.ClearAllCommand.CanExecute(null));
+        Assert.True(ChannelsTab.CanStopRecording);
+    }
+
+    private void AssertUnlocked()
+    {
+        Assert.False(LoggingManager.Instance.Active);
+        Assert.False(ChannelsTab.IsSelectionLocked);
+        Assert.True(ChannelsTab.ToggleChannelCommand.CanExecute(AnalogTile(0)));
+    }
+
+    [Fact]
+    public void A_phone_started_SD_log_locks_the_Channels_tab_until_the_log_stops()
+    {
+        StartLogFromTheSheet();
+        AssertLocked();
+
+        _shell.StreamToggleCommand.Execute(null);
+
+        Assert.False(_shell.IsLoggingToDevice, _shell.Status);
+        AssertUnlocked();
+    }
+
+    /// <summary>The locked tab offers a stop; for a phone-started SD log it stops the log.</summary>
+    [Fact]
+    public void The_Channels_tab_stop_ends_a_phone_started_SD_log()
+    {
+        StartLogFromTheSheet();
+        AssertLocked();
+
+        ChannelsTab.StopRecordingCommand.Execute(null);
+
+        Assert.False(_shell.IsLoggingToDevice, _shell.Status);
+        AssertUnlocked();
+    }
+
+    /// <summary>A disconnect during the log ends the run state too, so the tab does not stay locked.</summary>
+    [Fact]
+    public void A_disconnect_during_a_phone_started_SD_log_unlocks_the_Channels_tab()
+    {
+        StartLogFromTheSheet();
+        AssertLocked();
+
+        _shell.DisconnectCommand.Execute(null);
+
+        Assert.False(LoggingManager.Instance.Active);
+        Assert.False(ChannelsTab.IsSelectionLocked);
+    }
+}

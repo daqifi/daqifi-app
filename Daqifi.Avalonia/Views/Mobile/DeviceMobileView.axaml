@@ -1,0 +1,250 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:i="https://github.com/projektanker/icons.avalonia"
+             xmlns:mobile="using:Daqifi.Avalonia.Views.Mobile"
+             x:Class="Daqifi.Avalonia.Views.Mobile.DeviceMobileView"
+             x:DataType="mobile:MobileDeviceSheetViewModel"
+             x:CompileBindings="True">
+  <!-- The phone's Device sheet (#628). The connected device bar on Live Graph opens it, and it
+       covers that tab until the close button or the Android Back gesture closes it. It holds what
+       the desktop Devices drawer has for one device, except the firmware update (#628, item 4):
+       device information, the logging mode, the network settings and REBOOT.
+
+       Compiled bindings (issue #327): AvaloniaUseCompiledBindingsByDefault is false in this project,
+       so the DataType needs the CompileBindings beside it. MobileShellView hosts this view with the
+       shell's DeviceSheet as its DataContext. The two ComboBox item templates are inferred scopes:
+       each resolves against its ItemsSource's element type (a Core enum), as on the desktop. -->
+  <UserControl.Styles>
+    <Style Selector="TextBlock.infoLabel">
+      <Setter Property="FontSize" Value="{DynamicResource FontSizeFootnote}" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Foreground" Value="{DynamicResource TextTertiary}" />
+    </Style>
+    <Style Selector="SelectableTextBlock.infoValue">
+      <Setter Property="FontSize" Value="{DynamicResource FontSizeBody}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+      <Setter Property="Margin" Value="0,2,0,0" />
+    </Style>
+    <Style Selector="TextBlock.hint">
+      <Setter Property="FontSize" Value="{DynamicResource FontSizeCaption}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextTertiary}" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+    <Style Selector="TextBlock.error">
+      <Setter Property="FontSize" Value="{DynamicResource FontSizeCaption}" />
+      <Setter Property="Foreground" Value="{DynamicResource StatusRed}" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+    <Style Selector="Border.card">
+      <Setter Property="Background" Value="{DynamicResource SurfaceRaised}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BorderDim}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="12" />
+      <Setter Property="Padding" Value="14,12" />
+    </Style>
+    <!-- The two logging-mode buttons. Buttons, not radio buttons: a refused change must leave the
+         selection where the device is, and a radio button moves itself on the tap. The selected
+         fill is a style, so it stays on a disabled button (the pill's disabled state only dims). -->
+    <Style Selector="Button.modeChoice">
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="MinHeight" Value="44" />
+      <Setter Property="FontSize" Value="{DynamicResource FontSizeSmall}" />
+    </Style>
+    <Style Selector="Button.modeChoice.selected">
+      <Setter Property="Background" Value="{DynamicResource SurfaceActive}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
+    </Style>
+  </UserControl.Styles>
+
+  <Grid Background="{DynamicResource Surface}" RowDefinitions="Auto,*">
+    <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="20,16,10,8">
+      <StackPanel Grid.Column="0" VerticalAlignment="Center">
+        <TextBlock Text="DEVICE" FontSize="{DynamicResource FontSizeOverline}" FontWeight="Bold"
+                   Foreground="{DynamicResource TextTertiary}" />
+        <TextBlock Text="{Binding Tile.Name}" Classes="mono"
+                   FontSize="{DynamicResource FontSizeHeadline}" FontWeight="Light"
+                   Foreground="{DynamicResource TextPrimary}" TextTrimming="CharacterEllipsis"
+                   Margin="0,2,0,0" />
+      </StackPanel>
+      <Button Grid.Column="1" Width="44" Height="44"
+              Theme="{StaticResource RoundCloseButton}"
+              Foreground="{DynamicResource TextSecondary}"
+              AutomationProperties.Name="Close device settings"
+              Command="{Binding CloseCommand}">
+        <i:Icon Value="mdi-close" FontSize="20" />
+      </Button>
+    </Grid>
+
+    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+      <StackPanel MaxWidth="720" Margin="20,4,20,24" Spacing="14">
+
+        <!-- DEVICE INFORMATION (item 2): the drawer's info block, from the same device tile. -->
+        <Border Classes="card">
+          <StackPanel Spacing="12">
+            <TextBlock Text="DEVICE INFORMATION" Classes="sectionLabel" />
+            <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto,Auto" RowSpacing="12" ColumnSpacing="12">
+              <StackPanel Grid.Row="0" Grid.Column="0">
+                <TextBlock Text="TYPE" Classes="infoLabel" />
+                <SelectableTextBlock Text="{Binding Tile.DeviceTypeDisplay}" Classes="infoValue" />
+              </StackPanel>
+              <StackPanel Grid.Row="0" Grid.Column="1">
+                <TextBlock Text="SERIAL" Classes="infoLabel" />
+                <SelectableTextBlock Text="{Binding Tile.SerialNumber, Converter={StaticResource SerialDisplay}}"
+                                     Classes="infoValue mono" />
+              </StackPanel>
+              <StackPanel Grid.Row="1" Grid.Column="0">
+                <TextBlock Text="FIRMWARE" Classes="infoLabel" />
+                <SelectableTextBlock Text="{Binding Tile.Version}" Classes="infoValue mono" />
+              </StackPanel>
+              <StackPanel Grid.Row="1" Grid.Column="1">
+                <TextBlock Text="CONNECTION" Classes="infoLabel" />
+                <SelectableTextBlock Text="{Binding Tile.ConnectionLabel}" Classes="infoValue" />
+              </StackPanel>
+              <StackPanel Grid.Row="2" Grid.Column="0">
+                <TextBlock Text="IDENTIFIER" Classes="infoLabel" />
+                <SelectableTextBlock Text="{Binding Tile.Identifier}" Classes="infoValue mono" />
+              </StackPanel>
+              <StackPanel Grid.Row="2" Grid.Column="1" IsVisible="{Binding ShowsWifiModule}">
+                <TextBlock Text="WIFI MODULE" Classes="infoLabel" />
+                <SelectableTextBlock Text="{Binding WifiModuleVersionText}" Classes="infoValue mono" />
+              </StackPanel>
+            </Grid>
+            <TextBlock Text="{Binding WifiStatusText}" Classes="hint"
+                       IsVisible="{Binding WifiStatusText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+            <!-- Item 4 of #628 (firmware update on the phone) waits for a product decision. -->
+            <TextBlock Classes="hint"
+                       Text="To update the firmware, connect the device to the DAQiFi desktop app over USB." />
+          </StackPanel>
+        </Border>
+
+        <!-- LOGGING MODE (item 1). Log to Device only over USB: the device refuses it on WiFi. -->
+        <Border Classes="card">
+          <StackPanel Spacing="10">
+            <TextBlock Text="LOGGING MODE" Classes="sectionLabel" />
+            <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+              <Button Grid.Column="0" Classes="modeChoice" Classes.selected="{Binding !IsLogToDeviceMode}"
+                      Theme="{StaticResource PillButton}"
+                      Content="STREAM TO APP"
+                      AutomationProperties.Name="Stream to app"
+                      Command="{Binding SelectStreamToAppCommand}" />
+              <Button Grid.Column="1" Classes="modeChoice" Classes.selected="{Binding IsLogToDeviceMode}"
+                      Theme="{StaticResource PillButton}"
+                      Content="LOG TO DEVICE"
+                      AutomationProperties.Name="Log to device"
+                      Command="{Binding SelectLogToDeviceCommand}" />
+            </Grid>
+            <TextBlock Classes="hint" IsVisible="{Binding CanLogToDevice}"
+                       Text="Log to device: the device writes the samples to its SD card. To get the log, open Logged Data, DEVICE LOGS." />
+            <TextBlock Classes="hint" IsVisible="{Binding !CanLogToDevice}"
+                       Text="Log to device needs a USB connection. Over WiFi the device streams to the phone only." />
+            <TextBlock Classes="hint" IsVisible="{Binding IsLockedByRun}"
+                       Text="Stop streaming to change the logging mode." />
+            <TextBlock Classes="error" Text="{Binding LoggingModeError}"
+                       IsVisible="{Binding LoggingModeError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+          </StackPanel>
+        </Border>
+
+        <!-- NETWORK (item 3): the drawer's settings, rule lines and apply. The boxes are disabled
+             while an apply runs: the device gets the values read at the tap, and an edit made
+             during the wait would not be sent (review of PR #950). -->
+        <Border Classes="card">
+          <StackPanel Spacing="8">
+            <TextBlock Text="NETWORK" Classes="sectionLabel" />
+            <TextBlock Text="MODE" Classes="infoLabel" Margin="0,4,0,0" />
+            <ComboBox HorizontalAlignment="Stretch" MinHeight="44"
+                      AutomationProperties.Name="Wi-Fi mode"
+                      ItemsSource="{Binding NetworkModes}"
+                      SelectedItem="{Binding NetworkMode}"
+                      IsEnabled="{Binding !IsApplyingNetworkSettings}">
+              <ComboBox.ItemTemplate>
+                <DataTemplate>
+                  <TextBlock Text="{Binding Converter={StaticResource EnumDescription}}" />
+                </DataTemplate>
+              </ComboBox.ItemTemplate>
+            </ComboBox>
+            <TextBlock Text="SECURITY" Classes="infoLabel" Margin="0,6,0,0" />
+            <ComboBox HorizontalAlignment="Stretch" MinHeight="44"
+                      AutomationProperties.Name="Wi-Fi security"
+                      ItemsSource="{Binding SecurityTypes}"
+                      SelectedItem="{Binding NetworkSecurityType}"
+                      IsEnabled="{Binding !IsApplyingNetworkSettings}">
+              <ComboBox.ItemTemplate>
+                <DataTemplate>
+                  <TextBlock Text="{Binding Converter={StaticResource EnumDescription}}" />
+                </DataTemplate>
+              </ComboBox.ItemTemplate>
+            </ComboBox>
+            <TextBlock Text="SSID" Classes="infoLabel" Margin="0,6,0,0" />
+            <TextBox MinHeight="44" AutomationProperties.Name="WiFi network name (SSID)"
+                     FontSize="{DynamicResource FontSizeBody}"
+                     Text="{Binding NetworkSsid, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                     IsEnabled="{Binding !IsApplyingNetworkSettings}" />
+            <TextBlock Classes="error" Text="{Binding NetworkSsidError}"
+                       IsVisible="{Binding NetworkSsidError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+            <TextBlock Text="PASSWORD" Classes="infoLabel" Margin="0,6,0,0" />
+            <!-- Masked (review of PR #950): the sheet also opens just to read the device
+                 information, and a screen recording must not show the WiFi passphrase. -->
+            <TextBox MinHeight="44" AutomationProperties.Name="WiFi password"
+                     PasswordChar="•"
+                     FontSize="{DynamicResource FontSizeBody}"
+                     Text="{Binding NetworkPassword, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                     IsEnabled="{Binding !IsApplyingNetworkSettings}" />
+            <TextBlock Classes="error" Text="{Binding NetworkPasswordError}"
+                       IsVisible="{Binding NetworkPasswordError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+            <TextBlock Classes="hint" IsVisible="{Binding !Tile.IsUsb}" Margin="0,4,0,0"
+                       Text="The device restarts its WiFi with the new settings, so the phone loses this connection." />
+            <Button Theme="{StaticResource AccentPillButton}"
+                    Content="APPLY NETWORK SETTINGS"
+                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                    MinHeight="44" Margin="0,6,0,0"
+                    FontSize="{DynamicResource FontSizeSmall}"
+                    Command="{Binding ApplyNetworkSettingsCommand}" />
+            <TextBlock Classes="hint" IsVisible="{Binding IsLockedByRun}"
+                       Text="Stop streaming to change the network settings." />
+            <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding NetworkSettingsApplied}">
+              <i:Icon Value="mdi-check-circle-outline" FontSize="16" Foreground="{DynamicResource StatusGreen}" />
+              <TextBlock Text="Settings applied" FontSize="{DynamicResource FontSizeCaption}"
+                         Foreground="{DynamicResource StatusGreen}" VerticalAlignment="Center" />
+            </StackPanel>
+            <TextBlock Classes="error" Text="{Binding NetworkSettingsError}"
+                       IsVisible="{Binding NetworkSettingsError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+          </StackPanel>
+        </Border>
+
+        <!-- REBOOT (item 5), with a confirmation: the phone loses the connection. -->
+        <Border Classes="card">
+          <StackPanel Spacing="10">
+            <TextBlock Text="ACTIONS" Classes="sectionLabel" />
+            <Button Theme="{StaticResource PillButton}" Content="REBOOT"
+                    HorizontalAlignment="Left" MinHeight="44" Padding="24,0"
+                    FontSize="{DynamicResource FontSizeSmall}"
+                    AutomationProperties.Name="Reboot"
+                    IsVisible="{Binding !IsRebootConfirmationShown}"
+                    Command="{Binding RebootCommand}" />
+            <StackPanel Spacing="10" IsVisible="{Binding IsRebootConfirmationShown}">
+              <TextBlock FontSize="{DynamicResource FontSizeBody}" Foreground="{DynamicResource TextPrimary}"
+                         TextWrapping="Wrap"
+                         Text="Reboot the device? The phone disconnects from it. Connect again when it has restarted." />
+              <StackPanel Orientation="Horizontal" Spacing="10">
+                <Button Theme="{StaticResource PillButton}" Content="CANCEL"
+                        MinHeight="44" Padding="24,0" FontSize="{DynamicResource FontSizeSmall}"
+                        Command="{Binding CancelRebootCommand}" />
+                <Button Theme="{StaticResource DangerPillButton}" Content="REBOOT"
+                        MinHeight="44" Padding="24,0" FontSize="{DynamicResource FontSizeSmall}"
+                        AutomationProperties.Name="Confirm reboot"
+                        Command="{Binding ConfirmRebootCommand}" />
+              </StackPanel>
+            </StackPanel>
+            <TextBlock Classes="hint" IsVisible="{Binding IsLockedByRun}"
+                       Text="Stop streaming to reboot the device." />
+            <TextBlock Classes="error" Text="{Binding RebootError}"
+                       IsVisible="{Binding RebootError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+          </StackPanel>
+        </Border>
+      </StackPanel>
+    </ScrollViewer>
+  </Grid>
+</UserControl>

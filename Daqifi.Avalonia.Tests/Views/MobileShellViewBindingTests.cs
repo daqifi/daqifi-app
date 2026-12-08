@@ -216,6 +216,10 @@ public class MobileShellViewBindingTests
     [InlineData("IsVisible=\"{Binding IsConnected}\"")]
     [InlineData("IsVisible=\"{Binding !IsConnected}\"")]
     [InlineData("Command=\"{Binding DisconnectCommand}\"")]
+    // The Device sheet (#628): the device bar opens it, and its host follows it.
+    [InlineData("Command=\"{Binding OpenDeviceSheetCommand}\"")]
+    [InlineData("IsVisible=\"{Binding IsDeviceSheetOpen}\"")]
+    [InlineData("DataContext=\"{Binding DeviceSheet}\"")]
     public void The_bindings_feed_the_attributes_they_are_supposed_to(string binding) =>
         BindingFacts.AssertBinds(View, binding);
 
@@ -228,4 +232,16 @@ public class MobileShellViewBindingTests
     /// </summary>
     [Fact]
     public void The_view_opens_no_escape_hatch() => BindingFacts.AssertNoEscapeHatch(View);
+
+    /// <summary>
+    /// In Log to device mode the samples go to the device's SD card, so the Record to APP LOGS
+    /// switch has nothing to record (#628). The row that holds the switch must hide in that mode.
+    /// </summary>
+    [Fact]
+    public void The_record_switch_hides_in_log_to_device_mode()
+    {
+        var toggle = Assert.Single(Root().Descendants(),
+            e => e.Name.LocalName == "ToggleSwitch" && e.Attribute("IsChecked")?.Value == "{Binding RecordStream}");
+        Assert.Equal("{Binding !IsLogToDeviceMode}", toggle.Parent?.Attribute("IsVisible")?.Value);
+    }
 }
