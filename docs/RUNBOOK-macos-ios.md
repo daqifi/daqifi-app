@@ -423,8 +423,10 @@ fails to apply, `PlotView.OnApplyTemplate` silently no-ops and the plot renders
   Nyquist board on USB has run discovery, connection, streaming, SD card import and
   the PIC32 firmware update (fw 3.9.1, through the GUI, 2026-11-16). The WiFi module
   (WINC) firmware update stays Windows-only.
-- Known limit: when another program holds the port, the app still connects and
-  loses samples, because macOS does not lock the port (#885, waits on Core).
+- A busy port: when another program holds the port, the app refuses the connect
+  and names that program (#889). Close that program, then connect again.
+- Known limit: a device scan can still miss a board whose port another program
+  holds, and it does not report the port as busy (#885, waits on core#1098).
 
 **Unverified — check these yourself:**
 

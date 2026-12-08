@@ -25,8 +25,9 @@ Maturity differs sharply by platform, so it is worth being specific:
 - **macOS** — serial over USB is verified against a real Nyquist board
   (`/dev/cu.usbmodem*`): discovery, connection, streaming, SD card import and the
   PIC32 firmware update. The WiFi module (WINC) firmware update is Windows-only.
-  Known limit: when another program holds the port, the app still connects and loses
-  samples (#885).
+  When another program holds the port, the app refuses the connect and names that
+  program; close it and connect again. Known limit: a device scan can still miss a
+  board whose port another program holds (#885, waits on Core).
 - **iOS** — validated on a real iPhone on 2026-12-05 with TestFlight build 4.0.2. A scan
   found two Nyquist boards in about 3 s after the user allowed the Local Network prompt.
   The app connected, then streamed and recorded 16 channels at 100 Hz. One case is not
