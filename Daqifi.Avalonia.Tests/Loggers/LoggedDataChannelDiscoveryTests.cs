@@ -666,22 +666,59 @@ public sealed class LoggedDataChannelDiscoveryTests : IDisposable
         Assert.Equal(Enumerable.Range(0, 10).Select(t => t / 10000.0), points[("S2", "AI0")].Select(p => p.X));
     }
 
+    /// <summary>
+    /// #957 review: a recording with a long gap. S1 has 16 channels at 1000 Hz for 12 s and one more
+    /// row at 600 s. S2 has 1 channel at 1 Hz from 0.1 s, with one reading of 42. The seeks in the gap
+    /// find only the last row, so no channel gets half of the target points. But the seeks in the
+    /// first 12 s did not read every row, so S2 must get its rows from the top-up.
+    /// </summary>
     [Fact]
-    public void The_top_up_reads_nothing_when_the_shared_seeks_read_every_row()
+    public void A_slow_channel_keeps_its_readings_when_the_recording_has_a_long_gap()
     {
-        // No channel has half of the segments, so the seek windows overlapped (a deep zoom or a short
-        // session). The connection is not open: a query would throw.
-        using var connection = new SqliteConnection(TestDatabase.ConnectionString(Path.Combine(_directory, "DAQiFiDatabase.db")));
-        var points = new Dictionary<(string deviceSerial, string channelName), List<DataPoint>>
+        var path = Path.Combine(_directory, "DAQiFiDatabase.db");
+        var contexts = TestDatabase.Contexts(path);
+        DatabaseMigrator.ApplyMigrations(contexts, path);
+
+        var rows = new List<Row>(16 * 12_000 + 13);
+        for (long ms = 0; ms < 12_000; ms++)
         {
-            [("S1", "AI0")] = Enumerable.Range(0, 999).Select(i => new DataPoint(i, 1)).ToList(),
-            [("S2", "AI0")] = [new DataPoint(5, 2)],
-        };
+            for (var channel = 0; channel < 16; channel++)
+            {
+                rows.Add(new Row("S1", $"AI{channel}", Start + ms * TimeSpan.TicksPerMillisecond, 1));
+            }
+        }
 
-        SessionDataRepository.TopUpUnderSampledChannels(connection, 1, Start, Start + TimeSpan.TicksPerSecond, Start, points, 2000, TimeSpan.FromMinutes(1));
+        for (var second = 0; second < 12; second++)
+        {
+            rows.Add(new Row("S2", "AI0", Start + (100 + second * 1000) * TimeSpan.TicksPerMillisecond, second == 5 ? 42 : 2));
+        }
 
-        Assert.Equal(999, points[("S1", "AI0")].Count);
-        Assert.Single(points[("S2", "AI0")]);
+        rows.Add(new Row("S1", "AI0", Start + 600 * TimeSpan.TicksPerSecond, 1));
+        Insert(path, 1, rows.OrderBy(r => r.Ticks).ToList());
+
+        var repository = new SessionDataRepository(contexts, new RecordingAppLogger());
+        var load = repository.LoadInitialSession(1);
+        var seeded = load.Channels.ToDictionary(c => (c.DeviceSerialNo, c.ChannelName), _ => new List<DataPoint>());
+        Assert.NotNull(repository.LoadSampledData(1, load.Channels.Count, seeded));
+
+        Assert.True(seeded.Values.Max(p => p.Count) < SessionDataRepository.SAMPLED_POINTS_PER_CHANNEL / 2,
+            $"premise: the busiest channel has {seeded.Values.Max(p => p.Count)} points");
+        var slow = seeded[("S2", "AI0")];
+        Assert.Equal(Enumerable.Range(0, 12).Select(second => (100 + second * 1000.0, second == 5 ? 42.0 : 2.0)),
+            slow.Select(p => (p.X, p.Y)));
+    }
+
+    [Theory]
+    [InlineData(99, 5, 10, true)]   // fewer rows than the limit: it read to the end of the range
+    [InlineData(100, 10, 10, true)] // the last row is at the next seek position
+    [InlineData(100, 11, 10, true)] // the last row is after the next seek position
+    [InlineData(100, 9, 10, false)] // rows between the last row and the next seek position are unread
+    public void Seek_coverage_is_lost_only_when_a_full_seek_stops_before_the_next_one(int rowsRead, long lastTicks, long nextSeekTicks, bool readEveryRow)
+    {
+        var coverage = new SessionDataRepository.SeekCoverage(100);
+        coverage.Record(rowsRead, lastTicks, nextSeekTicks);
+        coverage.Record(1, 20, 30);
+        Assert.Equal(readEveryRow, coverage.ReadEveryRow);
     }
 
     /// <summary>One stored sample row.</summary>

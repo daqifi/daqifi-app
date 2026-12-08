@@ -546,20 +546,26 @@ public sealed class SessionDataRepository
 
         // Use <= so the final iteration (i == SAMPLED_POINTS_PER_CHANNEL)
         // seeks at maxTicks, ensuring the session tail is always included
+        long SeekAt(int i) => i < SAMPLED_POINTS_PER_CHANNEL ? minTicks + i * tickStep
+            : i == SAMPLED_POINTS_PER_CHANNEL ? maxTicks
+            : maxTicks + 1;
+        var coverage = new SeekCoverage(batchSize);
         for (var i = 0; i <= SAMPLED_POINTS_PER_CHANNEL; i++)
         {
-            var seekTimestamp = i < SAMPLED_POINTS_PER_CHANNEL
-                ? minTicks + i * tickStep
-                : maxTicks;
+            var seekTimestamp = SeekAt(i);
             seekTParam.Value = seekTimestamp;
 
             using var reader = seekCmd.ExecuteReader();
+            var rowsRead = 0;
+            var lastTicks = seekTimestamp;
             while (reader.Read())
             {
                 var channelName = reader.GetString(0);
                 var deviceSerialNo = reader.GetString(1);
                 var timestampTicks = reader.GetInt64(2);
                 var value = reader.GetDouble(3);
+                rowsRead++;
+                lastTicks = timestampTicks;
 
                 var key = (deviceSerialNo, channelName);
 
@@ -577,10 +583,15 @@ public sealed class SessionDataRepository
                     points.Add(new DataPoint(deltaTime, value));
                 }
             }
+
+            coverage.Record(rowsRead, lastTicks, SeekAt(i + 1));
         }
 
-        TopUpUnderSampledChannels(
-            connection, sessionId, minTicks, maxTicks, minTicks, localPoints, SAMPLED_POINTS_PER_CHANNEL, TopUpBudget);
+        if (!coverage.ReadEveryRow)
+        {
+            TopUpUnderSampledChannels(
+                connection, sessionId, minTicks, maxTicks, minTicks, localPoints, SAMPLED_POINTS_PER_CHANNEL, TopUpBudget);
+        }
 
         // A sparse channel, such as a late device with a few rows, can fall between every seek window
         // and get no point here, although Phase 1 found it (#938 review). A line needs two points, so
@@ -629,8 +640,8 @@ public sealed class SessionDataRepository
     /// rows found so far still cover the range. The points of the other channels do not change.
     /// </para>
     /// <para>
-    /// Nothing is read when no channel has half of <paramref name="segments"/> points: then the shared
-    /// seeks have read every row of the range already.
+    /// The callers do not call it when <see cref="SeekCoverage"/> tells them that the shared seeks
+    /// read every row of the range (a deep zoom, or a short session).
     /// </para>
     /// </summary>
     /// <param name="connection">An open connection to the logging database.</param>
@@ -653,14 +664,6 @@ public sealed class SessionDataRepository
         TimeSpan budget,
         CancellationToken cancellationToken = default)
     {
-        // When the windows of the shared seeks do not overlap, the fastest channel gets about one point
-        // in each segment. When no channel has half that, the windows overlapped and the seeks read
-        // every row of the range (a deep zoom, or a short session), so there is nothing to add.
-        if (points.Values.All(p => p.Count < segments / 2))
-        {
-            return;
-        }
-
         var wanted = points.Where(kv => kv.Value.Count < segments / 2).Select(kv => kv.Key).ToList();
         fromTicks = Math.Max(fromTicks, MIN_READABLE_TICKS);
         toTicks = Math.Min(toTicks, MAX_READABLE_TICKS - 1);
@@ -766,6 +769,33 @@ public sealed class SessionDataRepository
 
         command.Prepare();
         return (command, from, to);
+    }
+
+    /// <summary>
+    /// Tells whether a series of shared seeks read every row of its range (#957 review). A seek reads
+    /// up to its row limit from its position on, in timestamp order. When it reads fewer rows than the
+    /// limit, it read every row to the end of the range. When it reads the limit, it read every row
+    /// before its last timestamp, and the rows from the next seek position on belong to the next seek.
+    /// So rows stay unread only when a seek reads the limit and its last row comes before the next seek
+    /// position. A point count cannot tell this: a long gap with no rows lowers every count.
+    /// </summary>
+    /// <param name="limit">The row limit of each seek.</param>
+    internal sealed class SeekCoverage(int limit)
+    {
+        /// <summary>True until a seek leaves rows unread.</summary>
+        public bool ReadEveryRow { get; private set; } = true;
+
+        /// <summary>Records one seek.</summary>
+        /// <param name="rowsRead">The number of rows that the seek returned.</param>
+        /// <param name="lastTicks">The timestamp of the last row that the seek returned.</param>
+        /// <param name="nextSeekTicks">The position of the next seek, or the end of the range plus one tick after the last seek.</param>
+        public void Record(int rowsRead, long lastTicks, long nextSeekTicks)
+        {
+            if (rowsRead >= limit && lastTicks < nextSeekTicks)
+            {
+                ReadEveryRow = false;
+            }
+        }
     }
 
     /// <summary>The lowest <paramref name="bits"/> bits of <paramref name="value"/>, in reverse order.</summary>

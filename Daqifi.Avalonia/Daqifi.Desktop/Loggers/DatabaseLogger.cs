@@ -1098,20 +1098,26 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
                 seekCmd.Prepare();
 
                 var lastAddedTimestamp = new Dictionary<(string, string), long>();
+                var coverage = new SessionDataRepository.SeekCoverage(batchSize);
 
                 for (var i = 0; i < seekCount; i++)
                 {
                     ct.ThrowIfCancellationRequested();
 
-                    tParam.Value = minTicks + i * seekTickStep;
+                    var seekTicks = minTicks + i * seekTickStep;
+                    tParam.Value = seekTicks;
 
                     using var reader = seekCmd.ExecuteReader();
+                    var rowsRead = 0;
+                    var lastTicks = seekTicks;
                     while (reader.Read())
                     {
                         var channelName = reader.GetString(0);
                         var deviceSerialNo = reader.GetString(1);
                         var timestampTicks = reader.GetInt64(2);
                         var value = reader.GetDouble(3);
+                        rowsRead++;
+                        lastTicks = timestampTicks;
 
                         var key = (deviceSerialNo, channelName);
 
@@ -1128,13 +1134,18 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
                             points.Add(new DataPoint(deltaTime, value));
                         }
                     }
+
+                    coverage.Record(rowsRead, lastTicks, i + 1 < seekCount ? minTicks + (i + 1) * seekTickStep : maxTicks + 1);
                 }
 
                 // A slow device next to a fast one gets few rows from the shared seeks (#945).
-                SessionDataRepository.TopUpUnderSampledChannels(
-                    connection, sessionId, minTicks, maxTicks, firstTimeTicks, dbPoints, seekCount,
-                    SessionDataRepository.TOP_UP_BUDGET, ct);
-                ct.ThrowIfCancellationRequested();
+                if (!coverage.ReadEveryRow)
+                {
+                    SessionDataRepository.TopUpUnderSampledChannels(
+                        connection, sessionId, minTicks, maxTicks, firstTimeTicks, dbPoints, seekCount,
+                        SessionDataRepository.TOP_UP_BUDGET, ct);
+                    ct.ThrowIfCancellationRequested();
+                }
             }
             catch (OperationCanceledException)
             {
