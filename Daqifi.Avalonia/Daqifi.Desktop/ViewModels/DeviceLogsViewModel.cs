@@ -6,17 +6,21 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Globalization;
+using System.Runtime.ExceptionServices;
 using System.Text;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input.Platform; // Avalonia 12: IClipboard.SetTextAsync is an extension method
+using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Daqifi.Desktop.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Daqifi.Desktop.Common.Loggers;
+using Daqifi.Avalonia.Views.Mobile; // StorageExportWriter: a picked file can have no path (#587)
 using Daqifi.Desktop.Device;
+using Daqifi.Desktop.Exporter;
 using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Loggers;
@@ -163,6 +167,13 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     /// </summary>
     [ObservableProperty]
     private bool _importOutcomeIsFailure;
+
+    /// <summary>
+    /// Whether <see cref="ImportOutcomeMessage"/> reports a CSV export (#334) rather than an import.
+    /// Drives the mobile notice's heading.
+    /// </summary>
+    [ObservableProperty]
+    private bool _importOutcomeIsExport;
 
     /// <summary>True when there is an import outcome to show.</summary>
     public bool HasImportOutcome => !string.IsNullOrEmpty(ImportOutcomeMessage);
@@ -354,7 +365,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     public DeviceLogsViewModel(SessionStoreGate sessionStore) : this(null, null, sessionStore: sessionStore) { }
 
     /// <summary>
-    /// Test seam: injects the logger, SD card importer, UI-thread marshal and message box. Production
+    /// Test seam: injects the logger, SD card importer, UI-thread marshal, message box and CSV exporter. Production
     /// uses the parameterless ctor, which passes null so the defaults (<see cref="AppLogger.Instance"/>,
     /// a real <see cref="SdCardSessionImporter"/>, <c>Dispatcher.UIThread</c> and an
     /// <see cref="AvaloniaMessageBoxService"/>) are used. The message box is how a test reads the
@@ -365,9 +376,12 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         ISdCardSessionImporter? importer,
         Action<Action>? marshalToUiThread = null,
         IMessageBoxService? messageBoxService = null,
-        SessionStoreGate? sessionStore = null)
+        SessionStoreGate? sessionStore = null,
+        SdCardCsvExporter? csvExporter = null)
     {
         _logger = logger ?? AppLogger.Instance;
+        _csvExporter = csvExporter ?? new SdCardCsvExporter();
+        PickCsvFile = PickCsvFileAsync;
         // A pane with no shell (the mobile head, a test) gets a gate of its own: nothing there purges.
         _sessionStore = sessionStore ?? new SessionStoreGate();
         _importerOverride = importer;
@@ -867,8 +881,8 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
-    /// The control whose TopLevel owns the clipboard: the main window on the desktop, the main view
-    /// on a phone. The phone runs under <see cref="ISingleViewApplicationLifetime"/>, which has no
+    /// The control whose TopLevel owns the clipboard and the save picker: the main window on the
+    /// desktop, the main view on a phone. The phone runs under <see cref="ISingleViewApplicationLifetime"/>, which has no
     /// main window, so Copy diagnostics copied nothing there before (#853). The lifetime interfaces
     /// cannot be implemented outside Avalonia and the test project runs no Avalonia platform, so no
     /// unit test reaches this; the phone copy is checked on a device.
@@ -1095,6 +1109,231 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
+    /// Writes one SD card log straight to a CSV file the user picks, with no session in the app
+    /// (#334). The columns are named, scaled and labelled as an import and an export of the log
+    /// would name them (see <see cref="SdCardCsvExporter"/>).
+    /// </summary>
+    /// <remarks>
+    /// The same gate as an import: a connected device, and over WiFi only on a firmware without the
+    /// WiFi SD defect (<see cref="CanAccessSdCard"/>). No <see cref="SessionStoreGate"/> claim: the
+    /// app's session store is not touched. A failure is classified and reported as an import's is.
+    /// </remarks>
+    [RelayCommand]
+    private async Task ExportFileToCsv(SdCardFile? file)
+    {
+        // Snapshot the device up front (see ImportFile).
+        var device = SelectedDevice;
+        if (file == null || device == null || !CanAccessSdCard) return;
+
+        ClearImportOutcome();
+
+        IStorageFile? destination;
+        try
+        {
+            destination = await PickCsvFile(Path.GetFileNameWithoutExtension(file.FileName));
+        }
+        catch (Exception ex)
+        {
+            _logger.Error(ex, "Problem showing the SD card CSV export file picker.");
+            await ReportImportOutcome(new ImportOutcome(
+                "Export Failed", "Could not open the save dialog. Please try again.", IsFailure: true, IsExport: true));
+            return;
+        }
+
+        if (destination == null) return; // the user backed out of the picker
+
+        using (destination)
+        {
+            try
+            {
+                BeginBusy();
+                BusyMessage = $"Downloading {file.FileName}...";
+                var progress = new Progress<ImportProgress>(p =>
+                {
+                    BusyMessage = $"Exporting {file.FileName}... {p.SamplesProcessed:N0} samples";
+                });
+
+                SdCardImportResult? result = null;
+                bool written;
+                var earlierContentLost = false;
+                if (LocalPathOf(destination) is { } localPath)
+                {
+                    // A local file (the desktop): the exporter writes the CSV beside it and renames
+                    // it over the file only when it is complete (#236), so a failure keeps a file
+                    // the user picked to replace (review of PR #939). The picked file's stream
+                    // would truncate it before the first byte.
+                    result = await Task.Run(() => _csvExporter.ExportAsync(
+                        device, file.FileName, localPath, progress, CancellationToken.None));
+                    written = result.SessionPersisted;
+                }
+                else
+                {
+                    // A file with no usable path (Android, iOS). The writer stages the CSV and copies
+                    // it into the picked file only when it is complete, and removes a file the
+                    // picker created if nothing was written. It logs and swallows a failure of the
+                    // callback, so the callback keeps the exception for the classifier below.
+                    Exception? failure = null;
+                    var outcome = await new StorageExportWriter(_logger).WriteAsync(destination, staging =>
+                    {
+                        try
+                        {
+                            result = _csvExporter.ExportAsync(device, file.FileName, staging, progress, CancellationToken.None)
+                                .GetAwaiter().GetResult();
+                            return result.SessionPersisted;
+                        }
+                        catch (Exception ex)
+                        {
+                            failure = ex;
+                            return false;
+                        }
+                    });
+
+                    if (failure != null)
+                    {
+                        ExceptionDispatchInfo.Throw(failure);
+                    }
+
+                    written = outcome == StorageExportWriter.ReplaceOutcome.Written;
+                    earlierContentLost = outcome == StorageExportWriter.ReplaceOutcome.EarlierContentLost;
+                }
+
+                await ReportImportOutcome(DescribeCsvExport(file.FileName, destination.Name, written, result, earlierContentLost));
+            }
+            catch (Exception ex)
+            {
+                var classified = HandleImportFailure(ex, file.FileName, device);
+                // As ImportFile: a device that went away was announced already (#890).
+                var announcedElsewhere = !device.IsConnected && IsConnectionLoss(ex);
+                await ReportImportOutcome(
+                    new ImportOutcome(
+                        "Export Failed", $"Could not export {file.FileName}.\n\n{classified.Guidance}", IsFailure: true, IsExport: true),
+                    showDialog: !announcedElsewhere);
+            }
+            finally
+            {
+                EndBusy();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Words the outcome of a CSV export that did not throw (#334). Pure, so the wording can be
+    /// asserted without a device or a dialog (see <see cref="DescribeImport"/>).
+    /// </summary>
+    /// <param name="fileName">The log on the card.</param>
+    /// <param name="destinationName">The name of the picked file.</param>
+    /// <param name="written">Whether the picked file holds the complete CSV.</param>
+    /// <param name="result">What the import of the log said, or <c>null</c> when it did not run.</param>
+    /// <param name="earlierContentLost">The copy into a file that had content failed, and the
+    /// content could not be put back (#943).</param>
+    internal static ImportOutcome DescribeCsvExport(
+        string fileName, string destinationName, bool written, SdCardImportResult? result, bool earlierContentLost = false)
+    {
+        if (result is not { SessionPersisted: true })
+        {
+            // The import's own sentence names the session list, which a CSV export never touches,
+            // so the cases are worded here (review of PR #939).
+            if (result is { SamplesImported: > 0 })
+            {
+                // The samples were read, but the private session could not be finished: a fault on
+                // this computer, not on the board or the log.
+                return new ImportOutcome(
+                    "Export Failed",
+                    $"Could not export {fileName}. Its samples were read, but this computer could not finish processing them, so no CSV was written. " +
+                    "Make sure that the computer has free disk space, then try again.",
+                    IsFailure: true, IsExport: true);
+            }
+
+            // Nothing went wrong, the log held nothing to write, so it is not red (see DescribeImport).
+            var why = result is { ReadingsDropped: > 0 }
+                ? $"Every reading in {fileName} was NaN (it had no numeric value)"
+                : $"{fileName} holds no samples";
+            return new ImportOutcome("Export Complete", $"{why}, so no CSV was written.", IsFailure: false, IsExport: true);
+        }
+
+        if (earlierContentLost)
+        {
+            return new ImportOutcome(
+                "Export Failed",
+                $"Could not write {destinationName}, and its earlier content could not be put back. " +
+                "A copy of the earlier content is kept in the app's temporary files; its location is in the app log.",
+                IsFailure: true, IsExport: true);
+        }
+
+        if (!written)
+        {
+            return new ImportOutcome(
+                "Export Failed",
+                $"Could not write {destinationName}. Nothing was saved. Make sure that the location can be written to and has free space.",
+                IsFailure: true, IsExport: true);
+        }
+
+        var message = $"Exported {fileName} to {destinationName} — {result.SamplesImported:N0} " +
+                      $"{(result.SamplesImported == 1 ? "sample" : "samples")}" +
+                      (result.ChannelCount > 0
+                          ? $" from {result.ChannelCount} {(result.ChannelCount == 1 ? "channel" : "channels")}."
+                          : ".");
+
+        // The import's notes apply to the CSV as they do to a session: NaN readings left out, names
+        // by position, raw counts (#412, #777, #801). The CSV holds what an import would.
+        if (result.OutcomeGuidance.Length > 0)
+        {
+            message += $"\n\n{result.OutcomeGuidance}";
+        }
+
+        var timestampWarning = result.TimestampQuality.BuildUserWarning();
+        if (timestampWarning != null)
+        {
+            message += $"\n\nWarning: {timestampWarning}";
+        }
+
+        return new ImportOutcome("Export Complete", message, IsFailure: false, IsExport: true);
+    }
+
+    /// <summary>
+    /// Opens the save picker for a CSV export; a test replaces it. Returns <c>null</c> when the user
+    /// cancels. The picked file can have no usable local path (Android, iOS), so it is then written
+    /// through its own stream (<see cref="StorageExportWriter"/>); see <see cref="LocalPathOf"/>.
+    /// </summary>
+    internal Func<string, Task<IStorageFile?>> PickCsvFile { get; set; }
+
+    private static async Task<IStorageFile?> PickCsvFileAsync(string suggestedName)
+    {
+        if (TopLevel.GetTopLevel(ClipboardHost(Application.Current?.ApplicationLifetime)) is not { } top)
+        {
+            return null;
+        }
+
+        return await top.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Export SD card log to CSV",
+            // No extension in the name: the picker appends DefaultExtension.
+            SuggestedFileName = suggestedName,
+            DefaultExtension = ExportFileNamer.CsvExtension,
+            FileTypeChoices =
+            [
+                // MimeTypes is what the Android picker filters by; Patterns the desktop and iOS ones.
+                new FilePickerFileType("CSV")
+                {
+                    Patterns = ["*." + ExportFileNamer.CsvExtension],
+                    MimeTypes = ["text/csv"],
+                },
+            ],
+        });
+    }
+
+    /// <summary>
+    /// The path the CSV can be written to directly, or <c>null</c> to write through the picked
+    /// file's stream; a test replaces it. A path only on the desktop: on iOS a picked file outside
+    /// the sandbox has a path that the app may not open outside the file's security scope (#587),
+    /// and on Android a pick has none.
+    /// </summary>
+    internal Func<IStorageFile, string?> LocalPathOf { get; set; } = file =>
+        OperatingSystem.IsIOS() || OperatingSystem.IsAndroid() ? null : file.TryGetLocalPath();
+
+    private readonly SdCardCsvExporter _csvExporter;
+
+    /// <summary>
     /// How many skipped file names the completion dialog lists before collapsing the rest into a
     /// count. A card carrying dozens of empty logs would otherwise produce a dialog taller than
     /// the screen.
@@ -1258,7 +1497,8 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     /// which gets its register from <paramref name="IsFailure"/> instead.</param>
     /// <param name="Message">The sentence(s) the user reads, identical on both heads.</param>
     /// <param name="IsFailure">Whether this reports an import that failed.</param>
-    internal sealed record ImportOutcome(string Title, string Message, bool IsFailure);
+    /// <param name="IsExport">Whether this reports a CSV export (#334) rather than an import.</param>
+    internal sealed record ImportOutcome(string Title, string Message, bool IsFailure, bool IsExport = false);
 
     /// <summary>
     /// Words the outcome of one import that did not throw: a persisted session, or a run that
@@ -1343,6 +1583,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         // changes with the message, so setting the message last means the notice is never shown for
         // an instant carrying the previous outcome's colour and heading.
         ImportOutcomeIsFailure = outcome.IsFailure;
+        ImportOutcomeIsExport = outcome.IsExport;
         ImportOutcomeMessage = outcome.Message;
 
         if (showDialog)
@@ -1357,6 +1598,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     {
         ImportOutcomeMessage = string.Empty;
         ImportOutcomeIsFailure = false;
+        ImportOutcomeIsExport = false;
     }
 
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.ShowMessage

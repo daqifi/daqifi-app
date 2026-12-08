@@ -52,6 +52,7 @@ public sealed class SdCardImportNaNTests : IDisposable
 
         Assert.True(result.SessionPersisted);
         Assert.Equal(11, result.SamplesImported);
+        Assert.Equal(1, result.ReadingsDropped);
 
         var session = Assert.Single(AllSessions());
         Assert.Equal(SessionStatus.Complete, session.Status);

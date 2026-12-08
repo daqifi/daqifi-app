@@ -292,6 +292,15 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     /// <summary>Exports a single session to a user-picked CSV file, or every session to a
     /// user-picked folder (one <c>{session}.csv</c> per session). Non-destructive; failures
     /// are logged and surfaced on the status line, never thrown.</summary>
+    /// <summary>The status line after a one-session export into a picked file (#943).</summary>
+    internal static string SingleExportStatus(StorageExportWriter.ReplaceOutcome outcome, string fileName) => outcome switch
+    {
+        StorageExportWriter.ReplaceOutcome.Written => $"Exported 1 session to {fileName}.",
+        StorageExportWriter.ReplaceOutcome.EarlierContentLost =>
+            $"Couldn't export to {fileName}, and its earlier content could not be put back — see logs.",
+        _ => $"Couldn't export to {fileName}. Nothing was saved — see logs.",
+    };
+
     private async Task ExportSessionsAsync(LoggingSession? single)
     {
         // Guard re-entrancy: no overlapping export/reload, and no second picker while one
@@ -330,13 +339,12 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
                     // reads DaqifiSettings.CsvDelimiter), so toggling the delimiter in Settings
                     // mid-export can't change it under us.
                     var exporter = new OptimizedLoggingSessionExporter();
-                    var wrote = await writer.WriteAsync(file,
+                    var outcome = await writer.WriteAsync(file,
                         staging => ExportOne(exporter, single, staging, sessionIndex: 0, totalSessions: 1));
-                    // A listed session always has samples, so a false result here means the export
-                    // FAILED (unwritable destination, disk full) — not that it was "empty".
-                    StatusMessage = wrote
-                        ? $"Exported 1 session to {file.Name}."
-                        : $"Couldn't export to {file.Name}. Nothing was saved — see logs.";
+                    // A listed session always has samples, so NotWritten here means the export
+                    // FAILED (unwritable destination, disk full) — not that it was "empty". The
+                    // picked file is then as it was, earlier content included (#943).
+                    StatusMessage = SingleExportStatus(outcome, file.Name);
                 }
             }
             else

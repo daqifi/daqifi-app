@@ -76,7 +76,7 @@ public sealed class StorageExportWriterTests : IDisposable
 
         var wrote = await Writer().WriteAsync(file, ExportTo(session));
 
-        Assert.True(wrote);
+        Assert.Equal(StorageExportWriter.ReplaceOutcome.Written, wrote);
         Assert.False(file.Deleted);
         Assert.Equal(ExportByPath(session), file.Bytes);
         var lines = file.Text.Split('\n', StringSplitOptions.RemoveEmptyEntries);
@@ -93,7 +93,7 @@ public sealed class StorageExportWriterTests : IDisposable
 
         var wrote = await Writer().WriteAsync(file, _ => false);
 
-        Assert.False(wrote);
+        Assert.Equal(StorageExportWriter.ReplaceOutcome.NotWritten, wrote);
         Assert.True(file.Deleted);
         AssertNoStagingLeft();
     }
@@ -106,7 +106,7 @@ public sealed class StorageExportWriterTests : IDisposable
 
         var wrote = await Writer().WriteAsync(file, _ => throw new IOException("database gone"));
 
-        Assert.False(wrote);
+        Assert.Equal(StorageExportWriter.ReplaceOutcome.NotWritten, wrote);
         Assert.True(file.Deleted);
         Assert.Contains(_logger.Errors, e => e.Contains("Run.csv", StringComparison.Ordinal));
         AssertNoStagingLeft();
@@ -120,7 +120,7 @@ public sealed class StorageExportWriterTests : IDisposable
 
         var wrote = await Writer().WriteAsync(file, _ => throw new IOException("database gone"));
 
-        Assert.False(wrote);
+        Assert.Equal(StorageExportWriter.ReplaceOutcome.NotWritten, wrote);
         Assert.False(file.Deleted);
         Assert.Equal(PriorContent, file.Text);
         Assert.Equal(0, file.OpenWriteCount);
@@ -136,14 +136,75 @@ public sealed class StorageExportWriterTests : IDisposable
 
         var wrote = await Writer().WriteAsync(file, ExportTo(session));
 
-        Assert.False(wrote);
+        Assert.Equal(StorageExportWriter.ReplaceOutcome.NotWritten, wrote);
         Assert.True(file.Deleted);
         AssertNoStagingLeft();
     }
 
-    /// <summary>The copy fails part-way: a partial CSV looks complete, so it is removed.</summary>
+    /// <summary>
+    /// Issue #943: the copy into an existing file fails part way. The file's stream truncated it on
+    /// open, so the writer puts the earlier content back: the user agreed to replace the file with a
+    /// complete export, not to lose both. This test used to assert that the file was deleted.
+    /// </summary>
     [Fact]
-    public async Task A_failure_during_the_copy_removes_the_partial_file()
+    public async Task A_failure_during_the_copy_puts_back_the_earlier_file()
+    {
+        var session = SeedSession("Run", "AI0", 1.25);
+        var file = MemoryStorageFile.Existing("Run.csv", PriorContent);
+        file.FailAfterBytes = 10;
+        file.FailFirstWriteOnly = true;
+
+        var wrote = await Writer().WriteAsync(file, ExportTo(session));
+
+        Assert.Equal(StorageExportWriter.ReplaceOutcome.NotWritten, wrote);
+        Assert.False(file.Deleted);
+        Assert.Equal(PriorContent, file.Text);
+        Assert.Equal(2, file.OpenWriteCount);
+        AssertNoStagingLeft();
+    }
+
+    /// <summary>The same, when the provider does not report a size: the earlier content is read to
+    /// find out, and put back.</summary>
+    [Fact]
+    public async Task A_file_of_unknown_size_is_kept_too()
+    {
+        var session = SeedSession("Run", "AI0", 1.25);
+        var file = MemoryStorageFile.Existing("Run.csv", PriorContent);
+        file.SizeUnknown = true;
+        file.FailAfterBytes = 10;
+        file.FailFirstWriteOnly = true;
+
+        var wrote = await Writer().WriteAsync(file, ExportTo(session));
+
+        Assert.Equal(StorageExportWriter.ReplaceOutcome.NotWritten, wrote);
+        Assert.Equal(PriorContent, file.Text);
+        AssertNoStagingLeft();
+    }
+
+    /// <summary>A file the picker made empty has nothing to keep: a partial CSV looks complete, so it
+    /// is removed, as before #943.</summary>
+    [Fact]
+    public async Task A_failure_during_the_copy_into_an_empty_file_removes_it()
+    {
+        var session = SeedSession("Run", "AI0", 1.25);
+        var file = MemoryStorageFile.PickerCreated("Run.csv");
+        file.FailAfterBytes = 10;
+
+        var wrote = await Writer().WriteAsync(file, ExportTo(session));
+
+        Assert.Equal(StorageExportWriter.ReplaceOutcome.NotWritten, wrote);
+        Assert.True(file.Deleted);
+        Assert.Equal(1, file.OpenWriteCount);
+        AssertNoStagingLeft();
+    }
+
+    /// <summary>
+    /// The storage stays broken, so the earlier content cannot be written back either. The backup is
+    /// kept, the log names it, and the caller is told, so the status line does not say "nothing was
+    /// saved" as if the earlier file were safe.
+    /// </summary>
+    [Fact]
+    public async Task A_failed_put_back_keeps_the_backup_and_says_so()
     {
         var session = SeedSession("Run", "AI0", 1.25);
         var file = MemoryStorageFile.Existing("Run.csv", PriorContent);
@@ -151,10 +212,70 @@ public sealed class StorageExportWriterTests : IDisposable
 
         var wrote = await Writer().WriteAsync(file, ExportTo(session));
 
-        Assert.False(wrote);
-        Assert.True(file.Deleted);
+        Assert.Equal(StorageExportWriter.ReplaceOutcome.EarlierContentLost, wrote);
+        var backup = Assert.Single(Directory.GetFiles(_staging));
+        Assert.StartsWith(StorageExportWriter.BackupPrefix, Path.GetFileName(backup), StringComparison.Ordinal);
+        Assert.Equal(PriorContent, File.ReadAllText(backup));
+        Assert.Contains(_logger.Errors, e => e.Contains(backup, StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// A file whose earlier content cannot be read cannot be kept, so it is not replaced at all:
+    /// a failed export can be done again, a lost file cannot. A "not found" from a file that reported
+    /// a positive size is no proof that the file is new, so it is refused too.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_file_that_cannot_be_read_is_not_replaced(bool readSaysNotFound)
+    {
+        var session = SeedSession("Run", "AI0", 1.25);
+        var file = MemoryStorageFile.Existing("Run.csv", PriorContent);
+        file.FailOpenRead = true;
+        file.ReadSaysNotFound = readSaysNotFound;
+
+        var wrote = await Writer().WriteAsync(file, ExportTo(session));
+
+        Assert.Equal(StorageExportWriter.ReplaceOutcome.NotWritten, wrote);
+        Assert.Equal(0, file.OpenWriteCount);
+        Assert.Equal(PriorContent, file.Text);
         AssertNoStagingLeft();
     }
+
+    /// <summary>
+    /// The review's repro: a provider that reports no size and then says "not found" when the
+    /// earlier content is read. Only a size known to be 0 or a backup that was read proves there is
+    /// nothing to lose, so the file is not opened for writing, and a copy that would fail cannot
+    /// delete it.
+    /// </summary>
+    [Fact]
+    public async Task A_file_of_unknown_size_whose_read_says_not_found_is_not_replaced()
+    {
+        var session = SeedSession("Run", "AI0", 1.25);
+        var file = MemoryStorageFile.Existing("Run.csv", PriorContent);
+        file.SizeUnknown = true;
+        file.FailOpenRead = true;
+        file.ReadSaysNotFound = true;
+        file.FailAfterBytes = 10;
+
+        var wrote = await Writer().WriteAsync(file, ExportTo(session));
+
+        Assert.Equal(StorageExportWriter.ReplaceOutcome.NotWritten, wrote);
+        Assert.Equal(0, file.OpenWriteCount);
+        Assert.False(file.Deleted);
+        Assert.Equal(PriorContent, file.Text);
+        AssertNoStagingLeft();
+    }
+
+    /// <summary>The APP LOGS status line for each of the three outcomes (#943).</summary>
+    [Theory]
+    [InlineData(nameof(StorageExportWriter.ReplaceOutcome.Written), "Exported 1 session to Run.csv.")]
+    [InlineData(nameof(StorageExportWriter.ReplaceOutcome.NotWritten), "Couldn't export to Run.csv. Nothing was saved — see logs.")]
+    [InlineData(nameof(StorageExportWriter.ReplaceOutcome.EarlierContentLost),
+        "Couldn't export to Run.csv, and its earlier content could not be put back — see logs.")]
+    public void The_status_line_says_what_happened_to_the_picked_file(string outcome, string expected) =>
+        Assert.Equal(expected, LoggedSessionsMobileViewModel.SingleExportStatus(
+            Enum.Parse<StorageExportWriter.ReplaceOutcome>(outcome), "Run.csv"));
 
     /// <summary>A provider that opens without truncating must not keep the tail of a longer prior file.</summary>
     [Fact]
@@ -164,7 +285,7 @@ public sealed class StorageExportWriterTests : IDisposable
         var file = MemoryStorageFile.Existing("Run.csv", new string('x', 10_000));
         file.TruncateOnOpen = false;
 
-        Assert.True(await Writer().WriteAsync(file, ExportTo(session)));
+        Assert.Equal(StorageExportWriter.ReplaceOutcome.Written, await Writer().WriteAsync(file, ExportTo(session)));
 
         Assert.Equal(ExportByPath(session), file.Bytes);
     }
@@ -896,6 +1017,8 @@ public sealed class StorageExportWriterTests : IDisposable
             public Task<Stream> OpenWriteAsync() =>
                 Task.FromResult<Stream>(new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.None));
 
+            public Task<Stream> OpenReadAsync() => Task.FromResult<Stream>(File.OpenRead(path));
+
             public Task<ulong?> GetSizeAsync() => Task.FromResult<ulong?>((ulong)new FileInfo(path).Length);
 
             public Task DeleteAsync()
@@ -927,8 +1050,18 @@ public sealed class StorageExportWriterTests : IDisposable
 
         internal bool Deleted { get; private set; }
         internal bool FailOpenWrite { get; set; }
+        internal bool FailOpenRead { get; set; }
+        internal bool ReadSaysNotFound { get; set; }
         internal bool TruncateOnOpen { get; set; } = true;
         internal int? FailAfterBytes { get; set; }
+
+        /// <summary>Only the first write stream fails after <see cref="FailAfterBytes"/>: the storage
+        /// recovers, so the writer can put the earlier content back.</summary>
+        internal bool FailFirstWriteOnly { get; set; }
+
+        /// <summary>The provider reports no size, as some document providers do.</summary>
+        internal bool SizeUnknown { get; set; }
+
         internal int OpenWriteCount { get; private set; }
 
         internal byte[] Bytes => _content;
@@ -936,7 +1069,14 @@ public sealed class StorageExportWriterTests : IDisposable
         /// <summary>The content as text, without the byte-order mark the exporter writes.</summary>
         internal string Text => Encoding.UTF8.GetString(_content).TrimStart('\uFEFF');
 
-        public Task<ulong?> GetSizeAsync() => Task.FromResult<ulong?>((ulong)_content.Length);
+        public Task<ulong?> GetSizeAsync() => Task.FromResult(SizeUnknown ? null : (ulong?)_content.Length);
+
+        public Task<Stream> OpenReadAsync()
+        {
+            if (FailOpenRead && ReadSaysNotFound) { throw new FileNotFoundException("the provider says the document is gone"); }
+            if (FailOpenRead) { throw new IOException("the provider refused to read the document"); }
+            return Task.FromResult<Stream>(new MemoryStream(_content.ToArray(), writable: false));
+        }
 
         public Task DeleteAsync()
         {
@@ -950,7 +1090,8 @@ public sealed class StorageExportWriterTests : IDisposable
             OpenWriteCount++;
             if (FailOpenWrite) { throw new UnauthorizedAccessException("read-only location"); }
             if (TruncateOnOpen) { _content = []; }
-            return Task.FromResult<Stream>(new WriteBackStream(this, _content, FailAfterBytes));
+            var failAfter = FailFirstWriteOnly && OpenWriteCount > 1 ? null : FailAfterBytes;
+            return Task.FromResult<Stream>(new WriteBackStream(this, _content, failAfter));
         }
 
         /// <summary>Commits each write back to the file, as a real document does, so a failure

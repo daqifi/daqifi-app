@@ -276,6 +276,9 @@ public class DeviceLogsViewBindingTests
     [InlineData("SdCardFileNameText", "Text", "{Binding FileName}")]
     [InlineData("ImportSdCardFileButton", "CommandParameter", "{Binding}")]
     [InlineData("ImportSdCardFileButton", "Command", "{Binding $parent[DataGrid].DataContext.ImportFileCommand}")]
+    // #334: the row's CSV button, in the IMPORT button's scopes.
+    [InlineData("ExportSdCardFileToCsvButton", "CommandParameter", "{Binding}")]
+    [InlineData("ExportSdCardFileToCsvButton", "Command", "{Binding $parent[DataGrid].DataContext.ExportFileToCsvCommand}")]
     public void The_bindings_feed_the_attributes_they_are_supposed_to(
         string automationId, string attribute, string binding) =>
         Assert.Equal(binding, ElementWithAutomationId(Root(), automationId).Attribute(attribute)?.Value);
@@ -340,9 +343,14 @@ public class DeviceLogsViewBindingTests
     /// a <c>MultiBinding</c> of two <c>Binding</c> elements, all in the view model's own scope. The
     /// count takes <c>Binding</c> elements as well as <c>{Binding}</c> attributes for that reason.
     /// </para>
+    ///
+    /// <para>
+    /// 43 since issue #334 added each row's CSV button: its command and its parameter, in the same
+    /// scopes as the IMPORT button's two.
+    /// </para>
     /// </summary>
     [Fact]
-    public void All_forty_one_bindings_are_compile_checked()
+    public void All_forty_three_bindings_are_compile_checked()
     {
         var root = Root();
         var attributeBindings = root.DescendantsAndSelf()
@@ -350,14 +358,14 @@ public class DeviceLogsViewBindingTests
             .Count(attribute => attribute.Value.TrimStart().StartsWith("{Binding", StringComparison.Ordinal));
         var elementBindings = root.Descendants().Count(element => element.Name.LocalName == "Binding");
 
-        Assert.Equal(41, attributeBindings + elementBindings);
+        Assert.Equal(43, attributeBindings + elementBindings);
     }
 
     /// <summary>
     /// The hole the two tests above leave between them, found by Qodo on this PR and confirmed by
     /// measurement: <c>x:CompileBindings</c> is <b>inherited and overridable per subtree</b>, and
     /// neither guard looks below the root. <see cref="The_view_declares_its_data_type"/> reads the
-    /// root attribute only, and <see cref="All_forty_one_bindings_are_compile_checked"/> counts
+    /// root attribute only, and <see cref="All_forty_three_bindings_are_compile_checked"/> counts
     /// binding text, which an opted-out binding still contributes to.
     ///
     /// <para>
