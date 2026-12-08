@@ -52,9 +52,9 @@ internal static class Program
             var velopack = VelopackApp.Build().SetAutoApplyOnStartup(false);
             if (OperatingSystem.IsWindows())
             {
-                // Only helps when the uninstall runs as the user who updated. The start-up removal
-                // below is the main fix (#747).
-                velopack.OnBeforeUninstallFastCallback(_ => VelopackAppUpdateService.RemoveDownloadFolder(keepWaitingUpdate: false));
+                // Reaches only the profile of the user that runs the uninstall (#747, #948). For the
+                // download folder, the start-up removal below is the main fix.
+                velopack.OnBeforeUninstallFastCallback(_ => VelopackAppUpdateService.RemoveUninstallLeftovers());
             }
 
             velopack.Run();

@@ -347,6 +347,34 @@ The examples use a Parallels VM named "Windows 11" on a Mac host.
      Only an N-1 that contains the fix (#753) can pass this part: 4.0.0 and older did not end the
      session on an update or on a normal close, so every one of their sessions shows `abnormal`.
 8. Uninstall with the Apps entry's quiet command and check that only the data folder stays.
+   Read "What an uninstall removes" below first: the result depends on the account that runs the
+   uninstall.
+
+### What an uninstall removes
+
+An uninstall cleans only the profile of the account that runs `msiexec`. For the per-user
+install that is always the user. For the machine install, the steps above run it as SYSTEM, so
+some files of the user who started DAQiFi stay. That is expected. It is not a failed uninstall.
+
+| Path | Removed by | When the uninstall runs as the user who started DAQiFi | When it runs as SYSTEM or another administrator |
+|---|---|---|---|
+| The install folder and the Apps entry | The MSI | Removed | Removed |
+| `%LOCALAPPDATA%\DAQiFi` (data) | Nobody, on purpose | Stays | Stays |
+| `%LOCALAPPDATA%\Daqifi.App` (machine install: update downloads and a copy of `Update.exe`) | The app at each start (#747), the app's uninstall hook, and Velopack's MSI cleanup (`UserRustCleanup`) | Removed | Not removed by the uninstall. The app removed the downloads and `Update.exe` at its last start, unless a downloaded update was waiting then. Only `packages\.betaId` can stay. |
+| `%LOCALAPPDATA%\velopack\velopack_Daqifi.App.log` (Velopack's log) | The app's uninstall hook (#948) | Removed | Stays in the user's profile |
+| `%LOCALAPPDATA%\velopack` | The app's uninstall hook, only when the folder is empty | Removed when empty. Other Velopack apps and Velopack's `velopack.log` use the same folder, so a folder with any other file stays. | Stays |
+
+How we know (Windows VM, 2026-12-07; see the comment on #747 and PR #952):
+
+- Velopack's MSI reads `%LOCALAPPDATA%` from the account that runs `msiexec`. The MSI log shows
+  `C:\WINDOWS\system32\config\systemprofile\AppData\Local\` for an uninstall as SYSTEM. An
+  uninstall as the user, elevated (as Settings > Apps does it), removed all of
+  `%LOCALAPPDATA%\Daqifi.App`, including a file that the app does not know.
+- The app's uninstall hook (`--veloapp-uninstall`) runs as the same account. The same limit is in
+  item 3 of #747.
+- To check the user's side of the cleanup, uninstall as the user, elevated: run `msiexec /x
+  {ProductCode} /qn` from a one-time scheduled task that runs as the user with highest rights
+  (`schtasks /create … /ru <user> /it /rl highest`, made from SYSTEM), then delete the task.
 
 ### The failure paths (rows 11 to 16)
 
