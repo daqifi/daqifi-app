@@ -244,7 +244,7 @@ public class DrawerCommandsDuringFirmwareUpdateTests : IDisposable
     {
         var device = Register(new SerialStreamingDevice("COM-TEST-643-J"));
         ConnectionManager.Instance.DeviceBeingUpdated = device;
-        var shell = new DaqifiViewModel(new NullDialogService());
+        var shell = new DaqifiViewModel(new NullDialogService()) { StreamingFrequencyMemory = TestSettings.Private() };
         var pane = Track(new DevicesPaneViewModel(shell));
 
         pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(device));
@@ -307,7 +307,7 @@ public class DrawerCommandsDuringFirmwareUpdateTests : IDisposable
     private (DaqifiViewModel Shell, DevicesPaneViewModel Pane, SerialStreamingDevice Device) DrawerOpen(string port)
     {
         var device = Register(new SerialStreamingDevice(port));
-        var shell = new DaqifiViewModel(new NullDialogService());
+        var shell = new DaqifiViewModel(new NullDialogService()) { StreamingFrequencyMemory = TestSettings.Private() };
         var pane = Track(new DevicesPaneViewModel(shell));
         pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(device));
         // A name the device accepts, so SAVE NAME depends only on the update state.

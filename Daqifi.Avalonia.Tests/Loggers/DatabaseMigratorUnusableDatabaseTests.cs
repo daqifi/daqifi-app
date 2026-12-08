@@ -221,6 +221,88 @@ public class DatabaseMigratorUnusableDatabaseTests : IDisposable
         Assert.Empty(context.Database.GetPendingMigrations());
     }
 
+    /// <summary>
+    /// A failed migration keeps its backup when a DIFFERENT database is quarantined during it (#947).
+    /// <see cref="DatabaseMigrator.QuarantinedDatabasePath"/> is one value for the process. The
+    /// migration compared it before and after, so a quarantine of another database (a parallel test
+    /// class, or a second database in one process) made it delete its own backup. The context factory
+    /// here makes that overlap certain: it quarantines the other database and then fails.
+    /// </summary>
+    [Fact]
+    public void ApplyMigrations_KeepsItsBackup_WhenAnotherDatabaseIsQuarantinedDuringAFailedMigration()
+    {
+        DatabaseMigrator.ApplyMigrations(Factory(), DatabasePath);
+        var otherDirectory = Path.Combine(_directory, "other");
+        Directory.CreateDirectory(otherDirectory);
+        var otherDatabasePath = Path.Combine(otherDirectory, "DAQiFiDatabase.db");
+        File.WriteAllText(otherDatabasePath, "not a database");
+
+        Assert.Throws<IOException>(() => DatabaseMigrator.ApplyMigrations(
+            new QuarantineAnotherThenFailContexts(otherDatabasePath), DatabasePath, otherDesktopAppIsRunning: NoOtherApp));
+
+        Assert.Single(Directory.GetFiles(otherDirectory, "*.corrupt-*"));
+        Assert.Empty(QuarantinedFiles());
+        Assert.Single(Backups());
+    }
+
+    /// <summary>
+    /// The other side of the same decision: when the failed migration quarantined THIS database, the
+    /// backup is a copy of the damaged file. The quarantined original is the copy to keep, so the
+    /// backup goes.
+    /// </summary>
+    [Fact]
+    public void ApplyMigrations_DropsItsBackup_WhenItQuarantinedThisDatabaseAndThenFailed()
+    {
+        DatabaseMigrator.ApplyMigrations(Factory(), DatabasePath);
+
+        Assert.Throws<IOException>(() => DatabaseMigrator.ApplyMigrations(
+            new CorruptThenFailContexts(), DatabasePath, otherDesktopAppIsRunning: NoOtherApp));
+
+        Assert.Single(QuarantinedFiles());
+        Assert.Empty(Backups());
+    }
+
+    /// <summary>A DAQiFi app that runs on the test machine must not change the result.</summary>
+    private static bool NoOtherApp() => false;
+
+    /// <summary>Migration backups in the test's own directory, without their journal files.</summary>
+    private string[] Backups() => Directory.GetFiles(_directory, "DAQiFiDatabase.db.migration-backup-*")
+        .Where(path => !path.EndsWith("-wal") && !path.EndsWith("-shm") && !path.EndsWith("-journal"))
+        .ToArray();
+
+    /// <summary>
+    /// A migration that fails after another database was quarantined: what a quarantine on another
+    /// thread does while this migration runs.
+    /// </summary>
+    private sealed class QuarantineAnotherThenFailContexts(string otherDatabasePath) : IDbContextFactory<LoggingContext>
+    {
+        public LoggingContext CreateDbContext()
+        {
+            DatabaseMigrator.PrepareMigration(TestDatabase.Contexts(otherDatabasePath), otherDatabasePath);
+            throw new IOException("The migration failed.");
+        }
+    }
+
+    /// <summary>
+    /// A migration that finds the database corrupt (SQLITE_CORRUPT), and then fails again against
+    /// the fresh database that takes its place.
+    /// </summary>
+    private sealed class CorruptThenFailContexts : IDbContextFactory<LoggingContext>
+    {
+        private bool _failedOnce;
+
+        public LoggingContext CreateDbContext()
+        {
+            if (!_failedOnce)
+            {
+                _failedOnce = true;
+                throw new SqliteException("database disk image is malformed", 11);
+            }
+
+            throw new IOException("The migration failed.");
+        }
+    }
+
     /// <summary>Files a quarantine left behind in the test's own directory.</summary>
     private string[] QuarantinedFiles() => Directory.GetFiles(_directory, "*.corrupt-*");
 

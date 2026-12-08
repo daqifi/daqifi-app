@@ -31,7 +31,7 @@ public sealed class MobileShellStreamChangeRestartTests : IDisposable
     private const string Serial = "SHELL-898";
     private static readonly TimeSpan SendTimeout = TimeSpan.FromSeconds(5);
 
-    private readonly MobileShellViewModel _shell = new();
+    private readonly MobileShellViewModel _shell = new() { StreamingFrequencyMemory = TestSettings.Private() };
     private readonly List<(CapturingTransport Transport, CoreStreamingDevice Core)> _boards = [];
     private readonly CapturingTransport _transport;
     private readonly CoreStreamingDevice _core;

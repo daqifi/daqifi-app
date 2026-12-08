@@ -55,7 +55,7 @@ public class DeviceLoweredRateReadoutTests
     [Fact]
     public void The_rate_chip_states_the_rate_the_device_settled_on_not_the_one_it_was_asked_for()
     {
-        var shell = new DaqifiViewModel(new NullDialogService());
+        var shell = new DaqifiViewModel(new NullDialogService()) { StreamingFrequencyMemory = TestSettings.Private() };
         var device = DeviceAdvertising(22000);
         shell.ConnectedDevices.Add(device);
         shell.SelectedDevice = device;
@@ -76,7 +76,7 @@ public class DeviceLoweredRateReadoutTests
     [Fact]
     public void The_rate_chip_is_told_when_the_device_lowers_the_rate()
     {
-        var shell = new DaqifiViewModel(new NullDialogService());
+        var shell = new DaqifiViewModel(new NullDialogService()) { StreamingFrequencyMemory = TestSettings.Private() };
         var device = DeviceAdvertising(22000);
         shell.ConnectedDevices.Add(device);
         shell.SelectedDevice = device;
@@ -99,7 +99,7 @@ public class DeviceLoweredRateReadoutTests
     [Fact]
     public void The_rate_chip_follows_a_rate_lowered_by_a_ceiling_that_moved()
     {
-        var shell = new DaqifiViewModel(new NullDialogService());
+        var shell = new DaqifiViewModel(new NullDialogService()) { StreamingFrequencyMemory = TestSettings.Private() };
         var device = DeviceAdvertising(22000);
         shell.ConnectedDevices.Add(device);
         shell.SelectedDevice = device;
@@ -123,7 +123,7 @@ public class DeviceLoweredRateReadoutTests
     [Fact]
     public void The_rate_chip_describes_the_device_the_drawer_selected()
     {
-        var shell = new DaqifiViewModel(new NullDialogService());
+        var shell = new DaqifiViewModel(new NullDialogService()) { StreamingFrequencyMemory = TestSettings.Private() };
         var first = DeviceAdvertising(22000, "COM-282-A");
         var second = DeviceAdvertising(22000, "COM-282-B");
         shell.ConnectedDevices.Add(first);
@@ -153,7 +153,7 @@ public class DeviceLoweredRateReadoutTests
     [Fact]
     public void Writing_the_chip_moves_only_the_selected_device()
     {
-        var shell = new DaqifiViewModel(new NullDialogService());
+        var shell = new DaqifiViewModel(new NullDialogService()) { StreamingFrequencyMemory = TestSettings.Private() };
         var first = DeviceAdvertising(22000, "COM-282-A");
         var second = DeviceAdvertising(22000, "COM-282-B");
         second.StreamingFrequency = 250;
@@ -174,7 +174,7 @@ public class DeviceLoweredRateReadoutTests
     [Fact]
     public void The_rate_chip_reads_the_first_connected_device_until_a_drawer_is_opened()
     {
-        var shell = new DaqifiViewModel(new NullDialogService());
+        var shell = new DaqifiViewModel(new NullDialogService()) { StreamingFrequencyMemory = TestSettings.Private() };
         var device = DeviceAdvertising(22000);
         device.StreamingFrequency = 7746;
 
@@ -192,7 +192,7 @@ public class DeviceLoweredRateReadoutTests
     [Fact]
     public void The_rate_chip_is_told_when_the_connected_fleet_changes()
     {
-        var shell = new DaqifiViewModel(new NullDialogService());
+        var shell = new DaqifiViewModel(new NullDialogService()) { StreamingFrequencyMemory = TestSettings.Private() };
         var device = DeviceAdvertising(22000);
         device.StreamingFrequency = 7746;
 
@@ -218,7 +218,7 @@ public class DeviceLoweredRateReadoutTests
     [Fact]
     public void The_rate_chip_leaves_a_device_that_went_away_without_being_disconnected()
     {
-        var shell = new DaqifiViewModel(new NullDialogService());
+        var shell = new DaqifiViewModel(new NullDialogService()) { StreamingFrequencyMemory = TestSettings.Private() };
         var unplugged = DeviceAdvertising(22000, "COM-282-A");
         var survivor = DeviceAdvertising(22000, "COM-282-B");
         survivor.StreamingFrequency = 500;
@@ -250,7 +250,7 @@ public class DeviceLoweredRateReadoutTests
     [Fact]
     public void The_rate_chip_survives_having_no_device_to_describe()
     {
-        var shell = new DaqifiViewModel(new NullDialogService());
+        var shell = new DaqifiViewModel(new NullDialogService()) { StreamingFrequencyMemory = TestSettings.Private() };
 
         shell.SelectedStreamingFrequency = 1000;
 
@@ -410,7 +410,7 @@ public class DeviceLoweredRateDrawerTests : IDisposable
     [Fact]
     public async Task A_connected_device_puts_its_rate_on_the_chip_with_no_seed()
     {
-        var shell = new DaqifiViewModel(new NullDialogService());
+        var shell = new DaqifiViewModel(new NullDialogService()) { StreamingFrequencyMemory = TestSettings.Private() };
         var device = DeviceLoweredRateReadoutTests.DeviceAdvertising(22000);
         device.StreamingFrequency = 7746;
         Register(device);
@@ -429,7 +429,7 @@ public class DeviceLoweredRateDrawerTests : IDisposable
     /// </summary>
     private DevicesPaneViewModel OpenDrawerOn(out SerialStreamingDevice device)
     {
-        var shell = new DaqifiViewModel(new NullDialogService());
+        var shell = new DaqifiViewModel(new NullDialogService()) { StreamingFrequencyMemory = TestSettings.Private() };
         var pane = new DevicesPaneViewModel(shell);
 
         device = DeviceLoweredRateReadoutTests.DeviceAdvertising(22000);

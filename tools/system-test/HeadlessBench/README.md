@@ -112,10 +112,14 @@ reused directory also mixes two runs' PNGs and two runs' databases.
 | `--rate` | streaming frequency in Hz | `100` |
 | `--seconds` | how long to stream once the first sample arrives | `5` |
 | `--scripted <state>` | T1 mode — runs one row against a seeded database or a fake device, no board (see below) | — |
+| `--fw-update <file.hex\|latest>` | `FW-UPDATE` mode — drives the app's firmware update on the board (see below) | — |
+| `--fw-expect <version>` | the version a `.hex` carries; required with a file, refused with `latest` | — |
+| `--dry-run` | with `--fw-update`: stop at the app's confirmation prompt and answer CANCEL | off |
+| `--i-know-this-erases-wifi` | with `--fw-update`: required to flash for real | off |
 
 Exit codes: `0` all checks passed · `1` at least one `[FAIL]`, or the run threw ·
-`2` bad arguments (including an unknown `--scripted` state), or an `--out` the rig could not
-prepare.
+`2` bad arguments (including an unknown `--scripted` state and every `--fw-update` refusal), or an
+`--out` the rig could not prepare.
 
 ### `--scripted <state>` — the rows that need no board
 
@@ -237,6 +241,47 @@ that one repair and exits, so it needs no `--rate`/`--seconds` and touches nothi
 combined with `--scripted`. When the rig can put the name back itself, `DEV-NAME/cleanup` does — and
 when it cannot, the `[FAIL]` line prints the exact command above with the right name already in it.
 
+### `--fw-update` — the firmware update, and why a real flash needs a human
+
+```bash
+# Safe: goes as far as the "Update firmware?" prompt, answers CANCEL, writes nothing.
+dotnet run --project tools/system-test/HeadlessBench/HeadlessBench.csproj --no-restore -- \
+  --port /dev/cu.usbmodem1101 --out "/tmp/headlessbench-fw-$(date +%H%M%S)" --fw-update latest --dry-run
+
+# Destructive: flashes the board. Attended only, under the board lock.
+dotnet run --project tools/system-test/HeadlessBench/HeadlessBench.csproj --no-restore -- \
+  --port /dev/cu.usbmodem1101 --out "/tmp/headlessbench-fw-$(date +%H%M%S)" --fw-update latest \
+  --i-know-this-erases-wifi
+```
+
+> **A PIC32 update ERASES the board's WiFi settings on the old bootloader, and the bench Nq1 has
+> the old bootloader.** Measured on the bench: the board comes back as its own access point
+> (`DAQiFi-xxxx`, 192.168.1.1) instead of joining the LAN, and WiFi discovery finds nothing until
+> someone enters the WiFi password in the app again. The v3.9.0 firmware notes say the fix reaches
+> newly manufactured units only. Calibration can be erased too. Every other agent that shares the
+> board loses WiFi with it — so a real flash is a human-attended step, never part of an unattended
+> run, and the rig refuses it without `--i-know-this-erases-wifi`.
+
+It drives the same path as the Devices drawer's UPDATE button: the Devices tab, a click on the
+device's tile, then `shell.UploadFirmwareCommand` and its `shell.FirmwareUpdateConfirm` prompt,
+with the `FirmwareUpdateCoordinator` behind both. Nothing is reimplemented. `latest` is what the
+app's own update resolves — **pre-releases included**. A file is written to `shell.FirmwareFilePath`
+the way the drawer's file picker writes it, and is a PIC32-only upload by design (#599).
+
+| check | what it asserts |
+| --- | --- |
+| `FW-UPDATE/ready` | the device is connected over USB, selected, not in a run and UPDATE is enabled (each blocker is named — the coordinator itself returns without a word); then the prompt opens, names the installed version and the version it would write, and carries the WiFi-erase warning |
+| `FW-UPDATE/dry-run` | `--dry-run` only: CANCEL ends the command, the PIC32 bar never moved, the device is still connected and still reports the same version |
+| `FW-UPDATE/works` | the PIC32 phase alone: the bar peaked at 100 % and the run moved on — to the WiFi step, which the app starts only after the write has returned, or (with no WiFi step) to a clean end with `IsUploadComplete` true and `HasErrorOccured` false. The run must end inside 10 minutes. If it does not, `wifi` and `persists` are `not-run` and the rig keeps pumping until the update ends: it never cancels, disconnects or exits under a write. The evidence carries the dialog text and every status line |
+| `FW-UPDATE/wifi` | the WiFi-module step, on its own line because it can fail or be skipped for reasons that say nothing about the PIC32 image: `pass` when the WiFi bar reached 100 % with no error (a current module fills it without a flash); `fail` for an error after the WiFi step started (the dialog text names it); `not-run` for a `.hex`, for a PIC32 step that did not complete, for a device with no separate WiFi module, and off Windows when the module needed a flash the app cannot do (#330) |
+| `FW-UPDATE/persists` | after a disconnect and a fresh connect, the board reports the expected version (the one the prompt named, or `--fw-expect`). Only a fresh connection is a read-back: the coordinator copies the version onto the app's device object itself |
+
+The prompt is the last thing before a write: the coordinator resolves the release (or checks the
+file) before it, and touches the device only after a yes. That is why `--dry-run` proves everything
+up to the flash, and why `--fw-update` refuses `--scripted` and `DAQIFI_RESTORE_NAME` — it reprograms
+whatever board is attached. With a file, the file is not parsed; a dry run accepts any existing
+path, so a dry run proves nothing about the image itself.
+
 ### Output
 
 ```
@@ -267,6 +312,9 @@ connection — the hardware path is the point.
 checks on `CH-DIO` and `DEV-NAME`, and four `unexpected`-check probes (sample-arrival gaps and
 device-clock skew, the pin state a channel is left in after PWM is disabled, thread growth across
 connect/disconnect, and UI pump latency).
+
+**With a board, opt-in** (`--fw-update`): `FW-UPDATE` — `ready` plus either `dry-run` or
+`works`, `wifi` and `persists`. Run on its own; it does not run the rows above.
 
 **With no board** (`--scripted`): `LOGGED-LIST`, `LOGGED-PLOT`, `EXPORT-FAIL`, `SD-LIST`,
 `CONN-LOST`, `CONN-DISC`, `LOG-MODE`, `DEV-NAME`, `LOGGED-NAME`, `LOGGED-DEL`, `LOGGED-KEYS` and `LIVE-FIRST` — one per state, plus `EXPORT-FAIL`'s atomicity probe and

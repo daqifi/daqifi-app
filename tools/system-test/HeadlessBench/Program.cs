@@ -50,6 +50,9 @@ using DesktopApp = Daqifi.Desktop.App;
 //   HeadlessBench --port /dev/cu.usbmodemNNNN --out <run-dir> [--rate 100] [--seconds 5]
 //   HeadlessBench --scripted <state> --out <run-dir>          (T1; no board — see RunScripted)
 //   DAQIFI_RESTORE_NAME=<name> HeadlessBench --port ... --out ...   (repair; see RunRestoreName)
+//   HeadlessBench --port ... --out ... --fw-update <file.hex|latest> [--fw-expect <ver>] --dry-run
+//       (FW-UPDATE; see FirmwareUpdate.cs. Without --dry-run it needs --i-know-this-erases-wifi:
+//        a real flash erases the bench board's WiFi settings, so it is a human-attended step.)
 //
 // Exit code 1 on any [FAIL]. Rows covered with a board: CONN-USB, DEV-INFO, DEV-TILE, CH-TILE,
 // DEV-RATE, CH-AI, STREAM-AI, STREAM-GAP, LOG-SESSION, GRAPH-LIVE, CH-DIO, CH-PWM, SD-LIST,
@@ -160,6 +163,10 @@ internal static partial class HeadlessBench
             if (_restoreName is not null)
             {
                 RunRestoreName(shell);
+            }
+            else if (_fwUpdate is not null)
+            {
+                RunFirmwareUpdate(main, shell);
             }
             else if (_scripted is not null)
             {
@@ -2699,6 +2706,10 @@ internal static partial class HeadlessBench
                     case "--all-ai": _allAi = true; break;
                     case "--hold-ui": _holdUiSeconds = int.Parse(Next(), CultureInfo.InvariantCulture); break;
                     case "--hold-reader": _holdReaderSeconds = int.Parse(Next(), CultureInfo.InvariantCulture); break;
+                    case "--fw-update": _fwUpdate = Next(); break;
+                    case "--fw-expect": _fwExpect = Next(); break;
+                    case "--dry-run": _fwDryRun = true; break;
+                    case "--i-know-this-erases-wifi": _fwConfirmed = true; break;
                     default: Console.WriteLine($"unknown argument '{args[i]}'"); return false;
                 }
             }
@@ -2711,6 +2722,9 @@ internal static partial class HeadlessBench
         if (string.IsNullOrWhiteSpace(_restoreName)) { _restoreName = null; }
 
         if (string.IsNullOrEmpty(_out)) { Console.WriteLine("--out <run-dir> is required"); return false; }
+        // Before the generic checks, so a flash combined with a mode it must never run in is refused
+        // with the reason, not with whichever generic rule happens to trip first.
+        if (CheckFirmwareArgs() is { } firmwareRefusal) { Console.WriteLine(firmwareRefusal); return false; }
         if (_restoreName is not null && _scripted is not null) { Console.WriteLine("DAQIFI_RESTORE_NAME repairs a real board; it cannot be combined with --scripted"); return false; }
         if (_scripted is null && string.IsNullOrEmpty(_port)) { Console.WriteLine("--port <serial port> or --scripted <state> is required"); return false; }
         // A typo'd state is a bad argument, and it has to be rejected HERE: past this point the
