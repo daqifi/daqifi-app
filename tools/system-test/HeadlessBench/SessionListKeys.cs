@@ -1,8 +1,10 @@
 using System.Globalization;
+using System.Reflection;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels;
@@ -199,8 +201,8 @@ internal static partial class HeadlessBench
         evidence.Add($"Down: highlighted '{second?.Name}', open session still '{shell.DbLogger.CurrentSession?.Name ?? "none"}' " +
                      $"(unchanged={notOpened})");
 
-        // Enter opens it, once. A second Enter at once, while that load runs (#732 review), must not
-        // start a second load: the busy overlay stops a second click, and a key must not get past it.
+        // Enter opens it, once. A second Enter while that load runs (#732 review) must not start a
+        // second load: the busy overlay stops a second click, and a key must not get past it.
         // Counted as the load command's runs: each run gets a new ExecutionTask. IsLoggedDataBusy
         // cannot count them, as a second load sets it to the true it already is, which raises nothing.
         var display = shell.DisplayLoggingSessionCommand;
@@ -211,19 +213,37 @@ internal static partial class HeadlessBench
             if (e.PropertyName == nameof(display.ExecutionTask) && display.ExecutionTask is { } task) { runs.Add(task); }
         }
         display.PropertyChanged += CountLoads;
-        main.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
-        main.KeyRelease(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
-        var busyAtSecond = shell.IsLoggedDataBusy;
-        main.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
-        main.KeyRelease(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        // The load is held open until the second Enter is in (#956). Unheld, a 20-sample session
+        // could finish loading between the two key presses, and the check then failed on a correct
+        // app. The hold parks the load's worker thread, so the UI thread stays free to take the key.
+        var hold = new LoadHold(shell.DbLogger);
+        bool heldFirst, busyAtSecond;
+        int heldLoads;
+        try
+        {
+            main.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+            main.KeyRelease(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+            heldFirst = PumpUntil(() => hold.Held >= 1, KeysStepTimeout);
+            busyAtSecond = shell.IsLoggedDataBusy;
+            main.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+            main.KeyRelease(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+            // Time for a second load, if the key started one, to reach the hold too.
+            PumpFor(TimeSpan.FromMilliseconds(300));
+            heldLoads = hold.Held;
+        }
+        finally
+        {
+            hold.Release();
+        }
         var opened = PumpUntil(() => ReferenceEquals(shell.DbLogger.CurrentSession, second) && !shell.IsLoggedDataBusy,
                                KeysStepTimeout);
         PumpFor(TimeSpan.FromMilliseconds(300));
         display.PropertyChanged -= CountLoads;
         var loads = runs.Count;
-        var once = busyAtSecond && loads == 1 && !shell.IsLoggedDataBusy;
-        evidence.Add($"Enter twice at once (busy at the second={busyAtSecond}): open session " +
-                     $"'{shell.DbLogger.CurrentSession?.Name ?? "none"}' (the highlighted one={opened}), loads started {loads}");
+        var once = heldFirst && busyAtSecond && loads == 1 && !shell.IsLoggedDataBusy;
+        evidence.Add($"Enter, then Enter again while the load is held (held={heldFirst}, busy at the second={busyAtSecond}, " +
+                     $"loads at the hold {heldLoads}): open session '{shell.DbLogger.CurrentSession?.Name ?? "none"}' " +
+                     $"(the highlighted one={opened}), loads started {loads}, busy after={shell.IsLoggedDataBusy}");
         var shot = Capture(main, "t1-keys-enter");
 
         // Enter on a row's focused action button stays that button's: the cog opens the settings of
@@ -380,5 +400,52 @@ internal static partial class HeadlessBench
         list.SelectedItem = session;
         list.ContainerFromItem(session)?.Focus(NavigationMethod.Directional);
         Pump();
+    }
+
+    /// <summary>
+    /// Holds each session load that starts while it is in place, until <see cref="Release"/> (#956).
+    /// It wraps <c>DatabaseLogger._marshalToUiThread</c>, the logger's existing test seam. A load
+    /// calls it first from its worker thread (the <c>ClearPlot</c> at its start), so the worker
+    /// waits there and the load stays busy. A call from the UI thread is not held: the UI thread
+    /// must stay free to take keys. <see cref="Release"/> puts the original back.
+    /// </summary>
+    private sealed class LoadHold
+    {
+        private static readonly FieldInfo MarshalField = typeof(DatabaseLogger)
+            .GetField("_marshalToUiThread", BindingFlags.Instance | BindingFlags.NonPublic)
+            ?? throw new MissingFieldException(nameof(DatabaseLogger), "_marshalToUiThread");
+
+        private readonly DatabaseLogger _logger;
+        private readonly Action<Action> _original;
+        // Not disposed: a held worker can still be inside Wait when Release returns.
+        private readonly ManualResetEventSlim _released = new(false);
+        private int _held;
+
+        public LoadHold(DatabaseLogger logger)
+        {
+            _logger = logger;
+            _original = (Action<Action>)MarshalField.GetValue(logger)!;
+            MarshalField.SetValue(logger, (Action<Action>)HoldThenMarshal);
+        }
+
+        /// <summary>How many worker-thread calls reached the hold: one for each load that started.</summary>
+        public int Held => Volatile.Read(ref _held);
+
+        public void Release()
+        {
+            MarshalField.SetValue(_logger, _original);
+            _released.Set();
+        }
+
+        private void HoldThenMarshal(Action action)
+        {
+            if (!Dispatcher.UIThread.CheckAccess())
+            {
+                Interlocked.Increment(ref _held);
+                // Bounded, so a check that never releases cannot hang the run.
+                _released.Wait(KeysStepTimeout);
+            }
+            _original(action);
+        }
     }
 }
