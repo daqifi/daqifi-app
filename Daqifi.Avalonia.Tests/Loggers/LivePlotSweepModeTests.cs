@@ -85,8 +85,8 @@ public class LivePlotSweepModeTests
         Assert.Equal(13_190, echo.XAxis.ActualMinimum, 6);
         Assert.Equal(20_000, echo.XAxis.ActualMaximum, 6);
 
-        // Both series draw the live points as they are: no copy.
-        Assert.Same(plotter.LoggedPoints.Values.Single(), echo.ItemsSource);
+        // The echo draws what its channel draws: the live points, up to the newest sample.
+        AssertEchoDrawsTheLivePoints(plotter);
 
         // On screen: the live trace ends at the write position, the echo starts past the gap, and the
         // two meet the plot's edges. One sample is 1.1 px here, so allow 3 px.
@@ -147,7 +147,7 @@ public class LivePlotSweepModeTests
 
         plotter.FollowLiveCommand.Execute(null);
         Assert.True(Echo(plotter).IsVisible);
-        Assert.Same(plotter.LoggedPoints.Values.Single(), Echo(plotter).ItemsSource);
+        AssertEchoDrawsTheLivePoints(plotter);
     }
 
     [Fact]
@@ -241,7 +241,7 @@ public class LivePlotSweepModeTests
         plotter.Display = Sweep;
 
         Assert.False(plotter.IsPaused);
-        Assert.Same(plotter.LoggedPoints.Values.Single(), Echo(plotter).ItemsSource);
+        AssertEchoDrawsTheLivePoints(plotter);
     }
 
     [Fact]
@@ -269,6 +269,14 @@ public class LivePlotSweepModeTests
 
         Feed(plotter, 0, 1);
         Assert.Equal(2, plotter.PlotModel.Series.Count);
+    }
+
+    /// <summary>The echo draws the same list as its channel, and that list reaches the newest sample: it is live, not a held copy.</summary>
+    private static void AssertEchoDrawsTheLivePoints(PlotLogger plotter)
+    {
+        var drawn = plotter.LoggedChannels.Values.Single().ItemsSource;
+        Assert.Same(drawn, Echo(plotter).ItemsSource);
+        Assert.Equal(plotter.LoggedPoints.Values.Single()[^1].X, ((List<DataPoint>)drawn)[^1].X);
     }
 
     private static PlotLogger SweepPlotter() =>

@@ -126,6 +126,20 @@ public partial class PlotLogger : ObservableObject, ILogger
     private bool _heldByMove;
 
     /// <summary>
+    /// The reduced copy of each live series that the plot draws while it follows the live edge with a
+    /// fixed window (issue #961): at most four points per pixel column. Kept beside
+    /// <see cref="LoggedPoints"/>, which keeps every sample for Pause, pan and zoom. Changed only under
+    /// <c>PlotModel.SyncRoot</c>.
+    /// </summary>
+    private readonly Dictionary<(string deviceSerial, string channelName), LivePointReducer> _reducers = [];
+
+    /// <summary>The column width the reducers use, in milliseconds; 0 while the plot draws the full lists (Auto).</summary>
+    private double _reduceColumnMs;
+
+    /// <summary>The plot width the reducers assume before the plot has been laid out (and in tests).</summary>
+    internal const double DEFAULT_PLOT_WIDTH_PX = 1000;
+
+    /// <summary>
     /// The X that "Time ago" labels count back from: the newest X while following, held while paused
     /// so the labels of a held view do not change. NaN before the first sample.
     /// </summary>
@@ -716,9 +730,10 @@ public partial class PlotLogger : ObservableObject, ILogger
         if (Interlocked.Exchange(ref _pendingOverflowed, 0) == 1)
         {
             // Points were dropped between the last drain and this one: break every line once.
-            foreach (var points in LoggedPoints.Values)
+            foreach (var (key, points) in LoggedPoints)
             {
                 points.Add(DataPoint.Undefined);
+                ReduceLocked(key, DataPoint.Undefined);
             }
         }
 
@@ -802,9 +817,12 @@ public partial class PlotLogger : ObservableObject, ILogger
         if (dataSample.FollowsGap)
         {
             points.Add(DataPoint.Undefined);
+            ReduceLocked(key, DataPoint.Undefined);
         }
 
-        points.Add(new DataPoint(deltaTime, scaledSampleValue));
+        var point = new DataPoint(deltaTime, scaledSampleValue);
+        points.Add(point);
+        ReduceLocked(key, point);
         TrimLocked(points);
 
         return addedSeries;
@@ -926,6 +944,13 @@ public partial class PlotLogger : ObservableObject, ILogger
         // Structural Adds to the shared collections, under PlotModel.SyncRoot, which the caller (the
         // drain) holds. The caller raises the PlotModel change notification after releasing the lock.
         LoggedPoints.Add(key, newDataPoints);
+        var reducer = new LivePointReducer();
+        if (_reduceColumnMs > 0)
+        {
+            reducer.Reset(_reduceColumnMs);
+        }
+
+        _reducers.Add(key, reducer);
         LoggedChannels.Add(key, newLineSeries);
         // Indexer, not Add. The key cannot be present today — LoggedChannels.Add above would have
         // thrown first — but this is bookkeeping, and it should not be the thing that takes the
@@ -1139,6 +1164,7 @@ public partial class PlotLogger : ObservableObject, ILogger
             LoggedChannels.Clear();
             LoggedPoints.Clear();
             _sweepEchoes.Clear();
+            _reducers.Clear();
             _rawSeriesColors.Clear();
             PlotModel.Series.Clear();
             PlotModelFactory.ShowDigitalAxisOnlyWhenUsed(PlotModel);
@@ -1337,6 +1363,7 @@ public partial class PlotLogger : ObservableObject, ILogger
             _labelNowX = _latestX;
         }
 
+        SyncReducedLocked();
         if (_display.Mode == LiveGraphDisplayMode.Sweep)
         {
             ApplySweepLocked(timeAxis);
@@ -1372,6 +1399,60 @@ public partial class PlotLogger : ObservableObject, ILogger
         var minimum = Math.Max(0, _latestX - span);
         timeAxis.Minimum = minimum;
         timeAxis.Maximum = minimum + span;
+    }
+
+    /// <summary>Adds a sample (or a gap marker) to the series' reduced copy, while the plot draws one.</summary>
+    private void ReduceLocked((string, string) key, DataPoint point)
+    {
+        if (_reduceColumnMs > 0)
+        {
+            _reducers[key].Add(point);
+        }
+    }
+
+    /// <summary>
+    /// Keeps the reduced copies in step with the plot (issue #961), and points each series at what it
+    /// should draw. With a fixed window a column is one pixel of it: the window over the plot width.
+    /// When that width changes by more than 2% (a new window, a resized plot), the copies are built
+    /// again from the full lists, once. They also drop what the full lists trimmed. Auto draws the
+    /// full lists, which it keeps short. A held view draws its own copy of the full list, so a pan or
+    /// zoom shows every sample. The caller holds <c>PlotModel.SyncRoot</c>.
+    /// </summary>
+    private void SyncReducedLocked()
+    {
+        var span = FollowSpanMs;
+        var plotWidth = PlotModel.PlotArea.Width >= 100 ? PlotModel.PlotArea.Width : DEFAULT_PLOT_WIDTH_PX;
+        var columnMs = span > 0 ? span / plotWidth : 0;
+        var rebuild = columnMs == 0
+            ? _reduceColumnMs != 0
+            : _reduceColumnMs == 0 || Math.Abs(columnMs / _reduceColumnMs - 1) > 0.02;
+        if (rebuild)
+        {
+            _reduceColumnMs = columnMs;
+            foreach (var (key, reducer) in _reducers)
+            {
+                reducer.Reset(columnMs);
+                if (columnMs > 0)
+                {
+                    reducer.AddRange(LoggedPoints[key]);
+                }
+            }
+        }
+
+        foreach (var (key, points) in LoggedPoints)
+        {
+            var reducer = _reducers[key];
+            if (_reduceColumnMs > 0)
+            {
+                var first = points.FirstOrDefault(p => !double.IsNaN(p.X));
+                reducer.TrimBefore(points.Count > 0 ? first.X : double.MaxValue);
+            }
+
+            if (!_isPaused)
+            {
+                LoggedChannels[key].ItemsSource = _reduceColumnMs > 0 ? reducer.Points : points;
+            }
+        }
     }
 
     /// <summary>
