@@ -640,9 +640,13 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         });
     }
 
-    /// <summary>A recording lasts as long as its stream, so ending it stops the stream.</summary>
+    /// <summary>
+    /// A recording lasts as long as its stream, so ending it stops the stream. The Channels tab's
+    /// stop also ends a phone-started SD log, which locks the tab too (#628).
+    /// </summary>
     void IChannelSelectionHost.StopRecording()
     {
+        if (IsLoggingToDevice && _connected is { } device) { StopDeviceLog(device); return; }
         if (IsRecording) { StopStream(); }
     }
 
@@ -1679,6 +1683,50 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         Status = failure == null
             ? "Logging stopped. To get the log, open Logged Data, DEVICE LOGS."
             : $"Logging stopped, with an error: {failure}";
+    }
+
+    /// <summary>
+    /// Every route that starts or ends a phone-started SD log (start, stop, the device ending it, a
+    /// disconnect, another device) goes through <see cref="IsLoggingToDevice"/>, so the app-wide run
+    /// state follows it here.
+    /// </summary>
+    partial void OnIsLoggingToDeviceChanged(bool value) => MarkDeviceLogRun(value);
+
+    /// <summary>
+    /// Puts a phone-started SD log in the app-wide run state, as the desktop's <c>OpenRun</c> does
+    /// for an SD-card run: <see cref="Daqifi.Desktop.Logger.LoggingManager.Active"/> in
+    /// <see cref="LoggingMode.SdCard"/>, not a preview. The Channels and Profiles tabs read that
+    /// state and lock, because the device logs one channel set and the shell cannot restart an SD
+    /// log for a change (#628). The end clears it only for an SD-card run, so it never ends a
+    /// recorded stream.
+    /// </summary>
+    /// <remarks>
+    /// With no app services there is no logging manager to mark (the unit tests that build no app
+    /// host), and reading <c>LoggingManager.Instance</c> then would fail. A failure for another
+    /// reason is logged and does not stop the log: the device logs either way.
+    /// </remarks>
+    private static void MarkDeviceLogRun(bool running)
+    {
+        if (Daqifi.Desktop.App.ServiceProvider is null) { return; }
+        try
+        {
+            var manager = Daqifi.Desktop.Logger.LoggingManager.Instance;
+            if (running)
+            {
+                manager.CurrentMode = LoggingMode.SdCard;
+                // Before Active, as OpenRun does: a preview would leave the tabs unlocked.
+                manager.IsPreview = false;
+                manager.Active = true;
+            }
+            else if (manager.Active && manager.CurrentMode == LoggingMode.SdCard)
+            {
+                manager.Active = false;
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Instance.Warning(ex, "Mobile: could not mark the SD log in the app's run state.");
+        }
     }
 
     /// <summary>Tells the controls that read the logging mode to read it again.</summary>

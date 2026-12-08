@@ -26,6 +26,14 @@ internal sealed class ShellTestDevice : AbstractStreamingDevice
 
     public override ConnectionType ConnectionType => Connection;
 
+    /// <summary>
+    /// When true, SD-card commands (an SD log stop) go to the same Core device, as they do for a
+    /// USB device. Off by default, so the tests that do not opt in keep the wrapper's own answer.
+    /// </summary>
+    public bool ServesSd { get; set; }
+
+    protected override DaqifiStreamingDevice? CoreDeviceForSd => ServesSd ? CoreDevice : null;
+
     private readonly List<string> _sent = [];
 
     /// <summary>The command text of every message the wrapper sent, in order.</summary>
