@@ -1357,6 +1357,13 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     private long _streamGapCount;
     private long _streamGapTicks;
 
+    // What the next device message reports (#334): the gaps and the refused readings since the
+    // message before it. CompleteStreamFrame takes each with one Interlocked.Exchange, so each event
+    // is in exactly one message, whichever frame it happened in and whichever thread completes it.
+    private int _unreportedStreamGaps;
+    private long _unreportedStreamGapTicks;
+    private int _unreportedRefusedReadings;
+
     /// <summary>
     /// How many gaps Core found in this device's stream since streaming last started. Each one is a
     /// time the device sent no frames, so its samples are missing from the live graph and from the
@@ -1384,7 +1391,10 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     private void ReportStreamGap(TimestampGapEventArgs gap)
     {
         var occurrence = Interlocked.Increment(ref _streamGapCount);
-        Interlocked.Add(ref _streamGapTicks, TimeSpan.FromSeconds(gap.SecondsSincePreviousMessage).Ticks);
+        var gapTicks = TimeSpan.FromSeconds(gap.SecondsSincePreviousMessage).Ticks;
+        Interlocked.Add(ref _streamGapTicks, gapTicks);
+        Interlocked.Increment(ref _unreportedStreamGaps);
+        Interlocked.Add(ref _unreportedStreamGapTicks, gapTicks);
 
         if (IsReportedDiscardOccurrence(occurrence))
         {
@@ -1955,6 +1965,9 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
                 TempStatus = message.TempStatus,
                 TargetFrequency = (int)message.TimestampFreq,
                 Rollover = frame.Rollover,
+                StreamGaps = Interlocked.Exchange(ref _unreportedStreamGaps, 0),
+                StreamGapTicks = Interlocked.Exchange(ref _unreportedStreamGapTicks, 0),
+                RefusedReadings = Interlocked.Exchange(ref _unreportedRefusedReadings, 0),
             });
         }
         catch (Exception ex)
@@ -2555,6 +2568,9 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         // Each session gets its own gap count, and with it its own notification (#595).
         Interlocked.Exchange(ref _streamGapCount, 0);
         Interlocked.Exchange(ref _streamGapTicks, 0);
+        Interlocked.Exchange(ref _unreportedStreamGaps, 0);
+        Interlocked.Exchange(ref _unreportedStreamGapTicks, 0);
+        Interlocked.Exchange(ref _unreportedRefusedReadings, 0);
 
         // Each session gets its own count of samples the scale expression dropped, and with it its
         // own first-occurrence notification (#540). ToList: the channel list is replaced wholesale
@@ -2687,19 +2703,18 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// discard <em>silent</em>, which is what powers of ten alone would have done.
     /// </para>
     /// <para>
-    /// <b>There is no UI surface for this</b>, and that is a deliberate limit rather than an
-    /// oversight: it is a warning in the log plus a Sentry breadcrumb, the same answer
-    /// <c>SessionSampleWriter</c> gives for the rows it refuses. Raising it to the notification
-    /// bell means crossing <c>LoggingManager</c> and <c>DaqifiViewModel</c> and is a separate
-    /// decision. What the user sees without reading a log is the absence of the symptom — the
-    /// Average stays a number, and a channel whose readings are unusable stops updating rather
-    /// than showing NaN.
+    /// <b>No notification</b>: it is a warning in the log plus a Sentry breadcrumb, the same answer
+    /// <c>SessionSampleWriter</c> gives for the rows it refuses. The count reaches the Log Summary
+    /// flyout as "Refused readings", through the next <see cref="DeviceMessage.RefusedReadings"/>
+    /// (#334). Otherwise what the user sees is the absence of the symptom — the Average stays a
+    /// number, and a channel whose readings are unusable stops updating rather than showing NaN.
     /// </para>
     /// </remarks>
     private void ReportNonFiniteReading(AnalogChannel channel, double value)
     {
         var occurrence = _nonFiniteReadingCounts.AddOrUpdate(
             channel.Index, 1L, static (_, previous) => previous + 1);
+        Interlocked.Increment(ref _unreportedRefusedReadings);
 
         if (!IsReportedDiscardOccurrence(occurrence))
         {

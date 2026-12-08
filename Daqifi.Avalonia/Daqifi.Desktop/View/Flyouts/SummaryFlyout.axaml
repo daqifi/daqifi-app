@@ -14,7 +14,7 @@
         (hal: flyout_host). MahApps Flyout chrome lives on the host.
 
         Compiled bindings (#327). The root declares x:DataType + x:CompileBindings, which puts
-        all 29 bindings in front of the XAML compiler; before that they resolved by reflection,
+        all 32 bindings in front of the XAML compiler; before that they resolved by reflection,
         so a renamed member rendered blank and every head still built green. The declared type
         is DaqifiViewModel because this pane has no DataContext of its own — MainWindow hosts it
         in the shared SplitView pane and it meets whatever the window is bound to.
@@ -163,7 +163,7 @@
                     <StackPanel>
                         <TextBlock Text="{Binding Title}" Classes="drawerSectionLabel"/>
                         <Grid ColumnDefinitions="Auto,*,*,*"
-                              RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto"
+                              RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
                               ColumnSpacing="8" RowSpacing="8">
                             <TextBlock Grid.Row="0" Grid.Column="0" Classes="cellHeader" Text="Updated"/>
                             <TextBlock Grid.Row="0" Grid.Column="1" Grid.ColumnSpan="3" Classes="cell"
@@ -186,17 +186,35 @@
                             <TextBlock Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="3" Classes="cell"
                                        Text="{Binding StatusList}" TextAlignment="Right"/>
 
-                            <TextBlock Grid.Row="4" Grid.Column="1" Classes="cellHeader" Text="Min" TextAlignment="Right"/>
-                            <TextBlock Grid.Row="4" Grid.Column="2" Classes="cellHeader" Text="Avg" TextAlignment="Right"/>
-                            <TextBlock Grid.Row="4" Grid.Column="3" Classes="cellHeader" Text="Max" TextAlignment="Right"/>
+                            <!-- What the live path lost (#334): the counters Core's live-to-CSV
+                                 recording reports, for the app's own live path. Out of order is a
+                                 channel row below. -->
+                            <TextBlock Grid.Row="4" Grid.Column="0" Classes="cellHeader" Text="Stream gaps"
+                                       ToolTip.Tip="Times the device sent no frames. Their samples are missing from the live graph and from the recording."/>
+                            <TextBlock Grid.Row="4" Grid.Column="1" Grid.ColumnSpan="3" Classes="cell"
+                                       Text="{Binding StreamGapCount}" TextAlignment="Right"/>
 
-                            <TextBlock Grid.Row="5" Grid.Column="0" Classes="cellHeader" Text="Latency (ms)"
+                            <TextBlock Grid.Row="5" Grid.Column="0" Classes="cellHeader" Text="Gap interval (s)"
+                                       ToolTip.Tip="The time between the last frame before each stream gap and the first frame after it, added together. It includes one normal sample period per gap, so it is a little longer than the samples that are missing."/>
+                            <TextBlock Grid.Row="5" Grid.Column="1" Grid.ColumnSpan="3" Classes="cell"
+                                       Text="{Binding StreamGapTime.TotalSeconds, StringFormat=F3}" TextAlignment="Right"/>
+
+                            <TextBlock Grid.Row="6" Grid.Column="0" Classes="cellHeader" Text="Refused readings"
+                                       ToolTip.Tip="Analog readings that were not a number (NaN or infinity). The app did not graph or record them."/>
+                            <TextBlock Grid.Row="6" Grid.Column="1" Grid.ColumnSpan="3" Classes="cell"
+                                       Text="{Binding RefusedReadingCount}" TextAlignment="Right"/>
+
+                            <TextBlock Grid.Row="7" Grid.Column="1" Classes="cellHeader" Text="Min" TextAlignment="Right"/>
+                            <TextBlock Grid.Row="7" Grid.Column="2" Classes="cellHeader" Text="Avg" TextAlignment="Right"/>
+                            <TextBlock Grid.Row="7" Grid.Column="3" Classes="cellHeader" Text="Max" TextAlignment="Right"/>
+
+                            <TextBlock Grid.Row="8" Grid.Column="0" Classes="cellHeader" Text="Latency (ms)"
                                        ToolTip.Tip="How far behind the device's own account of when a sample was taken the host was when it saw it. Negative means the device clock is running ahead of the host's."/>
-                            <TextBlock Grid.Row="5" Grid.Column="1" Classes="cell"
+                            <TextBlock Grid.Row="8" Grid.Column="1" Classes="cell"
                                        Text="{Binding Snapshot.MinimumLatency.TotalMilliseconds}" TextAlignment="Right"/>
-                            <TextBlock Grid.Row="5" Grid.Column="2" Classes="cell"
+                            <TextBlock Grid.Row="8" Grid.Column="2" Classes="cell"
                                        Text="{Binding Snapshot.MeanLatency.TotalMilliseconds}" TextAlignment="Right"/>
-                            <TextBlock Grid.Row="5" Grid.Column="3" Classes="cell"
+                            <TextBlock Grid.Row="8" Grid.Column="3" Classes="cell"
                                        Text="{Binding Snapshot.MaximumLatency.TotalMilliseconds}" TextAlignment="Right"/>
                         </Grid>
                     </StackPanel>
