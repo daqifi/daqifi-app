@@ -74,7 +74,8 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
     /// replace it by reflection (not <c>readonly</c>, because reflection may refuse an init-only
     /// field). The same seam, in the same shape, as <c>ConnectionDialogViewModel._marshalToUiThread</c>
     /// and <c>ConnectionManager._postToUiThread</c>; deliberately private and per-class rather than a
-    /// shared type, so it cannot collide with another one (#268).
+    /// shared type, so it cannot collide with another one (#268). HeadlessBench's LOGGED-KEYS/enter
+    /// check also wraps it, to hold a session load open while it presses Enter again (#956).
     ///
     /// <para>The seam is not cosmetic. Outside a running Avalonia application <c>Dispatcher.UIThread</c>
     /// binds itself to whichever thread touches it FIRST and nothing ever pumps it, so a blocking
