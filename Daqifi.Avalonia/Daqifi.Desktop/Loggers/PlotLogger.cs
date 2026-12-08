@@ -146,13 +146,16 @@ public partial class PlotLogger : ObservableObject, ILogger
     #region Render cadence
     /// <summary>
     /// Minimum time between live-plot redraws while something has changed, in milliseconds. The render
-    /// timer ticks every 16 ms, so a 40 ms minimum lands on every third tick: about 48 ms apart, or 20
-    /// frames a second, the rate the mobile plot already draws at. (A 50 ms minimum would land on every
-    /// fourth tick, about 15 fps.) Upstream WPF redrew once a second, which made the trace step visibly.
+    /// timer ticks every 16 ms, so a 24 ms minimum lands on every second tick: about 32 ms apart, or 30
+    /// frames a second (issue #944; 40 ms gave every third tick, about 20 fps). 24 ms is between two tick
+    /// multiples on purpose: the timer restarts only after its handler returns and has jitter, so the
+    /// second tick comes 32 to 34 ms after the last redraw. A 33 ms floor would catch it only some of the
+    /// time and the frames would judder, and 16 ms would miss every tick that jitter brings in early.
+    /// Upstream WPF redrew once a second, which made the trace step visibly.
     /// The per-pixel decimation <see cref="AddChannelSeries"/> turns on caps the geometry each redraw
     /// draws; transforming the buffered points to screen space still scales with how many there are.
     /// </summary>
-    internal const long REDRAW_INTERVAL_MS = 40;
+    internal const long REDRAW_INTERVAL_MS = 24;
 
     /// <summary>
     /// How often <see cref="PlotStatsSummary"/> and the once-a-minute QA breadcrumb are recomputed, in
@@ -206,7 +209,7 @@ public partial class PlotLogger : ObservableObject, ILogger
     /// How many times its own cost a redraw waits before the next one (issue #595). A redraw that
     /// costs the UI thread C milliseconds is followed by at least 3C of other work, so the live plot
     /// takes at most about a third of the UI thread and input, layout and the other panes stay
-    /// responsive. Below about 13 ms a redraw, <see cref="REDRAW_INTERVAL_MS"/> still sets the pace.
+    /// responsive. Below about 8 ms a redraw, <see cref="REDRAW_INTERVAL_MS"/> still sets the pace.
     /// </summary>
     internal const long REDRAW_COST_FACTOR = 3;
 
