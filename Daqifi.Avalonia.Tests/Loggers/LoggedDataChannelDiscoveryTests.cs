@@ -671,7 +671,7 @@ public sealed class LoggedDataChannelDiscoveryTests : IDisposable
     {
         // No channel has half of the segments, so the seek windows overlapped (a deep zoom or a short
         // session). The connection is not open: a query would throw.
-        using var connection = new SqliteConnection("Data Source=:memory:");
+        using var connection = new SqliteConnection(TestDatabase.ConnectionString(Path.Combine(_directory, "DAQiFiDatabase.db")));
         var points = new Dictionary<(string deviceSerial, string channelName), List<DataPoint>>
         {
             [("S1", "AI0")] = Enumerable.Range(0, 999).Select(i => new DataPoint(i, 1)).ToList(),
