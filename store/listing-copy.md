@@ -114,8 +114,8 @@ the one source text for the policy.
 
 | File | Notes |
 |---|---|
-| `play-icon-512.png` | 512x512, fully opaque as Play requires. Device glyph on brand blue. |
-| `play-feature-graphic-1024x500.png` | Brand-blue gradient, device glyph, wordmark, tagline. **Repaired here** — the inherited version had the tagline truncated at the canvas edge ("Record to your p"). The band was repainted by interpolating the gradient from the clean rows above and below, and the text redrawn at 21px so it fits with a symmetric right margin. |
+| `play-icon-512.png` | 512x512, RGB with no alpha (Play refuses alpha). The DAQIFI wordmark with its blue traces over the brand wave, with no "Data Acquisition" tagline: the same art as the Android launcher icon. Copied without change from daqifi-design-tokens `assets/app-icons/platform/android/play-store-icon-512.png` (generator commit `9182a97`). Do not edit it here: change the generator and copy the file again. On Play since 2026-12-08 (sent for review that day). Before that, Play showed a placeholder (a white square on blue) from 2026-08-13, and this file was an older generator output that still had the tagline. |
+| `play-feature-graphic-1024x500.png` | **Out of date:** its device glyph is the old placeholder icon (a white square on blue), not the icon above. The generator makes no banner. Brand-blue gradient, device glyph, wordmark, tagline. **Repaired here** — the inherited version had the tagline truncated at the canvas edge ("Record to your p"). The band was repainted by interpolating the gradient from the clean rows above and below, and the text redrawn at 21px so it fits with a symmetric right margin. |
 | `screenshot-01-live-plot.png` | **Hero shot.** Three analog inputs (AI0/AI2/AI4) stream at 10 Hz. Three phase-staggered sine waves, live voltage readouts, "2,418 samples acquired". |
 | `screenshot-02-live-plot-detail.png` | The same view at 100 Hz. More cycles on screen, "13,254 samples acquired". |
 | `screenshot-03-channel-config.png` | Channel selection (AI0/AI2/AI4), the 100 Hz sample rate and the "Record to APP LOGS" switch. |
