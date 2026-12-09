@@ -18,38 +18,40 @@ Apple's rules for this case (read on 2026-12-01):
 
 ```mermaid
 flowchart TD
-  E[Multicast entitlement approved<br/>requested 2026-12-01<br/>build carries it] --> V[Film the demo video<br/>on a physical iPhone]
-  P[Privacy policy update published<br/>done 2026-12-01] --> S
-  V --> F[Fill the placeholders in the notes]
-  F --> S[Enter App Review Information<br/>attach the video]
-  Sh[Screenshots uploaded] --> S
-  S --> R[Add for Review]
+  E[Multicast entitlement approved<br/>build 4.0.2 1 carries it] --> V[Demo video filmed<br/>iPhone 17 Pro, 2026-12-08]
+  P[Privacy policy update published<br/>2026-12-01] --> S
+  V --> F[Notes filled<br/>to match the video]
+  F --> S[App Review Information entered<br/>video attached]
+  Sh[Screenshots uploaded<br/>4 iPhone, 3 iPad] --> S
+  S --> R[Submitted for review<br/>2026-12-09, manual release]
 ```
 
 ## Before you submit
 
-| # | Item | Why | State on 2026-12-01 |
+| # | Item | Why | State on 2026-12-09 |
 |---|---|---|---|
-| 1 | The multicast entitlement is approved, and the build that goes to review carries it (`apple-multicast-entitlement-request.md`, daqifi-app#104). | Without it, "Scan for devices" finds nothing on a real iPhone. The video must show the scan, and the notes and the description say that the app finds devices. | Requested by the Account Holder on 2026-12-01. Apple has not answered yet. |
+| 1 | The multicast entitlement is approved, and the build that goes to review carries it (`apple-multicast-entitlement-request.md`, daqifi-app#104). | Without it, "Scan for devices" finds nothing on a real iPhone. The video must show the scan, and the notes and the description say that the app finds devices. | Approved. Build 4.0.2 (1) carries it. On 2026-12-05 the scan on a physical iPhone found two Nyquist devices in about 3 seconds. |
 | 2 | The privacy policy update is published (daqifi-wp#28). | Before the update, the live policy called an error report "anonymous". The App Privacy answers and the description say that a report carries an installation ID and, when a device is connected, its serial number. Guideline 5.1.1 requires the privacy policy to identify the data that the app collects. | Done: the live policy describes the installation ID and the serial number since 2026-12-01 (checked on the page). |
-| 3 | The screenshots in `store/ios/` are uploaded. | A version without screenshots cannot be submitted. | Not uploaded. |
-| 4 | The build is from `main` with the iOS 15 minimum (daqifi-app#750) and the Live Graph layout (daqifi-app#742). | Earlier builds are refused at upload (ITMS-90475) or do not match the screenshots. | Both are merged (#742 on 2026-11-30, #750 on 2026-12-01). Check that the build you submit was made from `main` at or after #750. |
-| 5 | Decide about "iPhone and iPad Apps on Apple Silicon Macs" and "Apple Vision Pro" availability. | App Store Connect turned both on by default. Nobody has run the app on either. | Open. Test the app on each, or turn it off in Pricing and Availability. |
-| 6 | Fill the placeholders in the notes (the `[...]` text). | The notes must name the video's iPhone, the firmware and the tested devices. | Open. |
+| 3 | The screenshots in `store/ios/` are uploaded. | A version without screenshots cannot be submitted. | Done on 2026-12-09: 4 iPhone and 3 iPad screenshots. App Store Connect's iPhone slot now takes only the 6.1-inch and 6.3-inch sizes (for example 1206 x 2622). The 6.9-inch files in `store/ios/` were scaled to 1206 x 2622 for the upload (`ffmpeg -i in.png -vf scale=1206:2622:flags=lanczos -pix_fmt rgb24 out.png`). The iPad files were uploaded without change. |
+| 4 | The build is from `main` with the iOS 15 minimum (daqifi-app#750) and the Live Graph layout (daqifi-app#742). | Earlier builds are refused at upload (ITMS-90475) or do not match the screenshots. | Done. Build 4.0.2 (1) was submitted. |
+| 5 | Decide about "iPhone and iPad Apps on Apple Silicon Macs" and "Apple Vision Pro" availability. | App Store Connect turned both on by default. Nobody has run the app on either. | Decided on 2026-12-09: Apple Silicon Macs on (the team uses Apple silicon Macs), Apple Vision Pro off. |
+| 6 | Fill the placeholders in the notes (the `[...]` text). | The notes must name the video's iPhone, the firmware and the tested devices. | Done on 2026-12-09. The notes below are the submitted text. |
 
 ## App Review Information fields
 
 | Field | Value |
 |---|---|
-| Sign-in required | Off (already set on 2026-12-01). There is no account. |
+| Sign-in required | Off (set on 2026-12-01). There is no account. |
 | Contact first and last name, phone, email | A person who can answer App Review's messages and calls quickly during the review. Write the phone number with the plus sign and the country code. Enter these only in App Store Connect: this repository is public. |
 | Notes | The text below. |
-| Attachment | The demo video (see the shot list). |
+| Attachment | The demo video (see "Demo video"). |
+| App Store version release | Manually release this version. After approval, release the version by hand. |
 
-## Notes (paste-ready)
+## Notes (as submitted)
 
-Replace each `[...]` before you paste. The text is 3023 bytes as written and about 3100 bytes when
-filled, under the 4000-byte limit. It is plain ASCII, so the byte count is the character count.
+This is the text that was submitted with 4.0.2 (1) on 2026-12-09. It is 3340 bytes, under the
+4000-byte limit. It is plain ASCII, so the byte count is the character count. For a new version,
+change "DEMO VIDEO" if the video changes, and change "TESTED ON" to the devices that you tested.
 
 ```text
 DAQiFi is the companion app for DAQiFi Nyquist data-acquisition hardware. A Nyquist is a battery-powered measurement instrument with analog and digital inputs. The app connects to it over the local Wi-Fi network. Without a Nyquist on the same network, the app cannot read data, and a new installation shows empty screens.
@@ -61,7 +63,7 @@ REGIONS
 The app has the same features and content in all regions. It is not offered in China mainland.
 
 DEMO VIDEO
-The attached video shows the app on a physical [iPhone model, iOS version] as it finds, connects to and reads a Nyquist 1 (firmware [version]). It was filmed with a camera, so the iPhone and the device are both in the frame. It shows steps 1 to 4 below and the live voltages in the Channels tab.
+The attached video was filmed with a camera, so the iPhone and the Nyquist are both in the frame. It shows the app on a physical iPhone 17 Pro (iOS 27.2.1) and a Nyquist 1 (firmware 3.9.1). The scan has found two Nyquist devices, and the list shows them. The user taps one to connect (step 2 below), selects AI0 at 100 Hz and taps "Start streaming" (step 3). A potentiometer is connected to AI0. When the user turns it, the AI0 trace follows it. Then the user stops the stream, sets 1000 Hz and streams again.
 
 HOW TO USE THE APP WITH A DEVICE
 1. Live Graph tab: tap "Scan for devices". The first time, iOS asks for Local Network access. The app needs it to find the device. Each Nyquist on the network appears in a list.
@@ -78,12 +80,13 @@ This is the expected behavior and not a defect:
 - Settings (CSV delimiter), Notifications and Help (opens daqifi.com/support) work.
 
 NETWORK USE
-The app uses the multicast networking entitlement only to find devices. While the user scans, it sends a short UDP broadcast query to port 30303 on the local subnet, and repeats it about every 4.5 seconds. A scan stops after 30 seconds, when the user taps Stop, when the app connects, or when the app goes to the background. All other device traffic is unicast TCP to the device that the user selected (port 9760 by default). 
+The app uses the multicast networking entitlement only to find devices. While the user scans, it sends a short UDP broadcast query to port 30303 on the local subnet, and repeats it about every 4.5 seconds. A scan stops after 30 seconds, when the user taps Stop, when the app connects, or when the app goes to the background. All other device traffic is unicast TCP to the device that the user selected (port 9760 by default).
+
 DATA
 Recordings stay on the device. There are no accounts, ads or tracking. When the app has an error, it sends an error report to our error-reporting provider (Sentry). The privacy policy describes it.
 
 TESTED ON
-[device models and iOS/iPadOS versions]
+iPhone 17 Pro, iOS 27.2.1 (physical device, with a Nyquist 1, firmware 3.9.1). The iPad layout was checked in the iOS Simulator (iPad 13-inch).
 
 Open source (MIT): github.com/daqifi/daqifi-app
 ```
@@ -95,6 +98,23 @@ simulator with no device on the network. The "NETWORK USE" paragraph must agree 
 `apple-multicast-entitlement-request.md`. Change both together.
 
 ## Demo video
+
+### The submitted video
+
+The video that was attached to 4.0.2 (1) is 60 seconds, 720 x 1280, filmed with a camera on
+2026-12-08 on an iPhone 17 Pro with iOS 27.2.1 and a Nyquist 1 with firmware 3.9.1. It shows:
+
+| Seconds | On camera |
+|---|---|
+| 0 to 6 | The scan list shows two Nyquist devices. The user taps one, and the app connects. |
+| 8 to 18 | The user selects only AI0 at 100 Hz and taps "Start streaming". |
+| 20 to 38 | The user turns a potentiometer on AI0. The AI0 trace follows it. |
+| 38 to 58 | The user stops the stream, sets 1000 Hz and streams again. |
+
+It does not show the tap on "Scan for devices", the Local Network prompt, recording or export.
+The notes say only what the video shows. The file is not in this repository, because the
+repository is public and the video shows a person. Keep it with the other private store assets.
+If you film again, use the shot list below.
 
 ### What Apple asks for
 
@@ -123,12 +143,12 @@ middle of a step.
 
 | Scene | On camera | Seconds |
 |---|---|---|
-| 1 | The Nyquist on, and the iPhone's Settings > Wi-Fi with the network name. | 10 |
+| 1 | The Nyquist on, and the iPhone's Settings > Wi-Fi with the network name. | 10 | | Approved. Build 4.0.2 (1) carries it. On 2026-12-05 the scan on a physical iPhone found two Nyquist devices in about 3 seconds. |
 | 2 | Open DAQiFi. Tap "Scan for devices". The Local Network prompt appears: tap Allow. The Nyquist appears in the list. | 20 |
-| 3 | Tap the Nyquist. The device bar shows its name. | 10 |
-| 4 | Set "Rate (Hz)", select AI0 and one or two more channels, and tap "Start streaming". | 15 |
-| 5 | Change the signal on AI0 (turn the potentiometer, or connect and disconnect the cell). The AI0 trace follows it. | 20 |
-| 6 | While the stream runs, open the Channels tab. Change the signal again: the AI0 voltage follows it. Go back to Live Graph. | 15 |
+| 3 | Tap the Nyquist. The device bar shows its name. | 10 | | Done on 2026-12-09: 4 iPhone and 3 iPad screenshots. App Store Connect's iPhone slot now takes only the 6.1-inch and 6.3-inch sizes (for example 1206 x 2622). The 6.9-inch files in `store/ios/` were scaled to 1206 x 2622 for the upload (`ffmpeg -i in.png -vf scale=1206:2622:flags=lanczos -pix_fmt rgb24 out.png`). The iPad files were uploaded without change. |
+| 4 | Set "Rate (Hz)", select AI0 and one or two more channels, and tap "Start streaming". | 15 | | Done. Build 4.0.2 (1) was submitted. |
+| 5 | Change the signal on AI0 (turn the potentiometer, or connect and disconnect the cell). The AI0 trace follows it. | 20 | | Decided on 2026-12-09: Apple Silicon Macs on (the team uses Apple silicon Macs), Apple Vision Pro off. |
+| 6 | While the stream runs, open the Channels tab. Change the signal again: the AI0 voltage follows it. Go back to Live Graph. | 15 | | Done on 2026-12-09. The notes below are the submitted text. |
 | 7 | Tap "Stop streaming". Turn on "Record to APP LOGS", tap "Start recording", change the signal again for about 10 s, then tap "Stop recording". "Stop recording" also stops the stream. | 25 |
 | 8 | Logged Data tab: the new session. Tap Export, select a folder in Files, save. Open the CSV in Files. | 30 |
 | 9 | Live Graph tab: tap DISCONNECT. | 5 |
