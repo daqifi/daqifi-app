@@ -36,6 +36,11 @@ namespace Daqifi.Desktop.Device.WiFiDevice;
 /// path found a device. Core does the same for its unicast queries: a broadcast that fails while a
 /// unicast query found a device gives a partial result, not an error (daqifi-core#1106).
 /// </para>
+/// <para>
+/// A reply without a usable TCP port (outside 1 to 65535, or none) is never offered, on any path:
+/// no connect could use its endpoint. Core 2.1.0 copies the port the board advertises into the
+/// reply as it is, so this check stays here until Core makes it.
+/// </para>
 /// Downstream-only: no upstream counterpart.
 /// </remarks>
 public sealed class RecentWifiDeviceFinder : IDeviceFinder
@@ -153,13 +158,13 @@ public sealed class RecentWifiDeviceFinder : IDeviceFinder
 
     /// <summary>
     /// The broadcast pass's results, then each mDNS reply that is not the <see cref="SameDevice"/> as
-    /// an earlier result.
+    /// an earlier result. A reply without a <see cref="HasUsablePort"/> is left out.
     /// </summary>
     internal static IReadOnlyList<IDeviceInfo> Merge(
         IReadOnlyList<IDeviceInfo> broadcastResults, IEnumerable<IDeviceInfo> otherResults)
     {
-        var merged = new List<IDeviceInfo>(broadcastResults);
-        foreach (var reply in otherResults)
+        var merged = broadcastResults.Where(HasUsablePort).ToList();
+        foreach (var reply in otherResults.Where(HasUsablePort))
         {
             if (!merged.Any(found => SameDevice(found, reply)))
             {
@@ -213,9 +218,17 @@ public sealed class RecentWifiDeviceFinder : IDeviceFinder
 
     private void OnDeviceDiscovered(object? sender, DeviceDiscoveredEventArgs e) => Announce(e.DeviceInfo);
 
-    /// <summary>Raises <see cref="DeviceDiscovered"/> once per device (<see cref="SameDevice"/>) in a pass.</summary>
+    /// <summary>
+    /// Raises <see cref="DeviceDiscovered"/> once per device (<see cref="SameDevice"/>) in a pass, and
+    /// never for a device without a <see cref="HasUsablePort"/>.
+    /// </summary>
     private void Announce(IDeviceInfo device)
     {
+        if (!HasUsablePort(device))
+        {
+            return;
+        }
+
         lock (_announced)
         {
             if (_announced.Any(earlier => SameDevice(earlier, device)))
@@ -229,6 +242,12 @@ public sealed class RecentWifiDeviceFinder : IDeviceFinder
             DeviceDiscovered?.Invoke(this, new DeviceDiscoveredEventArgs(device));
         }
     }
+
+    /// <summary>
+    /// Whether a connect could use the reply's TCP port: 1 to 65535. The unicast parser that Core's
+    /// <see cref="WifiDeviceFinder.UnicastTargets"/> replaced made the same check.
+    /// </summary>
+    private static bool HasUsablePort(IDeviceInfo device) => device.Port is >= 1 and <= 65535;
 
     /// <summary>
     /// Whether two replies are from one board: the same serial number. A broadcast reply always has

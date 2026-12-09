@@ -149,6 +149,37 @@ public sealed class RecentWifiDeviceDiscoveryTests : IDisposable
         Assert.Empty(Assert.Single(broadcast.TargetsByPass));
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    [InlineData(65536)]
+    [InlineData(null)]
+    public async Task A_unicast_reply_without_a_usable_port_is_not_offered(int? port)
+    {
+        // Core 2.1.0 copies the advertised port into the reply as it is. A board that reports port 0
+        // must not show as connectable: no connect could use that endpoint.
+        var announced = new List<IDeviceInfo>();
+        using var finder = new RecentWifiDeviceFinder(new UnicastOnlyFinder(WithPort(Board, port)), [Recent]);
+        finder.DeviceDiscovered += (_, e) => announced.Add(e.DeviceInfo);
+
+        Assert.Empty(await finder.DiscoverAsync(TimeSpan.FromMilliseconds(50)));
+        Assert.Empty(announced);
+    }
+
+    [Fact]
+    public async Task A_broadcast_reply_without_a_usable_port_is_not_offered_and_a_usable_one_is()
+    {
+        var noPort = WithPort(Board, 0);
+        var lowest = new DeviceInfo { Name = "low", SerialNumber = "1", IpAddress = IPAddress.Parse("192.168.1.41"), Port = 1, ConnectionType = ConnectionType.Wifi };
+        var highest = new DeviceInfo { Name = "high", SerialNumber = "2", IpAddress = IPAddress.Parse("192.168.1.42"), Port = 65535, ConnectionType = ConnectionType.Wifi };
+        var announced = new List<IDeviceInfo>();
+        using var finder = new RecentWifiDeviceFinder(new BroadcastFinder(noPort, lowest, highest), []);
+        finder.DeviceDiscovered += (_, e) => announced.Add(e.DeviceInfo);
+
+        Assert.Equal([lowest, highest], await finder.DiscoverAsync(TimeSpan.FromMilliseconds(50)));
+        Assert.Equal([lowest, highest], announced);
+    }
+
     // ---- The desktop connect dialog -----------------------------------------------------------------
 
     [Fact]
@@ -294,6 +325,28 @@ public sealed class RecentWifiDeviceDiscoveryTests : IDisposable
         var field = typeof(ConnectionDialogViewModel).GetField(fieldName, BindingFlags.Instance | BindingFlags.NonPublic);
         Assert.NotNull(field);
         field.SetValue(viewModel, value);
+    }
+
+    private static DeviceInfo WithPort(IDeviceInfo device, int? port) => new()
+    {
+        Name = device.Name,
+        SerialNumber = device.SerialNumber,
+        FirmwareVersion = device.FirmwareVersion,
+        IpAddress = device.IpAddress,
+        MacAddress = device.MacAddress,
+        Port = port,
+        Type = device.Type,
+        ConnectionType = device.ConnectionType,
+    };
+
+    /// <summary>A broadcast pass that announces and returns the given replies, as Core's finder does.</summary>
+    private sealed class BroadcastFinder(params IDeviceInfo[] replies) : WifiDeviceFinder
+    {
+        protected override Task<IReadOnlyList<IDeviceInfo>> RunPassAsync(CancellationToken cancellationToken)
+        {
+            foreach (var reply in replies) { OnDeviceDiscovered(reply); }
+            return Task.FromResult<IReadOnlyList<IDeviceInfo>>(replies);
+        }
     }
 
     /// <summary>
