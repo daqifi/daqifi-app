@@ -2784,14 +2784,20 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// <summary>
     /// How long a wait for a parked channel enable or disable lasts. Generous on purpose: the
     /// operation it waits behind can be an SD card download, which takes minutes. Core raises
-    /// nothing for a command it dropped or the device refused, so the wait must end some time.
+    /// nothing for a command the device refused, so the wait must end some time.
     /// </summary>
     private static readonly TimeSpan ParkedChannelChangeWindow = TimeSpan.FromMinutes(10);
 
     /// <summary>
+    /// How often an open wait for parked channel changes looks at the state Core recorded, once
+    /// Core has dropped a parked command (<see cref="ReconcileAfterDroppedSends"/>).
+    /// </summary>
+    private static readonly TimeSpan ParkedChannelChangeCheckInterval = TimeSpan.FromSeconds(1);
+
+    /// <summary>
     /// For each Core channel, the enabled states that Core has yet to record, in send order. Each
     /// entry is a real change: it differs from the entry before it, or from the recorded state for
-    /// the first entry. Guarded by itself, with <see cref="_channelChangesSent"/>.
+    /// the first entry. Guarded by itself, with the other <c>_channelChange*</c> fields.
     /// </summary>
     private readonly Dictionary<Daqifi.Core.Channel.IChannel, Queue<bool>> _channelChangesInFlight = [];
 
@@ -2799,6 +2805,12 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// Completes when <see cref="_channelChangesInFlight"/> becomes empty; null while it is empty.
     /// </summary>
     private TaskCompletionSource? _channelChangesSent;
+
+    /// <summary>The timer of the open wait: its time limit, and its check after dropped sends.</summary>
+    private System.Threading.Timer? _channelChangeTimer;
+
+    /// <summary>Core's <c>DroppedDeferredSendCount</c> when the open wait started.</summary>
+    private long _channelChangeDroppedSendsAtStart;
 
     /// <summary>
     /// Completes when every channel enable or disable that Core parked behind another operation has
@@ -2863,10 +2875,12 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             if (_channelChangesInFlight.Count > 0 && _channelChangesSent == null)
             {
                 var wait = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var startedAt = System.Diagnostics.Stopwatch.GetTimestamp();
                 _channelChangesSent = wait;
-                _ = Task.Delay(ParkedChannelChangeWindow).ContinueWith(
-                    _ => EndChannelChangeWait(wait), CancellationToken.None,
-                    TaskContinuationOptions.None, TaskScheduler.Default);
+                _channelChangeDroppedSendsAtStart = _coreDevice?.DroppedDeferredSendCount ?? 0;
+                _channelChangeTimer = new System.Threading.Timer(
+                    _ => CheckChannelChangeWait(wait, startedAt), null,
+                    ParkedChannelChangeCheckInterval, ParkedChannelChangeCheckInterval);
             }
         }
     }
@@ -2879,19 +2893,84 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     {
         lock (_channelChangesInFlight)
         {
-            if (!_channelChangesInFlight.TryGetValue(coreChannel, out var outstanding)
-                || !outstanding.TryPeek(out var oldest)
-                || oldest != isEnabled)
+            if (_channelChangesInFlight.TryGetValue(coreChannel, out var outstanding)
+                && outstanding.TryPeek(out var oldest)
+                && oldest == isEnabled)
+            {
+                outstanding.Dequeue();
+                if (outstanding.Count == 0)
+                {
+                    _channelChangesInFlight.Remove(coreChannel);
+                }
+            }
+
+            ReconcileAfterDroppedSends();
+            if (_channelChangesInFlight.Count == 0)
+            {
+                EndChannelChangeWait(onlyThisWait: null);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The timer of the open wait: gives up at <see cref="ParkedChannelChangeWindow"/>, and
+    /// otherwise looks for changes that went out with no event to count (see
+    /// <see cref="ReconcileAfterDroppedSends"/>).
+    /// </summary>
+    private void CheckChannelChangeWait(TaskCompletionSource wait, long startedAt)
+    {
+        lock (_channelChangesInFlight)
+        {
+            if (!ReferenceEquals(_channelChangesSent, wait))
             {
                 return;
             }
 
-            outstanding.Dequeue();
-            if (outstanding.Count == 0
-                && _channelChangesInFlight.Remove(coreChannel)
-                && _channelChangesInFlight.Count == 0)
+            if (System.Diagnostics.Stopwatch.GetElapsedTime(startedAt) < ParkedChannelChangeWindow)
             {
-                EndChannelChangeWait(onlyThisWait: null);
+                ReconcileAfterDroppedSends();
+                if (_channelChangesInFlight.Count > 0)
+                {
+                    return;
+                }
+            }
+
+            EndChannelChangeWait(wait);
+        }
+    }
+
+    /// <summary>
+    /// When Core dropped parked commands during the open wait, takes each channel that reads the
+    /// state last asked for as done. Called under the lock.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Core keeps at most 1,024 parked commands and drops the oldest past that
+    /// (<c>DaqifiDevice.DefaultMaximumDeferredSends</c>). It raises nothing for a dropped command,
+    /// and a later request can then change nothing, so it raises nothing either. The count of
+    /// events no longer matches the requests, and a wait that counted them would run to its time
+    /// limit after the last request went out (second review of PR #971).
+    /// </para>
+    /// <para>
+    /// The recorded state is the only check left, and Core 2.1.0 has no public signal that its
+    /// parked commands have all gone out. So after a drop, a channel that reads its last requested
+    /// state between two batches of the replay ends the wait early. Without a drop the count
+    /// above is exact.
+    /// </para>
+    /// </remarks>
+    private void ReconcileAfterDroppedSends()
+    {
+        if (_channelChangesInFlight.Count == 0
+            || (_coreDevice?.DroppedDeferredSendCount ?? 0) <= _channelChangeDroppedSendsAtStart)
+        {
+            return;
+        }
+
+        foreach (var (coreChannel, outstanding) in _channelChangesInFlight.ToList())
+        {
+            if (coreChannel.IsEnabled == outstanding.Last())
+            {
+                _channelChangesInFlight.Remove(coreChannel);
             }
         }
     }
@@ -2913,6 +2992,8 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
             _channelChangesInFlight.Clear();
             _channelChangesSent = null;
+            _channelChangeTimer?.Dispose();
+            _channelChangeTimer = null;
             wait.TrySetResult();
         }
     }

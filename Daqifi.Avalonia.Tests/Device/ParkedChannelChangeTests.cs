@@ -488,6 +488,73 @@ public sealed class ParkedChannelChangeTests
     }
 
     /// <summary>
+    /// Second review of PR #971: Core keeps at most 1,024 parked commands and drops the oldest.
+    /// Here it drops the first enable and the disable of AI0, so they raise nothing. The wait
+    /// must still end when the last enable goes out, not at its ten-minute limit.
+    /// </summary>
+    [Fact]
+    public async Task The_wait_ends_when_the_last_enable_goes_out_after_Core_dropped_earlier_changes()
+    {
+        using var device = new CoreBackedBenchDevice(analogInputs: 1, digitalChannels: 1);
+        var ai0 = device.AddAnalogInput(0, "AI0");
+        var dio = device.AddDigitalChannel(0, "DIO0");
+
+        var releaseTheDevice = await HoldTheDeviceAsync(device);
+        device.AddChannel(ai0);
+        device.RemoveAllChannels();
+        for (var i = 0; i < 1025; i++)
+        {
+            device.SetChannelOutputValue(dio, i % 2);   // overflows the backlog
+        }
+
+        device.AddChannels([ai0]);
+        var wait = device.WhenChannelChangesSentAsync();
+        Assert.True(device.Core.DroppedDeferredSendCount > 0, "Core dropped no parked command.");
+        Assert.False(ai0.IsActive, "The enable went out at once, so nothing was parked.");
+
+        await releaseTheDevice();
+        Assert.True(SpinWait.SpinUntil(() => ai0.IsActive, Patience), "The last enable never went out.");
+        await wait.WaitAsync(Patience);
+        Assert.Equal("1", device.LastAdcMask());
+    }
+
+    /// <summary>
+    /// As above, with AI0 on at the start. Core drops the parked disable, so the last enable
+    /// changes nothing and raises nothing. With no event to count, the wait must still end soon
+    /// after the drop, because AI0 reads the state last asked for.
+    /// </summary>
+    [Fact]
+    public async Task The_wait_ends_when_Core_dropped_a_disable_that_the_last_enable_undoes()
+    {
+        using var device = new CoreBackedBenchDevice(analogInputs: 1, digitalChannels: 1);
+        var ai0 = device.AddAnalogInput(0, "AI0");
+        var dio = device.AddDigitalChannel(0, "DIO0");
+        device.AddChannel(ai0);
+        Assert.True(ai0.IsActive);
+
+        var releaseTheDevice = await HoldTheDeviceAsync(device);
+        try
+        {
+            device.RemoveAllChannels();
+            for (var i = 0; i < 1025; i++)
+            {
+                device.SetChannelOutputValue(dio, i % 2);   // overflows the backlog
+            }
+
+            device.AddChannels([ai0]);
+            var wait = device.WhenChannelChangesSentAsync();
+            Assert.True(device.Core.DroppedDeferredSendCount > 0, "Core dropped no parked command.");
+
+            await wait.WaitAsync(Patience);
+            Assert.True(ai0.IsActive);
+        }
+        finally
+        {
+            await releaseTheDevice();
+        }
+    }
+
+    /// <summary>
     /// Starts an exclusive operation that waits for the device behind whatever holds it now, and
     /// returns at once. <c>Holding</c> completes once it has the device; <c>Release</c> ends it.
     /// </summary>
