@@ -209,11 +209,9 @@ public sealed class SdCardImportNaNTests : IDisposable
         Assert.True(result.SessionPersisted);
         Assert.Equal(6, result.SamplesImported);
 
-        // No NaN sentence; only the notes for a file with no record and no device: its values are
-        // raw counts (#801), and nothing names its channels (#777).
-        Assert.Equal(
-            $"{SdCardSessionImporter.CalibrationUnknownRawCounts} {SdCardSessionImporter.AnalogNamesByPosition}",
-            result.OutcomeGuidance);
+        // No NaN sentence; only the note for a file with no device: its values are raw counts
+        // (#801). The CSV header names its channels (ain0, ain1), and Core reports them (#777).
+        Assert.Equal(SdCardSessionImporter.CalibrationUnknownRawCounts, result.OutcomeGuidance);
 
         var stored = StoredValues(result.Session.ID);
         Assert.Contains(double.PositiveInfinity, stored);
@@ -240,7 +238,7 @@ public sealed class SdCardImportNaNTests : IDisposable
         {
             ct.ThrowIfCancellationRequested();
             var value = nanAt?.Contains(i) == true ? double.NaN : ValueOf(i);
-            yield return new SdCardLogEntry { Timestamp = SampleBase.AddMilliseconds(i), AnalogValues = [value], DigitalData = 0u, AnalogTimestamps = null };
+            yield return new SdCardLogEntry { Timestamp = SampleBase.AddMilliseconds(i), AnalogValues = [value], DigitalData = 0u, AnalogTimestamps = null, SourceAnalogValueUnit = SdCardAnalogValueUnit.Volts };
             await Task.Yield();
         }
     }

@@ -184,7 +184,8 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
     public async Task WiFi_on_an_affected_firmware_opens_no_picker()
     {
         var device = Usb(ConnectionType.Wifi);
-        device.DeviceVersion = DeviceLogsViewModel.LastFirmwareWithWifiSdDefect;
+        device.DeviceVersion = DeviceLogsWifiFirmwareGateTests.AffectedFirmware;
+        device.SupportsSdOverWifi = false;
         var vm = await OpenPane(expectListing: false);
         vm.DeviceFiles.Add(new SdCardFile { FileName = TheFile });
         vm.PickCsvFile = name => Pick(name, Path.Combine(_directory, "never.csv"));

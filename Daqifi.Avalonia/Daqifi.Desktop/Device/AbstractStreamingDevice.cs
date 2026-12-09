@@ -2225,9 +2225,10 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             using var busyDeadline = new CancellationTokenSource(CapabilityRefreshTimeout);
 
             // Channel switches Core parked behind another operation go out first, so the log starts
-            // with the channels the user selected (review of PR #706). Core 2.0's start logs the
+            // with the channels the user selected (review of PR #706). Core's start logs the
             // channels the device has enabled and sends no selection of its own; the analog set is
-            // Core's, kept in step by its enable commands, which go out in order.
+            // Core's, kept in step by its enable commands, which go out in order. Core 2.1.0 also
+            // sets the digital port enable from its digital set (daqifi-core#1100).
             SettleParkedCommands(coreDevice, busyDeadline);
 
             // Against the ceiling in force now, not the one in force when the rate was chosen.
@@ -2237,24 +2238,17 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             // above says nothing about. A start over that cap is refused, not clamped (#272).
             HoldRateToCurrentConfigurationCap(coreDevice, busyDeadline);
 
-            // The digital port enable is still sent here, from Core's settled channel set. Core
-            // records digital channels it enabled, but nothing reads the port enable back from the
-            // device, which keeps one from an earlier session. After the cap step, not before: that
-            // step can refuse the start (#547), and a refused start must not change the device.
-            // The firmware's current cap counts analog channels only, so the DIO state does not
-            // change the cap read above.
-            var logChannels = EnabledLogChannels(coreDevice.GetChannelsSnapshot());
-            SendMessage(logChannels.Digital.Count > 0
-                ? ScpiMessageProducer.EnableDioPorts
-                : ScpiMessageProducer.DisableDioPorts);
-
             // The Core package resumes StartSdCardLoggingAsync continuations on the caller's
             // synchronization context. Running it on the thread pool prevents UI deadlocks.
             var recording = Task.Run(() => coreDevice.StartSdCardLoggingAsync(format: SdCardLogFormat)).GetAwaiter().GetResult();
 
-            // The log does not say which channels it holds, so the import reads them back from
-            // here by the file name the device gave the log (#777).
-            SdCardLogChannelStore.Default.Record(DeviceSerialNo, recording.FileName, logChannels);
+            // The log does not say which channels it holds (daqifi-nyquist-firmware#1377), so the
+            // import reads them back from here by the file name the device gave the log (#777).
+            // Core reports the set the log started with (daqifi-core#1100).
+            SdCardLogChannelStore.Default.Record(
+                DeviceSerialNo,
+                recording.FileName,
+                new SdCardLogChannels(recording.AnalogChannelNumbers, recording.DigitalChannelNumbers));
 
             IsLoggingToSdCard = coreDevice.IsLoggingToSdCard;
             IsStreaming = true; // We're streaming to SD card
@@ -2298,23 +2292,6 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         {
             throw new DeviceBusyException(CapabilityRefreshTimeout, ex);
         }
-    }
-
-    /// <summary>
-    /// The channels an SD card log started now will hold: the enabled analog channels, whose values
-    /// the device writes in ascending channel order, and the enabled digital channels (#777).
-    /// </summary>
-    /// <param name="channels">Core's channel snapshot, after the parked commands have settled.</param>
-    internal static SdCardLogChannels EnabledLogChannels(IReadOnlyList<Daqifi.Core.Channel.IChannel> channels)
-    {
-        List<int> Enabled(ChannelType type) => channels
-            .Where(channel => channel.Type == type && channel.IsEnabled)
-            .Select(channel => channel.ChannelNumber)
-            .Distinct()
-            .Order()
-            .ToList();
-
-        return new SdCardLogChannels(Enabled(ChannelType.Analog), Enabled(ChannelType.Digital));
     }
 
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.StopSdCardLogging
@@ -3377,6 +3354,15 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// <inheritdoc />
     // Downstream-only: no upstream counterpart.
     public int PwmFrequencyFloorHz => CoreDevice?.PwmFrequencyFloorHz ?? CoreStreamingDevice.MinimumPwmFrequencyHz;
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Core's own gate, the one its SD operations enforce: with the same answer, the pane offers
+    /// over WiFi exactly what Core will run. Core reads the firmware version from the same
+    /// metadata as <see cref="DeviceVersion"/>, so a change raises that property.
+    /// </remarks>
+    // Downstream-only: no upstream counterpart.
+    public bool SupportsSdOverWifi => CoreDevice?.Supports(DeviceFeature.SdFileTransferOverWifi) == true;
 
     /// <summary>
     /// Runs a Core DIO command against the wrapped Core channel, with the same

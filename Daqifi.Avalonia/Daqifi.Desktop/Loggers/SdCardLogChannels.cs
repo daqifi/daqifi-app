@@ -175,8 +175,9 @@ public sealed class SdCardLogChannelStore(string path)
 /// <summary>
 /// Thrown when an SD card log is imported through a device other than the one that recorded it
 /// (#777, review of PR #792). The import does not start: the reading device's calibration is not
-/// the recording device's, so it cannot give the log's voltages, and the log cannot be labelled
-/// as raw counts either, because the parser does not tell a float value from a raw count.
+/// the recording device's, so it cannot give the log's voltages. Core finds the mismatch and
+/// throws <see cref="Daqifi.Core.Device.SdCard.SdCardConfigurationMismatchException"/>, whose
+/// message is for a developer (daqifi-core#1100); this is the app's refusal for the user.
 /// </summary>
 public sealed class SdCardLogFromAnotherDeviceException(string fileName, string recorderSerial, string readerSerial)
     : Exception(

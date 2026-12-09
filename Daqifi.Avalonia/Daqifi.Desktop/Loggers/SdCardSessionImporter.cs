@@ -113,107 +113,28 @@ public class SdCardSessionImporter : ISdCardSessionImporter
         // when it started the log (#777). Two boards can give two logs the same name, so the
         // record is used only when the file states the serial of the board that wrote it (the
         // firmware's sd_metadata header does) and that serial matches. A file that states none
-        // has no record, and its channel numbers are unknown.
+        // has no record, and its channel numbers are unknown. The serial is known only once the
+        // file is parsed, so a record that fits is passed to a second parse (daqifi-core#1088).
         var fileSerial = logSession.DeviceConfig?.DeviceSerialNumber;
         var recordedChannels = string.IsNullOrWhiteSpace(fileSerial)
             ? null
             : _channelStore.Find(fileSerial, Path.GetFileName(filePath));
-        // No device, so a .bin whose file states no full-scale count keeps Core's raw values (#801).
-        // Whether those are raw counts or float volts is read from the file itself (see
-        // ProtobufHoldsRawCountsAsync), because Core 2.0 marks both as raw counts (daqifi-core#1089).
-        bool? rawCounts = logSession.DeviceConfig is not { FullScaleCount: > 0 } && IsProtobuf(filePath)
-            ? await ProtobufHoldsRawCountsAsync(filePath, logSession, ct)
-            : null;
+        if (RecordedAnalog(recordedChannels) is { } analog)
+        {
+            if (RecordFits(logSession, analog))
+            {
+                logSession = await SdCardLogFile.ParseFileAsync(
+                    filePath, new SdCardParseOptions { AnalogChannelNumbers = analog }, ct);
+            }
+            else
+            {
+                LogRecordDoesNotFit(logSession, analog);
+            }
+        }
 
         return await ImportSessionAsync(
             logSession, progress, ct,
-            HintsFor(logSession, recordedChannels, scaledWith: null, deviceAnalogPortCount: 0)
-                with { AnalogValuesAreRawCounts = rawCounts });
-    }
-
-    /// <summary>
-    /// Whether the analog values of a .bin that Core parsed with no full-scale count are raw ADC
-    /// counts (<c>true</c>) or float volts (<c>false</c>), or <c>null</c> when the log holds no
-    /// analog value or cannot be read that far (#801).
-    /// </summary>
-    /// <param name="filePath">The .bin file.</param>
-    /// <param name="parsed">The file as Core parsed it with no configuration override.</param>
-    /// <param name="ct">Cancels the reads.</param>
-    /// <remarks>
-    /// <para>Core 2.0 scales a raw count (<c>analog_in_data</c>) with the configuration and passes a
-    /// float (<c>analog_in_data_float</c>, already volts) through unchanged, but marks both as
-    /// <see cref="SdCardAnalogValueUnit.RawAdcCodes"/> (daqifi-core#1089). Core's frame reader is
-    /// internal, and a copy of it would have to repeat its noise recovery and end-of-file marker
-    /// handling. So the file is parsed again with probe configurations, and the first analog entry
-    /// of each parse is compared with the one before: any value changed means raw counts, all
-    /// unchanged means floats. Each parse reads only up to the first analog entry.</para>
-    /// <para>The first probe gives every channel full scale 1, slope 1 and offset 1, so a raw count
-    /// <c>r</c> becomes <c>r + 1</c>: it changes for every value, so no first reading can hide it
-    /// (review of #812: a single-offset probe left code 2 unchanged). That holds for every log a
-    /// firmware writes, because none states coefficients without a resolution. If a file did, its
-    /// coefficients would win over the probe's, so the second probe also halves the full scale: a
-    /// count changes between the two unless its scaled value is 0. A whole-number float (a constant
-    /// 2.0 V) stays a float. Remove this when Core reports the unit of a float value.</para>
-    /// </remarks>
-    internal static async Task<bool?> ProtobufHoldsRawCountsAsync(
-        string filePath, SdCardLogSession parsed, CancellationToken ct)
-    {
-        try
-        {
-            if (await FirstAnalogValuesAsync(parsed, ct) is not { } previous)
-            {
-                return null;
-            }
-
-            var offsets = Enumerable.Repeat((1.0, 1.0), previous.Count).ToArray();
-            foreach (var fullScale in new uint[] { 1, 2 })
-            {
-                var probe = new SdCardDeviceConfiguration
-                {
-                    AnalogPortCount = 0,
-                    DigitalPortCount = 0,
-                    TimestampFrequencyHz = 0,
-                    DeviceSerialNumber = null,
-                    DevicePartNumber = null,
-                    FirmwareVersion = null,
-                    CalibrationValues = offsets,
-                    FullScaleCount = fullScale,
-                };
-                var probed = await SdCardLogFile.ParseFileAsync(
-                    filePath, new SdCardParseOptions { ConfigurationOverride = probe }, ct);
-                if (await FirstAnalogValuesAsync(probed, ct) is not { } scaled)
-                {
-                    return null;
-                }
-
-                if (!scaled.SequenceEqual(previous))
-                {
-                    return true;
-                }
-
-                previous = scaled;
-            }
-
-            return false;
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            // The import's own read meets the same failure and reports it.
-            return null;
-        }
-
-        static async Task<IReadOnlyList<double>?> FirstAnalogValuesAsync(SdCardLogSession session, CancellationToken ct)
-        {
-            await foreach (var entry in session.Samples.WithCancellation(ct))
-            {
-                if (entry.AnalogValues.Count > 0)
-                {
-                    return entry.AnalogValues;
-                }
-            }
-
-            return null;
-        }
+            new ImportChannelHints(recordedChannels?.Digital, DeviceAnalogPortCount: 0));
     }
 
     /// <inheritdoc />
@@ -299,9 +220,17 @@ public class SdCardSessionImporter : ISdCardSessionImporter
             // The ConfigurationOverride is the snapshot taken before the download: it
             // gives the parser calibration, resolution, and port range data for
             // scaling raw ADC values to real voltage.
+            //
+            // Which channels the log holds: the record this app kept when it started the log
+            // (#777). Core names each value from it and scales it with that channel's own
+            // coefficients (daqifi-core#1088); a log that names its channels itself wins over it.
+            // The channels enabled on the device now are NOT used: they can have changed since
+            // the log, and a wrong guess would rename a channel and change its calibration.
+            var recordedChannels = _channelStore.Find(device.DeviceSerialNo, fileName);
             var parseOptions = new SdCardParseOptions
             {
-                ConfigurationOverride = deviceConfig
+                ConfigurationOverride = deviceConfig,
+                AnalogChannelNumbers = RecordedAnalog(recordedChannels),
             };
 
             _logger.Information(
@@ -319,53 +248,26 @@ public class SdCardSessionImporter : ISdCardSessionImporter
             }
             catch (SdCardConfigurationMismatchException mismatch)
             {
-                // Core 2.1.0 makes the same check as the one below, inside the parse, when the
-                // override states a serial (daqifi-core#1100). Its message is for a developer, so
-                // give the user the same refusal and guidance as the check below.
+                // A card moved to another board: the serial the file states is not this board's
+                // (daqifi-core#1100). The reading board's calibration is not the recording
+                // board's, so Core refuses the parse. Its message is for a developer, so give the
+                // user the refusal and the guidance of SdCardLogFromAnotherDeviceException.
                 throw new SdCardLogFromAnotherDeviceException(fileName, mismatch.FileSerialNumber, device.DeviceSerialNo);
             }
 
-            // Which channels the log holds: the record this app kept when it started the log
-            // (#777). The log must come from this board: the serial the file states (the
-            // firmware's sd_metadata header has device_sn) must be this board's, when it states
-            // one. The channels enabled on the device now are NOT used: they can have changed
-            // since the log, and a wrong guess would rename a channel and change its calibration.
-            var recorderSerial = logSession.DeviceConfig?.DeviceSerialNumber;
-            if (!string.IsNullOrWhiteSpace(recorderSerial)
-                && !string.Equals(recorderSerial, device.DeviceSerialNo, StringComparison.Ordinal))
+            if (parseOptions.AnalogChannelNumbers is { } analog && !RecordFits(logSession, analog))
             {
-                // A card moved to another board. The reading board's calibration is not the
-                // recording board's, so a voltage made with it would change with the reader; and
-                // Core 2.0 marks a float value as a raw count too, so keeping "raw counts" instead
-                // cannot be labelled honestly either (review of #792). Stop before a session exists
-                // and say where the log can be imported correctly.
-                throw new SdCardLogFromAnotherDeviceException(fileName, recorderSerial, device.DeviceSerialNo);
-            }
-
-            var recordedChannels = _channelStore.Find(device.DeviceSerialNo, fileName);
-
-            // Core 2.0 scales a .bin value with the coefficients of the channel at its POSITION
-            // (daqifi-core#1088): the one value of an AI5 log gets AI0's. So when the record names
-            // other channels than the positions, parse again with a configuration whose position i
-            // holds the coefficients of recorded channel i. Core then scales each raw count with
-            // its own channel's coefficients, and passes a float value through as before. Only when
-            // the log's width matches the record, and only for .bin: Core scales CSV by its
-            // header's channel numbers (#849).
-            SdCardDeviceConfiguration? scaledWith = null;
-            if (recordedChannels != null
-                && !IsIdentity(recordedChannels.Analog)
-                && IsProtobuf(downloadResult.FileName)
-                && await AnalogWidthAsync(logSession, ct) == recordedChannels.Analog.Count)
-            {
-                scaledWith = ForChannels(deviceConfig, recordedChannels.Analog);
+                // A record of another size cannot be the set that wrote the log. Parse again
+                // without it, so the values are named and scaled by position, and say so.
+                LogRecordDoesNotFit(logSession, analog);
                 fileStream.Position = 0;
                 logSession = await SdCardLogFile.ParseAsync(
-                    fileStream, downloadResult.FileName, parseOptions with { ConfigurationOverride = scaledWith }, ct);
+                    fileStream, downloadResult.FileName, parseOptions with { AnalogChannelNumbers = null }, ct);
             }
 
             var result = await ImportSessionAsync(
                 logSession, progress, ct,
-                HintsFor(logSession, recordedChannels, scaledWith, deviceConfig.AnalogPortCount));
+                new ImportChannelHints(recordedChannels?.Digital, deviceConfig.AnalogPortCount));
 
             _logger.Information(
                 $"Imported '{fileName}' from device {device.DeviceSerialNo}: " +
@@ -799,8 +701,11 @@ public class SdCardSessionImporter : ISdCardSessionImporter
         /// <summary>The log held no analog values.</summary>
         None,
 
-        /// <summary>The record this app kept when it started the log.</summary>
-        Recorded,
+        /// <summary>
+        /// Core named them: from the log itself, or from the record this app kept when it started
+        /// the log (<see cref="SdCardParseOptions.AnalogChannelNumbers"/>).
+        /// </summary>
+        Named,
 
         /// <summary>The log holds a value for every analog channel the connected device has.</summary>
         AllChannels,
@@ -810,118 +715,51 @@ public class SdCardSessionImporter : ISdCardSessionImporter
     }
 
     /// <summary>What an import knows about the channels of a log (#777).</summary>
-    /// <param name="Analog">
-    /// The analog channel numbers recorded when the log started, in value order, or <c>null</c> when
-    /// there is no record or when Core's scaling of the values does not agree with it (see
-    /// <see cref="HintsFor"/>).
-    /// </param>
     /// <param name="Digital">The digital channel numbers recorded when the log started, or <c>null</c>.</param>
     /// <param name="DeviceAnalogPortCount">
     /// How many analog channels the connected device has, or <c>0</c> without a device.
     /// </param>
-    /// <param name="AnalogValuesAreRawCounts">
-    /// What the file says about the unit of values Core could not scale (#801, see
-    /// <see cref="ProtobufHoldsRawCountsAsync"/>), or <c>null</c> to decide from the entries.
-    /// </param>
     internal sealed record ImportChannelHints(
-        IReadOnlyList<int>? Analog = null,
         IReadOnlyList<int>? Digital = null,
-        int DeviceAnalogPortCount = 0,
-        bool? AnalogValuesAreRawCounts = null);
+        int DeviceAnalogPortCount = 0);
 
     /// <summary>
-    /// The hints for <paramref name="logSession"/>, keeping the recorded analog channels only when
-    /// the values Core produced carry those channels' calibration.
+    /// The analog channels of <paramref name="recorded"/> to give the parse, or <c>null</c> when
+    /// there is no record or it holds no analog channel.
     /// </summary>
-    /// <param name="logSession">The parsed log, as it will be imported.</param>
-    /// <param name="recorded">The record of the log, or <c>null</c>.</param>
-    /// <param name="scaledWith">
-    /// The per-channel configuration the log was parsed with (see <see cref="ForChannels"/>), or
-    /// <c>null</c> when it was parsed with the device's own configuration or none.
-    /// </param>
-    /// <param name="deviceAnalogPortCount">How many analog channels the connected device has, or <c>0</c>.</param>
-    /// <remarks>
-    /// A name and a calibration must never disagree. The record names a value by its channel, so
-    /// it may be used only when the value was scaled with that channel's coefficients, or was not
-    /// scaled at all: a CSV log (Core scales it by the channel its header names, #849), a log Core
-    /// had no full-scale count for (the values are raw codes, the same for any channel), a record
-    /// whose channels are the positions anyway, or a log Core scaled with
-    /// <paramref name="scaledWith"/> (the arrays are those very instances, so the file stated none
-    /// of its own). Otherwise the values carry the coefficients of their positions, and they are
-    /// named by position too, as "channel numbers unknown".
-    /// </remarks>
-    internal ImportChannelHints HintsFor(
-        SdCardLogSession logSession,
-        SdCardLogChannels? recorded,
-        SdCardDeviceConfiguration? scaledWith,
-        int deviceAnalogPortCount)
-    {
-        if (recorded == null)
-        {
-            return new ImportChannelHints(DeviceAnalogPortCount: deviceAnalogPortCount);
-        }
-
-        var config = logSession.DeviceConfig;
-        var agrees = !ScalesByPosition(logSession.FileName)
-                     || config is not { FullScaleCount: > 0 }
-                     || IsIdentity(recorded.Analog)
-                     || (scaledWith != null
-                         && ReferenceEquals(config.CalibrationValues, scaledWith.CalibrationValues)
-                         && ReferenceEquals(config.PortRange, scaledWith.PortRange)
-                         && ReferenceEquals(config.InternalScaleM, scaledWith.InternalScaleM));
-        if (!agrees)
-        {
-            _logger.Warning(
-                $"SD card file '{logSession.FileName}' was recorded with analog channel(s) " +
-                $"{string.Join(", ", recorded.Analog.Select(n => $"AI{n}"))}, but its values carry the " +
-                "calibration of the channels at their positions (daqifi-core#1088), so they are named " +
-                "by position and the session is marked as having unknown channel numbers.");
-        }
-
-        return new ImportChannelHints(agrees ? recorded.Analog : null, recorded.Digital, deviceAnalogPortCount);
-    }
+    private static IReadOnlyList<int>? RecordedAnalog(SdCardLogChannels? recorded) =>
+        recorded is { Analog.Count: > 0 } ? recorded.Analog : null;
 
     /// <summary>
-    /// <paramref name="config"/> with its per-channel coefficients reordered so that position
-    /// <c>i</c> holds those of <paramref name="channels"/>[i]: what Core 2.0, which scales by
-    /// position, needs to scale each value with its own channel's coefficients (daqifi-core#1088).
+    /// Whether a record of <paramref name="analog"/> channels can be the set that wrote
+    /// <paramref name="logSession"/>: a set of another size cannot.
     /// </summary>
     /// <remarks>
-    /// A channel the configuration does not describe gets what Core gives one: a slope, range and
-    /// scale of 1 and an offset of 0. Remove this when Core scales by channel number.
+    /// Core measures how many values an entry of a <c>.bin</c> log holds while it scans for the
+    /// configuration (daqifi-core#1100). It measures nothing for a CSV or JSON log, whose header or
+    /// readings name the channels and win over the record, so there the record is not ruled out.
     /// </remarks>
-    internal static SdCardDeviceConfiguration ForChannels(SdCardDeviceConfiguration config, IReadOnlyList<int> channels)
-    {
-        static T[]? Pick<T>(IReadOnlyList<T>? values, IReadOnlyList<int> channels, T missing) =>
-            values == null ? null : channels.Select(c => c >= 0 && c < values.Count ? values[c] : missing).ToArray();
+    private static bool RecordFits(SdCardLogSession logSession, IReadOnlyList<int> analog) =>
+        logSession.ObservedAnalogValueCount == 0 || logSession.ObservedAnalogValueCount == analog.Count;
 
-        return config with
-        {
-            CalibrationValues = Pick(config.CalibrationValues, channels, (1.0, 0.0)),
-            PortRange = Pick(config.PortRange, channels, 1.0),
-            InternalScaleM = Pick(config.InternalScaleM, channels, 1.0),
-        };
-    }
-
-    /// <summary>Whether channel <c>i</c> is at position <c>i</c> for every value.</summary>
-    private static bool IsIdentity(IReadOnlyList<int> channels) =>
-        channels.Select((channel, position) => channel == position).All(same => same);
-
-    private static bool IsProtobuf(string fileName) =>
-        SdCardLogFile.TryDetectFormat(fileName, out var format) && format == SdCardLogFormat.Protobuf;
+    /// <summary>Warns that the app's record of a log was set aside because its size does not fit (#777).</summary>
+    private void LogRecordDoesNotFit(SdCardLogSession logSession, IReadOnlyList<int> analog) =>
+        _logger.Warning(
+            $"SD card file '{logSession.FileName}' was recorded with {analog.Count} analog " +
+            $"channel(s), but its entries hold {logSession.ObservedAnalogValueCount} value(s), so the " +
+            "record does not name them.");
 
     /// <summary>
     /// How many analog values an entry of <paramref name="logSession"/> holds, or <c>0</c> when no
     /// entry holds any or the log cannot be read that far.
     /// </summary>
     /// <remarks>
-    /// Core measures the width while it scans for the configuration, but it stops that scan as
-    /// soon as the configuration is complete — and firmware 3.9.1 opens a log with an sd_metadata
-    /// frame that completes it before the first sample, so Core reports 0 for a real log. Then the
-    /// width is read from the first entry that holds analog values. The samples are re-read from
-    /// the start on each enumeration, so this costs only the read up to that entry. A file that
-    /// fails to parse here is reported as width 0; the import that follows meets the same failure
-    /// and handles it.
+    /// Core measures the width of a <c>.bin</c> log while it scans for the configuration
+    /// (daqifi-core#1100), but not of a CSV or JSON log, and not past the end of that scan. Then
+    /// the width is read from the first entry that holds analog values. The samples are re-read
+    /// from the start on each enumeration, so this costs only the read up to that entry. A file
+    /// that fails to parse here is reported as width 0; the import that follows meets the same
+    /// failure and handles it.
     /// </remarks>
     private static async Task<int> AnalogWidthAsync(SdCardLogSession logSession, CancellationToken ct)
     {
@@ -951,26 +789,26 @@ public class SdCardSessionImporter : ISdCardSessionImporter
     /// <summary>
     /// The channel number of each analog value in an entry of <paramref name="valueCount"/> values,
     /// and where it came from (#777). The device writes only the enabled channels' values, in
-    /// ascending channel order, and the log does not say which channels those are.
+    /// ascending channel order.
     /// </summary>
-    /// <param name="valueCount">How many analog values an entry of the log holds.</param>
-    /// <param name="recorded">The usable recorded analog channels (see <see cref="HintsFor"/>), or <c>null</c>.</param>
+    /// <param name="valueCount">How many analog values the entry holds.</param>
+    /// <param name="named">The channel numbers Core gave the entry, or <c>null</c> when it named none.</param>
     /// <param name="deviceAnalogPortCount">How many analog channels the connected device has, or <c>0</c>.</param>
     /// <remarks>
-    /// <para>The record is used only when its count matches <paramref name="valueCount"/>: a set of
-    /// the wrong size cannot be the set that wrote the log.</para>
+    /// <para>Core scales each raw count with the coefficients of the channel it names, so a name and
+    /// a calibration always agree (daqifi-core#1088).</para>
     /// <para>The port count is the connected device's, never the one the log states: a CSV or JSON
     /// log states the number of columns it has, which is the width, not the device's channel count.
     /// The channels enabled on the device now are never used; they can have changed since the log.</para>
     /// </remarks>
     internal static (IReadOnlyList<int> Numbers, AnalogChannelSource Source) ResolveAnalogChannels(
         int valueCount,
-        IReadOnlyList<int>? recorded,
+        IReadOnlyList<int>? named,
         int deviceAnalogPortCount)
     {
-        if (recorded != null && recorded.Count == valueCount)
+        if (named != null)
         {
-            return (recorded, AnalogChannelSource.Recorded);
+            return (named, AnalogChannelSource.Named);
         }
 
         var byPosition = Enumerable.Range(0, valueCount).ToArray();
@@ -992,9 +830,9 @@ public class SdCardSessionImporter : ISdCardSessionImporter
     /// batch commits on its own, so a parser that threw part way through a truncated or garbage
     /// file left both behind with nothing recording that the import never finished — and the next
     /// launch reloaded that as an ordinary, complete-looking session with silently truncated data.</para>
-    /// <para>Channels (#777). An analog value is named by its channel number, which
-    /// <see cref="ResolveAnalogChannels"/> finds; it was named by its position, so a log of AI5
-    /// alone imported as AI0. A digital channel gets rows only if it was enabled. With a record of
+    /// <para>Channels (#777). An analog value is named by the channel number Core gives it (see
+    /// <see cref="ResolveAnalogChannels"/>); it was named by its position, so a log of AI5 alone
+    /// imported as AI0. A digital channel gets rows only if it was enabled. With a record of
     /// the log, that is the recorded set. Without one, a channel that was not logged cannot be told
     /// from a channel that stayed low — the log then holds no digital port and the parser reads
     /// that as 0 — so only the bits that are set somewhere in the log get rows. Those bits are
@@ -1040,17 +878,13 @@ public class SdCardSessionImporter : ISdCardSessionImporter
         DateTime? firstDigitalOnlyEntry = null;
 
         // Whether the analog values are raw ADC counts (#801). Core scales a raw count only when it
-        // has a full-scale count, from the file or the connected device; without one it gives the
-        // count unchanged. For a .bin file the hint says which it is, read from the file (Core 2.0
-        // marks a float, already volts, as a raw count too: daqifi-core#1089). Otherwise the
-        // entries decide: a CSV value Core reports in volts or millivolts is not a count (Core reads
-        // that from the text), and a value with a fraction cannot be a count. That fraction test is
-        // all there is for a JSON log, whose parser reports every value as a raw count.
-        var calibrationUnknown = config is not { FullScaleCount: > 0 };
-        var allValuesCouldBeCounts = true;
-        bool RawCounts() => calibrationUnknown
+        // has a full-scale count, from the file or the connected device, and says whether it did
+        // (RawAdcCodesScaled). A value the device calibrated itself (a .bin float, a CSV value in
+        // volts or millivolts) is not in raw ADC codes, so it is volts either way (daqifi-core#1089).
+        var allValuesAreRawCodes = true;
+        bool RawCounts() => !logSession.RawAdcCodesScaled
                             && analogChannels != null
-                            && (hints.AnalogValuesAreRawCounts ?? allValuesCouldBeCounts);
+                            && allValuesAreRawCodes;
 
         // The colour text of each channel that gets a sample, rendered once on first use.
         var channelColors = new Dictionary<string, string>();
@@ -1115,15 +949,17 @@ public class SdCardSessionImporter : ISdCardSessionImporter
                 if (analogChannels == null && entry.AnalogValues.Count > 0)
                 {
                     (analogChannels, analogSource) = ResolveAnalogChannels(
-                        entry.AnalogValues.Count, hints.Analog, hints.DeviceAnalogPortCount);
-                    LogAnalogChannels(logSession.FileName, entry.AnalogValues.Count, analogChannels, analogSource, hints.Analog);
+                        entry.AnalogValues.Count, entry.AnalogChannelNumbers, hints.DeviceAnalogPortCount);
+                    LogAnalogChannels(logSession.FileName, entry.AnalogValues.Count, analogChannels, analogSource);
                 }
 
-                if (entry.AnalogValues.Count > 0 && allValuesCouldBeCounts)
+                if (entry.AnalogValues.Count > 0 && entry.SourceAnalogValueUnit != SdCardAnalogValueUnit.RawAdcCodes)
                 {
-                    allValuesCouldBeCounts = entry.SourceAnalogValueUnit == SdCardAnalogValueUnit.RawAdcCodes
-                                             && entry.AnalogValues.All(v => !double.IsFinite(v) || v == Math.Floor(v));
+                    allValuesAreRawCodes = false;
                 }
+
+                // A JSON log names the channels reading by reading, so each entry's own list wins.
+                var entryChannels = entry.AnalogChannelNumbers ?? analogChannels;
 
                 // Create analog samples
                 for (var i = 0; i < entry.AnalogValues.Count; i++)
@@ -1144,7 +980,7 @@ public class SdCardSessionImporter : ISdCardSessionImporter
                     // A value past the width of the first entry has no channel number; it keeps its
                     // position rather than being dropped. Firmware writes every enabled channel in
                     // each analog entry, so this does not occur in a device log.
-                    var channel = i < analogChannels!.Count ? analogChannels[i] : i;
+                    var channel = i < entryChannels!.Count ? entryChannels[i] : i;
                     AddSample($"AI{channel}", ChannelType.Analog, channel, entry.AnalogValues[i], entry);
                 }
 
@@ -1236,36 +1072,17 @@ public class SdCardSessionImporter : ISdCardSessionImporter
         return (samplesProcessed, readingsDropped, channelColors.Count, analogSource, RawCounts());
     }
 
-    /// <summary>
-    /// Writes where an import's analog names came from, and warns when a record of the log did not
-    /// match it, which is the one case where the app's own record was set aside (#777).
-    /// </summary>
+    /// <summary>Writes where an import's analog names came from (#777).</summary>
     private void LogAnalogChannels(
         string fileName,
         int valueCount,
         IReadOnlyList<int> channels,
-        AnalogChannelSource source,
-        IReadOnlyList<int>? recordedAnalog)
+        AnalogChannelSource source)
     {
         var names = string.Join(", ", channels.Select(channel => $"AI{channel}"));
         _logger.Information(
             $"SD card file '{fileName}': {valueCount} analog value(s) per entry, named {names} (source: {source})");
-
-        if (recordedAnalog != null && source != AnalogChannelSource.Recorded)
-        {
-            _logger.Warning(
-                $"SD card file '{fileName}' was recorded with {recordedAnalog.Count} analog " +
-                $"channel(s), but its entries hold {valueCount} value(s), so the record does not name them.");
-        }
     }
-
-    /// <summary>
-    /// Whether Core 2.0 scales the analog values of <paramref name="fileName"/> by position. True
-    /// for a <c>.bin</c> and a JSON log. False for a CSV log, whose header names each column's
-    /// channel and which Core already scales by that channel (daqifi-core#849).
-    /// </summary>
-    private static bool ScalesByPosition(string fileName) =>
-        !(SdCardLogFile.TryDetectFormat(fileName, out var format) && format == SdCardLogFormat.Csv);
 
     /// <summary>The bits of the digital port that a channel can sit on, for a port of <paramref name="portCount"/> lines.</summary>
     private static uint DigitalPortMask(int portCount) => portCount switch

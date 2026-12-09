@@ -1,4 +1,5 @@
 using Daqifi.Avalonia.Tests.Device;
+using Daqifi.Core.Communication.Messages;
 using Daqifi.Core.Device.SdCard;
 using Daqifi.Desktop;
 using Daqifi.Desktop.Device;
@@ -15,6 +16,13 @@ namespace Daqifi.Avalonia.Tests.ViewModels;
 /// board's WiFi refuse TCP connections until its power is cycled. The root cause is in the firmware
 /// (daqifi-nyquist-firmware#1380, #881). On such a firmware the pane sends no SD command over WiFi
 /// and tells the user to connect by USB. USB, and a newer firmware over WiFi, are unchanged.
+///
+/// <para>
+/// The gate is Core's <c>DeviceFeature.SdFileTransferOverWifi</c> (daqifi-core#1101), the one Core's
+/// own SD operations enforce, read through <see cref="IStreamingDevice.SupportsSdOverWifi"/>. The
+/// app kept its own version compare before Core 2.1.0, and the two disagreed on 3.9.1.x revisions
+/// and 3.9.2 pre-releases: the pane offered a listing that Core then refused.
+/// </para>
 ///
 /// <para>
 /// Both heads use this view model, so these cases cover the phone and the desktop. The views'
@@ -52,32 +60,34 @@ public sealed class DeviceLogsWifiFirmwareGateTests : IDisposable
     }
 
     #region The predicate
+    /// <summary>
+    /// The device answers with Core's gate: only a firmware from 3.9.2 on may read the card over
+    /// WiFi. A 3.9.1 revision and a 3.9.2 pre-release are refused, as Core's SD operations refuse
+    /// them; the app's own compare ("newer than 3.9.1") let both through.
+    /// </summary>
     [Theory]
     [InlineData("3.9.1", false)]
-    [InlineData("v3.9.1", false)]
     [InlineData("3.9.1rc1", false)]
     [InlineData("3.9.0", false)]
     [InlineData("3.8.0", false)]
-    [InlineData("2.0.0", false)]
+    [InlineData("3.9.2b1", false)]
     [InlineData("3.9.2", true)]
     [InlineData("3.10.0", true)]
     [InlineData("4.0.0", true)]
-    public void Only_a_firmware_newer_than_3_9_1_may_read_the_card_over_WiFi(string version, bool safe) =>
-        Assert.Equal(safe, DeviceLogsViewModel.SdOverWifiIsSafe(version));
+    public void The_device_asks_Core_whether_SD_may_run_over_WiFi(string version, bool supported) =>
+        Assert.Equal(supported, CoreGatedDevice.On(version).SupportsSdOverWifi);
 
-    /// <summary>A version the app cannot read counts as affected: that is the safe side.</summary>
+    /// <summary>A version Core cannot read, and a device with no Core device, count as affected: that is the safe side.</summary>
     [Theory]
-    [InlineData(null)]
     [InlineData("")]
     [InlineData("Unknown")]
     [InlineData("not a version")]
-    public void An_unknown_firmware_counts_as_affected(string? version) =>
-        Assert.False(DeviceLogsViewModel.SdOverWifiIsSafe(version));
+    public void An_unknown_firmware_counts_as_affected(string version) =>
+        Assert.False(CoreGatedDevice.On(version).SupportsSdOverWifi);
 
-    /// <summary>The boundary is one constant, and the issue puts it at 3.9.1.</summary>
     [Fact]
-    public void The_boundary_is_3_9_1() =>
-        Assert.Equal("3.9.1", DeviceLogsViewModel.LastFirmwareWithWifiSdDefect);
+    public void A_device_with_no_Core_device_counts_as_affected() =>
+        Assert.False(new CoreGatedDevice().SupportsSdOverWifi);
     #endregion
 
     #region WiFi on an affected firmware
@@ -227,11 +237,16 @@ public sealed class DeviceLogsWifiFirmwareGateTests : IDisposable
     #endregion
 
     #region Helpers
+    /// <summary>
+    /// A WiFi device on <paramref name="firmware"/>. It answers the gate as Core does for the
+    /// versions these cases use (see the predicate region): only <see cref="FixedFirmware"/> passes.
+    /// </summary>
     private RecordingStreamingDevice Wifi(string firmware)
     {
         var device = new RecordingStreamingDevice("WWWW0857", ConnectionType.Wifi)
         {
             DeviceVersion = firmware,
+            SupportsSdOverWifi = firmware == FixedFirmware,
             SdCardFiles = [Log],
         };
         Register(device);
@@ -241,7 +256,27 @@ public sealed class DeviceLogsWifiFirmwareGateTests : IDisposable
     private static void SetFirmware(RecordingStreamingDevice device, string firmware)
     {
         device.DeviceVersion = firmware;
+        device.SupportsSdOverWifi = firmware == FixedFirmware;
         device.Announce(nameof(IStreamingDevice.DeviceVersion));
+    }
+
+    /// <summary>An app device over a Core device whose status states a firmware version.</summary>
+    private sealed class CoreGatedDevice : AbstractStreamingDevice
+    {
+        public override ConnectionType ConnectionType => ConnectionType.Wifi;
+
+        /// <summary>A Nyquist 1, which has an SD card and WiFi, reporting <paramref name="firmware"/>.</summary>
+        public static CoreGatedDevice On(string firmware)
+        {
+            var core = new TestCoreDevice("core");
+            core.Metadata = core.Metadata.WithStatusForTest(new DaqifiOutMessage { DevicePn = "Nq1", DeviceFwRev = firmware });
+            var device = new CoreGatedDevice();
+            device.CoreDevice = core;
+            return device;
+        }
+
+        protected override void SendMessage(Daqifi.Core.Communication.Messages.IOutboundMessage<string> message) =>
+            throw new NotSupportedException();
     }
 
     private DeviceLogsViewModel OpenPane(ISdCardSessionImporter? importer = null)
