@@ -13,9 +13,9 @@ namespace Daqifi.Avalonia.Tests.Loggers;
 /// <para>
 /// <c>Instance</c> was a <c>Lazy&lt;T&gt;</c> in its default mode, which caches an exception from
 /// the factory. The factory resolves its dependency off <c>App.ServiceProvider</c>, which is null
-/// until <c>App.InitializeMobile()</c> runs. In the unit suite, <c>WifiHeartbeatTests</c> streams
+/// until <c>App.InitializeMobile()</c> runs. In the unit suite, a WiFi heartbeat test (since removed) streamed
 /// frames through the base <c>DispatchDeviceMessage</c>, which reads <c>Instance</c>, and the
-/// stream code catches and reports the failure. When that ran before the first app-host test,
+/// stream code caught and reported the failure. When that ran before the first app-host test,
 /// about 400 later tests failed with <c>ArgumentNullException (Parameter 'provider')</c>.
 /// </para>
 ///

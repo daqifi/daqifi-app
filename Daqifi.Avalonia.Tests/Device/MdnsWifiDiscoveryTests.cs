@@ -73,7 +73,8 @@ public sealed class MdnsWifiDiscoveryTests
     public async Task A_board_that_answers_only_mdns_is_found()
     {
         var announced = new List<IDeviceInfo>();
-        using var finder = new RecentWifiDeviceFinder(new ScriptedFinder(), [], NoProbe, new ScriptedFinder(MdnsRecord));
+        using var finder = new RecentWifiDeviceFinder(
+            new BroadcastAdapter(new ScriptedFinder()), [], new ScriptedFinder(MdnsRecord));
         finder.DeviceDiscovered += (_, e) => { lock (announced) { announced.Add(e.DeviceInfo); } };
 
         var found = await finder.DiscoverAsync(Pass);
@@ -87,7 +88,7 @@ public sealed class MdnsWifiDiscoveryTests
     {
         var announced = new List<IDeviceInfo>();
         using var finder = new RecentWifiDeviceFinder(
-            new ScriptedFinder(BroadcastReply), [], NoProbe, new ScriptedFinder(MdnsRecord, OtherMdnsRecord));
+            new BroadcastAdapter(new ScriptedFinder(BroadcastReply)), [], new ScriptedFinder(MdnsRecord, OtherMdnsRecord));
         finder.DeviceDiscovered += (_, e) => { lock (announced) { announced.Add(e.DeviceInfo); } };
 
         var found = await finder.DiscoverAsync(Pass);
@@ -104,7 +105,7 @@ public sealed class MdnsWifiDiscoveryTests
         var sameBoardNoSerial = new DeviceInfo { Name = "a", SerialNumber = "", IpAddress = BroadcastReply.IpAddress, Port = 9760 };
         var otherBoardNoSerial = new DeviceInfo { Name = "b", SerialNumber = "", IpAddress = IPAddress.Parse("192.168.1.50"), Port = 9760 };
         using var finder = new RecentWifiDeviceFinder(
-            new ScriptedFinder(BroadcastReply), [], NoProbe, new ScriptedFinder(sameBoardNoSerial, otherBoardNoSerial));
+            new BroadcastAdapter(new ScriptedFinder(BroadcastReply)), [], new ScriptedFinder(sameBoardNoSerial, otherBoardNoSerial));
 
         var found = await finder.DiscoverAsync(Pass);
 
@@ -116,7 +117,8 @@ public sealed class MdnsWifiDiscoveryTests
     {
         // Port 5353 held exclusively by another program, or no multicast permission on a phone.
         var mdns = new ScriptedFinder { Failure = new SocketException((int)SocketError.AddressAlreadyInUse) };
-        using var finder = new RecentWifiDeviceFinder(new ScriptedFinder(BroadcastReply), [], NoProbe, mdns);
+        using var finder = new RecentWifiDeviceFinder(
+            new BroadcastAdapter(new ScriptedFinder(BroadcastReply)), [], mdns);
 
         Assert.Same(BroadcastReply, Assert.Single(await finder.DiscoverAsync(Pass)));
         Assert.Same(BroadcastReply, Assert.Single(await finder.DiscoverAsync(Pass)));
@@ -130,7 +132,7 @@ public sealed class MdnsWifiDiscoveryTests
         // must not cut it short.
         var mdns = new ScriptedFinder(MdnsRecord) { RunUntilCancelled = true };
         using var finder = new RecentWifiDeviceFinder(
-            new ScriptedFinder { Failure = new SocketException((int)SocketError.AddressAlreadyInUse) }, [], NoProbe, mdns);
+            new BroadcastAdapter(new ScriptedFinder { Failure = new SocketException((int)SocketError.AddressAlreadyInUse) }), [], mdns);
 
         var found = await finder.DiscoverAsync(Pass);
 
@@ -142,7 +144,7 @@ public sealed class MdnsWifiDiscoveryTests
     {
         var broadcastFailure = new SocketException((int)SocketError.AddressAlreadyInUse);
         using var finder = new RecentWifiDeviceFinder(
-            new ScriptedFinder { Failure = broadcastFailure }, [], NoProbe, new ScriptedFinder { RunUntilCancelled = true });
+            new BroadcastAdapter(new ScriptedFinder { Failure = broadcastFailure }), [], new ScriptedFinder { RunUntilCancelled = true });
 
         var thrown = await Assert.ThrowsAsync<SocketException>(() => finder.DiscoverAsync(Pass));
 
@@ -153,7 +155,8 @@ public sealed class MdnsWifiDiscoveryTests
     public void Disposing_the_pass_disposes_the_mdns_finder()
     {
         var mdns = new ScriptedFinder();
-        var finder = new RecentWifiDeviceFinder(new ScriptedFinder(), [], NoProbe, mdns);
+        var finder = new RecentWifiDeviceFinder(
+            new BroadcastAdapter(new ScriptedFinder()), [], mdns);
 
         finder.Dispose();
 
@@ -262,9 +265,6 @@ public sealed class MdnsWifiDiscoveryTests
 
     // ---- Helpers ------------------------------------------------------------------------------------
 
-    private static readonly Func<IPAddress, TimeSpan, CancellationToken, Task<IDeviceInfo?>> NoProbe =
-        (_, _, _) => Task.FromResult<IDeviceInfo?>(null);
-
     private sealed class Counter { public int Value; }
 
     private static (ConnectionDialogViewModel ViewModel, Counter MaxListed) DialogWith(ScriptedFinder broadcast, ScriptedFinder mdns)
@@ -279,7 +279,6 @@ public sealed class MdnsWifiDiscoveryTests
         SetPrivateField(viewModel, "_wifiScanInterval", TimeSpan.FromMilliseconds(10));
         SetPrivateField(viewModel, "_wifiPassTimeout", TimeSpan.FromMilliseconds(40));
         SetPrivateField(viewModel, "_recentWifiDevices", (Func<IReadOnlyList<RecentWifiDevice>>)(() => []));
-        SetPrivateField(viewModel, "_probeWifiDevice", NoProbe);
         return (viewModel, maxListed);
     }
 
@@ -302,7 +301,6 @@ public sealed class MdnsWifiDiscoveryTests
         shell.PostToUiThread = action => { lock (gate) { action(); } };
         shell.CreateWifiFinder = () => new BroadcastAdapter(broadcast);
         shell.CreateMdnsFinder = () => mdns;
-        shell.ProbeWifiDevice = NoProbe;
         try
         {
             shell.ScanCommand.Execute(null);

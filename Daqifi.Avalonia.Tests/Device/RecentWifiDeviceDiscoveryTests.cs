@@ -1,16 +1,13 @@
 using System.Net;
-using System.Net.Sockets;
 using System.Reflection;
 using Daqifi.Avalonia.Services;
 using Daqifi.Avalonia.Views;
-using Daqifi.Core.Communication.Messages;
 using Daqifi.Core.Device;
 using Daqifi.Core.Device.Discovery;
 using Daqifi.Desktop;
 using Daqifi.Desktop.Device.WiFiDevice;
 using Daqifi.Desktop.Models;
 using Daqifi.Desktop.ViewModels;
-using Google.Protobuf;
 using DaqifiStreamingDevice = Daqifi.Desktop.Device.WiFiDevice.DaqifiStreamingDevice;
 using Xunit;
 
@@ -18,12 +15,13 @@ namespace Daqifi.Avalonia.Tests.Device;
 
 /// <summary>
 /// Issue #837: a WiFi scan also asks each recent WiFi device by unicast, so a board on a network
-/// that drops broadcast is still found. These rows pin the store, the probe, the merge, and the
-/// wiring into the desktop connect dialog and the mobile Scan.
+/// that drops broadcast is still found. Core's finder sends the unicast query
+/// (<see cref="WifiDeviceFinder.UnicastTargets"/>, daqifi-core#1106). These rows pin the store, the
+/// addresses the app gives Core, and the wiring into the desktop connect dialog and the mobile Scan.
 /// </summary>
 /// <remarks>
-/// No row sends a datagram off this machine: the probe rows talk to a fake board on loopback, and
-/// every other row replaces the probe. In the <c>ConnectionManager</c> singleton collection because
+/// No row sends a datagram: every row replaces Core's pass with a scripted one that reads the
+/// unicast targets it was given. In the <c>ConnectionManager</c> singleton collection because
 /// the dialog sets the singleton's duplicate handler and the mobile Scan enters the process-wide
 /// <see cref="NetworkDiscoveryScope.Current"/>.
 /// </remarks>
@@ -111,75 +109,28 @@ public sealed class RecentWifiDeviceDiscoveryTests : IDisposable
         Assert.Equal((Board.SerialNumber, "192.168.1.30", 9760), (entry.SerialNumber, entry.IpAddress, entry.Port));
     }
 
-    // ---- The probe, against a fake board on loopback ------------------------------------------------
-
-    [Fact]
-    public async Task The_probe_sends_the_discovery_query_by_unicast_and_reads_the_reply()
-    {
-        using var board = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
-        var boardPort = ((IPEndPoint)board.Client.LocalEndPoint!).Port;
-        var answered = AnswerOnceAsync(board);
-
-        var device = await RecentWifiDeviceFinder.ProbeAsync(IPAddress.Loopback, boardPort, Wait, CancellationToken.None);
-
-        Assert.Equal("DAQiFi?\r\n", await answered);
-        Assert.NotNull(device);
-        Assert.Equal("DAQiFi-95AC", device.Name);
-        Assert.Equal(Board.SerialNumber, device.SerialNumber);
-        Assert.Equal(IPAddress.Loopback, device.IpAddress);
-        Assert.Equal(9761, device.Port);
-        Assert.Equal("F8-F0-05-A4-95-AC", device.MacAddress);
-        Assert.Equal(ConnectionType.Wifi, device.ConnectionType);
-    }
-
-    [Fact]
-    public async Task A_probe_that_gets_no_reply_returns_nothing_when_its_window_closes()
-    {
-        using var silent = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
-        var port = ((IPEndPoint)silent.Client.LocalEndPoint!).Port;
-
-        var device = await RecentWifiDeviceFinder.ProbeAsync(
-            IPAddress.Loopback, port, TimeSpan.FromMilliseconds(200), CancellationToken.None);
-
-        Assert.Null(device);
-    }
-
-    [Fact]
-    public void The_query_echo_and_a_reply_without_a_port_are_not_devices()
-    {
-        var from = new IPEndPoint(IPAddress.Loopback, 30303);
-
-        Assert.Null(RecentWifiDeviceFinder.ParseReply("DAQiFi?\r\n"u8.ToArray(), from));
-        Assert.Null(RecentWifiDeviceFinder.ParseReply(Reply(port: 0), from));
-        Assert.NotNull(RecentWifiDeviceFinder.ParseReply(Reply(port: 9760), from));
-    }
-
     // ---- The finder ---------------------------------------------------------------------------------
 
     [Fact]
-    public async Task Every_recent_device_is_probed_at_its_last_address_on_every_pass()
+    public async Task Every_recent_device_is_given_to_core_as_a_unicast_target_on_every_pass()
     {
-        var probed = new List<IPAddress>();
         var other = Recent with { SerialNumber = "OTHER", IpAddress = "192.168.1.31" };
-        using var finder = new RecentWifiDeviceFinder(new ScriptedBroadcast([]), [Recent, other], (address, _, _) =>
-        {
-            lock (probed) { probed.Add(address); }
-            return Task.FromResult<IDeviceInfo?>(null);
-        });
+        var broadcast = new UnicastOnlyFinder(reply: null);
+        using var finder = new RecentWifiDeviceFinder(broadcast, [Recent, other]);
 
         await finder.DiscoverAsync(TimeSpan.FromMilliseconds(50));
         await finder.DiscoverAsync(TimeSpan.FromMilliseconds(50));
 
-        Assert.Equal(
-            ["192.168.1.30", "192.168.1.30", "192.168.1.31", "192.168.1.31"],
-            probed.Select(a => a.ToString()).Order());
+        Assert.Equal(2, broadcast.Passes);
+        Assert.All(broadcast.TargetsByPass, targets =>
+            Assert.Equal(["192.168.1.30", "192.168.1.31"], targets.Select(a => a.ToString()).Order()));
     }
 
     [Fact]
-    public async Task A_board_that_answers_only_the_unicast_probe_is_found()
+    public async Task A_board_that_answers_only_the_unicast_query_is_found()
     {
         var announced = new List<IDeviceInfo>();
-        using var finder = new RecentWifiDeviceFinder(new ScriptedBroadcast([]), [Recent], (_, _, _) => Task.FromResult<IDeviceInfo?>(Board));
+        using var finder = new RecentWifiDeviceFinder(new UnicastOnlyFinder(Board), [Recent]);
         finder.DeviceDiscovered += (_, e) => announced.Add(e.DeviceInfo);
 
         var found = await finder.DiscoverAsync(TimeSpan.FromMilliseconds(50));
@@ -189,46 +140,13 @@ public sealed class RecentWifiDeviceDiscoveryTests : IDisposable
     }
 
     [Fact]
-    public async Task A_board_that_answers_both_queries_is_found_once_with_its_broadcast_reply()
+    public async Task A_board_that_is_not_a_recent_device_is_not_asked_by_unicast()
     {
-        var broadcastReply = new DeviceInfo
-        {
-            Name = "from broadcast",
-            SerialNumber = Board.SerialNumber,
-            IpAddress = Board.IpAddress,
-            Port = 9760,
-            ConnectionType = ConnectionType.Wifi,
-        };
-        var otherBoard = new DeviceInfo { Name = "other", SerialNumber = "42", IpAddress = IPAddress.Parse("192.168.1.40"), Port = 9760 };
-        var announced = new List<IDeviceInfo>();
-        using var finder = new RecentWifiDeviceFinder(
-            new ScriptedBroadcast([broadcastReply, otherBoard]), [Recent], (_, _, _) => Task.FromResult<IDeviceInfo?>(Board));
-        finder.DeviceDiscovered += (_, e) => { lock (announced) { announced.Add(e.DeviceInfo); } };
-
-        var found = await finder.DiscoverAsync(TimeSpan.FromMilliseconds(50));
-
-        Assert.Equal([broadcastReply, otherBoard], found);
-        Assert.Equal(2, announced.Count);
-    }
-
-    [Fact]
-    public async Task A_recent_device_that_does_not_answer_is_not_found()
-    {
-        var announced = new List<IDeviceInfo>();
-        using var finder = new RecentWifiDeviceFinder(new ScriptedBroadcast([]), [Recent], (_, _, _) => Task.FromResult<IDeviceInfo?>(null));
-        finder.DeviceDiscovered += (_, e) => announced.Add(e.DeviceInfo);
+        var broadcast = new UnicastOnlyFinder(Board);
+        using var finder = new RecentWifiDeviceFinder(broadcast, []);
 
         Assert.Empty(await finder.DiscoverAsync(TimeSpan.FromMilliseconds(50)));
-        Assert.Empty(announced);
-    }
-
-    [Fact]
-    public async Task A_probe_that_throws_does_not_fail_the_pass()
-    {
-        using var finder = new RecentWifiDeviceFinder(
-            new ScriptedBroadcast([Board]), [Recent], (_, _, _) => throw new InvalidOperationException("boom"));
-
-        Assert.Same(Board, Assert.Single(await finder.DiscoverAsync(TimeSpan.FromMilliseconds(50))));
+        Assert.Empty(Assert.Single(broadcast.TargetsByPass));
     }
 
     // ---- The desktop connect dialog -----------------------------------------------------------------
@@ -259,12 +177,12 @@ public sealed class RecentWifiDeviceDiscoveryTests : IDisposable
     [Fact]
     public void The_connect_dialog_does_not_list_a_recent_board_that_does_not_answer()
     {
-        var viewModel = DialogWithRecentBoard(reply: null, out var probes);
+        var viewModel = DialogWithRecentBoard(reply: null, out var passes);
         try
         {
             InvokePrivate(viewModel, "StartWiFiDiscovery");
 
-            Assert.True(WaitUntil(() => Volatile.Read(ref probes.Count) >= 3), "The recent board was not probed.");
+            Assert.True(WaitUntil(() => Volatile.Read(ref passes.Count) >= 3), "The recent board was not asked.");
             lock (viewModel) { Assert.Empty(viewModel.AvailableWiFiDevices); }
         }
         finally
@@ -290,9 +208,8 @@ public sealed class RecentWifiDeviceDiscoveryTests : IDisposable
             WifiPassPause = TimeSpan.FromMilliseconds(10),
         };
         shell.PostToUiThread = action => { lock (gate) { action(); } };
-        shell.CreateWifiFinder = static () => new SilentWifiFinder();
+        shell.CreateWifiFinder = static () => new UnicastOnlyFinder(Board);
         shell.CreateMdnsFinder = static () => null;
-        shell.ProbeWifiDevice = (_, _, _) => Task.FromResult<IDeviceInfo?>(Board);
         try
         {
             shell.ScanCommand.Execute(null);
@@ -334,54 +251,22 @@ public sealed class RecentWifiDeviceDiscoveryTests : IDisposable
 
     // ---- Helpers ------------------------------------------------------------------------------------
 
-    private static async Task<string> AnswerOnceAsync(UdpClient board)
-    {
-        var query = await board.ReceiveAsync();
-        var reply = Reply(port: 9761);
-        // To the sender's source port, as the firmware does.
-        await board.SendAsync(reply, reply.Length, query.RemoteEndPoint);
-        return System.Text.Encoding.ASCII.GetString(query.Buffer);
-    }
-
-    private static byte[] Reply(uint port)
-    {
-        var message = new DaqifiOutMessage
-        {
-            HostName = "DAQiFi-95AC",
-            DeviceSn = ulong.Parse(Board.SerialNumber),
-            DeviceFwRev = "3.9.1",
-            DevicePort = port,
-            DevicePn = "Nq1",
-            MacAddr = ByteString.CopyFrom(0xF8, 0xF0, 0x05, 0xA4, 0x95, 0xAC),
-            PwrStatus = 1,
-        };
-        using var stream = new MemoryStream();
-        message.WriteDelimitedTo(stream);
-        return stream.ToArray();
-    }
-
-    private sealed class ProbeCount { public int Count; }
+    private sealed class PassCount { public int Count; }
 
     private static ConnectionDialogViewModel DialogWithRecentBoard(IDeviceInfo reply) =>
         DialogWithRecentBoard(reply, out _);
 
-    private static ConnectionDialogViewModel DialogWithRecentBoard(IDeviceInfo? reply, out ProbeCount probes)
+    private static ConnectionDialogViewModel DialogWithRecentBoard(IDeviceInfo? reply, out PassCount passes)
     {
-        var count = new ProbeCount();
-        probes = count;
+        var count = new PassCount();
+        passes = count;
         var viewModel = new ConnectionDialogViewModel(null!);
         SetPrivateField(viewModel, "_marshalToUiThread", (Action<Action>)(action => { lock (viewModel) { action(); } }));
-        SetPrivateField(viewModel, "_createWifiFinder", (Func<WifiDeviceFinder>)(() => new SilentWifiFinder()));
+        SetPrivateField(viewModel, "_createWifiFinder", (Func<WifiDeviceFinder>)(() => new UnicastOnlyFinder(reply, count)));
         SetPrivateField(viewModel, "_createMdnsFinder", (Func<Daqifi.Core.Device.Discovery.IDeviceFinder?>)(static () => null));
         SetPrivateField(viewModel, "_wifiScanInterval", TimeSpan.FromMilliseconds(10));
         SetPrivateField(viewModel, "_wifiPassTimeout", TimeSpan.FromMilliseconds(40));
         SetPrivateField(viewModel, "_recentWifiDevices", (Func<IReadOnlyList<RecentWifiDevice>>)(() => [Recent]));
-        SetPrivateField(viewModel, "_probeWifiDevice",
-            (Func<IPAddress, TimeSpan, CancellationToken, Task<IDeviceInfo?>>)((_, _, _) =>
-            {
-                Interlocked.Increment(ref count.Count);
-                return Task.FromResult(reply);
-            }));
         return viewModel;
     }
 
@@ -411,20 +296,35 @@ public sealed class RecentWifiDeviceDiscoveryTests : IDisposable
         field.SetValue(viewModel, value);
     }
 
-    /// <summary>A broadcast pass that hears nothing, as on a network that drops broadcast.</summary>
-    private sealed class SilentWifiFinder : WifiDeviceFinder
+    /// <summary>
+    /// Core's finder on a network that drops broadcast: the broadcast hears nothing, and
+    /// <paramref name="reply"/> answers only when its address is one of the unicast targets the pass
+    /// was given. Records those targets, so no datagram is sent.
+    /// </summary>
+    private sealed class UnicastOnlyFinder(IDeviceInfo? reply, PassCount? passes = null) : WifiDeviceFinder
     {
-        protected override Task<IReadOnlyList<IDeviceInfo>> RunPassAsync(CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlyList<IDeviceInfo>>([]);
-    }
+        private readonly List<IReadOnlyList<IPAddress>> _targetsByPass = [];
 
-    /// <summary>A broadcast pass that announces and returns the given replies.</summary>
-    private sealed class ScriptedBroadcast(IReadOnlyList<IDeviceInfo> replies) : WifiDeviceFinder
-    {
+        public IReadOnlyList<IReadOnlyList<IPAddress>> TargetsByPass
+        {
+            get { lock (_targetsByPass) { return _targetsByPass.ToArray(); } }
+        }
+
+        public int Passes => TargetsByPass.Count;
+
         protected override Task<IReadOnlyList<IDeviceInfo>> RunPassAsync(CancellationToken cancellationToken)
         {
-            foreach (var reply in replies) { OnDeviceDiscovered(reply); }
-            return Task.FromResult(replies);
+            var targets = UnicastTargets;
+            lock (_targetsByPass) { _targetsByPass.Add(targets); }
+            if (passes is not null) { Interlocked.Increment(ref passes.Count); }
+
+            if (reply is null || !targets.Contains(reply.IpAddress))
+            {
+                return Task.FromResult<IReadOnlyList<IDeviceInfo>>([]);
+            }
+
+            OnDeviceDiscovered(reply);
+            return Task.FromResult<IReadOnlyList<IDeviceInfo>>([reply]);
         }
     }
 }
