@@ -35,17 +35,4 @@ public sealed class DeviceBusyException : InvalidOperationException
             innerException)
     {
     }
-
-    private DeviceBusyException(string message)
-        : base(message)
-    {
-    }
-
-    /// <summary>
-    /// The refusal for a start that found a short command of the app still on the link, such as
-    /// the WiFi heartbeat (issue #843). The phone shows the message as it is, so it names no
-    /// other operation and no sub-second wait.
-    /// </summary>
-    public static DeviceBusyException ForCommandInProgress() =>
-        new("The device is busy with another command. Try again in a moment.");
 }

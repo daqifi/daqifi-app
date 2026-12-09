@@ -47,6 +47,7 @@ public sealed class RecordedNamePropertyTests
         public override string Name { get; set; } = name!;
         public override ChannelDirection Direction { get; set; } = ChannelDirection.Input;
         public override int Index { get; } = index;
+        public override string PhysicalName => Daqifi.Avalonia.Tests.Channels.TestChannelNames.Physical(Type, Index);
         public override ChannelType Type { get; } = type;
         public override bool IsActive => true;
         public override bool IsDigital => Type == ChannelType.Digital;

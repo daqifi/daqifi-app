@@ -15,7 +15,7 @@ public sealed class MobileDeviceCardTextTests
 {
     private const string ViewPath = "Daqifi.Avalonia/Views/MobileShellView.axaml";
 
-    private static MobileDeviceItem Card(int port) => new(new MobileShellViewModel(), new DeviceInfo
+    private static MobileDeviceItem Card(int port, string? friendlyName = null) => new(new MobileShellViewModel(), new DeviceInfo
     {
         Name = "DAQiFi-95AC",
         SerialNumber = "9090539562006014104",
@@ -23,7 +23,20 @@ public sealed class MobileDeviceCardTextTests
         Port = port,
         Type = DeviceType.Nyquist1,
         ConnectionType = ConnectionType.Wifi,
+        FriendlyName = friendlyName,
     }, "key");
+
+    /// <summary>
+    /// daqifi-core#1092: the discovery reply gives the friendly name, so the card shows the name the
+    /// device has after it connects. With no friendly name the card shows the type and the serial tail.
+    /// </summary>
+    [Theory]
+    [InlineData("Bench Nq1", "Bench Nq1")]
+    [InlineData(null, "Nyquist 1 E898")]
+    public void The_card_title_is_the_friendly_name_from_discovery(string? friendlyName, string expected)
+    {
+        Assert.Equal(expected, Card(9760, friendlyName).Name);
+    }
 
     /// <summary>
     /// The grey line is the address only. The default data port is noise on the card; a port the

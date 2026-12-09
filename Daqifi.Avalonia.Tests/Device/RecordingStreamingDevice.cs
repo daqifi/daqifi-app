@@ -204,6 +204,9 @@ internal sealed class RecordingStreamingDevice : IStreamingDevice
 
     public bool HasWincWifiModule => false;
 
+    /// <summary>What Core would answer for SD file operations over WiFi; set by a test (#857).</summary>
+    public bool SupportsSdOverWifi { get; set; }
+
     public bool IsWifiFirmwareOutdated { get; set; }
 
     public string WifiFirmwareVersion { get; set; } = string.Empty;

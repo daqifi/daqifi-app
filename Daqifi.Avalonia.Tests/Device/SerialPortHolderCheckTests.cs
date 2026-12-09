@@ -1,3 +1,4 @@
+using Daqifi.Core.Device.Discovery;
 using Daqifi.Desktop.Device.SerialDevice;
 using Xunit;
 
@@ -10,7 +11,8 @@ namespace Daqifi.Avalonia.Tests.Device;
 /// On macOS and Linux the serial open succeeds when a program such as <c>cat</c> or <c>screen</c>
 /// already has the port, and the two programs then split the board's bytes. The check runs
 /// <c>lsof</c> before the open. These rows never start <c>lsof</c>: the process lister is a seam,
-/// and the parser is fed captured <c>lsof -F pc</c> output.
+/// and the parser is fed captured <c>lsof -F pc</c> output. The connection dialog's hints are made
+/// from the busy ports in Core's pass report, so their rows build that report's records.
 /// </remarks>
 public class SerialPortHolderCheckTests
 {
@@ -21,7 +23,7 @@ public class SerialPortHolderCheckTests
     public void Another_process_on_the_port_is_named()
     {
         var holders = SerialPortHolderCheck.FindOtherHolders(
-            Port, _ => [new SerialPortHolder(77703, "cat")], OwnProcessId);
+            Port, _ => [Holder(77703, "cat")], OwnProcessId);
 
         Assert.Equal(["cat"], holders);
     }
@@ -39,7 +41,7 @@ public class SerialPortHolderCheckTests
     {
         var holders = SerialPortHolderCheck.FindOtherHolders(
             Port,
-            _ => [new SerialPortHolder(OwnProcessId, "Daqifi.Avalonia.Desktop"), new SerialPortHolder(9, "screen")],
+            _ => [Holder(OwnProcessId, "Daqifi.Avalonia.Desktop"), Holder(9, "screen")],
             OwnProcessId);
 
         Assert.Equal(["screen"], holders);
@@ -68,7 +70,7 @@ public class SerialPortHolderCheckTests
             nodes =>
             {
                 asked = nodes;
-                return [new SerialPortHolder(12, "CoolTerm"), new SerialPortHolder(12, "CoolTerm")];
+                return [Holder(12, "CoolTerm"), Holder(12, "CoolTerm")];
             },
             OwnProcessId);
 
@@ -98,7 +100,7 @@ public class SerialPortHolderCheckTests
         var holders = SerialPortHolderCheck.ParseLsofFields(output);
 
         Assert.Equal(
-            [new SerialPortHolder(77703, "cat"), new SerialPortHolder(812, "Arduino IDE Helper")],
+            [Holder(77703, "cat"), Holder(812, "Arduino IDE Helper")],
             holders);
     }
 
@@ -158,14 +160,21 @@ public class SerialPortHolderCheckTests
         Assert.NotNull(device.LastConnectError);
         Assert.IsNotType<SerialPortInUseException>(device.LastConnectError);
     }
+
+    private static SerialPortHolder Holder(int processId, string processName) =>
+        new() { ProcessId = processId, ProcessName = processName };
+
+    private static BusySerialPort Busy(string portName, params SerialPortHolder[] holders) =>
+        new() { PortName = portName, Holders = holders };
+
     /// <summary>
     /// The USB tab's hint while its search finds nothing (#885): it names the program and the port,
-    /// and says what to do.
+    /// and says what to do. The busy ports come from Core's pass report.
     /// </summary>
     [Fact]
     public void The_discovery_hint_names_the_program_and_the_port()
     {
-        var hint = SerialPortHolderCheck.DescribeBusyUsbModemPorts([Port], _ => ["cat"]);
+        var hint = SerialPortHolderCheck.DescribeBusyPorts([Busy(Port, Holder(77703, "cat"))], OwnProcessId);
 
         Assert.Equal(
             "cat has /dev/cu.usbmodem1101 open. If your DAQiFi device is on this port, close cat to find the device.",
@@ -175,7 +184,8 @@ public class SerialPortHolderCheckTests
     [Fact]
     public void The_discovery_hint_names_every_holder()
     {
-        var hint = SerialPortHolderCheck.DescribeBusyUsbModemPorts([Port], _ => ["cat", "screen"]);
+        var hint = SerialPortHolderCheck.DescribeBusyPorts(
+            [Busy(Port, Holder(1, "cat"), Holder(2, "screen"))], OwnProcessId);
 
         Assert.Equal(
             "cat and screen have /dev/cu.usbmodem1101 open. If your DAQiFi device is on this port, close cat and screen to find the device.",
@@ -183,49 +193,53 @@ public class SerialPortHolderCheckTests
     }
 
     [Fact]
-    public void No_holder_gives_no_discovery_hint()
+    public void No_busy_port_gives_no_discovery_hint()
     {
-        Assert.Null(SerialPortHolderCheck.DescribeBusyUsbModemPorts([Port], _ => []));
+        Assert.Null(SerialPortHolderCheck.DescribeBusyPorts([], OwnProcessId));
     }
 
     /// <summary>
-    /// Only USB CDC ports can be a DAQiFi device, so only they are checked: one <c>lsof</c> per port,
-    /// and no hint about a Bluetooth or debug port. A <c>tty.</c> twin is not checked again, because
-    /// the check of its <c>cu.</c> node already covers it.
+    /// Core reports a port busy on Windows too, but with no holders: the failed open does not name
+    /// them. The hint names a program or says nothing, as before Core reported busy ports.
     /// </summary>
     [Fact]
-    public void The_discovery_hint_checks_only_usb_modem_ports()
+    public void A_busy_port_with_unknown_holders_gives_no_discovery_hint()
     {
-        var asked = new List<string>();
+        Assert.Null(SerialPortHolderCheck.DescribeBusyPorts([Busy("COM3")], OwnProcessId));
+    }
 
-        var hint = SerialPortHolderCheck.DescribeBusyUsbModemPorts(
-            [
-                "/dev/cu.Bluetooth-Incoming-Port",
-                "/dev/cu.debug-console",
-                "/dev/tty.usbmodem1101",
-                Port,
-                "/dev/ttyS0",
-                "/dev/ttyACM0",
-                "/dev/tty.usbmodem2201",
-            ],
-            port =>
-            {
-                asked.Add(port);
-                return [];
-            });
-
-        Assert.Null(hint);
-        Assert.Equal([Port, "/dev/ttyACM0", "/dev/tty.usbmodem2201"], asked);
+    /// <summary>
+    /// Core does not leave this process out: the port of a device the app has connected is busy,
+    /// held by the app itself. That is not a program the user must close.
+    /// </summary>
+    [Fact]
+    public void A_port_that_only_this_process_holds_gives_no_discovery_hint()
+    {
+        Assert.Null(SerialPortHolderCheck.DescribeBusyPorts(
+            [Busy(Port, Holder(OwnProcessId, "Daqifi.Avalonia.Desktop"))], OwnProcessId));
     }
 
     [Fact]
-    public void The_discovery_hint_names_the_first_held_port()
+    public void The_discovery_hint_names_the_first_port_another_program_holds()
     {
-        var hint = SerialPortHolderCheck.DescribeBusyUsbModemPorts(
-            ["/dev/cu.usbmodem2201", Port],
-            port => port == Port ? ["screen"] : []);
+        var hint = SerialPortHolderCheck.DescribeBusyPorts(
+            [
+                Busy("/dev/cu.usbmodem0901", Holder(OwnProcessId, "Daqifi.Avalonia.Desktop")),
+                Busy(Port, Holder(9, "screen")),
+            ],
+            OwnProcessId);
 
         Assert.StartsWith("screen has /dev/cu.usbmodem1101 open.", hint);
+    }
+
+    /// <summary>Core merges holders by process ID; two processes with one name are named once.</summary>
+    [Fact]
+    public void Two_processes_with_the_same_name_are_named_once()
+    {
+        var hint = SerialPortHolderCheck.DescribeBusyPorts(
+            [Busy(Port, Holder(12, "CoolTerm"), Holder(13, "CoolTerm"), Holder(14, ""))], OwnProcessId);
+
+        Assert.StartsWith("CoolTerm has /dev/cu.usbmodem1101 open.", hint);
     }
 
     /// <summary>
@@ -235,7 +249,8 @@ public class SerialPortHolderCheckTests
     [Fact]
     public void The_listed_row_hint_names_the_program_and_the_port()
     {
-        var hint = SerialPortHolderCheck.DescribeListedPortHolders(Port, _ => ["cat"]);
+        var hint = SerialPortHolderCheck.DescribeListedPortHolders(
+            Port, [Busy(Port, Holder(77703, "cat"))], OwnProcessId);
 
         Assert.Equal("cat has /dev/cu.usbmodem1101 open. Close cat, then connect.", hint);
     }
@@ -243,23 +258,36 @@ public class SerialPortHolderCheckTests
     [Fact]
     public void The_listed_row_hint_names_every_holder()
     {
-        var hint = SerialPortHolderCheck.DescribeListedPortHolders(Port, _ => ["cat", "screen"]);
+        var hint = SerialPortHolderCheck.DescribeListedPortHolders(
+            Port, [Busy(Port, Holder(1, "cat"), Holder(2, "screen"))], OwnProcessId);
 
         Assert.Equal("cat and screen have /dev/cu.usbmodem1101 open. Close cat and screen, then connect.", hint);
     }
 
     [Fact]
-    public void No_holder_gives_no_listed_row_hint()
+    public void A_row_whose_port_is_not_busy_gives_no_hint()
     {
-        string? asked = null;
+        Assert.Null(SerialPortHolderCheck.DescribeListedPortHolders(
+            Port, [Busy("/dev/cu.usbmodem2201", Holder(1, "cat"))], OwnProcessId));
+    }
 
-        var hint = SerialPortHolderCheck.DescribeListedPortHolders(Port, port =>
-        {
-            asked = port;
-            return [];
-        });
+    /// <summary>
+    /// The row of a device that this app has connected: its port is busy, held by this process.
+    /// The row must not tell the user to close the app.
+    /// </summary>
+    [Fact]
+    public void A_row_whose_port_only_this_process_holds_gives_no_hint()
+    {
+        Assert.Null(SerialPortHolderCheck.DescribeListedPortHolders(
+            Port, [Busy(Port, Holder(OwnProcessId, "Daqifi.Avalonia.Desktop"))], OwnProcessId));
+    }
 
-        Assert.Null(hint);
-        Assert.Equal(Port, asked);
+    /// <summary>Windows port names can differ in case between the row and the report.</summary>
+    [Fact]
+    public void The_row_port_matches_the_busy_port_in_any_case()
+    {
+        Assert.Equal(
+            "cat has COM3 open. Close cat, then connect.",
+            SerialPortHolderCheck.DescribeListedPortHolders("COM3", [Busy("com3", Holder(1, "cat"))], OwnProcessId));
     }
 }

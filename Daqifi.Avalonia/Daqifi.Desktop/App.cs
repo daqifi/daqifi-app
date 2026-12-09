@@ -167,16 +167,15 @@ public static class App
             var httpClientFactory = provider.GetRequiredService<IHttpClientFactory>();
             return new GitHubFirmwareDownloadService(httpClientFactory.CreateClient());
         });
-        // Widen the bootloader HID timeouts past Core's 10 s defaults so a long late flash op
-        // doesn't trip the PIC32 update; see FirmwareUpdateServiceConfig / issue #575.
-        serviceCollection.AddSingleton<IHidTransport>(_ => FirmwareUpdateServiceConfig.CreateBootloaderHidTransport());
+        // Core's PIC32 bootloader transport: 30 s HID timeouts and an exclusive open (issue #575,
+        // daqifi-core#1112).
+        serviceCollection.AddSingleton<IHidTransport>(_ => HidTransport.ForPic32Bootloader());
         serviceCollection.AddSingleton<IExternalProcessRunner, ProcessExternalProcessRunner>();
         serviceCollection.AddSingleton<IFirmwareUpdateService>(provider => new FirmwareUpdateService(
             provider.GetRequiredService<IHidTransport>(),
             provider.GetRequiredService<IFirmwareDownloadService>(),
             provider.GetRequiredService<IExternalProcessRunner>(),
-            provider.GetRequiredService<ILogger<FirmwareUpdateService>>(),
-            options: FirmwareUpdateServiceConfig.CreateOptions()));
+            provider.GetRequiredService<ILogger<FirmwareUpdateService>>()));
         // App-global bootloader watcher: discovers EVERY sitting HID bootloader and holds each one's
         // handle open (its own exclusive transport, keyed by device path) with a keep-alive read so
         // Windows USB selective-suspend can't wedge it before flashing (daqifi-nyquist-firmware#568).
@@ -186,7 +185,7 @@ public static class App
         serviceCollection.AddSingleton<IBootloaderWatcher>(_ => new BootloaderWatcher(
             new HidBootloaderDiscovery(Common.Loggers.AppLogger.Instance),
             (devicePath, deviceName) => new BootloaderHoldService(
-                FirmwareUpdateServiceConfig.CreateBootloaderHidTransport(),
+                HidTransport.ForPic32Bootloader(),
                 Common.Loggers.AppLogger.Instance,
                 keepAliveReadTimeout: null,
                 devicePath: devicePath,

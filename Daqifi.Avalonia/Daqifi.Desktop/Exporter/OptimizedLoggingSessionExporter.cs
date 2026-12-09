@@ -62,7 +62,7 @@ public class OptimizedLoggingSessionExporter
 
     #region Properties
     /// <summary>
-    /// The time zone the absolute-time header takes its UTC offset from (<see cref="CsvColumnHeaders.Time"/>).
+    /// The zone Core writes each absolute time and its UTC offset in (<see cref="CsvExportOptions.TimeZone"/>).
     /// The machine's zone in the app. A test sets a fixed zone, so its result does not depend on the
     /// zone of the machine that runs it.
     /// </summary>
@@ -124,11 +124,8 @@ public class OptimizedLoggingSessionExporter
     public bool ExportLoggingSession(LoggingSession loggingSession, string filepath, bool exportRelativeTime,
         IProgress<int> progress, CancellationToken cancellationToken, int sessionIndex, int totalSessions,
         bool replaceExisting = true) =>
-        WriteCsv(loggingSession, filepath, new CsvExportOptions
-        {
-            Delimiter = _delimiter,
-            UseRelativeTime = exportRelativeTime,
-        }, progress, cancellationToken, sessionIndex, totalSessions, replaceExisting);
+        WriteCsv(loggingSession, filepath, exportRelativeTime, averageWindow: null,
+            progress, cancellationToken, sessionIndex, totalSessions, replaceExisting);
 
     /// <summary>
     /// As <see cref="ExportLoggingSession"/>, but folds a FAILURE into the same false its sibling
@@ -146,11 +143,8 @@ public class OptimizedLoggingSessionExporter
     {
         try
         {
-            return WriteCsv(loggingSession, filepath, new CsvExportOptions
-            {
-                Delimiter = _delimiter,
-                UseRelativeTime = exportRelativeTime,
-            }, progress, cancellationToken, sessionIndex, totalSessions);
+            return WriteCsv(loggingSession, filepath, exportRelativeTime, averageWindow: null,
+                progress, cancellationToken, sessionIndex, totalSessions);
         }
         catch (OperationCanceledException)
         {
@@ -201,12 +195,8 @@ public class OptimizedLoggingSessionExporter
         // arriving here at all is a caller bug — which is what this exception is for.
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(averageQuantity);
 
-        return WriteCsv(session, filepath, new CsvExportOptions
-        {
-            Delimiter = _delimiter,
-            UseRelativeTime = exportRelativeTime,
-            AverageWindow = averageQuantity,
-        }, progress, cancellationToken, sessionIndex, totalSessions, replaceExisting);
+        return WriteCsv(session, filepath, exportRelativeTime, averageQuantity,
+            progress, cancellationToken, sessionIndex, totalSessions, replaceExisting);
     }
     #endregion
 
@@ -215,9 +205,9 @@ public class OptimizedLoggingSessionExporter
     /// The one place that answers "did this export write its file?", so the three public entry
     /// points cannot drift apart on it: builds the session's sample source and runs the export, or
     /// returns false — having touched neither the destination nor anything beside it — when there is
-    /// no source to build.
+    /// no source to build. It is also the one place that builds the <see cref="CsvExportOptions"/>.
     /// </summary>
-    private bool WriteCsv(LoggingSession session, string filepath, CsvExportOptions options,
+    private bool WriteCsv(LoggingSession session, string filepath, bool relativeTime, int? averageWindow,
         IProgress<int> progress, CancellationToken cancellationToken, int sessionIndex, int totalSessions,
         bool replaceExisting = true)
     {
@@ -227,9 +217,15 @@ public class OptimizedLoggingSessionExporter
             return false;
         }
 
-        var headerRow = CsvColumnHeaders.Row(source.Channels, source.LoadDeviceMetadata(), source.ValueUnit, options.UseRelativeTime,
-            session.SessionStart, LocalZone, options.Delimiter);
-        RunExport(source, headerRow, filepath, options, progress, cancellationToken, sessionIndex, totalSessions, replaceExisting);
+        var options = new CsvExportOptions
+        {
+            Delimiter = _delimiter,
+            UseRelativeTime = relativeTime,
+            AverageWindow = averageWindow,
+            TimeZone = LocalZone,
+            ColumnHeader = CsvColumnHeaders.For(source.Channels, source.LoadDeviceMetadata(), source.ValueUnit),
+        };
+        RunExport(source, filepath, options, progress, cancellationToken, sessionIndex, totalSessions, replaceExisting);
         return true;
     }
 
@@ -266,17 +262,13 @@ public class OptimizedLoggingSessionExporter
     }
 
     // @port: Daqifi.Desktop.Exporter.OptimizedLoggingSessionExporter.RunExport
-    /// <param name="headerRow">
-    /// The header row (<see cref="CsvColumnHeaders.Row"/>), written in place of the one Core writes:
-    /// see <see cref="HeaderSkippingWriter"/>.
-    /// </param>
     /// <param name="replaceExisting">
     /// False when the user did not agree to replace a file at <paramref name="filepath"/>: the final
     /// move then fails with an <see cref="IOException"/> if a file is there by the time the export
     /// finishes — one that appeared after the dialog's checks, during a long export, say — and that
     /// file is left as it was (review of PR #722).
     /// </param>
-    private static void RunExport(ISampleSource source, string headerRow, string filepath, CsvExportOptions options,
+    private static void RunExport(ISampleSource source, string filepath, CsvExportOptions options,
         IProgress<int> progress, CancellationToken cancellationToken, int sessionIndex, int totalSessions,
         bool replaceExisting)
     {
@@ -316,8 +308,7 @@ public class OptimizedLoggingSessionExporter
         {
             using (var writer = new StreamWriter(staging, Encoding.UTF8, BUFFER_SIZE))
             {
-                writer.WriteLine(headerRow);
-                SharedCsvExporter.ExportAsync(source, new HeaderSkippingWriter(writer), options, wrappedProgress, cancellationToken)
+                SharedCsvExporter.ExportAsync(source, writer, options, wrappedProgress, cancellationToken)
                     .GetAwaiter()
                     .GetResult();
             }

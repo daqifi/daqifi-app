@@ -33,6 +33,7 @@ public class ScaleResultsRejectedNoticeTests
         public override ChannelDirection Direction { get; set; } = ChannelDirection.Input;
 
         public override int Index => 0;
+        public override string PhysicalName => Daqifi.Avalonia.Tests.Channels.TestChannelNames.Physical(Type, Index);
 
         public override ChannelType Type => ChannelType.Analog;
 

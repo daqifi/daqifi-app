@@ -123,6 +123,10 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
     // @port: Daqifi.Desktop.Channel.AbstractChannel.Index
     public abstract int Index { get; }
 
+    /// <inheritdoc />
+    // Downstream-only (issue #779). Implemented by derived classes to delegate to core.
+    public abstract string PhysicalName { get; }
+
     // @port: Daqifi.Desktop.Channel.AbstractChannel.DeviceName
     public string DeviceName { get; set; }
 

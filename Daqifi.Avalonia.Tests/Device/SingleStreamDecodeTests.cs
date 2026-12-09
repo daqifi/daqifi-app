@@ -1,4 +1,5 @@
 using Daqifi.Core.Communication.Messages;
+using Daqifi.Core.Device;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Logger;
 using Google.Protobuf;
@@ -203,11 +204,11 @@ public sealed class SingleStreamDecodeTests : IDisposable
 
     /// <summary>
     /// The mark stays with its own frame also when the app gets no raw message for the next frame.
-    /// Core withholds the raw message and the analog values of the firmware's short warm-up frame
-    /// (issue #351), but it decodes the frame's digital values. For that frame Core raises
-    /// <c>StreamFrameDiscarded</c> in place of the raw message. A warm-up frame is a time point
-    /// with no analog sample, so the app publishes none of its digital samples (issue #817), and
-    /// a gap Core finds on one does not reach the full frames after it.
+    /// Core withholds the raw message and the samples of the firmware's short warm-up frame
+    /// (issue #351); since Core 2.1.0 that includes the frame's digital samples
+    /// (daqifi-core#1093). For that frame Core raises <c>StreamFrameDiscarded</c> in place of the
+    /// raw message. A warm-up frame publishes no digital sample (issue #817), and a gap Core finds
+    /// on one does not reach the full frames after it.
     /// </summary>
     /// <remarks>
     /// Four short frames, then full frames at periods 6 and 7. The third short frame (period 4)
@@ -427,23 +428,53 @@ public sealed class SingleStreamDecodeTests : IDisposable
         Assert.Equal(TimeSpan.FromSeconds(1), captured[1] - captured[0]);
     }
 
+    /// <summary>
+    /// A frame that gives no channel a sample still dispatches its device message, at once. Up to
+    /// Core 2.0 the app completed such a frame only at the next frame or at the stop; Core 2.1.0
+    /// raises <c>StreamFrameDecoded</c> for it, with no samples (daqifi-core#1107).
+    /// </summary>
     [Fact]
-    public void The_last_frame_of_a_session_is_completed_at_the_stop()
+    public void A_frame_with_no_sample_dispatches_its_device_message_when_Core_decodes_it()
     {
         var harness = Harness();
         harness.Device.InitializeStreaming();
 
-        // No channel is on, so the frame has no sample to complete it, and no frame follows.
+        // No channel is on, so the frame gives no channel a sample, and no frame follows.
         harness.Core.Feed(new DaqifiOutMessage
         {
             MsgTimeStamp = CoreDecodingHarness.FirstCounter,
             DigitalData = ByteString.CopyFrom(0)
         });
-        Assert.Empty(harness.Device.DeviceMessages);
+
+        Assert.Single(harness.Device.DeviceMessages);
 
         harness.Device.StopStreaming();
 
         Assert.Single(harness.Device.DeviceMessages);
+    }
+
+    /// <summary>
+    /// A stream frame does not carry the device status codes, so the device message takes them from
+    /// Core's last status reading (<c>DeviceMetadata.Health</c>), which Core hands over with the
+    /// decoded frame. The Log Summary lists the device status code.
+    /// </summary>
+    [Fact]
+    public void The_device_message_carries_the_status_codes_of_Core_s_last_status_reading()
+    {
+        var harness = Harness();
+        harness.EnableAnalog(0);
+        harness.Core.Metadata = harness.Core.Metadata with
+        {
+            Health = new DeviceHealth { DeviceStatus = 7, PowerStatus = 2, BatteryPercent = 80 }
+        };
+        harness.Device.InitializeStreaming();
+
+        harness.Core.Feed(CoreDecodingHarness.FloatFrame(CoreDecodingHarness.FirstCounter, 1f));
+
+        var message = Assert.Single(harness.Device.DeviceMessages);
+        Assert.Equal(7, message.DeviceStatus);
+        Assert.Equal(2, message.PowerStatus);
+        Assert.Equal(80, message.BatteryStatus);
     }
 
     [Fact]

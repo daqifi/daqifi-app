@@ -28,10 +28,10 @@ namespace Daqifi.Avalonia.Tests.Device.Firmware;
 /// <para>
 /// The gate is an operating-system test rather than Core's <see cref="WifiFlashToolLocator"/>, which
 /// was the obvious candidate and is what the issue proposed.
-/// <see cref="The_flash_tool_file_is_present_off_windows_too_so_locating_it_gates_nothing"/> is why:
-/// the locator asks whether the tool <em>file</em> is present under a firmware path, and the WiFi
-/// package this app downloads carries <c>winc_flash_tool.cmd</c> inside it, so the probe answers
-/// "yes" on exactly the platforms the gate exists to stop.
+/// Before Core 2.1.0 the locator only asked whether the tool <em>file</em> is present under a
+/// firmware path, and the WiFi package this app downloads carries <c>winc_flash_tool.cmd</c> inside
+/// it, so the probe answered "yes" on exactly the platforms the gate exists to stop. Core 2.1.0
+/// answers "no" off Windows (<see cref="The_flash_tool_probe_agrees_with_the_platform_gate"/>).
 /// </para>
 ///
 /// <para>
@@ -92,20 +92,20 @@ public class WifiFlashPlatformGateTests : IDisposable
     }
 
     /// <summary>
-    /// The reason the gate is not <see cref="WifiFlashToolLocator.IsAvailable"/>, which the issue
-    /// proposed and Core documents as the "can this machine flash the WiFi module?" probe.
+    /// The tool-file probe, <see cref="WifiFlashToolLocator.IsAvailable"/>, against the layout of
+    /// the WiFi package this app hands it: the extracted source zipball of
+    /// <c>daqifi/winc1500-Manual-UART-Firmware-Update</c>, whose tree is <c>winc/winc_flash_tool.cmd</c>.
     ///
     /// <para>
-    /// The locator searches a firmware path for the tool file. The WiFi package this app hands it is
-    /// the extracted source zipball of <c>daqifi/winc1500-Manual-UART-Firmware-Update</c>, whose tree
-    /// is <c>winc/winc_flash_tool.cmd</c> alongside the firmware artifacts — the layout rebuilt
-    /// below. That file is extracted on every platform, so the probe returns true on macOS and Linux
-    /// as well, where the batch file still cannot execute. Off Windows this test therefore shows the
-    /// two answers disagreeing, which is the whole reason the shipped gate reads the platform.
+    /// Before Core 2.1.0 the probe found that file on every platform, so it said yes on macOS and
+    /// Linux too, where the batch file cannot run; that is why the app's gate reads the platform.
+    /// Core 2.1.0 makes the probe answer no off Windows (daqifi-core#1113), so the probe and the
+    /// app's gate now agree everywhere. The gate stays an OS test because it is decided before
+    /// the package is downloaded, and the probe needs a package path (#922).
     /// </para>
     /// </summary>
     [Fact]
-    public void The_flash_tool_file_is_present_off_windows_too_so_locating_it_gates_nothing()
+    public void The_flash_tool_probe_agrees_with_the_platform_gate()
     {
         var extracted = Path.Combine(_dataDirectory, "wifi-firmware-19.7.7");
         Directory.CreateDirectory(Path.Combine(extracted, "winc"));
@@ -113,10 +113,7 @@ public class WifiFlashPlatformGateTests : IDisposable
 
         var locator = new WifiFlashToolLocator("winc_flash_tool.cmd");
 
-        // The probe says yes wherever this test runs, including the platforms that cannot run it.
-        Assert.True(locator.IsAvailable(extracted));
-
-        // And the app's own answer is the platform, so the two part company off Windows.
+        Assert.Equal(OperatingSystem.IsWindows(), locator.IsAvailable(extracted));
         Assert.Equal(OperatingSystem.IsWindows(), FirmwareUpdateCoordinator.CanFlashWifiModule);
     }
     #endregion

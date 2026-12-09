@@ -395,7 +395,7 @@ public sealed class SdCardImportAtomicityTests : IDisposable
         new(fileName, SampleBase, deviceConfig: null, samples);
 
     private static SdCardLogEntry Entry(int index) =>
-        new SdCardLogEntry { Timestamp = SampleBase.AddMilliseconds(index), AnalogValues = [index * 0.5], DigitalData = 0u, AnalogTimestamps = null };
+        new SdCardLogEntry { Timestamp = SampleBase.AddMilliseconds(index), AnalogValues = [index * 0.5], DigitalData = 0u, AnalogTimestamps = null, SourceAnalogValueUnit = SdCardAnalogValueUnit.Volts };
 
     private static async IAsyncEnumerable<SdCardLogEntry> Entries(
         int count,

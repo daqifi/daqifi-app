@@ -114,25 +114,12 @@ public partial class ConnectionDialogViewModel : ObservableObject
         static () => new Daqifi.Core.Device.Discovery.SerialDeviceFinder();
 
     /// <summary>
-    /// How the USB tab learns that another program has a USB modem port open (#885). The same
-    /// test-only seam as <see cref="_createSerialFinder"/>: a test must not start <c>lsof</c>.
+    /// The ports that a serial pass did not probe because a program had them open, with those
+    /// programs (#885, #902). Core reads them (<see cref="DiscoveryPassReport.BusyPorts"/>,
+    /// daqifi-core#1098). The same test-only seam as <see cref="_createSerialFinder"/>: a scripted
+    /// finder cannot put busy ports in Core's report.
     /// </summary>
-    private Func<string?> _describeBusySerialPorts = SerialPortHolderCheck.DescribeBusyUsbModemPorts;
-
-    /// <summary>
-    /// How a listed USB row learns that another program has its port open (#902). The same
-    /// test-only seam as <see cref="_describeBusySerialPorts"/>.
-    /// </summary>
-    private Func<string, string?> _describeListedPortHolders = SerialPortHolderCheck.DescribeListedPortHolders;
-
-    /// <summary>
-    /// The shortest time between two busy-port checks. Each check starts <c>lsof</c>, and the scan
-    /// cadence is not a safe limit by itself (the tests run it at milliseconds).
-    /// </summary>
-    private static readonly TimeSpan BusySerialPortCheckInterval = TimeSpan.FromSeconds(2);
-
-    /// <summary>When the last busy-port check ran (<see cref="Environment.TickCount64"/>), or null.</summary>
-    private long? _lastBusySerialPortCheck;
+    private Func<DiscoveryPassReport, IReadOnlyList<BusySerialPort>> _busyPortsOf = static report => report.BusyPorts;
 
     /// <summary>
     /// The WiFi counterpart of <see cref="_createSerialFinder"/>, and the same test-only seam. A real
@@ -153,14 +140,11 @@ public partial class ConnectionDialogViewModel : ObservableObject
 
     /// <summary>
     /// The WiFi devices that connected before, which every WiFi pass also asks by unicast (issue
-    /// #837), and how it asks one. The same test-only seam as <see cref="_createWifiFinder"/>: a test
-    /// must not send a datagram to an address on a developer's network.
+    /// #837). Core's finder sends the query. The same test-only seam as <see cref="_createWifiFinder"/>:
+    /// a test must not send a datagram to an address on a developer's network.
     /// </summary>
     private Func<IReadOnlyList<RecentWifiDevice>> _recentWifiDevices =
         static () => DaqifiSettings.Instance.RecentWifiDevices;
-
-    private Func<System.Net.IPAddress, TimeSpan, CancellationToken, Task<CoreDeviceInfo?>> _probeWifiDevice =
-        RecentWifiDeviceFinder.ProbeAsync;
 
     /// <summary>
     /// Pause between serial scan passes, and the ceiling on one pass. Core bounds the pass itself
@@ -564,7 +548,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
         // The broadcast pass, plus a unicast query to each WiFi device that connected before and an
         // mDNS browse, so a board on a network that drops broadcast is still listed (issues #837, #333).
         var inner = new RecentWifiDeviceFinder(
-            _createWifiFinder(), _recentWifiDevices(), _probeWifiDevice, _createMdnsFinder());
+            _createWifiFinder(), _recentWifiDevices(), _createMdnsFinder());
 
         // The live set is keyed by WifiDeviceKey, the same key HandleWifiDeviceFound dedups
         // AvailableWiFiDevices by, so the two agree. Not Core's default, which prefers the MAC
@@ -674,7 +658,6 @@ public partial class ConnectionDialogViewModel : ObservableObject
         });
 
         _serialConsecutiveFaults = 0;
-        _lastBusySerialPortCheck = null;
 
         var inner = _createSerialFinder();
 
@@ -692,7 +675,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
                     if (report.Outcome == DiscoveryPassOutcome.Completed && ReferenceEquals(finder, _serialFinder))
                     {
                         _serialConsecutiveFaults = 0;
-                        UpdateSerialPortBusyHint(report.LiveDeviceCount);
+                        UpdateSerialPortBusyHint(report);
                     }
                 }),
 
@@ -718,41 +701,29 @@ public partial class ConnectionDialogViewModel : ObservableObject
     }
 
     /// <summary>
-    /// After a completed serial pass: with no device listed, names the program that has a USB modem
-    /// port open, if one does (#885). With a device listed, clears that hint, and names on each
-    /// listed row the program that opened its port after the search found it (#902). Runs on Core's
-    /// scan thread, so <c>lsof</c> never blocks the UI thread.
+    /// After a completed serial pass: with no device listed, names the program that has a port open
+    /// that the pass did not probe, if one does (#885). With a device listed, clears that hint, and
+    /// names on each listed row the program that opened its port after the search found it (#902).
+    /// The holders come from the pass report: Core looks them up before it would open a port.
     /// </summary>
-    private void UpdateSerialPortBusyHint(int liveDeviceCount)
+    private void UpdateSerialPortBusyHint(DiscoveryPassReport report)
     {
-        if (liveDeviceCount > 0 && SerialPortBusyHint is not null)
-        {
-            _marshalToUiThread(() => SerialPortBusyHint = null);
-        }
+        var busyPorts = _busyPortsOf(report);
+        var ownProcessId = Environment.ProcessId;
 
-        var now = Environment.TickCount64;
-        if (now - _lastBusySerialPortCheck < (long)BusySerialPortCheckInterval.TotalMilliseconds)
+        if (report.LiveDeviceCount == 0)
         {
-            return;
-        }
-
-        _lastBusySerialPortCheck = now;
-
-        if (liveDeviceCount == 0)
-        {
-            var hint = _describeBusySerialPorts();
+            var hint = SerialPortHolderCheck.DescribeBusyPorts(busyPorts, ownProcessId);
             _marshalToUiThread(() => SerialPortBusyHint = hint);
             return;
         }
 
-        SerialStreamingDevice[] rows = [];
-        _marshalToUiThread(() => rows = AvailableSerialDevices.ToArray());
-        var rowHints = Array.ConvertAll(rows, row => _describeListedPortHolders(row.PortName));
         _marshalToUiThread(() =>
         {
-            for (var i = 0; i < rows.Length; i++)
+            SerialPortBusyHint = null;
+            foreach (var row in AvailableSerialDevices)
             {
-                rows[i].PortBusyHint = rowHints[i];
+                row.PortBusyHint = SerialPortHolderCheck.DescribeListedPortHolders(row.PortName, busyPorts, ownProcessId);
             }
         });
     }
@@ -1320,8 +1291,10 @@ public partial class ConnectionDialogViewModel : ObservableObject
                     deviceInfo.FirmwareVersion)
                 {
                     LocationKey = deviceInfo.LocationKey,
-                    // For the label the row shows (issue #816); the connect sets it again from Core.
-                    DeviceType = deviceInfo.Type
+                    // For the label the row shows (issue #816, daqifi-core#1092); the connect sets
+                    // them again from Core.
+                    DeviceType = deviceInfo.Type,
+                    FriendlyName = deviceInfo.FriendlyName ?? string.Empty,
                 };
                 AvailableSerialDevices.Add(serialDevice);
                 AfterDeviceListsChanged();
@@ -1353,6 +1326,8 @@ public partial class ConnectionDialogViewModel : ObservableObject
         serialDevice.DeviceSerialNo = deviceInfo.SerialNumber;
         serialDevice.DeviceVersion = deviceInfo.FirmwareVersion;
         serialDevice.DeviceType = deviceInfo.Type;
+        // A report with no name means the owner cleared it, so the row drops it too.
+        serialDevice.FriendlyName = deviceInfo.FriendlyName ?? string.Empty;
 
         // Only overwrite with a resolved value: a refresh pass that couldn't resolve a location
         // (deviceInfo.LocationKey null) must not erase a previously-captured one, or an auto-update

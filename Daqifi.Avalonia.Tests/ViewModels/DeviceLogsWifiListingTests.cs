@@ -274,6 +274,7 @@ public sealed class DeviceLogsWifiListingTests : IDisposable
         {
             // A firmware without the WiFi SD defect: DeviceLogsWifiFirmwareGateTests covers the others (#857).
             DeviceVersion = DeviceLogsWifiFirmwareGateTests.FixedFirmware,
+            SupportsSdOverWifi = true,
             AnnouncesSdCardLogging = true,
             SdCardFiles = [Log],
         };
