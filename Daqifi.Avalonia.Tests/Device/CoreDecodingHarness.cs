@@ -145,6 +145,9 @@ internal sealed class CoreDecodingHarness : IDisposable
         /// <summary>Hands Core a stream frame, as its consumer thread does.</summary>
         public void Feed(DaqifiOutMessage frame) => OnStreamMessageReceived(frame);
 
+        /// <summary>Hands Core a status message, as its consumer thread does.</summary>
+        public void ReceiveStatus(DaqifiOutMessage status) => OnStatusMessageReceived(status);
+
         public override Task<CapabilityDocument?> ReadCapabilityDocumentAsync(
             CancellationToken cancellationToken = default) => Task.FromResult<CapabilityDocument?>(null);
     }

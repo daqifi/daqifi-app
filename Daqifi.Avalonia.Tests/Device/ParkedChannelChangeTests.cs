@@ -83,6 +83,28 @@ public sealed class ParkedChannelChangeTests
     }
 
     /// <summary>
+    /// The wait that the phone's stream restart uses (#898) ends when a parked enable goes out, and
+    /// not before.
+    /// </summary>
+    [Fact]
+    public async Task The_wait_for_a_parked_enable_ends_when_it_goes_out()
+    {
+        using var device = new CoreBackedBenchDevice(analogInputs: 1);
+        var channel = device.AddAnalogInput(0, "AI0");
+        Assert.True(device.WhenChannelChangesSentAsync().IsCompleted, "A wait is open with nothing parked.");
+
+        var releaseTheDevice = await HoldTheDeviceAsync(device);
+        device.AddChannel(channel);
+        var wait = device.WhenChannelChangesSentAsync();
+        Assert.False(channel.IsActive, "The enable went out at once, so nothing was parked.");
+        Assert.False(wait.IsCompleted, "The wait ended before the parked enable went out.");
+
+        await releaseTheDevice();
+        await wait.WaitAsync(Patience);
+        Assert.True(channel.IsActive);
+    }
+
+    /// <summary>
     /// Review of PR #706: an SD log started while an input's enable is still parked must log that
     /// input. The start used to resend the analog mask from a snapshot taken before the parked
     /// enable went out, so the board ended on AI0 alone.
@@ -395,6 +417,153 @@ public sealed class ParkedChannelChangeTests
             RunTheUi();
             return seen.Count > 0 && seen[^1];
         }, TimeSpan.FromSeconds(3)), $"The tile last read AI0 as [{string.Join(", ", seen)}].");
+        Assert.Equal("1", device.LastAdcMask());
+    }
+
+    /// <summary>
+    /// Review of PR #971: an enable, a disable and a second enable of AI0 are parked, and the
+    /// replay stops after the disable. The first enable reads the same as the last request, but it
+    /// must not end the wait: AI0 is off and its last enable has not gone out. The phone's restart
+    /// would read the wrong set of active channels (#898).
+    /// </summary>
+    [Fact]
+    public async Task The_wait_stays_open_until_the_last_parked_enable_goes_out()
+    {
+        using var device = new CoreBackedBenchDevice(analogInputs: 1, digitalChannels: 1);
+        var ai0 = device.AddAnalogInput(0, "AI0");
+        var dio = device.AddDigitalChannel(0, "DIO0");
+
+        var releaseFirst = await HoldTheDeviceAsync(device);
+        var secondHold = QueueAHold(device);
+
+        device.AddChannel(ai0);                     // 1
+        for (var i = 0; i < 62; i++)
+        {
+            device.SetChannelOutputValue(dio, i % 2);   // 62 more
+        }
+
+        device.RemoveAllChannels();                 // 64: the first replay batch ends here
+        device.AddChannels([ai0]);                  // the second batch
+        var wait = device.WhenChannelChangesSentAsync();
+        Assert.False(wait.IsCompleted, "The changes went out at once, so nothing was parked.");
+
+        await releaseFirst();
+        await secondHold.Holding.WaitAsync(Patience);
+        Assert.False(ai0.IsActive, "The replay did not stop between the disable and the last enable.");
+        Assert.False(wait.IsCompleted, "The wait ended while the last enable of AI0 was still parked.");
+
+        await secondHold.Release();
+        await wait.WaitAsync(Patience);
+        Assert.True(ai0.IsActive);
+        Assert.True(SpinWait.SpinUntil(() => ai0.IsActive, Patience));
+        Assert.Equal("1", device.LastAdcMask());
+    }
+
+    /// <summary>
+    /// Second review of PR #971: Core keeps at most 1,024 parked commands and drops the oldest.
+    /// Here it drops the first enable and the disable of AI0, so they raise nothing. The wait
+    /// must still end when the last enable goes out, not at its ten-minute limit.
+    /// </summary>
+    [Fact]
+    public async Task The_wait_ends_when_the_last_enable_goes_out_after_Core_dropped_earlier_changes()
+    {
+        using var device = new CoreBackedBenchDevice(analogInputs: 1, digitalChannels: 1);
+        var ai0 = device.AddAnalogInput(0, "AI0");
+        var dio = device.AddDigitalChannel(0, "DIO0");
+
+        var releaseTheDevice = await HoldTheDeviceAsync(device);
+        device.AddChannel(ai0);
+        device.RemoveAllChannels();
+        for (var i = 0; i < 1025; i++)
+        {
+            device.SetChannelOutputValue(dio, i % 2);   // overflows the backlog
+        }
+
+        device.AddChannels([ai0]);
+        var wait = device.WhenChannelChangesSentAsync();
+        Assert.True(device.Core.DroppedDeferredSendCount > 0, "Core dropped no parked command.");
+        Assert.False(ai0.IsActive, "The enable went out at once, so nothing was parked.");
+
+        await releaseTheDevice();
+        Assert.True(SpinWait.SpinUntil(() => ai0.IsActive, Patience), "The last enable never went out.");
+        await wait.WaitAsync(Patience);
+        Assert.Equal("1", device.LastAdcMask());
+    }
+
+    /// <summary>
+    /// As above, with AI0 on at the start. Core drops the parked disable, so the last enable
+    /// changes nothing and raises nothing. The wait must still end once the backlog has gone out,
+    /// not at its ten-minute limit.
+    /// </summary>
+    [Fact]
+    public async Task The_wait_ends_when_Core_dropped_a_disable_that_the_last_enable_undoes()
+    {
+        using var device = new CoreBackedBenchDevice(analogInputs: 1, digitalChannels: 1);
+        var ai0 = device.AddAnalogInput(0, "AI0");
+        var dio = device.AddDigitalChannel(0, "DIO0");
+        device.AddChannel(ai0);
+        Assert.True(ai0.IsActive);
+
+        var releaseTheDevice = await HoldTheDeviceAsync(device);
+        device.RemoveAllChannels();
+        for (var i = 0; i < 1025; i++)
+        {
+            device.SetChannelOutputValue(dio, i % 2);   // overflows the backlog
+        }
+
+        device.AddChannels([ai0]);
+        var wait = device.WhenChannelChangesSentAsync();
+        Assert.True(device.Core.DroppedDeferredSendCount > 0, "Core dropped no parked command.");
+
+        await releaseTheDevice();
+        await wait.WaitAsync(Patience);
+        Assert.True(ai0.IsActive);
+        Assert.Equal("1", device.LastAdcMask());
+    }
+
+    /// <summary>
+    /// Third review of PR #971: Core drops one parked command, an output write that is older than
+    /// every AI0 change. All three AI0 changes go out, and the replay stops after the disable.
+    /// The drop must not let the first enable end the wait while AI0 is off and its last enable is
+    /// still parked.
+    /// </summary>
+    [Fact]
+    public async Task One_dropped_output_write_does_not_end_the_wait_between_replay_batches()
+    {
+        using var device = new CoreBackedBenchDevice(analogInputs: 1, digitalChannels: 1);
+        var ai0 = device.AddAnalogInput(0, "AI0");
+        var dio = device.AddDigitalChannel(0, "DIO0");
+        device.SetChannelOutputValue(dio, 0);       // sent now: makes DIO0 an output
+
+        var releaseFirst = await HoldTheDeviceAsync(device);
+        var secondHold = QueueAHold(device);
+
+        device.SetChannelOutputValue(dio, 1);       // the one Core drops
+        device.AddChannel(ai0);                     // 1
+        for (var i = 0; i < 62; i++)
+        {
+            device.SetChannelOutputValue(dio, i % 2);   // 62 more
+        }
+
+        device.RemoveAllChannels();                 // 64: the first replay batch ends here
+        device.AddChannels([ai0]);
+        for (var i = 0; i < 958; i++)
+        {
+            device.SetChannelOutputValue(dio, i % 2);   // until Core drops exactly one
+        }
+
+        var wait = device.WhenChannelChangesSentAsync();
+        Assert.Equal(1, device.Core.DroppedDeferredSendCount);
+        Assert.False(wait.IsCompleted, "The changes went out at once, so nothing was parked.");
+
+        await releaseFirst();
+        await secondHold.Holding.WaitAsync(Patience);
+        Assert.False(ai0.IsActive, "The replay did not stop between the disable and the last enable.");
+        Assert.False(wait.IsCompleted, "The wait ended while the last enable of AI0 was still parked.");
+
+        await secondHold.Release();
+        await wait.WaitAsync(Patience);
+        Assert.True(SpinWait.SpinUntil(() => ai0.IsActive, Patience), "The last enable never went out.");
         Assert.Equal("1", device.LastAdcMask());
     }
 
