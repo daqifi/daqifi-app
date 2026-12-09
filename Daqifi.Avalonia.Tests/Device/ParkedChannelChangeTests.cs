@@ -90,7 +90,8 @@ public sealed class ParkedChannelChangeTests
     [Fact]
     public async Task An_SD_log_started_behind_a_parked_enable_logs_the_parked_input_too()
     {
-        using var device = new CoreBackedBenchDevice(analogInputs: 2, usb: true);
+        // Core 2.1.0 empties the device's error queue before an SD log start (daqifi-core#1131).
+        using var device = new CoreBackedBenchDevice(analogInputs: 2, usb: true, answersErrorQueue: true);
         var ai0 = device.AddAnalogInput(0, "AI0");
         var ai1 = device.AddAnalogInput(1, "AI1");
         device.AddChannel(ai0);

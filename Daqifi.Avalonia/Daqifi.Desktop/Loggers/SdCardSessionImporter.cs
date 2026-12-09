@@ -311,8 +311,19 @@ public class SdCardSessionImporter : ISdCardSessionImporter
             await using var fileStream = new FileStream(
                 downloadResult.FilePath, FileMode.Open, FileAccess.Read,
                 FileShare.Read, 65536, useAsync: true);
-            var logSession = await SdCardLogFile.ParseAsync(
-                fileStream, downloadResult.FileName, parseOptions, ct);
+            SdCardLogSession logSession;
+            try
+            {
+                logSession = await SdCardLogFile.ParseAsync(
+                    fileStream, downloadResult.FileName, parseOptions, ct);
+            }
+            catch (SdCardConfigurationMismatchException mismatch)
+            {
+                // Core 2.1.0 makes the same check as the one below, inside the parse, when the
+                // override states a serial (daqifi-core#1100). Its message is for a developer, so
+                // give the user the same refusal and guidance as the check below.
+                throw new SdCardLogFromAnotherDeviceException(fileName, mismatch.FileSerialNumber, device.DeviceSerialNo);
+            }
 
             // Which channels the log holds: the record this app kept when it started the log
             // (#777). The log must come from this board: the serial the file states (the

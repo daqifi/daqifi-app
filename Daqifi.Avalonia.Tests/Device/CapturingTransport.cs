@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text;
+using Daqifi.Core.Communication.Producers;
 using Daqifi.Core.Communication.Transport;
 
 namespace Daqifi.Avalonia.Tests.Device;
@@ -18,7 +19,20 @@ namespace Daqifi.Avalonia.Tests.Device;
 /// </remarks>
 internal sealed class CapturingTransport : IStreamTransport
 {
-    private readonly CapturingStream _stream = new();
+    private readonly CapturingStream _stream;
+
+    /// <summary>
+    /// A transport that only records. With <paramref name="answersErrorQueue"/>, it also answers
+    /// each <c>SYSTem:ERRor?</c> with <c>0,"No error"</c>: Core 2.1.0 empties the error queue before
+    /// some commands (an SD log start, for one) and fails the command when no answer comes.
+    /// With <paramref name="entersWifiBridge"/> as well, it goes quiet as a board does in the WiFi
+    /// bridge: from a <c>LAN:APPLY</c> sent after <c>LAN:FWUpdate</c>, until the transparent-mode
+    /// exit. Core 2.1.0 confirms the bridge by that silence (daqifi-core#879).
+    /// </summary>
+    public CapturingTransport(bool answersErrorQueue = false, bool entersWifiBridge = false)
+    {
+        _stream = new CapturingStream(answersErrorQueue, entersWifiBridge);
+    }
 
     public Stream Stream => _stream;
 
@@ -105,11 +119,23 @@ internal sealed class CapturingTransport : IStreamTransport
 /// Write-capturing, read-parking stream. Not a loopback: nothing written is ever read back,
 /// because no test using it needs the device to answer.
 /// </summary>
-internal sealed class CapturingStream : Stream
+internal sealed class CapturingStream(bool answersErrorQueue = false, bool entersWifiBridge = false) : Stream
 {
+    private static readonly byte[] ErrorQuery = Command(ScpiMessageProducer.GetSystemError.Data);
+    private static readonly byte[] BridgeRequest = Command(ScpiMessageProducer.SetLanFirmwareUpdateMode.Data);
+    private static readonly byte[] LanApply = Command(ScpiMessageProducer.ApplyNetworkLan.Data);
+    private static readonly byte[] BridgeExit = Command(ScpiMessageProducer.SetUsbTransparencyMode(false).Data);
+    private static readonly byte[] NoError = Encoding.ASCII.GetBytes("0,\"No error\"\r\n");
+
     private readonly Lock _gate = new();
     private readonly ManualResetEventSlim _closed = new(false);
     private readonly MemoryStream _written = new();
+    private readonly SemaphoreSlim _answerReady = new(0);
+    private readonly Queue<byte> _answers = new();
+    private bool _bridgeRequested;
+    private bool _inBridge;
+
+    private static byte[] Command(string data) => Encoding.ASCII.GetBytes(data.Trim());
 
     public override bool CanRead => true;
 
@@ -148,18 +174,42 @@ internal sealed class CapturingStream : Stream
     {
     }
 
-    public override int Read(byte[] buffer, int offset, int count)
-    {
-        // Park until the stream is closed, then report end-of-stream. Returning 0 straight
-        // away would spin Core's consumer thread flat out for the life of the test.
-        _closed.Wait();
-        return 0;
-    }
+    public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count), CancellationToken.None);
 
     public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
     {
-        await Task.Run(() => _closed.Wait(cancellationToken), cancellationToken).ConfigureAwait(false);
-        return 0;
+        return await Task.Run(() => Read(buffer.Span, cancellationToken), cancellationToken).ConfigureAwait(false);
+    }
+
+    // Park until an answer is queued or the stream is closed (then end-of-stream). Returning 0
+    // straight away would spin Core's consumer thread flat out for the life of the test.
+    private int Read(Span<byte> buffer, CancellationToken cancellationToken)
+    {
+        while (true)
+        {
+            lock (_gate)
+            {
+                if (_answers.Count > 0)
+                {
+                    var n = 0;
+                    while (n < buffer.Length && _answers.Count > 0)
+                    {
+                        buffer[n++] = _answers.Dequeue();
+                    }
+
+                    return n;
+                }
+            }
+
+            if (_closed.IsSet)
+            {
+                return 0;
+            }
+
+            WaitHandle.WaitAny([_closed.WaitHandle, _answerReady.AvailableWaitHandle, cancellationToken.WaitHandle]);
+            cancellationToken.ThrowIfCancellationRequested();
+            _answerReady.Wait(0);
+        }
     }
 
     public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
@@ -174,6 +224,33 @@ internal sealed class CapturingStream : Stream
         lock (_gate)
         {
             _written.Write(buffer, offset, count);
+            var written = buffer.AsSpan(offset, count);
+            if (entersWifiBridge)
+            {
+                if (written.IndexOf(BridgeRequest) >= 0)
+                {
+                    _bridgeRequested = true;
+                }
+                else if (_bridgeRequested && written.IndexOf(LanApply) >= 0)
+                {
+                    _bridgeRequested = false;
+                    _inBridge = true;
+                }
+                else if (written.IndexOf(BridgeExit) >= 0)
+                {
+                    _inBridge = false;
+                }
+            }
+
+            if (answersErrorQueue && !_inBridge && written.IndexOf(ErrorQuery) >= 0)
+            {
+                foreach (var b in NoError)
+                {
+                    _answers.Enqueue(b);
+                }
+
+                _answerReady.Release();
+            }
         }
     }
 

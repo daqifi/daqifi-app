@@ -2262,10 +2262,13 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             OnPropertyChanged(nameof(IsLoggingToSdCard));
             OnPropertyChanged(nameof(IsStreaming));
         }
-        catch (Exception ex) when (ex is not DeviceBusyException)
+        catch (Exception ex) when (ex is not DeviceBusyException and not SdCardLogStartRefusedException)
         {
             // A busy device is an ordinary condition, not a defect: the caller reports and logs
-            // it as a Warning, so it does not reach Sentry (#547).
+            // it as a Warning, so it does not reach Sentry (#547). So is a start the device
+            // refused (no card, a full card): Core 2.1.0 reads the refusal from the device's
+            // error queue and throws SdCardLogStartRefusedException (daqifi-core#1131), where
+            // before the start looked like a success.
             AppLogger.Error(ex, $"Failed to enable SD card logging for device {DeviceSerialNo}");
             throw;
         }

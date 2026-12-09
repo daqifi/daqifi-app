@@ -35,7 +35,9 @@ public sealed class WifiBridgeEntryTransportTests : IDisposable
 {
     private const string FlashSucceeded = "Operation completed successfully";
 
-    private readonly CapturingTransport _transport = new();
+    // Core 2.1.0 empties the error queue before LAN:APPLY and confirms the bridge when the console
+    // goes quiet after it (daqifi-core#879).
+    private readonly CapturingTransport _transport = new(answersErrorQueue: true, entersWifiBridge: true);
     private readonly DaqifiStreamingDevice _coreDevice;
     private readonly SerialStreamingDevice _device;
     private readonly string _dataDirectory =

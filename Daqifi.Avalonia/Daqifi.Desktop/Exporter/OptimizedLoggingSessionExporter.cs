@@ -62,8 +62,9 @@ public class OptimizedLoggingSessionExporter
 
     #region Properties
     /// <summary>
-    /// The time zone the absolute-time header takes its UTC offset from (<see cref="CsvColumnHeaders.Time"/>).
-    /// The machine's zone in the app. A test sets a fixed zone, so its result does not depend on the
+    /// The time zone the absolute-time header takes its UTC offset from (<see cref="CsvColumnHeaders.Time"/>),
+    /// and the zone Core writes each absolute time and its offset in (<see cref="CsvExportOptions.TimeZone"/>),
+    /// so the header and the cells always agree. The machine's zone in the app. A test sets a fixed zone, so its result does not depend on the
     /// zone of the machine that runs it.
     /// </summary>
     internal TimeZoneInfo LocalZone { get; init; } = TimeZoneInfo.Local;
@@ -128,6 +129,7 @@ public class OptimizedLoggingSessionExporter
         {
             Delimiter = _delimiter,
             UseRelativeTime = exportRelativeTime,
+            TimeZone = LocalZone,
         }, progress, cancellationToken, sessionIndex, totalSessions, replaceExisting);
 
     /// <summary>
@@ -150,6 +152,7 @@ public class OptimizedLoggingSessionExporter
             {
                 Delimiter = _delimiter,
                 UseRelativeTime = exportRelativeTime,
+                TimeZone = LocalZone,
             }, progress, cancellationToken, sessionIndex, totalSessions);
         }
         catch (OperationCanceledException)
@@ -205,6 +208,7 @@ public class OptimizedLoggingSessionExporter
         {
             Delimiter = _delimiter,
             UseRelativeTime = exportRelativeTime,
+            TimeZone = LocalZone,
             AverageWindow = averageQuantity,
         }, progress, cancellationToken, sessionIndex, totalSessions, replaceExisting);
     }

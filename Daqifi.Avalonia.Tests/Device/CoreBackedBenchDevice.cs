@@ -31,9 +31,9 @@ internal class CoreBackedBenchDevice : AbstractStreamingDevice, IDisposable
     /// <param name="analogInputs">How many analog inputs the Core device describes.</param>
     /// <param name="digitalChannels">How many digital channels the Core device describes.</param>
     /// <param name="usb">Whether the link is USB, which Core 2.0 requires for SD logging.</param>
-    public CoreBackedBenchDevice(int analogInputs = 4, int digitalChannels = 0, bool usb = false)
+    public CoreBackedBenchDevice(int analogInputs = 4, int digitalChannels = 0, bool usb = false, bool answersErrorQueue = false)
     {
-        _transport = new CapturingTransport { IsUsbConnection = usb };
+        _transport = new CapturingTransport(answersErrorQueue) { IsUsbConnection = usb };
         _core = new RecordingCoreDevice(_transport);
         _core.Connect();
         _core.PopulateChannelsFromStatus(new DaqifiOutMessage
