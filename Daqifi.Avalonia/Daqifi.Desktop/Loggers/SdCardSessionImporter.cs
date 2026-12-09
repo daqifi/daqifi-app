@@ -121,14 +121,15 @@ public class SdCardSessionImporter : ISdCardSessionImporter
             : _channelStore.Find(fileSerial, Path.GetFileName(filePath));
         if (RecordedAnalog(recordedChannels) is { } analog)
         {
-            if (RecordFits(logSession, analog))
+            var width = await AnalogWidthAsync(logSession, ct);
+            if (RecordFits(width, analog))
             {
                 logSession = await SdCardLogFile.ParseFileAsync(
                     filePath, new SdCardParseOptions { AnalogChannelNumbers = analog }, ct);
             }
             else
             {
-                LogRecordDoesNotFit(logSession, analog);
+                LogRecordDoesNotFit(logSession.FileName, width, analog);
             }
         }
 
@@ -255,11 +256,13 @@ public class SdCardSessionImporter : ISdCardSessionImporter
                 throw new SdCardLogFromAnotherDeviceException(fileName, mismatch.FileSerialNumber, device.DeviceSerialNo);
             }
 
-            if (parseOptions.AnalogChannelNumbers is { } analog && !RecordFits(logSession, analog))
+            if (parseOptions.AnalogChannelNumbers is { } analog
+                && await AnalogWidthAsync(logSession, ct) is var width
+                && !RecordFits(width, analog))
             {
                 // A record of another size cannot be the set that wrote the log. Parse again
                 // without it, so the values are named and scaled by position, and say so.
-                LogRecordDoesNotFit(logSession, analog);
+                LogRecordDoesNotFit(logSession.FileName, width, analog);
                 fileStream.Position = 0;
                 logSession = await SdCardLogFile.ParseAsync(
                     fileStream, downloadResult.FileName, parseOptions with { AnalogChannelNumbers = null }, ct);
@@ -731,22 +734,23 @@ public class SdCardSessionImporter : ISdCardSessionImporter
         recorded is { Analog.Count: > 0 } ? recorded.Analog : null;
 
     /// <summary>
-    /// Whether a record of <paramref name="analog"/> channels can be the set that wrote
-    /// <paramref name="logSession"/>: a set of another size cannot.
+    /// Whether a record of <paramref name="analog"/> channels can be the set that wrote a log whose
+    /// entries hold <paramref name="width"/> analog values (from <see cref="AnalogWidthAsync"/>): a
+    /// set of another size cannot. A log with no analog value (width 0) does not rule it out.
     /// </summary>
     /// <remarks>
-    /// Core measures how many values an entry of a <c>.bin</c> log holds while it scans for the
-    /// configuration (daqifi-core#1100). It measures nothing for a CSV or JSON log, whose header or
-    /// readings name the channels and win over the record, so there the record is not ruled out.
+    /// Do not use Core's <see cref="SdCardLogSession.ObservedAnalogValueCount"/> alone: it is 0 when
+    /// Core's configuration scan ends before the first analog value, and a stale record must not
+    /// pass then (review of PR #970).
     /// </remarks>
-    private static bool RecordFits(SdCardLogSession logSession, IReadOnlyList<int> analog) =>
-        logSession.ObservedAnalogValueCount == 0 || logSession.ObservedAnalogValueCount == analog.Count;
+    private static bool RecordFits(int width, IReadOnlyList<int> analog) =>
+        width == 0 || width == analog.Count;
 
     /// <summary>Warns that the app's record of a log was set aside because its size does not fit (#777).</summary>
-    private void LogRecordDoesNotFit(SdCardLogSession logSession, IReadOnlyList<int> analog) =>
+    private void LogRecordDoesNotFit(string fileName, int width, IReadOnlyList<int> analog) =>
         _logger.Warning(
-            $"SD card file '{logSession.FileName}' was recorded with {analog.Count} analog " +
-            $"channel(s), but its entries hold {logSession.ObservedAnalogValueCount} value(s), so the " +
+            $"SD card file '{fileName}' was recorded with {analog.Count} analog " +
+            $"channel(s), but its entries hold {width} value(s), so the " +
             "record does not name them.");
 
     /// <summary>

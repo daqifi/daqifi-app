@@ -48,6 +48,12 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
     /// <summary>The time points of the log; small, the rule does not depend on the size.</summary>
     private const int TimePoints = 12;
 
+    /// <summary>
+    /// Digital-only frames enough to fill Core's configuration scan (512 messages, the default
+    /// <see cref="SdCardParseOptions.ConfigurationScanMessageLimit"/>) before the first analog value.
+    /// </summary>
+    private const int DigitalFramesPastCoresScan = 512;
+
     private readonly string _directory = Path.Combine(
         Path.GetTempPath(), "daqifi-avalonia-tests", "sd-import-777-" + Guid.NewGuid().ToString("N"));
 
@@ -176,11 +182,19 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
     /// values, and naming them from it would be a confident wrong answer. The value keeps AI0's
     /// name and AI0's calibration (5.0 V at half scale), not AI5's (2.6 V).
     /// </summary>
-    [Fact]
-    public async Task A_record_of_the_wrong_size_is_not_used()
+    /// <remarks>
+    /// Review of PR #970: also when 512 digital-only frames come first. Core's configuration scan
+    /// then ends before the first analog value and measures no width, and the stale record was
+    /// taken as fitting.
+    /// </remarks>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(DigitalFramesPastCoresScan)]
+    public async Task A_record_of_the_wrong_size_is_not_used(int digitalOnlyFirst)
     {
         _store.Record(Serial, FileName, new SdCardLogChannels([5, 6], []));
         var device = Nyquist(enabledAnalog: [5, 6], configure: DifferentAi0AndAi5);
+        device.OnDownload = (name, _) => Task.FromResult(WriteOneChannelLog(name, digitalOnlyFirst: digitalOnlyFirst));
 
         var result = await Importer().ImportFromDeviceAsync(device, FileName);
 
@@ -188,6 +202,45 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
         Assert.All(ValuesOf(result.Session.ID, "AI0"), v => Assert.Equal(5.0, v, precision: 9));
         Assert.Equal(SdCardSessionImporter.AnalogNamesByPosition, result.OutcomeGuidance);
         Assert.Contains(_log.Warnings, w => w.Contains("does not name them", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// The same for a file imported with no device: a record of the wrong size names nothing, also
+    /// when Core's scan ends before the first analog value (review of PR #970).
+    /// </summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(DigitalFramesPastCoresScan)]
+    public async Task A_file_with_a_record_of_the_wrong_size_is_named_by_position(int digitalOnlyFirst)
+    {
+        _store.Record(Serial, FileName, new SdCardLogChannels([5, 6], []));
+        var path = WriteLog(Path.Combine(_directory, FileName), headerSerial: SerialNumber, digitalOnlyFirst: digitalOnlyFirst);
+
+        var result = await Importer().ImportFromFileAsync(path);
+
+        Assert.Equal(["AI0"], ChannelsOf(result.Session.ID));
+        Assert.Equal(
+            $"{SdCardSessionImporter.CalibrationUnknownRawCounts} {SdCardSessionImporter.AnalogNamesByPosition}",
+            result.OutcomeGuidance);
+        Assert.Contains(_log.Warnings, w => w.Contains("does not name them", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// The control for the delayed first analog value: a record of the right size still names it,
+    /// and Core scales it with AI5's coefficients (2.6 V at half scale).
+    /// </summary>
+    [Fact]
+    public async Task A_record_of_the_right_size_names_a_value_that_comes_after_the_scan()
+    {
+        _store.Record(Serial, FileName, new SdCardLogChannels([5], []));
+        var device = Nyquist(enabledAnalog: [5], configure: DifferentAi0AndAi5);
+        device.OnDownload = (name, _) => Task.FromResult(WriteOneChannelLog(name, digitalOnlyFirst: DigitalFramesPastCoresScan));
+
+        var result = await Importer().ImportFromDeviceAsync(device, FileName);
+
+        Assert.Equal(["AI5"], ChannelsOf(result.Session.ID));
+        Assert.All(ValuesOf(result.Session.ID, "AI5"), v => Assert.Equal(2.6, v, precision: 9));
+        Assert.Equal(string.Empty, result.OutcomeGuidance);
     }
 
     /// <summary>
@@ -731,7 +784,8 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
     /// message does: 4096 full scale, a 10 V range, unit slope, no offset, unit internal scale.
     /// </summary>
     private static string WriteLog(
-        string path, ulong? headerSerial, float? floatVolts = null, bool calibrated = false, int firstRaw = 2048)
+        string path, ulong? headerSerial, float? floatVolts = null, bool calibrated = false, int firstRaw = 2048,
+        int digitalOnlyFirst = 0)
     {
         using (var stream = File.Create(path))
         {
@@ -758,9 +812,18 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
                 header.WriteDelimitedTo(stream);
             }
 
+            // Frames with only a digital port and no analog value, before the analog entries.
+            for (var k = 0; k < digitalOnlyFirst; k++)
+            {
+                var digitalOnly = new DaqifiOutMessage { MsgTimeStamp = (uint)((k + 1) * 1_000) };
+                digitalOnly.DigitalData = ByteString.CopyFrom(0x01);
+                digitalOnly.WriteDelimitedTo(stream);
+            }
+
+            var analogStart = (uint)(digitalOnlyFirst * 1_000);
             for (var i = 0; i < TimePoints; i++)
             {
-                var message = new DaqifiOutMessage { MsgTimeStamp = (uint)((i + 1) * 420_000) };
+                var message = new DaqifiOutMessage { MsgTimeStamp = analogStart + (uint)((i + 1) * 420_000) };
                 if (floatVolts is { } volts)
                 {
                     message.AnalogInDataFloat.Add(volts);
@@ -797,10 +860,12 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
     /// A downloaded protobuf log in the temp directory: by default as firmware 3.9.1 writes it for
     /// AI5 alone on this test's board — the sd_metadata frame, then one raw value per entry.
     /// </summary>
-    private static SdCardDownloadResult WriteOneChannelLog(string name, float? floatVolts = null, ulong? headerSerial = SerialNumber)
+    private static SdCardDownloadResult WriteOneChannelLog(
+        string name, float? floatVolts = null, ulong? headerSerial = SerialNumber, int digitalOnlyFirst = 0)
     {
         var path = WriteLog(
-            Path.Combine(Path.GetTempPath(), "daqifi-777-" + Guid.NewGuid().ToString("N") + ".bin"), headerSerial, floatVolts);
+            Path.Combine(Path.GetTempPath(), "daqifi-777-" + Guid.NewGuid().ToString("N") + ".bin"), headerSerial, floatVolts,
+            digitalOnlyFirst: digitalOnlyFirst);
         return new SdCardDownloadResult { FileName = name, SizeInBytes = new FileInfo(path).Length, Duration = TimeSpan.Zero, FilePath = path };
     }
 
