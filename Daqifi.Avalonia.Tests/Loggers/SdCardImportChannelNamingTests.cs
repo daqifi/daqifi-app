@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using System.Text.RegularExpressions;
 using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Core.Communication.Messages;
 using Daqifi.Core.Device.SdCard;
@@ -11,7 +12,6 @@ using Daqifi.Desktop.ViewModels;
 using Google.Protobuf;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
-using ChannelType = Daqifi.Core.Channel.ChannelType;
 using CoreAnalogChannel = Daqifi.Core.Channel.AnalogChannel;
 using CoreDigitalChannel = Daqifi.Core.Channel.DigitalChannel;
 
@@ -30,12 +30,12 @@ namespace Daqifi.Avalonia.Tests.Loggers;
 /// </para>
 ///
 /// <para>
-/// The fix: the app records the enabled channels when it starts the log, keyed by the file name
-/// the device gives the log, and the import names each value from that record. Without a record it
-/// uses the channels the connected device has now, if their count matches the log, and says so;
-/// with nothing at all it keeps the position and says that too. A digital channel gets rows only
-/// when the record says it was enabled, or, without a record, when its bit is set somewhere in
-/// the log.
+/// The fix: the app records the channels Core says a log started with (daqifi-core#1100), keyed by
+/// the file name the device gives the log, and gives the analog set to Core's parse
+/// (<see cref="SdCardParseOptions.AnalogChannelNumbers"/>), which names and scales each value by its
+/// channel (daqifi-core#1088). The import names each value as Core does. With nothing to name them
+/// it keeps the position and says so. A digital channel gets rows only when the record says it was
+/// enabled, or, without a record, when its bit is set somewhere in the log.
 /// </para>
 /// </summary>
 public sealed class SdCardImportChannelNamingTests : IDisposable
@@ -47,6 +47,12 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
 
     /// <summary>The time points of the log; small, the rule does not depend on the size.</summary>
     private const int TimePoints = 12;
+
+    /// <summary>
+    /// Digital-only frames enough to fill Core's configuration scan (512 messages, the default
+    /// <see cref="SdCardParseOptions.ConfigurationScanMessageLimit"/>) before the first analog value.
+    /// </summary>
+    private const int DigitalFramesPastCoresScan = 512;
 
     private readonly string _directory = Path.Combine(
         Path.GetTempPath(), "daqifi-avalonia-tests", "sd-import-777-" + Guid.NewGuid().ToString("N"));
@@ -100,8 +106,8 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
     [Fact]
     public async Task Only_the_recorded_channels_get_rows()
     {
-        var session = Session(TimePoints, analogPerEntry: 2, digital: i => i % 2 == 0 ? 0b1001u : 0u);
-        var recorded = new SdCardSessionImporter.ImportChannelHints(Analog: [0, 1], Digital: [3]);
+        var session = Session(TimePoints, analogPerEntry: 2, digital: i => i % 2 == 0 ? 0b1001u : 0u, named: [0, 1]);
+        var recorded = new SdCardSessionImporter.ImportChannelHints(Digital: [3]);
 
         var result = await Importer().ImportSessionAsync(session, null, CancellationToken.None, recorded);
 
@@ -115,16 +121,16 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
     }
 
     /// <summary>
-    /// Two non-adjacent channels: the values arrive in ascending channel order, so the first value
-    /// is the lower channel. A swap here would silently exchange two sensors' data.
+    /// Two non-adjacent channels: each value takes the channel number Core gives it, position for
+    /// position. A swap here would silently exchange two sensors' data.
     /// </summary>
     [Fact]
-    public async Task Values_are_matched_to_channels_in_ascending_order()
+    public async Task Values_are_matched_to_the_channels_Core_names()
     {
-        var session = Session(TimePoints, analogPerEntry: 2, digital: _ => 0u);
+        var session = Session(TimePoints, analogPerEntry: 2, digital: _ => 0u, named: [2, 7]);
 
         var result = await Importer().ImportSessionAsync(
-            session, null, CancellationToken.None, new SdCardSessionImporter.ImportChannelHints(Analog: [2, 7], Digital: []));
+            session, null, CancellationToken.None, new SdCardSessionImporter.ImportChannelHints(Digital: []));
 
         Assert.Equal(["AI2", "AI7"], ChannelsOf(result.Session.ID));
 
@@ -173,22 +179,68 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
 
     /// <summary>
     /// A record whose size does not match the log is set aside, with a warning: it cannot name the
-    /// values, and naming them from it would be a confident wrong answer.
+    /// values, and naming them from it would be a confident wrong answer. The value keeps AI0's
+    /// name and AI0's calibration (5.0 V at half scale), not AI5's (2.6 V).
     /// </summary>
-    [Fact]
-    public async Task A_record_of_the_wrong_size_is_not_used()
+    /// <remarks>
+    /// Review of PR #970: also when 512 digital-only frames come first. Core's configuration scan
+    /// then ends before the first analog value and measures no width, and the stale record was
+    /// taken as fitting.
+    /// </remarks>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(DigitalFramesPastCoresScan)]
+    public async Task A_record_of_the_wrong_size_is_not_used(int digitalOnlyFirst)
     {
-        var session = Session(TimePoints, analogPerEntry: 1, digital: _ => 0u);
+        _store.Record(Serial, FileName, new SdCardLogChannels([5, 6], []));
+        var device = Nyquist(enabledAnalog: [5, 6], configure: DifferentAi0AndAi5);
+        device.OnDownload = (name, _) => Task.FromResult(WriteOneChannelLog(name, digitalOnlyFirst: digitalOnlyFirst));
 
-        var result = await Importer().ImportSessionAsync(
-            session, null, CancellationToken.None, new SdCardSessionImporter.ImportChannelHints(Analog: [5, 6], Digital: []));
+        var result = await Importer().ImportFromDeviceAsync(device, FileName);
 
         Assert.Equal(["AI0"], ChannelsOf(result.Session.ID));
-        // This log states no full-scale count and its values are whole numbers: raw counts (#801).
+        Assert.All(ValuesOf(result.Session.ID, "AI0"), v => Assert.Equal(5.0, v, precision: 9));
+        Assert.Equal(SdCardSessionImporter.AnalogNamesByPosition, result.OutcomeGuidance);
+        Assert.Contains(_log.Warnings, w => w.Contains("does not name them", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// The same for a file imported with no device: a record of the wrong size names nothing, also
+    /// when Core's scan ends before the first analog value (review of PR #970).
+    /// </summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(DigitalFramesPastCoresScan)]
+    public async Task A_file_with_a_record_of_the_wrong_size_is_named_by_position(int digitalOnlyFirst)
+    {
+        _store.Record(Serial, FileName, new SdCardLogChannels([5, 6], []));
+        var path = WriteLog(Path.Combine(_directory, FileName), headerSerial: SerialNumber, digitalOnlyFirst: digitalOnlyFirst);
+
+        var result = await Importer().ImportFromFileAsync(path);
+
+        Assert.Equal(["AI0"], ChannelsOf(result.Session.ID));
         Assert.Equal(
             $"{SdCardSessionImporter.CalibrationUnknownRawCounts} {SdCardSessionImporter.AnalogNamesByPosition}",
             result.OutcomeGuidance);
         Assert.Contains(_log.Warnings, w => w.Contains("does not name them", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// The control for the delayed first analog value: a record of the right size still names it,
+    /// and Core scales it with AI5's coefficients (2.6 V at half scale).
+    /// </summary>
+    [Fact]
+    public async Task A_record_of_the_right_size_names_a_value_that_comes_after_the_scan()
+    {
+        _store.Record(Serial, FileName, new SdCardLogChannels([5], []));
+        var device = Nyquist(enabledAnalog: [5], configure: DifferentAi0AndAi5);
+        device.OnDownload = (name, _) => Task.FromResult(WriteOneChannelLog(name, digitalOnlyFirst: DigitalFramesPastCoresScan));
+
+        var result = await Importer().ImportFromDeviceAsync(device, FileName);
+
+        Assert.Equal(["AI5"], ChannelsOf(result.Session.ID));
+        Assert.All(ValuesOf(result.Session.ID, "AI5"), v => Assert.Equal(2.6, v, precision: 9));
+        Assert.Equal(string.Empty, result.OutcomeGuidance);
     }
 
     /// <summary>
@@ -316,15 +368,14 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
     }
 
     /// <summary>
-    /// Core 2.0 scales a .bin value with the coefficients of the channel at its position, so the
-    /// one value of an AI5 log got AI0's (daqifi-core#1088). With the channel known, the value must
-    /// carry AI5's: here AI0 is a 10 V port with no offset, AI5 a 5 V port with a 0.1 V offset, so
-    /// half scale is 2.6 V on AI5 and would be 5.0 V with AI0's coefficients.
+    /// Core 2.0 scaled a .bin value with the coefficients of the channel at its position, so the
+    /// one value of an AI5 log got AI0's (daqifi-core#1088). With the record given to the parse,
+    /// the value must carry AI5's: here AI0 is a 10 V port with no offset, AI5 a 5 V port with a
+    /// 0.1 V offset, so half scale is 2.6 V on AI5 and would be 5.0 V with AI0's coefficients.
     /// </summary>
     /// <remarks>
-    /// Both shapes of log: firmware 3.9.1's, whose sd_metadata frame completes Core's configuration
-    /// scan before the first sample so Core measures no width (third review of PR #792), and one
-    /// with no header, where Core does.
+    /// Both shapes of log: firmware 3.9.1's, whose sd_metadata frame completed Core 2.0's
+    /// configuration scan before the first sample (third review of PR #792), and one with no header.
     /// </remarks>
     [Theory]
     [InlineData(true)]
@@ -362,8 +413,8 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
 
     /// <summary>
     /// Review of PR #792: a float value in a .bin log is already in volts, and Core passes it
-    /// through without scaling. The per-channel parse must leave it at 2.0 V on AI5 — the app-side
-    /// re-scaling this replaced turned it into 1.1 V.
+    /// through without scaling. The per-channel parse must leave it at 2.0 V on AI5 — an app-side
+    /// re-scaling turned it into 1.1 V once.
     /// </summary>
     [Fact]
     public async Task A_float_value_is_kept_as_logged()
@@ -381,9 +432,9 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
     /// <summary>
     /// Reviews of PR #792: a card moved to another board. The file states it was written by board
     /// 456 and is read through board 777, which has a same-name record with AI5 and DI3. Neither the
-    /// reader's record nor its calibration belongs to the log, and the log cannot be labelled raw
-    /// counts either (Core marks a float value as a raw count too). So the import stops before a
-    /// session exists, for a raw and for a float log alike, and says where to import it.
+    /// reader's record nor its calibration belongs to the log. Core refuses the parse
+    /// (daqifi-core#1100), so the import stops before a session exists, for a raw and for a float
+    /// log alike, and says where to import it.
     /// </summary>
     [Theory]
     [InlineData(null)]
@@ -410,33 +461,6 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
         Assert.Equal(SdCardFailureClassifier.OTHER_DEVICE_LOG_GUIDANCE, failure.Guidance);
     }
 
-    /// <summary>
-    /// A name and a calibration must never disagree. When a .bin log's values carry the coefficients
-    /// of their positions — it was not parsed with the per-channel configuration — the record is not
-    /// used for the analog names; the digital record still is. When it was, the record is used.
-    /// </summary>
-    [Fact]
-    public void A_record_names_the_values_only_when_their_calibration_is_that_of_the_recorded_channels()
-    {
-        var deviceConfig = DifferentAi0AndAi5(Nyquist(enabledAnalog: []).SdCardConfiguration!);
-        var recorded = new SdCardLogChannels([5], [2]);
-        var perChannel = SdCardSessionImporter.ForChannels(deviceConfig, recorded.Analog);
-
-        var byPosition = Importer().HintsFor(Parsed(deviceConfig), recorded, scaledWith: null, deviceAnalogPortCount: 16);
-        var byChannel = Importer().HintsFor(Parsed(perChannel), recorded, scaledWith: perChannel, deviceAnalogPortCount: 16);
-
-        Assert.Null(byPosition.Analog);
-        Assert.Equal([2], byPosition.Digital);
-        Assert.Equal([5], byChannel.Analog);
-
-        // The per-channel configuration puts AI5's coefficients at position 0.
-        Assert.Equal((1.0, 0.1), Assert.Single(perChannel.CalibrationValues!));
-        Assert.Equal(5.0, Assert.Single(perChannel.PortRange!));
-
-        static SdCardLogSession Parsed(SdCardDeviceConfiguration config) =>
-            new(FileName, SampleBase, config, Entries(0, 1, _ => 0u));
-    }
-
     #endregion
 
     #region One row per time point (#800)
@@ -459,7 +483,7 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
         entries.Insert(position, (Analog: 0, Digital: 1u));
         var session = new SdCardLogSession(FileName, SampleBase, DigitalPorts(16), Entries(entries));
         var hints = recorded
-            ? new SdCardSessionImporter.ImportChannelHints(Analog: [0, 1], Digital: [0])
+            ? new SdCardSessionImporter.ImportChannelHints(Digital: [0])
             : new SdCardSessionImporter.ImportChannelHints();
 
         var result = await Importer().ImportSessionAsync(session, null, CancellationToken.None, hints);
@@ -482,7 +506,7 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
         var entries = Enumerable.Range(0, TimePoints).Select(i => (Analog: 0, Digital: (uint)(i % 2))).ToList();
         var session = new SdCardLogSession(FileName, SampleBase, DigitalPorts(16), Entries(entries));
         var hints = recorded
-            ? new SdCardSessionImporter.ImportChannelHints(Analog: [], Digital: [0])
+            ? new SdCardSessionImporter.ImportChannelHints(Digital: [0])
             : new SdCardSessionImporter.ImportChannelHints();
 
         var result = await Importer().ImportSessionAsync(session, null, CancellationToken.None, hints);
@@ -547,10 +571,9 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
     }
 
     /// <summary>
-    /// A float value in a .bin is already volts, and Core passes it through, but Core 2.0 marks it
-    /// as a raw count too (daqifi-core#1089). The session stays in volts, also when every float is
-    /// a whole number (a constant 2.0 V or 0.0 V, review of #812): a whole number is no proof of a
-    /// count.
+    /// A float value in a .bin is already volts, and Core passes it through and says so
+    /// (daqifi-core#1089). The session stays in volts, also when every float is a whole number (a
+    /// constant 2.0 V or 0.0 V, review of #812): a whole number is no proof of a count.
     /// </summary>
     [Theory]
     [InlineData(2.5f)]
@@ -585,32 +608,31 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
     #region The record
 
     /// <summary>
-    /// The record the device makes when it starts a log: the enabled analog and digital channel
-    /// numbers, ascending, from Core's channel snapshot. Disabled channels are not in it.
+    /// The record the device makes when it starts a log is the channel set Core reports for it
+    /// (daqifi-core#1100): the enabled analog and digital channels, ascending. Core also sets the
+    /// digital port enable from its own set, so the app sends none of its own: the board gets one.
     /// </summary>
     [Fact]
-    public void Starting_a_log_records_the_enabled_channels_in_ascending_order()
+    public async Task Starting_a_log_records_the_channels_Core_reports_and_sends_one_port_enable()
     {
-        var channels = new List<Daqifi.Core.Channel.IChannel>();
-        foreach (var n in new[] { 7, 5, 0 })
-        {
-            var analog = new CoreAnalogChannel(n);
-            analog.SetEnabledForTest(n != 0);
-            channels.Add(analog);
-        }
+        // Core 2.1.0 empties the device's error queue before an SD log start (daqifi-core#1131).
+        using var device = new CoreBackedBenchDevice(analogInputs: 8, digitalChannels: 2, usb: true, answersErrorQueue: true);
+        device.DeviceSerialNo = "SD917" + Guid.NewGuid().ToString("N");
+        device.AddChannel(device.AddAnalogInput(7, "AI7"));
+        device.AddChannel(device.AddAnalogInput(5, "AI5"));
+        device.SwitchMode(DeviceMode.LogToDevice);
 
-        var digital = new CoreDigitalChannel(3);
-        digital.SetEnabledForTest(true);
-        channels.Add(digital);
-        channels.Add(new CoreDigitalChannel(4));
+        await Task.Run(device.StartSdCardLogging).WaitAsync(TimeSpan.FromSeconds(30));
 
-        var recorded = AbstractStreamingDevice.EnabledLogChannels(channels);
-
+        Assert.Single(device.Sent, command => command.StartsWith("DIO:PORt:ENAble", StringComparison.Ordinal));
+        var fileName = Regex.Match(string.Join('\n', device.Sent), @"log_\d{8}_\d{6}\.bin").Value;
+        var recorded = SdCardLogChannelStore.Default.Find(device.DeviceSerialNo, fileName);
+        Assert.NotNull(recorded);
         Assert.Equal([5, 7], recorded.Analog);
-        Assert.Equal([3], recorded.Digital);
+        Assert.Empty(recorded.Digital);
     }
 
-    /// <summary>The record is found by serial and file name, and survives a new store instance.</summary>
+    /// <summary>The record is found by serial and file name, and survives a new store instance.</summary>    /// <summary>The record is found by serial and file name, and survives a new store instance.</summary>
     [Fact]
     public void A_record_is_found_by_serial_and_file_name()
     {
@@ -689,12 +711,12 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
             ["AI1"] = new AnalogChannel(device, new CoreAnalogChannel(1)).ChannelColorText,
             ["DI3"] = new DigitalChannel(device, new CoreDigitalChannel(3)).ChannelColorText,
         };
-        var recorded = new SdCardSessionImporter.ImportChannelHints(Analog: [0, 1], Digital: [3]);
+        var recorded = new SdCardSessionImporter.ImportChannelHints(Digital: [3]);
 
         var first = await Importer().ImportSessionAsync(
-            Session(TimePoints, analogPerEntry: 2, digital: _ => 0b1000u), null, CancellationToken.None, recorded);
+            Session(TimePoints, analogPerEntry: 2, digital: _ => 0b1000u, named: [0, 1]), null, CancellationToken.None, recorded);
         var second = await Importer().ImportSessionAsync(
-            Session(TimePoints, analogPerEntry: 2, digital: _ => 0b1000u), null, CancellationToken.None, recorded);
+            Session(TimePoints, analogPerEntry: 2, digital: _ => 0b1000u, named: [0, 1]), null, CancellationToken.None, recorded);
 
         Assert.Equal(live, ColoursOf(first.Session.ID));
         Assert.Equal(live, ColoursOf(second.Session.ID));
@@ -762,7 +784,8 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
     /// message does: 4096 full scale, a 10 V range, unit slope, no offset, unit internal scale.
     /// </summary>
     private static string WriteLog(
-        string path, ulong? headerSerial, float? floatVolts = null, bool calibrated = false, int firstRaw = 2048)
+        string path, ulong? headerSerial, float? floatVolts = null, bool calibrated = false, int firstRaw = 2048,
+        int digitalOnlyFirst = 0)
     {
         using (var stream = File.Create(path))
         {
@@ -789,9 +812,18 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
                 header.WriteDelimitedTo(stream);
             }
 
+            // Frames with only a digital port and no analog value, before the analog entries.
+            for (var k = 0; k < digitalOnlyFirst; k++)
+            {
+                var digitalOnly = new DaqifiOutMessage { MsgTimeStamp = (uint)((k + 1) * 1_000) };
+                digitalOnly.DigitalData = ByteString.CopyFrom(0x01);
+                digitalOnly.WriteDelimitedTo(stream);
+            }
+
+            var analogStart = (uint)(digitalOnlyFirst * 1_000);
             for (var i = 0; i < TimePoints; i++)
             {
-                var message = new DaqifiOutMessage { MsgTimeStamp = (uint)((i + 1) * 420_000) };
+                var message = new DaqifiOutMessage { MsgTimeStamp = analogStart + (uint)((i + 1) * 420_000) };
                 if (floatVolts is { } volts)
                 {
                     message.AnalogInDataFloat.Add(volts);
@@ -828,19 +860,23 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
     /// A downloaded protobuf log in the temp directory: by default as firmware 3.9.1 writes it for
     /// AI5 alone on this test's board — the sd_metadata frame, then one raw value per entry.
     /// </summary>
-    private static SdCardDownloadResult WriteOneChannelLog(string name, float? floatVolts = null, ulong? headerSerial = SerialNumber)
+    private static SdCardDownloadResult WriteOneChannelLog(
+        string name, float? floatVolts = null, ulong? headerSerial = SerialNumber, int digitalOnlyFirst = 0)
     {
         var path = WriteLog(
-            Path.Combine(Path.GetTempPath(), "daqifi-777-" + Guid.NewGuid().ToString("N") + ".bin"), headerSerial, floatVolts);
+            Path.Combine(Path.GetTempPath(), "daqifi-777-" + Guid.NewGuid().ToString("N") + ".bin"), headerSerial, floatVolts,
+            digitalOnlyFirst: digitalOnlyFirst);
         return new SdCardDownloadResult { FileName = name, SizeInBytes = new FileInfo(path).Length, Duration = TimeSpan.Zero, FilePath = path };
     }
 
     /// <summary>
     /// A parsed log of <paramref name="count"/> entries, each with <paramref name="analogPerEntry"/>
-    /// values (value <c>k</c> of entry <c>i</c> is <c>i + 0.25 k</c>) and the digital port
+    /// values in volts (value <c>k</c> of entry <c>i</c> is <c>i + 0.25 k</c>), named
+    /// <paramref name="named"/> as Core names them, or by position when null, and the digital port
     /// <paramref name="digital"/> gives for its index.
     /// </summary>
-    private static SdCardLogSession Session(int count, int analogPerEntry, Func<int, uint> digital, int digitalPorts = 0)
+    private static SdCardLogSession Session(
+        int count, int analogPerEntry, Func<int, uint> digital, int digitalPorts = 0, int[]? named = null)
     {
         var config = digitalPorts == 0
             ? null
@@ -854,7 +890,7 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
                 FirmwareVersion = null,
                 CalibrationValues = null,
             };
-        return new SdCardLogSession(FileName, SampleBase, config, Entries(count, analogPerEntry, digital));
+        return new SdCardLogSession(FileName, SampleBase, config, Entries(count, analogPerEntry, digital, named));
     }
 
     /// <summary>A configuration that states only a digital port of <paramref name="ports"/> lines.</summary>
@@ -870,8 +906,8 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
     };
 
     /// <summary>
-    /// One entry per item, 10 ms apart: <c>Analog</c> values (value <c>k</c> is <c>i + 0.25 k</c>)
-    /// and the digital port <c>Digital</c>.
+    /// One entry per item, 10 ms apart: <c>Analog</c> values in volts (value <c>k</c> is
+    /// <c>i + 0.25 k</c>) and the digital port <c>Digital</c>.
     /// </summary>
     private static async IAsyncEnumerable<SdCardLogEntry> Entries(
         IReadOnlyList<(int Analog, uint Digital)> entries,
@@ -881,7 +917,7 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
         {
             ct.ThrowIfCancellationRequested();
             var values = Enumerable.Range(0, entries[i].Analog).Select(k => i + 0.25 * k).ToArray();
-            yield return new SdCardLogEntry { Timestamp = SampleBase.AddMilliseconds(i * 10), AnalogValues = values, DigitalData = entries[i].Digital, AnalogTimestamps = null };
+            yield return new SdCardLogEntry { Timestamp = SampleBase.AddMilliseconds(i * 10), AnalogValues = values, DigitalData = entries[i].Digital, AnalogTimestamps = null, SourceAnalogValueUnit = SdCardAnalogValueUnit.Volts };
             await Task.Yield();
         }
     }
@@ -890,13 +926,22 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
         int count,
         int analogPerEntry,
         Func<int, uint> digital,
+        int[]? named = null,
         [EnumeratorCancellation] CancellationToken ct = default)
     {
         for (var i = 0; i < count; i++)
         {
             ct.ThrowIfCancellationRequested();
             var values = Enumerable.Range(0, analogPerEntry).Select(k => i + 0.25 * k).ToArray();
-            yield return new SdCardLogEntry { Timestamp = SampleBase.AddMilliseconds(i * 10), AnalogValues = values, DigitalData = digital(i), AnalogTimestamps = null };
+            yield return new SdCardLogEntry
+            {
+                Timestamp = SampleBase.AddMilliseconds(i * 10),
+                AnalogValues = values,
+                AnalogChannelNumbers = named,
+                DigitalData = digital(i),
+                AnalogTimestamps = null,
+                SourceAnalogValueUnit = SdCardAnalogValueUnit.Volts,
+            };
             await Task.Yield();
         }
     }

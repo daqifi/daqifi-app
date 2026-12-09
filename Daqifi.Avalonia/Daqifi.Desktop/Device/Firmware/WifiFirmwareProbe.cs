@@ -17,8 +17,8 @@ namespace Daqifi.Desktop.Device.Firmware;
 /// <summary>
 /// The connect-time WiFi module probe: reads the WINC firmware version of each connected USB
 /// device once per connection, shows the result on the device, and keeps the "WiFi module firmware
-/// out of date" notices in step with it. A flash cancels the probe and waits for it to stop
-/// (<see cref="QuiesceAsync"/>) before it touches the device.
+/// out of date" notices in step with it. A flash cancels the probe; a PIC32 flash also waits for
+/// it to stop (<see cref="QuiesceAsync"/>) before it touches the device.
 /// </summary>
 /// <remarks>
 /// Owned by the shell view model, which passes in the few things the probe reads or writes. The
@@ -62,10 +62,10 @@ public sealed class WifiFirmwareProbe
     // 0 = idle, 1 = a probe pass is running. Interlocked single-flight guard (see CheckAsync).
     private int _inProgress;
 
-    // The currently-running probe task (null when none). A flash awaits this after cancelling so an
-    // in-flight POWer:STATe 1 / GETChipInfo? exchange is fully unwound before the device enters WiFi
-    // update mode — cancelling the token alone does NOT abort an SCPI write already on the wire, and
-    // any byte that lands while the WINC is bridging corrupts the program (bricks the module).
+    // The currently-running probe task (null when none). A PIC32 flash awaits this after cancelling
+    // so an in-flight POWer:STATe 1 / GETChipInfo? exchange is fully unwound before the device is
+    // sent to its bootloader — cancelling the token alone does NOT abort an SCPI write already on
+    // the wire.
     private Task? _probeTask;
 
     /// <summary>
@@ -120,9 +120,9 @@ public sealed class WifiFirmwareProbe
 
     /// <summary>
     /// Starts a probe pass and tracks the running task so a subsequent flash can await it draining
-    /// (see <see cref="QuiesceAsync"/>) — that tracking is load-bearing for the "no SCPI on the
-    /// bridging WINC during a flash" guarantee. All probe-start paths in the app go through here,
-    /// never a bare <see cref="CheckAsync"/>.
+    /// (see <see cref="QuiesceAsync"/>) — that tracking is load-bearing for the "no probe SCPI
+    /// during a PIC32 flash" guarantee. All probe-start paths in the app go through here, never a
+    /// bare <see cref="CheckAsync"/>.
     /// </summary>
     public void Start()
     {
@@ -343,10 +343,10 @@ public sealed class WifiFirmwareProbe
     }
 
     /// <summary>
-    /// Cancels any in-flight probe AND waits for it to fully unwind before a flash proceeds.
-    /// Cancelling the token alone does not abort an SCPI exchange already on the wire, so the
-    /// coordinator awaits this before the device enters WiFi update mode — otherwise a stray
-    /// <c>POWer:STATe 1</c> / <c>GETChipInfo?</c> can land while the WINC is bridging and brick it.
+    /// Cancels any in-flight probe AND waits for it to fully unwind before a PIC32 flash proceeds.
+    /// Cancelling the token alone does not abort an SCPI exchange already on the wire. A WiFi-only
+    /// flash does not wait here: Core 2.1.0 holds the device's exclusive operation through its WiFi
+    /// prep, so a probe query cannot reach a bridging WINC (daqifi-core#1114).
     /// </summary>
     public async Task QuiesceAsync(CancellationToken cancellationToken = default)
     {

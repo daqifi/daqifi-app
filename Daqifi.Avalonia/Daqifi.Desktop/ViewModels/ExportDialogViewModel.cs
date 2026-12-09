@@ -182,7 +182,7 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     private readonly IDbContextFactory<LoggingContext> _loggingContext;
 
     /// <summary>
-    /// The time zone of the absolute-time header; see <see cref="OptimizedLoggingSessionExporter.LocalZone"/>.
+    /// The zone each absolute time is written in; see <see cref="OptimizedLoggingSessionExporter.LocalZone"/>.
     /// Only a test sets it.
     /// </summary>
     internal TimeZoneInfo LocalZone { get; init; } = TimeZoneInfo.Local;
@@ -1023,9 +1023,6 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
                 ID = s.ID,
                 // The CSV header names the unit from it: raw counts must not export as volts (#801).
                 AnalogValuesAreRawCounts = s.AnalogValuesAreRawCounts,
-                // The absolute-time header takes its UTC offset at the session start. Without it
-                // the offset was the one at year 1, so a summer session got the winter offset (#830).
-                SessionStart = s.SessionStart
             }).FirstOrDefaultAsync();
         return loggingSession;
     }

@@ -138,6 +138,7 @@ public sealed class ChannelTileAutomationNameTests
         }
 
         public override int Index { get; } = index;
+        public override string PhysicalName => Daqifi.Avalonia.Tests.Channels.TestChannelNames.Physical(Type, Index);
         public override ChannelType Type => ChannelType.Digital;
         public override bool IsActive => false;
         public override bool IsDigital => true;

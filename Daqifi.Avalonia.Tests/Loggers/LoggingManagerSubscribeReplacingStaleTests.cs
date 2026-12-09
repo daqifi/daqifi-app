@@ -47,6 +47,7 @@ public class LoggingManagerSubscribeReplacingStaleTests
 
         public override ChannelDirection Direction { get; set; } = ChannelDirection.Input;
         public override int Index => 0;
+        public override string PhysicalName => Daqifi.Avalonia.Tests.Channels.TestChannelNames.Physical(Type, Index);
         public override ChannelType Type => ChannelType.Analog;
         // Core 2.0 makes the production IsActive read-only; a test sets this double's.
         public override bool IsActive => Active;

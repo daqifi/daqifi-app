@@ -1,14 +1,9 @@
 using System.Diagnostics;
 using System.IO;
-using Daqifi.Core.Communication.Transport;
+using Daqifi.Core.Device.Discovery;
 using Daqifi.Desktop.Common.Loggers;
 
 namespace Daqifi.Desktop.Device.SerialDevice;
-
-/// <summary>A process that has a serial device node open.</summary>
-/// <param name="ProcessId">The process ID.</param>
-/// <param name="ProcessName">The command name, as the operating system reports it.</param>
-internal readonly record struct SerialPortHolder(int ProcessId, string ProcessName);
 
 /// <summary>
 /// Finds the other programs that have a serial port open, so that a USB connect can stop before it
@@ -25,6 +20,11 @@ internal readonly record struct SerialPortHolder(int ProcessId, string ProcessNa
 /// <para>
 /// The check fails open: when <c>lsof</c> is missing, fails or takes too long, the connect goes on as
 /// it did before this check existed.
+/// </para>
+/// <para>
+/// The connection dialog's hints do not run <c>lsof</c> here. Core's discovery finds the holders of
+/// each port it does not probe and reports them in <see cref="DiscoveryPassReport.BusyPorts"/>
+/// (Core 2.1.0, daqifi-core#1098). Core has no such check before a connect, so this one stays.
 /// </para>
 /// </remarks>
 internal static class SerialPortHolderCheck
@@ -68,60 +68,43 @@ internal static class SerialPortHolderCheck
             return [];
         }
 
-        return holders
+        return OtherHolderNames(holders, ownProcessId);
+    }
+
+    /// <summary>
+    /// The names of the processes in <paramref name="holders"/> other than this one, each name once.
+    /// A process with no name is left out.
+    /// </summary>
+    /// <param name="holders">The processes that have a port open.</param>
+    /// <param name="ownProcessId">This process. It never counts as a holder of its own port.</param>
+    internal static IReadOnlyList<string> OtherHolderNames(IEnumerable<SerialPortHolder> holders, int ownProcessId) =>
+        holders
             .Where(holder => holder.ProcessId != ownProcessId)
             .Select(holder => holder.ProcessName)
             .Where(name => !string.IsNullOrWhiteSpace(name))
             .Distinct(StringComparer.Ordinal)
             .ToList();
-    }
 
     /// <summary>
     /// A hint for the USB tab of the connection dialog while its search finds no device: the first
-    /// USB modem port that another program has open, and that program. Null when there is none, on
-    /// Windows and mobile, and when <c>lsof</c> is not installed (#885).
+    /// port that the pass did not probe because another program has it open, and that program
+    /// (#885). Null when there is none, and when the holders are not known (on Windows the failed
+    /// open does not name them).
     /// </summary>
     /// <remarks>
-    /// The search opens each port and asks the device who it is. On macOS and Linux that open does not
-    /// fail when another program has the port, so the two programs share the reply, and the search
-    /// finds the device only some of the time. Without this hint, the tab shows "Scanning…" and
-    /// nothing else. Starts a process for each USB modem port, so do not call this on the UI thread.
+    /// Core does not open a port that another program has open, so the device on it is not found.
+    /// Without this hint, the tab shows "Scanning…" and nothing else.
     /// </remarks>
-    internal static string? DescribeBusyUsbModemPorts()
+    /// <param name="busyPorts">The busy ports of the pass (<see cref="DiscoveryPassReport.BusyPorts"/>).</param>
+    /// <param name="ownProcessId">This process. A port it has open itself gives no hint.</param>
+    internal static string? DescribeBusyPorts(IReadOnlyList<BusySerialPort> busyPorts, int ownProcessId)
     {
-        if (!CanListHolders())
+        foreach (var port in busyPorts)
         {
-            return null;
-        }
-
-        string[] portNames;
-        try
-        {
-            portNames = SerialStreamTransport.GetAvailablePortNames();
-        }
-        catch (Exception)
-        {
-            // The search enumerates the same ports, and reports its own failure.
-            return null;
-        }
-
-        return DescribeBusyUsbModemPorts(portNames, FindOtherHolders);
-    }
-
-    /// <summary>
-    /// The decision behind <see cref="DescribeBusyUsbModemPorts()"/>, with the port list and the
-    /// holder lookup given, so that a test can supply both.
-    /// </summary>
-    internal static string? DescribeBusyUsbModemPorts(
-        IReadOnlyList<string> portNames,
-        Func<string, IReadOnlyList<string>> findOtherHolders)
-    {
-        foreach (var port in UsbModemPortsOf(portNames))
-        {
-            var holders = findOtherHolders(port);
+            var holders = OtherHolderNames(port.Holders, ownProcessId);
             if (holders.Count > 0)
             {
-                return $"{HaveOpen(holders, port)} " +
+                return $"{HaveOpen(holders, port.PortName)} " +
                        $"If your DAQiFi device is on this port, close {JoinNames(holders)} to find the device.";
             }
         }
@@ -131,22 +114,19 @@ internal static class SerialPortHolderCheck
 
     /// <summary>
     /// A hint for a device row that the USB tab already lists: the programs that opened its port
-    /// after the search found the device. Null when there are none, on Windows and mobile, and when
-    /// <c>lsof</c> is not installed (#902).
+    /// after the search found the device (#902). Null when there are none, and when the holders are
+    /// not known.
     /// </summary>
-    /// <remarks>Starts a process, so do not call this on the UI thread.</remarks>
-    internal static string? DescribeListedPortHolders(string portName) =>
-        CanListHolders() ? DescribeListedPortHolders(portName, FindOtherHolders) : null;
-
-    /// <summary>
-    /// The decision behind <see cref="DescribeListedPortHolders(string)"/>, with the holder lookup
-    /// given, so that a test can supply it.
-    /// </summary>
+    /// <param name="portName">The port of the row.</param>
+    /// <param name="busyPorts">The busy ports of the pass (<see cref="DiscoveryPassReport.BusyPorts"/>).</param>
+    /// <param name="ownProcessId">This process. A device it has connected gives no hint.</param>
     internal static string? DescribeListedPortHolders(
         string portName,
-        Func<string, IReadOnlyList<string>> findOtherHolders)
+        IReadOnlyList<BusySerialPort> busyPorts,
+        int ownProcessId)
     {
-        var holders = findOtherHolders(portName);
+        var port = busyPorts.FirstOrDefault(p => string.Equals(p.PortName, portName, StringComparison.OrdinalIgnoreCase));
+        IReadOnlyList<string> holders = port is null ? [] : OtherHolderNames(port.Holders, ownProcessId);
         return holders.Count > 0
             ? $"{HaveOpen(holders, portName)} Close {JoinNames(holders)}, then connect."
             : null;
@@ -155,25 +135,6 @@ internal static class SerialPortHolderCheck
     /// <summary>"cat has /dev/cu.usbmodem1101 open.", "cat and screen have … open."</summary>
     private static string HaveOpen(IReadOnlyList<string> holders, string portName) =>
         $"{JoinNames(holders)} {(holders.Count == 1 ? "has" : "have")} {portName} open.";
-
-    /// <summary>
-    /// Whether this machine can name a port's holders. With no <c>lsof</c>, each check would only log
-    /// the same warning on every discovery pass.
-    /// </summary>
-    private static bool CanListHolders() =>
-        (OperatingSystem.IsMacOS() || OperatingSystem.IsLinux()) && LsofPaths.Any(File.Exists);
-
-    /// <summary>
-    /// The ports that can be a DAQiFi device: USB CDC ports, which macOS names
-    /// <c>/dev/cu.usbmodem*</c> and Linux names <c>/dev/ttyACM*</c>. A <c>/dev/tty.</c> twin is left
-    /// out when its <c>/dev/cu.</c> node is listed, because <see cref="DeviceNodesOf"/> checks both.
-    /// </summary>
-    internal static IEnumerable<string> UsbModemPortsOf(IReadOnlyList<string> portNames) =>
-        portNames.Where(port =>
-            port.StartsWith("/dev/cu.usbmodem", StringComparison.Ordinal) ||
-            port.StartsWith("/dev/ttyACM", StringComparison.Ordinal) ||
-            (port.StartsWith("/dev/tty.usbmodem", StringComparison.Ordinal) &&
-             !portNames.Contains("/dev/cu." + port["/dev/tty.".Length..], StringComparer.Ordinal)));
 
     /// <summary>"cat", "cat and screen", "cat, screen and minicom".</summary>
     internal static string JoinNames(IReadOnlyList<string> names) => names.Count switch
@@ -225,7 +186,7 @@ internal static class SerialPortHolderCheck
                     processId = int.TryParse(line.AsSpan(1).TrimEnd('\r'), out var id) ? id : null;
                     break;
                 case 'c' when processId is { } pid:
-                    holders.Add(new SerialPortHolder(pid, line[1..].TrimEnd('\r')));
+                    holders.Add(new SerialPortHolder { ProcessId = pid, ProcessName = line[1..].TrimEnd('\r') });
                     processId = null;
                     break;
             }

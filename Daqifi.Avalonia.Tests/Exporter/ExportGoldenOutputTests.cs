@@ -85,6 +85,9 @@ public sealed class ExportGoldenOutputTests : IDisposable
                 Delimiter = ',',
                 UseRelativeTime = relativeTime,
                 AverageWindow = averageWindow,
+                // Core 2.1.0 writes each absolute time with its UTC offset, in this zone (or the
+                // machine's when unset). A fixed zone keeps the fixtures the same on every machine.
+                TimeZone = TimeZoneInfo.Utc,
             }, new SynchronousProgress(), CancellationToken.None);
         }
 

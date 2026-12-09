@@ -403,7 +403,9 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     // point in a session with analog channels (issue #817); otherwise null. The digital samples
     // of such a frame are not published, so every channel has one sample per analog time point.
     // This is the rule the SD import applies (#800). Set at the start of each frame, by the same
-    // two events that clear _gapFrameTimestamp, and read on Core's consumer thread.
+    // two events that clear _gapFrameTimestamp, and read on Core's consumer thread. Core 2.1.0
+    // publishes no sample of the firmware's short warm-up frame (daqifi-core#1093), so only a raw
+    // frame with digital data and no analog values sets it.
     private uint? _digitalOnlyFrameCounter;
 
     // True when Core found a gap on a digital-only time point, whose samples are not published
@@ -416,12 +418,10 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     private bool _hasSeenStreamFrameCounter;
     private uint _lastStreamFrameCounter;
 
-    /// <summary>
-    /// The latest stream frame, held until its samples are published so its device message and
-    /// debug capture follow them. See <see cref="StreamFrameInProgress"/>. Volatile: a stop
-    /// completes it from the UI thread.
-    /// </summary>
-    private volatile StreamFrameInProgress? _frameInProgress;
+    // The last raw stream frame of this session and whether the device counter wrapped on it. Core
+    // raises the raw frame before it decodes the frame, and StreamFrameDecoded after, on the same
+    // thread, so OnCoreStreamFrameDecoded finds the raw frame of the frame it completes here.
+    private (DaqifiOutMessage Message, bool Rollover)? _lastRawStreamFrame;
 
     /// <summary>
     /// The Core streaming device created by the shared <see cref="Connect"/> template,
@@ -541,8 +541,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
     /// <summary>
     /// Gets the device's user-defined friendly name, or an empty string when none is set.
-    /// Captured from the <c>friendly_device_name</c> field of streaming/status frames — see
-    /// <see cref="OnStatusMessageReceived"/>.
+    /// Read from Core's metadata on each status reply — see <see cref="OnStatusMessageReceived"/>.
     /// </summary>
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.FriendlyName
     [ObservableProperty]
@@ -635,7 +634,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
     /// <summary>
     /// Reads <see cref="WifiLinkState"/> from the device again (issue #775). When the device has an
-    /// address on the network, this also reads the device's status again, so that
+    /// address on the network, this also reads that address again, so that
     /// <see cref="IpAddress"/> is the address it has now and not the one it had at connect.
     /// </summary>
     /// <remarks>
@@ -676,15 +675,12 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
     /// <summary>
     /// Asks the Core device for its live WiFi link state and, when the device has an address on the
-    /// network, for a new status message, which carries that address.
+    /// network, for that address (<c>SYSTem:COMMunicate:LAN:ADDRess?</c>, daqifi-core#1087).
     /// </summary>
     /// <remarks>
-    /// Virtual only so that tests can supply the answer without a transport. The new status comes
-    /// back through <c>ChannelsPopulated</c> and <see cref="SyncFromCoreDevice"/>, which is the
-    /// path that sets <see cref="IpAddress"/> at connect. Daqifi.Core 2.0.0 has no typed query for
-    /// the active address alone (<c>SYSTem:COMMunicate:LAN:ADDRess?</c>), so the full status is the
-    /// only typed source of it. The status reports the same stored WiFi settings again, so
-    /// <see cref="HydrateDeviceMetadata"/> leaves the drawer's WiFi fields as the user has them.
+    /// Virtual only so that tests can supply the answer without a transport. The address query reads
+    /// only the address: no full status, so the channels and the drawer's WiFi fields stay as they
+    /// are. A device that reports no address (<c>null</c>) keeps the one it had.
     /// </remarks>
     // Downstream-only: no upstream counterpart.
     protected virtual async Task<WifiLinkState?> ReadWifiLinkStateAsync(CancellationToken cancellationToken)
@@ -696,9 +692,10 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         }
 
         var state = await coreDevice.GetWifiLinkStateAsync(cancellationToken);
-        if (state is CoreWifiLinkState.Connected or CoreWifiLinkState.AccessPointIdle)
+        if (state is (CoreWifiLinkState.Connected or CoreWifiLinkState.AccessPointIdle)
+            && await coreDevice.GetActiveIpAddressAsync(cancellationToken) is { } address)
         {
-            await coreDevice.RefreshDeviceStatusAsync(cancellationToken: cancellationToken);
+            IpAddress = address.ToString();
         }
 
         return state;
@@ -957,8 +954,9 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             // StatusChanged handler is attached above, so raise it explicitly here too (issue #3).
             RaiseIsConnectedChanged();
 
-            // Keeps a WiFi console open while it is quiet (issue #843).
-            StartHeartbeat(coreDevice);
+            // A quiet WiFi console that the board closes gets one reconnect the user does not
+            // see (issue #843). Core keeps the console open (daqifi-core#1105).
+            ArmSilentReconnect(coreDevice);
             return true;
         }
         catch (Exception ex)
@@ -1168,7 +1166,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     {
         // A stream does not outlive the Core device it runs on (#696).
         ReleaseKeepAwake();
-        StopHeartbeat();
+        ResetSilentReconnect();
 
         var coreDevice = CoreDevice;
         if (coreDevice == null)
@@ -1298,6 +1296,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         coreDevice.StateChanged += OnCoreStatusChanged;
         coreDevice.GapDetected += OnCoreGapDetected;
         coreDevice.StreamFrameDiscarded += OnCoreStreamFrameDiscarded;
+        coreDevice.StreamFrameDecoded += OnCoreStreamFrameDecoded;
     }
 
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.UnsubscribeCoreDeviceEvents
@@ -1308,6 +1307,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         coreDevice.StateChanged -= OnCoreStatusChanged;
         coreDevice.GapDetected -= OnCoreGapDetected;
         coreDevice.StreamFrameDiscarded -= OnCoreStreamFrameDiscarded;
+        coreDevice.StreamFrameDecoded -= OnCoreStreamFrameDecoded;
         UnsubscribeFromCoreSamples();
     }
 
@@ -1358,8 +1358,8 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     private long _streamGapTicks;
 
     // What the next device message reports (#334): the gaps and the refused readings since the
-    // message before it. CompleteStreamFrame takes each with one Interlocked.Exchange, so each event
-    // is in exactly one message, whichever frame it happened in and whichever thread completes it.
+    // message before it. OnCoreStreamFrameDecoded takes each with one Interlocked.Exchange, so each
+    // event is in exactly one message, whichever frame it happened in.
     private int _unreportedStreamGaps;
     private long _unreportedStreamGapTicks;
     private int _unreportedRefusedReadings;
@@ -1436,25 +1436,21 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
     /// <summary>
     /// Ends the gap mark of the frame before, when Core holds back a frame (second review of PR
-    /// #651), and marks a warm-up frame as a time point with no analog sample (issue #817).
+    /// #651).
     /// </summary>
     /// <remarks>
     /// For the firmware's short warm-up frame (issue #351), Core raises this event in place of the
-    /// raw frame, and then it decodes the frame's digital samples. So
-    /// <see cref="OnStreamMessageReceived"/> does not run for that frame, and this event is where
-    /// the frame starts. Core raises it before the decode, so before that frame's own GapDetected.
-    /// A frame from the previous session is held back without a decode; it also starts a new
-    /// frame, so every reason clears the mark.
+    /// raw frame. So <see cref="OnStreamMessageReceived"/> does not run for that frame, and this
+    /// event is where the frame starts. Core raises it before that frame's own GapDetected. Core
+    /// 2.1.0 publishes no sample of a warm-up frame, its digital samples included
+    /// (daqifi-core#1093), so the frame is no digital-only time point (issue #817). A frame from
+    /// the previous session is held back without a decode; it also starts a new frame, so every
+    /// reason clears the mark.
     /// </remarks>
     private void OnCoreStreamFrameDiscarded(object? sender, StreamFrameDiscardedEventArgs e)
     {
         _gapFrameTimestamp = null;
-
-        // Core withholds the warm-up frame's analog values only when analog channels are enabled,
-        // and then decodes its digital values: a digital-only time point (issue #817).
-        _digitalOnlyFrameCounter = e.Reason == StreamFrameDiscardReason.PartialAnalogFrame
-            ? e.DeviceTimestamp
-            : null;
+        _digitalOnlyFrameCounter = null;
     }
 
     /// <summary>
@@ -1671,37 +1667,17 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// ProtobufProtocolHandler when a status-shaped message is detected.
     /// </summary>
     /// <remarks>
-    /// Firmware always includes <c>friendly_device_name</c> in this response — empty when unset —
-    /// so it is the authoritative source and is assigned unconditionally (including clearing to
-    /// empty). This matters because transport instances like <c>SerialStreamingDevice</c> are
-    /// reused across reconnects on the same COM port: without an unconditional overwrite here, a
-    /// name left over from a previously connected device (or a name the user just cleared) would
-    /// never be cleared, since firmware's fast streaming-frame encoder never re-sends the field at
-    /// all (see <see cref="CaptureFriendlyDeviceNameIfPresent"/>).
+    /// The name is Core's <see cref="DeviceMetadata.FriendlyName"/>, which Core updates from the
+    /// message before it raises it. Core 2.1.0 takes an empty name in a full status reply as "no
+    /// name" and keeps the last name for messages that do not report it, such as stream frames
+    /// (daqifi-core#1108). So a name the user cleared, or one left over from another device on a
+    /// reused <c>SerialStreamingDevice</c>, is cleared here. Up to Core 2.0 the app read the
+    /// message's <c>friendly_device_name</c> field itself, because Core kept the old name.
     /// </remarks>
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.OnStatusMessageReceived
     private void OnStatusMessageReceived(DaqifiOutMessage message)
     {
-        FriendlyName = message.FriendlyDeviceName ?? string.Empty;
-    }
-
-    /// <summary>
-    /// Updates <see cref="FriendlyName"/> from a message's <c>friendly_device_name</c> field, but
-    /// only when it is non-empty. Firmware's fast streaming-frame encoder
-    /// (<c>Nanopb_EncodeStreamingFast</c>) hardcodes only 4 fields (timestamp, analog/digital
-    /// data) and never includes <c>friendly_device_name</c> — so on a real Stream message this
-    /// field always reads as the proto3 default (empty), and unconditionally assigning it here
-    /// would immediately clobber the value <see cref="OnStatusMessageReceived"/> just captured
-    /// from the connect-time info response. Kept as a defensive no-op today; would only start
-    /// doing something if firmware ever added the field to the streaming encoder.
-    /// </summary>
-    // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.CaptureFriendlyDeviceNameIfPresent
-    private void CaptureFriendlyDeviceNameIfPresent(DaqifiOutMessage message)
-    {
-        if (!string.IsNullOrEmpty(message.FriendlyDeviceName))
-        {
-            FriendlyName = message.FriendlyDeviceName;
-        }
+        FriendlyName = CoreDevice?.Metadata.FriendlyName ?? string.Empty;
     }
 
     /// <summary>
@@ -1717,26 +1693,16 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// 2.5 sample periods, so it discarded the first 5 genuine frames of a quick restart.
     /// </para>
     /// <para>
-    /// What stays is what needs the raw frame: the per-frame <see cref="DeviceMessage"/> (the Log
-    /// Summary flyout counts these, lists their status codes, and refreshes on them) and the
-    /// debug-mode capture. Core raises the raw frame <em>before</em> it decodes the frame's
-    /// samples, and it raises nothing after. So the frame is held here as
-    /// <see cref="_frameInProgress"/> and completed (<see cref="CompleteStreamFrame"/>) once its
-    /// samples are published — see <see cref="StreamFrameInProgress"/> for how that is known. Both
-    /// consumers then see the frame's samples first and get the frame's decoded timestamp, as they
-    /// did when the app decoded the frame itself.
+    /// What stays is what needs the raw frame: the start of the per-frame bookkeeping, the counter
+    /// wrap, and the raw analog values of the debug-mode capture. Core raises the raw frame before
+    /// it decodes the frame, and <see cref="DaqifiStreamingDevice.StreamFrameDecoded"/> once the
+    /// frame's samples are published (daqifi-core#1107), so the frame's device message and debug
+    /// capture are sent from <see cref="OnCoreStreamFrameDecoded"/>.
     /// </para>
     /// </remarks>
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.OnStreamMessageReceived
     private void OnStreamMessageReceived(DaqifiOutMessage message)
     {
-        // Belt-and-suspenders: firmware's fast streaming-frame encoder (Nanopb_EncodeStreamingFast)
-        // hardcodes only msg_time_stamp/analog_in_data/digital_data/digital_port_dir — it never
-        // includes friendly_device_name — so in practice this never fires from a real Stream
-        // message. The name arrives via OnStatusMessageReceived instead. Capturing here too is
-        // free and correct if firmware ever changes the streaming field set.
-        CaptureFriendlyDeviceNameIfPresent(message);
-
         // A new frame starts, so the gap mark of the frame before it stops here (review of PR
         // #651). Core raises this raw frame before it decodes the frame, so before GapDetected for
         // it. The timestamp alone cannot do this: a repeated device counter gives the next frame
@@ -1750,131 +1716,10 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             return;
         }
 
-        // A new frame means the previous one has all the samples it will get.
-        var previous = _frameInProgress;
-        if (previous != null)
-        {
-            CompleteStreamFrame(previous);
-        }
-
-        // The threshold comes from this frame, never from the previous one. Review of PR #621:
-        // a threshold carried over from a short frame (issue #595 records them mid-stream) let
-        // the full frame after it complete after its first channel and before its second.
-        var expectedSamples = PredictSampleCount(message);
-
         var rollover = _hasSeenStreamFrameCounter && message.MsgTimeStamp < _lastStreamFrameCounter;
         _lastStreamFrameCounter = message.MsgTimeStamp;
         _hasSeenStreamFrameCounter = true;
-
-        _frameInProgress = new StreamFrameInProgress(message, DateTime.Now, rollover, expectedSamples);
-    }
-
-    /// <summary>
-    /// A stream frame whose raw message has arrived and whose decoded samples are still being
-    /// published.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// A frame is complete when Core has published all of its samples. Core gives no event for
-    /// that, so the frame is completed by whichever comes first:
-    /// </para>
-    /// <list type="number">
-    ///   <item><description>
-    ///     Its sample count reaches <see cref="ExpectedSamples"/>: the number Core will decode from
-    ///     this frame (<see cref="PredictSampleCount"/>), worked out from the frame's own analog
-    ///     value count and digital bytes and the enabled channels. So a frame completes the moment
-    ///     its last sample is published, whatever the frame before it carried. Until the review of
-    ///     PR #621 the threshold was the previous frame's sample count, and a full frame after a
-    ///     short one (issue #595) completed after its first channel and before the others.
-    ///   </description></item>
-    ///   <item><description>
-    ///     The next frame arrives (<see cref="OnStreamMessageReceived"/>) or the stream stops
-    ///     (<see cref="StopStreaming"/>). This covers a frame with no samples, and a frame that
-    ///     carries fewer samples than expected (the firmware's short warm-up frame, issue #351,
-    ///     whose analog values Core withholds).
-    ///   </description></item>
-    /// </list>
-    /// <para>
-    /// Samples and frames arrive on Core's consumer thread. Only the completion at a stop runs on
-    /// another thread, so completion is claimed with an interlocked flag and runs once.
-    /// </para>
-    /// </remarks>
-    private sealed class StreamFrameInProgress(
-        DaqifiOutMessage message, DateTime arrival, bool rollover, int expectedSamples)
-    {
-        private int _completed;
-
-        public DaqifiOutMessage Message { get; } = message;
-
-        /// <summary>When the raw frame reached the app (host clock).</summary>
-        public DateTime Arrival { get; } = arrival;
-
-        /// <summary>Whether the device counter wrapped between the previous frame and this one.</summary>
-        public bool Rollover { get; } = rollover;
-
-        /// <summary>How many samples the frame is expected to carry; 0 when it is expected to carry none.</summary>
-        public int ExpectedSamples { get; } = expectedSamples;
-
-        /// <summary>How many samples Core has published for this frame so far.</summary>
-        public int Samples { get; set; }
-
-        /// <summary>The timestamp Core reconstructed for this frame, once a sample carries it.</summary>
-        public DateTime? DecodedTimestamp { get; set; }
-
-        /// <summary>Claims completion. Returns <c>true</c> for the one caller that gets it.</summary>
-        public bool TryClaimCompletion() => Interlocked.Exchange(ref _completed, 1) == 0;
-    }
-
-    /// <summary>
-    /// How many countable samples Core will decode from a frame: one per enabled analog channel up
-    /// to the frame's analog value count, and one per enabled digital input whose bit the frame
-    /// carries. The same rule Core 1.9.1's decode follows.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// Only Core channels the app wraps are counted, because only their samples reach
-    /// <see cref="CountSampleOfFrameInProgress"/>. If the count is ever too high (a channel
-    /// switched off between this read and Core's decode), the frame is completed by the next frame
-    /// or the stop instead, so its message is late but still follows its samples.
-    /// </para>
-    /// <para>
-    /// Digital outputs are left out here and in <see cref="CountSampleOfFrameInProgress"/> alike.
-    /// Core 1.9.1 does not sample them and Core 1.10.0 does, and the app publishes none of them,
-    /// so leaving them out of both keeps the two counts equal on either version.
-    /// </para>
-    /// </remarks>
-    /// <param name="message">The frame that just arrived.</param>
-    private int PredictSampleCount(DaqifiOutMessage message)
-    {
-        var analogValues = message.AnalogInDataFloat.Count > 0
-            ? message.AnalogInDataFloat.Count
-            : message.AnalogInData.Count;
-        var digitalBits = message.DigitalData.Length * 8;
-        var enabledAnalog = 0;
-        var digitalInputs = 0;
-
-        lock (_coreSampleSubscriptions)
-        {
-            foreach (var (coreChannel, _) in _coreSampleSubscriptions)
-            {
-                if (!coreChannel.IsEnabled)
-                {
-                    continue;
-                }
-
-                if (coreChannel.Type == ChannelType.Analog)
-                {
-                    enabledAnalog++;
-                }
-                else if (coreChannel.Direction == ChannelDirection.Input
-                         && coreChannel.ChannelNumber < digitalBits)
-                {
-                    digitalInputs++;
-                }
-            }
-        }
-
-        return Math.Min(analogValues, enabledAnalog) + digitalInputs;
+        _lastRawStreamFrame = (message, rollover);
     }
 
     /// <summary>
@@ -1905,49 +1750,39 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     }
 
     /// <summary>
-    /// Counts a sample against the frame in progress, and completes the frame when it has as many
-    /// samples as expected.
+    /// Sends a frame's debug capture and its <see cref="DeviceMessage"/>, once Core has published
+    /// every sample of the frame. Both carry the frame's decoded timestamp.
     /// </summary>
-    /// <param name="channel">The app channel the sample was decoded onto.</param>
-    /// <param name="coreSample">The sample Core decoded.</param>
-    private void CountSampleOfFrameInProgress(IChannel channel, Daqifi.Core.Channel.IDataSample coreSample)
+    /// <remarks>
+    /// <para>
+    /// Core raises this on its consumer thread, after the last <c>SampleReceived</c> of the frame
+    /// and with no lock held (daqifi-core#1107), so the Log Summary, which refreshes on the device
+    /// message, finds every channel's sample of the frame already published. Up to Core 2.0 the
+    /// app predicted how many samples Core would decode from each frame, with a copy of Core's
+    /// decode rule, and completed the frame at its last sample, at the next frame, or at a stop.
+    /// </para>
+    /// <para>
+    /// The device status codes are Core's <see cref="DeviceMetadata.Health"/>, from the last
+    /// status reply: a stream frame does not carry them. The frame fields the app read before were
+    /// always 0, because the firmware builds a stream frame from four fields only.
+    /// </para>
+    /// </remarks>
+    private void OnCoreStreamFrameDecoded(object? sender, StreamFrameDecodedEventArgs e)
     {
-        var frame = _frameInProgress;
-        if (frame == null
-            || coreSample.DeviceTimestamp != frame.Message.MsgTimeStamp
-            || (channel.Type != ChannelType.Analog && channel.Direction != ChannelDirection.Input))
+        if (!IsStreaming || Mode != DeviceMode.StreamToApp)
         {
             return;
         }
 
-        frame.DecodedTimestamp ??= coreSample.Timestamp;
-        frame.Samples++;
-
-        if (frame.ExpectedSamples > 0 && frame.Samples >= frame.ExpectedSamples)
+        var raw = _lastRawStreamFrame;
+        if (raw?.Message.MsgTimeStamp != e.DeviceTimestamp)
         {
-            CompleteStreamFrame(frame);
-        }
-    }
-
-    /// <summary>
-    /// Sends a frame's debug capture and its <see cref="DeviceMessage"/>, once, after its samples
-    /// are published. Both carry the frame's decoded timestamp; a frame that produced no sample has
-    /// none, and carries its arrival time instead.
-    /// </summary>
-    /// <param name="frame">The frame to complete.</param>
-    private void CompleteStreamFrame(StreamFrameInProgress frame)
-    {
-        if (!frame.TryClaimCompletion())
-        {
-            return;
+            raw = null;
         }
 
-        var message = frame.Message;
-        var timestamp = frame.DecodedTimestamp ?? frame.Arrival;
-
-        if (message.AnalogInData.Count > 0 || message.AnalogInDataFloat.Count > 0)
+        if (raw is { } frame && (frame.Message.AnalogInData.Count > 0 || frame.Message.AnalogInDataFloat.Count > 0))
         {
-            SendDebugData(message, timestamp);
+            SendDebugData(frame.Message, e.Timestamp);
         }
 
         try
@@ -1959,15 +1794,14 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
                 // (it decodes to 0), and the channel samples carry this one, so the two agree on
                 // which device they came from (#955).
                 DeviceSerialNo = DeviceSerialNo,
-                DeviceVersion = message.DeviceFwRev,
-                TimestampTicks = timestamp.Ticks,
-                AppTicks = frame.Arrival.Ticks,
-                DeviceStatus = (int)message.DeviceStatus,
-                BatteryStatus = (int)message.BattStatus,
-                PowerStatus = (int)message.PwrStatus,
-                TempStatus = message.TempStatus,
-                TargetFrequency = (int)message.TimestampFreq,
-                Rollover = frame.Rollover,
+                DeviceVersion = DeviceVersion,
+                TimestampTicks = e.Timestamp.Ticks,
+                AppTicks = DateTime.Now.Ticks,
+                DeviceStatus = (int)e.Health.DeviceStatus,
+                BatteryStatus = e.Health.BatteryPercent ?? 0,
+                PowerStatus = (int)e.Health.PowerStatus,
+                TempStatus = e.Health.BoardTemperatureCelsius ?? 0,
+                Rollover = raw?.Rollover ?? false,
                 StreamGaps = Interlocked.Exchange(ref _unreportedStreamGaps, 0),
                 StreamGapTicks = Interlocked.Exchange(ref _unreportedStreamGapTicks, 0),
                 RefusedReadings = Interlocked.Exchange(ref _unreportedRefusedReadings, 0),
@@ -1975,8 +1809,8 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         }
         catch (Exception ex)
         {
-            // This can run inside Core's decode of a frame (from the last sample's handler), where
-            // an escaping exception would count as a decode failure of that frame.
+            // Core catches and traces a subscriber's exception, but only in its own trace. This
+            // reports it, throttled, in the app's log.
             ReportStreamProcessingFailure(
                 ref _deviceMessageFailureCount, ex, "Error dispatching a stream frame's device message");
         }
@@ -2093,9 +1927,6 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
                     ref _digitalProcessingFailureCount, ex, "Error processing digital channel data");
             }
         }
-
-        // After the sample is published, refused or skipped: every one counts toward its frame.
-        CountSampleOfFrameInProgress(channel, coreSample);
     }
 
     /// <summary>
@@ -2108,13 +1939,12 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         if (isAnalog)
         {
             // A reading that is not a finite number is not a measurement, and it costs far
-            // more than the one sample it arrived on. Core's per-channel statistics keep a
-            // running ValueSum, so a single NaN makes the Summary flyout's Average read NaN
-            // for the rest of the session while Min and Max keep working — one column of a
-            // row going wrong, which reads as a display bug rather than a bad reading
-            // (issue #295). The plot takes it as a series point and the exporter writes it
-            // out. Refusing it here, at the one place a streamed analog value enters the
-            // app, is what stops it being every consumer's problem to solve separately.
+            // more than the one sample it arrived on. Up to Core 2.0 a single NaN made the
+            // Summary flyout's Average read NaN for the rest of the session (issue #295); Core
+            // 2.1.0 keeps it out of the mean (daqifi-core#1109), but it still publishes it. The
+            // plot takes it as a series point and the exporter writes it out. Refusing it here,
+            // at the one place a streamed analog value enters the app, is what stops it being
+            // every consumer's problem to solve separately.
             //
             // IsFinite, not IsNaN: an infinity poisons a running sum exactly as thoroughly
             // and is no more a voltage. That is a different question from the one
@@ -2225,9 +2055,10 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             using var busyDeadline = new CancellationTokenSource(CapabilityRefreshTimeout);
 
             // Channel switches Core parked behind another operation go out first, so the log starts
-            // with the channels the user selected (review of PR #706). Core 2.0's start logs the
+            // with the channels the user selected (review of PR #706). Core's start logs the
             // channels the device has enabled and sends no selection of its own; the analog set is
-            // Core's, kept in step by its enable commands, which go out in order.
+            // Core's, kept in step by its enable commands, which go out in order. Core 2.1.0 also
+            // sets the digital port enable from its digital set (daqifi-core#1100).
             SettleParkedCommands(coreDevice, busyDeadline);
 
             // Against the ceiling in force now, not the one in force when the rate was chosen.
@@ -2237,24 +2068,17 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             // above says nothing about. A start over that cap is refused, not clamped (#272).
             HoldRateToCurrentConfigurationCap(coreDevice, busyDeadline);
 
-            // The digital port enable is still sent here, from Core's settled channel set. Core
-            // records digital channels it enabled, but nothing reads the port enable back from the
-            // device, which keeps one from an earlier session. After the cap step, not before: that
-            // step can refuse the start (#547), and a refused start must not change the device.
-            // The firmware's current cap counts analog channels only, so the DIO state does not
-            // change the cap read above.
-            var logChannels = EnabledLogChannels(coreDevice.GetChannelsSnapshot());
-            SendMessage(logChannels.Digital.Count > 0
-                ? ScpiMessageProducer.EnableDioPorts
-                : ScpiMessageProducer.DisableDioPorts);
-
             // The Core package resumes StartSdCardLoggingAsync continuations on the caller's
             // synchronization context. Running it on the thread pool prevents UI deadlocks.
             var recording = Task.Run(() => coreDevice.StartSdCardLoggingAsync(format: SdCardLogFormat)).GetAwaiter().GetResult();
 
-            // The log does not say which channels it holds, so the import reads them back from
-            // here by the file name the device gave the log (#777).
-            SdCardLogChannelStore.Default.Record(DeviceSerialNo, recording.FileName, logChannels);
+            // The log does not say which channels it holds (daqifi-nyquist-firmware#1377), so the
+            // import reads them back from here by the file name the device gave the log (#777).
+            // Core reports the set the log started with (daqifi-core#1100).
+            SdCardLogChannelStore.Default.Record(
+                DeviceSerialNo,
+                recording.FileName,
+                new SdCardLogChannels(recording.AnalogChannelNumbers, recording.DigitalChannelNumbers));
 
             IsLoggingToSdCard = coreDevice.IsLoggingToSdCard;
             IsStreaming = true; // We're streaming to SD card
@@ -2262,10 +2086,13 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             OnPropertyChanged(nameof(IsLoggingToSdCard));
             OnPropertyChanged(nameof(IsStreaming));
         }
-        catch (Exception ex) when (ex is not DeviceBusyException)
+        catch (Exception ex) when (ex is not DeviceBusyException and not SdCardLogStartRefusedException)
         {
             // A busy device is an ordinary condition, not a defect: the caller reports and logs
-            // it as a Warning, so it does not reach Sentry (#547).
+            // it as a Warning, so it does not reach Sentry (#547). So is a start the device
+            // refused (no card, a full card): Core 2.1.0 reads the refusal from the device's
+            // error queue and throws SdCardLogStartRefusedException (daqifi-core#1131), where
+            // before the start looked like a success.
             AppLogger.Error(ex, $"Failed to enable SD card logging for device {DeviceSerialNo}");
             throw;
         }
@@ -2295,23 +2122,6 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         {
             throw new DeviceBusyException(CapabilityRefreshTimeout, ex);
         }
-    }
-
-    /// <summary>
-    /// The channels an SD card log started now will hold: the enabled analog channels, whose values
-    /// the device writes in ascending channel order, and the enabled digital channels (#777).
-    /// </summary>
-    /// <param name="channels">Core's channel snapshot, after the parked commands have settled.</param>
-    internal static SdCardLogChannels EnabledLogChannels(IReadOnlyList<Daqifi.Core.Channel.IChannel> channels)
-    {
-        List<int> Enabled(ChannelType type) => channels
-            .Where(channel => channel.Type == type && channel.IsEnabled)
-            .Select(channel => channel.ChannelNumber)
-            .Distinct()
-            .Order()
-            .ToList();
-
-        return new SdCardLogChannels(Enabled(ChannelType.Analog), Enabled(ChannelType.Digital));
     }
 
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.StopSdCardLogging
@@ -2539,10 +2349,6 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
         var coreStreamingDevice = GetConnectedCoreDevice(CoreDeviceForStreaming);
 
-        // No WiFi heartbeat may run between here and IsStreaming below: its text exchange would
-        // read the first stream frames as text (issue #843).
-        using var heartbeatHold = HoldHeartbeatForStreamStart();
-
         // Against the ceiling in force now, not the one in force when the rate was chosen.
         ClampRateToAdvertisedCeiling();
         coreStreamingDevice.SampleRateHz = StreamingFrequency;
@@ -2560,7 +2366,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         _digitalOnlyFrameCounter = null;
         _gapMarkCarried = false;
         _hasSeenStreamFrameCounter = false;
-        _frameInProgress = null;
+        _lastRawStreamFrame = null;
         // Interlocked, because a 64-bit assignment is not guaranteed atomic on a 32-bit
         // runtime and these are written here while a stream handler may still be incrementing.
         Interlocked.Exchange(ref _analogProcessingFailureCount, 0);
@@ -2795,12 +2601,6 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
                 $"Streaming stopped on {Name} with {StreamGapCount.ToString(CultureInfo.InvariantCulture)} gaps " +
                 $"in the data stream this session, " +
                 $"{StreamGapTime.TotalSeconds.ToString("F3", CultureInfo.InvariantCulture)} s in all.");
-        }
-
-        // The session's last frame has no next frame to complete it.
-        if (_frameInProgress is { } lastFrame)
-        {
-            CompleteStreamFrame(lastFrame);
         }
 
         foreach (var channel in DataChannels)
@@ -3375,6 +3175,15 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     // Downstream-only: no upstream counterpart.
     public int PwmFrequencyFloorHz => CoreDevice?.PwmFrequencyFloorHz ?? CoreStreamingDevice.MinimumPwmFrequencyHz;
 
+    /// <inheritdoc />
+    /// <remarks>
+    /// Core's own gate, the one its SD operations enforce: with the same answer, the pane offers
+    /// over WiFi exactly what Core will run. Core reads the firmware version from the same
+    /// metadata as <see cref="DeviceVersion"/>, so a change raises that property.
+    /// </remarks>
+    // Downstream-only: no upstream counterpart.
+    public bool SupportsSdOverWifi => CoreDevice?.Supports(DeviceFeature.SdFileTransferOverWifi) == true;
+
     /// <summary>
     /// Runs a Core DIO command against the wrapped Core channel, with the same
     /// log-and-no-op-when-unavailable semantics as <see cref="ExecuteDeviceCommand"/>.
@@ -3760,26 +3569,18 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             StopStreaming();
         }
 
-        // Read before the await: the drawer edits this configuration, and an edit made while the
-        // settings are sent was not sent.
-        // The SSID is recorded as sent: Core does not trim it, so a trimmed record differed from
-        // what the device holds when the box had a leading or trailing space (issue #700).
-        var configuration = NetworkConfiguration;
-        var applied = new ReportedNetworkSettings(
-            configuration.Mode,
-            string.IsNullOrWhiteSpace(configuration.Ssid) ? null : configuration.Ssid,
-            configuration.SecurityType);
-
         try
         {
-            await coreDevice.UpdateNetworkConfigurationAsync(configuration);
+            await coreDevice.UpdateNetworkConfigurationAsync(NetworkConfiguration);
 
             // The device now holds these settings, and no status reply follows an apply (issue
             // #644, review of PR #646). A firmware update compares what the device reports after
-            // it with this metadata. Without this write, it compared with the reply read at
+            // it with this metadata. Without this copy, it compared with the reply read at
             // connect: an update that erased settings applied in this session said nothing, and
-            // one that kept them said the settings had changed.
-            WriteReportedNetworkSettings(applied);
+            // one that kept them said the settings had changed. Core 2.1.0 sets its metadata to the
+            // applied SSID, mode and security as the apply goes out (daqifi-core#1108), with the
+            // SSID as sent, untrimmed (issue #700).
+            Metadata = coreDevice.Metadata;
         }
         finally
         {

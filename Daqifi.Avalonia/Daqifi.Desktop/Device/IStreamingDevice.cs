@@ -301,6 +301,17 @@ public interface IStreamingDevice : IDevice
     Task RefreshWifiLinkStateAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
 
     /// <summary>
+    /// Whether Core lets SD file operations (list, download, delete) run over WiFi on this device:
+    /// Core's <c>DeviceFeature.SdFileTransferOverWifi</c>, which needs firmware newer than 3.9.1
+    /// (daqifi-core#1101, app #857). Says nothing about USB, where they always run.
+    /// </summary>
+    /// <remarks>
+    /// The default is for test doubles and the bench rig, which have no Core device to ask.
+    /// </remarks>
+    // Downstream-only: no upstream counterpart.
+    bool SupportsSdOverWifi => false;
+
+    /// <summary>
     /// Downloads a file from the device's SD card over USB to a temporary file.
     /// </summary>
     // @port: Daqifi.Desktop.Device.IStreamingDevice.DownloadSdCardFileAsync

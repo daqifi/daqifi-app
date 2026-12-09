@@ -48,25 +48,37 @@ public class WifiChipInfoProbeTests
 
     /// <summary>
     /// The same policy with the pause removed. The pause's <em>value</em> is asserted directly in
-    /// <see cref="The_probe_budget_is_three_attempts_two_seconds_apart_with_no_ceiling_and_no_lan_kick"/>;
+    /// <see cref="The_probe_budget_is_three_attempts_two_seconds_apart_with_room_for_all_three_and_no_lan_kick"/>;
     /// spending it for real here would only make these tests slow.
     /// </summary>
     private static WifiChipInfoRetryOptions FastPolicy() => AppPolicy() with { RetryDelay = TimeSpan.Zero };
 
     /// <summary>
     /// The budget itself, spelled out. A probe that gives up after one attempt is what reflashes
-    /// up-to-date modules, and an APPLY kick or a wall-clock ceiling would both put something on
-    /// the wire — or take an attempt away — that this app has never done.
+    /// up-to-date modules, and an APPLY kick would put something on the wire that this app has
+    /// never done.
+    /// <para>
+    /// The wall-clock ceiling is Core's default, and it must not take the third attempt away.
+    /// On Core 2.1.0 one attempt is an error-queue drain, the query and its error-queue read: up
+    /// to about 4.25 s (daqifi-core#1162). Three of them and two pauses are about 16.75 s. Core's
+    /// old 8 s default cut the third attempt short, which is why the app once set no ceiling
+    /// (daqifi-core#1113).
+    /// </para>
     /// </summary>
     [Fact]
-    public void The_probe_budget_is_three_attempts_two_seconds_apart_with_no_ceiling_and_no_lan_kick()
+    public void The_probe_budget_is_three_attempts_two_seconds_apart_with_room_for_all_three_and_no_lan_kick()
     {
         var policy = AppPolicy();
+        var worstCaseAttempt = TimeSpan.FromSeconds(4.25);
 
         Assert.Equal(3, policy.MaximumAttempts);
         Assert.Equal(TimeSpan.FromSeconds(2), policy.RetryDelay);
-        Assert.Equal(Timeout.InfiniteTimeSpan, policy.TotalTimeout);
+        Assert.Equal(new WifiChipInfoRetryOptions().TotalTimeout, policy.TotalTimeout);
+        Assert.True(
+            policy.TotalTimeout >= (worstCaseAttempt * policy.MaximumAttempts) + (policy.RetryDelay * (policy.MaximumAttempts - 1)),
+            $"A {policy.TotalTimeout} ceiling cuts the third attempt short.");
         Assert.False(policy.KickWifiApplyOnNotInitialized);
+        Assert.False(policy.PowerOnWifiModuleFirst);
     }
 
     /// <summary>

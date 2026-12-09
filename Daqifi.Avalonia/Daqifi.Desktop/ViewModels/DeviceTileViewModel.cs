@@ -6,6 +6,7 @@
 using System.ComponentModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Daqifi.Desktop.Device;
+using static Daqifi.Core.Device.DeviceTypeExtensions;
 using Avalonia.Media;
 using Avalonia.Media.Immutable;
 using Brush = Avalonia.Media.IBrush;
@@ -53,7 +54,7 @@ public sealed class DeviceTileViewModel : ObservableObject, IDisposable
     /// "Unknown" before detection completes or for unrecognized hardware.
     /// </summary>
     // @port: Daqifi.Desktop.ViewModels.DeviceTileViewModel.DeviceTypeDisplay
-    public string DeviceTypeDisplay => DeviceLabels.TypeName(Device.DeviceType) ?? "Unknown";
+    public string DeviceTypeDisplay => Device.DeviceType.GetProductName() ?? "Unknown";
 
     /// <summary>COM port (USB) or IP address (WiFi).</summary>
     // @port: Daqifi.Desktop.ViewModels.DeviceTileViewModel.Identifier

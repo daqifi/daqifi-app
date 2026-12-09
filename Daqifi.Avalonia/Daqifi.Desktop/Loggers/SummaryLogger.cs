@@ -127,17 +127,16 @@ public partial class SummaryLogger : ObservableObject, ILogger
         /// clock — every one of its channels together. The per-channel rates are in the rows below.
         /// </summary>
         /// <remarks>
-        /// The sum of Core's per-channel rates, not a rate derived from the combined sample count.
+        /// Core's <see cref="CoreStatisticsSnapshot.MeasuredSampleRateHz"/> (daqifi-core#1109): the
+        /// sum of the per-channel rates, not a rate derived from the combined sample count.
         /// Deriving it was wrong: <c>(TotalSampleCount - 1) / Duration</c> assumes one evenly
         /// spaced sequence, but a frame delivers one sample on every channel at the same instant,
         /// so <c>C</c> channels over <c>F</c> frames give <c>C x F</c> samples spanning only
-        /// <c>F - 1</c> intervals. Subtracting a single sample overstates the rate by
-        /// <c>(CF - 1) / (CF - C)</c> — negligible over a long window, but about +94% for sixteen
-        /// channels over two frames, which is exactly the short window a small refresh interval
-        /// produces. Each per-channel rate already divides that channel's own count by its own
-        /// span, so adding them up needs no correction.
+        /// <c>F - 1</c> intervals — about +94% for sixteen channels over two frames, which is
+        /// exactly the short window a small refresh interval produces. Up to Core 2.0 the app
+        /// added up the per-channel rates itself.
         /// </remarks>
-        public double SampleRate => Snapshot.Channels.Sum(static channel => channel.MeasuredSampleRateHz);
+        public double SampleRate => Snapshot.MeasuredSampleRateHz;
 
         /// <summary>
         /// The distinct status codes this device reported in the current window, or "-" if none.
@@ -420,7 +419,7 @@ public partial class SummaryLogger : ObservableObject, ILogger
     /// samples carried the device's serial (copied onto each channel), but the device messages
     /// carried the streaming frame's <c>DeviceSn</c>, which frames leave out, so it read
     /// <c>"0"</c>. The device messages now carry the device's own serial as well
-    /// (<c>AbstractStreamingDevice.CompleteStreamFrame</c>), so the two inputs agree.
+    /// (<c>AbstractStreamingDevice.OnCoreStreamFrameDecoded</c>), so the two inputs agree.
     /// </para>
     /// <para>
     /// The name is the fallback for a device whose serial is not known yet: blank, or the

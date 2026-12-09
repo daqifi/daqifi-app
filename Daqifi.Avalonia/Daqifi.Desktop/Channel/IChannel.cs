@@ -51,6 +51,14 @@ public interface IChannel
     // @port: Daqifi.Desktop.Channel.IChannel.Index
     int Index { get; }
 
+    /// <summary>
+    /// The name the device gives the pin ("AI5", "DIO3"): Core's
+    /// <see cref="Daqifi.Core.Channel.IChannel.PhysicalName"/> (daqifi-core#1104). A rename does not
+    /// change it.
+    /// </summary>
+    // Downstream-only (issue #779): upstream shows only the name.
+    string PhysicalName { get; }
+
     // @port: Daqifi.Desktop.Channel.IChannel.OutputValue
     double OutputValue { get; set; }
 

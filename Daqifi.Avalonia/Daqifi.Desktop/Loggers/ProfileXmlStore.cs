@@ -354,8 +354,9 @@ internal sealed class ProfileXmlStore
     /// </para>
     /// </remarks>
     private static string? ReadDeviceSerial(XElement device) =>
-        DeviceSerials.HexToDecimal((string?)device.Element(DeviceSerialHexElement))
-        ?? (string?)device.Element("DeviceSerialNo");
+        Daqifi.Core.Device.DeviceIdentity.TryParseSerialHex((string?)device.Element(DeviceSerialHexElement), out var fromHex)
+            ? fromHex
+            : (string?)device.Element("DeviceSerialNo");
 
     /// <summary>
     /// The text of a <c>&lt;DeviceSerialHex&gt;</c> that is not blank and is not a hex serial, or
@@ -364,7 +365,7 @@ internal sealed class ProfileXmlStore
     private static string? ReadInvalidSerialHex(XElement device) =>
         (string?)device.Element(DeviceSerialHexElement) is { } text
         && !string.IsNullOrWhiteSpace(text)
-        && DeviceSerials.HexToDecimal(text) is null
+        && !Daqifi.Core.Device.DeviceIdentity.TryParseSerialHex(text, out _)
             ? text
             : null;
 

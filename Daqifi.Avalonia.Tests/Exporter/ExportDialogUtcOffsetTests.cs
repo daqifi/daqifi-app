@@ -8,9 +8,9 @@ using ChannelType = Daqifi.Core.Channel.ChannelType;
 namespace Daqifi.Avalonia.Tests.Exporter;
 
 /// <summary>
-/// The export dialog's absolute-time header names the UTC offset at the session start (issue #830).
-/// Before the fix the dialog loaded the session without its start, so the offset was the one at
-/// year 1, and a Denver summer session exported <c>Local time (UTC-07:00)</c> instead of UTC-06:00.
+/// The export dialog writes each absolute time with the UTC offset it has in the user's zone at
+/// that time, so the file says which zone it uses (issue #830, daqifi-core#1103). Issue #830: the
+/// header named the offset at year 1, so a Denver summer session said UTC-07:00, not UTC-06:00.
 /// </summary>
 /// <remarks>
 /// Every case sets <see cref="ExportDialogViewModel.LocalZone"/> to America/Denver, so the result
@@ -42,8 +42,8 @@ public sealed class ExportDialogUtcOffsetTests : IDisposable
 
     public static TheoryData<int, string> Months => new()
     {
-        { 7, "Local time (UTC-06:00)" },   // MDT
-        { 12, "Local time (UTC-07:00)" },  // MST
+        { 7, "-06:00" },   // MDT
+        { 12, "-07:00" },  // MST
     };
 
     [Theory]
@@ -61,7 +61,7 @@ public sealed class ExportDialogUtcOffsetTests : IDisposable
         await viewModel.ExportLoggingSessionsCommand.ExecuteAsync(null);
 
         Assert.True(viewModel.ExportSucceeded, viewModel.ExportResultMessage);
-        Assert.Equal(expected, TimeHeader(destination));
+        AssertOffset(expected, destination);
     }
 
     [Theory]
@@ -82,10 +82,10 @@ public sealed class ExportDialogUtcOffsetTests : IDisposable
         await viewModel.ExportLoggingSessionsCommand.ExecuteAsync(null);
 
         Assert.True(viewModel.ExportSucceeded, viewModel.ExportResultMessage);
-        Assert.Equal(expected, TimeHeader(destination));
+        AssertOffset(expected, destination);
     }
 
-    /// <summary>Export All: each file names the offset at its own session's start.</summary>
+    /// <summary>Export All: each file has the offset of its own session's times.</summary>
     [Fact]
     public async Task Export_all_names_each_sessions_own_offset()
     {
@@ -97,21 +97,29 @@ public sealed class ExportDialogUtcOffsetTests : IDisposable
         await viewModel.ExportToDirectoryAsync(destination);
 
         Assert.True(viewModel.ExportSucceeded, viewModel.ExportResultMessage);
-        Assert.Equal("Local time (UTC-06:00)", TimeHeader(Path.Combine(destination, july.Name + ".csv")));
-        Assert.Equal("Local time (UTC-07:00)", TimeHeader(Path.Combine(destination, december.Name + ".csv")));
+        AssertOffset("-06:00", Path.Combine(destination, july.Name + ".csv"));
+        AssertOffset("-07:00", Path.Combine(destination, december.Name + ".csv"));
     }
 
-    /// <summary>The first header cell. No header here holds either delimiter the setting allows.</summary>
-    private static string TimeHeader(string path)
+    /// <summary>
+    /// The time column keeps Core's <c>Time</c> header, and the first time is the stored local
+    /// wall-clock time (not moved) with <paramref name="offset"/> after it. No cell here holds either delimiter
+    /// the setting allows.
+    /// </summary>
+    private static void AssertOffset(string offset, string path)
     {
-        var header = File.ReadLines(path).First();
-        return header[..header.IndexOfAny([',', ';'])];
+        var lines = File.ReadLines(path).Take(2).ToList();
+        Assert.Equal("Time", lines[0][..lines[0].IndexOfAny([',', ';'])]);
+        var time = lines[1][..lines[1].IndexOfAny([',', ';'])];
+        // An averaged row has the time of the last sample in its window: 21:52:00.010.
+        Assert.Contains("T21:52:00.0", time, StringComparison.Ordinal);
+        Assert.EndsWith(offset, time, StringComparison.Ordinal);
     }
 
     /// <summary>
     /// One session that starts on the 5th of <paramref name="month"/> 2026 at 21:52 local time, as
     /// the database stores it. Returns the detached row the session list hands the dialog: ID and
-    /// name only, so the start the header uses can come from the database alone.
+    /// name only, as in the app.
     /// </summary>
     private LoggingSession Seed(int month)
     {

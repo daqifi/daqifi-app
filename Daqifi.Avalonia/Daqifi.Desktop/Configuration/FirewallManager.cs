@@ -7,6 +7,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.IO;
+using Daqifi.Core.Device.Discovery;
 using Daqifi.Desktop.Common;
 using Daqifi.Desktop.Services;
 using Daqifi.Desktop.Common.Loggers;
@@ -22,8 +23,6 @@ public static class FirewallConfiguration
     // a by-name cleanup (netsh, an IT script) take both apps' rules at once (#353).
     private const string RuleName = "DAQiFi";
 
-    /// <summary>DAQiFi's UDP discovery port.</summary>
-    internal const int DiscoveryPort = 30303;
     private static readonly WindowsFirewallWrapper FirewallHelper = new();
     private static readonly IMessageBoxService MessageBox = new AvaloniaMessageBoxService();
 
@@ -65,7 +64,7 @@ public static class FirewallConfiguration
                 return;
             }
 
-            FirewallHelper.CreateUdpRule(RuleName, appPath, DiscoveryPort);
+            FirewallHelper.CreateUdpRule(RuleName, appPath, WifiDeviceFinder.DefaultDiscoveryPort);
         }
         catch (Exception ex)
         {

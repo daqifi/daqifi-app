@@ -1,3 +1,4 @@
+using Daqifi.Core.Firmware;
 using Daqifi.Desktop.Device.Firmware;
 using Xunit;
 
@@ -19,22 +20,56 @@ public class WifiFlashOptionsTests
     [Fact]
     public void The_app_sends_nothing_at_the_WINC_prompt()
     {
-        var options = FirmwareUpdateCoordinator.CreateWifiOptions("19.7.7", "COM7");
+        var options = FirmwareUpdateCoordinator.CreateWifiOptions("COM7");
 
         Assert.Null(options.WifiBridgeActivationCallback);
     }
 
     /// <summary>
-    /// Core now waits for the bridge to come up before it disconnects. A zero delay would hand the
-    /// port to the flash tool before the firmware's queued REINIT has run.
+    /// Core 2.1.0 confirms the bridge by reading the device back (daqifi-core#879), so the app
+    /// keeps Core's bridge timing, and the tool arguments are Core's default template. That
+    /// template asks for <c>/v {version}</c>, which the flash fills from
+    /// <see cref="WifiUpdateOptions.FirmwareVersion"/> (daqifi-core#1113). The arguments that
+    /// reach the tool are pinned in <see cref="WifiBridgeEntryTransportTests"/>.
     /// </summary>
     [Fact]
-    public void Core_waits_for_the_bridge_before_it_hands_over_the_port()
+    public void The_bridge_timing_and_the_tool_arguments_are_Cores()
     {
-        var options = FirmwareUpdateCoordinator.CreateWifiOptions("19.7.7", "COM7");
+        var options = FirmwareUpdateCoordinator.CreateWifiOptions("COM7");
+        var defaults = new FirmwareUpdateServiceOptions();
 
-        Assert.True(options.PostWifiBridgeEntryDelay > TimeSpan.Zero);
         Assert.Equal("COM7", options.WifiPortOverride);
-        Assert.Contains("/v 19.7.7", options.WifiFlashToolArgumentsTemplate);
+        Assert.Equal(defaults.PostWifiBridgeEntryDelay, options.PostWifiBridgeEntryDelay);
+        Assert.Equal(defaults.PostWifiFirmwareModeDelay, options.PostWifiFirmwareModeDelay);
+        Assert.Equal(defaults.WifiBridgeConfirmationTimeout, options.WifiBridgeConfirmationTimeout);
+        Assert.Equal(defaults.WifiFlashToolArgumentsTemplate, options.WifiFlashToolArgumentsTemplate);
+        Assert.Contains("/v {version}", options.WifiFlashToolArgumentsTemplate);
+    }
+
+    /// <summary>
+    /// The PIC32 bootloader can keep its HID endpoint busy for more than 10 s during a late erase,
+    /// which failed the flash before the app widened both timeouts to 30 s (issue #575). Core 2.1.0
+    /// owns those values (daqifi-core#1112): its default read timeout and its PIC32 transport.
+    /// </summary>
+    [Fact]
+    public void The_bootloader_read_timeout_is_30_seconds()
+    {
+        Assert.Equal(TimeSpan.FromSeconds(30), new FirmwareUpdateServiceOptions().BootloaderResponseTimeout);
+        Assert.Equal(TimeSpan.FromSeconds(30), FirmwareUpdateCoordinator.CreateWifiOptions("COM7").BootloaderResponseTimeout);
+    }
+
+    /// <summary>
+    /// The transport every PIC32 flash and every bootloader hold uses: 30 s for reads and writes,
+    /// and an exclusive open so a stray frame from another opener cannot reach a bootloader whose
+    /// CRC check is off.
+    /// </summary>
+    [Fact]
+    public void The_bootloader_transport_has_30_second_timeouts_and_an_exclusive_open()
+    {
+        using var transport = Daqifi.Core.Communication.Transport.HidTransport.ForPic32Bootloader();
+
+        Assert.Equal(TimeSpan.FromSeconds(30), transport.ReadTimeout);
+        Assert.Equal(TimeSpan.FromSeconds(30), transport.WriteTimeout);
+        Assert.True(transport.ExclusiveAccess);
     }
 }

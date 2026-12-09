@@ -1716,11 +1716,10 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         ILogger<FirmwareUpdateService> logger)
     {
         return new FirmwareUpdateService(
-            FirmwareUpdateServiceConfig.CreateBootloaderHidTransport(),
+            Daqifi.Core.Communication.Transport.HidTransport.ForPic32Bootloader(),
             firmwareDownloadService,
             new ProcessExternalProcessRunner(),
-            logger,
-            options: FirmwareUpdateServiceConfig.CreateOptions());
+            logger);
     }
 
     #endregion
@@ -2683,7 +2682,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// <summary>
     /// Starts the WiFi version probe for the connected USB devices and tracks the running task so a
     /// subsequent flash can await it draining (see <see cref="QuiesceWifiFirmwareProbeAsync"/>) — that
-    /// tracking is load-bearing for the "no SCPI on the bridging WINC during a flash" guarantee.
+    /// tracking is load-bearing for the "no probe SCPI during a PIC32 flash" guarantee.
     /// Triggered on connect and when debug mode is enabled (the probe itself is debug-gated and a no-op
     /// otherwise). All probe-start paths must go through here, never a bare <c>WifiFirmwareProbe.CheckAsync()</c>.
     /// </summary>
@@ -4315,9 +4314,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
     /// <summary>
     /// Cancels any in-flight connect-time WiFi firmware probe AND waits for it to fully unwind before
-    /// a flash proceeds. Cancelling the token alone does not abort an SCPI exchange already on the wire,
-    /// so the coordinator awaits this before the device enters WiFi update mode — otherwise a stray
-    /// <c>POWer:STATe 1</c> / <c>GETChipInfo?</c> can land while the WINC is bridging and brick it.
+    /// a PIC32 flash proceeds. Cancelling the token alone does not abort an SCPI exchange already on
+    /// the wire. See <see cref="IFirmwareUpdateHost.QuiesceWifiFirmwareProbeAsync"/>.
     /// </summary>
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.QuiesceWifiFirmwareProbeAsync
     public Task QuiesceWifiFirmwareProbeAsync(CancellationToken cancellationToken = default) =>
