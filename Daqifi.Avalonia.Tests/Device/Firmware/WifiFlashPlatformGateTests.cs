@@ -100,7 +100,8 @@ public class WifiFlashPlatformGateTests : IDisposable
     /// Before Core 2.1.0 the probe found that file on every platform, so it said yes on macOS and
     /// Linux too, where the batch file cannot run; that is why the app's gate reads the platform.
     /// Core 2.1.0 makes the probe answer no off Windows (daqifi-core#1113), so the probe and the
-    /// app's gate now agree everywhere. Retiring the app's own gate is tracked in #922.
+    /// app's gate now agree everywhere. The gate stays an OS test because it is decided before
+    /// the package is downloaded, and the probe needs a package path (#922).
     /// </para>
     /// </summary>
     [Fact]

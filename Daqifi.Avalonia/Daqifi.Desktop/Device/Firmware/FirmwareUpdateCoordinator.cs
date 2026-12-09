@@ -4,7 +4,6 @@
 // the correspondence map.
 
 using System.IO;
-using System.IO.Ports;
 using Daqifi.Core.Device;
 using Daqifi.Core.Device.Network;
 using Daqifi.Core.Firmware;
@@ -70,14 +69,21 @@ public class FirmwareUpdateCoordinator
     /// the one this app has always spent: three attempts, two seconds apart.
     /// </para>
     /// <para>
-    /// The two options that are <em>not</em> Core's defaults are deliberate, and both preserve
-    /// today's behaviour rather than adopting a change this app cannot verify without a board.
-    /// <see cref="WifiChipInfoRetryOptions.TotalTimeout"/> is unbounded because Core's 8s default
-    /// would cut the third attempt short (3 × the device's own 2s query timeout + 2 × 2s of pause
-    /// runs to ~10s), turning a module that would have answered into a needless reflash.
+    /// <see cref="WifiChipInfoRetryOptions.TotalTimeout"/> is Core's default. Since Core 2.1.0 it
+    /// covers all three attempts (daqifi-core#1113): about 4.25 s for each attempt plus two 2 s
+    /// pauses is about 16.75 s, and the default is 20 s. Before that the app set no ceiling,
+    /// because Core's old 8 s default cut the third attempt short.
+    /// </para>
+    /// <para>
     /// <see cref="WifiChipInfoRetryOptions.KickWifiApplyOnNotInitialized"/> is off because it puts a
     /// state-changing <c>LAN:APPLY</c> on the wire — which this probe has never done, and which
-    /// runs during a firmware flash. Enabling either is a separate, bench-verified change.
+    /// runs during a firmware flash. Enabling it is a separate, bench-verified change.
+    /// </para>
+    /// <para>
+    /// <see cref="WifiChipInfoRetryOptions.PowerOnWifiModuleFirst"/> stays off, and both callers
+    /// call <see cref="SerialStreamingDevice.PowerOnWifiModule"/> before the probe. Core sends that
+    /// power-on only when the provider is also a Core <c>IStreamingDevice</c>, and the provider the
+    /// app gives it is the app's own <see cref="SerialStreamingDevice"/>, which is not.
     /// </para>
     /// <para>
     /// It carries no <see cref="WifiChipInfoRetryOptions.Progress"/> sink. The flash path adds its
@@ -89,21 +95,15 @@ public class FirmwareUpdateCoordinator
     {
         MaximumAttempts = 3,
         RetryDelay = TimeSpan.FromSeconds(2),
-        TotalTimeout = Timeout.InfiniteTimeSpan,
         KickWifiApplyOnNotInitialized = false,
     };
 
-    /// <summary>Production default for <see cref="_wifiUpdateModeSettleDelay"/>.</summary>
-    public static readonly TimeSpan DefaultWifiUpdateModeSettleDelay = TimeSpan.FromSeconds(5);
-
-    // The time the device gets to bring the USB-to-WINC bridge up before the flash tool opens the
-    // port. Launching the tool too early makes the FIRST attempt exit without programming; this
-    // app has always given the device 5 s here. Core 1.10.0 owns the wait now: it sends
-    // LAN:FWUpdate and LAN:APPLY in its prep step and then waits PostWifiBridgeEntryDelay, so this
-    // value goes to that option (CreateWifiOptions). Core's default is 2 s; 5 s keeps the budget
-    // the app already used, and Core's recovery after a failure waits the same window. Injectable
-    // (production default DefaultWifiUpdateModeSettleDelay) so unit tests can collapse the wait.
-    private readonly TimeSpan _wifiUpdateModeSettleDelay;
+    // A test override of Core's PostWifiBridgeEntryDelay, the pace of the WiFi bridge
+    // confirmation. Null in production: Core's default applies. Since Core 2.1.0 the update reads
+    // the device back to confirm the USB-to-WINC bridge (daqifi-core#879) instead of waiting a
+    // fixed time, so the app no longer gives the bridge its own 5 s. Tests pass TimeSpan.Zero so
+    // the confirmation does not pause.
+    private readonly TimeSpan? _wifiBridgeEntryPace;
 
     // Runs Microchip's WINC flash tool. Production: Core's ProcessExternalProcessRunner, which
     // starts winc_flash_tool.cmd. Injectable so a test can stand in for the tool and see what
@@ -124,13 +124,11 @@ public class FirmwareUpdateCoordinator
     /// reported as "Firmware update failed. Please try again."
     /// </para>
     /// <para>
-    /// Deliberately an OS test rather than Core's <c>WifiFlashToolLocator.IsAvailable</c>, which was
-    /// the obvious candidate: that probe asks whether the tool <em>file</em> exists under a firmware
-    /// path, and the WiFi package this app downloads is the source zipball of
-    /// <c>daqifi/winc1500-Manual-UART-Firmware-Update</c>, which carries <c>winc_flash_tool.cmd</c>
-    /// inside it. The file is therefore present on macOS and Linux too, where it still cannot
-    /// execute — the probe answers "yes" on exactly the platforms this gate exists to stop. The
-    /// operating system, not the file, is the dividing line here.
+    /// An OS test rather than Core's <c>WifiFlashToolLocator.IsAvailable</c>. Since Core 2.1.0 that
+    /// probe also answers "no" off Windows (daqifi-core#1113), but it asks about the tool file
+    /// under a firmware path, so it needs a downloaded package. This answer is needed before that:
+    /// the FLASH WIFI button binds to it, and the firmware flow decides here before it downloads
+    /// anything. daqifi-core#271 tracks a WiFi flash that runs on every platform.
     /// </para>
     /// </remarks>
     public static bool CanFlashWifiModule => OperatingSystem.IsWindows();
@@ -145,7 +143,7 @@ public class FirmwareUpdateCoordinator
     /// <summary>
     /// This coordinator's answer to <see cref="CanFlashWifiModule"/>. Seeded from the static in
     /// production; overridable so unit tests can exercise both platform branches on one machine,
-    /// the same way <see cref="_wifiUpdateModeSettleDelay"/> is overridable.
+    /// the same way <see cref="_wifiBridgeEntryPace"/> is overridable.
     /// </summary>
     private readonly bool _canFlashWifiModule;
 
@@ -180,9 +178,9 @@ public class FirmwareUpdateCoordinator
     /// <param name="appLogger">Application logger used for diagnostics and Sentry breadcrumbs.</param>
     /// <param name="firmwareDataDirectory">Base directory under which firmware packages are downloaded.</param>
     /// <param name="wifiUpdateModeSettleDelay">
-    /// Overrides the time the device gets to enter the WiFi bridge before the flash tool starts
-    /// (Core's <see cref="FirmwareUpdateServiceOptions.PostWifiBridgeEntryDelay"/>). Null uses
-    /// <see cref="DefaultWifiUpdateModeSettleDelay"/>; tests pass <see cref="TimeSpan.Zero"/> to skip the wait.
+    /// Overrides the pace of Core's WiFi bridge confirmation
+    /// (<see cref="FirmwareUpdateServiceOptions.PostWifiBridgeEntryDelay"/>). Null uses Core's
+    /// default; tests pass <see cref="TimeSpan.Zero"/> so the confirmation does not pause.
     /// </param>
     /// <param name="watcher">
     /// App-global bootloader watcher whose discovery is suspended around the PIC32 flash so it doesn't
@@ -228,7 +226,7 @@ public class FirmwareUpdateCoordinator
         _firmwareLogger = firmwareLogger ?? throw new ArgumentNullException(nameof(firmwareLogger));
         _appLogger = appLogger ?? throw new ArgumentNullException(nameof(appLogger));
         _firmwareDataDirectory = firmwareDataDirectory ?? throw new ArgumentNullException(nameof(firmwareDataDirectory));
-        _wifiUpdateModeSettleDelay = wifiUpdateModeSettleDelay ?? DefaultWifiUpdateModeSettleDelay;
+        _wifiBridgeEntryPace = wifiUpdateModeSettleDelay;
         _watcher = watcher;
         _canFlashWifiModule = canFlashWifiModule ?? CanFlashWifiModule;
         _readPostRestartVersion = readPostRestartVersion
@@ -1173,7 +1171,8 @@ public class FirmwareUpdateCoordinator
     /// module. Core runs the whole sequence on the connected Core device: LAN update mode and
     /// bridge entry, the port handover, the flash tool, the reconnect and the LAN restore.
     /// <paramref name="extractedBasePath"/> is the base directory the flash tool runs against;
-    /// the tool selects the version sub-folder via the <c>/v {wifiVersion}</c> argument.
+    /// the tool selects the version sub-folder via the <c>/v {version}</c> argument, which Core
+    /// fills from <paramref name="wifiVersion"/>.
     /// </summary>
     // @port: Daqifi.Desktop.Device.Firmware.FirmwareUpdateCoordinator.FlashWifiPackageAsync
     private async Task FlashWifiPackageAsync(
@@ -1183,11 +1182,10 @@ public class FirmwareUpdateCoordinator
         IProgress<FirmwareUpdateProgress> progress,
         CancellationToken cancellationToken)
     {
-        // Final gate before the device enters WiFi update mode: ensure no connect-time WiFi probe is
-        // still mid SCPI exchange. Cancelling its token (done when the flash started) does not abort a
-        // POWer:STATe 1 / GETChipInfo? already on the wire — await it fully draining here, because any
-        // byte that lands once the WINC is bridging corrupts the program and bricks the module.
-        await _host.QuiesceWifiFirmwareProbeAsync(cancellationToken);
+        // No wait for the connect-time WiFi probe here. Core 2.1.0 holds the device's exclusive
+        // operation from the power-on to the disconnect of its prep step (daqifi-core#1114): a
+        // chip-info query from the probe waits until the disconnect and then fails as not
+        // connected, so it cannot write into the bridge. WifiBridgeEntryTransportTests pins that.
 
         // The flash tool can only reach the WINC through a device that is connected now.
         if (!serialStreamingDevice.IsConnected)
@@ -1198,13 +1196,14 @@ public class FirmwareUpdateCoordinator
                 $"Could not put {serialStreamingDevice.PortName} into WiFi update mode (device not connected?).");
         }
 
-        // Core 1.10.0 enters the USB-to-WINC bridge itself (daqifi-core#877). Its prep step sends
-        // POWer:STATe 1, LAN:FWUpdate and LAN:APPLY through the device it is given, waits
-        // PostWifiBridgeEntryDelay for the bridge, and disconnects that device so the tool can open
-        // the port. After the tool it reconnects the device, leaves transparent mode and restores
-        // the LAN settings; after a failure it runs its state-aware recovery (daqifi-core#853)
-        // through the same device. Every one of those steps needs the real, connected Core device,
-        // so it gets the same one the PIC32 flash gets.
+        // Core enters the USB-to-WINC bridge itself (daqifi-core#877). Its prep step sends
+        // POWer:STATe 1, LAN:FWUpdate and LAN:APPLY through the device it is given, confirms the
+        // bridge by reading the device back (daqifi-core#879), and disconnects that device so the
+        // tool can open the port. After the tool it reconnects the device, leaves transparent mode
+        // and restores the LAN settings; after a failure it runs its state-aware recovery
+        // (daqifi-core#853) through the same device, and sends the bridge exit on the raw port when
+        // the device does not reconnect (daqifi-core#1114). Every one of those steps needs the
+        // real, connected Core device, so it gets the same one the PIC32 flash gets.
         //
         // An earlier revision gave Core a bootloader-session stand-in, whose Send does
         // nothing, after the app had sent POWer:STATe 1 and LAN:FWUpdate itself. Core's LAN:APPLY
@@ -1213,7 +1212,7 @@ public class FirmwareUpdateCoordinator
         var coreDevice = serialStreamingDevice.ConnectedCoreStreamingDevice;
         var portName = serialStreamingDevice.PortName;
 
-        IFirmwareUpdateService wifiUpdateService = CreateWifiFirmwareUpdateService(wifiVersion, portName);
+        IFirmwareUpdateService wifiUpdateService = CreateWifiFirmwareUpdateService(portName);
         try
         {
             // Core verifies the flash from the WINC tool's own output (it throws if the success
@@ -1224,65 +1223,19 @@ public class FirmwareUpdateCoordinator
             // compares the module with the latest WiFi release instead, and on a match it would
             // skip a flash that the user asked for. The adapter used before did not implement
             // IWifiChipInfoProvider, so Core never ran that check; the real device does.
+            //
+            // FirmwareVersion fills the /v {version} argument of Core's default tool arguments:
+            // winc_flash_tool.cmd flashes that release folder (daqifi-core#1113).
             await wifiUpdateService.UpdateWifiModuleAsync(
                 coreDevice,
                 extractedBasePath,
-                new WifiUpdateOptions { SkipVersionCheck = true },
+                new WifiUpdateOptions { SkipVersionCheck = true, FirmwareVersion = wifiVersion },
                 progress,
                 cancellationToken);
-        }
-        catch
-        {
-            // Core's recovery reaches the board only after it reconnects. If it could not
-            // reconnect, it sent nothing, and the port is free; a raw write is then the last way to
-            // take the board out of transparent mode, where it answers nothing and drops out of the
-            // app. If Core did reconnect, its recovery ran and the port is in use, so nothing is
-            // sent here.
-            if (!coreDevice.IsConnected)
-            {
-                TrySendTransparentModeExit(portName);
-            }
-
-            throw;
         }
         finally
         {
             (wifiUpdateService as IDisposable)?.Dispose();
-        }
-    }
-
-    /// <summary>
-    /// Opens <paramref name="portName"/> raw and sends the transparent-mode exit + LAN apply. Returns
-    /// false if the port can't be opened (e.g. still held by the managed connection). A raw write
-    /// is the only one that reaches the PIC32 while the board is transparent: the firmware forwards
-    /// every byte to the WINC except this exit (its canonical form or this legacy alias).
-    /// </summary>
-    // @port: Daqifi.Desktop.Device.Firmware.FirmwareUpdateCoordinator.TrySendTransparentModeExit
-    private bool TrySendTransparentModeExit(string portName)
-    {
-        try
-        {
-            // USB CDC virtual ports ignore the baud rate; match the bridge-activation defaults.
-            using var port = new SerialPort(portName, 9600, Parity.None, 8, StopBits.One)
-            {
-                DtrEnable = true,
-                RtsEnable = false,
-                WriteTimeout = 2000
-            };
-            port.Open();
-            Thread.Sleep(200);
-            port.Write("SYSTem:USB:SetTransparentMode 0\n");
-            Thread.Sleep(150);
-            // Re-apply normal LAN config so the module returns to its operating mode.
-            port.Write("SYSTem:COMMunicate:LAN:APPLY\n");
-            Thread.Sleep(300);
-            _appLogger.Information($"Sent transparent-mode exit to {portName} (raw) after WiFi flash.");
-            return true;
-        }
-        catch (Exception ex)
-        {
-            _appLogger.Warning($"Raw transparent-mode exit could not open {portName}: {ex.Message}");
-            return false;
         }
     }
 
@@ -1361,60 +1314,56 @@ public class FirmwareUpdateCoordinator
     }
 
     // @port: Daqifi.Desktop.Device.Firmware.FirmwareUpdateCoordinator.CreateWifiFirmwareUpdateService
-    private FirmwareUpdateService CreateWifiFirmwareUpdateService(string wifiVersion, string portName) =>
+    private FirmwareUpdateService CreateWifiFirmwareUpdateService(string portName) =>
         new(
-            FirmwareUpdateServiceConfig.CreateBootloaderHidTransport(),
+            Daqifi.Core.Communication.Transport.HidTransport.ForPic32Bootloader(),
             _firmwareDownloadService,
             _wifiFlashToolRunner,
             _firmwareLogger,
-            options: CreateWifiOptions(wifiVersion, portName, _wifiUpdateModeSettleDelay));
+            options: CreateWifiOptions(portName, _wifiBridgeEntryPace));
 
     /// <summary>
     /// The options the WiFi-module flash runs with. Separate from
     /// <see cref="CreateWifiFirmwareUpdateService"/> so a test can read them: Core does not expose
     /// the options a <see cref="FirmwareUpdateService"/> holds.
     /// </summary>
-    /// <param name="wifiVersion">The WINC release folder the tool flashes.</param>
     /// <param name="portName">The serial port the tool opens.</param>
-    /// <param name="bridgeEntryDelay">
-    /// Core's <see cref="FirmwareUpdateServiceOptions.PostWifiBridgeEntryDelay"/>. Null uses
-    /// <see cref="DefaultWifiUpdateModeSettleDelay"/>.
+    /// <param name="bridgeEntryPace">
+    /// Overrides Core's <see cref="FirmwareUpdateServiceOptions.PostWifiBridgeEntryDelay"/>, the
+    /// pace of the bridge confirmation. Null keeps Core's default.
     /// </param>
     internal static FirmwareUpdateServiceOptions CreateWifiOptions(
-        string wifiVersion, string portName, TimeSpan? bridgeEntryDelay = null)
+        string portName, TimeSpan? bridgeEntryPace = null)
     {
-        // Start from the shared firmware config so the bootloader HID timeouts stay aligned with
-        // the transport (keeps read and write windows symmetric), then layer on WiFi-specific
-        // settings. The WiFi flow flashes via the external WINC tool rather than the HID loop, so
-        // the bootloader timeout is inert here, but starting from CreateOptions() keeps every
-        // construction site uniform (issue #575).
-        var wifiOptions = FirmwareUpdateServiceConfig.CreateOptions();
-        // winc_flash_tool.cmd requires an explicit release version folder.
-        // Keep legacy argument profile used by shipped WINC tool bundle.
-        wifiOptions.WifiFlashToolArgumentsTemplate = $"/p {{port}} /d WINC1500 /v {wifiVersion} /k /e /i aio /w";
-        wifiOptions.WifiPortOverride = portName;
-        // The pause between LAN:FWUpdate and LAN:APPLY in Core's prep step (Core 1.10.0 sends
-        // both, daqifi-core#877; before that it sent FWUpdate alone and this was the pause before
-        // disconnecting). 100 ms is the pacing Core's own WifiBridgeActivator uses between the two.
-        wifiOptions.PostWifiFirmwareModeDelay = TimeSpan.FromMilliseconds(100);
-        // The wait after LAN:APPLY before Core hands the port to the tool. See
-        // _wifiUpdateModeSettleDelay for why this is 5 s and not Core's 2 s.
-        wifiOptions.PostWifiBridgeEntryDelay = bridgeEntryDelay ?? DefaultWifiUpdateModeSettleDelay;
+        // Core's defaults, with the WiFi-specific settings below. The tool arguments are Core's
+        // default template; its {version} comes from WifiUpdateOptions.FirmwareVersion
+        // (daqifi-core#1113). The bridge timing is Core's too: Core confirms the bridge by reading
+        // the device back (daqifi-core#879), so the app sets neither the pause between
+        // LAN:FWUpdate and LAN:APPLY nor a fixed wait after the apply.
+        var wifiOptions = new FirmwareUpdateServiceOptions
+        {
+            WifiPortOverride = portName,
+        };
+        if (bridgeEntryPace is { } pace)
+        {
+            wifiOptions.PostWifiBridgeEntryDelay = pace;
+        }
+
         // Give Windows a little more time to re-enumerate the UART before reconnect attempts.
         wifiOptions.PostWifiReconnectDelay = TimeSpan.FromSeconds(3);
 
         // Core owns the WiFi-flash lifecycle: LAN update-mode prep AND bridge entry, port-release
         // wait, WINC prompt handling, retry, output-based success verification, the reconnect and
-        // LAN restore, and recovery after a failure. It does all of it through the device the app
-        // gives it, which is why FlashWifiPackageAsync gives it the real Core device. The app keeps
-        // only a raw transparent-mode exit for a failed run that Core could not reconnect after.
+        // LAN restore, and recovery after a failure, including the raw bridge exit when the device
+        // does not reconnect (daqifi-core#1114). It does all of it through the device the app
+        // gives it, which is why FlashWifiPackageAsync gives it the real Core device.
         //
         // WifiBridgeActivationCallback is deliberately NOT set. Until Core 1.10.0 the prep step
         // sent LAN:FWUpdate alone, and this app opened the port at the "Power cycle WINC" prompt
-        // to send LAN:FWUpdate and LAN:APPLY itself. Core 1.10.0 sends both in prep and waits
-        // PostWifiBridgeEntryDelay (daqifi-core#877), so the bridge is up before the flash tool
-        // starts. Once the bridge is up the firmware is in USB transparent mode: UsbCdc_FinalizeRead
-        // bypasses the SCPI parser and forwards every byte to the WINC, except the
+        // to send LAN:FWUpdate and LAN:APPLY itself. Core sends both in prep and confirms the
+        // bridge (daqifi-core#877, #879), so the bridge is up before the flash tool starts. Once
+        // the bridge is up the firmware is in USB transparent mode: UsbCdc_FinalizeRead bypasses
+        // the SCPI parser and forwards every byte to the WINC, except the
         // "SYSTem:USB:TRANSparent:MODE 0" escape and its legacy alias (firmware v3.9.0, UsbCdc.c and
         // wifi_serial_bridge_interface.c). The old callback's two SCPI lines therefore went onto
         // the flash tool's programming link as ASCII, not to the SCPI parser (review of PR #582).

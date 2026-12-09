@@ -141,6 +141,71 @@ public sealed class WifiBridgeEntryTransportTests : IDisposable
         Assert.True(apply > exit, $"LAN:APPLY was not written after the exit. Wire after the tool: {afterTool}");
     }
 
+    /// <summary>
+    /// <c>winc_flash_tool.cmd</c> flashes the release folder that <c>/v</c> names, and exits
+    /// without programming when it has none. Core 2.1.0 fills <c>/v {version}</c> in its default
+    /// arguments from <see cref="WifiUpdateOptions.FirmwareVersion"/> (daqifi-core#1113), and
+    /// refuses to start a flash without one. The version is the package's.
+    /// </summary>
+    [Fact]
+    public async Task The_flash_tool_is_told_the_version_of_the_package()
+    {
+        var tool = new WireRecordingToolRunner(_transport, FlashSucceeded);
+
+        await CreateCoordinator(tool).UpdateWifiModuleOnlyAsync(_device);
+
+        Assert.Equal(1, tool.Runs);
+        Assert.Contains("/v 19.7.7", tool.ArgumentsAtStart, StringComparison.Ordinal);
+        Assert.Contains("/p COM-TEST-582", tool.ArgumentsAtStart, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The coordinator no longer waits for the connect-time WiFi probe before a WiFi-only flash.
+    /// Core 2.1.0 holds the device's exclusive operation from the power-on to the disconnect of its
+    /// prep step (daqifi-core#1114). So a chip-info query that another caller starts when the
+    /// bridge apply is on the wire must wait, and it cannot reach the wire before the flash tool
+    /// starts. If it did, it would go to a bridging WINC as raw data and corrupt the programming
+    /// link.
+    /// </summary>
+    [Fact]
+    public async Task A_chip_info_query_during_the_bridge_entry_does_not_reach_the_wire()
+    {
+        var request = ScpiMessageProducer.SetLanFirmwareUpdateMode.Data;
+        var apply = ScpiMessageProducer.ApplyNetworkLan.Data;
+        var tool = new WireRecordingToolRunner(_transport, FlashSucceeded);
+
+        var flash = CreateCoordinator(tool).UpdateWifiModuleOnlyAsync(_device);
+
+        // The first LAN:APPLY after LAN:FWUpdate enters the bridge. Core then checks that the
+        // console goes quiet, which takes at least one console check (1 s), and it holds the
+        // exclusive operation until it disconnects.
+        var applyWritten = SpinWait.SpinUntil(
+            () =>
+            {
+                var wire = _transport.SentText;
+                var requestAt = wire.IndexOf(request, StringComparison.Ordinal);
+                return requestAt >= 0 && wire.IndexOf(apply, requestAt, StringComparison.Ordinal) > requestAt;
+            },
+            TimeSpan.FromSeconds(10));
+        Assert.True(applyWritten, $"LAN:APPLY was not written after LAN:FWUpdate. Wire: {_transport.SentText}");
+        var query = _device.GetWifiChipInfoAsync();
+        Assert.True(_transport.IsConnected, "The query started after Core let the port go, so it tests nothing.");
+        Assert.False(query.IsCompleted, "The query did not wait for Core's exclusive operation.");
+
+        await flash.WaitAsync(TimeSpan.FromSeconds(60));
+        try
+        {
+            await query.WaitAsync(TimeSpan.FromSeconds(10));
+        }
+        catch (Exception ex) when (ex is not TimeoutException)
+        {
+            // Expected: the query found the device disconnected. Only the wire matters here.
+        }
+
+        Assert.Equal(1, tool.Runs);
+        Assert.DoesNotContain(ScpiMessageProducer.GetLanChipInfo.Data, tool.WireAtStart!, StringComparison.Ordinal);
+    }
+
     private FirmwareUpdateCoordinator CreateCoordinator(IExternalProcessRunner tool) =>
         new(new SilentHost(),
             new UnusedPic32UpdateService(),
@@ -174,6 +239,8 @@ public sealed class WifiBridgeEntryTransportTests : IDisposable
 
         public bool? ConnectedAtStart { get; private set; }
 
+        public string? ArgumentsAtStart { get; private set; }
+
         public Task<ExternalProcessResult> RunAsync(
             ExternalProcessRequest request,
             CancellationToken cancellationToken = default)
@@ -181,6 +248,7 @@ public sealed class WifiBridgeEntryTransportTests : IDisposable
             Runs++;
             WireAtStart ??= transport.SentText;
             ConnectedAtStart ??= transport.IsConnected;
+            ArgumentsAtStart ??= request.Arguments;
             return Task.FromResult(new ExternalProcessResult(
                 exitCode: 0,
                 timedOut: false,
