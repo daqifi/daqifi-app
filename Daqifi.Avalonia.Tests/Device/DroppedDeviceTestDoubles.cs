@@ -230,6 +230,7 @@ internal sealed class FakeChannel : AbstractChannel
     }
 
     public override int Index { get; }
+    public override string PhysicalName => Daqifi.Avalonia.Tests.Channels.TestChannelNames.Physical(Type, Index);
 
     public override ChannelType Type => ChannelType.Analog;
 

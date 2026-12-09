@@ -64,6 +64,9 @@ public class AnalogChannel : AbstractChannel
     // @port: Daqifi.Desktop.Channel.AnalogChannel.Index
     public override int Index => _coreChannel.ChannelNumber;
 
+    /// <inheritdoc />
+    public override string PhysicalName => _coreChannel.PhysicalName;
+
     /// <summary>
     /// Gets whether the channel is enabled for acquisition. Core owns this state: the device's
     /// <see cref="IStreamingDevice.AddChannel"/> and <see cref="IStreamingDevice.RemoveChannel"/>

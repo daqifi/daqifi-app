@@ -2,6 +2,7 @@
 
 using DeviceType = Daqifi.Core.Device.DeviceType;
 using DeviceTypeDetector = Daqifi.Core.Device.DeviceTypeDetector;
+using static Daqifi.Core.Device.DeviceTypeExtensions;
 
 namespace Daqifi.Desktop.Device;
 
@@ -21,25 +22,14 @@ public static class DeviceLabels
     private const int SerialTailLength = 4;
 
     /// <summary>
-    /// The family name of a recognized device type ("Nyquist 1"), or null for
-    /// <see cref="DeviceType.Unknown"/> and any type this app does not name.
-    /// </summary>
-    public static string? TypeName(DeviceType type) => type switch
-    {
-        DeviceType.Nyquist1 => "Nyquist 1",
-        DeviceType.Nyquist2 => "Nyquist 2",
-        DeviceType.Nyquist3 => "Nyquist 3",
-        _ => null
-    };
-
-    /// <summary>
     /// The short label of a connected device. A device that has no friendly name, type or serial yet
-    /// falls back to <see cref="IStreamingDevice.DeviceDisplayName"/> (its port or IP address).
+    /// falls back to <see cref="IStreamingDevice.DeviceDisplayName"/> (its port or IP address). The
+    /// type's name is Core's <see cref="Daqifi.Core.Device.DeviceTypeExtensions.GetProductName"/> ("Nyquist 1").
     /// </summary>
     public static string For(IStreamingDevice device)
     {
         var label = Compose(
-            device.FriendlyName, TypeName(device.DeviceType) ?? device.DevicePartNumber, device.DeviceSerialNo);
+            device.FriendlyName, device.DeviceType.GetProductName() ?? device.DevicePartNumber, device.DeviceSerialNo);
         return label.Length > 0 ? label : device.DeviceDisplayName;
     }
 
@@ -56,12 +46,12 @@ public static class DeviceLabels
 
     /// <summary>
     /// <see cref="ForDiscovery(IStreamingDevice)"/> from its parts, for a list that holds Core's
-    /// discovery result rather than a device (the mobile connect list). Core's discovery result
-    /// has no friendly name yet (daqifi-core#1092), so that caller passes null.
+    /// discovery result rather than a device (the mobile connect list), which passes the result's
+    /// friendly name (daqifi-core#1092).
     /// </summary>
     public static string ForDiscovery(string? friendlyName, DeviceType type, string? serial, string reportedName)
     {
-        var typeName = TypeName(type);
+        var typeName = type.GetProductName();
         return !string.IsNullOrWhiteSpace(friendlyName) || (typeName is not null && !string.IsNullOrWhiteSpace(serial))
             ? Compose(friendlyName, typeName, serial)
             : reportedName;
@@ -77,7 +67,7 @@ public static class DeviceLabels
     /// </summary>
     public static string ForStored(string? deviceName, string? serial)
     {
-        var typeName = TypeName(DeviceTypeDetector.DetectFromPartNumber(deviceName));
+        var typeName = DeviceTypeDetector.DetectFromPartNumber(deviceName).GetProductName();
         var label = Compose(null, typeName ?? deviceName, serial);
         return label.Length > 0 ? label : "Device";
     }
