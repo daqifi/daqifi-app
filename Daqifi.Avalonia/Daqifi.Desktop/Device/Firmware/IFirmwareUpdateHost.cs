@@ -125,9 +125,11 @@ public interface IFirmwareUpdateHost
 
     /// <summary>
     /// Cancels any in-flight connect-time WiFi firmware probe and awaits its full unwind. Called by the
-    /// coordinator before a flash (PIC32 or WiFi) so the probe's SCPI exchange
+    /// coordinator before a PIC32 flash so the probe's SCPI exchange
     /// (<c>POWer:STATe 1</c> / <c>GETChipInfo?</c>) can never still be on the wire when the device
-    /// enters update mode — a stray byte while the WINC is bridging corrupts the program and bricks it.
+    /// is sent to its bootloader. A WiFi-only flash does not call it: Core 2.1.0 holds the device's
+    /// exclusive operation through its WiFi prep, so a probe query cannot reach a bridging WINC
+    /// (daqifi-core#1114).
     /// </summary>
     // @port: Daqifi.Desktop.Device.Firmware.IFirmwareUpdateHost.QuiesceWifiFirmwareProbeAsync
     Task QuiesceWifiFirmwareProbeAsync(CancellationToken cancellationToken = default);

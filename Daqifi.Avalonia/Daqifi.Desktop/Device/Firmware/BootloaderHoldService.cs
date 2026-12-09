@@ -15,6 +15,13 @@ namespace Daqifi.Desktop.Device.Firmware;
 /// selective-suspend (the cause of the #568 wedge). See <see cref="IBootloaderHoldService"/> for the
 /// full rationale.
 /// </summary>
+/// <remarks>
+/// Core 2.1.0 has its own hold, <c>Pic32BootloaderHold</c> (daqifi-core#1112). This class does not
+/// use it, for two reasons. Core's hold gives no signal when the device goes away, and the watcher
+/// needs <see cref="HoldDropped"/> to take an unplugged bootloader off its list. Core's hold also
+/// requires an exclusive open and fails on Linux, where no open is exclusive; this hold falls back
+/// to a shared open, so the watcher still lists bootloaders on Linux.
+/// </remarks>
 // @port: Daqifi.Desktop.Device.Firmware.BootloaderHoldService
 public sealed class BootloaderHoldService : IBootloaderHoldService, IDisposable
 {
@@ -150,7 +157,7 @@ public sealed class BootloaderHoldService : IBootloaderHoldService, IDisposable
             try
             {
                 // Grab the bootloader's HID handle. ExclusiveAccess is set on the transport
-                // (FirmwareUpdateServiceConfig.CreateBootloaderHidTransport), so this also locks out
+                // (HidTransport.ForPic32Bootloader), so this also locks out
                 // every other user-mode opener for the duration of the hold. A connect over a transport
                 // that is already connected returns immediately, in which case we simply (re)start the
                 // keep-alive over it.
