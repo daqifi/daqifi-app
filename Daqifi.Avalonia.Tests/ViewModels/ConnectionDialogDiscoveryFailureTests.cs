@@ -279,14 +279,27 @@ public class ConnectionDialogDiscoveryFailureTests
         "cat has /dev/cu.usbmodem1101 open. If your DAQiFi device is on this port, close cat to find the device.";
 
     /// <summary>
-    /// When another program holds the board's port, the search shares the port with it and finds the
-    /// board only some of the time. A pass with no device must say which program has the port, under
-    /// the "Scanning…" text that is still showing.
+    /// What Core's pass report says when <c>cat</c> has the board's port open: the pass did not
+    /// probe the port, and names the holder (daqifi-core#1098).
+    /// </summary>
+    private static IReadOnlyList<BusySerialPort> CatHoldsTheBoardPort() =>
+    [
+        new BusySerialPort
+        {
+            PortName = "/dev/cu.usbmodem1101",
+            Holders = [new SerialPortHolder { ProcessId = 77703, ProcessName = "cat" }],
+        },
+    ];
+
+    /// <summary>
+    /// When another program holds the board's port, the search does not open it and does not find
+    /// the board. A pass with no device must say which program has the port, under the "Scanning…"
+    /// text that is still showing.
     /// </summary>
     [Fact]
     public async Task A_pass_with_no_device_names_the_program_that_has_a_usb_port_open()
     {
-        using var viewModel = CreateViewModel(SilentScript(), describeBusySerialPorts: () => BusyHint);
+        using var viewModel = CreateViewModel(SilentScript(), busyPorts: CatHoldsTheBoardPort);
         StartSerialDiscovery(viewModel.Value);
 
         await WaitUntil(
@@ -299,7 +312,7 @@ public class ConnectionDialogDiscoveryFailureTests
             "The hint lives in the 'Scanning…' overlay, so that overlay must still show.");
     }
 
-    /// <summary>The other side: with no holder there is no hint.</summary>
+    /// <summary>The other side: with no busy port there is no hint.</summary>
     [Fact]
     public async Task A_pass_with_no_device_and_no_holder_gives_no_hint()
     {
@@ -307,14 +320,14 @@ public class ConnectionDialogDiscoveryFailureTests
         var script = SilentScript();
         using var viewModel = CreateViewModel(
             script,
-            describeBusySerialPorts: () =>
+            busyPorts: () =>
             {
                 Interlocked.Increment(ref checks);
-                return null;
+                return [];
             });
         StartSerialDiscovery(viewModel.Value);
 
-        await WaitFor(() => Volatile.Read(ref checks) >= 1 && script.Sweeps >= 2, "The busy-port check never ran.");
+        await WaitFor(() => Volatile.Read(ref checks) >= 1 && script.Sweeps >= 2, "The busy-port report was never read.");
 
         Assert.Null(viewModel.Value.SerialPortBusyHint);
     }
@@ -326,7 +339,7 @@ public class ConnectionDialogDiscoveryFailureTests
     public async Task A_pass_that_finds_the_device_clears_the_hint()
     {
         var script = new SweepScript(sweep => sweep == 1 ? NoDevices() : OneDeviceOn("/dev/cu.usbmodem1101"));
-        using var viewModel = CreateViewModel(script, describeBusySerialPorts: () => BusyHint);
+        using var viewModel = CreateViewModel(script, busyPorts: CatHoldsTheBoardPort);
         var sawHint = false;
         viewModel.Value.PropertyChanged += (_, e) =>
         {
@@ -344,33 +357,6 @@ public class ConnectionDialogDiscoveryFailureTests
             vm => vm.AvailableSerialDevices.Count == 1 && vm.SerialPortBusyHint is null,
             "A pass that finds the device must clear the busy-port hint.");
         Assert.True(sawHint, "Arrangement: the first pass, with no device, did not set the hint.");
-    }
-
-    /// <summary>
-    /// Each check starts <c>lsof</c>, so it must not run on every pass when passes come fast. These
-    /// passes come every few milliseconds, as in all of these tests.
-    /// </summary>
-    [Fact]
-    public async Task The_busy_port_check_runs_at_most_once_every_two_seconds()
-    {
-        var checks = 0;
-        var script = SilentScript();
-        var started = Environment.TickCount64;
-        using var viewModel = CreateViewModel(
-            script,
-            describeBusySerialPorts: () =>
-            {
-                Interlocked.Increment(ref checks);
-                return null;
-            });
-        StartSerialDiscovery(viewModel.Value);
-
-        await WaitFor(() => script.Sweeps >= 10, "The scan did not run ten passes.");
-        var elapsed = Environment.TickCount64 - started;
-
-        // A bound from the elapsed time, not "exactly 1", so a slow machine does not fail it. With no
-        // limit, each of the ten passes runs a check.
-        Assert.InRange(Volatile.Read(ref checks), 1, 1 + (elapsed / 2000));
     }
 
     /// <summary>Starting discovery again starts with no hint, like the give-up message.</summary>
@@ -392,54 +378,48 @@ public class ConnectionDialogDiscoveryFailureTests
     private const string RowHint = "cat has /dev/cu.usbmodem1101 open. Close cat, then connect.";
 
     /// <summary>
-    /// A program can open the board's port after the search lists the board. The row must then say
-    /// which program has the port, before the user presses Connect.
+    /// A program can open the board's port after the search lists the board. Core keeps the listed
+    /// board and reports its port busy. The row must then say which program has the port, before
+    /// the user presses Connect.
     /// </summary>
     [Fact]
     public async Task A_listed_row_names_the_program_that_has_its_port_open()
     {
-        var asked = new List<string>();
         using var viewModel = CreateViewModel(
             new SweepScript(_ => OneDeviceOn("/dev/cu.usbmodem1101")),
-            describeListedPortHolders: port =>
-            {
-                lock (asked) { asked.Add(port); }
-                return RowHint;
-            });
+            busyPorts: CatHoldsTheBoardPort);
         StartSerialDiscovery(viewModel.Value);
 
         await WaitFor(
             () => viewModel.Value.AvailableSerialDevices.FirstOrDefault()?.PortBusyHint == RowHint,
             "A listed row whose port another program has open must name that program.");
 
-        lock (asked) { Assert.Contains("/dev/cu.usbmodem1101", asked); }
         Assert.Null(viewModel.Value.SerialPortBusyHint);
     }
 
-    /// <summary>The other side: a row whose port nobody else has open shows no hint.</summary>
+    /// <summary>The other side: a row whose port is not busy shows no hint.</summary>
     [Fact]
     public async Task A_listed_row_with_no_holder_gives_no_hint()
     {
         var checks = 0;
         using var viewModel = CreateViewModel(
             new SweepScript(_ => OneDeviceOn("/dev/cu.usbmodem1101")),
-            describeListedPortHolders: _ =>
+            busyPorts: () =>
             {
                 Interlocked.Increment(ref checks);
-                return null;
+                return [];
             });
         StartSerialDiscovery(viewModel.Value);
 
         await WaitFor(
             () => Volatile.Read(ref checks) >= 1 && viewModel.Value.AvailableSerialDevices.Count == 1,
-            "The busy-port check of the listed row never ran.");
+            "The busy-port report of the listed row was never read.");
 
         Assert.Null(viewModel.Value.AvailableSerialDevices[0].PortBusyHint);
     }
 
     /// <summary>
-    /// When the other program closes the port, the hint is wrong, so the next check clears it. The
-    /// checks are at least 2 s apart, so this test takes about 2 s.
+    /// When the other program closes the port, the hint is wrong, so the next pass clears it.
     /// </summary>
     [Fact]
     public async Task A_row_hint_clears_when_the_other_program_closes_the_port()
@@ -447,7 +427,7 @@ public class ConnectionDialogDiscoveryFailureTests
         var held = 1;
         using var viewModel = CreateViewModel(
             new SweepScript(_ => OneDeviceOn("/dev/cu.usbmodem1101")),
-            describeListedPortHolders: _ => Volatile.Read(ref held) == 1 ? RowHint : null);
+            busyPorts: () => Volatile.Read(ref held) == 1 ? CatHoldsTheBoardPort() : []);
         StartSerialDiscovery(viewModel.Value);
 
         await WaitFor(
@@ -678,20 +658,21 @@ public class ConnectionDialogDiscoveryFailureTests
     /// <summary>
     /// A view model with no bootloader watcher, its UI marshal replaced by a direct call (outside a
     /// running Avalonia app <c>Dispatcher.UIThread</c> is never pumped), both finder seams replaced by
-    /// scripted stand-ins that open nothing, both busy-port checks replaced so that no <c>lsof</c>
-    /// starts, and the scan cadence shortened.
+    /// scripted stand-ins that open nothing, the busy ports of each pass report scripted (a scripted
+    /// finder cannot put them in Core's report), and the scan cadence shortened.
     /// </summary>
     private static ClosingViewModel CreateViewModel(
         SweepScript script,
         SweepScript? wifiScript = null,
         Action<ScriptedSerialFinder>? onSerialFinderCreated = null,
-        Func<string?>? describeBusySerialPorts = null,
-        Func<string, string?>? describeListedPortHolders = null)
+        Func<IReadOnlyList<BusySerialPort>>? busyPorts = null)
     {
         var viewModel = new ConnectionDialogViewModel(null!, null);
         SetPrivateField(viewModel, "_marshalToUiThread", (Action<Action>)(action => action()));
-        SetPrivateField(viewModel, "_describeBusySerialPorts", describeBusySerialPorts ?? (() => null));
-        SetPrivateField(viewModel, "_describeListedPortHolders", describeListedPortHolders ?? (_ => null));
+        SetPrivateField(
+            viewModel,
+            "_busyPortsOf",
+            (Func<DiscoveryPassReport, IReadOnlyList<BusySerialPort>>)(_ => busyPorts?.Invoke() ?? []));
         SetPrivateField(
             viewModel,
             "_createSerialFinder",
