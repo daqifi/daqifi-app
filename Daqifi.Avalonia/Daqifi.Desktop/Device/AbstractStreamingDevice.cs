@@ -635,7 +635,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
     /// <summary>
     /// Reads <see cref="WifiLinkState"/> from the device again (issue #775). When the device has an
-    /// address on the network, this also reads the device's status again, so that
+    /// address on the network, this also reads that address again, so that
     /// <see cref="IpAddress"/> is the address it has now and not the one it had at connect.
     /// </summary>
     /// <remarks>
@@ -676,15 +676,12 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
     /// <summary>
     /// Asks the Core device for its live WiFi link state and, when the device has an address on the
-    /// network, for a new status message, which carries that address.
+    /// network, for that address (<c>SYSTem:COMMunicate:LAN:ADDRess?</c>, daqifi-core#1087).
     /// </summary>
     /// <remarks>
-    /// Virtual only so that tests can supply the answer without a transport. The new status comes
-    /// back through <c>ChannelsPopulated</c> and <see cref="SyncFromCoreDevice"/>, which is the
-    /// path that sets <see cref="IpAddress"/> at connect. Daqifi.Core 2.0.0 has no typed query for
-    /// the active address alone (<c>SYSTem:COMMunicate:LAN:ADDRess?</c>), so the full status is the
-    /// only typed source of it. The status reports the same stored WiFi settings again, so
-    /// <see cref="HydrateDeviceMetadata"/> leaves the drawer's WiFi fields as the user has them.
+    /// Virtual only so that tests can supply the answer without a transport. The address query reads
+    /// only the address: no full status, so the channels and the drawer's WiFi fields stay as they
+    /// are. A device that reports no address (<c>null</c>) keeps the one it had.
     /// </remarks>
     // Downstream-only: no upstream counterpart.
     protected virtual async Task<WifiLinkState?> ReadWifiLinkStateAsync(CancellationToken cancellationToken)
@@ -696,9 +693,10 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         }
 
         var state = await coreDevice.GetWifiLinkStateAsync(cancellationToken);
-        if (state is CoreWifiLinkState.Connected or CoreWifiLinkState.AccessPointIdle)
+        if (state is (CoreWifiLinkState.Connected or CoreWifiLinkState.AccessPointIdle)
+            && await coreDevice.GetActiveIpAddressAsync(cancellationToken) is { } address)
         {
-            await coreDevice.RefreshDeviceStatusAsync(cancellationToken: cancellationToken);
+            IpAddress = address.ToString();
         }
 
         return state;
@@ -957,8 +955,9 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             // StatusChanged handler is attached above, so raise it explicitly here too (issue #3).
             RaiseIsConnectedChanged();
 
-            // Keeps a WiFi console open while it is quiet (issue #843).
-            StartHeartbeat(coreDevice);
+            // A quiet WiFi console that the board closes gets one reconnect the user does not
+            // see (issue #843). Core keeps the console open (daqifi-core#1105).
+            ArmSilentReconnect(coreDevice);
             return true;
         }
         catch (Exception ex)
@@ -1168,7 +1167,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     {
         // A stream does not outlive the Core device it runs on (#696).
         ReleaseKeepAwake();
-        StopHeartbeat();
+        ResetSilentReconnect();
 
         var coreDevice = CoreDevice;
         if (coreDevice == null)
@@ -2518,10 +2517,6 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         }
 
         var coreStreamingDevice = GetConnectedCoreDevice(CoreDeviceForStreaming);
-
-        // No WiFi heartbeat may run between here and IsStreaming below: its text exchange would
-        // read the first stream frames as text (issue #843).
-        using var heartbeatHold = HoldHeartbeatForStreamStart();
 
         // Against the ceiling in force now, not the one in force when the rate was chosen.
         ClampRateToAdvertisedCeiling();

@@ -1,3 +1,4 @@
+using Daqifi.Core.Communication.Producers;
 using Daqifi.Core.Device.Network;
 using Daqifi.Desktop.Device;
 using Xunit;
@@ -5,10 +6,11 @@ using Xunit;
 namespace Daqifi.Avalonia.Tests.Device;
 
 /// <summary>
-/// Issue #700: the drawer sent any SSID or WiFi password. Core 2.0.0 turns each non-ASCII
+/// Issue #700: the drawer sent any SSID or WiFi password. Core's encoder turns each non-ASCII
 /// character into <c>?</c>, the firmware ends the value at a <c>"</c>, refuses an SSID of more than
 /// 32 characters and stores a WPA password of fewer than 8. <see cref="WifiSettingsRule"/> says,
-/// before anything is sent, which values the device cannot take as typed.
+/// before anything is sent, which values the device cannot take as typed. Since Core 2.1.0 the rule
+/// is Core's (daqifi-core#992); the app keeps the words.
 /// </summary>
 public class WifiSettingsRuleTests
 {
@@ -123,5 +125,45 @@ public class WifiSettingsRuleTests
     public void An_open_network_sends_no_password_so_any_password_is_accepted(string password)
     {
         Assert.Null(WifiSettingsRule.DescribePassword(password, WifiSecurityType.None));
+    }
+
+    [Fact]
+    public void The_limits_are_cores()
+    {
+        Assert.Equal(ScpiMessageProducer.MaximumWifiSsidLength, WifiSettingsRule.SsidMaxLength);
+        Assert.Equal(ScpiMessageProducer.MinimumWifiPassphraseLength, WifiSettingsRule.PasswordMinLength);
+        Assert.Equal(ScpiMessageProducer.MaximumWifiPassphraseLength, WifiSettingsRule.PasswordMaxLength);
+    }
+
+    [Theory]
+    [InlineData("Lab B 2.4")]
+    [InlineData(" Lab ")]
+    [InlineData("[]{};:,<>/?\\|`~ ")]
+    [InlineData("Sam’s iPhone")]
+    [InlineData("Lab \"B\"")]
+    [InlineData("Café")]
+    [InlineData("Lab\u0001")]
+    [InlineData("12345678901234567890123456789012")]
+    [InlineData("123456789012345678901234567890123")]
+    public void An_ssid_passes_only_if_core_accepts_it(string ssid)
+    {
+        // A name of spaces only is the one value the app refuses and Core takes (An_empty_ssid_is_refused).
+        Assert.Equal(ScpiMessageProducer.IsWifiSsidValid(ssid), WifiSettingsRule.DescribeSsid(ssid) is null);
+    }
+
+    [Theory]
+    [InlineData("password")]
+    [InlineData("pass word!")]
+    [InlineData("1234567")]
+    [InlineData("pa\"ss;word")]
+    [InlineData("pass’word")]
+    [InlineData("pass\nword")]
+    [InlineData("123456789012345678901234567890123456789012345678901234567890123")]
+    [InlineData("1234567890123456789012345678901234567890123456789012345678901234")]
+    public void A_wpa_password_passes_only_if_core_accepts_it(string password)
+    {
+        Assert.Equal(
+            ScpiMessageProducer.IsWifiPassphraseValid(password),
+            WifiSettingsRule.DescribePassword(password, WifiSecurityType.WpaPskPhrase) is null);
     }
 }

@@ -87,13 +87,6 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// </summary>
     internal Func<IDeviceFinder?> CreateMdnsFinder = static () => new MdnsDeviceFinder();
 
-    /// <summary>
-    /// How a sweep asks one recent WiFi device by unicast (issue #837). The recent devices come from
-    /// <see cref="StreamingFrequencyMemory"/>. A seam for the same reason as
-    /// <see cref="CreateWifiFinder"/>: a test must not send a datagram to a real address.
-    /// </summary>
-    internal Func<IPAddress, TimeSpan, CancellationToken, Task<IDeviceInfo?>> ProbeWifiDevice =
-        RecentWifiDeviceFinder.ProbeAsync;
     internal TimeSpan WifiPassWindow = TimeSpan.FromSeconds(3);
     internal TimeSpan WifiPassPause = TimeSpan.FromMilliseconds(1500);
     internal TimeSpan WifiSweepLimit = TimeSpan.FromSeconds(30);
@@ -800,7 +793,6 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         var createFinder = CreateWifiFinder;
         var createMdnsFinder = CreateMdnsFinder;
         var recentDevices = StreamingFrequencyMemory.RecentWifiDevices;
-        var probe = ProbeWifiDevice;
         var window = WifiPassWindow;
         var pause = WifiPassPause;
         var limit = WifiSweepLimit;
@@ -816,7 +808,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
                 // The broadcast pass, plus a unicast query to each WiFi device that connected
                 // before and an mDNS browse, so a board on a network that drops broadcast is still
                 // listed (#837, #333). The multicast lock above lets the mDNS replies through too.
-                using var finder = new RecentWifiDeviceFinder(createFinder(), recentDevices, probe, createMdnsFinder());
+                using var finder = new RecentWifiDeviceFinder(createFinder(), recentDevices, createMdnsFinder());
                 finder.DeviceDiscovered += (_, e) => OnDeviceFound(e.DeviceInfo, cts);
                 // A sweep has a time limit (#591). It used to run until the user tapped Stop, so
                 // a scan on a network with no device never gave a result, and it kept the

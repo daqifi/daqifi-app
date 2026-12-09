@@ -140,14 +140,11 @@ public partial class ConnectionDialogViewModel : ObservableObject
 
     /// <summary>
     /// The WiFi devices that connected before, which every WiFi pass also asks by unicast (issue
-    /// #837), and how it asks one. The same test-only seam as <see cref="_createWifiFinder"/>: a test
-    /// must not send a datagram to an address on a developer's network.
+    /// #837). Core's finder sends the query. The same test-only seam as <see cref="_createWifiFinder"/>:
+    /// a test must not send a datagram to an address on a developer's network.
     /// </summary>
     private Func<IReadOnlyList<RecentWifiDevice>> _recentWifiDevices =
         static () => DaqifiSettings.Instance.RecentWifiDevices;
-
-    private Func<System.Net.IPAddress, TimeSpan, CancellationToken, Task<CoreDeviceInfo?>> _probeWifiDevice =
-        RecentWifiDeviceFinder.ProbeAsync;
 
     /// <summary>
     /// Pause between serial scan passes, and the ceiling on one pass. Core bounds the pass itself
@@ -551,7 +548,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
         // The broadcast pass, plus a unicast query to each WiFi device that connected before and an
         // mDNS browse, so a board on a network that drops broadcast is still listed (issues #837, #333).
         var inner = new RecentWifiDeviceFinder(
-            _createWifiFinder(), _recentWifiDevices(), _probeWifiDevice, _createMdnsFinder());
+            _createWifiFinder(), _recentWifiDevices(), _createMdnsFinder());
 
         // The live set is keyed by WifiDeviceKey, the same key HandleWifiDeviceFound dedups
         // AvailableWiFiDevices by, so the two agree. Not Core's default, which prefers the MAC

@@ -1,4 +1,5 @@
 using System.Text;
+using Daqifi.Core.Communication.Producers;
 using Daqifi.Core.Device.Network;
 using Daqifi.Desktop.Common.Loggers;
 
@@ -10,33 +11,35 @@ namespace Daqifi.Desktop.Device;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Core 2.0.0 sends both values with no check (daqifi/daqifi-core#992). Its SCPI encoder writes
-/// ASCII, so each non-ASCII character reaches the device as <c>?</c>. The firmware's SCPI lexer
-/// ends the string at a <c>"</c>. The firmware refuses an SSID of more than 32 characters and keeps
-/// the old one, and it stores a password of fewer than 8 characters, which WPA cannot join with.
-/// Then the device leaves its network and does not join the one the user typed.
+/// Core owns the rule itself (daqifi/daqifi-core#992): <see cref="ScpiMessageProducer.IsWifiSsidValid"/>
+/// and <see cref="ScpiMessageProducer.IsWifiPassphraseValid"/>, and
+/// <c>UpdateNetworkConfigurationAsync</c> refuses a value that fails them before it sends anything.
+/// Core's SCPI encoder writes ASCII, so each non-ASCII character would reach the device as
+/// <c>?</c>. The firmware's SCPI lexer ends the string at a <c>"</c>. The firmware refuses an SSID
+/// of more than 32 characters and keeps the old one, and it stores a password of fewer than 8
+/// characters, which WPA cannot join with.
 /// </para>
 /// <para>
-/// When Core adds its own rule (daqifi/daqifi-core#992), the last check of each method below
-/// must ask Core, as <see cref="FriendlyNameRule.Describe"/> asks
-/// <c>ScpiMessageProducer.IsFriendlyNameValid</c>.
+/// What Core does not own is the sentence a user reads. The checks below only choose which sentence
+/// to show. The final word is always Core's, as in <see cref="FriendlyNameRule.Describe"/>: a value
+/// these checks pass but Core refuses still gets <see cref="RuleText"/>.
 /// </para>
 /// </remarks>
 public static class WifiSettingsRule
 {
-    /// <summary>Longest SSID the device stores, in characters (firmware <c>WDRV_WINC_MAX_SSID_LEN</c>).</summary>
-    public const int SsidMaxLength = 32;
+    /// <summary>Longest SSID the device stores, in characters. Core's limit.</summary>
+    public const int SsidMaxLength = ScpiMessageProducer.MaximumWifiSsidLength;
 
-    /// <summary>Shortest WPA password, in characters (IEEE 802.11i).</summary>
-    public const int PasswordMinLength = 8;
+    /// <summary>Shortest WPA password, in characters. Core's limit.</summary>
+    public const int PasswordMinLength = ScpiMessageProducer.MinimumWifiPassphraseLength;
 
-    /// <summary>Longest WPA password, in characters (IEEE 802.11i).</summary>
-    public const int PasswordMaxLength = 63;
+    /// <summary>Longest WPA password, in characters. Core's limit.</summary>
+    public const int PasswordMaxLength = ScpiMessageProducer.MaximumWifiPassphraseLength;
 
     /// <summary>Both rules in one sentence, for the case no narrower message fits.</summary>
-    public const string RuleText =
-        "The device did not accept the WiFi settings. The network name must have 1 to 32 " +
-        "characters and a WPA password 8 to 63 characters: the letters A to Z, digits, spaces " +
+    public static string RuleText =>
+        $"The device did not accept the WiFi settings. The network name must have 1 to {SsidMaxLength} " +
+        $"characters and a WPA password {PasswordMinLength} to {PasswordMaxLength} characters: the letters A to Z, digits, spaces " +
         "and standard keyboard symbols, but not \".";
 
     /// <summary>
@@ -56,7 +59,8 @@ public static class WifiSettingsRule
                    " For an iPhone hotspot, change the iPhone's name in Settings, General, About.")
                ?? (ssid.Length > SsidMaxLength
                    ? $"The network name is too long. Use {SsidMaxLength} characters or fewer."
-                   : null);
+                   : null)
+               ?? (ScpiMessageProducer.IsWifiSsidValid(ssid) ? null : RuleText);
     }
 
     /// <summary>
@@ -79,7 +83,8 @@ public static class WifiSettingsRule
         return DescribeCharacters(password, "password", "Change the network's password to use")
                ?? (password.Length is < PasswordMinLength or > PasswordMaxLength
                    ? $"A WPA password must have {PasswordMinLength} to {PasswordMaxLength} characters."
-                   : null);
+                   : null)
+               ?? (ScpiMessageProducer.IsWifiPassphraseValid(password) ? null : RuleText);
     }
 
     /// <summary>The message when the device did not take the settings for a reason the app cannot name.</summary>
@@ -110,9 +115,10 @@ public static class WifiSettingsRule
         }
         catch (ArgumentException ex)
         {
-            // Core refuses such a value once daqifi/daqifi-core#992 lands, before it sends
-            // anything. Reached only if its rule and this one disagree. Never show ex.Message: it
-            // is developer text that ends in "(Parameter '...')".
+            // Core refuses such a value before it sends anything (daqifi/daqifi-core#992). The
+            // checks above end with Core's own, so this is reached only if Core's refusal and its
+            // check ever disagree. Never show ex.Message: it is developer text that ends in
+            // "(Parameter '...')".
             appLogger.Warning(ex, $"Rejected WiFi settings for device {device.DeviceDisplayName}");
             return RuleText;
         }
