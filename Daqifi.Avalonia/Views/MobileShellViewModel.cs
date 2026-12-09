@@ -2502,11 +2502,12 @@ public partial class MobileDeviceItem : ObservableObject
     public IDeviceInfo Device { get; }
     public string Key { get; }
     /// <summary>
-    /// The row title: the label the device keeps after it connects ("Nyquist 1 E898"), when the
-    /// reply gives a known type and a serial, else the host name it reported (issue #816). The same
+    /// The row title: the label the device keeps after it connects. That is the friendly name the
+    /// reply gives (daqifi-core#1092), or "Nyquist 1 E898" when the reply gives a known type and a
+    /// serial, else the host name it reported (issue #816). The same
     /// rule as the desktop connect dialog (<see cref="DeviceLabels.ForDiscovery(string?, Daqifi.Core.Device.DeviceType, string?, string)"/>).
     /// </summary>
-    public string Name => DeviceLabels.ForDiscovery(null, Device.Type, Device.SerialNumber, HostName);
+    public string Name => DeviceLabels.ForDiscovery(Device.FriendlyName, Device.Type, Device.SerialNumber, HostName);
 
     public string Ip => Device.IpAddress?.ToString() ?? "";
 

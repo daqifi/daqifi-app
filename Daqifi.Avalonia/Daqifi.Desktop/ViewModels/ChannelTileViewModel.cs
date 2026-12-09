@@ -4,7 +4,6 @@
 // the correspondence map.
 
 using System.ComponentModel;
-using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Daqifi.Desktop.Channel;
 using Avalonia.Media;
@@ -40,12 +39,11 @@ public sealed class ChannelTileViewModel : ObservableObject, IDisposable
         : IsDigitalOutput ? "DIGITAL OUT" : "DIGITAL IN";
 
     /// <summary>
-    /// The physical channel: the name the device gives the pin ("AI5", "DIO3"). It is the
-    /// channel's name until the user renames it.
+    /// The physical channel: the name the device gives the pin ("AI5", "DIO3"), from Core's
+    /// <see cref="IChannel.PhysicalName"/>. It is the channel's name until the user renames it.
     /// </summary>
     // Downstream-only (issue #779): upstream shows only the name, so a renamed tile loses its pin.
-    public string PhysicalLabel => string.Create(
-        CultureInfo.InvariantCulture, $"{(Channel.IsDigital ? "DIO" : "AI")}{Channel.Index}");
+    public string PhysicalLabel => Channel.PhysicalName;
 
     /// <summary>Whether the user gave the channel a name other than its physical label.</summary>
     // Downstream-only (issue #779).

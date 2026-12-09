@@ -352,7 +352,7 @@ public partial class LoggingManager : ObservableObject
             var taken = new HashSet<string>(StringComparer.Ordinal);
             foreach (var channel in device.OrderBy(c => c.Type).ThenBy(c => c.Index))
             {
-                var label = InputLabel(channel);
+                var label = channel.PhysicalName;
                 var name = string.IsNullOrWhiteSpace(channel.Name) ? label : channel.Name;
                 var unique = name;
                 if (!taken.Add(unique))
@@ -369,11 +369,6 @@ public partial class LoggingManager : ObservableObject
             }
         }
     }
-
-    /// <summary>The label of the input <paramref name="channel"/> reads: "AI5", or "DIO0" for a digital one.</summary>
-    internal static string InputLabel(IChannel channel) => string.Create(
-        CultureInfo.InvariantCulture,
-        $"{(channel.Type == ChannelType.Digital ? "DIO" : "AI")}{channel.Index}");
 
     /// <summary>
     /// Creates this run's <see cref="LoggingSession"/> row (and its device metadata) and reports
@@ -962,7 +957,7 @@ public partial class LoggingManager : ObservableObject
                     // out when the stored serial is not a decimal number, so it never names a
                     // different board. A hand edit the reader could not read is written back as
                     // it is, so a save does not turn it into the board of the decimal serial.
-                    (device.InvalidSerialHex ?? DeviceSerials.DecimalToHex(device.DeviceSerialNo)) is { } hex
+                    (device.InvalidSerialHex ?? Daqifi.Core.Device.DeviceIdentity.FormatSerialHex(device.DeviceSerialNo)) is { } hex
                         ? new XElement(ProfileXmlStore.DeviceSerialHexElement, XmlText(hex))
                         : null,
                     new XElement("Channels",
@@ -1239,7 +1234,7 @@ public partial class LoggingManager : ObservableObject
                 Channels = SessionDeviceMetadata.SerializeChannels(subscribedChannelsSnapshot
                     .Where(c => string.Equals(c.DeviceSerialNo ?? string.Empty, serial, StringComparison.Ordinal))
                     .Select(c => new RecordedChannel(
-                        c.RecordedName, InputLabel(c), c.IsScalingActive && !string.IsNullOrWhiteSpace(c.ScaleExpression))))
+                        c.RecordedName, c.PhysicalName, c.IsScalingActive && !string.IsNullOrWhiteSpace(c.ScaleExpression))))
             });
         }
 

@@ -28,60 +28,6 @@ public class SerialDisplayTests
     private const string BenchDecimal = "9090539562006014104";
     private const string BenchIdnHex = "7E2815916200E898";
 
-    #region DecimalToHex and HexToDecimal (issue #553)
-
-    [Theory]
-    [InlineData(BenchDecimal, BenchIdnHex)]
-    [InlineData("1024", "0000000000000400")]
-    [InlineData("0", "0000000000000000")]
-    public void A_stored_decimal_serial_has_the_hex_form_the_screen_shows(string stored, string expected) =>
-        Assert.Equal(expected, DeviceSerials.DecimalToHex(stored));
-
-    /// <summary>
-    /// Only the spelling Core writes has a hex form. A padded or signed text, a text with spaces, a
-    /// hex text, a USB descriptor string and a missing serial have none, so a save never writes a
-    /// hex serial for a different board.
-    /// </summary>
-    [Theory]
-    [InlineData("0000000000000400")]
-    [InlineData("0400")]
-    [InlineData("+400")]
-    [InlineData(" 400")]
-    [InlineData(BenchIdnHex)]
-    [InlineData("PROFILE-TWO-1")]
-    [InlineData("")]
-    [InlineData(null)]
-    public void A_serial_that_Core_did_not_write_as_decimal_has_no_hex_form(string? stored) =>
-        Assert.Null(DeviceSerials.DecimalToHex(stored));
-
-    [Theory]
-    [InlineData("0000000000000400", "1024")] // all digits, still hex: not board 400
-    [InlineData(BenchIdnHex, BenchDecimal)]
-    [InlineData("7e2815916200e898", BenchDecimal)]
-    [InlineData("400", "1024")]
-    [InlineData(" 0000000000000400 ", "1024")]
-    [InlineData("FFFFFFFFFFFFFFFF", "18446744073709551615")]
-    public void A_hex_serial_names_the_stored_decimal_serial_of_its_board(string hex, string expected) =>
-        Assert.Equal(expected, DeviceSerials.HexToDecimal(hex));
-
-    [Theory]
-    [InlineData("10000000000000000")] // more than 64 bits
-    [InlineData("0x400")]
-    [InlineData("7E28-1591")]
-    [InlineData("")]
-    [InlineData(null)]
-    public void A_text_that_is_not_a_64_bit_hex_number_names_no_serial(string? hex) =>
-        Assert.Null(DeviceSerials.HexToDecimal(hex));
-
-    [Theory]
-    [InlineData(BenchDecimal)]
-    [InlineData("1024")]
-    [InlineData("400")]
-    public void The_hex_form_reads_back_as_the_same_stored_serial(string stored) =>
-        Assert.Equal(stored, DeviceSerials.HexToDecimal(DeviceSerials.DecimalToHex(stored)));
-
-    #endregion
-
     #region ToDisplay
 
     [Theory]
@@ -105,8 +51,9 @@ public class SerialDisplayTests
     [Theory]
     [InlineData("0000000000000400", "0000000000000400")]
     [InlineData("07e2815916200e89", "07E2815916200E89")]
-    // Not 16 characters, or not hex: read as before.
-    [InlineData("000000000000400", "0000000000000190")]
+    // Not 16 characters, or not hex. A decimal with a leading zero is not one Core writes, so Core's
+    // FormatSerialHex gives it no hex form and it shows unchanged (daqifi-core#1104).
+    [InlineData("000000000000400", "000000000000400")]
     [InlineData("0000000000000-40", "0000000000000-40")]
     public void A_padded_hex_serial_is_shown_unchanged(string stored, string expected)
     {

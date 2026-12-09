@@ -9,9 +9,10 @@ using ChannelType = Daqifi.Core.Channel.ChannelType;
 namespace Daqifi.Avalonia.Tests.Exporter;
 
 /// <summary>
-/// The header row of a CSV export (issue #805): readable names with the input and the unit, the
-/// device only when there are two or more, and the time column's UTC offset. Before the fix every
-/// column was headed <c>Nq1:9090539562006014104:AI0</c>.
+/// The header row of a CSV export (issue #805): readable names with the input and the unit, and the
+/// device only when there are two or more. Core writes them through
+/// <see cref="CsvExportOptions.ColumnHeader"/>. Before the fix every column was headed
+/// <c>Nq1:9090539562006014104:AI0</c>.
 /// </summary>
 public sealed class CsvColumnHeadersTests : IDisposable
 {
@@ -141,37 +142,45 @@ public sealed class CsvColumnHeadersTests : IDisposable
         Assert.Equal(["Light sensor (V)"], headers);
     }
 
-    [Theory]
-    [InlineData(-7.0, "Local time (UTC-07:00)")]
-    [InlineData(5.5, "Local time (UTC+05:30)")]
-    [InlineData(0.0, "Local time (UTC+00:00)")]
-    public void The_absolute_time_header_names_the_utc_offset(double hours, string expected)
-    {
-        var zone = TimeZoneInfo.CreateCustomTimeZone("test", TimeSpan.FromHours(hours), "test", "test");
-
-        Assert.Equal(expected, CsvColumnHeaders.Time(false, new DateTime(2026, 12, 5, 8, 44, 50), zone));
-    }
-
+    /// <summary>
+    /// The function Core asks for each column's header: it finds the readable header by the
+    /// channel's key, and a channel it was not made for gets Core's own header (null).
+    /// </summary>
     [Fact]
-    public void The_relative_time_header_is_unchanged()
+    public void The_column_header_function_finds_each_header_by_the_channel_key()
     {
-        Assert.Equal("Relative Time (s)", CsvColumnHeaders.Time(true, default, UtcMinus7));
+        var first = Analog("Nq1", SerialE898, "AI0");
+        var second = Analog("Nq2", Serial1234, "AI0");
+        var header = CsvColumnHeaders.For([first, second], [], analogUnit: null);
+
+        Assert.Equal("Nyquist 1 E898 · AI0 (V)", header(first, "V"));
+        Assert.Equal("Nyquist 2 1234 · AI0 (V)", header(new ChannelDescriptor("Nq2", Serial1234, "AI0", ChannelType.Analog), null));
+        Assert.Null(header(Analog("Nq1", SerialE898, "AI1"), null));
     }
 
-    [Theory]
-    [InlineData("AI0 (V)", ',', "AI0 (V)")]
-    [InlineData("a,b (V)", ',', "\"a,b (V)\"")]
-    [InlineData("a,b (V)", ';', "a,b (V)")]
-    [InlineData("=SUM(A1) (V)", ',', "'=SUM(A1) (V)")]
-    [InlineData("say \"hi\" (V)", ',', "\"say \"\"hi\"\" (V)\"")]
-    public void A_header_is_escaped_as_Core_escapes_its_own(string header, char delimiter, string expected)
+    /// <summary>
+    /// Core writes the headers the function gives, escaped as it escapes its own: a header that
+    /// holds the delimiter is quoted, and one that starts like a formula gets a <c>'</c>.
+    /// </summary>
+    [Fact]
+    public async Task Core_writes_and_escapes_the_readable_headers()
     {
-        Assert.Equal(expected, CsvColumnHeaders.Escape(header, delimiter));
+        var channels = new List<ChannelDescriptor> { Analog("Nq1", SerialE898, "a,b"), Analog("Nq1", SerialE898, "=SUM(A1)") };
+        var core = new StringWriter();
+
+        await new CsvExporter().ExportAsync(new HeaderOnlySource(channels), core, new CsvExportOptions
+        {
+            ColumnHeader = CsvColumnHeaders.For(channels, [], analogUnit: null),
+        });
+
+        Assert.Equal("Time,\"a,b (V)\",'=SUM(A1) (V)" + Environment.NewLine, core.ToString());
     }
 
     /// <summary>
     /// Through the production exporter and a real database: the stored channel record reaches the
-    /// header, and the data rows are the ones Core writes, byte for byte.
+    /// header, the time column keeps Core's header, and each absolute time carries its UTC offset,
+    /// so the file still says which zone it uses. The data rows are the ones Core writes, byte for
+    /// byte.
     /// </summary>
     [Fact]
     public async Task The_exporter_writes_the_readable_header_over_Cores_data_rows()
@@ -195,27 +204,28 @@ public sealed class CsvColumnHeadersTests : IDisposable
         }
 
         var path = Path.Combine(_root, "out.csv");
-        var session = new LoggingSession { ID = 1, Name = "S", SessionStart = start };
-        Assert.True(new OptimizedLoggingSessionExporter(contexts).ExportLoggingSession(
+        var session = new LoggingSession { ID = 1, Name = "S" };
+        Assert.True(new OptimizedLoggingSessionExporter(contexts) { LocalZone = UtcMinus7 }.ExportLoggingSession(
             session, path, exportRelativeTime: false, new Progress<int>(), CancellationToken.None, 0, 1));
         var lines = await File.ReadAllLinesAsync(path);
 
         // The delimiter is the user's setting, which another test can change: read the one this
         // export used from just after the time header, which holds none of the delimiters.
-        var timeHeader = CsvColumnHeaders.Time(false, start, TimeZoneInfo.Local);
+        const string timeHeader = "Time";
         var delimiter = lines[0][timeHeader.Length];
         Assert.Equal(
             string.Join(delimiter,
                 timeHeader,
                 "AI0 (V)",
                 "DIO0 (0/1)",
-                CsvColumnHeaders.Escape("Light, sensor [AI5] (V)", delimiter)),
+                CsvExporter.EscapeField("Light, sensor [AI5] (V)", delimiter)),
             lines[0]);
+        Assert.StartsWith("2026-12-05T08:44:50.0000000-07:00" + delimiter, lines[1], StringComparison.Ordinal);
 
         // Core's own output from the same rows: only the header row may differ.
         var source = new LoggingSessionSampleSource(session, contexts);
         var core = new StringWriter();
-        await new CsvExporter().ExportAsync(source, core, new CsvExportOptions { Delimiter = delimiter });
+        await new CsvExporter().ExportAsync(source, core, new CsvExportOptions { Delimiter = delimiter, TimeZone = UtcMinus7 });
         var coreLines = core.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
         Assert.StartsWith("Time", coreLines[0], StringComparison.Ordinal);
         Assert.Contains($"Nq1:{SerialE898}:AI0", coreLines[0], StringComparison.Ordinal);
@@ -246,42 +256,21 @@ public sealed class CsvColumnHeadersTests : IDisposable
         TimestampTicks = time.Ticks,
         Value = value,
     };
-}
 
-/// <summary>
-/// <see cref="HeaderSkippingWriter"/> drops exactly the first CSV record, however it is written.
-/// </summary>
-public sealed class HeaderSkippingWriterTests
-{
-    [Theory]
-    [InlineData("\n")]
-    [InlineData("\r\n")]
-    public async Task Everything_after_the_first_record_is_passed_through(string newLine)
+    /// <summary>A source with channels and no samples: Core writes the header row only.</summary>
+    private sealed class HeaderOnlySource(IReadOnlyList<ChannelDescriptor> channels) : ISampleSource
     {
-        var inner = new StringWriter();
-        var writer = new HeaderSkippingWriter(inner);
+        public IReadOnlyList<ChannelDescriptor> Channels => channels;
 
-        await writer.WriteAsync("Time,");
-        await writer.WriteAsync('"');
-        await writer.WriteAsync("a\nb\"\"c");   // a quoted header with a line break and an escaped quote
-        await writer.WriteAsync('"');
-        await writer.WriteAsync(newLine + "1,2");
-        writer.Write(newLine);
-        await writer.WriteAsync("3,4" + newLine);
+        public string? ValueUnit => null;
 
-        Assert.Equal("1,2" + newLine + "3,4" + newLine, inner.ToString());
-    }
+        public ValueTask<long?> GetSampleCountAsync(CancellationToken cancellationToken = default) => new(0L);
 
-    [Fact]
-    public async Task A_header_ended_by_WriteLineAsync_is_dropped_whole()
-    {
-        var inner = new StringWriter();
-        var writer = new HeaderSkippingWriter(inner);
-
-        await writer.WriteAsync("Time,Nq1:1:AI0");
-        await writer.WriteLineAsync();
-        await writer.WriteAsync("2026-12-05T08:44:50.0000000,0.5" + Environment.NewLine);
-
-        Assert.Equal("2026-12-05T08:44:50.0000000,0.5" + Environment.NewLine, inner.ToString());
+        public async IAsyncEnumerable<SampleRow> StreamSamplesAsync(
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            await Task.CompletedTask;
+            yield break;
+        }
     }
 }

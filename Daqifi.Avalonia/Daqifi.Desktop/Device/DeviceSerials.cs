@@ -1,7 +1,7 @@
 // Avalonia-only: no upstream counterpart, so no @port marker.
 
 using System;
-using System.Globalization;
+using Daqifi.Core.Device;
 
 namespace Daqifi.Desktop.Device;
 
@@ -42,12 +42,13 @@ namespace Daqifi.Desktop.Device;
 /// the two apart: a 16-digit hex serial made only of digits is also a valid decimal number, so
 /// <c>0000000000000400</c> (stored serial <c>1024</c>) also reads as decimal <c>400</c>. Core's
 /// <c>DeviceIdentity.Matches</c> resolves that by reading decimal first, which rejects board
-/// <c>1024</c> and accepts board <c>400</c>, and Core 1.9.1 has no way to say which format a value
-/// is in. So the format comes from where the value came from, never from its text, and
-/// <see cref="SameDevice"/> compares two stored serials and never reads hex. The one place a
-/// person can put a hex serial copied off the screen is the profiles file, and there the format
-/// comes from the element: <c>&lt;DeviceSerialHex&gt;</c> is read as hex only, through
-/// <see cref="HexToDecimal"/>, and <c>&lt;DeviceSerialNo&gt;</c> as decimal only (issue #553).
+/// <c>1024</c> and accepts board <c>400</c>. So the format comes from where the value came from,
+/// never from its text, and <see cref="SameDevice"/> compares two stored serials and never reads
+/// hex. The one place a person can put a hex serial copied off the screen is the profiles file, and
+/// there the format comes from the element: <c>&lt;DeviceSerialHex&gt;</c> is read as hex only,
+/// through Core's <see cref="DeviceIdentity.TryParseSerialHex"/>, and <c>&lt;DeviceSerialNo&gt;</c>
+/// as decimal only (issue #553). Core's <see cref="DeviceIdentity.FormatSerialHex"/> writes the hex
+/// form (daqifi-core#1104).
 /// </para>
 /// <para>
 /// Logged Data uses the same display rule since issue #836. Core 2.0 stores the serial of an
@@ -66,9 +67,7 @@ public static class DeviceSerials
 {
     /// <summary>
     /// Width of the hex serial the firmware prints in the third <c>*IDN?</c> field
-    /// (<c>snprintf(gIdnSerial, ..., "%016llX", boardSerialNumber)</c>): the full 64-bit value,
-    /// zero-padded, upper case, no prefix. Printing the same width is what makes the shown serial
-    /// the same text as the <c>*IDN?</c> field.
+    /// (<c>"%016llX"</c>), which is also the width <see cref="DeviceIdentity.FormatSerialHex"/> writes.
     /// </summary>
     private const int HexWidth = 16;
 
@@ -105,68 +104,25 @@ public static class DeviceSerials
     /// (issue #493).
     /// </summary>
     /// <remarks>
-    /// Only a value that is a plain base-10 number — the form of every serial Core reads from a
-    /// connected device — is converted. Anything else (a USB descriptor string, a placeholder such
-    /// as "Unknown", a test fixture) is returned unchanged. Null becomes the empty string, so a
-    /// binding shows a blank cell rather than nothing at all.
+    /// A decimal serial as Core writes one — the form of every serial Core reads from a connected
+    /// device — is converted by Core's <see cref="DeviceIdentity.FormatSerialHex"/>. Anything else (a
+    /// USB descriptor string, a placeholder such as "Unknown", a test fixture) is returned unchanged.
+    /// Null becomes the empty string, so a binding shows a blank cell rather than nothing at all.
     /// <para>
     /// One digit-only form is hex already: 16 characters with a leading zero, as the firmware writes
     /// an SD log's header serial (<c>"%016llX"</c>). A session imported before Core 2.0 stored that
     /// text (<c>0000000000000400</c>). Core writes a decimal serial with no leading zero, so this form
-    /// is never a decimal serial, and it is shown unchanged (issue #836 review).
+    /// is never a decimal serial, and it is shown in upper case and otherwise unchanged (issue #836
+    /// review).
     /// </para>
     /// </remarks>
     /// <param name="serial">The stored serial, normally decimal.</param>
     /// <returns>The display form of <paramref name="serial"/>.</returns>
-    public static string ToDisplay(string? serial)
-    {
-        if (serial is { Length: HexWidth } && serial[0] == '0' && serial.All(Uri.IsHexDigit))
-        {
-            return serial.ToUpperInvariant();
-        }
-
-        if (ulong.TryParse(serial, NumberStyles.None, CultureInfo.InvariantCulture, out var value))
-        {
-            return value.ToString("X" + HexWidth, CultureInfo.InvariantCulture);
-        }
-
-        return serial ?? string.Empty;
-    }
-
-    /// <summary>
-    /// The hex form of a stored decimal serial, for the profiles file's <c>&lt;DeviceSerialHex&gt;</c>
-    /// (issue #553); <see langword="null"/> when the stored text is not a decimal number as Core
-    /// writes one.
-    /// </summary>
-    /// <remarks>
-    /// Only the one spelling Core writes counts: no sign, no space and no leading zero. A
-    /// <c>&lt;DeviceSerialNo&gt;</c> that a person edited to <c>0000000000000400</c> is not a stored
-    /// decimal, so it gets no hex form. If it got one, a save would turn the text that matches no
-    /// board into the hex form of board <c>400</c>.
-    /// </remarks>
-    /// <param name="serial">The stored serial.</param>
-    /// <returns>The 16-digit hex form, or <see langword="null"/>.</returns>
-    public static string? DecimalToHex(string? serial) =>
-        ulong.TryParse(serial, NumberStyles.None, CultureInfo.InvariantCulture, out var value)
-        && value.ToString(CultureInfo.InvariantCulture) == serial
-            ? ToDisplay(serial)
-            : null;
-
-    /// <summary>
-    /// The stored decimal serial that a hex serial names, or <see langword="null"/> when the text is
-    /// not a hex number of at most 64 bits (issue #553).
-    /// </summary>
-    /// <remarks>
-    /// The text is always read as hex, also when it has only digits: <c>0000000000000400</c> is board
-    /// <c>1024</c>. Case, padding and spaces around the text do not matter, so a serial copied off the
-    /// screen or off <c>*IDN?</c> gives the same result.
-    /// </remarks>
-    /// <param name="hex">The hex serial, for example from <c>&lt;DeviceSerialHex&gt;</c>.</param>
-    /// <returns>The decimal text Core stores for that serial, or <see langword="null"/>.</returns>
-    public static string? HexToDecimal(string? hex) =>
-        ulong.TryParse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var value)
-            ? value.ToString(CultureInfo.InvariantCulture)
-            : null;
+    public static string ToDisplay(string? serial) =>
+        DeviceIdentity.FormatSerialHex(serial)
+        ?? (serial is { Length: HexWidth } && serial[0] == '0' && serial.All(Uri.IsHexDigit)
+            ? serial.ToUpperInvariant()
+            : serial ?? string.Empty);
 
     /// <summary>
     /// The last four characters of <see cref="ToDisplay"/>, behind an ellipsis — the compact form

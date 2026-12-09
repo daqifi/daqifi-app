@@ -108,6 +108,24 @@ public sealed class DeviceNameConsistencyTests : IDisposable
         Assert.Equal("192.168.4.50", device.DiscoveryDetail);
     }
 
+    /// <summary>
+    /// daqifi-core#1092: the desktop WiFi row and the mobile card show the same title for one Core
+    /// discovery result: the friendly name when the reply gives one, else the type and serial tail.
+    /// </summary>
+    [Theory]
+    [InlineData("Bench Nq1", "Bench Nq1")]
+    [InlineData(null, Label)]
+    public void A_wifi_row_and_the_mobile_card_show_the_same_discovery_name(string? friendlyName, string expected)
+    {
+        var info = WifiInfo(BenchSerial, DeviceType.Nyquist1, friendlyName);
+
+        var desktop = new DaqifiStreamingDevice(info);
+        var mobile = new Daqifi.Avalonia.Views.MobileDeviceItem(new Daqifi.Avalonia.Views.MobileShellViewModel(), info, "key");
+
+        Assert.Equal(expected, desktop.DiscoveryLabel);
+        Assert.Equal(expected, mobile.Name);
+    }
+
     #region Helpers
 
     /// <summary>The bench Nq1 as the connect dialog builds it from a serial discovery result.</summary>
@@ -116,16 +134,20 @@ public sealed class DeviceNameConsistencyTests : IDisposable
 
     /// <summary>The bench Nq1 as the connect dialog builds it from a WiFi discovery result.</summary>
     private static DaqifiStreamingDevice DiscoveredWifi(string serial = BenchSerial, DeviceType type = DeviceType.Nyquist1) =>
-        new(new DeviceInfo
-        {
-            Name = "DAQiFi-95AC",
-            SerialNumber = serial,
-            FirmwareVersion = "3.9.1",
-            IpAddress = IPAddress.Parse("192.168.4.50"),
-            Port = 9760,
-            Type = type,
-            ConnectionType = Daqifi.Core.Device.Discovery.ConnectionType.Wifi
-        });
+        new(WifiInfo(serial, type, friendlyName: null));
+
+    /// <summary>The bench Nq1's WiFi discovery result.</summary>
+    private static DeviceInfo WifiInfo(string serial, DeviceType type, string? friendlyName) => new()
+    {
+        Name = "DAQiFi-95AC",
+        SerialNumber = serial,
+        FirmwareVersion = "3.9.1",
+        IpAddress = IPAddress.Parse("192.168.4.50"),
+        Port = 9760,
+        Type = type,
+        ConnectionType = Daqifi.Core.Device.Discovery.ConnectionType.Wifi,
+        FriendlyName = friendlyName,
+    };
 
     private T Connect<T>(T device) where T : IStreamingDevice
     {

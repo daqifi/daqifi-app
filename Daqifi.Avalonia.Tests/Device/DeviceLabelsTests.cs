@@ -50,14 +50,6 @@ public class DeviceLabelsTests
         string? deviceName, string? serial, string expected) =>
         Assert.Equal(expected, DeviceLabels.ForStored(deviceName, serial));
 
-    [Theory]
-    [InlineData(DeviceType.Nyquist1, "Nyquist 1")]
-    [InlineData(DeviceType.Nyquist2, "Nyquist 2")]
-    [InlineData(DeviceType.Nyquist3, "Nyquist 3")]
-    [InlineData(DeviceType.Unknown, null)]
-    public void A_recognized_type_has_a_family_name(DeviceType type, string? expected) =>
-        Assert.Equal(expected, DeviceLabels.TypeName(type));
-
     [Fact]
     public void A_device_with_a_friendly_name_is_labelled_by_it_and_its_connection()
     {

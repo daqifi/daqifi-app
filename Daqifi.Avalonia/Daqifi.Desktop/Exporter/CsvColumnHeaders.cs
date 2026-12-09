@@ -1,6 +1,5 @@
 // Avalonia-only: no upstream counterpart, so no @port marker.
 
-using System.Globalization;
 using Daqifi.Core.Device;
 using Daqifi.Core.Export;
 using Daqifi.Desktop.Device;
@@ -9,15 +8,18 @@ using Daqifi.Desktop.Logger;
 namespace Daqifi.Desktop.Exporter;
 
 /// <summary>
-/// The header row of a session's CSV export: <c>Local time (UTC-07:00)</c>, <c>AI0 (V)</c>,
-/// <c>Light sensor [AI5] (V)</c>, <c>DIO0 (0/1)</c>, and with two or more devices
-/// <c>Nyquist 1 E898 · AI0 (V)</c> (issue #805).
+/// The channel headers of a session's CSV export: <c>AI0 (V)</c>, <c>Light sensor [AI5] (V)</c>,
+/// <c>DIO0 (0/1)</c>, and with two or more devices <c>Nyquist 1 E898 · AI0 (V)</c> (issue #805).
 /// </summary>
 /// <remarks>
 /// <para>Core's <see cref="CsvExporter"/> heads each column with <see cref="ChannelDescriptor.Key"/>,
 /// <c>Nq1:9090539562006014104:AI0</c>: the part number, the serial in decimal and the channel name,
 /// with no unit. That key still joins every value to its column; only the text above the column
-/// changes, and <see cref="HeaderSkippingWriter"/> puts this row in place of Core's.</para>
+/// changes. <see cref="For"/> gives Core this text through <see cref="CsvExportOptions.ColumnHeader"/>,
+/// and Core escapes it as it escapes its own headers.</para>
+/// <para>The time column keeps Core's header: <c>Time</c>, or <c>Relative Time (s)</c>. Each absolute
+/// time carries its own UTC offset (<see cref="CsvExportOptions.TimeZone"/>), so every row of the file
+/// says which zone it uses, and the header does not have to.</para>
 /// <para>Nothing reads the old header back: no import path parses an exported CSV.</para>
 /// </remarks>
 internal static class CsvColumnHeaders
@@ -26,38 +28,29 @@ internal static class CsvColumnHeaders
     private const string DeviceSeparator = " · ";
 
     /// <summary>
-    /// The whole header row, escaped for <paramref name="delimiter"/>, without the line break.
+    /// The <see cref="CsvExportOptions.ColumnHeader"/> function: the header of each of
+    /// <paramref name="channels"/>, found by its <see cref="ChannelDescriptor.Key"/>.
     /// <paramref name="analogUnit"/> is the source's <see cref="ISampleSource.ValueUnit"/>.
     /// </summary>
-    public static string Row(
+    /// <remarks>
+    /// The headers are made once, from all the channels together, because the device label is there
+    /// only when the channels come from two or more devices. Core refuses two channels with one key
+    /// before it asks for a header. A channel that is not in <paramref name="channels"/> gets Core's
+    /// own header.
+    /// </remarks>
+    public static Func<ChannelDescriptor, string?, string?> For(
         IReadOnlyList<ChannelDescriptor> channels,
         IEnumerable<SessionDeviceMetadata> metadata,
-        string? analogUnit,
-        bool relativeTime,
-        DateTime sessionStart,
-        TimeZoneInfo zone,
-        char delimiter) =>
-        string.Join(delimiter, Channels(channels, metadata, analogUnit)
-            .Prepend(Time(relativeTime, sessionStart, zone))
-            .Select(header => Escape(header, delimiter)));
-
-    /// <summary>
-    /// The time column's header. Relative time keeps Core's <c>Relative Time (s)</c>. Absolute time
-    /// is written as local wall-clock time with no offset, so the header names the offset:
-    /// <c>Local time (UTC-07:00)</c>, taken at <paramref name="sessionStart"/>. A session that runs
-    /// across a daylight-saving change keeps the offset it started with.
-    /// </summary>
-    public static string Time(bool relativeTime, DateTime sessionStart, TimeZoneInfo zone)
+        string? analogUnit)
     {
-        if (relativeTime)
+        var headers = Channels(channels, metadata, analogUnit);
+        var byKey = new Dictionary<string, string>(channels.Count, StringComparer.Ordinal);
+        for (var i = 0; i < channels.Count; i++)
         {
-            return "Relative Time (s)";
+            byKey.TryAdd(channels[i].Key, headers[i]);
         }
 
-        var offset = zone.GetUtcOffset(DateTime.SpecifyKind(sessionStart, DateTimeKind.Unspecified));
-        return string.Create(
-            CultureInfo.InvariantCulture,
-            $@"Local time (UTC{(offset < TimeSpan.Zero ? '-' : '+')}{offset.Duration():hh\:mm})");
+        return (channel, _) => byKey.GetValueOrDefault(channel.Key);
     }
 
     /// <summary>
@@ -138,24 +131,5 @@ internal static class CsvColumnHeaders
         }
 
         return labels;
-    }
-
-    /// <summary>
-    /// Escapes one header the way Core escapes its own: a leading <c>=</c>, <c>+</c>, <c>-</c> or
-    /// <c>@</c> (after any white space) gets a <c>'</c> in front so a spreadsheet does not run it as a
-    /// formula, and a header with the delimiter, a quote, a line break, or white space at either end
-    /// is quoted (RFC 4180).
-    /// </summary>
-    public static string Escape(string value, char delimiter)
-    {
-        var first = value.AsSpan().TrimStart();
-        if (first.Length > 0 && "=+-@".Contains(first[0]))
-        {
-            value = "'" + value;
-        }
-
-        var mustQuote = value.Length > 0 && (char.IsWhiteSpace(value[0]) || char.IsWhiteSpace(value[^1]))
-                        || value.AsSpan().IndexOfAny([delimiter, '"', '\r', '\n']) >= 0;
-        return mustQuote ? "\"" + value.Replace("\"", "\"\"") + "\"" : value;
     }
 }
