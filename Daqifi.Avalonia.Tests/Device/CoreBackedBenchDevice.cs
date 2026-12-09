@@ -45,7 +45,7 @@ internal class CoreBackedBenchDevice : AbstractStreamingDevice, IDisposable
         CoreDevice = _core;
 
         // No dispatcher is pumped in the tests, so a notification posted from the thread that
-        // sends a parked channel change would never arrive.
+        // follows a parked channel change would never arrive.
         MarshalChannelNotification = notify => notify();
     }
 
@@ -53,9 +53,6 @@ internal class CoreBackedBenchDevice : AbstractStreamingDevice, IDisposable
 
     /// <summary>The Core device behind this wrapper.</summary>
     public TestCoreDevice Core => _core;
-
-    /// <summary>Takes the Core device away from the wrapper, as a teardown does.</summary>
-    public void DetachCore() => CoreDevice = null;
 
     /// <summary>Wraps Core's analog input <paramref name="channelNumber"/> and adds it, named <paramref name="name"/>.</summary>
     public AnalogChannel AddAnalogInput(int channelNumber, string name)

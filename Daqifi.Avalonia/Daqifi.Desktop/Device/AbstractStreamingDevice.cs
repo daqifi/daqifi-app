@@ -427,39 +427,8 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// The Core streaming device created by the shared <see cref="Connect"/> template,
     /// or null while disconnected.
     /// </summary>
-    /// <remarks>
-    /// The setter moves the <see cref="DaqifiStreamingDevice.ChannelStateChanged"/> subscription to
-    /// the new device, because every channel command goes to this device, however it was attached.
-    /// A wait for a channel change on the previous device ends (<see cref="WhenChannelChangesSentAsync"/>).
-    /// </remarks>
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.CoreDevice
-    protected CoreStreamingDevice? CoreDevice
-    {
-        get => _coreDevice;
-        set
-        {
-            var previous = _coreDevice;
-            if (ReferenceEquals(previous, value))
-            {
-                return;
-            }
-
-            if (previous != null)
-            {
-                previous.ChannelStateChanged -= OnCoreChannelStateChanged;
-            }
-
-            _coreDevice = value;
-            EndChannelChangeWait(onlyThisWait: null);
-
-            if (value != null)
-            {
-                value.ChannelStateChanged += OnCoreChannelStateChanged;
-            }
-        }
-    }
-
-    private CoreStreamingDevice? _coreDevice;
+    protected CoreStreamingDevice? CoreDevice { get; set; }
 
     /// <summary>
     /// Core streaming device used for SD card operations (USB devices only).
@@ -2144,11 +2113,6 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// An empty exclusive operation: Core sends the commands it parked when the operation holding
     /// the device ends, before the next one may take it. Run on the thread pool, as the start
     /// itself is, because Core resumes on the caller's context.
-    /// <para>
-    /// Kept on the Core 2.1.0 uptake. It is also the start's busy-device check (#547): a device
-    /// held past the deadline refuses the start here, before anything is sent. Core 2.1.0 raises
-    /// <c>ChannelStateChanged</c> for each parked change, but it has no wait for "the device is free".
-    /// </para>
     /// </remarks>
     /// <param name="coreDevice">The device to wait for.</param>
     /// <param name="busyDeadline">The start's busy-device deadline, shared with the cap read.</param>
@@ -2768,54 +2732,42 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
         // Core sends a command at once unless another operation holds the device (a status read
         // or an SD listing, as right after a connect), and then it parks the command and sends it
-        // when that operation ends. Measured on the bench Nq1 (fw 3.9.1) right after a connect: the
-        // enable went out about 1 s after the click. Core records the new state when the command
-        // goes out and raises ChannelStateChanged then (daqifi-core#1107), and
-        // OnCoreChannelStateChanged shows it. Only a command that was handed to Core is waited
-        // for: one that failed will not go out.
+        // when that operation ends. It records the new state only when the command goes out, and
+        // announces nothing then. Measured on the bench Nq1 (fw 3.9.1) right after a connect: the
+        // enable went out about 1 s after the click. So follow a parked change until it lands, or
+        // the tile and the pane's counts would keep the old state until something else refreshed.
+        // Only a command that was handed to Core: one that failed will not land. Which channels
+        // are still pending is read BEFORE the first announcement: a command that lands while a
+        // handler of that announcement runs must still get the follow-up's (third review of
+        // PR #706).
         if (sent)
         {
-            WaitForChannelChanges(coreChannels, enabled);
+            FollowParkedCommand(channels, ActiveProperty, channel => channel.IsActive == enabled,
+                pending => RaiseIsActiveChangedNow(pending));
         }
 
         RaiseIsActiveChangedOnUiThread(channels);
     }
 
+    /// <summary>The property a channel enable or disable changes, for <see cref="FollowParkedCommand{T}"/>.</summary>
+    private const string ActiveProperty = nameof(IChannel.IsActive);
+
     /// <summary>
-    /// How long a wait for a parked channel enable or disable lasts. Generous on purpose: the
-    /// operation it waits behind can be an SD card download, which takes minutes. Core raises
-    /// nothing for a command the device refused, so the wait must end some time.
+    /// How long a parked command is followed. Generous on purpose: the operation it waits behind
+    /// can be an SD card download, which takes minutes.
     /// </summary>
     private static readonly TimeSpan ParkedChannelChangeWindow = TimeSpan.FromMinutes(10);
 
     /// <summary>
-    /// How often an open wait for parked channel changes looks at the state Core recorded, once
-    /// Core has dropped a parked command (<see cref="ReconcileAfterDroppedSends"/>).
+    /// For each (target, property) pair being followed, the latest follow-up that follows it; it
+    /// completes once that follow-up has announced. Guarded by itself.
     /// </summary>
-    private static readonly TimeSpan ParkedChannelChangeCheckInterval = TimeSpan.FromSeconds(1);
-
-    /// <summary>
-    /// For each Core channel, the enabled states that Core has yet to record, in send order. Each
-    /// entry is a real change: it differs from the entry before it, or from the recorded state for
-    /// the first entry. Guarded by itself, with the other <c>_channelChange*</c> fields.
-    /// </summary>
-    private readonly Dictionary<Daqifi.Core.Channel.IChannel, Queue<bool>> _channelChangesInFlight = [];
-
-    /// <summary>
-    /// Completes when <see cref="_channelChangesInFlight"/> becomes empty; null while it is empty.
-    /// </summary>
-    private TaskCompletionSource? _channelChangesSent;
-
-    /// <summary>The timer of the open wait: its time limit, and its check after dropped sends.</summary>
-    private System.Threading.Timer? _channelChangeTimer;
-
-    /// <summary>Core's <c>DroppedDeferredSendCount</c> when the open wait started.</summary>
-    private long _channelChangeDroppedSendsAtStart;
+    private readonly Dictionary<(object Target, string Property), Task> _followUps = [];
 
     /// <summary>
     /// Completes when every channel enable or disable that Core parked behind another operation has
-    /// gone out, or its wait gave up (<see cref="ParkedChannelChangeWindow"/>, or a new Core
-    /// device). Already complete when Core sent every change at once. Never faults.
+    /// gone out, or its follow-up gave up (<see cref="FollowParkedCommand{T}"/>). Already complete
+    /// when Core sent every change at once. Never faults.
     /// </summary>
     /// <remarks>
     /// The phone restarts a stream around a channel change (#898). The restart must stream the new
@@ -2824,226 +2776,169 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     // Downstream-only: no upstream counterpart.
     public Task WhenChannelChangesSentAsync()
     {
-        lock (_channelChangesInFlight)
+        lock (_followUps)
         {
-            return _channelChangesSent?.Task ?? Task.CompletedTask;
+            var pending = _followUps
+                .Where(followUp => followUp.Key.Property == ActiveProperty && !followUp.Value.IsCompleted)
+                .Select(followUp => followUp.Value)
+                .Distinct()
+                .ToList();
+            return pending.Count == 0 ? Task.CompletedTask : Task.WhenAll(pending);
         }
     }
 
     /// <summary>
-    /// Waits for the enable or disable just handed to Core for <paramref name="coreChannels"/>,
-    /// when Core may have parked it.
+    /// How many parked commands Core sends when an exclusive operation ends. Core 2.0.0's private
+    /// <c>OperationSerializer.MaxDeferredSendsPerFlush</c>; re-check it on a Core uptake.
     /// </summary>
+    private const int CoreParkedSendsPerRelease = 64;
+
+    /// <summary>
+    /// How many empty exclusive operations prove that every command parked before the first of
+    /// them has gone out. Core keeps at most <see cref="Daqifi.Core.Device.DaqifiDevice.DefaultMaximumDeferredSends"/>
+    /// parked commands, sends them in order, drops the oldest on overflow, and sends the next
+    /// <see cref="CoreParkedSendsPerRelease"/> (or all that are left) as each operation ends. So
+    /// the commands ahead of a followed one only shrink, and this many releases send them all.
+    /// </summary>
+    private const int ReleasesThatDrainCore =
+        Daqifi.Core.Device.DaqifiDevice.DefaultMaximumDeferredSends / CoreParkedSendsPerRelease + 1;
+
+    /// <summary>
+    /// Follows a command that was just handed to Core for each of <paramref name="targets"/>, if
+    /// Core may have parked it behind another operation. Once it has gone out, the device is gone,
+    /// or <see cref="ParkedChannelChangeWindow"/> has passed, runs <paramref name="announce"/> with
+    /// the followed targets on the UI thread.
+    /// </summary>
+    /// <returns>The targets being followed, empty when Core applied the command at once.</returns>
     /// <remarks>
     /// <para>
-    /// A request is waited for when it changes the state that the channel will have once its
-    /// earlier requests go out: the last outstanding request, or the recorded state when none is
-    /// out. Core raises one <c>ChannelStateChanged</c> for each such change, in send order, and
-    /// nothing for a request that changes nothing. So a profile that keeps an active input, which
-    /// parks "disable all" and then "enable" for that input, waits for both (fourth and fifth
-    /// reviews of PR #706). And an earlier enable that reads the same as the last request does not
-    /// end the wait for that last request (review of PR #971).
+    /// Core records a channel, direction or PWM change only when its command goes out, and raises
+    /// nothing then. It sends parked commands in order when the operation holding the device ends,
+    /// at most 64 per release, and hands the rest to a background drain. So the follow-up runs
+    /// empty exclusive operations, each of which ends with another release, until it knows the
+    /// command has gone out.
     /// </para>
     /// <para>
-    /// Called after the command, under the lock that <see cref="NoteChannelChangeSent"/> takes. So
-    /// a change that Core records before this call is read here as already done, and one it
-    /// records after this call is found by <see cref="NoteChannelChangeSent"/>.
+    /// It knows in one of two ways. The target reads the requested state, when it did not before
+    /// and no earlier follow-up for it is still waiting: then this command is what changed it.
+    /// Or <see cref="ReleasesThatDrainCore"/> releases have passed, which send everything parked
+    /// ahead of it. The second covers a command whose effect never shows: profile activation parks
+    /// "disable all" and then "enable the profile's channels", and a channel in the profile can
+    /// read on throughout.
+    /// </para>
+    /// <para>
+    /// A target an earlier follow-up is still waiting on is followed even when it already reads
+    /// the requested state, and its state counts only once that follow-up has finished. A profile
+    /// that keeps an active input re-enables it behind a "disable all" that has not gone out. When
+    /// the two go out in different releases, the input reads off in between, and a view refreshed
+    /// then must be refreshed again once the re-enable has gone out (fourth and fifth reviews of
+    /// PR #706). Each follow-up announces only after its own command went out, so the last
+    /// announcement for a target comes after the last command for it.
+    /// </para>
+    /// <para>
+    /// Call it right after the command and before the first announcement of the change, so a
+    /// command that lands while that announcement's handlers run is still followed.
     /// </para>
     /// </remarks>
-    private void WaitForChannelChanges(IEnumerable<Daqifi.Core.Channel.IChannel> coreChannels, bool enabled)
+    private List<T> FollowParkedCommand<T>(
+        IEnumerable<T> targets, string property, Func<T, bool> landed, Action<IReadOnlyList<T>> announce)
+        where T : notnull
     {
-        lock (_channelChangesInFlight)
+        var coreDevice = CoreDevice is { IsConnected: true } connected ? connected : null;
+        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var earlier = new Dictionary<T, Task>();
+        var pending = new List<T>();
+        lock (_followUps)
         {
-            foreach (var coreChannel in coreChannels)
+            foreach (var target in targets)
             {
-                _channelChangesInFlight.TryGetValue(coreChannel, out var outstanding);
-                var stateWhenSent = outstanding is { Count: > 0 } ? outstanding.Last() : coreChannel.IsEnabled;
-                if (stateWhenSent == enabled)
+                var key = ((object)target, property);
+                if (_followUps.TryGetValue(key, out var followUp) && !followUp.IsCompleted)
                 {
-                    continue;
+                    earlier[target] = followUp;
                 }
 
-                if (outstanding == null)
+                if (earlier.ContainsKey(target) || !landed(target))
                 {
-                    outstanding = new Queue<bool>();
-                    _channelChangesInFlight[coreChannel] = outstanding;
+                    pending.Add(target);
+                    if (coreDevice != null)
+                    {
+                        _followUps[key] = finished.Task;
+                    }
                 }
-
-                outstanding.Enqueue(enabled);
-            }
-
-            if (_channelChangesInFlight.Count > 0 && _channelChangesSent == null)
-            {
-                var wait = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                var startedAt = System.Diagnostics.Stopwatch.GetTimestamp();
-                _channelChangesSent = wait;
-                _channelChangeDroppedSendsAtStart = _coreDevice?.DroppedDeferredSendCount ?? 0;
-                _channelChangeTimer = new System.Threading.Timer(
-                    _ => CheckChannelChangeWait(wait, startedAt), null,
-                    ParkedChannelChangeCheckInterval, ParkedChannelChangeCheckInterval);
             }
         }
-    }
 
-    /// <summary>
-    /// Core recorded <paramref name="coreChannel"/> as enabled or disabled: the oldest outstanding
-    /// request for that channel went out.
-    /// </summary>
-    private void NoteChannelChangeSent(Daqifi.Core.Channel.IChannel coreChannel, bool isEnabled)
-    {
-        lock (_channelChangesInFlight)
+        if (pending.Count == 0 || coreDevice == null)
         {
-            if (_channelChangesInFlight.TryGetValue(coreChannel, out var outstanding)
-                && outstanding.TryPeek(out var oldest)
-                && oldest == isEnabled)
+            return pending;
+        }
+
+        bool Landed(T target) =>
+            (!earlier.TryGetValue(target, out var followUp) || followUp.IsCompleted) && landed(target);
+
+        void Finish()
+        {
+            lock (_followUps)
             {
-                outstanding.Dequeue();
-                if (outstanding.Count == 0)
+                foreach (var target in pending)
                 {
-                    _channelChangesInFlight.Remove(coreChannel);
+                    if (_followUps.TryGetValue((target, property), out var followUp) && followUp == finished.Task)
+                    {
+                        _followUps.Remove((target, property));
+                    }
                 }
             }
 
-            ReconcileAfterDroppedSends();
-            if (_channelChangesInFlight.Count == 0)
-            {
-                EndChannelChangeWait(onlyThisWait: null);
-            }
+            finished.TrySetResult();
         }
+
+        _ = Task.Run(() => FollowParkedCommandAsync(
+            coreDevice, () => pending.All(Landed), () => announce(pending), Finish));
+
+        return pending;
     }
 
-    /// <summary>
-    /// The timer of the open wait: gives up at <see cref="ParkedChannelChangeWindow"/>, and
-    /// otherwise looks for changes that went out with no event to count (see
-    /// <see cref="ReconcileAfterDroppedSends"/>).
-    /// </summary>
-    private void CheckChannelChangeWait(TaskCompletionSource wait, long startedAt)
+    private async Task FollowParkedCommandAsync(
+        CoreStreamingDevice coreDevice, Func<bool> landed, Action announce, Action finished)
     {
-        lock (_channelChangesInFlight)
+        using var window = new CancellationTokenSource(ParkedChannelChangeWindow);
+        try
         {
-            if (!ReferenceEquals(_channelChangesSent, wait))
+            for (var releases = 0;
+                 releases < ReleasesThatDrainCore && !landed()
+                 && ReferenceEquals(CoreDevice, coreDevice) && coreDevice.IsConnected;
+                 releases++)
             {
-                return;
-            }
-
-            if (System.Diagnostics.Stopwatch.GetElapsedTime(startedAt) < ParkedChannelChangeWindow)
-            {
-                ReconcileAfterDroppedSends();
-                if (_channelChangesInFlight.Count > 0)
-                {
-                    return;
-                }
-            }
-
-            EndChannelChangeWait(wait);
-        }
-    }
-
-    /// <summary>
-    /// When Core dropped parked commands during the open wait, takes each channel that reads the
-    /// state last asked for as done. Called under the lock.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// Core keeps at most 1,024 parked commands and drops the oldest past that
-    /// (<c>DaqifiDevice.DefaultMaximumDeferredSends</c>). It raises nothing for a dropped command,
-    /// and a later request can then change nothing, so it raises nothing either. The count of
-    /// events no longer matches the requests, and a wait that counted them would run to its time
-    /// limit after the last request went out (second review of PR #971).
-    /// </para>
-    /// <para>
-    /// The recorded state is the only check left, and Core 2.1.0 has no public signal that its
-    /// parked commands have all gone out. So after a drop, a channel that reads its last requested
-    /// state between two batches of the replay ends the wait early. Without a drop the count
-    /// above is exact.
-    /// </para>
-    /// </remarks>
-    private void ReconcileAfterDroppedSends()
-    {
-        if (_channelChangesInFlight.Count == 0
-            || (_coreDevice?.DroppedDeferredSendCount ?? 0) <= _channelChangeDroppedSendsAtStart)
-        {
-            return;
-        }
-
-        foreach (var (coreChannel, outstanding) in _channelChangesInFlight.ToList())
-        {
-            if (coreChannel.IsEnabled == outstanding.Last())
-            {
-                _channelChangesInFlight.Remove(coreChannel);
+                // Waits for the operation holding the device; its end, and this one's, each send
+                // the next batch Core parked.
+                await coreDevice.RunExclusiveAsync(_ => Task.CompletedTask, window.Token).ConfigureAwait(false);
             }
         }
-    }
-
-    /// <summary>
-    /// Ends the wait for parked channel changes: all of them went out, the wait gave up, or the
-    /// Core device changed.
-    /// </summary>
-    /// <param name="onlyThisWait">When set, ends the wait only if it is still this one.</param>
-    private void EndChannelChangeWait(TaskCompletionSource? onlyThisWait)
-    {
-        lock (_channelChangesInFlight)
+        catch (Exception ex) when (ex is OperationCanceledException or DeviceNotConnectedException or ObjectDisposedException)
         {
-            var wait = _channelChangesSent;
-            if (wait == null || (onlyThisWait != null && !ReferenceEquals(wait, onlyThisWait)))
-            {
-                return;
-            }
-
-            _channelChangesInFlight.Clear();
-            _channelChangesSent = null;
-            _channelChangeTimer?.Dispose();
-            _channelChangeTimer = null;
-            wait.TrySetResult();
+            // Given up, or the device is gone. The views still read whatever Core recorded.
         }
-    }
-
-    /// <summary>
-    /// Shows a channel change once its command has gone out to the device and Core has recorded it.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// Core raises this once per real change, in the order the changes were recorded, both for a
-    /// command it sent at once and for one it parked behind another operation (daqifi-core#1107).
-    /// A parked command is raised on the thread that sends it as that operation ends, while the
-    /// device is still held, so the views are refreshed on the UI thread and nothing here waits
-    /// for the device.
-    /// </para>
-    /// <para>
-    /// The PWM frequency belongs to the device, and the app keeps its own value of it
-    /// (<see cref="PwmFrequencyHz"/>), so that change shows nothing.
-    /// </para>
-    /// </remarks>
-    private void OnCoreChannelStateChanged(object? sender, ChannelStateChangedEventArgs e)
-    {
-        if (e.Channel is not { } coreChannel)
+        catch (Exception ex)
         {
-            return;
+            // Fire-and-forget: nothing awaits this, so a fault must end here, in the log.
+            AppLogger.Warning(ex, $"Could not follow a channel change on device {DeviceDisplayName}.");
         }
 
-        if (e.Change == ChannelStateChange.Enabled)
+        try
         {
-            NoteChannelChangeSent(coreChannel, e.IsEnabled == true);
+            MarshalChannelNotification(announce);
         }
-
-        var change = e.Change;
-        var pwmEnabled = e.IsPwmEnabled == true;
-        MarshalChannelNotification(() =>
+        catch (Exception ex)
         {
-            var channel = DataChannels.FirstOrDefault(c => ReferenceEquals(ToCoreChannel(c), coreChannel));
-            switch (channel)
-            {
-                case AbstractChannel wrapper when change == ChannelStateChange.Enabled:
-                    wrapper.RaiseIsActiveChanged();
-                    break;
-                case DigitalChannel digital when change == ChannelStateChange.PwmEnabled:
-                    digital.OnPwmCommandLanded(pwmEnabled);
-                    break;
-                case DigitalChannel digital:
-                    digital.RefreshCommandedState();
-                    break;
-            }
-        });
+            AppLogger.Warning(ex, $"Could not announce a channel change on device {DeviceDisplayName}.");
+        }
+        finally
+        {
+            // After the announcement is raised or posted, so a later follow-up waiting on this one
+            // announces after it.
+            finished();
+        }
     }
 
     /// <summary>
@@ -3151,13 +3046,15 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             return;
         }
 
-        var sent = ExecuteDeviceCommand("disable all channels", coreDevice => coreDevice.DisableAllChannels());
+        var sent =ExecuteDeviceCommand("disable all channels", coreDevice => coreDevice.DisableAllChannels());
 
-        // A parked disable is waited for until it goes out; see SetChannelsEnabled.
+        // A parked disable is followed until it lands; see SetChannelsEnabled. Read before the
+        // first announcement, for the same reason.
         var channels = DataChannels.ToList();
         if (sent)
         {
-            WaitForChannelChanges(channels.Select(ToCoreChannel).OfType<Daqifi.Core.Channel.IChannel>(), enabled: false);
+            FollowParkedCommand(channels, ActiveProperty, channel => !channel.IsActive,
+                pending => RaiseIsActiveChangedNow(pending));
         }
 
         RaiseIsActiveChangedOnUiThread(channels);
@@ -3192,10 +3089,16 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             return;
         }
 
-        // A command Core parked behind another operation shows when it goes out
-        // (OnCoreChannelStateChanged).
-        ExecuteDioCommand(channel, "set direction",
+        var sent = ExecuteDioCommand(channel, "set direction",
             (coreDevice, coreChannel) => coreDevice.SetDioDirection(coreChannel, direction));
+
+        // Parked behind another operation: the drawer shows the pin's state again once it lands.
+        // See FollowParkedCommand.
+        if (sent && channel is DigitalChannel digital)
+        {
+            FollowParkedCommand([digital], nameof(DigitalChannel.Direction),
+                pin => pin.CoreChannel.Direction == direction, _ => digital.RefreshCommandedState());
+        }
     }
 
     /// <inheritdoc />
@@ -3209,16 +3112,9 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
         var dutyCyclePercent = channel.PwmDutyCyclePercent;
         var frequencyHz = PwmFrequencyHz;
+        var outputCommandsBefore = (channel as DigitalChannel)?.OutputCommands ?? 0;
 
-        // Before the command: Core can record a disable, and raise it, before the call returns.
-        if (!enabled && channel is DigitalChannel pin)
-        {
-            pin.NotePwmDisableCommand();
-        }
-
-        // A command Core parked behind another operation shows when it goes out
-        // (OnCoreChannelStateChanged).
-        ExecuteDioCommand(channel, enabled ? "enable PWM" : "disable PWM", (coreDevice, coreChannel) =>
+        var sent = ExecuteDioCommand(channel, enabled ? "enable PWM" : "disable PWM", (coreDevice, coreChannel) =>
         {
             if (enabled)
             {
@@ -3250,6 +3146,14 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
                 coreDevice.SetPwmEnabled(coreChannel, false);
             }
         });
+
+        // Parked behind another operation; see FollowParkedCommand.
+        if (sent && channel is DigitalChannel digital)
+        {
+            FollowParkedCommand([digital], nameof(DigitalChannel.IsPwmEnabled),
+                pin => pin.CoreChannel.IsPwmEnabled == enabled,
+                _ => digital.OnPwmCommandLanded(enabled, outputCommandsBefore));
+        }
     }
 
     /// <inheritdoc />
@@ -3261,10 +3165,15 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             return;
         }
 
-        // A command Core parked behind another operation shows when it goes out
-        // (OnCoreChannelStateChanged).
-        ExecuteDioCommand(channel, "set PWM duty cycle",
+        var sent = ExecuteDioCommand(channel, "set PWM duty cycle",
             (coreDevice, coreChannel) => coreDevice.SetPwmDutyCycle(coreChannel, dutyCyclePercent));
+
+        // Parked behind another operation; see FollowParkedCommand.
+        if (sent && channel is DigitalChannel digital)
+        {
+            FollowParkedCommand([digital], nameof(DigitalChannel.PwmDutyCyclePercent),
+                pin => pin.CoreChannel.PwmDutyCyclePercent == dutyCyclePercent, _ => digital.RefreshCommandedState());
+        }
     }
 
     /// <inheritdoc />
@@ -3324,7 +3233,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.ExecuteDeviceCommand
     /// <returns>
     /// Whether the command was handed to Core without an error. Core may still be holding it behind
-    /// another operation; see <see cref="OnCoreChannelStateChanged"/>.
+    /// another operation; see <see cref="FollowParkedCommand{T}"/>.
     /// </returns>
     private bool ExecuteDeviceCommand(string operation, string target, Action<CoreStreamingDevice> command)
     {
