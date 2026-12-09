@@ -1320,8 +1320,10 @@ public partial class ConnectionDialogViewModel : ObservableObject
                     deviceInfo.FirmwareVersion)
                 {
                     LocationKey = deviceInfo.LocationKey,
-                    // For the label the row shows (issue #816); the connect sets it again from Core.
-                    DeviceType = deviceInfo.Type
+                    // For the label the row shows (issue #816, daqifi-core#1092); the connect sets
+                    // them again from Core.
+                    DeviceType = deviceInfo.Type,
+                    FriendlyName = deviceInfo.FriendlyName ?? string.Empty,
                 };
                 AvailableSerialDevices.Add(serialDevice);
                 AfterDeviceListsChanged();
@@ -1353,6 +1355,8 @@ public partial class ConnectionDialogViewModel : ObservableObject
         serialDevice.DeviceSerialNo = deviceInfo.SerialNumber;
         serialDevice.DeviceVersion = deviceInfo.FirmwareVersion;
         serialDevice.DeviceType = deviceInfo.Type;
+        // A report with no name means the owner cleared it, so the row drops it too.
+        serialDevice.FriendlyName = deviceInfo.FriendlyName ?? string.Empty;
 
         // Only overwrite with a resolved value: a refresh pass that couldn't resolve a location
         // (deviceInfo.LocationKey null) must not erase a previously-captured one, or an auto-update

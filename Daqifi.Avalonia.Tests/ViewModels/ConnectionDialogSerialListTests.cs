@@ -194,15 +194,39 @@ public class ConnectionDialogSerialListTests
         Assert.Equal("COM-NQ1", row.PortName);
     }
 
+    /// <summary>
+    /// daqifi-core#1092: a USB row shows the friendly name the discovery result gives, as the mobile
+    /// card does, and a later report refreshes it (a rename, then a cleared name).
+    /// </summary>
+    [Fact]
+    public void A_discovered_board_is_titled_by_its_friendly_name_and_a_refresh_updates_it()
+    {
+        using var viewModel = CreateViewModel();
+        InvokePrivate(viewModel.Value, "StartSerialDiscovery");
+        var currentFinder = GetPrivateField(viewModel.Value, "_serialFinder");
+
+        RaiseDiscovery(viewModel.Value, currentFinder, Nq1OnPort("COM-NAMED", Daqifi.Core.Device.DeviceType.Nyquist1, "Bench Nq1"));
+        var row = Assert.Single(viewModel.Value.AvailableSerialDevices);
+        Assert.Equal("Bench Nq1", row.DiscoveryLabel);
+
+        RaiseDiscovery(viewModel.Value, currentFinder, Nq1OnPort("COM-NAMED", Daqifi.Core.Device.DeviceType.Nyquist1, "Kiln"));
+        Assert.Equal("Kiln", row.DiscoveryLabel);
+
+        RaiseDiscovery(viewModel.Value, currentFinder, Nq1OnPort("COM-NAMED", Daqifi.Core.Device.DeviceType.Nyquist1));
+        Assert.Same(row, Assert.Single(viewModel.Value.AvailableSerialDevices));
+        Assert.Equal("Nyquist 1 E898", row.DiscoveryLabel);
+    }
+
     /// <summary>What the serial finder reports for the bench Nq1 (serial display form ends E898).</summary>
-    private static DeviceInfo Nq1OnPort(string portName, Daqifi.Core.Device.DeviceType type) => new()
+    private static DeviceInfo Nq1OnPort(string portName, Daqifi.Core.Device.DeviceType type, string? friendlyName = null) => new()
     {
         Name = "Nq1",
         SerialNumber = "9090539562006014104",
         FirmwareVersion = "3.9.1",
         PortName = portName,
         Type = type,
-        ConnectionType = Daqifi.Core.Device.Discovery.ConnectionType.Serial
+        ConnectionType = Daqifi.Core.Device.Discovery.ConnectionType.Serial,
+        FriendlyName = friendlyName,
     };
 
     /// <summary>

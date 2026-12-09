@@ -95,6 +95,9 @@ public class DaqifiStreamingDevice : AbstractStreamingDevice
         // From the part number in the discovery reply, so the connect dialog can show the label
         // the device keeps after it connects (issue #816). The connect sets it again from Core.
         DeviceType = deviceInfo.Type;
+        // The name the owner gave the board, so the row shows it before the connect, as the mobile
+        // card does (daqifi-core#1092). The connect reads it again from the status reply.
+        FriendlyName = deviceInfo.FriendlyName ?? string.Empty;
         Port = deviceInfo.Port.Value;
         IsPowerOn = deviceInfo.IsPowerOn;
         IsStreaming = false;
