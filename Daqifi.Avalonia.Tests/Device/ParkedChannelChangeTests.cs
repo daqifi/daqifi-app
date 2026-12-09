@@ -15,10 +15,12 @@ namespace Daqifi.Avalonia.Tests.Device;
 /// <remarks>
 /// Core 2.0 sends a command at once unless another operation holds the device, and then it parks
 /// the command until that operation ends. It records the channel's new state only when the command
-/// goes out, and raises nothing then. On the bench Nq1 (fw 3.9.1) a channel switched on right after
-/// a connect went out about 1 s later, behind the connect's own status read, and the Channels pane
-/// went on showing the channel off. Here the test holds the device with Core's own
-/// <c>RunExclusiveAsync</c>, the kind of operation Core parks other senders behind.
+/// goes out. On the bench Nq1 (fw 3.9.1) a channel switched on right after a connect went out about
+/// 1 s later, behind the connect's own status read, and the Channels pane went on showing the
+/// channel off. Core 2.0 raised nothing then, and the app ran empty exclusive operations until it
+/// knew; Core 2.1.0 raises <c>ChannelStateChanged</c> (daqifi-core#1107), and the app shows the
+/// change from there. Here the test holds the device with Core's own <c>RunExclusiveAsync</c>, the
+/// kind of operation Core parks other senders behind.
 /// </remarks>
 public sealed class ParkedChannelChangeTests
 {
@@ -80,6 +82,54 @@ public sealed class ParkedChannelChangeTests
         await releaseTheDevice();
         await announcedInactive.Task.WaitAsync(Patience);
         Assert.False(channel.IsActive);
+    }
+
+    /// <summary>
+    /// The wait that the phone's stream restart uses (#898) ends when a parked enable goes out, and
+    /// not before.
+    /// </summary>
+    [Fact]
+    public async Task The_wait_for_a_parked_enable_ends_when_it_goes_out()
+    {
+        using var device = new CoreBackedBenchDevice(analogInputs: 1);
+        var channel = device.AddAnalogInput(0, "AI0");
+        Assert.True(device.WhenChannelChangesSentAsync().IsCompleted, "A wait is open with nothing parked.");
+
+        var releaseTheDevice = await HoldTheDeviceAsync(device);
+        device.AddChannel(channel);
+        var wait = device.WhenChannelChangesSentAsync();
+        Assert.False(channel.IsActive, "The enable went out at once, so nothing was parked.");
+        Assert.False(wait.IsCompleted, "The wait ended before the parked enable went out.");
+
+        await releaseTheDevice();
+        await wait.WaitAsync(Patience);
+        Assert.True(channel.IsActive);
+    }
+
+    /// <summary>
+    /// A parked change of a Core device that goes away never goes out. The wait for it must end
+    /// then, so a restart that waits on it is not held for the ten-minute limit.
+    /// </summary>
+    [Fact]
+    public async Task The_wait_for_a_parked_enable_ends_when_the_Core_device_goes_away()
+    {
+        using var device = new CoreBackedBenchDevice(analogInputs: 1);
+        var channel = device.AddAnalogInput(0, "AI0");
+        var releaseTheDevice = await HoldTheDeviceAsync(device);
+        try
+        {
+            device.AddChannel(channel);
+            var wait = device.WhenChannelChangesSentAsync();
+            Assert.False(wait.IsCompleted, "The enable went out at once, so nothing was parked.");
+
+            device.DetachCore();
+
+            await wait.WaitAsync(Patience);
+        }
+        finally
+        {
+            await releaseTheDevice();
+        }
     }
 
     /// <summary>

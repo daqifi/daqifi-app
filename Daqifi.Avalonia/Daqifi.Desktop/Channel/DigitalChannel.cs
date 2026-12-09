@@ -33,6 +33,9 @@ public class DigitalChannel : AbstractChannel
 
     /// <summary>How many output-level commands the owner has handed to Core for this pin.</summary>
     private long _outputCommands;
+
+    /// <summary>The value of <see cref="_outputCommands"/> when the last PWM disable was handed to Core.</summary>
+    private long _outputCommandsAtPwmDisable;
     #endregion
 
     #region Properties
@@ -138,7 +141,7 @@ public class DigitalChannel : AbstractChannel
 
             // The direction follows PWM: Core reads a PWM pin as an output, and the pin goes back
             // to its stored direction when PWM stops. Re-derived here when the change went out at
-            // once, as the owner's follow-up does for a parked one, or a delayed enable followed
+            // once, as the owner does when Core raises a parked one, or a delayed enable followed
             // by an immediate disable left the drawer on OUTPUT (review of PR #706).
             if (_coreChannel.IsPwmEnabled == value)
             {
@@ -216,9 +219,9 @@ public class DigitalChannel : AbstractChannel
     }
 
     /// <summary>
-    /// Shows the pin's direction and PWM state as Core now records them, after a command that Core
-    /// parked behind another operation has gone out. Core announces nothing when it does, so the
-    /// owning device calls this (on the UI thread) once it sees the state land.
+    /// Shows the pin's direction and PWM state as Core now records them, after a command has gone
+    /// out. The owning device calls this (on the UI thread) when Core raises the change, also for a
+    /// command that Core parked behind another operation.
     /// </summary>
     // Downstream-only: no upstream counterpart.
     internal void RefreshCommandedState()
@@ -248,16 +251,23 @@ public class DigitalChannel : AbstractChannel
     internal void NoteOutputCommand() => Interlocked.Increment(ref _outputCommands);
 
     /// <summary>
-    /// A parked PWM enable or disable has gone out. A disable zeroes the pin's stored output level
-    /// on the device, as in <see cref="IsPwmEnabled"/>'s setter, unless a level command handed to
-    /// Core after it (<paramref name="outputCommandsBefore"/> is the count when the disable was
-    /// handed over) has replaced that reset: Core sends in order, so that level is what the pin has
-    /// (sixth review of PR #706).
+    /// The owner is about to hand Core a PWM disable for this pin. Keeps the count of level
+    /// commands at that moment, for <see cref="OnPwmCommandLanded"/>.
     /// </summary>
     // Downstream-only: no upstream counterpart.
-    internal void OnPwmCommandLanded(bool enabled, long outputCommandsBefore)
+    internal void NotePwmDisableCommand() =>
+        Interlocked.Exchange(ref _outputCommandsAtPwmDisable, OutputCommands);
+
+    /// <summary>
+    /// A PWM enable or disable has gone out, and Core has recorded it. A disable zeroes the pin's
+    /// stored output level on the device, as in <see cref="IsPwmEnabled"/>'s setter, unless a level
+    /// command handed to Core after the disable (<see cref="NotePwmDisableCommand"/>) has replaced
+    /// that reset: Core sends in order, so that level is what the pin has (sixth review of PR #706).
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    internal void OnPwmCommandLanded(bool enabled)
     {
-        if (!enabled && OutputCommands == outputCommandsBefore)
+        if (!enabled && OutputCommands == Interlocked.Read(ref _outputCommandsAtPwmDisable))
         {
             HydrateIsDigitalOn(false);
         }

@@ -14,11 +14,13 @@ namespace Daqifi.Avalonia.Tests.Loggers;
 
 /// <summary>
 /// Issue #817: every live session with analog and digital channels started with a digital-only
-/// time point. Core withholds the analog values of the firmware's short warm-up frame
-/// (daqifi-core#351) and still decodes its digital values. So the database got one DI row more
-/// than each AI row, and the CSV got a first row with empty analog cells. In a session with analog
-/// channels, the app now publishes no digital sample of a time point that has no analog sample.
-/// This is the rule the SD import applies (#800).
+/// time point. Up to Core 2.0, Core withheld the analog values of the firmware's short warm-up
+/// frame (daqifi-core#351) and still decoded its digital values. So the database got one DI row
+/// more than each AI row, and the CSV got a first row with empty analog cells. Core 2.1.0 withholds
+/// the warm-up frame's digital values too (daqifi-core#1093). A frame with digital data and no
+/// analog values later in the stream is still a digital-only time point, and in a session with
+/// analog channels the app publishes no digital sample of it. This is the rule the SD import
+/// applies (#800).
 /// </summary>
 /// <remarks>
 /// <para>
