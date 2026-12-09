@@ -449,6 +449,45 @@ public sealed class ParkedChannelChangeTests
     }
 
     /// <summary>
+    /// Review of PR #971: an enable, a disable and a second enable of AI0 are parked, and the
+    /// replay stops after the disable. The first enable reads the same as the last request, but it
+    /// must not end the wait: AI0 is off and its last enable has not gone out. The phone's restart
+    /// would read the wrong set of active channels (#898).
+    /// </summary>
+    [Fact]
+    public async Task The_wait_stays_open_until_the_last_parked_enable_goes_out()
+    {
+        using var device = new CoreBackedBenchDevice(analogInputs: 1, digitalChannels: 1);
+        var ai0 = device.AddAnalogInput(0, "AI0");
+        var dio = device.AddDigitalChannel(0, "DIO0");
+
+        var releaseFirst = await HoldTheDeviceAsync(device);
+        var secondHold = QueueAHold(device);
+
+        device.AddChannel(ai0);                     // 1
+        for (var i = 0; i < 62; i++)
+        {
+            device.SetChannelOutputValue(dio, i % 2);   // 62 more
+        }
+
+        device.RemoveAllChannels();                 // 64: the first replay batch ends here
+        device.AddChannels([ai0]);                  // the second batch
+        var wait = device.WhenChannelChangesSentAsync();
+        Assert.False(wait.IsCompleted, "The changes went out at once, so nothing was parked.");
+
+        await releaseFirst();
+        await secondHold.Holding.WaitAsync(Patience);
+        Assert.False(ai0.IsActive, "The replay did not stop between the disable and the last enable.");
+        Assert.False(wait.IsCompleted, "The wait ended while the last enable of AI0 was still parked.");
+
+        await secondHold.Release();
+        await wait.WaitAsync(Patience);
+        Assert.True(ai0.IsActive);
+        Assert.True(SpinWait.SpinUntil(() => ai0.IsActive, Patience));
+        Assert.Equal("1", device.LastAdcMask());
+    }
+
+    /// <summary>
     /// Starts an exclusive operation that waits for the device behind whatever holds it now, and
     /// returns at once. <c>Holding</c> completes once it has the device; <c>Release</c> ends it.
     /// </summary>

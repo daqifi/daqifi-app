@@ -2789,10 +2789,11 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     private static readonly TimeSpan ParkedChannelChangeWindow = TimeSpan.FromMinutes(10);
 
     /// <summary>
-    /// The enabled state each Core channel was last asked for, while Core has not yet recorded it.
-    /// Guarded by itself, with <see cref="_channelChangesSent"/>.
+    /// For each Core channel, the enabled states that Core has yet to record, in send order. Each
+    /// entry is a real change: it differs from the entry before it, or from the recorded state for
+    /// the first entry. Guarded by itself, with <see cref="_channelChangesSent"/>.
     /// </summary>
-    private readonly Dictionary<Daqifi.Core.Channel.IChannel, bool> _channelChangesInFlight = [];
+    private readonly Dictionary<Daqifi.Core.Channel.IChannel, Queue<bool>> _channelChangesInFlight = [];
 
     /// <summary>
     /// Completes when <see cref="_channelChangesInFlight"/> becomes empty; null while it is empty.
@@ -2823,10 +2824,13 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// </summary>
     /// <remarks>
     /// <para>
-    /// A channel is waited for when it does not read the requested state yet. A channel that an
-    /// earlier request is still out for is waited for even when it reads the requested state: a
-    /// profile that keeps an active input parks "disable all" and then "enable" for that input, and
-    /// the input reads on until both have gone out (fourth and fifth reviews of PR #706).
+    /// A request is waited for when it changes the state that the channel will have once its
+    /// earlier requests go out: the last outstanding request, or the recorded state when none is
+    /// out. Core raises one <c>ChannelStateChanged</c> for each such change, in send order, and
+    /// nothing for a request that changes nothing. So a profile that keeps an active input, which
+    /// parks "disable all" and then "enable" for that input, waits for both (fourth and fifth
+    /// reviews of PR #706). And an earlier enable that reads the same as the last request does not
+    /// end the wait for that last request (review of PR #971).
     /// </para>
     /// <para>
     /// Called after the command, under the lock that <see cref="NoteChannelChangeSent"/> takes. So
@@ -2840,10 +2844,20 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         {
             foreach (var coreChannel in coreChannels)
             {
-                if (_channelChangesInFlight.ContainsKey(coreChannel) || coreChannel.IsEnabled != enabled)
+                _channelChangesInFlight.TryGetValue(coreChannel, out var outstanding);
+                var stateWhenSent = outstanding is { Count: > 0 } ? outstanding.Last() : coreChannel.IsEnabled;
+                if (stateWhenSent == enabled)
                 {
-                    _channelChangesInFlight[coreChannel] = enabled;
+                    continue;
                 }
+
+                if (outstanding == null)
+                {
+                    outstanding = new Queue<bool>();
+                    _channelChangesInFlight[coreChannel] = outstanding;
+                }
+
+                outstanding.Enqueue(enabled);
             }
 
             if (_channelChangesInFlight.Count > 0 && _channelChangesSent == null)
@@ -2857,13 +2871,23 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         }
     }
 
-    /// <summary>Core recorded <paramref name="coreChannel"/> as enabled or disabled.</summary>
+    /// <summary>
+    /// Core recorded <paramref name="coreChannel"/> as enabled or disabled: the oldest outstanding
+    /// request for that channel went out.
+    /// </summary>
     private void NoteChannelChangeSent(Daqifi.Core.Channel.IChannel coreChannel, bool isEnabled)
     {
         lock (_channelChangesInFlight)
         {
-            if (_channelChangesInFlight.TryGetValue(coreChannel, out var requested)
-                && requested == isEnabled
+            if (!_channelChangesInFlight.TryGetValue(coreChannel, out var outstanding)
+                || !outstanding.TryPeek(out var oldest)
+                || oldest != isEnabled)
+            {
+                return;
+            }
+
+            outstanding.Dequeue();
+            if (outstanding.Count == 0
                 && _channelChangesInFlight.Remove(coreChannel)
                 && _channelChangesInFlight.Count == 0)
             {
