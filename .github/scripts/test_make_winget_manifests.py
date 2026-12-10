@@ -153,6 +153,32 @@ err = raises(m.make_manifests, machine_arp, VERSION, URL, SHA, CODE)
 case("an installer-level AppsAndFeaturesEntries list is refused",
      err is not None and "machine installer has its own AppsAndFeaturesEntries" in err, str(err))
 
+# ---- excluded markets (the download host does not serve AF or RU) ----
+plain = m.make_manifests(TEMPLATE, VERSION, URL, SHA, CODE)[m.INSTALLER_FILE]
+case("no markets given: no Markets block", "Markets:" not in plain)
+marked = m.make_manifests(TEMPLATE, VERSION, URL, SHA, CODE, ("AF", "RU"))[m.INSTALLER_FILE]
+case("markets given: one top-level block that excludes AF and RU",
+     "\nMarkets:\n  ExcludedMarkets:\n  - AF\n  - RU\nInstallers:\n" in marked
+     and marked.count("Markets:") == 2, marked)
+case("markets given: only the Markets block is added",
+     marked.replace(m.markets_block(("AF", "RU")), "") == plain)
+case("markets given: both installers are still checked",
+     raises(m.check_installer_manifest, marked, VERSION, URL, SHA.upper(), CODE) is None)
+case("lower-case market is refused",
+     raises(m.make_manifests, TEMPLATE, VERSION, URL, SHA, CODE, ("ru",)) is not None)
+case("three-letter market is refused",
+     raises(m.make_manifests, TEMPLATE, VERSION, URL, SHA, CODE, ("RUS",)) is not None)
+case("duplicate market is refused",
+     raises(m.make_manifests, TEMPLATE, VERSION, URL, SHA, CODE, ("RU", "RU")) is not None)
+template_markets = mutated_template("Installers:\n", "Markets:\n  ExcludedMarkets:\n  - RU\nInstallers:\n")
+case("a template that already has Markets is refused",
+     raises(m.make_manifests, template_markets, VERSION, URL, SHA, CODE, ("AF", "RU")) is not None)
+installer_markets = mutated_template(
+    "  Scope: user\n", "  Scope: user\n  Markets:\n    AllowedMarkets:\n    - US\n")
+err = raises(m.make_manifests, installer_markets, VERSION, URL, SHA, CODE, ("AF", "RU"))
+case("an installer-level Markets block is refused",
+     err is not None and "user installer has its own Markets" in err, str(err))
+
 # ---- bad input values ----
 case("bad version is refused", raises(m.make_manifests, TEMPLATE, "v4.0.0", URL, SHA, CODE) is not None)
 case("non-https URL is refused",
@@ -169,6 +195,17 @@ folder = os.path.join(out, "manifests", "d", "DAQiFi", "DAQiFi", VERSION)
 case("CLI exits 0", run.returncode == 0, run.stderr)
 case("CLI prints the folder", run.stdout.strip() == folder, run.stdout)
 case("CLI writes three manifests", os.path.isdir(folder) and len(os.listdir(folder)) == 3)
+out_m = tempfile.mkdtemp()
+run_m = subprocess.run([sys.executable, SCRIPT, "--template", TEMPLATE, "--version", VERSION,
+                        "--url", URL, "--sha256", SHA, "--product-code", CODE, "--out", out_m,
+                        "--excluded-markets", "AF", "RU"],
+                       capture_output=True, text=True, check=False)
+written = ""
+if run_m.returncode == 0:
+    with open(os.path.join(run_m.stdout.strip(), m.INSTALLER_FILE), encoding="utf-8") as handle:
+        written = handle.read()
+case("CLI --excluded-markets writes the Markets block",
+     run_m.returncode == 0 and m.markets_block(("AF", "RU")) in written, run_m.stderr)
 bad = subprocess.run([sys.executable, SCRIPT, "--template", no_switch, "--version", VERSION,
                       "--url", URL, "--sha256", SHA, "--product-code", CODE, "--out", out],
                      capture_output=True, text=True, check=False)

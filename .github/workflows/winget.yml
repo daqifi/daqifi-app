@@ -27,6 +27,12 @@ name: WinGet
 # URL answers 404. Expect 10 to 17 minutes after publication; this workflow waits up to 30. The
 # host serves 4.0.2 and later only, so a run for v4.0.0 or v4.0.1 fails at the wait.
 #
+# The host does not serve two markets (HOST_EXCLUDED_MARKETS below). The manifests exclude them,
+# so WinGet does not offer an install or upgrade there that would fail at the download.
+#
+# A dry run by hand for a PRE-RELEASE uses the GitHub asset URL instead, because the host never
+# copies a pre-release. Such a run can only check the manifests; a pre-release is never submitted.
+#
 # What the submission needs, and why it skips without it:
 #
 #   - At least one version of DAQiFi.DAQiFi must already be in winget-pkgs. The first
@@ -75,6 +81,8 @@ jobs:
       # host refuses one.
       DOWNLOAD_BASE: https://downloads.daqifi.com/windows
       WAIT_MINUTES: 30
+      # Region codes the download host refuses (Afghanistan, Russia).
+      HOST_EXCLUDED_MARKETS: AF RU
     steps:
       # The manifest template comes from the default branch, so a fix to it applies to the next
       # release without re-tagging.
@@ -86,7 +94,8 @@ jobs:
         run: python3 .github/scripts/test_make_winget_manifests.py
 
       # The name and the digest come from the GitHub release. The file itself comes from the
-      # download host, because that is the URL winget will use.
+      # download host, because that is the URL winget will use. Only a pre-release dry run uses
+      # the GitHub URL (the guard below refuses a pre-release in any other run).
       - name: Find the release MSI
         id: msi
         env:
@@ -114,10 +123,19 @@ jobs:
             echo "::error::The release asset ${name} has no SHA-256 digest (got '${digest}'), so the downloaded file cannot be checked."
             exit 1
           fi
+          if [ "$(jq -r .prerelease <<<"${release}")" = "true" ]; then
+            source=github
+            url=$(jq -r --arg n "${name}" '.assets[] | select(.name == $n) | .browser_download_url' <<<"${release}")
+            echo "::notice::${TAG} is a pre-release, which the download host never copies. This dry run checks the manifests with the GitHub URL."
+          else
+            source=host
+            url="${DOWNLOAD_BASE}/${TAG#v}/${name}"
+          fi
           {
             echo "name=${name}"
             echo "sha256=${digest#sha256:}"
-            echo "url=${DOWNLOAD_BASE}/${TAG#v}/${name}"
+            echo "source=${source}"
+            echo "url=${url}"
           } >> "${GITHUB_OUTPUT}"
 
       # Poll the plain URL. Before the host copies the file it answers 404 with
@@ -129,8 +147,21 @@ jobs:
           URL: ${{ steps.msi.outputs.url }}
           NAME: ${{ steps.msi.outputs.name }}
           SHA256: ${{ steps.msi.outputs.sha256 }}
+          SOURCE: ${{ steps.msi.outputs.source }}
         run: |
           set -euo pipefail
+          path="${RUNNER_TEMP}/${NAME}"
+          # A pre-release dry run: the GitHub URL redirects to its storage, so follow it.
+          if [ "${SOURCE}" = "github" ]; then
+            curl -fsSL --retry 3 --max-time 600 -o "${path}" "${URL}"
+            sha=$(sha256sum "${path}" | cut -d' ' -f1)
+            if [ "${sha}" != "${SHA256}" ]; then
+              echo "::error::${URL} gave a file with SHA-256 ${sha}, but the release asset's digest is ${SHA256}."
+              exit 1
+            fi
+            echo "path=${path}" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
           deadline=$(( $(date +%s) + WAIT_MINUTES * 60 ))
           while :; do
             code=$(curl -sS -o /dev/null -w '%{http_code}' --head --max-time 30 "${URL}") || code=000
@@ -146,7 +177,6 @@ jobs:
             echo "${URL}: ${code}, waiting"
             sleep 60
           done
-          path="${RUNNER_TEMP}/${NAME}"
           curl -fsS --retry 3 --max-time 600 -o "${path}" "${URL}"
           sha=$(sha256sum "${path}" | cut -d' ' -f1)
           if [ "${sha}" != "${SHA256}" ]; then
@@ -176,12 +206,18 @@ jobs:
           URL: ${{ steps.msi.outputs.url }}
           SHA256: ${{ steps.msi.outputs.sha256 }}
           PRODUCT_CODE: ${{ steps.code.outputs.product-code }}
+          SOURCE: ${{ steps.msi.outputs.source }}
         run: |
           set -euo pipefail
+          markets=()
+          if [ "${SOURCE}" = "host" ]; then
+            read -r -a codes <<<"${HOST_EXCLUDED_MARKETS}"
+            markets=(--excluded-markets "${codes[@]}")
+          fi
           folder=$(python3 .github/scripts/make_winget_manifests.py \
             --template installer/winget/manifests/d/DAQiFi/DAQiFi/4.0.0-beta.1 \
             --version "${TAG#v}" --url "${URL}" --sha256 "${SHA256}" \
-            --product-code "${PRODUCT_CODE}" --out "${RUNNER_TEMP}/winget")
+            --product-code "${PRODUCT_CODE}" --out "${RUNNER_TEMP}/winget" "${markets[@]}")
           for file in "${folder}"/*.yaml; do
             echo "::group::$(basename "${file}")"
             cat "${file}"

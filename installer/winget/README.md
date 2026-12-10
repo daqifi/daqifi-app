@@ -36,6 +36,12 @@ flowchart LR
   minutes after publication. The WinGet workflow waits up to 30 minutes.
 - The URL refuses a query string (`?…`). Always use the plain URL.
 - The host does not serve Afghanistan or Russia. Leave those markets out of the Store listing.
+  The WinGet workflow adds `Markets: ExcludedMarkets: [AF, RU]` to the installer manifest
+  (`make_winget_manifests.py --excluded-markets`), so WinGet does not choose an installer on a PC
+  whose Windows region is one of them. `winget validate` accepts the field (winget v1.29.380,
+  2026-12-09).
+- A dry run by hand for a **pre-release** uses the GitHub asset URL, because the host never copies
+  a pre-release. It only checks the manifests; a pre-release is never submitted.
 - The limit is 512 MB per MSI. The 4.0.1 MSI is about 73 MB.
 - A stable release that has no Windows MSI on purpose (for example a Linux-only fix) must be put
   on the host's ignore list before it is published, or the host reports an error. Ask the

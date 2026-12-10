@@ -19,9 +19,14 @@ WindowsInstaller value, so WinGet reads that entry as an `exe` install. The item
 installed copy, or refuses to upgrade it with an MSI. These values are the same in every
 version, so the script does not change them; only the top-level ProductCode (the MSI's) does.
 
+With --excluded-markets, it adds a top-level `Markets: ExcludedMarkets:` list. WinGet then does
+not choose either installer on a PC whose Windows region is in that list. The release workflow
+passes the markets that the download host does not serve, so WinGet does not offer an install
+or upgrade there that would fail at the download.
+
 Usage:
   make_winget_manifests.py --template DIR --version 4.0.0 --url https://.../x.msi \
-      --sha256 HEX --product-code '{GUID}' --out ROOT
+      --sha256 HEX --product-code '{GUID}' --out ROOT [--excluded-markets AF RU]
 
 The manifests are written to ROOT/manifests/d/DAQiFi/DAQiFi/<version>/, the layout of
 microsoft/winget-pkgs. The script prints that folder on success.
@@ -45,6 +50,7 @@ ARP_INSTALLER_TYPE = "exe"
 
 VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$")
 SHA256_RE = re.compile(r"^[0-9A-F]{64}$")
+MARKET_RE = re.compile(r"^[A-Z]{2}$")
 GUID_RE = re.compile(r"^\{[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\}$")
 
 
@@ -130,6 +136,25 @@ def check_installer_manifest(text: str, version: str, url: str, sha256: str,
         raise ManifestError(f"PackageVersion is not {version}")
 
 
+def markets_block(excluded_markets: tuple[str, ...]) -> str:
+    """The top-level Markets block for these excluded markets."""
+    return "Markets:\n  ExcludedMarkets:\n" + "".join(f"  - {code}\n" for code in excluded_markets)
+
+
+def check_markets(text: str, excluded_markets: tuple[str, ...]) -> None:
+    """Fail unless the manifest excludes exactly these markets, at the top level only."""
+    top = re.findall(r"^Markets:", text, re.MULTILINE)
+    if excluded_markets:
+        if len(top) != 1 or markets_block(excluded_markets) not in text:
+            raise ManifestError(f"the top-level Markets block does not exclude exactly {list(excluded_markets)}")
+    elif top:
+        raise ManifestError("the manifest has a top-level Markets block, but no markets were given")
+    for entry in split_installers(text):
+        # An installer-level value replaces the top-level one for that installer.
+        if re.search(r"^\s*Markets:", entry, re.MULTILINE):
+            raise ManifestError(f"{_one(entry, 'Scope')} installer has its own Markets; keep it top-level only")
+
+
 def validate_inputs(version: str, url: str, sha256: str, product_code: str) -> tuple[str, str]:
     """Return the SHA-256 and ProductCode in upper case, or raise for a bad value."""
     if not VERSION_RE.match(version):
@@ -156,9 +181,15 @@ def _version_pattern(version: str) -> re.Pattern[str]:
 
 
 def make_manifests(template_dir: str, version: str, url: str, sha256: str,
-                   product_code: str) -> dict[str, str]:
+                   product_code: str, excluded_markets: tuple[str, ...] = ()) -> dict[str, str]:
     """Return {file name: text} for the new release, checked."""
     sha256, product_code = validate_inputs(version, url, sha256, product_code)
+    excluded_markets = tuple(excluded_markets)
+    for code in excluded_markets:
+        if not MARKET_RE.match(code):
+            raise ManifestError(f"market {code!r} is not a two-letter upper-case region code like RU")
+    if len(set(excluded_markets)) != len(excluded_markets):
+        raise ManifestError(f"the excluded markets {list(excluded_markets)} contain a duplicate")
     names = sorted(name for name in os.listdir(template_dir) if name.endswith(".yaml"))
     if INSTALLER_FILE not in names:
         raise ManifestError(f"{INSTALLER_FILE} is not in {template_dir}")
@@ -178,6 +209,7 @@ def make_manifests(template_dir: str, version: str, url: str, sha256: str,
     # The template must itself pass, so a hand edit that already lost a scope is caught here
     # and not blamed on the new release.
     check_installer_manifest(installer, old_version, old_url, old_sha, old_code)
+    check_markets(installer, ())
 
     result = {}
     for name, text in texts.items():
@@ -187,7 +219,15 @@ def make_manifests(template_dir: str, version: str, url: str, sha256: str,
         text = _version_pattern(old_version).sub(version, text)
         result[name] = text
 
+    if excluded_markets:
+        installer = result[INSTALLER_FILE]
+        if installer.count("\nInstallers:\n") != 1:
+            raise ManifestError("expected one top-level Installers: line in the installer manifest")
+        result[INSTALLER_FILE] = installer.replace(
+            "\nInstallers:\n", "\n" + markets_block(excluded_markets) + "Installers:\n")
+
     check_installer_manifest(result[INSTALLER_FILE], version, url, sha256, product_code)
+    check_markets(result[INSTALLER_FILE], excluded_markets)
     for name, text in result.items():
         if _field(text, "PackageVersion") != [version]:
             raise ManifestError(f"{name}: PackageVersion is not {version}")
@@ -207,10 +247,12 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--sha256", required=True)
     parser.add_argument("--product-code", required=True)
     parser.add_argument("--out", required=True)
+    parser.add_argument("--excluded-markets", nargs="*", default=[], metavar="CODE",
+                        help="two-letter region codes where WinGet must not choose an installer")
     args = parser.parse_args(argv)
     try:
         files = make_manifests(args.template, args.version, args.url, args.sha256,
-                               args.product_code)
+                               args.product_code, tuple(args.excluded_markets))
     except ManifestError as error:
         print(f"::error::WinGet manifests: {error}", file=sys.stderr)
         return 1
