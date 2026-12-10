@@ -2,8 +2,50 @@
 
 Package identifier: **`DAQiFi.DAQiFi`**. Tracked in #481.
 
-The package points at the MSI that the release workflow attaches to each GitHub Release
-(`DAQiFi-<version>-win-x64.msi`). Nothing extra is hosted.
+From 4.0.2 on, the package points at the MSI on DAQiFi's download host:
+
+    https://downloads.daqifi.com/windows/<version>/DAQiFi-<version>-win-x64.msi
+
+The Microsoft Store listing uses the same URL. The file is the same one that the release
+workflow attaches to the GitHub Release; the host copies it from there. A GitHub download URL is
+not used, because it redirects to a signed URL that expires, and the Store refuses a URL that
+redirects. The first submission, 4.0.1, still points at its GitHub URL, because the host does not
+serve 4.0.1.
+
+How the download host works (it is not part of this repository):
+
+```mermaid
+flowchart LR
+  A[Release workflow<br/>makes a draft] --> B[A person publishes<br/>a stable release]
+  B --> C[Download host reads<br/>the public releases]
+  C --> D{Unchanged for<br/>10 minutes?}
+  D -- no --> C
+  D -- yes --> E[Copy the MSI,<br/>check the digest]
+  E --> F[Serve it at its URL,<br/>for good]
+  B --> G[WinGet workflow waits<br/>for 200 on the URL]
+  F --> G
+  G --> H[Manifests use the URL<br/>and the digest]
+```
+
+- It reads only **stable** releases with a `vX.Y.Z` tag. Drafts and prereleases are never
+  copied.
+- It copies only an asset named `DAQiFi-<version>-win-<arch>.msi`.
+- It copies each version **once**, from the first complete release that has not changed for 10
+  minutes. The file never changes and is never removed. To replace a bad MSI, ship a new version.
+- Before the copy, the URL answers 404 with `Cache-Control: no-store`. Expect the file 10 to 17
+  minutes after publication. The WinGet workflow waits up to 30 minutes.
+- The URL refuses a query string (`?…`). Always use the plain URL.
+- The host does not serve Afghanistan or Russia. Leave those markets out of the Store listing.
+  The WinGet workflow adds `Markets: ExcludedMarkets: [AF, RU]` to the installer manifest
+  (`make_winget_manifests.py --excluded-markets`), so WinGet does not choose an installer on a PC
+  whose Windows region is one of them. `winget validate` accepts the field (winget v1.29.380,
+  2026-12-09).
+- A dry run by hand for a **pre-release** uses the GitHub asset URL, because the host never copies
+  a pre-release. It only checks the manifests; a pre-release is never submitted.
+- The limit is 512 MB per MSI. The 4.0.1 MSI is about 73 MB.
+- A stable release that has no Windows MSI on purpose (for example a Linux-only fix) must be put
+  on the host's ignore list before it is published, or the host reports an error. Ask the
+  person who runs the host.
 
 ## What is in this folder
 
@@ -169,6 +211,9 @@ flowchart LR
    and checks the manifests and prints them in the log. To make them locally instead:
    `python3 .github/scripts/make_winget_manifests.py --template <this folder's 4.0.0-beta.1>
    --version <version> --url <MSI URL> --sha256 <hash> --product-code <code> --out <dir>`.
+   For a `downloads.daqifi.com` URL (4.0.2 and later), add `--excluded-markets AF RU`, as the
+   workflow does: the host refuses those markets, and the URL check in step 4 cannot show that
+   the `Markets` block is missing. The 4.0.1 command, with its GitHub URL, had no markets.
    The SHA-256 is the release asset's digest
    (`gh api repos/daqifi/daqifi-app/releases/tags/<tag> --jq '.assets[] | select(.name|endswith(".msi")) | .digest | ltrimstr("sha256:")'`; the script
    also accepts the value with its `sha256:` prefix).
@@ -192,6 +237,10 @@ flowchart LR
    `KOMAC_FORK_OWNER` first: without it, Komac uses the fork of your own account.
    - PowerShell: `$env:KOMAC_FORK_OWNER = 'daqifi'`, then `komac submit <new folder>`.
    - Bash: `KOMAC_FORK_OWNER=daqifi komac submit <new folder>`.
+
+   For 4.0.2 and later, use the download host URL (see the top of this file), not the GitHub
+   URL. Before you submit, check that `curl -sI <URL>` answers `200` with no `Location:` header,
+   and that the installer manifest has `Markets:` with `ExcludedMarkets:` `AF` and `RU`.
 
    Or add the folder to the fork by hand under `manifests/d/DAQiFi/DAQiFi/<version>/` and open
    the pull request.
