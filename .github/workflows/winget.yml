@@ -17,6 +17,16 @@ name: WinGet
 # both installers (Scope machine with ALLUSERS=1, Scope user). Komac then only submits that
 # folder (`komac submit`), without changing it.
 #
+# Where winget downloads the MSI: https://downloads.daqifi.com/windows/<version>/<file>.msi, not
+# the GitHub release asset. A GitHub download URL redirects to a signed URL that expires, and the
+# Microsoft Store refuses a URL that redirects. So the Store listing and winget share one URL on
+# our own domain. The download host is not part of this repository. It reads the public releases
+# by itself: when a STABLE release (tag vX.Y.Z) has not changed for 10 minutes, it copies the
+# release's DAQiFi-<version>-win-<arch>.msi, checks it against the asset's GitHub digest, and
+# serves it from then on. A version is copied once and never changes or goes away. Until then the
+# URL answers 404. Expect 10 to 17 minutes after publication; this workflow waits up to 30. The
+# host serves 4.0.2 and later only, so a run for v4.0.0 or v4.0.1 fails at the wait.
+#
 # What the submission needs, and why it skips without it:
 #
 #   - At least one version of DAQiFi.DAQiFi must already be in winget-pkgs. The first
@@ -61,6 +71,10 @@ jobs:
       # The owner of the winget-pkgs fork. Komac reads this in place of the token's own login
       # (src/github/graphql/get_current_user.rs at v2.17.2).
       KOMAC_FORK_OWNER: daqifi
+      # The MSI's public URL is ${DOWNLOAD_BASE}/<version>/<file name>. No query string: the
+      # host refuses one.
+      DOWNLOAD_BASE: https://downloads.daqifi.com/windows
+      WAIT_MINUTES: 30
     steps:
       # The manifest template comes from the default branch, so a fix to it applies to the next
       # release without re-tagging.
@@ -71,6 +85,8 @@ jobs:
       - name: Self-test the manifest script
         run: python3 .github/scripts/test_make_winget_manifests.py
 
+      # The name and the digest come from the GitHub release. The file itself comes from the
+      # download host, because that is the URL winget will use.
       - name: Find the release MSI
         id: msi
         env:
@@ -88,24 +104,62 @@ jobs:
             exit 1
           fi
           name="${assets[0]}"
-          url=$(jq -r --arg n "${name}" '.assets[] | select(.name == $n) | .browser_download_url' <<<"${release}")
+          # The download host copies only this exact name.
+          if [ "${name}" != "DAQiFi-${TAG#v}-win-x64.msi" ]; then
+            echo "::error::The MSI is named ${name}, but the download host copies only DAQiFi-${TAG#v}-win-x64.msi."
+            exit 1
+          fi
           digest=$(jq -r --arg n "${name}" '.assets[] | select(.name == $n) | .digest // ""' <<<"${release}")
-          curl -fsSL --retry 3 -o "${RUNNER_TEMP}/${name}" "${url}"
-          sha=$(sha256sum "${RUNNER_TEMP}/${name}" | cut -d' ' -f1)
-          if [ -n "${digest}" ] && [ "${digest}" != "sha256:${sha}" ]; then
-            echo "::error::Downloaded ${name} has SHA-256 ${sha}, but the release says ${digest}."
+          if [[ ! "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::The release asset ${name} has no SHA-256 digest (got '${digest}'), so the downloaded file cannot be checked."
             exit 1
           fi
           {
-            echo "path=${RUNNER_TEMP}/${name}"
-            echo "url=${url}"
-            echo "sha256=${sha}"
+            echo "name=${name}"
+            echo "sha256=${digest#sha256:}"
+            echo "url=${DOWNLOAD_BASE}/${TAG#v}/${name}"
           } >> "${GITHUB_OUTPUT}"
+
+      # Poll the plain URL. Before the host copies the file it answers 404 with
+      # "Cache-Control: no-store", so polling leaves no stale 404 in the CDN. A redirect fails at
+      # once: winget would follow it, but the Microsoft Store refuses the URL.
+      - name: Wait for the MSI on the download host
+        id: download
+        env:
+          URL: ${{ steps.msi.outputs.url }}
+          NAME: ${{ steps.msi.outputs.name }}
+          SHA256: ${{ steps.msi.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          deadline=$(( $(date +%s) + WAIT_MINUTES * 60 ))
+          while :; do
+            code=$(curl -sS -o /dev/null -w '%{http_code}' --head --max-time 30 "${URL}") || code=000
+            case "${code}" in
+              200) break ;;
+              3??) echo "::error::${URL} answered ${code} (a redirect). The Microsoft Store refuses a URL that redirects."
+                   exit 1 ;;
+            esac
+            if [ "$(date +%s)" -ge "${deadline}" ]; then
+              echo "::error::${URL} still answers ${code} after ${WAIT_MINUTES} minutes. The download host publishes a stable release about 10 to 17 minutes after it stops changing; see the top of this file."
+              exit 1
+            fi
+            echo "${URL}: ${code}, waiting"
+            sleep 60
+          done
+          path="${RUNNER_TEMP}/${NAME}"
+          curl -fsS --retry 3 --max-time 600 -o "${path}" "${URL}"
+          sha=$(sha256sum "${path}" | cut -d' ' -f1)
+          if [ "${sha}" != "${SHA256}" ]; then
+            echo "::error::${URL} serves a file with SHA-256 ${sha}, but the GitHub release asset's digest is ${SHA256}."
+            exit 1
+          fi
+          echo "${URL}: 200, SHA-256 matches the release asset"
+          echo "path=${path}" >> "${GITHUB_OUTPUT}"
 
       - name: Read the MSI ProductCode
         id: code
         env:
-          MSI: ${{ steps.msi.outputs.path }}
+          MSI: ${{ steps.download.outputs.path }}
         run: |
           set -euo pipefail
           sudo apt-get install -y -qq msitools >/dev/null

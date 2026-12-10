@@ -51,7 +51,10 @@ name: Release
 # job fails, and attaches nothing, when a signing secret is missing.
 #
 # When a stable (not pre-release) release is published, winget.yml sends its MSI to the
-# WinGet community repository (#481).
+# WinGet community repository (#481). From 4.0.2 on, DAQiFi's download host also copies that
+# MSI to https://downloads.daqifi.com/windows/<version>/DAQiFi-<version>-win-x64.msi, the URL
+# that winget and the Microsoft Store use. The host copies each version once and only by that
+# file name, so keep the name (see installer/winget/README.md).
 #
 # Pack identity is permanent once shipped. packId Daqifi.App decides the install folder
 # (Program Files\Daqifi.App) and the updater's identity; changing it later strands every

@@ -22,7 +22,7 @@ It does not repeat what is already written down:
 | **Linux** | AppImage + update package, unsigned by design. Full path. |
 | **macOS** | Zip of `DAQiFi.app` + update package for Apple silicon (`osx-arm64`) and Intel (`osx-x64`), signed with the Developer ID Application certificate and notarized (#350). No `.pkg` installer: that needs a Developer ID Installer certificate, which does not exist. The update from one tagged macOS release to the next is **not tested yet**. |
 | **Android / iOS** | Out of scope by store policy — see #341. |
-| **WinGet** | Manifests are built and checked on every stable release. The workflow opens the winget-pkgs pull request whenever `WINGET_TOKEN` exists; without it the job writes a notice and succeeds. The workflow does **not** check that `DAQiFi.DAQiFi` is already in winget-pkgs, so the order is an operator step: leave `WINGET_TOKEN` unset until the first submission, made by hand, is merged. |
+| **WinGet** | Manifests are built and checked on every stable release, with the MSI from `downloads.daqifi.com` (4.0.2 and later), after a wait of up to 30 minutes for the host to copy it. The workflow opens the winget-pkgs pull request whenever `WINGET_TOKEN` exists; without it the job writes a notice and succeeds. The workflow does **not** check that `DAQiFi.DAQiFi` is already in winget-pkgs, so the order is an operator step: leave `WINGET_TOKEN` unset until the first submission, made by hand, is merged. |
 
 ## One-time state, and who holds it
 
@@ -223,6 +223,14 @@ from having nothing to offer.
 
 The draft's notes say "Notes to follow" — replace them. Publishing a **stable** release fires
 the WinGet workflow; publishing a prerelease does not.
+
+Publishing a stable release is final for the Windows MSI. About 10 to 17 minutes later, the
+download host copies it to `https://downloads.daqifi.com/windows/<version>/DAQiFi-<version>-win-x64.msi`,
+and that file never changes, even if the release's MSI is replaced later. So publish only when the
+MSI is the one to ship. The WinGet workflow waits for that URL to answer 200 and fails after 30
+minutes. Give the Microsoft Store the same URL, and only after it answers 200. A stable release
+with no Windows MSI on purpose must first go on the host's ignore list (see
+[`../installer/winget/README.md`](../installer/winget/README.md)).
 
 Then the two rows of `RUNBOOK-updates.md` that only a published release can exercise (rows 2
 and 10). Start them from an installed version that is **eligible** for the new release:

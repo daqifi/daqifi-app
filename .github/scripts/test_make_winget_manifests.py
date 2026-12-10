@@ -27,7 +27,7 @@ sys.path.insert(0, HERE)
 import make_winget_manifests as m  # noqa: E402
 
 VERSION = "4.0.0"
-URL = "https://github.com/daqifi/daqifi-app/releases/download/v4.0.0/DAQiFi-4.0.0-win-x64.msi"
+URL = "https://downloads.daqifi.com/windows/4.0.0/DAQiFi-4.0.0-win-x64.msi"
 SHA = "ab" * 32
 CODE = "{11111111-2222-3333-4444-555555555555}"
 
