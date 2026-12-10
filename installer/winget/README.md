@@ -211,6 +211,9 @@ flowchart LR
    and checks the manifests and prints them in the log. To make them locally instead:
    `python3 .github/scripts/make_winget_manifests.py --template <this folder's 4.0.0-beta.1>
    --version <version> --url <MSI URL> --sha256 <hash> --product-code <code> --out <dir>`.
+   For a `downloads.daqifi.com` URL (4.0.2 and later), add `--excluded-markets AF RU`, as the
+   workflow does: the host refuses those markets, and the URL check in step 4 cannot show that
+   the `Markets` block is missing. The 4.0.1 command, with its GitHub URL, had no markets.
    The SHA-256 is the release asset's digest
    (`gh api repos/daqifi/daqifi-app/releases/tags/<tag> --jq '.assets[] | select(.name|endswith(".msi")) | .digest | ltrimstr("sha256:")'`; the script
    also accepts the value with its `sha256:` prefix).
@@ -236,7 +239,8 @@ flowchart LR
    - Bash: `KOMAC_FORK_OWNER=daqifi komac submit <new folder>`.
 
    For 4.0.2 and later, use the download host URL (see the top of this file), not the GitHub
-   URL. Before you submit, check that `curl -sI <URL>` answers `200` with no `Location:` header.
+   URL. Before you submit, check that `curl -sI <URL>` answers `200` with no `Location:` header,
+   and that the installer manifest has `Markets:` with `ExcludedMarkets:` `AF` and `RU`.
 
    Or add the folder to the fork by hand under `manifests/d/DAQiFi/DAQiFi/<version>/` and open
    the pull request.
