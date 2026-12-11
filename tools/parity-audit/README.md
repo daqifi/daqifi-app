@@ -415,7 +415,7 @@ injected stub `IFirmwareDownloadService`, which makes the picture a picture of a
 The Logged Data pane has two tabs, and until #280 the manifest only ever saw the first one.
 `desktop-2-loggeddata` photographs the pane as it opens — on **APP LOGS** — and nothing
 switched away, so `DeviceLogsView.axaml` and the **five** empty states it carries were
-outside the gate entirely: `NO FILES`, `NO DEVICE`, `NO SD CARD`, `DEVICE BUSY`,
+outside the gate entirely: `NO FILES`, `NO DEVICE CONNECTED`, `NO SD CARD`, `DEVICE BUSY`,
 `SD CARD ERROR`. `mobile-{portrait,landscape}-3-storage` are not cover for it either — those
 render `Views/Mobile/DeviceLogsMobileView.axaml`, a different file with its own markup.
 
@@ -562,6 +562,17 @@ places that are checked against reality on every run. `./run.sh --check-baseline
 captures once and verifies against the one for the current host, failing on a changed
 screen, a missing one, and one the baseline does not list (`shasum -c` only checks the
 names it was given, so the extra-file direction is checked separately).
+
+Nine screens were re-recorded 2026-12-11 (macOS 26.5, Apple silicon, .NET SDK 10.0.303) for the
+desktop empty states (#988), on top of the #986 manifest below. With no device, Channels, Devices
+and DEVICE LOGS say `NO DEVICE CONNECTED`, "over USB or WiFi", and have a `CONNECT A DEVICE` button
+(Channels had none, Devices said `+ ADD DEVICE`). Profiles shows one `+ ADD PROFILE`, not two. DEVICE
+LOGS hides its empty device row with no device, and its neutral empty states put the icon in the
+round badge the other panes use: `desktop-3/4/5` and `desktop-min-3/4/5`, and `devicelogs-1` to `-3`
+(`-4` busy and `-5` error keep their own colored icons). The other thirty-one hashes did not move.
+Three `--determinism` runs agreed on all forty, and the hashes are from run 1. The same runs check
+that the Channels and DEVICE LOGS buttons get the shell's `ShowConnectionDialogCommand` from the
+window (`RequireOpensConnectionDialog`).
 
 Eight screens were re-recorded 2026-12-11 (macOS 26.5, Apple silicon, .NET SDK 10.0.303) for the
 desktop wording (#986). The Logged Data segments read `ON THIS COMPUTER` and `ON THE DEVICE`

@@ -1182,16 +1182,18 @@
                             HorizontalAlignment="Center"
                             VerticalAlignment="Center"/>
                 </Border>
-                <TextBlock Text="NO DEVICES CONNECTED"
+                <TextBlock Text="NO DEVICE CONNECTED"
                            Classes="emptyTitle"
                            Margin="0,0,0,10"/>
                 <TextBlock Text="Connect a DAQiFi device over USB or WiFi to get started."
                            Classes="emptyBody"
                            Margin="0,0,0,20"/>
+                <!-- CONNECT A DEVICE, as in every empty state with no device (#988). The footer
+                     keeps + ADD DEVICE, because there it adds to the devices in the list. -->
                 <Button Theme="{StaticResource AccentPillButton}"
                         AutomationProperties.AutomationId="AddDeviceButtonEmpty"
-                        Content="+ ADD DEVICE"
-                        ToolTip.Tip="{OnPlatform 'Add device (Ctrl+Shift+N)', macOS='Add device (⇧⌘N)'}"
+                        Content="CONNECT A DEVICE"
+                        ToolTip.Tip="{OnPlatform 'Connect a device (Ctrl+Shift+N)', macOS='Connect a device (⇧⌘N)'}"
                         HorizontalAlignment="Center"
                         Command="{Binding AddDeviceCommand}"/>
             </StackPanel>
