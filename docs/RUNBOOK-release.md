@@ -228,7 +228,11 @@ Publishing a stable release is final for the Windows MSI. About 10 to 17 minutes
 download host copies it to `https://downloads.daqifi.com/windows/<version>/DAQiFi-<version>-win-x64.msi`,
 and that file never changes, even if the release's MSI is replaced later. So publish only when the
 MSI is the one to ship. The WinGet workflow waits for that URL to answer 200 and fails after 30
-minutes. Give the Microsoft Store the same URL, and only after it answers 200. A stable release
+minutes. Give the Microsoft Store the same URL, and only after it answers 200. The Store does not
+take a new version by itself: it keeps installing the version in the last submission, and that
+copy then updates itself. To change it, make a new Partner Center submission with the new URLs
+and let package validation finish ([`../store/microsoft-store-listing.md`](../store/microsoft-store-listing.md)).
+A stable release
 with no Windows MSI on purpose must first go on the host's ignore list (see
 [`../installer/winget/README.md`](../installer/winget/README.md)).
 
