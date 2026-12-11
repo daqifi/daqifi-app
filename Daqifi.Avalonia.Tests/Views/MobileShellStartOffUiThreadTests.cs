@@ -394,6 +394,10 @@ public sealed class MobileShellStartOffUiThreadTests : IDisposable
             return null;
         }
 
+        public void RecordStreamingRate(Daqifi.Desktop.Device.IStreamingDevice device)
+        {
+        }
+
         public Task<RecordingResult> StopAsync()
         {
             Stops++;

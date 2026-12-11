@@ -503,6 +503,57 @@ public partial class LoggingManager : ObservableObject
     }
 
     /// <summary>
+    /// Stores, for the open session, the rate that each of <paramref name="devices"/> streams at now
+    /// (#980). Call it after the devices started. Does nothing when no session is open.
+    /// </summary>
+    /// <remarks>
+    /// The session row is saved before any device starts, so that the first sample has a session.
+    /// But each device lowers its rate during its start to what its enabled channels can sustain
+    /// (<c>AbstractStreamingDevice.HoldRateToCurrentConfigurationCap</c>), so the row held the rate
+    /// the user asked for: 22000 Hz for a recording made at 3518 Hz. Logged Data shows the stored
+    /// rate. Only a rate that changed is written. Runs on any thread, and never throws: the
+    /// recording goes on with the first rate if the write fails.
+    /// </remarks>
+    internal void RecordStreamingRates(IEnumerable<IStreamingDevice> devices)
+    {
+        LoggingSession session;
+        lock (_sessionGate)
+        {
+            if (!_hasActiveApplicationSession)
+            {
+                return;
+            }
+
+            session = Session;
+        }
+
+        try
+        {
+            var rates = devices.ToList();
+            using var context = _loggingContext.CreateDbContext();
+            foreach (var metadata in session.DeviceMetadata.ToList())
+            {
+                var device = rates.FirstOrDefault(d => string.Equals(
+                    d.DeviceSerialNo ?? string.Empty, metadata.DeviceSerialNo, StringComparison.Ordinal));
+                if (device is null || device.StreamingFrequency == metadata.SamplingFrequencyHz)
+                {
+                    continue;
+                }
+
+                var rate = device.StreamingFrequency;
+                context.SessionDeviceMetadata
+                    .Where(m => m.LoggingSessionID == session.ID && m.DeviceSerialNo == metadata.DeviceSerialNo)
+                    .ExecuteUpdate(setters => setters.SetProperty(m => m.SamplingFrequencyHz, rate));
+                metadata.SamplingFrequencyHz = rate;
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Warning(ex, $"Could not store the streaming rates of session {session.ID}.");
+        }
+    }
+
+    /// <summary>
     /// Saves a new session row and its device metadata. It only reads this object (the subscribed
     /// channels, a snapshot) and sets nothing on it, so it can run on any thread. It never throws.
     /// </summary>
