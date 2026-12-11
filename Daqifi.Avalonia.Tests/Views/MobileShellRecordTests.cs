@@ -646,7 +646,7 @@ public sealed class MobileShellRecordTests : IDisposable
     {
         const string view = "Daqifi.Avalonia/Views/MobileShellView.axaml";
 
-        BindingFacts.AssertBinds(view, "<Grid IsVisible=\"{Binding IsStreaming}\"");
+        BindingFacts.AssertBinds(view, "<Grid Classes=\"rateRow\" IsVisible=\"{Binding IsStreaming}\"");
         BindingFacts.AssertBinds(view, "IsEnabled=\"{Binding !IsRecording}\"");
         Assert.Contains("Stop recording to change the rate.", BindingFacts.Source(view), StringComparison.Ordinal);
     }
