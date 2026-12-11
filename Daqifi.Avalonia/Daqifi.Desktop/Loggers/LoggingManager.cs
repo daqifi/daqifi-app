@@ -1445,13 +1445,54 @@ public partial class LoggingManager : ObservableObject
     public ObservableCollection<LoggingSession> GetLoggingSessionsSnapshot()
     {
         using var context = _loggingContext.CreateDbContext();
-        return new ObservableCollection<LoggingSession>(
-            context.Sessions
-                .AsNoTracking()
-                .Include(session => session.DeviceMetadata)
-                .Where(session => context.Samples.Any(sample => sample.LoggingSessionID == session.ID))
-                .OrderBy(session => session.ID)
-                .ToList());
+        var sessions = context.Sessions
+            .AsNoTracking()
+            .Include(session => session.DeviceMetadata)
+            .Where(session => context.Samples.Any(sample => sample.LoggingSessionID == session.ID))
+            .OrderBy(session => session.ID)
+            .ToList();
+
+        // The first and the last sample time of each session, for the phone's DURATION chip (#1008).
+        // Each MIN and MAX is one seek on IX_Samples_SessionTime (LoggingSessionID, TimestampTicks),
+        // so the cost grows with the number of sessions, not of samples. A value no DateTime can
+        // hold is left out, as the plot leaves it out (#237).
+        long lowest = DateTime.MinValue.Ticks, highest = DateTime.MaxValue.Ticks;
+        var bounds = context.Sessions
+            .Select(session => new
+            {
+                session.ID,
+                First = context.Samples
+                    .Where(s => s.LoggingSessionID == session.ID && s.TimestampTicks >= lowest && s.TimestampTicks <= highest)
+                    .Min(s => (long?)s.TimestampTicks),
+                Last = context.Samples
+                    .Where(s => s.LoggingSessionID == session.ID && s.TimestampTicks >= lowest && s.TimestampTicks <= highest)
+                    .Max(s => (long?)s.TimestampTicks),
+            })
+            .ToDictionary(b => b.ID);
+
+        var recording = RecordingSessionId();
+        foreach (var session in sessions)
+        {
+            if (recording != null && session.RecordingId == recording)
+            {
+                session.IsRecording = true;
+            }
+            else if (bounds.TryGetValue(session.ID, out var b) && b.First is { } first && b.Last is { } last)
+            {
+                session.Duration = TimeSpan.FromTicks(last - first);
+            }
+        }
+
+        return new ObservableCollection<LoggingSession>(sessions);
+    }
+
+    /// <summary>The identity of the session open now, or null when no session is open.</summary>
+    private Guid? RecordingSessionId()
+    {
+        lock (_sessionGate)
+        {
+            return _hasActiveApplicationSession ? Session?.RecordingId : null;
+        }
     }
 
     /// <summary>

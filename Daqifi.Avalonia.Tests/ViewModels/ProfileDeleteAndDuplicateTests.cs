@@ -146,6 +146,27 @@ public sealed class ProfileDeleteAndDuplicateTests : IDisposable
     }
 
     /// <summary>
+    /// #1008: the refusal says to deactivate the profile. Once the user does, the banner must go: it
+    /// used to stay above a button that already read ACTIVATE PROFILE.
+    /// </summary>
+    [Fact]
+    public async Task Deactivating_the_profile_clears_the_delete_refusal()
+    {
+        var profile = Saved("Bench rig");
+        profile.IsProfileActive = true;
+        var pane = Pane();
+        pane.OpenEditDrawerCommand.Execute(profile);
+        await pane.DeleteProfileCommand.ExecuteAsync(profile);
+        Assert.Equal("Deactivate 'Bench rig' before you delete it.", pane.DrawerError);
+
+        await pane.ActivateProfileCommand.ExecuteAsync(profile);
+
+        Assert.False(profile.IsProfileActive);
+        Assert.False(pane.HasDrawerError);
+        Assert.True(pane.IsDrawerOpen);
+    }
+
+    /// <summary>
     /// A delete clears the subscribed channel list, so it stays refused while ANY profile is active.
     /// The message used to tell the user to deactivate "the profile" — the one open in the drawer,
     /// which was not active at all.

@@ -370,6 +370,102 @@ public sealed class StreamPreviewTests : IDisposable
         Assert.Equal((0, 0), Rows());
     }
 
+    #region The phone's session list (#1008)
+    private static readonly long Nine = new DateTime(2026, 12, 11, 9, 0, 0, DateTimeKind.Utc).Ticks;
+
+    /// <summary>
+    /// The session that records now says RECORDING: its count is written at the stop and its
+    /// duration still grows. After the stop the same row shows its duration.
+    /// </summary>
+    [Fact]
+    public void The_session_list_marks_the_recording_session_then_gives_it_its_duration()
+    {
+        _manager.Active = true;
+        Sample(1, Nine);
+        Sample(2, Nine + TimeSpan.FromSeconds(83).Ticks);
+        Rows();
+
+        var recording = Assert.Single(_manager.GetLoggingSessionsSnapshot());
+        Assert.True(recording.IsRecording);
+        Assert.False(recording.HasDurationDisplay);
+
+        _manager.Active = false;
+
+        var saved = Assert.Single(_manager.GetLoggingSessionsSnapshot());
+        Assert.False(saved.IsRecording);
+        Assert.Equal(TimeSpan.FromSeconds(83), saved.Duration);
+        Assert.Equal("1:23", saved.DurationDisplay);
+    }
+
+    /// <summary>A preview opens no session, so no saved session reads as recording during one.</summary>
+    [Fact]
+    public void A_preview_marks_no_session_as_recording()
+    {
+        _manager.Active = true;
+        Sample(1, Nine);
+        Sample(2, Nine + TimeSpan.FromSeconds(5).Ticks);
+        _manager.Active = false;
+        StartPreview();
+        Sample(3);
+        Rows();
+
+        var saved = Assert.Single(_manager.GetLoggingSessionsSnapshot());
+        Assert.False(saved.IsRecording);
+        Assert.Equal(TimeSpan.FromSeconds(5), saved.Duration);
+    }
+
+    /// <summary>A stored tick value no DateTime can hold is left out of the duration, as the plot leaves it out (#237).</summary>
+    [Fact]
+    public void The_duration_leaves_out_a_tick_value_no_date_can_hold()
+    {
+        using (var context = _contexts.CreateDbContext())
+        {
+            context.Sessions.Add(new LoggingSession(7, "Damaged") { SampleCount = 3 });
+            foreach (var ticks in new[] { -1L, Nine, Nine + TimeSpan.FromMinutes(12).Ticks + TimeSpan.FromSeconds(5).Ticks, long.MaxValue })
+            {
+                context.Samples.Add(new DataSample
+                {
+                    LoggingSessionID = 7, DeviceName = "Nq1", DeviceSerialNo = Serial, ChannelName = "AI0",
+                    Color = "#FF0000", Type = ChannelType.Analog, Value = 1, TimestampTicks = ticks,
+                });
+            }
+            context.SaveChanges();
+        }
+
+        var session = Assert.Single(_manager.GetLoggingSessionsSnapshot());
+        Assert.Equal("12:05", session.DurationDisplay);
+    }
+
+    [Theory]
+    [InlineData(0L, "0:00")]
+    [InlineData(42L, "0:42")]
+    [InlineData(725L, "12:05")]
+    [InlineData(3723L, "1:02:03")]
+    [InlineData(90000L, "25:00:00")]
+    public void The_duration_reads_as_minutes_and_seconds_with_hours_when_there_are_any(long seconds, string expected) =>
+        Assert.Equal(expected, new LoggingSession { Duration = TimeSpan.FromSeconds(seconds) }.DurationDisplay);
+
+    [Fact]
+    public void A_session_with_no_duration_shows_no_chip()
+    {
+        var session = new LoggingSession();
+        Assert.False(session.HasDurationDisplay);
+        Assert.Equal(string.Empty, session.DurationDisplay);
+    }
+
+    private void Sample(double value, long ticks) =>
+        _channel.Publish(new DataSample
+        {
+            Value = value,
+            TimestampTicks = ticks,
+            DeviceName = "Nq1",
+            ChannelName = _channel.Name,
+            DeviceSerialNo = Serial,
+            Color = "#FF0000",
+            Type = ChannelType.Analog,
+        });
+    #endregion
+
     /// <summary>
     /// Waits until every session row that has samples also has its saved count. Read from SQLite,
     /// not from <see cref="LoggingManager.IsSavingSession"/>: the finalisation writes the count and
