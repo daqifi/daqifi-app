@@ -348,9 +348,15 @@ public class DeviceLogsViewBindingTests
     /// 43 since issue #334 added each row's CSV button: its command and its parameter, in the same
     /// scopes as the IMPORT button's two.
     /// </para>
+    ///
+    /// <para>
+    /// 45 since issue #988 gated the device row on a device in the list, and gave the NO DEVICE
+    /// CONNECTED state a CONNECT A DEVICE button whose command is the window's (cast to
+    /// <c>DaqifiViewModel</c>, which the compiler checks).
+    /// </para>
     /// </summary>
     [Fact]
-    public void All_forty_three_bindings_are_compile_checked()
+    public void All_forty_five_bindings_are_compile_checked()
     {
         var root = Root();
         var attributeBindings = root.DescendantsAndSelf()
@@ -358,14 +364,14 @@ public class DeviceLogsViewBindingTests
             .Count(attribute => attribute.Value.TrimStart().StartsWith("{Binding", StringComparison.Ordinal));
         var elementBindings = root.Descendants().Count(element => element.Name.LocalName == "Binding");
 
-        Assert.Equal(43, attributeBindings + elementBindings);
+        Assert.Equal(45, attributeBindings + elementBindings);
     }
 
     /// <summary>
     /// The hole the two tests above leave between them, found by Qodo on this PR and confirmed by
     /// measurement: <c>x:CompileBindings</c> is <b>inherited and overridable per subtree</b>, and
     /// neither guard looks below the root. <see cref="The_view_declares_its_data_type"/> reads the
-    /// root attribute only, and <see cref="All_forty_three_bindings_are_compile_checked"/> counts
+    /// root attribute only, and <see cref="All_forty_five_bindings_are_compile_checked"/> counts
     /// binding text, which an opted-out binding still contributes to.
     ///
     /// <para>

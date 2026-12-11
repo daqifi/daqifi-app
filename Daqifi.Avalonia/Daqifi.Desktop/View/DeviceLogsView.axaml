@@ -214,8 +214,11 @@
 
     <Grid Background="{StaticResource Surface}" RowDefinitions="Auto,Auto,*">
 
-        <!-- Device selector row -->
-        <Grid Grid.Row="0" Margin="20,16,20,8" ColumnDefinitions="Auto,*,Auto,Auto">
+        <!-- Device selector row. Hidden with no device (#988): an empty picker and two
+             buttons that do nothing sat above the NO DEVICE CONNECTED state. -->
+        <Grid Grid.Row="0" Margin="20,16,20,8" ColumnDefinitions="Auto,*,Auto,Auto"
+              AutomationProperties.AutomationId="DeviceLogsDeviceRow"
+              IsVisible="{Binding !!ConnectedDevices.Count}">
 
             <TextBlock Grid.Column="0"
                        Text="DEVICE"
@@ -309,16 +312,17 @@
             <StackPanel VerticalAlignment="Center"
                         HorizontalAlignment="Center"
                         IsVisible="{Binding HasNoFiles}">
-                <i:Icon Value="mdi-file-document-outline"
-                        FontSize="40"
-                        Foreground="{StaticResource TextTertiary}"
-                        Opacity="0.5"
-                        HorizontalAlignment="Center"
-                        Margin="0,0,0,12"/>
+                <Border Classes="emptyBadge" Margin="0,0,0,28">
+                    <i:Icon Value="mdi-file-document-outline"
+                            FontSize="40"
+                            Foreground="{StaticResource TextTertiary}"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center"/>
+                </Border>
                 <TextBlock Text="NO FILES"
                            AutomationProperties.AutomationId="DeviceLogsNoFilesTitle"
                            Classes="emptyTitle"
-                           Margin="0,0,0,6"/>
+                           Margin="0,0,0,10"/>
                 <TextBlock Text="Files will appear here when the device logs data to its SD card."
                            Classes="emptyBody"/>
             </StackPanel>
@@ -334,18 +338,27 @@
                         <Binding Path="!NeedsUsbForSdCard"/>
                     </MultiBinding>
                 </StackPanel.IsVisible>
-                <i:Icon Value="mdi-sd"
-                        FontSize="40"
-                        Foreground="{StaticResource TextTertiary}"
-                        Opacity="0.5"
-                        HorizontalAlignment="Center"
-                        Margin="0,0,0,12"/>
-                <TextBlock Text="NO DEVICE"
+                <Border Classes="emptyBadge" Margin="0,0,0,28">
+                    <i:Icon Value="mdi-sd"
+                            FontSize="40"
+                            Foreground="{StaticResource TextTertiary}"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center"/>
+                </Border>
+                <TextBlock Text="NO DEVICE CONNECTED"
                            AutomationProperties.AutomationId="DeviceLogsNoDeviceTitle"
                            Classes="emptyTitle"
-                           Margin="0,0,0,6"/>
-                <TextBlock Text="Connect a device over USB or Wi-Fi to browse its SD card."
-                           Classes="emptyBody"/>
+                           Margin="0,0,0,10"/>
+                <TextBlock Text="Connect a DAQiFi device over USB or WiFi to browse its SD card."
+                           Classes="emptyBody"
+                           Margin="0,0,0,20"/>
+                <!-- The shell's connection dialog, as on Live Graph (#988). The pane's own
+                     DataContext is DeviceLogsViewModel, so the command comes from the window. -->
+                <Button Theme="{StaticResource AccentPillButton}"
+                        AutomationProperties.AutomationId="ConnectDeviceButtonDeviceLogs"
+                        Content="CONNECT A DEVICE"
+                        HorizontalAlignment="Center"
+                        Command="{Binding $parent[Window].((vm:DaqifiViewModel)DataContext).ShowConnectionDialogCommand}"/>
             </StackPanel>
 
             <!-- Empty state: WiFi device, card not listed yet (#815). Over WiFi the app does not
@@ -354,16 +367,17 @@
             <StackPanel VerticalAlignment="Center"
                         HorizontalAlignment="Center"
                         IsVisible="{Binding HasWifiRefreshPrompt}">
-                <i:Icon Value="mdi-wifi"
-                        FontSize="40"
-                        Foreground="{StaticResource TextTertiary}"
-                        Opacity="0.5"
-                        HorizontalAlignment="Center"
-                        Margin="0,0,0,12"/>
+                <Border Classes="emptyBadge" Margin="0,0,0,28">
+                    <i:Icon Value="mdi-wifi"
+                            FontSize="40"
+                            Foreground="{StaticResource TextTertiary}"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center"/>
+                </Border>
                 <TextBlock Text="SD CARD NOT READ"
                            AutomationProperties.AutomationId="DeviceLogsWifiRefreshTitle"
                            Classes="emptyTitle"
-                           Margin="0,0,0,6"/>
+                           Margin="0,0,0,10"/>
                 <TextBlock Text="Click Refresh to read the SD card over WiFi."
                            Classes="emptyBody"
                            Margin="0,0,0,16"/>
@@ -387,16 +401,17 @@
             <StackPanel VerticalAlignment="Center"
                         HorizontalAlignment="Center"
                         IsVisible="{Binding NeedsUsbForSdCard}">
-                <i:Icon Value="mdi-usb"
-                        FontSize="40"
-                        Foreground="{StaticResource TextTertiary}"
-                        Opacity="0.5"
-                        HorizontalAlignment="Center"
-                        Margin="0,0,0,12"/>
+                <Border Classes="emptyBadge" Margin="0,0,0,28">
+                    <i:Icon Value="mdi-usb"
+                            FontSize="40"
+                            Foreground="{StaticResource TextTertiary}"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center"/>
+                </Border>
                 <TextBlock Text="CONNECT BY USB"
                            AutomationProperties.AutomationId="DeviceLogsWifiNeedsUsbTitle"
                            Classes="emptyTitle"
-                           Margin="0,0,0,6"/>
+                           Margin="0,0,0,10"/>
                 <TextBlock Text="Reading the SD card over WiFi is not supported on this firmware. Connect the device by USB to read its SD card."
                            Classes="emptyBody"/>
             </StackPanel>
@@ -405,16 +420,17 @@
             <StackPanel VerticalAlignment="Center"
                         HorizontalAlignment="Center"
                         IsVisible="{Binding HasSdCardNotPresent}">
-                <i:Icon Value="mdi-sd"
-                        FontSize="40"
-                        Foreground="{StaticResource TextTertiary}"
-                        Opacity="0.5"
-                        HorizontalAlignment="Center"
-                        Margin="0,0,0,12"/>
+                <Border Classes="emptyBadge" Margin="0,0,0,28">
+                    <i:Icon Value="mdi-sd"
+                            FontSize="40"
+                            Foreground="{StaticResource TextTertiary}"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center"/>
+                </Border>
                 <TextBlock Text="NO SD CARD"
                            AutomationProperties.AutomationId="DeviceLogsNoSdCardTitle"
                            Classes="emptyTitle"
-                           Margin="0,0,0,6"/>
+                           Margin="0,0,0,10"/>
                 <TextBlock Text="No SD card installed. Insert a FAT32-formatted card and click Refresh."
                            Classes="emptyBody"
                            Margin="0,0,0,16"/>

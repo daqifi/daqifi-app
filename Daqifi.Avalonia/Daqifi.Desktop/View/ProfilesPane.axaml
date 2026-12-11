@@ -442,12 +442,7 @@
                                        Foreground="{DynamicResource StatusAmber}"/>
                         </Border>
                     </StackPanel>
-                    <Button Grid.Column="1"
-                            Theme="{StaticResource PillButton}"
-                            Content="+ ADD PROFILE"
-                            AutomationProperties.AutomationId="AddProfileButton"
-                            IsEnabled="{Binding !IsLoggingActive}"
-                            Command="{Binding OpenNewDrawerCommand}"/>
+                    <!-- No + ADD PROFILE here: the empty state above has the button (#988). -->
                 </Grid>
             </Border>
         </Grid>
