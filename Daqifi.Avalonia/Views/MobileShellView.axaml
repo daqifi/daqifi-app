@@ -130,6 +130,10 @@
 		</Style>
 		<Style Selector="views|MobileShellView.wide Border.shellRoot.streaming Border.deviceBar">
 			<Setter Property="Margin" Value="0,6,10,6"/>
+		</Style>
+		<!-- The lower device bar (#982). Selected by the bar's own "streaming" class, not through
+		     Border.shellRoot, because no style that names the shell may set a Padding (#984). -->
+		<Style Selector="views|MobileShellView.wide Border.deviceBar.streaming">
 			<Setter Property="Padding" Value="16,4,10,4"/>
 		</Style>
 		<Style Selector="views|MobileShellView.wide Border.shellRoot.streaming Button.streamToggle">
@@ -275,7 +279,7 @@
 				     shown while streaming too: DISCONNECT stops the stream first. The red pill is the
 				     DISCONNECT the desktop device drawer shows (DangerPillButton). -->
 				<Grid ColumnDefinitions="*,Auto,Auto" RowDefinitions="Auto,Auto,Auto">
-				<Border Classes="deviceBar" IsVisible="{Binding IsConnected}"
+				<Border Classes="deviceBar" Classes.streaming="{Binding IsStreaming}" IsVisible="{Binding IsConnected}"
 				        Background="{DynamicResource SurfaceRaised}"
 				        BorderBrush="{DynamicResource BorderDim}" BorderThickness="1"
 				        CornerRadius="12">
