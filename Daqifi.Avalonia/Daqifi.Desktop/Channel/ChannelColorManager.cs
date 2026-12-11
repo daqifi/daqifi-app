@@ -42,11 +42,14 @@ public class ChannelColorManager
         MaterialColors.CyanA200, MaterialColors.PurpleA200, MaterialColors.YellowA100, MaterialColors.Cyan700,
         MaterialColors.Pink200, MaterialColors.Green200, MaterialColors.DeepPurple200, MaterialColors.Blue200,
         MaterialColors.LightGreenA400, MaterialColors.DeepOrange200, MaterialColors.Orange200, MaterialColors.Lime700,
-        // Digital channels 0 to 15: the other legible entries.
-        MaterialColors.Purple300, MaterialColors.Red500, MaterialColors.Green500, MaterialColors.Orange500,
-        MaterialColors.Indigo300, MaterialColors.Teal500, MaterialColors.DeepOranage500, MaterialColors.Pink300,
-        MaterialColors.LightGreen500, MaterialColors.Cyan500, MaterialColors.Amber500, MaterialColors.DeepPurple300,
-        MaterialColors.LightBlue500, MaterialColors.Lime500, MaterialColors.Yellow500, MaterialColors.Brown300,
+        // Digital channels 0 to 15: the other legible entries, in the order that keeps a mixed
+        // setup apart (#987 review): DIOn is the entry farthest from AI0 to AIn and DIO0 to
+        // DIOn-1, so AI0 to AI3 with DIO0 to DIO3 are at least 21 apart. Red500, Green500 and
+        // Orange500 are near AI0, AI2 and AI3, so they come last.
+        MaterialColors.Cyan500, MaterialColors.Yellow500, MaterialColors.Purple300, MaterialColors.Brown300,
+        MaterialColors.Teal500, MaterialColors.Pink300, MaterialColors.LightGreen500, MaterialColors.Amber500,
+        MaterialColors.Indigo300, MaterialColors.DeepOranage500, MaterialColors.LightBlue500, MaterialColors.Lime500,
+        MaterialColors.DeepPurple300, MaterialColors.Orange500, MaterialColors.Red500, MaterialColors.Green500,
     ];
 
     /// <summary>

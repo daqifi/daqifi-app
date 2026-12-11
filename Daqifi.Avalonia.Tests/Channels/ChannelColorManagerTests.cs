@@ -69,6 +69,31 @@ public class ChannelColorManagerTests
     }
 
     /// <summary>
+    /// Issue #987 shows a session with AI0 and DIO1 on. A user turns on the first channels of each
+    /// kind first, so the first <see cref="MixedPrefix"/> analog and digital defaults together must
+    /// be as far apart as the analog set (review of #1000: with the digital order of #863, AI0 and
+    /// DIO1 were 4.9 apart and AI2 and DIO2 4.6).
+    /// </summary>
+    [Fact]
+    public void The_first_analog_and_digital_defaults_are_far_apart_together()
+    {
+        var colours = Enumerable.Range(0, MixedPrefix)
+            .Select(i => ($"AI{i}", Manager.ColorFor(ChannelType.Analog, i)))
+            .Concat(Enumerable.Range(0, MixedPrefix).Select(i => ($"DIO{i}", Manager.ColorFor(ChannelType.Digital, i))))
+            .Select(c => (name: c.Item1, colour: Assert.IsAssignableFrom<ISolidColorBrush>(c.Item2).Color))
+            .ToArray();
+
+        var closest = (from i in Enumerable.Range(0, colours.Length)
+                       from j in Enumerable.Range(i + 1, colours.Length - i - 1)
+                       select (a: colours[i], b: colours[j], distance: DeltaE2000(colours[i].colour, colours[j].colour)))
+            .MinBy(p => p.distance);
+
+        Assert.True(closest.distance >= MinAnalogDistance,
+            $"{closest.a.name} {closest.a.colour} and {closest.b.name} {closest.b.colour} are only " +
+            $"{closest.distance:F1} apart (CIEDE2000)");
+    }
+
+    /// <summary>
     /// Issue #987: the analog defaults must be legible on every surface of every theme dictionary
     /// in <c>DesignTokens.axaml</c>, read from the file so a new theme or a changed token is
     /// checked too: at least 3:1 (WCAG 2 non-text contrast) on every <c>Surface*</c> token, for
@@ -224,6 +249,10 @@ public class ChannelColorManagerTests
     /// two large patches, and thin plot lines need far more.
     /// </summary>
     private const double MinAnalogDistance = 18;
+
+    /// <summary>How many of the first analog and of the first digital channels must be apart
+    /// together: AI0 to AI3 with DIO0 to DIO3 (21.3 apart at the closest).</summary>
+    private const int MixedPrefix = 4;
 
     private const string AvaloniaNamespace = "https://github.com/avaloniaui";
 
