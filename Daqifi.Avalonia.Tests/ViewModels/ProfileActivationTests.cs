@@ -582,11 +582,15 @@ public sealed class ProfileActivationTests : IDisposable
     /// of the model connected, activation must not clear the other board. Captured, read back from
     /// the file, then activated.
     /// </summary>
+    /// <remarks>
+    /// CAPTURE FROM CURRENT SETTINGS now refuses a capture with no channel on (#1002), so the
+    /// profile is written as an older file would hold it.
+    /// </remarks>
     [Fact]
     public async Task A_profile_captured_all_off_does_not_clear_another_board()
     {
         var saved = Connect("PROFILE-ALLOFF-1");
-        var captured = CaptureCurrentSettings("All off");
+        var captured = OlderProfile("All off", saved);
         Disconnect(saved);
         var other = Connect("PROFILE-ALLOFF-2");
         Enable(other, "AI3");
@@ -1016,5 +1020,115 @@ public sealed class ProfileActivationTests : IDisposable
         Assert.Equal(["AI0"], ActiveNames(device));
         Assert.Equal(["AI0"], SubscribedNames(device));
         Assert.Equal(ProfilesPaneViewModel.LoggingActiveNotice, _pane.Notice);
+    }
+
+    /// <summary>
+    /// #1002: the new-profile form saved a profile with a device and no channel. Activating it
+    /// switched every channel of the device off. SAVE PROFILE must stay disabled, with the reason
+    /// under it, while a selected device has no selected channel, and it must be enabled again
+    /// when each selected device has one.
+    /// </summary>
+    [Fact]
+    public void A_new_profile_with_a_device_and_no_channel_cannot_be_saved_and_says_why()
+    {
+        var first = Connect("PROFILE-EMPTY-NEW-1");
+        var second = Connect("PROFILE-EMPTY-NEW-2");
+        _pane.OpenNewDrawerCommand.Execute(null);
+        _pane.NewProfileName = "No channels";
+        var firstItem = _pane.NewDeviceItems.Single(d => ReferenceEquals(d.Device, first));
+        var secondItem = _pane.NewDeviceItems.Single(d => ReferenceEquals(d.Device, second));
+        var hintChanges = 0;
+        _pane.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(ProfilesPaneViewModel.NewProfileChannelsHint)) hintChanges++;
+        };
+
+        Assert.Equal(string.Empty, _pane.NewProfileChannelsHint);
+
+        firstItem.IsSelected = true;
+        Assert.False(_pane.SaveNewProfileCommand.CanExecute(null));
+        Assert.Equal(ProfilesPaneViewModel.SelectAChannelMessage, _pane.NewProfileChannelsHint);
+
+        firstItem.ChannelItems[0].IsSelected = true;
+        Assert.True(_pane.SaveNewProfileCommand.CanExecute(null));
+        Assert.Equal(string.Empty, _pane.NewProfileChannelsHint);
+
+        // Each selected device needs a channel, not only one of them.
+        secondItem.IsSelected = true;
+        Assert.False(_pane.SaveNewProfileCommand.CanExecute(null));
+        Assert.Equal(ProfilesPaneViewModel.SelectAChannelMessage, _pane.NewProfileChannelsHint);
+
+        // Run anyway (a stale CanExecute): nothing is saved.
+        var before = LoggingManager.Instance.SubscribedProfiles.Count;
+        _pane.SaveNewProfileCommand.Execute(null);
+        Assert.Equal(before, LoggingManager.Instance.SubscribedProfiles.Count);
+
+        secondItem.IsSelected = false;
+        Assert.True(_pane.SaveNewProfileCommand.CanExecute(null));
+        Assert.Equal(string.Empty, _pane.NewProfileChannelsHint);
+        Assert.True(hintChanges >= 4, $"The view must be told each time the hint can change; it was told {hintChanges} times.");
+    }
+
+    /// <summary>
+    /// #1002: CAPTURE FROM CURRENT SETTINGS with no channel on saved a profile that only switched
+    /// channels off. It must save nothing and say why.
+    /// </summary>
+    [Fact]
+    public void A_capture_with_no_channel_on_saves_nothing_and_says_why()
+    {
+        Connect("PROFILE-EMPTY-CAPTURE");
+        _pane.OpenNewDrawerCommand.Execute(null);
+        var before = LoggingManager.Instance.SubscribedProfiles.Count;
+
+        _pane.SaveCurrentSettingsCommand.Execute(null);
+
+        Assert.Equal(before, LoggingManager.Instance.SubscribedProfiles.Count);
+        Assert.Equal(ProfilesPaneViewModel.NothingToCaptureMessage, _pane.DrawerError);
+        Assert.True(_pane.IsDrawerOpen);
+    }
+
+    /// <summary>
+    /// #1002: a profile already saved with no channel (an older save, or every channel cleared in
+    /// the editor) is refused at activation with the reason. The device keeps its channels: the
+    /// QA pass lost all 16.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Activating_a_profile_with_no_channel_is_refused_and_keeps_the_device_channels(bool clearedInEditor)
+    {
+        var device = Connect("PROFILE-EMPTY-ACT");
+        Enable(device, "AI0", "AI1", "AI2", "AI3");
+        var profile = clearedInEditor ? OlderProfile("Cleared in editor", device, "AI0") : OlderProfile("Saved empty", device);
+        if (clearedInEditor) profile.Devices[0].Channels[0].IsChannelActive = false;
+
+        await Activate(profile);
+
+        Assert.False(profile.IsProfileActive);
+        Assert.Equal(["AI0", "AI1", "AI2", "AI3"], ActiveNames(device));
+        Assert.Equal(["AI0", "AI1", "AI2", "AI3"], SubscribedNames(device));
+        Assert.Equal(ProfilesPaneViewModel.ProfileHasNoChannelsMessage, _pane.DrawerError);
+    }
+
+    /// <summary>
+    /// #1002: what DEACTIVATE PROFILE does, as the note under the button says. Deactivation
+    /// switches the device's channels off. It does not bring back the channels that were on before
+    /// the activation.
+    /// </summary>
+    [Fact]
+    public async Task Deactivating_switches_the_channels_off_and_does_not_restore_the_earlier_ones()
+    {
+        var device = Connect("PROFILE-NO-RESTORE");
+        Enable(device, "AI0");
+        var profile = CaptureCurrentSettings("One channel");
+        Enable(device, "AI1", "AI2", "AI3");
+
+        await Activate(profile);
+        Assert.Equal(["AI0"], ActiveNames(device));
+        await Activate(profile); // the same tile again: toggle off
+
+        Assert.False(profile.IsProfileActive);
+        Assert.Empty(ActiveNames(device));
+        Assert.Empty(SubscribedNames(device));
     }
 }
