@@ -126,4 +126,33 @@ public class LoggedDataPanePrototypeBindingTests
             .Single(element => element.Attribute("Classes")?.Value == "emptyBadge");
         Assert.Equal("{Binding DbLogger.IsSessionOpen}", badge.Attribute("IsVisible")?.Value);
     }
+
+    /// <summary>
+    /// Issue #986: the segments said APP LOGS and DEVICE LOGS, which a new user reads as the app's
+    /// diagnostic log. The empty state said "Start logging", but since #845 START records nothing;
+    /// it must name the Live Graph's REC switch. The AutomationIds stay, so tests and tools still
+    /// find the tabs.
+    /// </summary>
+    [Fact]
+    public void The_segments_and_the_empty_state_use_the_words_the_user_sees_elsewhere()
+    {
+        XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
+        var root = XDocument.Parse(BindingFacts.Source(View)).Root!;
+        string? Segment(string name) => root.Descendants()
+            .Single(element => element.Attribute(x + "Name")?.Value == name)
+            .Attribute("Content")?.Value;
+
+        Assert.Equal("ON THIS COMPUTER", Segment("AppLogsTab"));
+        Assert.Equal("ON THE DEVICE", Segment("DeviceLogsTab"));
+
+        var empty = root.Descendants()
+            .Single(element => element.Attribute("Text")?.Value == "NO SESSIONS")
+            .Parent!.Elements()
+            .Single(element => element.Attribute("Classes")?.Value == "emptyBody")
+            .Attribute("Text")!.Value;
+        Assert.Equal("Turn on REC in Live Graph to record a session, or import an SD card log.", empty);
+        Assert.Contains("REC ON", BindingFacts.Source("Daqifi.Avalonia/Daqifi.Desktop/View/Prototype/LiveGraphPane.axaml"),
+            StringComparison.Ordinal);
+        Assert.Contains("IMPORT SD LOG", BindingFacts.Source(View), StringComparison.Ordinal);
+    }
 }
