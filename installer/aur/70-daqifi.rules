@@ -1,0 +1,9 @@
+# DAQiFi devices: access for the user at the local seat (TAG+="uaccess"), so the
+# DAQiFi app can open them without membership of the uucp group and without a new login.
+# The rule number is below 73 because systemd's 73-seat-late.rules applies the uaccess tag.
+
+# Nyquist, USB CDC serial port (/dev/ttyACM*). ModemManager must not probe it.
+SUBSYSTEM=="tty", ATTRS{idVendor}=="04d8", ATTRS{idProduct}=="f794", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+
+# Nyquist bootloader, USB HID (/dev/hidraw*). The app uses it to write new firmware.
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="04d8", ATTRS{idProduct}=="003c", TAG+="uaccess"
