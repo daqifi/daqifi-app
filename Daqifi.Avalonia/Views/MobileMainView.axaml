@@ -308,7 +308,9 @@
     <!-- Settings overlay (#11) — mirrors the desktop settings drawer's EXPORT /
          CSV DELIMITER preference, then ABOUT (#1004). Right-anchored drawer over a scrim;
          hidden until the top-bar gear opens it. The title stays put and the sections scroll,
-         because ABOUT does not fit below EXPORT on a phone in landscape. -->
+         because ABOUT does not fit below EXPORT on a phone in landscape. The 24 px side
+         margins are the ScrollViewer's Padding, so its scroll bar is in the right margin and
+         not on the text and the link icons (#1013 review, the same fix as #984). -->
     <Grid x:Name="SettingsOverlay" x:DataType="vm:SettingsViewModel"
           Grid.ColumnSpan="2" Grid.RowSpan="3"
           IsVisible="False" ZIndex="30">
@@ -317,8 +319,8 @@
       <Border HorizontalAlignment="Right" VerticalAlignment="Stretch" Width="320"
               Background="{DynamicResource SurfaceRaised}"
               BorderBrush="{DynamicResource BorderDim}" BorderThickness="1,0,0,0">
-        <Grid Margin="24,28,24,0" RowDefinitions="Auto,*">
-          <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
+        <Grid Margin="0,28,0,0" RowDefinitions="Auto,*">
+          <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="24,0">
             <StackPanel Grid.Column="0">
               <TextBlock Text="PREFERENCES" FontSize="{DynamicResource FontSizeOverline}" FontWeight="Bold"
                          Foreground="{DynamicResource TextTertiary}" />
@@ -330,7 +332,7 @@
                     Foreground="{DynamicResource TextSecondary}" Click="OnCloseSettings" />
           </Grid>
 
-          <ScrollViewer Grid.Row="1">
+          <ScrollViewer x:Name="SettingsScroller" Grid.Row="1" Padding="24,0">
           <StackPanel Margin="0,0,0,24" Spacing="0">
           <!-- Recovery notice (#193) — the phone's copy of the desktop drawer's. Shown once, the
                first time Settings is opened after startup found DAQifiConfiguration.xml unreadable

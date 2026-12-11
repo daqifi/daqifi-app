@@ -118,6 +118,22 @@ public class MobileAboutTests
         }
     }
 
+    /// <summary>
+    /// The drawer's scroll bar is at the ScrollViewer's right edge. In phone landscape it was drawn
+    /// over the end of the text and the link icons (#1013 review), so the side margins must be the
+    /// ScrollViewer's Padding (inside it), and the Grid around it must have no side margin.
+    /// </summary>
+    [Fact]
+    public void The_settings_side_margins_are_inside_the_scroll_viewer()
+    {
+        var root = System.Xml.Linq.XDocument.Parse(Read("Daqifi.Avalonia/Views/MobileMainView.axaml")).Root!;
+        var scroller = root.Descendants()
+            .Single(element => element.Attributes().Any(a => a.Name.LocalName == "Name" && a.Value == "SettingsScroller"));
+
+        Assert.Equal("24,0", scroller.Attribute("Padding")?.Value);
+        Assert.Equal("0,28,0,0", scroller.Parent?.Attribute("Margin")?.Value);
+    }
+
     [Fact]
     public void Notices_split_at_each_rule_into_a_title_and_a_body()
     {
