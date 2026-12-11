@@ -1,3 +1,4 @@
+using System.Xml.Linq;
 using Avalonia.Media;
 using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Desktop.Channel;
@@ -27,8 +28,7 @@ public class ChannelColorManagerTests
     /// <summary>
     /// The 16 analog and 16 digital channels of a Nyquist all have different colours (review of
     /// #868: with a shared colour, AI0 and DIO11 were two red lines with two red legend swatches),
-    /// and AI0 to AI3 keep the red, blue, green and orange they had on a first connect before the
-    /// fix.
+    /// and the drawer's palette starts with the 16 analog defaults in channel order (#987).
     /// </summary>
     [Fact]
     public void All_32_channels_of_a_Nyquist_have_different_colours()
@@ -42,9 +42,93 @@ public class ChannelColorManagerTests
             .ToArray();
 
         Assert.Equal(32, analog.Concat(digital).Distinct().Count());
-        Assert.Equal(Manager.Brushes[..4], analog[..4]);
+        Assert.Equal(Manager.Brushes[..16], analog);
         Assert.All(analog.Concat(digital), brush => Assert.Contains(brush, Manager.Brushes));
     }
+
+    /// <summary>
+    /// Issue #987: with 16 analog inputs on, AI1, AI7 and AI13 were three blues, AI0, AI6 and AI8
+    /// reds and pinks, and AI2 and AI9 two greens. The closest pair of the 700-shade defaults was
+    /// 6.1 apart in CIEDE2000 (AI7 and AI13). Every pair of analog defaults must now be at least
+    /// <see cref="MinAnalogDistance"/> apart, so a user can tell any two traces and legend entries
+    /// apart at a glance.
+    /// </summary>
+    [Fact]
+    public void Every_two_analog_defaults_are_far_apart()
+    {
+        var colours = AnalogDefaults();
+
+        var closest = (from i in Enumerable.Range(0, colours.Length)
+                       from j in Enumerable.Range(i + 1, colours.Length - i - 1)
+                       select (i, j, distance: DeltaE2000(colours[i], colours[j])))
+            .MinBy(p => p.distance);
+
+        Assert.True(closest.distance >= MinAnalogDistance,
+            $"AI{closest.i} {colours[closest.i]} and AI{closest.j} {colours[closest.j]} are only " +
+            $"{closest.distance:F1} apart (CIEDE2000)");
+    }
+
+    /// <summary>
+    /// Issue #987: the analog defaults must be legible on every surface of every theme dictionary
+    /// in <c>DesignTokens.axaml</c>, read from the file so a new theme or a changed token is
+    /// checked too: at least 3:1 (WCAG 2 non-text contrast) on every <c>Surface*</c> token, for
+    /// the trace and the swatch, and at least 4.5:1 (WCAG 2 AA text) on <c>SurfaceRaised</c>,
+    /// where the live plot draws each legend name and value in the channel colour.
+    /// </summary>
+    [Fact]
+    public void Every_analog_default_is_legible_on_every_surface_of_every_theme()
+    {
+        var themes = SurfaceTokens();
+        Assert.NotEmpty(themes);
+
+        foreach (var (theme, surfaces) in themes)
+        {
+            Assert.Contains("SurfaceRaised", surfaces.Keys);
+            foreach (var (i, colour) in AnalogDefaults().Index())
+            {
+                foreach (var (key, surface) in surfaces)
+                {
+                    var needed = key == "SurfaceRaised" ? 4.5 : 3.0;
+                    Assert.True(Contrast(colour, surface) >= needed,
+                        $"AI{i} {colour} on {theme} {key} {surface}: {Contrast(colour, surface):F2}:1, needs {needed}:1");
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Every palette colour reaches the plot as itself. A sample carries its channel's colour as
+    /// text (<c>DataSample.FormatColor</c>), and Avalonia writes a colour that has a name as the
+    /// name: #FFFF00 is "Yellow". OxyPlot cannot parse a name, so the plot drew that channel in the
+    /// grey fallback while its legend swatch was yellow (found on the #987 capture).
+    /// </summary>
+    [Fact]
+    public void Every_palette_colour_reaches_the_plot_unchanged()
+    {
+        foreach (var brush in Manager.Brushes)
+        {
+            var colour = Assert.IsAssignableFrom<ISolidColorBrush>(brush).Color;
+            var text = DataSample.FormatColor(brush);
+
+            Assert.Equal(
+                OxyPlot.OxyColor.FromArgb(colour.A, colour.R, colour.G, colour.B),
+                Daqifi.Desktop.Logger.ChannelSeriesColor.ParseOrFallback(text));
+        }
+    }
+
+    /// <summary>
+    /// The distance the palette test relies on is right: the reference pairs of Sharma, Wu and
+    /// Dalal (2005), "The CIEDE2000 color-difference formula", Table 1, to four decimal places.
+    /// </summary>
+    [Theory]
+    [InlineData(50, 2.6772, -79.7751, 50, 0, -82.7485, 2.0425)]
+    [InlineData(50, 0, 0, 50, -1, 2, 2.3669)]
+    [InlineData(50, 2.5, 0, 73, 25, -18, 27.1492)]
+    [InlineData(60.2574, -34.0099, 36.2677, 60.4626, -34.1751, 39.4387, 1.2644)]
+    [InlineData(22.7233, 20.0904, -46.6940, 23.0331, 14.9730, -42.5619, 2.0373)]
+    public void DeltaE2000_matches_the_published_reference_pairs(
+        double l1, double a1, double b1, double l2, double a2, double b2, double expected) =>
+        Assert.Equal(expected, DeltaE2000((l1, a1, b1), (l2, a2, b2)), 4);
 
     /// <summary>
     /// The A16 retest on #863: the live plot draws each legend name and value in the channel
@@ -132,6 +216,95 @@ public class ChannelColorManagerTests
         Assert.Same(
             Manager.ColorFor(ChannelType.Digital, 5),
             Manager.ColorFor(ChannelType.Digital, 5 + length));
+    }
+
+    /// <summary>
+    /// The smallest CIEDE2000 distance allowed between two analog defaults. The palette's closest
+    /// pair is 18.8 apart; a distance near 2 is the threshold of a just-noticeable difference on
+    /// two large patches, and thin plot lines need far more.
+    /// </summary>
+    private const double MinAnalogDistance = 18;
+
+    private const string AvaloniaNamespace = "https://github.com/avaloniaui";
+
+    private static Color[] AnalogDefaults() =>
+    [
+        .. Enumerable.Range(0, 16)
+            .Select(i => Assert.IsAssignableFrom<ISolidColorBrush>(Manager.ColorFor(ChannelType.Analog, i)).Color)
+    ];
+
+    /// <summary>Every <c>Surface*</c> token of every theme dictionary in DesignTokens.axaml.</summary>
+    private static Dictionary<string, Dictionary<string, Color>> SurfaceTokens()
+    {
+        var xaml = XName.Get("Key", "http://schemas.microsoft.com/winfx/2006/xaml");
+        var path = Path.Combine(BindingFacts.RepoRoot(), "Daqifi.Avalonia", "Daqifi.Desktop", "Resources", "DesignTokens.axaml");
+        var themes = XDocument.Load(path)
+            .Descendants(XName.Get("ResourceDictionary.ThemeDictionaries", AvaloniaNamespace))
+            .Elements(XName.Get("ResourceDictionary", AvaloniaNamespace));
+
+        return themes.ToDictionary(
+            theme => theme.Attribute(xaml)!.Value,
+            theme => theme.Elements(XName.Get("SolidColorBrush", AvaloniaNamespace))
+                .Where(b => b.Attribute(xaml)!.Value.StartsWith("Surface", StringComparison.Ordinal))
+                .ToDictionary(b => b.Attribute(xaml)!.Value, b => Color.Parse(b.Attribute("Color")!.Value)));
+    }
+
+    /// <summary>CIEDE2000 between two sRGB colours, through CIELAB with the D65 white point.</summary>
+    private static double DeltaE2000(Color a, Color b) => DeltaE2000(Lab(a), Lab(b));
+
+    private static (double L, double A, double B) Lab(Color c)
+    {
+        static double Linear(byte v)
+        {
+            var s = v / 255.0;
+            return s <= 0.04045 ? s / 12.92 : Math.Pow((s + 0.055) / 1.055, 2.4);
+        }
+
+        static double F(double t) => t > 216.0 / 24389 ? Math.Cbrt(t) : (24389.0 / 27 * t + 16) / 116;
+
+        var (r, g, b) = (Linear(c.R), Linear(c.G), Linear(c.B));
+        var x = F((0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047);
+        var y = F(0.2126 * r + 0.7152 * g + 0.0722 * b);
+        var z = F((0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883);
+        return (116 * y - 16, 500 * (x - y), 200 * (y - z));
+    }
+
+    /// <summary>The CIEDE2000 formula, as Sharma, Wu and Dalal (2005) give it.</summary>
+    private static double DeltaE2000((double L, double A, double B) p, (double L, double A, double B) q)
+    {
+        static double Rad(double degrees) => degrees * Math.PI / 180;
+        static double Deg(double radians) => radians * 180 / Math.PI;
+        static double Pow7(double v) => Math.Pow(v, 7);
+
+        var cBar = (Math.Sqrt(p.A * p.A + p.B * p.B) + Math.Sqrt(q.A * q.A + q.B * q.B)) / 2;
+        var g = 0.5 * (1 - Math.Sqrt(Pow7(cBar) / (Pow7(cBar) + Pow7(25))));
+        var (a1, a2) = ((1 + g) * p.A, (1 + g) * q.A);
+        var (c1, c2) = (Math.Sqrt(a1 * a1 + p.B * p.B), Math.Sqrt(a2 * a2 + q.B * q.B));
+        var h1 = c1 == 0 ? 0 : (Deg(Math.Atan2(p.B, a1)) + 360) % 360;
+        var h2 = c2 == 0 ? 0 : (Deg(Math.Atan2(q.B, a2)) + 360) % 360;
+
+        var dh = c1 * c2 == 0 ? 0 : h2 - h1 > 180 ? h2 - h1 - 360 : h2 - h1 < -180 ? h2 - h1 + 360 : h2 - h1;
+        var dL = q.L - p.L;
+        var dC = c2 - c1;
+        var dH = 2 * Math.Sqrt(c1 * c2) * Math.Sin(Rad(dh / 2));
+
+        var lBar = (p.L + q.L) / 2;
+        var cBarPrime = (c1 + c2) / 2;
+        var hBar = c1 * c2 == 0 ? h1 + h2
+            : Math.Abs(h1 - h2) <= 180 ? (h1 + h2) / 2
+            : h1 + h2 < 360 ? (h1 + h2 + 360) / 2 : (h1 + h2 - 360) / 2;
+
+        var t = 1 - 0.17 * Math.Cos(Rad(hBar - 30)) + 0.24 * Math.Cos(Rad(2 * hBar))
+                + 0.32 * Math.Cos(Rad(3 * hBar + 6)) - 0.20 * Math.Cos(Rad(4 * hBar - 63));
+        var dTheta = 30 * Math.Exp(-Math.Pow((hBar - 275) / 25, 2));
+        var rC = 2 * Math.Sqrt(Pow7(cBarPrime) / (Pow7(cBarPrime) + Pow7(25)));
+        var sL = 1 + 0.015 * Math.Pow(lBar - 50, 2) / Math.Sqrt(20 + Math.Pow(lBar - 50, 2));
+        var sC = 1 + 0.045 * cBarPrime;
+        var sH = 1 + 0.015 * cBarPrime * t;
+        var rT = -Math.Sin(Rad(2 * dTheta)) * rC;
+
+        return Math.Sqrt(Math.Pow(dL / sL, 2) + Math.Pow(dC / sC, 2) + Math.Pow(dH / sH, 2)
+                         + rT * (dC / sC) * (dH / sH));
     }
 
     private static double Contrast(Color a, Color b)

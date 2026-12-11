@@ -72,4 +72,20 @@ public static class MaterialColors
     public const string Brown300 = "#A1887F";
     public const string Pink300 = "#F06292";
     public const string Grey700 = "#616161";
+
+    // Downstream-only (#987): the analog default colours that are not in the lists above. The 16
+    // analog defaults are chosen for distance from each other, not by shade.
+    public const string Red400 = "#EF5350";
+    public const string Blue600 = "#1E88E5";
+    public const string Green600 = "#43A047";
+    public const string CyanA200 = "#18FFFF";
+    public const string YellowA100 = "#FFFF8D";
+    public const string PurpleA200 = "#E040FB";
+    public const string Orange200 = "#FFCC80";
+    public const string Pink200 = "#F48FB1";
+    public const string Green200 = "#A5D6A7";
+    public const string DeepPurple200 = "#B39DDB";
+    public const string Blue200 = "#90CAF9";
+    public const string LightGreenA400 = "#76FF03";
+    public const string DeepOrange200 = "#FFAB91";
 }
