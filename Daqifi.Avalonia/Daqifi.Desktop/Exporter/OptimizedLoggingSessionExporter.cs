@@ -222,7 +222,7 @@ public class OptimizedLoggingSessionExporter
         {
             Delimiter = _delimiter,
             UseRelativeTime = relativeTime,
-            AverageWindow = averageWindow is { } rows ? CoreAverageWindow(rows, source.Channels.Count) : null,
+            AverageWindow = averageWindow is { } rows ? CoreAverageWindow(rows, source) : null,
             TimeZone = LocalZone,
             ColumnHeader = CsvColumnHeaders.For(source.Channels, source.LoadDeviceMetadata(), source.ValueUnit),
         };
@@ -232,22 +232,39 @@ public class OptimizedLoggingSessionExporter
 
     /// <summary>
     /// The <see cref="CsvExportOptions.AverageWindow"/> that averages <paramref name="rows"/> rows of
-    /// a session with <paramref name="channelCount"/> channels.
+    /// the session in <paramref name="source"/>, or <see langword="null"/> (the All Samples export)
+    /// for one row.
     /// </summary>
     /// <remarks>
     /// <para>A WORKAROUND for daqifi/daqifi-core#1183, to delete when the app takes up the Core
     /// release with daqifi/daqifi-core#1184. Daqifi.Core 2.1.0 counts the window in samples of ALL
     /// channels together, so passing the dialog's N unchanged gave a 6-channel session rows of
-    /// raw values with an empty cell in each (issue #997). A session row holds one sample of each
-    /// channel, so N rows are N × channels samples.</para>
-    /// <para>That is exact only when every timestamp has a sample of every channel, which is what one
-    /// device's frames give. Two devices with their own timestamps, or a frame without a channel, can
-    /// still put a window boundary inside a timestamp; the Core fix counts timestamps and has no such
-    /// limit.</para>
-    /// <para>When Core counts timestamps, this multiplication makes each window channels times too
+    /// raw values with an empty cell in each (issue #997).</para>
+    /// <para>When every timestamp holds exactly one sample per channel — one device's frames — N rows
+    /// are exactly N × channels samples, and the window is given in those. Otherwise (two devices
+    /// with their own timestamps, or a frame without a channel) no sample count lands on row
+    /// boundaries, so N goes to Core unchanged, as before: multiplying there would merge readings
+    /// taken at different times (review of PR #1005). One row is the All Samples export in every
+    /// case.</para>
+    /// <para>When Core counts timestamps, the multiplication makes each window channels times too
     /// long. <c>ExportAverageWindowTests</c> then fails, which is the signal to delete this method.</para>
     /// </remarks>
-    internal static int CoreAverageWindow(int rows, int channelCount) =>
+    private static int? CoreAverageWindow(int rows, LoggingSessionSampleSource source)
+    {
+        if (rows == 1)
+        {
+            return null;
+        }
+
+        var channels = source.Channels.Count;
+        return channels > 1 && source.EveryTimestampHoldsSamples(channels)
+            ? SamplesInRows(rows, channels)
+            : rows;
+    }
+
+    /// <summary><paramref name="rows"/> × <paramref name="channelCount"/>, clamped to <see cref="int.MaxValue"/>
+    /// (the dialog accepts any whole number up to it).</summary>
+    internal static int SamplesInRows(int rows, int channelCount) =>
         (int)Math.Min((long)rows * channelCount, int.MaxValue);
 
     /// <summary>

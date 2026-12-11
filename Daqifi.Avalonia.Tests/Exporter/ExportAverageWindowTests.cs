@@ -16,27 +16,28 @@ namespace Daqifi.Avalonia.Tests.Exporter;
 /// The regression: Daqifi.Core 2.1.0 counts its window in samples of ALL channels together, and the
 /// app passed it N unchanged. A 6-channel session with N = 5 gave 354 rows of RAW values, one empty
 /// cell in each row, and some timestamps two times — more rows than the 295 of the All Samples
-/// export. <see cref="OptimizedLoggingSessionExporter.CoreAverageWindow"/> works around it until the
-/// app takes up daqifi/daqifi-core#1184.
+/// export. <c>OptimizedLoggingSessionExporter.CoreAverageWindow</c> works around it until the app
+/// takes up daqifi/daqifi-core#1184.
 /// </para>
 ///
 /// <para>
 /// When that Core release counts timestamps itself, the workaround makes every window six times
-/// too long and <see cref="Averaging_N_rows_writes_one_row_per_N_rows_of_the_all_samples_export"/>
-/// fails. That failure is the signal to delete the workaround, not to change these expectations.
+/// too long and <see cref="One_device_six_channels"/> fails. That failure is the signal to delete
+/// the workaround, not to change these expectations.
 /// </para>
 ///
 /// <para>
-/// The session is the one from the issue: AI0 and AI1 plus DIO0–DIO3, every channel sampled at
-/// every timestamp (one device frame), stored in a real SQLite database and read back by the
-/// production sample source.
+/// Every case compares the averaged export with the All Samples export of the same session, read
+/// from a real SQLite database by the production sample source: each averaged row has the time of
+/// the last row of its window, and each cell is the mean of the channel's values in the window
+/// (empty when the window has none).
 /// </para>
 /// </summary>
 public sealed class ExportAverageWindowTests : IDisposable
 {
     private const int SessionId = 1;
-    private static readonly string[] Channels = ["AI0", "AI1", "DIO0", "DIO1", "DIO2", "DIO3"];
     private static readonly DateTime Start = new(2026, 12, 11, 14, 0, 41, DateTimeKind.Utc);
+    private const long TenMs = 10 * TimeSpan.TicksPerMillisecond;
 
     private readonly string _root;
     private readonly IDbContextFactory<LoggingContext> _contexts;
@@ -58,10 +59,9 @@ public sealed class ExportAverageWindowTests : IDisposable
     }
 
     /// <summary>
-    /// N = 1, 2, 10 and the reported 5, each with a last window shorter than N where N does not divide
-    /// the row count, plus the issue's own 295 rows. Each averaged row has a value in every cell, each
-    /// value is the channel's mean over the window, and its time is the time of the window's last
-    /// row, as the All Samples export writes it.
+    /// The session from the issue: AI0, AI1 and DIO0–DIO3 of one device, each sampled at every
+    /// timestamp. N = 1, 2, 10 and the reported 5, each with a last window shorter than N where N does
+    /// not divide 23, plus the issue's own 295 rows.
     /// </summary>
     [Theory]
     [InlineData(23, 1)]
@@ -69,9 +69,113 @@ public sealed class ExportAverageWindowTests : IDisposable
     [InlineData(23, 5)]
     [InlineData(23, 10)]
     [InlineData(295, 5)]
-    public void Averaging_N_rows_writes_one_row_per_N_rows_of_the_all_samples_export(int rowCount, int window)
+    public void One_device_six_channels(int rowCount, int window)
     {
-        Seed(rowCount);
+        string[] channels = ["AI0", "AI1", "DIO0", "DIO1", "DIO2", "DIO3"];
+        Seed(Enumerable.Range(0, rowCount).SelectMany(r => channels.Select((name, c) => new DataSample
+        {
+            DeviceName = "Nyquist",
+            Color = "#FF0288D1",
+            DeviceSerialNo = "SERIAL-1",
+            ChannelName = name,
+            Type = c < 2 ? ChannelType.Analog : ChannelType.Digital,
+            TimestampTicks = Start.Ticks + r * TenMs,
+            // Sums exactly in binary, so a mean has one right text. Volts, or 0 and 1.
+            Value = c < 2 ? r * 0.25 + c : (r + c) % 2,
+        })));
+
+        var (all, averaged) = Export(window);
+
+        Assert.Equal(rowCount, all.Count);
+        Assert.All(averaged, row => Assert.DoesNotContain(string.Empty, row));
+        Assert.Equal(Expected(all, window), averaged);
+    }
+
+    /// <summary>
+    /// Two devices with their own timestamps, alternating every 10 ms, so each timestamp holds ONE
+    /// sample of the session's two channels. A window of N × channels samples would merge readings
+    /// taken at different times — even at N = 1 (review of PR #1005) — so a window must still be N
+    /// rows here.
+    /// </summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    public void Two_devices_with_their_own_timestamps(int window)
+    {
+        Seed(Enumerable.Range(0, 8).Select(r => new DataSample
+        {
+            DeviceName = "Nyquist",
+            Color = "#FF0288D1",
+            DeviceSerialNo = r % 2 == 0 ? "SERIAL-1" : "SERIAL-2",
+            ChannelName = "AI0",
+            Type = ChannelType.Analog,
+            TimestampTicks = Start.Ticks + r * TenMs,
+            Value = r * 0.5,
+        }));
+
+        var (all, averaged) = Export(window);
+
+        Assert.Equal(8, all.Count);
+        Assert.Equal(Expected(all, window), averaged);
+    }
+
+    /// <summary>
+    /// One device whose AI1 is missing at every third timestamp. N = 1 is the All Samples export
+    /// whatever the frames hold; a window of one SAMPLE split each full timestamp over two rows.
+    /// </summary>
+    [Fact]
+    public void N_1_is_the_all_samples_export_when_a_frame_misses_a_channel()
+    {
+        Seed(Enumerable.Range(0, 9).SelectMany(r => new[] { "AI0", "AI1" }
+            .Where(name => name == "AI0" || r % 3 != 1)
+            .Select(name => new DataSample
+            {
+                DeviceName = "Nyquist",
+                Color = "#FF0288D1",
+                DeviceSerialNo = "SERIAL-1",
+                ChannelName = name,
+                Type = ChannelType.Analog,
+                TimestampTicks = Start.Ticks + r * TenMs,
+                Value = r + (name == "AI1" ? 0.5 : 0),
+            })));
+
+        var (all, averaged) = Export(1);
+
+        Assert.Equal(all, averaged);
+    }
+
+    /// <summary>The window in samples never overflows <c>int</c>: the box takes any whole number up to it.</summary>
+    [Theory]
+    [InlineData(5, 6, 30)]
+    [InlineData(int.MaxValue, 6, int.MaxValue)]
+    public void The_window_in_samples_is_clamped(int rows, int channels, int expected) =>
+        Assert.Equal(expected, OptimizedLoggingSessionExporter.SamplesInRows(rows, channels));
+
+    /// <summary>
+    /// The averaged rows that N = <paramref name="window"/> must give, computed from the All Samples
+    /// rows: the time of each window's last row, and per column the mean of the non-empty cells.
+    /// Values are summed in row order, as the exporter sums them, and written as it writes them.
+    /// </summary>
+    private static List<string[]> Expected(List<string[]> all, int window) =>
+    [
+        .. all.Chunk(window).Select(rows => (string[])
+        [
+            rows[^1][0],
+            .. Enumerable.Range(1, rows[0].Length - 1).Select(c =>
+            {
+                var values = rows.Where(r => r[c].Length > 0)
+                    .Select(r => double.Parse(r[c], CultureInfo.InvariantCulture))
+                    .ToList();
+                return values.Count == 0
+                    ? string.Empty
+                    : (values.Aggregate(0.0, (sum, v) => sum + v) / values.Count).ToString("G", CultureInfo.InvariantCulture);
+            }),
+        ]),
+    ];
+
+    private (List<string[]> All, List<string[]> Averaged) Export(int window)
+    {
         var exporter = new OptimizedLoggingSessionExporter(_contexts) { LocalZone = TimeZoneInfo.Utc };
         var session = new LoggingSession { ID = SessionId };
         var allPath = Path.Combine(_root, "all.csv");
@@ -82,64 +186,17 @@ public sealed class ExportAverageWindowTests : IDisposable
         Assert.True(exporter.ExportAverageSamples(
             session, averagedPath, window, exportRelativeTime: false, null!, CancellationToken.None, 0, 1));
 
-        var all = Rows(allPath);
-        var averaged = Rows(averagedPath);
-        Assert.Equal(rowCount, all.Count);
-        Assert.Equal((rowCount + window - 1) / window, averaged.Count);
-
-        for (var k = 0; k < averaged.Count; k++)
-        {
-            var first = k * window;
-            var last = Math.Min(rowCount, first + window) - 1;
-            var cells = averaged[k];
-            Assert.Equal(1 + Channels.Length, cells.Length);
-            Assert.Equal(all[last][0], cells[0]);
-            for (var c = 0; c < Channels.Length; c++)
-            {
-                var mean = Enumerable.Range(first, last - first + 1).Average(r => Value(r, c));
-                Assert.Equal(mean.ToString("G", CultureInfo.InvariantCulture), cells[1 + c]);
-            }
-        }
+        return (Rows(allPath), Rows(averagedPath));
     }
 
-    /// <summary>
-    /// The window Core is given: N rows of samples, and never an <c>int</c> overflow (the box takes
-    /// any whole number up to <see cref="int.MaxValue"/>).
-    /// </summary>
-    [Theory]
-    [InlineData(5, 6, 30)]
-    [InlineData(1, 1, 1)]
-    [InlineData(int.MaxValue, 6, int.MaxValue)]
-    public void The_core_window_is_N_rows_of_samples(int rows, int channels, int expected) =>
-        Assert.Equal(expected, OptimizedLoggingSessionExporter.CoreAverageWindow(rows, channels));
-
-    /// <summary>
-    /// A value for each row and channel that sums exactly in binary, so a mean has one right text.
-    /// The analog channels carry volts; the digital ones 0 or 1.
-    /// </summary>
-    private static double Value(int row, int channel) =>
-        channel < 2 ? row * 0.25 + channel : (row + channel) % 2;
-
-    private void Seed(int rowCount)
+    private void Seed(IEnumerable<DataSample> samples)
     {
         using var context = _contexts.CreateDbContext();
         context.Sessions.Add(new LoggingSession { ID = SessionId, Name = "Average", SessionStart = Start });
-        for (var r = 0; r < rowCount; r++)
+        foreach (var sample in samples)
         {
-            for (var c = 0; c < Channels.Length; c++)
-            {
-                context.Samples.Add(new DataSample
-                {
-                    LoggingSessionID = SessionId,
-                    DeviceName = "Nyquist",
-                    DeviceSerialNo = "SERIAL-1",
-                    ChannelName = Channels[c],
-                    Color = "#FF0288D1",
-                    Type = c < 2 ? ChannelType.Analog : ChannelType.Digital,
-                    TimestampTicks = Start.Ticks + r * 10 * TimeSpan.TicksPerMillisecond,
-                    Value = Value(r, c),
-                });
-            }
+            sample.LoggingSessionID = SessionId;
+            context.Samples.Add(sample);
         }
 
         context.SaveChanges();
