@@ -563,6 +563,16 @@ captures once and verifies against the one for the current host, failing on a ch
 screen, a missing one, and one the baseline does not list (`shasum -c` only checks the
 names it was given, so the extra-file direction is checked separately).
 
+Five phone screens were re-recorded 2026-12-11 (macOS 26.5, Apple silicon, .NET SDK 10.0.303) for
+the phone polish (#984). `mobile-portrait-3-storage` and `mobile-landscape-3-storage`: the Logged
+Data pivot says `ON THIS PHONE` / `ON THE DEVICE` where it said `APP LOGS` / `DEVICE LOGS`, and the
+empty state names the `Record on this phone` switch. `mobile-landscape-1-stream`: the page scroll
+bar is in the right margin, not on the Scan button and the plot card. `mobile-portrait-1-stream`
+and `mobile-portrait-5-settings` move by antialiasing only (worst channel 1 of 255, on the plot
+card edge): the side margins are now the page ScrollViewer's Padding. The other thirty-five hashes
+did not move. On the same host, `main` at `f8ad6fb9` reproduced the old manifest on all forty,
+three `--determinism` runs of the branch agreed on all forty, and the hashes are from run 1.
+
 Eight screens were re-recorded 2026-12-11 (macOS 26.5, Apple silicon, .NET SDK 10.0.303) for the
 desktop wording (#986). The Logged Data segments read `ON THIS COMPUTER` and `ON THE DEVICE`
 where they read `APP LOGS` and `DEVICE LOGS`, and the empty state names REC: `desktop-2-loggeddata`,

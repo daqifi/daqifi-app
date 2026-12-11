@@ -282,6 +282,13 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
 
     public bool HasRecordingOutcome => RecordingOutcome.Length > 0;
 
+    /// <summary>
+    /// The banner's close button (#984). The banner otherwise stays until the next stream starts,
+    /// above an empty plot card after a disconnect.
+    /// </summary>
+    [RelayCommand]
+    private void DismissRecordingOutcome() => RecordingOutcome = "";
+
     /// <summary>The banner's amber state: the recording ended and nothing is confirmed saved.</summary>
     public bool ShowRecordingWarning => !RecordingSaved && !IsSavingRecording;
 
@@ -315,7 +322,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
 
     /// <summary>What the plot card says while the device logs to its SD card (#628).</summary>
     internal const string LoggingToDeviceDetail =
-        "The device writes every sample to its SD card. Stop the log, then download it from Logged Data, DEVICE LOGS.";
+        "The device writes every sample to its SD card. Stop the log, then download it from Logged Data, ON THE DEVICE.";
 
     /// <summary>
     /// The stream button turns record-red when the tap starts a recording, and while one runs.
@@ -1673,7 +1680,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         // DEVICE LOGS lists the card again, so the new log shows (#780).
         StreamingStopped?.Invoke();
         Status = failure == null
-            ? "Logging stopped. To get the log, open Logged Data, DEVICE LOGS."
+            ? "Logging stopped. To get the log, open Logged Data, ON THE DEVICE."
             : $"Logging stopped, with an error: {failure}";
     }
 
@@ -1938,7 +1945,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         RecordingOutcome = result switch
         {
             { IsSaved: true } =>
-                $"{result.SessionName} saved: {result.CommittedSamples:N0} samples. Open Logged Data > APP LOGS to see it.",
+                $"{result.SessionName} saved: {result.CommittedSamples:N0} samples. To see it, open Logged Data, ON THIS PHONE.",
             { Problem: { } problem } =>
                 $"The recording could not be confirmed as saved: {problem}.",
             _ => "No samples arrived, so no session was saved.",
