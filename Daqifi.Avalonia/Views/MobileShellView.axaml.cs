@@ -3,6 +3,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Threading;
+using Daqifi.Avalonia.Services;
 using Daqifi.Desktop.Common;
 
 namespace Daqifi.Avalonia.Views;
@@ -86,7 +87,26 @@ public partial class MobileShellView : UserControl
     {
         base.OnSizeChanged(e);
         Classes.Set("wide", e.NewSize.Width > e.NewSize.Height);
+        var textScale = this.TryFindResource("FontSizeBody", out var body) && body is double size
+            ? size / FontScale.DesignedSizes["FontSizeBody"]
+            : 1;
+        Classes.Set("rateInRow", PutsRateInDeviceRow(e.NewSize, textScale));
     }
+
+    /// <summary>
+    /// The least width of this view, at the designed text size, that holds the device bar (with
+    /// DISCONNECT and part of the device name), the rate picker and its hint, and the stream button
+    /// in one row: 40 px of padding, about 270 px of device bar, 181 px of picker, 180 px of button
+    /// and the gaps (#982 review).
+    /// </summary>
+    internal const double RateInDeviceRowWidth = 720;
+
+    /// <summary>
+    /// Whether the rate picker goes in the device row while streaming (#982): in landscape, and
+    /// only when the row is wide enough for the text size, so that it never covers DISCONNECT.
+    /// </summary>
+    internal static bool PutsRateInDeviceRow(Size size, double textScale) =>
+        size.Width > size.Height && size.Width >= RateInDeviceRowWidth * Math.Max(1, textScale);
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
