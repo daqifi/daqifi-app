@@ -261,16 +261,26 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(StreamButtonText))]
     [NotifyPropertyChangedFor(nameof(ShowRecordStyle))]
+    [NotifyPropertyChangedFor(nameof(ShowStopToChangeRateHint))]
     private bool _isRecording;
 
     /// <summary>
     /// One line beside the rate picker while streaming, when the start lowered the rate the user
     /// set (#980): the device lowers its rate to what its enabled channels can sustain. Empty
     /// otherwise. Beside the picker, not in <see cref="Status"/>, because a landscape stream hides
-    /// the status, and the picker still shows the rate that was asked for.
+    /// the status, and the picker still shows the rate that was asked for. It takes the place of
+    /// the "Stop recording" hint, so the rate row does not grow: on a short landscape screen one
+    /// more line took all the height of the traces (review of PR #1010).
     /// </summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowStopToChangeRateHint))]
     private string _rateNotice = "";
+
+    /// <summary>
+    /// The "Stop recording to change the rate" hint beside the rate picker: while recording, unless
+    /// <see cref="RateNotice"/> takes its place.
+    /// </summary>
+    public bool ShowStopToChangeRateHint => IsRecording && string.IsNullOrEmpty(RateNotice);
 
     /// <summary>
     /// What the last recording produced: the saved session, or why nothing was saved. Shown as a
@@ -1608,7 +1618,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             ? $"{(IsRecording ? "Recording" : "Streaming")} {CountOf(channelCount, "channel")} @ {device.StreamingFrequency} Hz"
             : "Device did not enter streaming.";
         RateNotice = IsStreaming && device.StreamingFrequency < rate
-            ? $"Runs at {device.StreamingFrequency} Hz: {rate} Hz is too fast for these channels."
+            ? $"Limited to {device.StreamingFrequency} Hz by these channels."
             : "";
     }
 

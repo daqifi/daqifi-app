@@ -163,6 +163,14 @@ public sealed class LivePlot : Control
     /// </summary>
     public double PointPeriod { get; set; }
 
+    /// <summary>
+    /// The height, in pixels, that the traces had at the last render: what is left of the control
+    /// under the legend and above the time axis. Below 1 nothing but the legend is drawn. The
+    /// capture harness reads it to check that a short landscape screen still shows the signal
+    /// (review of PR #1010).
+    /// </summary>
+    public double TraceAreaHeight { get; private set; }
+
     public override void Render(DrawingContext ctx)
     {
         var w = Bounds.Width;
@@ -232,6 +240,7 @@ public sealed class LivePlot : Control
         var plotTop = legendBottom + unitRowHeight;
         var plotBottom = Math.Max(plotTop, h - captionHeight - timeLabelHeight);
         var plotHeight = plotBottom - plotTop;
+        TraceAreaHeight = plotHeight;
 
         // Samples acquired — every sample the device has delivered, not the subset this control
         // drew (see the SampleCount remarks, and #120). "acquired" is spelled out because the trace

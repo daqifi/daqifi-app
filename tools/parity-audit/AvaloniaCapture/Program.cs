@@ -585,31 +585,55 @@ internal static class AvaloniaCapture
     // it (the wide streaming style hides StackPanel.belowPlot, review of PR #1010). This check puts
     // the shell in a recording stream with the notice set, at two landscape phone sizes and the A16
     // portrait size, and fails the run unless the notice, Stop and DISCONNECT are all on screen.
-    // It saves no screen, and it puts the shell back as it found it.
+    // It also fails the run when the plot has no height left for the traces: a notice that added a
+    // line to the rate row took it all at 640x330 and 642x334, where 16 legend rows already fill
+    // most of the plot (review of PR #1010). The plot is fed 16 series of 200 points, as a 16-input
+    // recording. It saves no screen, and it puts the shell back as it found it.
+    private const double MinimumTraceHeight = 1;
+
     private static void CheckRateNoticeShowsWhileStreaming(MobileMainView mobile, Window host)
     {
         var shell = mobile.FindControl<MobileShellView>("StreamView");
         var notice = shell?.FindControl<TextBlock>("RateNoticeText");
-        if (shell?.DataContext is not MobileShellViewModel vm || notice is null)
+        var plot = shell?.FindControl<LivePlot>("Plot");
+        if (shell?.DataContext is not MobileShellViewModel vm || notice is null || plot is null)
         {
             _failed = true;
-            Console.WriteLine("[FAIL] rate-notice-while-streaming: no StreamView view model or no RateNoticeText");
+            Console.WriteLine("[FAIL] rate-notice-while-streaming: no StreamView view model, RateNoticeText or Plot");
             return;
         }
 
         vm.IsConnected = true;
         vm.IsStreaming = true;
         vm.IsRecording = true;
+        // Longer than the real "Limited to 3518 Hz by these channels.", so the check also covers
+        // a notice too long for one line. This is the text that, under the hint, cost the traces.
         vm.RateNotice = "Runs at 3518 Hz: 22000 Hz is too fast for these channels.";
+        for (var channel = 0; channel < 16; channel++)
+        {
+            var series = new Daqifi.Avalonia.Services.ChannelSeries($"AI{channel}", 0xFF3B82F6u, 600);
+            for (var i = 0; i < 200; i++)
+            {
+                series.Append(Math.Sin(i / 10.0 + channel), i / 3518.0);
+            }
+            vm.Series.Add(series);
+        }
         try
         {
             var buttons = shell.GetVisualDescendants().OfType<Button>().ToList();
             var stop = buttons.FirstOrDefault(b => b.Classes.Contains("streamToggle"));
             var disconnect = buttons.FirstOrDefault(b => AutomationProperties.GetName(b) == "Disconnect");
-            foreach (var (width, height) in new[] { (820, 360), (874, 402), (384, 800) })
+            foreach (var (width, height) in new[] { (640, 330), (642, 334), (820, 360), (874, 402), (384, 800) })
             {
                 Resize(host, width, height);
                 Pump();
+                // Rendering the plot is what measures its trace area (LivePlot.TraceAreaHeight).
+                if (plot.Bounds.Width >= 1 && plot.Bounds.Height >= 1)
+                {
+                    using var frame = new RenderTargetBitmap(
+                        new PixelSize((int)plot.Bounds.Width, (int)plot.Bounds.Height));
+                    frame.Render(plot);
+                }
                 var report = new List<string>();
                 var allOnScreen = true;
                 foreach (var (name, control) in new (string, Control?)[] { ("notice", notice), ("Stop", stop), ("DISCONNECT", disconnect) })
@@ -621,6 +645,11 @@ internal static class AvaloniaCapture
                     report.Add($"{name} {(onScreen ? "on screen" : "NOT on screen")} " +
                                $"(visible={control?.IsEffectivelyVisible}, top={top.ToString("0.#", CultureInfo.InvariantCulture)})");
                 }
+                // LivePlot draws no trace below 1 px; MinimumTraceHeight asks for a visible band.
+                var traces = plot.Bounds.Height >= 1 && plot.TraceAreaHeight >= MinimumTraceHeight;
+                allOnScreen &= traces;
+                report.Add($"trace area {plot.TraceAreaHeight.ToString("0.#", CultureInfo.InvariantCulture)} px " +
+                           $"({(traces ? "OK" : $"under {MinimumTraceHeight} px")})");
                 if (!allOnScreen) { _failed = true; }
                 Console.WriteLine($"[{(allOnScreen ? "OK" : "FAIL")}]{(allOnScreen ? "  " : "")} rate-notice-while-streaming " +
                                   $"{width}x{height}: {string.Join(", ", report)}");
@@ -629,6 +658,7 @@ internal static class AvaloniaCapture
         finally
         {
             // Recording off first, so the stream's end does not close a recording that never opened.
+            vm.Series.Clear();
             vm.RateNotice = "";
             vm.IsRecording = false;
             vm.IsStreaming = false;

@@ -121,6 +121,10 @@
 		<Style Selector="views|MobileShellView.wide Border.shellRoot.streaming Button.streamToggle">
 			<Setter Property="Margin" Value="0,8,0,8"/>
 		</Style>
+		<Style Selector="views|MobileShellView.wide TextBlock.rateNotice">
+			<Setter Property="TextWrapping" Value="NoWrap"/>
+			<Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+		</Style>
 		<Style Selector="views|MobileShellView.wide Border.shellRoot.streaming Panel.plotArea">
 			<Setter Property="MinHeight" Value="120"/>
 		</Style>
@@ -342,20 +346,21 @@
 					          ItemsSource="{Binding AvailableRates}"
 					          SelectedItem="{Binding SampleRate}"
 					          IsEnabled="{Binding !IsRecording}" />
-					<!-- The rate the device runs at when the start lowered the one picked (#980). Here, not
-					     in the status, because a landscape stream hides the status. -->
-					<StackPanel Grid.Column="2" VerticalAlignment="Center" Spacing="2" Margin="10,0,0,0">
-						<TextBlock x:Name="RateNoticeText" Text="{Binding RateNotice}"
-						           IsVisible="{Binding RateNotice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
-						           TextWrapping="Wrap"
-						           FontSize="{DynamicResource FontSizeCaption}"
-						           Foreground="{DynamicResource StatusAmber}" />
-						<TextBlock Text="Stop recording to change the rate."
-						           IsVisible="{Binding IsRecording}"
-						           TextWrapping="Wrap"
-						           FontSize="{DynamicResource FontSizeCaption}"
-						           Foreground="{DynamicResource TextTertiary}" />
-					</StackPanel>
+					<TextBlock Grid.Column="2" Text="Stop recording to change the rate."
+					           IsVisible="{Binding ShowStopToChangeRateHint}"
+					           VerticalAlignment="Center" TextWrapping="Wrap" Margin="10,0,0,0"
+					           FontSize="{DynamicResource FontSizeCaption}"
+					           Foreground="{DynamicResource TextTertiary}" />
+					<!-- The rate the device runs at when the start lowered the one picked (#980), in the
+					     place of the hint above, so the row does not grow. Not in the status, because a
+					     landscape stream hides the status. One line in landscape (see the "wide" styles):
+					     a second line there took all the height of the traces (review of PR #1010). -->
+					<TextBlock Grid.Column="2" x:Name="RateNoticeText" Classes="rateNotice"
+					           Text="{Binding RateNotice}"
+					           IsVisible="{Binding RateNotice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+					           VerticalAlignment="Center" TextWrapping="Wrap" Margin="10,0,0,0"
+					           FontSize="{DynamicResource FontSizeCaption}"
+					           Foreground="{DynamicResource StatusAmber}" />
 				</Grid>
 
 				<!-- Channel + sample-rate picker: shown once connected, before streaming. Disabled
