@@ -71,7 +71,10 @@ internal sealed class StreamSilenceWatchdog(TimeProvider clock) : IDisposable
     private long _lastPollAt;
     private long _lastSampleArrivedAt;
     // The last poll or backstop tick, and where the last pause ended (long.MinValue for none).
-    // Written by both the UI thread and the timer thread, so only touched through Interlocked.
+    // Written by both the UI thread and the timer thread, and only together, under _runLock: a poll
+    // that ran between the two writes saw a recent tick but not the pause, and counted the whole
+    // pause as silence (review of #992).
+    private readonly object _runLock = new();
     private long _lastRanAt;
     private long _pauseEndedAt = long.MinValue;
     // Whether the previous poll found any active channel.
@@ -102,14 +105,17 @@ internal sealed class StreamSilenceWatchdog(TimeProvider clock) : IDisposable
         // it); the window is reset too so every field reads as this stream's.
         _windowStart = _lastPollAt = now;
         Interlocked.Exchange(ref _lastSampleArrivedAt, now);
-        Interlocked.Exchange(ref _lastRanAt, now);
-        Interlocked.Exchange(ref _pauseEndedAt, long.MinValue);
+        lock (_runLock)
+        {
+            _lastRanAt = now;
+            _pauseEndedAt = long.MinValue;
+        }
         _channelsActiveAtLastPoll = false;
 
         _backstop?.Dispose();
         _backstop = Clock.CreateTimer(_ =>
         {
-            NoteRunning(Clock.GetTimestamp());
+            NoteRunning();
             onBackstopTick();
         }, null, BackstopInterval, BackstopInterval);
     }
@@ -132,7 +138,8 @@ internal sealed class StreamSilenceWatchdog(TimeProvider clock) : IDisposable
     {
         get
         {
-            var pauseEndedAt = Interlocked.Read(ref _pauseEndedAt);
+            long pauseEndedAt;
+            lock (_runLock) { pauseEndedAt = _pauseEndedAt; }
             return pauseEndedAt != long.MinValue && Interlocked.Read(ref _lastSampleArrivedAt) <= pauseEndedAt;
         }
     }
@@ -147,8 +154,7 @@ internal sealed class StreamSilenceWatchdog(TimeProvider clock) : IDisposable
     /// <returns><see langword="true"/> when the stream is to be declared dead.</returns>
     public bool Poll(bool channelsActive, out TimeSpan silentFor)
     {
-        var now = Clock.GetTimestamp();
-        NoteRunning(now);
+        var (now, pauseEndedAt) = NoteRunning();
         if (channelsActive && !_channelsActiveAtLastPoll)
         {
             _windowStart = _lastPollAt;
@@ -157,22 +163,26 @@ internal sealed class StreamSilenceWatchdog(TimeProvider clock) : IDisposable
         _lastPollAt = now;
 
         // Silence while the app was paused is not the stream's: count from the end of the pause.
-        var heardFrom = Math.Max(Interlocked.Read(ref _lastSampleArrivedAt), Interlocked.Read(ref _pauseEndedAt));
+        var heardFrom = Math.Max(Interlocked.Read(ref _lastSampleArrivedAt), pauseEndedAt);
         _windowStart = Math.Max(_windowStart, heardFrom);
         silentFor = Clock.GetElapsedTime(heardFrom, now);
         return Clock.GetElapsedTime(_windowStart, now) >= Window || silentFor >= Window * 2;
     }
 
     /// <summary>
-    /// Records that the app runs at <paramref name="now"/> (a poll or a backstop tick), and that it
-    /// was paused until now when nothing ran for <see cref="PauseGap"/>. From either thread.
+    /// Records that the app runs now (a poll or a backstop tick), and that it was paused until now
+    /// when nothing ran for <see cref="PauseGap"/>. From either thread.
     /// </summary>
-    private void NoteRunning(long now)
+    /// <returns>The time now, and where the last pause ended.</returns>
+    private (long Now, long PauseEndedAt) NoteRunning()
     {
-        var previous = Interlocked.Exchange(ref _lastRanAt, now);
-        if (Clock.GetElapsedTime(previous, now) >= PauseGap)
+        // The time is taken inside the lock too, so the two threads record in time order.
+        lock (_runLock)
         {
-            Interlocked.Exchange(ref _pauseEndedAt, now);
+            var now = Clock.GetTimestamp();
+            if (Clock.GetElapsedTime(_lastRanAt, now) >= PauseGap) { _pauseEndedAt = now; }
+            _lastRanAt = now;
+            return (now, _pauseEndedAt);
         }
     }
 

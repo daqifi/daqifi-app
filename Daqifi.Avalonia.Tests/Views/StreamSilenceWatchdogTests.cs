@@ -119,6 +119,39 @@ public sealed class StreamSilenceWatchdogTests
         Assert.False(watchdog.IsSilentSincePause);
     }
 
+    /// <summary>
+    /// Review of #992: on return, the first backstop tick and the first render poll can overlap.
+    /// The tick recorded that the app ran, and was preempted before it recorded the pause. A poll
+    /// in that gap saw a recent tick, no pause, and 30 s of silence, and ended the recording. The
+    /// poll must see both or neither. The tick is held exactly in that gap here.
+    /// </summary>
+    [Fact]
+    public async Task A_poll_that_overlaps_the_first_tick_after_a_pause_does_not_trip()
+    {
+        using var clock = new HoldingClock();
+        using var watchdog = new StreamSilenceWatchdog(clock);
+        watchdog.Start(() => { });
+        clock.Advance(TimeSpan.FromSeconds(30));
+
+        var tick = Task.Run(() =>
+        {
+            clock.HoldThisThread();
+            clock.Tick();
+        });
+        Assert.True(clock.Held.Wait(TimeSpan.FromSeconds(10)), "Arrangement: the tick never reached the clock.");
+
+        var poll = Task.Run(() => (Dead: watchdog.Poll(true, out var silentFor), SilentFor: silentFor));
+        // A poll that does not wait for the tick has finished by now. One that waits is held.
+        await Task.WhenAny(poll, Task.Delay(TimeSpan.FromMilliseconds(200)));
+        clock.Release.Set();
+        await tick.WaitAsync(TimeSpan.FromSeconds(10));
+        var (dead, silent) = await poll.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.False(dead, $"A poll during the first tick after a pause found {silent} of silence.");
+        Assert.Equal(TimeSpan.Zero, silent);
+        Assert.True(watchdog.IsSilentSincePause);
+    }
+
     /// <summary>A restart forgets the previous stream's pause.</summary>
     [Fact]
     public void A_restart_forgets_a_pause()
@@ -429,5 +462,70 @@ public sealed class StreamSilenceWatchdogTests
         }
 
         return tripMs;
+    }
+
+    /// <summary>
+    /// A manual clock that can hold one thread inside the watchdog: the first time that thread
+    /// asks for <see cref="TimestampFrequency"/> (which <see cref="TimeProvider.GetElapsedTime(long, long)"/>
+    /// does), it signals <see cref="Held"/> and waits for <see cref="Release"/>.
+    /// </summary>
+    private sealed class HoldingClock : TimeProvider, IDisposable
+    {
+        private readonly List<TimerCallback> _callbacks = [];
+        private long _ticks;
+        private int _heldThread = -1;
+
+        public ManualResetEventSlim Held { get; } = new();
+
+        public ManualResetEventSlim Release { get; } = new();
+
+        public override long TimestampFrequency
+        {
+            get
+            {
+                if (Interlocked.CompareExchange(ref _heldThread, -1, Environment.CurrentManagedThreadId)
+                    == Environment.CurrentManagedThreadId)
+                {
+                    Held.Set();
+                    Release.Wait(TimeSpan.FromSeconds(10));
+                }
+                return TimeSpan.TicksPerSecond;
+            }
+        }
+
+        public override long GetTimestamp() => Interlocked.Read(ref _ticks);
+
+        public void Advance(TimeSpan by) => Interlocked.Add(ref _ticks, by.Ticks);
+
+        public void HoldThisThread() => Volatile.Write(ref _heldThread, Environment.CurrentManagedThreadId);
+
+        /// <summary>Runs every timer's callback on the calling thread.</summary>
+        public void Tick()
+        {
+            TimerCallback[] callbacks;
+            lock (_callbacks) { callbacks = [.. _callbacks]; }
+            foreach (var callback in callbacks) { callback(null); }
+        }
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            lock (_callbacks) { _callbacks.Add(callback); }
+            return new NoTimer();
+        }
+
+        public void Dispose()
+        {
+            Held.Dispose();
+            Release.Dispose();
+        }
+
+        private sealed class NoTimer : ITimer
+        {
+            public bool Change(TimeSpan dueTime, TimeSpan period) => true;
+
+            public void Dispose() { }
+
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
     }
 }
