@@ -526,7 +526,7 @@ public sealed class MobileShellRecordTests : IDisposable
         var lost = typeof(MobileShellViewModel).GetMethod(
             "HandleConnectionLost", BindingFlags.Instance | BindingFlags.NonPublic);
         Assert.NotNull(lost);
-        lost.Invoke(_shell, null);
+        lost.Invoke(_shell, [null]);
 
         Assert.False(_shell.IsConnected);
         Assert.False(_shell.IsRecording);

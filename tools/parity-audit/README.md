@@ -415,7 +415,7 @@ injected stub `IFirmwareDownloadService`, which makes the picture a picture of a
 The Logged Data pane has two tabs, and until #280 the manifest only ever saw the first one.
 `desktop-2-loggeddata` photographs the pane as it opens — on **APP LOGS** — and nothing
 switched away, so `DeviceLogsView.axaml` and the **five** empty states it carries were
-outside the gate entirely: `NO FILES`, `NO DEVICE`, `NO SD CARD`, `DEVICE BUSY`,
+outside the gate entirely: `NO FILES`, `NO DEVICE CONNECTED`, `NO SD CARD`, `DEVICE BUSY`,
 `SD CARD ERROR`. `mobile-{portrait,landscape}-3-storage` are not cover for it either — those
 render `Views/Mobile/DeviceLogsMobileView.axaml`, a different file with its own markup.
 
@@ -569,11 +569,23 @@ EXPORT: VERSION, which reads `4.0.2 (capture)`, then the Privacy policy, Open-so
 Support rows. The sections now scroll under the drawer title, and the 24 px side margins are the
 ScrollViewer's Padding, so that in phone landscape its scroll bar is in the right margin and not
 on the text and the link icons. The other thirty-nine hashes did not move. The hash was recorded
-after the merge of `main` at `718626fb` (with #993, whose own note is below): three
-`--determinism` runs of the merged tree agreed on all forty, the other thirty-nine matched
-`main`'s manifest, and the hash is from run 1. Against the capture before that merge, this screen
+after the merge of `main` at `718626fb` (with #993, whose own note is below), and checked again
+after the merge of `main` at `69a39439` (with #988): each time three `--determinism` runs of
+the merged tree agreed on all forty, the other thirty-nine matched `main`'s manifest, and the hash
+is from run 1. Against the capture before that merge, this screen
 differs in 4 pixels by 1 of 255, on the plot card edge behind the scrim (#993). **This screen now shows the app's version, so a version bump in
 `Directory.Build.props` moves five screens, not four.**
+
+Nine screens were re-recorded 2026-12-11 (macOS 26.5, Apple silicon, .NET SDK 10.0.303) for the
+desktop empty states (#988), on top of the #986 manifest below. With no device, Channels, Devices
+and DEVICE LOGS say `NO DEVICE CONNECTED`, "over USB or WiFi", and have a `CONNECT A DEVICE` button
+(Channels had none, Devices said `+ ADD DEVICE`). Profiles shows one `+ ADD PROFILE`, not two. DEVICE
+LOGS hides its empty device row with no device, and its neutral empty states put the icon in the
+round badge the other panes use: `desktop-3/4/5` and `desktop-min-3/4/5`, and `devicelogs-1` to `-3`
+(`-4` busy and `-5` error keep their own colored icons). The other thirty-one hashes did not move.
+Three `--determinism` runs agreed on all forty, and the hashes are from run 1. The same runs check
+that the Channels and DEVICE LOGS buttons get the shell's `ShowConnectionDialogCommand` from the
+window (`RequireOpensConnectionDialog`).
 
 Five phone screens were re-recorded 2026-12-11 (macOS 26.5, Apple silicon, .NET SDK 10.0.303) for
 the phone polish (#984). `mobile-portrait-3-storage` and `mobile-landscape-3-storage`: the Logged

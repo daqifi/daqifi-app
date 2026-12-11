@@ -11,6 +11,9 @@ using Daqifi.Desktop.Device.WiFiDevice;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Models;
 using CommunityToolkit.Mvvm.ComponentModel;
+using System.ComponentModel;
+using Avalonia.Media;
+using Avalonia.Media.Immutable;
 using Avalonia.Threading;
 using CoreDeviceErrorEventArgs = Daqifi.Core.Device.DeviceErrorEventArgs;
 using CoreSendFailedEventArgs = Daqifi.Core.Communication.Producers.MessageSendFailedEventArgs<string>;
@@ -65,11 +68,12 @@ public partial class ConnectionManager : ObservableObject
     private readonly Action<Action>? _postToUiThread;
 
     /// <summary>
-    /// Where <see cref="Connect"/> reads the rate the user last chose (#770). The singleton reads
-    /// <see cref="DaqifiSettings.Instance"/>, resolved on the first connect because its
-    /// constructor reads a file; the test constructor reads the settings it is given, or none.
+    /// Where <see cref="Connect"/> reads the rate the user last chose (#770) and the name, scaling
+    /// and colour of each input (#999). The singleton reads <see cref="DaqifiSettings.Instance"/>,
+    /// resolved on the first connect because its constructor reads a file; the test constructor
+    /// reads the settings it is given, or none.
     /// </summary>
-    private readonly Func<DaqifiSettings?> _rateSettings = static () => DaqifiSettings.Instance;
+    private readonly Func<DaqifiSettings?> _settings = static () => DaqifiSettings.Instance;
 
     /// <summary>
     /// How <see cref="Connect"/> gives a restored channel back to the logger. Null in the
@@ -296,7 +300,7 @@ public partial class ConnectionManager : ObservableObject
         Func<IReadOnlyList<IChannel>> subscribedChannels,
         Action<IChannel> unsubscribeChannel,
         Action<Action> postToUiThread,
-        DaqifiSettings? rateSettings = null,
+        DaqifiSettings? settings = null,
         Action<IChannel>? subscribeChannel = null)
     {
         ArgumentNullException.ThrowIfNull(subscribedChannels);
@@ -307,7 +311,7 @@ public partial class ConnectionManager : ObservableObject
         _subscribedChannels = subscribedChannels;
         _unsubscribeChannel = unsubscribeChannel;
         _postToUiThread = postToUiThread;
-        _rateSettings = () => rateSettings;
+        _settings = () => settings;
         _subscribeChannel = subscribeChannel ?? (_ => { });
     }
 
@@ -474,13 +478,14 @@ public partial class ConnectionManager : ObservableObject
             }
 
             // Before the device is listed, so nothing shows the default rate first.
-            ApplyRememberedStreamingFrequency(device, _rateSettings());
+            ApplyRememberedStreamingFrequency(device, _settings());
 
             // Before the device is listed too, so an active profile that the listing applies
             // again (#829) comes after this and wins. The same device object can connect again,
             // so its next departure records again.
             _channelSetRecorded.Remove(device);
             RestoreChannelSet(device);
+            RestoreChannelSettings(device, _settings());
 
             ConnectedDevices.Add(device);
 
@@ -544,7 +549,7 @@ public partial class ConnectionManager : ObservableObject
                 ActiveChannelCount(device));
             AppLogger.Instance.AddBreadcrumb("device", $"Device connected: {device.Name} (S/N: {device.DeviceSerialNo}) via {connectionType}");
 
-            RememberWifiDevice(device, _rateSettings());
+            RememberWifiDevice(device, _settings());
 
             return DAQiFiConnectionStatus.Connected;
         }
@@ -648,6 +653,9 @@ public partial class ConnectionManager : ObservableObject
         {
             // For a caller that did not record the set before it released the channels.
             RememberChannelSet(device);
+
+            // Before the device's own teardown, which clears its channels.
+            StopRecordingChannelSettings(device);
 
             // Before the device's own teardown, while the Core device these events bridge to is
             // still alive to detach from.
@@ -792,6 +800,140 @@ public partial class ConnectionManager : ObservableObject
         }
     }
 
+    /// <summary>
+    /// Gives each input of a device that has just connected the name, scaling and colour the user
+    /// last gave it on this device (issue #999), and records each later change, so the next connect
+    /// gives them back, also after a restart. An input the user did not change keeps its defaults.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Recorded at each change, not when the device leaves: the app can quit or stop with the
+    /// device still connected, and nothing leaves then.
+    /// </para>
+    /// <para>
+    /// Keyed by the device's serial number, so a device without one records nothing. Only the
+    /// inputs the device has at the connect are followed. An active profile applied after this
+    /// sets the active channels and the rate only, so it does not undo these settings.
+    /// Best effort: a failure is logged and the connect goes on with the defaults.
+    /// </para>
+    /// </remarks>
+    /// <param name="device">The device that has just connected.</param>
+    /// <param name="settings">Where the settings are remembered; <c>null</c> for nowhere.</param>
+    // Downstream-only: no upstream counterpart.
+    private void RestoreChannelSettings(IStreamingDevice device, DaqifiSettings? settings)
+    {
+        if (settings is null) { return; }
+
+        try
+        {
+            var serial = device.DeviceSerialNo;
+            if (string.IsNullOrWhiteSpace(serial)) { return; }
+
+            var restored = 0;
+            foreach (var channel in device.DataChannels.ToList())
+            {
+                if (settings.RememberedChannelSettings(serial, channel.Type, channel.Index) is { } remembered)
+                {
+                    ApplyChannelSettings(channel, remembered);
+                    restored++;
+                }
+
+                // After the apply, which must not record itself. Removed first, because the same
+                // device object, and so the same channel, can connect again.
+                if (channel is INotifyPropertyChanged observable)
+                {
+                    observable.PropertyChanged -= OnChannelSettingChanged;
+                    observable.PropertyChanged += OnChannelSettingChanged;
+                }
+            }
+
+            if (restored > 0)
+            {
+                AppLogger.Instance.Information(
+                    $"Gave {restored} channel(s) of {device.DeviceDisplayName} the name, scaling and colour " +
+                    "last set on this device (issue #999).");
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Instance.Warning(ex, $"Could not restore the channel settings of {device.DeviceDisplayName}.");
+        }
+    }
+
+    /// <summary>Stops recording the channel settings of a device that is leaving (issue #999).</summary>
+    // Downstream-only: no upstream counterpart.
+    private void StopRecordingChannelSettings(IStreamingDevice device)
+    {
+        foreach (var channel in device.DataChannels.ToList())
+        {
+            if (channel is INotifyPropertyChanged observable)
+            {
+                observable.PropertyChanged -= OnChannelSettingChanged;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Gives <paramref name="channel"/> remembered settings. The expression goes first, so scaling
+    /// is turned on with its expression in place. A colour that is not a colour is ignored, and the
+    /// channel keeps its default colour.
+    /// </summary>
+    internal static void ApplyChannelSettings(IChannel channel, ChannelUserSettings settings)
+    {
+        channel.Name = settings.Name;
+        if (settings.ScaleExpression is not null)
+        {
+            channel.ScaleExpression = settings.ScaleExpression;
+        }
+        channel.IsScalingActive = settings.IsScalingActive;
+        if (settings.Color is not null && Color.TryParse(settings.Color, out var color))
+        {
+            channel.ChannelColorBrush = new ImmutableSolidColorBrush(color);
+        }
+    }
+
+    /// <summary>
+    /// The settings of <paramref name="channel"/> as <see cref="DaqifiSettings"/> remembers them, or
+    /// <c>null</c> when they are all the defaults: the name of the pin, no expression, scaling off
+    /// and the default colour of the input. A colour equal to the default is stored as no colour,
+    /// so it follows the default palette when that changes.
+    /// </summary>
+    internal static ChannelUserSettings? ChannelSettingsOf(IChannel channel)
+    {
+        var color = DataSample.FormatColor(channel.ChannelColorBrush);
+        if (color == DataSample.FormatColor(ChannelColorManager.Instance.ColorFor(channel.Type, channel.Index)))
+        {
+            color = null;
+        }
+
+        var expression = string.IsNullOrEmpty(channel.ScaleExpression) ? null : channel.ScaleExpression;
+        var isDefault = channel.Name == channel.PhysicalName && expression is null && !channel.IsScalingActive && color is null;
+        return isDefault ? null : new ChannelUserSettings(channel.Name, expression, channel.IsScalingActive, color);
+    }
+
+    /// <summary>
+    /// Records the settings of a channel when the user changes its name, scaling or colour (issue
+    /// #999). Best effort: a failure is logged and the change stays on the channel.
+    /// </summary>
+    private void OnChannelSettingChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (sender is not IChannel channel
+            || e.PropertyName is not (nameof(IChannel.Name) or nameof(IChannel.ScaleExpression)
+                or nameof(IChannel.IsScalingActive) or nameof(IChannel.ChannelColorBrush)))
+        {
+            return;
+        }
+
+        try
+        {
+            _settings()?.RememberChannelSettings(channel.DeviceSerialNo, channel.Type, channel.Index, ChannelSettingsOf(channel));
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Instance.Warning(ex, $"Could not record the settings of channel {channel.Name}.");
+        }
+    }
+
     // Downstream-only (mobile support): the mobile shell connects a device
     // directly over WiFi/TCP (DaqifiStreamingDevice.Connect) rather than through
     // Connect() above — which also drives serial duplicate-detection and a 1 s
@@ -803,6 +945,9 @@ public partial class ConnectionManager : ObservableObject
     public void RegisterConnectedDevice(IStreamingDevice device)
     {
         if (device is null || ConnectedDevices.Contains(device)) { return; }
+
+        // Before the device is listed, as Connect() does, so no pane shows the defaults first.
+        RestoreChannelSettings(device, _settings());
         ConnectedDevices.Add(device);
         OnPropertyChanged(nameof(ConnectedDevices));
 
@@ -885,6 +1030,7 @@ public partial class ConnectionManager : ObservableObject
         // Mirror of RegisterConnectedDevice. Runs before the caller's own device.Disconnect(),
         // while the Core device these events bridge to is still alive to detach from.
         UnsubscribeDeviceDiagnostics(device);
+        StopRecordingChannelSettings(device);
 
         EnrichTelemetry(() =>
         {

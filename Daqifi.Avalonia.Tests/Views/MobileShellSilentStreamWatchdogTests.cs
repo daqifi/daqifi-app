@@ -88,6 +88,7 @@ public sealed class MobileShellSilentStreamWatchdogTests : IDisposable
         Assert.False(_shell.IsStreaming);
         Assert.False(_shell.IsConnected);
         Assert.StartsWith("Lost connection to", _shell.Status, StringComparison.Ordinal);
+        Assert.EndsWith(". Tap Scan to reconnect.", _shell.Status, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -381,7 +382,8 @@ public sealed class MobileShellSilentStreamWatchdogTests : IDisposable
 
     /// <summary>
     /// Review on #604: silence is measured from when the last sample arrived, not from the poll
-    /// that first saw it. A sample arrives 1 s after the start, then no poll runs for 9 s. The poll
+    /// that first saw it. A sample arrives 1 s after the start, then the UI thread stalls and no
+    /// poll runs for 9 s; the backstop timer still ticks, but the polls it posts wait. The poll
     /// that finally runs must find 9 s of silence and trip, not restart the window at its own time.
     /// </summary>
     [Fact]
@@ -392,11 +394,78 @@ public sealed class MobileShellSilentStreamWatchdogTests : IDisposable
 
         _clock.Advance(TimeSpan.FromSeconds(1));
         channel.ActiveSample = new DataSample { Value = 1, TimestampTicks = 1 };
-        Poll(1, TimeSpan.FromSeconds(9));
+        var stalled = new List<Action>();
+        _shell.PostToUiThread = stalled.Add;
+        for (var second = 0; second < 9; second++)
+        {
+            _clock.Advance(TimeSpan.FromSeconds(1));
+            _clock.FireTimers();
+        }
+        Assert.NotEmpty(stalled);
+        _shell.PostToUiThread = action => action();
+        Poll(1, TimeSpan.Zero);
 
         Assert.Equal(1, _shell.TotalSamples);
         Assert.False(_shell.IsStreaming, "A sample 9 s old kept the stream live because the poll that saw it ran late.");
         Assert.StartsWith("Lost connection to", _shell.Status, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Issue #981, the defect. iOS suspended the app for 30 s while it streamed: no thread ran, and
+    /// the socket stayed open with the samples waiting in it. On return the first poll dropped the
+    /// good connection, and the recording stopped. The stream must go on, and the samples that
+    /// waited must be counted.
+    /// </summary>
+    [Fact]
+    public void A_good_stream_goes_on_after_the_app_was_suspended_in_the_background()
+    {
+        StartStreaming();
+        var channel = ActiveAnalogChannels().First();
+        var ticks = 0;
+        void Deliver(int polls)
+        {
+            for (var i = 0; i < polls; i++)
+            {
+                channel.ActiveSample = new DataSample { Value = 1, TimestampTicks = ++ticks };
+                Poll(1);
+            }
+        }
+        Deliver(20);
+
+        _clock.Advance(TimeSpan.FromSeconds(30));   // suspended: nothing runs
+        _clock.FireTimers();                         // the backstop runs first on return
+
+        Assert.True(_shell.IsStreaming, $"The suspended time counted as silence ({_shell.Status}).");
+        Assert.True(_shell.IsConnected);
+
+        Deliver(WatchdogPolls * 2);   // the samples that waited in the socket, then the live stream
+
+        Assert.True(_shell.IsStreaming);
+        Assert.True(_shell.IsConnected);
+        Assert.Equal(20 + WatchdogPolls * 2, _shell.TotalSamples);
+    }
+
+    /// <summary>
+    /// Issue #981: a stream that really is dead after the return is still dropped, one window
+    /// later, and the status says that the data stopped after the background, with the action that
+    /// reconnects.
+    /// </summary>
+    [Fact]
+    public void A_stream_silent_after_a_return_from_the_background_is_dropped_and_says_so()
+    {
+        StartStreaming();
+        _clock.Advance(TimeSpan.FromSeconds(30));   // suspended: nothing runs
+
+        // The first poll after the return ends the pause; the window runs from there.
+        Poll(WatchdogPolls);
+        Assert.True(_shell.IsStreaming, "The watchdog tripped before a window had passed after the return.");
+        Poll(1);
+
+        Assert.False(_shell.IsStreaming);
+        Assert.False(_shell.IsConnected);
+        Assert.EndsWith(
+            " sent no data after the app came back from the background. Tap Scan to reconnect.",
+            _shell.Status, StringComparison.Ordinal);
     }
 
     /// <summary>

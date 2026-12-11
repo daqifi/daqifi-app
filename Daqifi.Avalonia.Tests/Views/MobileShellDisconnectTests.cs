@@ -404,6 +404,35 @@ public sealed class MobileShellDisconnectTests : IDisposable
     public void A_device_that_reported_nothing_still_reads_as_connected() =>
         Assert.Equal("Connected", MobileShellViewModel.DescribeConnection(new ShellTestDevice("x")));
 
+    /// <summary>
+    /// Issue #981: a lost connection said "Tap Scan to reconnect" for every device, but a scan
+    /// does not find a device that was connected over USB. The status names the route that does.
+    /// </summary>
+    [Fact]
+    public async Task A_lost_USB_device_says_to_reconnect_over_USB()
+    {
+        var registeredBefore = MobileUsbConnector.Current;
+        var connector = new DelayedUsbConnector();
+        var usb = new UsbShellDevice { Connected = true, DeviceSerialNo = Serial, DeviceType = DeviceType.Nyquist1 };
+        MobileUsbConnector.Current = connector;
+        try
+        {
+            connector.Result.SetResult(new UsbConnectResult(usb, "connected"));
+            await ((IAsyncRelayCommand)_shell.ConnectUsbCommand).ExecuteAsync(null).WaitAsync(ReleaseTimeout);
+            Assert.True(_shell.IsConnected, $"Arrangement: the USB connect did not complete ({_shell.Status}).");
+
+            usb.Drop();
+
+            Assert.False(_shell.IsConnected);
+            Assert.Equal("Lost connection to Nyquist 1 E898. Tap Connect via USB to reconnect.", _shell.Status);
+        }
+        finally
+        {
+            MobileUsbConnector.Current = registeredBefore;
+            ConnectionManager.Instance.UnregisterConnectedDevice(usb);
+        }
+    }
+
     private sealed class UsbShellDevice : Daqifi.Desktop.Device.AbstractStreamingDevice
     {
         private int _disconnectCalls;
@@ -414,6 +443,18 @@ public sealed class MobileShellDisconnectTests : IDisposable
         public int DisconnectCalls => Volatile.Read(ref _disconnectCalls);
 
         public ManualResetEventSlim? DisconnectGate { get; set; }
+
+        /// <summary>Replaces the Core device's connected state when set.</summary>
+        public bool? Connected { get; set; }
+
+        public override bool IsConnected => Connected ?? base.IsConnected;
+
+        /// <summary>The device drops, as Core reports a lost transport.</summary>
+        public void Drop()
+        {
+            Connected = false;
+            OnPropertyChanged(nameof(IsConnected));
+        }
 
         public override bool Disconnect()
         {
