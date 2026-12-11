@@ -33,6 +33,18 @@ public interface ILoggingSessionListHost
     // @port: Daqifi.Desktop.ViewModels.ILoggingSessionListHost.SelectedLoggingSession
     LoggingSession SelectedLoggingSession { set; }
 
+    /// <summary>
+    /// The ID of the session the logged-data plot shows, or null when no session is open. A single
+    /// delete clears the plot when it deletes this session (#998). Downstream addition.
+    /// </summary>
+    int? DisplayedSessionId { get; }
+
+    /// <summary>
+    /// Opens or closes the session drawer, which shows <see cref="SelectedLoggingSession"/>. A single
+    /// delete closes it, because the drawer's session is the deleted one (#998). Downstream addition.
+    /// </summary>
+    bool IsLoggingSessionSettingsOpen { set; }
+
     /// <summary>True while a long-running logged-data operation (load/delete) is in progress.</summary>
     // @port: Daqifi.Desktop.ViewModels.ILoggingSessionListHost.IsLoggedDataBusy
     bool IsLoggedDataBusy { set; }
