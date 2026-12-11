@@ -94,6 +94,31 @@ public class ChannelColorManagerTests
     }
 
     /// <summary>
+    /// Issue #987, QA round 2: a common setup shows analog and digital channels together, and the
+    /// old defaults made near pairs across the two kinds (AI0 / DIO1 two reds 8.8 apart, AI2 /
+    /// DIO2 two greens 10.6, AI3 / DIO3 two oranges 8.7). Every digital default must be at least
+    /// <see cref="MinDigitalDistance"/> from every other default, analog or digital.
+    /// </summary>
+    [Fact]
+    public void Every_digital_default_is_far_from_every_other_default()
+    {
+        var all = Enumerable.Range(0, 16)
+            .Select(i => (name: $"AI{i}", colour: Colour(Manager.ColorFor(ChannelType.Analog, i))))
+            .Concat(Enumerable.Range(0, 16).Select(i => (name: $"DIO{i}", colour: Colour(Manager.ColorFor(ChannelType.Digital, i)))))
+            .ToArray();
+
+        var closest = (from i in Enumerable.Range(16, 16)
+                       from j in Enumerable.Range(0, 32)
+                       where j < 16 || j > i
+                       select (a: all[i], b: all[j], distance: DeltaE2000(all[i].colour, all[j].colour)))
+            .MinBy(p => p.distance);
+
+        Assert.True(closest.distance >= MinDigitalDistance,
+            $"{closest.a.name} {closest.a.colour} and {closest.b.name} {closest.b.colour} are only " +
+            $"{closest.distance:F1} apart (CIEDE2000)");
+    }
+
+    /// <summary>
     /// Issue #987: the analog defaults must be legible on every surface of every theme dictionary
     /// in <c>DesignTokens.axaml</c>, read from the file so a new theme or a changed token is
     /// checked too: at least 3:1 (WCAG 2 non-text contrast) on every <c>Surface*</c> token, for
@@ -251,8 +276,17 @@ public class ChannelColorManagerTests
     private const double MinAnalogDistance = 18;
 
     /// <summary>How many of the first analog and of the first digital channels must be apart
-    /// together: AI0 to AI3 with DIO0 to DIO3 (21.3 apart at the closest).</summary>
+    /// together: AI0 to AI3 with DIO0 to DIO3 (18.3 apart at the closest).</summary>
     private const int MixedPrefix = 4;
+
+    /// <summary>
+    /// The smallest CIEDE2000 distance allowed between a digital default and any other default.
+    /// 32 colours that are all legible on a dark card cannot all be 18 apart; the palette's
+    /// closest pair with a digital entry is 11.5 apart, against 4.6 before #987.
+    /// </summary>
+    private const double MinDigitalDistance = 11;
+
+    private static Color Colour(IBrush brush) => Assert.IsAssignableFrom<ISolidColorBrush>(brush).Color;
 
     private const string AvaloniaNamespace = "https://github.com/avaloniaui";
 

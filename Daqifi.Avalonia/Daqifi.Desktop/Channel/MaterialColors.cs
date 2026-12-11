@@ -88,4 +88,19 @@ public static class MaterialColors
     public const string Blue200 = "#90CAF9";
     public const string LightGreenA400 = "#76FF03";
     public const string DeepOrange200 = "#FFAB91";
+
+    // Downstream-only (#987): the digital default colours that are not in the lists above.
+    public const string GreenA400 = "#00E676";
+    public const string Yellow600 = "#FDD835";
+    public const string Purple400 = "#AB47BC";
+    public const string Teal200 = "#80CBC4";
+    public const string Brown400 = "#8D6E63";
+    public const string Pink600 = "#D81B60";
+    public const string Indigo400 = "#5C6BC0";
+    public const string IndigoA100 = "#8C9EFF";
+    public const string DeepPurpleA200 = "#7C4DFF";
+    public const string DeepOrangeA400 = "#FF3D00";
+    public const string Teal400 = "#26A69A";
+    public const string LightGreen400 = "#9CCC65";
+    public const string TealA200 = "#64FFDA";
 }
