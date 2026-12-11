@@ -38,6 +38,8 @@ nothing.** Android testers get 4.0.2 from the internal track. Public Play availa
 the production review. iOS testers get TestFlight build 4.0.2. All Apple signing and notarization
 secrets now exist in the `release` environment, so #350 is engineering work, not waiting. The
 Homebrew tap (#482) waits for #350.
+[2026-12-11: v4.0.2 has the notarized macOS zips, and the tap is live:
+`brew install --cask daqifi/tap/daqifi` (#482).]
 
 **The release pipeline exists.** A `v*` tag builds, signs and attaches a draft release with the
 Windows MSI and the Linux AppImage (`docs/RUNBOOK-release.md`). #344 stays open for the macOS
@@ -173,7 +175,7 @@ This is the one architectural consequence of this document, and it is cheap only
 | | Microsoft Store (MSI/EXE) | **Worth it** | Authenticode cert (#342) | #342 is done. It waits for Microsoft to verify the company in Partner Center (#483). |
 | | Microsoft Store (MSIX) | **Investigate** — free signing, manifest firewall rules | A feasibility spike | **Closed.** #484 is superseded: #342 removed the signing reason. |
 | **macOS** | Direct download (Velopack zip of `DAQiFi.app`), signed + notarized; a `.pkg` needs a Developer ID Installer certificate | **Ship first** | #109, #350 | **Next.** #109 is done and all signing and notarization secrets exist. The `macos` job of `release.yml` signs, notarizes and attaches `osx-arm64` and `osx-x64` zips from the next tag. Nothing is published yet, and no update between two tagged macOS releases is tested (#350). |
-| | Own Homebrew tap | **Ship second** — trivial once notarized | A notarized release | Waits for #350 (#482) |
+| | Own Homebrew tap | **Ship second** — trivial once notarized | A notarized release | **Ships.** [`daqifi/homebrew-tap`](https://github.com/daqifi/homebrew-tap) since 2026-12-11, with cask 4.0.2. A daily workflow moves the cask to each new stable release (#482). |
 | | `homebrew/cask` proper | **Blocked, not by us** | Notability: needs 225 stars / 90 forks / 90 watchers | Unchanged |
 | | Mac App Store | **Open question, not now** | Test single-file CoreCLR before assuming #102 | Unchanged |
 | **Linux** | AppImage | **Ship first** | #351 | **Ships** since v4.0.0 |

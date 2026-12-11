@@ -23,6 +23,7 @@ It does not repeat what is already written down:
 | **macOS** | Zip of `DAQiFi.app` + update package for Apple silicon (`osx-arm64`) and Intel (`osx-x64`), signed with the Developer ID Application certificate and notarized (#350). No `.pkg` installer: that needs a Developer ID Installer certificate, which does not exist. The update from one tagged macOS release to the next is **not tested yet**. |
 | **Android / iOS** | Out of scope by store policy — see #341. |
 | **WinGet** | Manifests are built and checked on every stable release, with the MSI from `downloads.daqifi.com` (4.0.2 and later), after a wait of up to 30 minutes for the host to copy it. The workflow opens the winget-pkgs pull request whenever `WINGET_TOKEN` exists; without it the job writes a notice and succeeds. The workflow does **not** check that `DAQiFi.DAQiFi` is already in winget-pkgs, so the order is an operator step: leave `WINGET_TOKEN` unset until the first submission, made by hand, is merged. |
+| **Homebrew** | Nothing to do in this repository. [daqifi/homebrew-tap](https://github.com/daqifi/homebrew-tap) checks for a new stable release every day at 14:17 UTC. When the release has both macOS zips, it changes the cask to that version and the SHA-256 digests that GitHub records. It commits only after `brew audit --online`, an install and a Gatekeeper check pass. A prerelease does not move the cask. To move it at once, start the tap's `Bump cask` workflow by hand. |
 
 ## One-time state, and who holds it
 
