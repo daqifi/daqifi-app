@@ -69,4 +69,35 @@ public class MobileShellConnectedLayoutTests
             SelfAndAncestors(status),
             element => element.Attribute("IsVisible")?.Value?.Contains("IsConnected", StringComparison.Ordinal) == true);
     }
+
+    /// <summary>
+    /// #984: the page scroll bar was drawn on the right edge of the device card, the stream button
+    /// and the channel card. The bar is at the ScrollViewer's right edge, so the side margins must
+    /// be the ScrollViewer's Padding (inside it), and no style may give the shell's Border a side
+    /// padding (which put the ScrollViewer's edge, and so the bar, on the cards).
+    /// </summary>
+    [Fact]
+    public void The_side_margins_are_inside_the_page_scroll_viewer()
+    {
+        var root = Root();
+        var scroller = root.Descendants()
+            .Single(element => element.Name.LocalName == "ScrollViewer"
+                && element.Parent?.Attribute("Classes")?.Value == "shellRoot");
+        Assert.Equal("20,0", scroller.Attribute("Padding")?.Value);
+
+        var shellPaddings = root.Descendants()
+            .Where(element => element.Name.LocalName == "Style"
+                && element.Attribute("Selector")?.Value.Contains("Border.shellRoot", StringComparison.Ordinal) == true)
+            .SelectMany(style => style.Elements())
+            .Where(setter => setter.Attribute("Property")?.Value == "Padding")
+            .Select(setter => setter.Attribute("Value")!.Value)
+            .ToList();
+        Assert.NotEmpty(shellPaddings);
+        Assert.All(shellPaddings, padding =>
+        {
+            var sides = padding.Split(',');
+            Assert.True(sides.Length == 4 && sides[0] == "0" && sides[2] == "0",
+                $"A Border.shellRoot style sets Padding=\"{padding}\": a side padding there puts the scroll bar on the cards.");
+        });
+    }
 }

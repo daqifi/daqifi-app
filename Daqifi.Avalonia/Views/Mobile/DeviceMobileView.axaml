@@ -137,7 +137,7 @@
                       Command="{Binding SelectLogToDeviceCommand}" />
             </Grid>
             <TextBlock Classes="hint" IsVisible="{Binding CanLogToDevice}"
-                       Text="Log to device: the device writes the samples to its SD card. To get the log, open Logged Data, DEVICE LOGS." />
+                       Text="Log to device: the device writes the samples to its SD card. To get the log, open Logged Data, ON THE DEVICE." />
             <TextBlock Classes="hint" IsVisible="{Binding !CanLogToDevice}"
                        Text="{Binding LogToDeviceUnavailableText}" />
             <TextBlock Classes="hint" IsVisible="{Binding IsLockedByRun}"

@@ -78,8 +78,17 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     [ObservableProperty]
     private bool _isBusy;
 
+    /// <summary>The status line: the result of the last export, delete or load.</summary>
     [ObservableProperty]
     private string _statusMessage = string.Empty;
+
+    /// <summary>
+    /// The busy overlay's text while an operation runs. It is not <see cref="StatusMessage"/>: the
+    /// status line shows through the overlay's scrim, and the overlay showed the same text twice,
+    /// "Exporting…" in the centre and on the status line (#984).
+    /// </summary>
+    [ObservableProperty]
+    private string _busyMessage = string.Empty;
 
     // --- Session viewer + delete (#7 phase-2) ---
 
@@ -206,6 +215,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
 
     partial void OnIsBusyChanged(bool value)
     {
+        if (!value) { BusyMessage = string.Empty; }
         if (value || !_refreshPending) { return; }
         _refreshPending = false;
         // The busy operation that just ended may be an export or a delete that has written its
@@ -312,9 +322,10 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         if (toExport.Length == 0) { return; }
 
         IsBusy = true;
+        BusyMessage = "Exporting…";
         try
         {
-            StatusMessage = "Exporting…";
+            StatusMessage = string.Empty;
             var writer = new StorageExportWriter(_appLogger);
             if (single is not null)
             {
@@ -331,7 +342,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
                     return;
                 }
                 // Null is only ever a cancel now: no picked file is refused for lacking a path.
-                if (file is null) { StatusMessage = string.Empty; return; }
+                if (file is null) { return; }
 
                 using (file)
                 {
@@ -363,7 +374,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
                     StatusMessage = "Unable to open the folder picker.";
                     return;
                 }
-                if (folder is null) { StatusMessage = string.Empty; return; }
+                if (folder is null) { return; }
 
                 using (folder)
                 {
@@ -597,6 +608,10 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         // (e.g. via keyboard/switch-access reaching a delete button behind the scrim).
         if (session is null || IsBusy || ConfirmOverlay.IsOpen) { return; }
 
+        // Refuse before the confirm, as DELETE ALL does: a "can't be undone" warning followed by a
+        // refusal asked the user to accept a delete the app was never going to do (#1008).
+        if (RefusedWhileLogging()) { return; }
+
         var confirmed = await ConfirmOverlay.ShowAsync(
             "Delete session?",
             $"Delete “{session.Name}”? This permanently removes its logged data and can't be undone.",
@@ -605,16 +620,13 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
 
         // Re-verify no logging is active before touching storage — it may have started while the
         // confirm was open, and a delete must not race an in-flight logging session's writes.
-        if (LoggingManager.Instance.Active)
-        {
-            StatusMessage = "Stop logging before deleting a session.";
-            return;
-        }
+        if (RefusedWhileLogging()) { return; }
 
         var repo = Repo();
         if (repo is null) { StatusMessage = "Delete isn't available on this device."; return; }
 
         IsBusy = true;
+        BusyMessage = "Deleting…";
         try
         {
             await Task.Run(() => repo.DeleteSession(session));
@@ -640,6 +652,14 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         {
             IsBusy = false;
         }
+    }
+
+    /// <summary>Refuses a one-session delete while logging is active, saying why on the status line.</summary>
+    private bool RefusedWhileLogging()
+    {
+        if (!LoggingManager.Instance.Active) { return false; }
+        StatusMessage = "Stop logging before deleting a session.";
+        return true;
     }
 
     /// <summary>
@@ -696,6 +716,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         if (repo is null) { StatusMessage = "Delete isn't available on this device."; return; }
 
         IsBusy = true;
+        BusyMessage = "Deleting…";
         try
         {
             var deleted = await Task.Run(() =>

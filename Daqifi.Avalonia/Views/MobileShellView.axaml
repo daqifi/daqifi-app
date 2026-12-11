@@ -69,12 +69,14 @@
 		</Style>
 
 		<!-- Connected, the space above the device bar shrinks (#796): the logo row that it made
-		     room for is hidden, and the plot takes the height. -->
+		     room for is hidden, and the plot takes the height. The side margins are on the page
+		     ScrollViewer, not here (#984), so that its scroll bar is in the right margin and not on
+		     the cards. -->
 		<Style Selector="Border.shellRoot">
-			<Setter Property="Padding" Value="20,48,20,24"/>
+			<Setter Property="Padding" Value="0,48,0,24"/>
 		</Style>
 		<Style Selector="Border.shellRoot.connected">
-			<Setter Property="Padding" Value="20,0,20,24"/>
+			<Setter Property="Padding" Value="0,0,0,24"/>
 		</Style>
 		<Style Selector="Border.deviceBar">
 			<Setter Property="Grid.ColumnSpan" Value="3"/>
@@ -121,7 +123,7 @@
 		     shrink, and the * row gives the plot all the height that is left. The scroll position
 		     does not change, so the Stop button and the whole plot show together. -->
 		<Style Selector="views|MobileShellView.wide Border.shellRoot.streaming">
-			<Setter Property="Padding" Value="20,0,20,8"/>
+			<Setter Property="Padding" Value="0,0,0,8"/>
 		</Style>
 		<Style Selector="views|MobileShellView.wide Border.shellRoot.streaming StackPanel.belowPlot">
 			<Setter Property="IsVisible" Value="False"/>
@@ -209,8 +211,14 @@
 	        Background="{DynamicResource Surface}">
 		<!-- Scroll so the bottom-docked connect actions (IP row + USB-OTG button) stay
 		     reachable when the viewport is short — e.g. phone landscape, where an
-		     un-scrolled DockPanel clipped them below the fold (#15). -->
-		<ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+		     un-scrolled DockPanel clipped them below the fold (#15).
+
+		     The 20 px side margins are the ScrollViewer's Padding, inside the scrolled area. Its
+		     scroll bar is at its right edge, so the bar is in the margin. As the Border's Padding,
+		     the bar was on the right edge of the device card, the stream button and the channel
+		     card (#984). -->
+		<ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+		              Padding="20,0">
 		<!-- Cap the content column so a wide landscape/tablet window shows a centered
 		     column (like the desktop) instead of edge-to-edge-stretched buttons; more
 		     generous than the form panes' 880 so the live plot still gets good width.
@@ -350,13 +358,14 @@
 
 				<!-- What the last recording produced (#597): the saved session and where to find it,
 				     or why nothing was kept. Stays until the next stream starts, and through a
-				     disconnect, because that is exactly when a user wonders where the data went. -->
+				     disconnect, because that is exactly when a user wonders where the data went. The
+				     close button lets the user remove it before then (#984). -->
 				<Border IsVisible="{Binding HasRecordingOutcome}"
 				        Classes="recordOutcome" Classes.saved="{Binding RecordingSaved}"
 				        Classes.saving="{Binding IsSavingRecording}"
 				        Background="{DynamicResource SurfaceRaised}" BorderThickness="1"
 				        CornerRadius="12" Padding="14,10" Margin="0,0,0,10">
-					<Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+					<Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
 						<i:Icon Grid.Column="0" Value="mdi-progress-upload" FontSize="20" VerticalAlignment="Center"
 						        Foreground="{DynamicResource TextSecondary}" IsVisible="{Binding IsSavingRecording}" />
 						<i:Icon Grid.Column="0" Value="mdi-check-circle" FontSize="20" VerticalAlignment="Center"
@@ -367,6 +376,18 @@
 						           VerticalAlignment="Center"
 						           FontSize="{DynamicResource FontSizeLabel}"
 						           Foreground="{DynamicResource TextPrimary}" />
+						<!-- A 44 px touch target. The negative margin keeps a one-line banner as high as
+						     its text, and puts the X in the corner. Not while the save is confirmed: the
+						     result replaces "Saving the recording…" a moment later, and would bring a
+						     closed banner back. -->
+						<Button Grid.Column="2" Width="44" Height="44" Margin="0,-10,-10,-10"
+						        IsVisible="{Binding !IsSavingRecording}"
+						        Theme="{StaticResource RoundCloseButton}"
+						        Foreground="{DynamicResource TextSecondary}"
+						        AutomationProperties.Name="Close the recording message"
+						        Command="{Binding DismissRecordingOutcomeCommand}">
+							<i:Icon Value="mdi-close" FontSize="18" />
+						</Button>
 					</Grid>
 				</Border>
 
@@ -392,7 +413,7 @@
 								         HorizontalAlignment="Center" VerticalAlignment="Center" />
 							</Border>
 							<StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
-								<TextBlock Text="Record to APP LOGS"
+								<TextBlock Text="Record on this phone"
 								           FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold"
 								           Foreground="{DynamicResource TextPrimary}" />
 								<TextBlock Text="Keep every sample as a session to plot and export."
@@ -400,7 +421,7 @@
 								           Foreground="{DynamicResource TextTertiary}" TextWrapping="Wrap" />
 							</StackPanel>
 							<ToggleSwitch Grid.Column="2" IsChecked="{Binding RecordStream}"
-							              AutomationProperties.Name="Record to APP LOGS"
+							              AutomationProperties.Name="Record on this phone"
 							              OnContent="" OffContent="" MinWidth="0"
 							              VerticalAlignment="Center" />
 						</Grid>

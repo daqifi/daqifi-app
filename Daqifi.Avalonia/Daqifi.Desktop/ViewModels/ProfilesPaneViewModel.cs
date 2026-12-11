@@ -6,6 +6,7 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Xml;
+using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Daqifi.Core.Export;
@@ -269,6 +270,18 @@ public partial class ProfilesPaneViewModel : ObservableObject
     public ObservableCollection<NewProfileDeviceItem> NewDeviceItems { get; } = [];
 
     /// <summary>
+    /// Why SAVE PROFILE is disabled, for the line under the button; empty when it is enabled. The
+    /// button used to be disabled with no reason near it (#1008). <see cref="CanSaveNewProfile"/>
+    /// reads this, so the rule and the reason cannot differ: a new save rule adds its reason here.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    public string SaveNewProfileBlockedReason =>
+        NewDeviceItems.Count == 0 ? "Connect a device to save a profile."
+        : !NewDeviceItems.Any(d => d.IsSelected) ? "Select a device to save this profile."
+        : string.IsNullOrWhiteSpace(NewProfileName) ? "Enter a name to save this profile."
+        : string.Empty;
+
+    /// <summary>
     /// Backs the in-pane confirm overlay. Bound by the Profiles confirm overlay via
     /// <c>ConfirmOverlay.IsOpen</c> / <c>ConfirmOverlay.Title</c> / <c>ConfirmOverlay.Message</c> /
     /// <c>ConfirmOverlay.AffirmativeLabel</c> and the affirmative/negative button commands.
@@ -365,6 +378,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
         SaveCurrentSettingsCommand = new RelayCommand(SaveCurrentSettings);
 
         LoggingManager.Instance.PropertyChanged += OnLoggingManagerPropertyChanged;
+        ConnectionManager.Instance.PropertyChanged += OnConnectionManagerPropertyChanged;
         IsLoggingActive = LoggingManager.Instance.Active;
         HasProfiles = Profiles.Count > 0;
         foreach (var p in Profiles) p.PropertyChanged += OnProfilePropertyChanged;
@@ -418,9 +432,58 @@ public partial class ProfilesPaneViewModel : ObservableObject
         }
     }
 
+    /// <summary>
+    /// Runs an action on the UI thread: inline when already there, else posted. A test runs it
+    /// inline, because the test project pumps no dispatcher (as <c>ChannelsPaneViewModel</c> does).
+    /// </summary>
+    internal Action<Action> MarshalToUiThread { get; set; } = static action =>
+    {
+        if (Dispatcher.UIThread.CheckAccess()) action();
+        else Dispatcher.UIThread.Post(action);
+    };
+
+    /// <summary>
+    /// A device connected or disconnected. The device list can change off the UI thread (the
+    /// phone registers a device from its connect task), and the form's list is bound to the view.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    private void OnConnectionManagerPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(ConnectionManager.ConnectedDevices))
+            MarshalToUiThread(ReconcileNewDeviceItems);
+    }
+
+    /// <summary>
+    /// Keeps an open new-profile form's device list equal to the connected devices. The phone
+    /// keeps the form open across tabs, so a user who follows "Connect a device to save a profile."
+    /// comes back to it; the list used to be read only when the form opened, so SAVE stayed
+    /// disabled with no device to select (review of #1014). The name, the rate and the selection of
+    /// each device that is still connected stay as they are.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    private void ReconcileNewDeviceItems()
+    {
+        if (!IsDrawerOpen || !IsNewProfile) return;
+
+        var connected = ConnectionManager.Instance.ConnectedDevices.ToList();
+        foreach (var gone in NewDeviceItems.Where(item => !connected.Any(d => ReferenceEquals(d, item.Device))).ToList())
+        {
+            gone.PropertyChanged -= OnNewDeviceItemPropertyChanged;
+            NewDeviceItems.Remove(gone);
+        }
+        foreach (var device in connected.Where(d => NewDeviceItems.All(item => !ReferenceEquals(item.Device, d))))
+        {
+            var item = new NewProfileDeviceItem { Device = device };
+            item.PropertyChanged += OnNewDeviceItemPropertyChanged;
+            NewDeviceItems.Add(item);
+        }
+
+        RefreshNewProfileMaxFrequency();
+        RefreshCanSaveNewProfile();
+    }
+
     // @port: Daqifi.Desktop.ViewModels.ProfilesPaneViewModel.OnNewProfileNameChanged
-    partial void OnNewProfileNameChanged(string value) =>
-        SaveNewProfileCommand.NotifyCanExecuteChanged();
+    partial void OnNewProfileNameChanged(string value) => RefreshCanSaveNewProfile();
 
     // @port: Daqifi.Desktop.ViewModels.ProfilesPaneViewModel.OnNewDeviceItemPropertyChanged
     private void OnNewDeviceItemPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -440,7 +503,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
         }
 
         RefreshNewProfileMaxFrequency();
-        SaveNewProfileCommand.NotifyCanExecuteChanged();
+        RefreshCanSaveNewProfile();
     }
 
     /// <summary>
@@ -517,6 +580,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
         // Issue #798: the device default (100 Hz), held to the devices' maximum.
         RefreshNewProfileMaxFrequency();
         NewProfileFrequency = AbstractStreamingDevice.DefaultStreamingFrequency;
+        RefreshCanSaveNewProfile();
 
         IsDrawerOpen = true;
     }
@@ -574,6 +638,9 @@ public partial class ProfilesPaneViewModel : ObservableObject
         // DeactivateProfile still flips IsProfileActive so the UI stays consistent.)
         if (anyActive != null && anyActive.ProfileId == profile.ProfileId)
         {
+            // As the activate branch below does: the banner may say "Deactivate '...' before you
+            // delete it.", which stops being true here (#1008).
+            DrawerError = string.Empty;
             ChangeDevices(() => DeactivateProfile(profile));
             return;
         }
@@ -1320,10 +1387,18 @@ public partial class ProfilesPaneViewModel : ObservableObject
         ActiveProfileName = Profiles.FirstOrDefault(p => p.IsProfileActive)?.Name;
 
     // @port: Daqifi.Desktop.ViewModels.ProfilesPaneViewModel.CanSaveNewProfile
+    // The rate needs no reason: NewProfileFrequency holds itself to 1 Hz or more.
     private bool CanSaveNewProfile() =>
-        !string.IsNullOrWhiteSpace(NewProfileName) &&
-        NewDeviceItems.Any(d => d.IsSelected) &&
+        SaveNewProfileBlockedReason.Length == 0 &&
         NewProfileFrequency > 0;
+
+    /// <summary>Tells SAVE PROFILE and the line under it that the form changed.</summary>
+    // Downstream-only: no upstream counterpart.
+    private void RefreshCanSaveNewProfile()
+    {
+        OnPropertyChanged(nameof(SaveNewProfileBlockedReason));
+        SaveNewProfileCommand.NotifyCanExecuteChanged();
+    }
     #endregion
 
     #region Cleanup
@@ -1351,6 +1426,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
         if (unsaved != null) _logger.Warning(unsaved);
 
         LoggingManager.Instance.PropertyChanged -= OnLoggingManagerPropertyChanged;
+        ConnectionManager.Instance.PropertyChanged -= OnConnectionManagerPropertyChanged;
         Profiles.CollectionChanged -= OnProfilesCollectionChanged;
         foreach (var p in Profiles) p.PropertyChanged -= OnProfilePropertyChanged;
         foreach (var item in NewDeviceItems)

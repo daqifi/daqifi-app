@@ -266,6 +266,7 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
             if (string.IsNullOrWhiteSpace(_scaledExpression))
             {
                 Reject(InvalidExpressionMessage);
+                OnPropertyChanged();
                 return;
             }
 

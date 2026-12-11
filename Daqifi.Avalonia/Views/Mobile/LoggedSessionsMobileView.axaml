@@ -52,7 +52,7 @@
           <TextBlock Text="NO LOGGED SESSIONS" Classes="emptyTitle" />
           <!-- Names the control that records (#597). The old line promised logging the phone
                could not do; now Live Graph has a Record switch, and SD imports land here too. -->
-          <TextBlock Text="Turn on Record to APP LOGS in Live Graph, then stream. Recorded and imported sessions appear here."
+          <TextBlock Text="In Live Graph, turn on Record on this phone, then stream. Recorded and imported sessions appear here."
                      Classes="emptyBody" />
         </StackPanel>
 
@@ -82,6 +82,21 @@
                       <WrapPanel>
                         <Border Classes="chip">
                           <TextBlock Text="{Binding SessionStartDisplay}" />
+                        </Border>
+                        <!-- How long the recording is (#1008). The session that records now has no
+                             final duration and no sample count yet, so it says RECORDING instead;
+                             the list loads again when the recording is saved. -->
+                        <Border Classes="chip" IsVisible="{Binding HasDurationDisplay}">
+                          <StackPanel Orientation="Horizontal" Spacing="4">
+                            <TextBlock Text="DURATION" />
+                            <TextBlock Text="{Binding DurationDisplay}" Classes="chipValue" />
+                          </StackPanel>
+                        </Border>
+                        <Border Classes="chip"
+                                BorderThickness="1"
+                                BorderBrush="{DynamicResource StatusRed}"
+                                IsVisible="{Binding IsRecording}">
+                          <TextBlock Text="RECORDING" />
                         </Border>
                         <Border Classes="chip" IsVisible="{Binding HasSampleCountDisplay}">
                           <StackPanel Orientation="Horizontal" Spacing="4">
@@ -136,7 +151,7 @@
     <Border IsVisible="{Binding IsBusy}" Background="{DynamicResource Scrim}">
       <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="14">
         <ProgressBar IsIndeterminate="{Binding IsBusy}" Width="200" />
-        <TextBlock Text="{Binding StatusMessage}" HorizontalAlignment="Center"
+        <TextBlock Text="{Binding BusyMessage}" HorizontalAlignment="Center"
                    FontSize="{DynamicResource FontSizeLabel}" Foreground="{DynamicResource TextPrimary}" />
       </StackPanel>
     </Border>
