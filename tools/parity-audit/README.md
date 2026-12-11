@@ -650,6 +650,11 @@ runs of the branch (merged with `main` at `895bc088`) agreed on all forty, and t
 run 1. The mobile phase also runs `ip-row-holds-still`, which saves no screen: it fails the run
 when the IP box moves between the idle, scanning, no-device and connect-error status texts.
 
+Before it, `rate-notice-while-streaming` (#980) also saves no screen. It puts the Stream screen in
+a recording stream with the lowered-rate notice set, at 820x360, 874x402 and 384x800, and fails the
+run unless the notice, Stop and DISCONNECT are all on screen. A landscape stream hides the status
+line, so the notice is beside the rate picker.
+
 The mobile phase ends with `devicelogs-no-device-connect` (#819), which also saves no screen. It
 opens Logged Data → DEVICE LOGS with no device, and fails the run when the device picker shows or
 the "Connect a device" button does not, or when that button does not show Live Graph. It runs

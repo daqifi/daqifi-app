@@ -143,12 +143,13 @@ public sealed class MobileShellRecordTests : IDisposable
     }
 
     /// <summary>
-    /// #980: a start that lowers the rate the user set says so in the status line, with both rates.
-    /// The lowering is played inside the device start, where
-    /// <c>HoldRateToCurrentConfigurationCap</c> does it.
+    /// #980: a start that lowers the rate the user set says so beside the rate picker, with both
+    /// rates. Not in the status: a landscape stream hides the status (review of PR #1010). The
+    /// lowering is played inside the device start, where <c>HoldRateToCurrentConfigurationCap</c>
+    /// does it.
     /// </summary>
     [Fact]
-    public void A_start_at_a_lowered_rate_says_so_in_the_status()
+    public void A_start_at_a_lowered_rate_says_so_beside_the_rate_picker()
     {
         _shell.SampleRate = 1000;
         _shell.RunDeviceStart = work =>
@@ -160,19 +161,20 @@ public sealed class MobileShellRecordTests : IDisposable
 
         StartStream();
 
-        Assert.Equal(
-            "Streaming 16 channels @ 500 Hz. The 1 kHz you set is too fast for the enabled channels, so the device runs at 500 Hz.",
-            _shell.Status);
+        Assert.Equal("Runs at 500 Hz: 1000 Hz is too fast for these channels.", _shell.RateNotice);
+        Assert.Equal("Streaming 16 channels @ 500 Hz", _shell.Status);
     }
 
-    /// <summary>A start at the rate the user set adds nothing to the status.</summary>
+    /// <summary>A start at the rate the user set shows no notice, and clears one a start left.</summary>
     [Fact]
-    public void A_start_at_the_rate_set_says_nothing_more()
+    public void A_start_at_the_rate_set_shows_no_notice()
     {
         _shell.SampleRate = 1000;
+        _shell.RateNotice = "Runs at 500 Hz: 1000 Hz is too fast for these channels.";
 
         StartStream();
 
+        Assert.Equal("", _shell.RateNotice);
         Assert.Equal("Streaming 16 channels @ 1000 Hz", _shell.Status);
     }
 

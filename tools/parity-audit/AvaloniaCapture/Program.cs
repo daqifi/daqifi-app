@@ -574,6 +574,66 @@ internal static class AvaloniaCapture
         Resize(host, 384, 800);
     }
 
+    // ---- Mobile: the lowered-rate notice shows while streaming, in landscape too (#980) ----
+    //
+    // A start can lower the rate the user picked to what the enabled channels can sustain. The
+    // phone says so beside the rate picker. The status line would not do: a landscape stream hides
+    // it (the wide streaming style hides StackPanel.belowPlot, review of PR #1010). This check puts
+    // the shell in a recording stream with the notice set, at two landscape phone sizes and the A16
+    // portrait size, and fails the run unless the notice, Stop and DISCONNECT are all on screen.
+    // It saves no screen, and it puts the shell back as it found it.
+    private static void CheckRateNoticeShowsWhileStreaming(MobileMainView mobile, Window host)
+    {
+        var shell = mobile.FindControl<MobileShellView>("StreamView");
+        var notice = shell?.FindControl<TextBlock>("RateNoticeText");
+        if (shell?.DataContext is not MobileShellViewModel vm || notice is null)
+        {
+            _failed = true;
+            Console.WriteLine("[FAIL] rate-notice-while-streaming: no StreamView view model or no RateNoticeText");
+            return;
+        }
+
+        vm.IsConnected = true;
+        vm.IsStreaming = true;
+        vm.IsRecording = true;
+        vm.RateNotice = "Runs at 3518 Hz: 22000 Hz is too fast for these channels.";
+        try
+        {
+            var buttons = shell.GetVisualDescendants().OfType<Button>().ToList();
+            var stop = buttons.FirstOrDefault(b => b.Classes.Contains("streamToggle"));
+            var disconnect = buttons.FirstOrDefault(b => AutomationProperties.GetName(b) == "Disconnect");
+            foreach (var (width, height) in new[] { (820, 360), (874, 402), (384, 800) })
+            {
+                Resize(host, width, height);
+                Pump();
+                var report = new List<string>();
+                var allOnScreen = true;
+                foreach (var (name, control) in new (string, Control?)[] { ("notice", notice), ("Stop", stop), ("DISCONNECT", disconnect) })
+                {
+                    var top = control?.TranslatePoint(default, host)?.Y ?? double.NaN;
+                    var onScreen = control is { IsEffectivelyVisible: true } && control.Bounds.Height > 0
+                                   && top >= 0 && top + control.Bounds.Height <= height;
+                    allOnScreen &= onScreen;
+                    report.Add($"{name} {(onScreen ? "on screen" : "NOT on screen")} " +
+                               $"(visible={control?.IsEffectivelyVisible}, top={top.ToString("0.#", CultureInfo.InvariantCulture)})");
+                }
+                if (!allOnScreen) { _failed = true; }
+                Console.WriteLine($"[{(allOnScreen ? "OK" : "FAIL")}]{(allOnScreen ? "  " : "")} rate-notice-while-streaming " +
+                                  $"{width}x{height}: {string.Join(", ", report)}");
+            }
+        }
+        finally
+        {
+            // Recording off first, so the stream's end does not close a recording that never opened.
+            vm.RateNotice = "";
+            vm.IsRecording = false;
+            vm.IsStreaming = false;
+            vm.IsConnected = false;
+            Resize(host, 820, 360);
+            Pump();
+        }
+    }
+
     // ---- Mobile: MobileMainView hosted at phone portrait + landscape sizes ----
     private static void CaptureMobile()
     {
@@ -650,6 +710,7 @@ internal static class AvaloniaCapture
         if (NavClick(mobile, "RailStorage"))  { Capture("mobile-landscape-3-storage", host, StorageLoaded(mobile)); }
         if (NavClick(mobile, "RailProfiles")) { Capture("mobile-landscape-4-profiles", host); }
         NavClick(mobile, "RailStream");
+        CheckRateNoticeShowsWhileStreaming(mobile, host);
 
         // Last in the mobile phase: it leaves the Storage pane on DEVICE LOGS, and no mobile
         // screen is captured after it.

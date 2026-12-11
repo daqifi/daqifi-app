@@ -258,6 +258,15 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     private bool _isRecording;
 
     /// <summary>
+    /// One line beside the rate picker while streaming, when the start lowered the rate the user
+    /// set (#980): the device lowers its rate to what its enabled channels can sustain. Empty
+    /// otherwise. Beside the picker, not in <see cref="Status"/>, because a landscape stream hides
+    /// the status, and the picker still shows the rate that was asked for.
+    /// </summary>
+    [ObservableProperty]
+    private string _rateNotice = "";
+
+    /// <summary>
     /// What the last recording produced: the saved session, or why nothing was saved. Shown as a
     /// banner until the next stream starts, so the user knows where the data went.
     /// </summary>
@@ -1501,6 +1510,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     private async Task StartDeviceAsync(AbstractStreamingDevice device, int rate, int channelCount)
     {
         IsStartingStream = true;
+        RateNotice = "";
         // One message while the device starts, in place of the idle "tap Start" (review of PR #891).
         Status = IsRecording ? "Starting the recording…" : "Starting the stream…";
         Exception? failure;
@@ -1577,10 +1587,11 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
                 ConnectionManager.ActiveChannelCount(device));
         }
         Status = IsStreaming
-            ? WithLoweredRate(
-                $"{(IsRecording ? "Recording" : "Streaming")} {CountOf(channelCount, "channel")} @ {device.StreamingFrequency} Hz",
-                device, rate)
+            ? $"{(IsRecording ? "Recording" : "Streaming")} {CountOf(channelCount, "channel")} @ {device.StreamingFrequency} Hz"
             : "Device did not enter streaming.";
+        RateNotice = IsStreaming && device.StreamingFrequency < rate
+            ? $"Runs at {device.StreamingFrequency} Hz: {rate} Hz is too fast for these channels."
+            : "";
     }
 
     /// <summary>
