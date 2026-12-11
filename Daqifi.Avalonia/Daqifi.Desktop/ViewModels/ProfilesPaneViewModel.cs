@@ -1251,13 +1251,6 @@ public partial class ProfilesPaneViewModel : ObservableObject
             DrawerError = "No devices connected.";
             return;
         }
-        // A capture with no channel on saved a profile that only switched channels off (#1002). A
-        // device with every channel off is still captured when another device has one on (#530).
-        if (!connected.Any(d => d.DataChannels.Any(c => c.IsActive)))
-        {
-            DrawerError = NothingToCaptureMessage;
-            return;
-        }
 
         var now = DateTime.Now;
         var name = string.IsNullOrWhiteSpace(NewProfileName)
@@ -1268,6 +1261,14 @@ public partial class ProfilesPaneViewModel : ObservableObject
             DrawerError = nameProblem;
             return;
         }
+        // A capture with no channel on saved a profile that only switched channels off (#1002). A
+        // device with every channel off is still captured when another device has one on (#530).
+        if (!connected.Any(d => d.DataChannels.Any(c => c.IsActive)))
+        {
+            DrawerError = NothingToCaptureMessage;
+            return;
+        }
+
         var profile = new Profile
         {
             Name = name,
