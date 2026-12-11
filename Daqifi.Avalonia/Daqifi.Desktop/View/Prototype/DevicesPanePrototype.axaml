@@ -832,7 +832,8 @@
 
                             <!-- SECURITY, SSID and PASSWORD go through the shell, which checks them as they are
                                  typed: APPLY stays disabled, and the line below the box says why, while the
-                                 device cannot take a value as typed (issue #700). -->
+                                 device cannot take a value as typed (issue #700). The line shows only after
+                                 an edit, so the drawer does not open on an error (#985). -->
                             <TextBlock Text="SSID" Classes="infoLabel" Margin="0,14,0,6"/>
                             <Border Classes="drawerTextField">
                                 <TextBox Classes="drawerTextBox"
@@ -858,8 +859,11 @@
 
                             <TextBlock Text="PASSWORD" Classes="infoLabel" Margin="0,14,0,6"/>
                             <Border Classes="drawerTextField">
+                                <!-- Masked, as on the phone (#985): a screen recording must not show the
+                                     WiFi password. -->
                                 <TextBox Classes="drawerTextBox"
                                          AutomationProperties.Name="WiFi password"
+                                         PasswordChar="•"
                                          Text="{Binding Shell.NetworkPassword, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
                             </Border>
                             <StackPanel Orientation="Horizontal"

@@ -568,9 +568,22 @@ names it was given, so the extra-file direction is checked separately).
 EXPORT: VERSION, which reads `4.0.2 (capture)`, then the Privacy policy, Open-source licenses and
 Support rows. The sections now scroll under the drawer title, and the 24 px side margins are the
 ScrollViewer's Padding, so that in phone landscape its scroll bar is in the right margin and not
-on the text and the link icons. The other thirty-nine hashes did not move. The hash is from a
-capture of the branch head, which matched the manifest on all forty. **This screen now shows the app's version, so a version bump in
+on the text and the link icons. The other thirty-nine hashes did not move. The hash was recorded
+after the merge of `main` at `718626fb` (with #993, whose own note is below): three
+`--determinism` runs of the merged tree agreed on all forty, the other thirty-nine matched
+`main`'s manifest, and the hash is from run 1. Against the capture before that merge, this screen
+differs in 4 pixels by 1 of 255, on the plot card edge behind the scrim (#993). **This screen now shows the app's version, so a version bump in
 `Directory.Build.props` moves five screens, not four.**
+
+Five phone screens were re-recorded 2026-12-11 (macOS 26.5, Apple silicon, .NET SDK 10.0.303) for
+the phone polish (#984). `mobile-portrait-3-storage` and `mobile-landscape-3-storage`: the Logged
+Data pivot says `ON THIS PHONE` / `ON THE DEVICE` where it said `APP LOGS` / `DEVICE LOGS`, and the
+empty state names the `Record on this phone` switch. `mobile-landscape-1-stream`: the page scroll
+bar is in the right margin, not on the Scan button and the plot card. `mobile-portrait-1-stream`
+and `mobile-portrait-5-settings` move by antialiasing only (worst channel 1 of 255, on the plot
+card edge): the side margins are now the page ScrollViewer's Padding. The other thirty-five hashes
+did not move. On the same host, `main` at `f8ad6fb9` reproduced the old manifest on all forty,
+three `--determinism` runs of the branch agreed on all forty, and the hashes are from run 1.
 
 Eight screens were re-recorded 2026-12-11 (macOS 26.5, Apple silicon, .NET SDK 10.0.303) for the
 desktop wording (#986). The Logged Data segments read `ON THIS COMPUTER` and `ON THE DEVICE`
