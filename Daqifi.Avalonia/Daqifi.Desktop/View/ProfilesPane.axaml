@@ -661,6 +661,14 @@
                                     </Panel>
                                 </Button>
 
+                                <!-- Downstream-only: says what activation and deactivation do to the
+                                     device. Deactivation does not restore the earlier channels (#1002). -->
+                                <TextBlock Text="Activate replaces the channels and rate of each device with the ones in this profile. Deactivate switches all channels of those devices off. It does not restore the channels that were on before."
+                                           FontSize="11"
+                                           Foreground="{DynamicResource TextTertiary}"
+                                           TextWrapping="Wrap"
+                                           Margin="0,0,0,12"/>
+
                                 <!-- Downstream-only: no upstream counterpart. -->
                                 <Button Content="DUPLICATE PROFILE"
                                         Margin="0,0,0,8"

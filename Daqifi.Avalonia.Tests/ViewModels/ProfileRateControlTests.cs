@@ -1,11 +1,13 @@
 using Daqifi.Core.Communication.Messages;
 using Daqifi.Core.Device;
 using Daqifi.Desktop;
+using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Models;
 using Daqifi.Desktop.ViewModels;
 using Xunit;
+using CoreAnalogChannel = Daqifi.Core.Channel.AnalogChannel;
 using ConnectionType = Daqifi.Desktop.Device.ConnectionType;
 using IStreamingDevice = Daqifi.Desktop.Device.IStreamingDevice;
 
@@ -253,6 +255,7 @@ public sealed class ProfileRateControlTests : IDisposable
         Item(pane, "PROFILE-RATE-SAVE-FAST").IsSelected = true;
         pane.NewProfileFrequency = 5000;
         Item(pane, "PROFILE-RATE-SAVE-SLOW").IsSelected = true;
+        Item(pane, "PROFILE-RATE-SAVE-SLOW").ChannelItems[0].IsSelected = true;
         Item(pane, "PROFILE-RATE-SAVE-FAST").IsSelected = false;
 
         pane.SaveNewProfileCommand.Execute(null);
@@ -336,7 +339,8 @@ public sealed class ProfileRateControlTests : IDisposable
         var pane = Pane();
         pane.OpenNewDrawerCommand.Execute(null);
         pane.NewProfileName = "Rate 798";
-        pane.NewDeviceItems.Single(i => i.Device.DeviceSerialNo == "PROFILE-RATE-SAVE").IsSelected = true;
+        Item(pane, "PROFILE-RATE-SAVE").IsSelected = true;
+        Item(pane, "PROFILE-RATE-SAVE").ChannelItems[0].IsSelected = true;
         pane.NewProfileFrequency = 10;
 
         pane.SaveNewProfileCommand.Execute(null);
@@ -404,6 +408,8 @@ public sealed class ProfileRateControlTests : IDisposable
     {
         var device = new BenchDevice { Name = serial, DeviceSerialNo = serial };
         device.Metadata = device.Metadata with { Capabilities = new DeviceCapabilities { MaximumSampleRateHz = maxHz } };
+        // A profile needs a channel to be saved (#1002).
+        device.DataChannels.Add(new AnalogChannel(device, new CoreAnalogChannel(0)) { Name = "AI0" });
         ConnectionManager.Instance.RegisterConnectedDevice(device);
         _registered.Add(device);
     }

@@ -217,6 +217,30 @@ public partial class ProfilesPaneViewModel : ObservableObject
     public const string NoChannelsMatchedMessage = "A connected device has none of the channels this profile switches on.";
 
     /// <summary>
+    /// What the drawer says when a profile switches on no channel at all. Activating it would only
+    /// switch every channel of its devices off (#1002).
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    public const string ProfileHasNoChannelsMessage =
+        "This profile switches no channel on, so activating it would only switch channels off. " +
+        "Select a channel in it, or delete it and make a new profile with at least one channel.";
+
+    /// <summary>
+    /// What the new-profile form says under SAVE PROFILE while a selected device has no selected
+    /// channel (#1002): such a profile only switched channels off. A step of
+    /// <see cref="SaveNewProfileBlockedReason"/>.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    public const string SelectAChannelMessage = "Select at least one channel for each device.";
+
+    /// <summary>
+    /// What the drawer says when CAPTURE FROM CURRENT SETTINGS finds no channel switched on (#1002).
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    public const string NothingToCaptureMessage =
+        "No channel is on. Switch on at least one channel, then capture again.";
+
+    /// <summary>
     /// Why an older profile (saved without input numbers) was refused: it names a channel by a name
     /// that more than one channel of the device has, so it cannot say which input it means.
     /// </summary>
@@ -278,6 +302,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
     public string SaveNewProfileBlockedReason =>
         NewDeviceItems.Count == 0 ? "Connect a device to save a profile."
         : !NewDeviceItems.Any(d => d.IsSelected) ? "Select a device to save this profile."
+        : NewDeviceItems.Any(d => d.IsSelected && !d.ChannelItems.Any(c => c.IsSelected)) ? SelectAChannelMessage
         : string.IsNullOrWhiteSpace(NewProfileName) ? "Enter a name to save this profile."
         : string.Empty;
 
@@ -495,15 +520,28 @@ public partial class ProfilesPaneViewModel : ObservableObject
         if (deviceItem.IsSelected)
         {
             foreach (var ch in deviceItem.Device.DataChannels.OrderBy(c => c.Name, ChannelNameComparer.Default))
-                deviceItem.ChannelItems.Add(new NewProfileChannelItem { Channel = ch });
+            {
+                var channelItem = new NewProfileChannelItem { Channel = ch };
+                channelItem.PropertyChanged += OnNewChannelItemPropertyChanged;
+                deviceItem.ChannelItems.Add(channelItem);
+            }
         }
         else
         {
+            foreach (var channelItem in deviceItem.ChannelItems)
+                channelItem.PropertyChanged -= OnNewChannelItemPropertyChanged;
             deviceItem.ChannelItems.Clear();
         }
 
         RefreshNewProfileMaxFrequency();
         RefreshCanSaveNewProfile();
+    }
+
+    /// <summary>A channel check box in the new-profile form changes whether the form can save (#1002).</summary>
+    // Downstream-only: no upstream counterpart.
+    private void OnNewChannelItemPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(NewProfileChannelItem.IsSelected)) RefreshCanSaveNewProfile();
     }
 
     /// <summary>
@@ -734,8 +772,9 @@ public partial class ProfilesPaneViewModel : ObservableObject
     /// Refuse, with the reason in the drawer, when the profile cannot find a board it was saved
     /// from (<see cref="UnresolvedDevice"/>), when no device matches, or when a matched device the
     /// profile switches channels on has none of them. That device would be cleared and given
-    /// nothing while the tile said ACTIVE. A device saved with every channel off is not refused:
-    /// clearing it is what the profile asks for.
+    /// nothing while the tile said ACTIVE. A device saved with every channel off is not refused
+    /// when another device of the profile has a channel: clearing it is what the profile asks for.
+    /// A profile with no channel at all is refused: it would only switch channels off (#1002).
     /// </summary>
     // Downstream-only: no upstream counterpart.
     private bool RefusedMatches(Profile profile, Dictionary<ProfileDevice, IStreamingDevice> matches)
@@ -755,6 +794,12 @@ public partial class ProfilesPaneViewModel : ObservableObject
         if (matches.Count == 0)
         {
             ShowError(profile, "No connected devices match this profile.");
+            return true;
+        }
+
+        if (!profile.Devices.Any(NamesChannels))
+        {
+            ShowError(profile, ProfileHasNoChannelsMessage);
             return true;
         }
 
@@ -1267,6 +1312,14 @@ public partial class ProfilesPaneViewModel : ObservableObject
             DrawerError = nameProblem;
             return;
         }
+        // A capture with no channel on saved a profile that only switched channels off (#1002). A
+        // device with every channel off is still captured when another device has one on (#530).
+        if (!connected.Any(d => d.DataChannels.Any(c => c.IsActive)))
+        {
+            DrawerError = NothingToCaptureMessage;
+            return;
+        }
+
         var profile = new Profile
         {
             Name = name,

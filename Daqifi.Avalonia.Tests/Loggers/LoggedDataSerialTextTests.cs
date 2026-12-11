@@ -186,7 +186,15 @@ public sealed class LoggedDataSerialTextTests : IDisposable
     {
         using (var context = Factory().CreateDbContext())
         {
-            context.Sessions.Add(new LoggingSession { ID = sessionId, Name = "Live", SessionStart = DateTime.UtcNow });
+            // The device row the session start writes. Since #994 the samples of a device with a
+            // serial do not store the device name, and Logged Data reads it from here.
+            context.Sessions.Add(new LoggingSession
+            {
+                ID = sessionId,
+                Name = "Live",
+                SessionStart = DateTime.UtcNow,
+                DeviceMetadata = [new SessionDeviceMetadata { DeviceSerialNo = serial, DeviceName = deviceName, SamplingFrequencyHz = 100 }],
+            });
             context.SaveChanges();
         }
 
