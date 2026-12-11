@@ -245,6 +245,16 @@ public class LoggingSessionListViewModel
                         _host.LoggingSessions.Remove(listed);
                     }
                     _host.NotifyLoggingSessionsChanged();
+
+                    // The deleted session leaves the screen too, not only the list (#998). If the
+                    // plot shows it, the plot, its header and its statistics go back to the empty
+                    // state. The drawer shows the selected session, which is this one (set above),
+                    // so it closes.
+                    if (_host.DisplayedSessionId == session.ID)
+                    {
+                        _host.ClearPlot();
+                    }
+                    _host.IsLoggingSessionSettingsOpen = false;
                 }
             }
             finally

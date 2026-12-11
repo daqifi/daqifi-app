@@ -247,6 +247,10 @@ public class DeleteSessionFailureTests
 
         public LoggingSession SelectedLoggingSession { set { } }
 
+        public int? DisplayedSessionId => null;
+
+        public bool IsLoggingSessionSettingsOpen { set { } }
+
         public bool IsLoggedDataBusy { set => _isBusy = value; }
 
         public string LoggedDataBusyReason { set => _busyReason = value; }

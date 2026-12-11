@@ -419,6 +419,9 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     // a concurrent Cancel() can never hit a disposed source.
     private CancellationTokenSource? _viewCts;
 
+    // The ID of the session the viewer shows, so a delete of that session can close it (#998).
+    private int? _viewedSessionId;
+
     // AllowConcurrentExecutions: without it, the generated AsyncRelayCommand reports CanExecute=false
     // while a load's ExecutionTask is in flight, disabling EVERY row's View button — so a
     // close-then-tap-new-session tap during a slow (>100k-sample) load was still silently dropped
@@ -436,6 +439,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         var cts = _viewCts = new CancellationTokenSource();
 
         // Open immediately with a loading state; the DB read + plot build run off-thread below.
+        _viewedSessionId = session.ID;
         ViewerTitle = session.Name;
         ViewerChannels.Clear();
         SessionPlotModel = null;
@@ -510,6 +514,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     {
         _viewToken++;             // supersede any in-flight load so its result is dropped
         _viewCts?.Cancel();       // and cancel it so it stops early instead of running to completion
+        _viewedSessionId = null;
         IsViewerOpen = false;
         IsViewerLoading = false;  // release the re-entry spinner so the next View tap isn't dropped
         SessionPlotModel = null;
@@ -744,6 +749,10 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     private void RemoveListed(int sessionId)
     {
         foreach (var listed in Sessions.Where(s => s.ID == sessionId).ToList()) { Sessions.Remove(listed); }
+
+        // The viewer covers the list, so a touch cannot reach a row's delete while it is open, but
+        // the keyboard or switch access can. A viewer of a deleted session must not stay open (#998).
+        if (IsViewerOpen && _viewedSessionId == sessionId) { CloseViewer(); }
     }
 
     /// <summary>Lazily builds a <see cref="SessionDataRepository"/> over the mobile DI DbContext

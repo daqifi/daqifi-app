@@ -4594,6 +4594,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         NotifyLoggingSessionsChanged();
     }
 
+    /// <summary>The session the plot shows (#998). Null until a load finishes, and after a clear.</summary>
+    int? ILoggingSessionListHost.DisplayedSessionId => DbLogger.CurrentSession?.ID;
+
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ILoggingSessionListHost.DisplaySessionOnPlot
     void ILoggingSessionListHost.DisplaySessionOnPlot(LoggingSession session) => DbLogger.DisplayLoggingSession(session);
 

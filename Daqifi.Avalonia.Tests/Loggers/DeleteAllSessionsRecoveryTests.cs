@@ -461,6 +461,10 @@ public class DeleteAllSessionsRecoveryTests : IDisposable
 
         public LoggingSession SelectedLoggingSession { set { } }
 
+        public int? DisplayedSessionId => null;
+
+        public bool IsLoggingSessionSettingsOpen { set { } }
+
         public bool IsLoggedDataBusy { set { } }
 
         public string LoggedDataBusyReason { set { } }
