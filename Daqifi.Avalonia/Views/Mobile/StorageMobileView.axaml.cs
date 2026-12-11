@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Daqifi.Avalonia.Services;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.ViewModels;
 
@@ -106,7 +107,9 @@ public partial class StorageMobileView : UserControl
         {
             try
             {
-                DeviceLogsHost.Content = new DeviceLogsMobileView { DataContext = new DeviceLogsViewModel() };
+                // An iPhone cannot connect a device by USB (#983): only a head with a USB connector can.
+                var viewModel = new DeviceLogsViewModel { CanUseUsb = MobileUsbConnector.IsAvailable };
+                DeviceLogsHost.Content = new DeviceLogsMobileView { DataContext = viewModel };
                 _deviceLogsReady = true;
             }
             catch (Exception ex)

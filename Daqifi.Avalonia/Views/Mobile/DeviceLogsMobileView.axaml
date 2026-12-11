@@ -177,7 +177,7 @@
                     HorizontalAlignment="Center" VerticalAlignment="Center" />
           </Border>
           <TextBlock Text="NO DEVICE CONNECTED" Classes="emptyTitle" />
-          <TextBlock Text="Connect a DAQiFi over WiFi or a USB-C cable to see the log files on its SD card."
+          <TextBlock Text="{Binding NoDeviceHint}"
                      Classes="emptyBody" />
           <Button x:Name="ConnectDeviceButton" Content="Connect a device"
                   Theme="{StaticResource AccentPillButton}"
@@ -200,7 +200,7 @@
              the board's WiFi stop answering until a power cycle, so Refresh is disabled. -->
         <Border IsVisible="{Binding NeedsUsbForSdCard}"
                 Background="{DynamicResource SurfaceRaised}" CornerRadius="8" Padding="16,14">
-          <TextBlock Text="Reading the SD card over WiFi is not supported on this firmware. Connect the device by USB to read its SD card."
+          <TextBlock Text="{Binding NeedsUsbForSdCardHint}"
                      TextWrapping="Wrap" FontSize="{DynamicResource FontSizeLabel}"
                      Foreground="{DynamicResource TextSecondary}" />
         </Border>

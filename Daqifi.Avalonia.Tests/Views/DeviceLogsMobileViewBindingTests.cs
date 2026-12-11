@@ -62,11 +62,26 @@ public class DeviceLogsMobileViewBindingTests
         var card = Assert.Single(root.Descendants(), e =>
             e.Name.LocalName == "Border" && e.Attribute("IsVisible")?.Value == "{Binding NeedsUsbForSdCard}");
 
+        // The text depends on whether this phone can connect by USB (#983).
         var hint = Assert.Single(card.Descendants(), e => e.Name.LocalName == "TextBlock");
-        Assert.Equal(
-            "Reading the SD card over WiFi is not supported on this firmware. Connect the device by USB to read its SD card.",
-            hint.Attribute("Text")?.Value);
+        Assert.Equal("{Binding NeedsUsbForSdCardHint}", hint.Attribute("Text")?.Value);
         Assert.DoesNotContain(card.Descendants(), e => e.Name.LocalName == "Button");
+    }
+
+    /// <summary>
+    /// #983: the no-device text offered a USB-C cable on an iPhone, which cannot connect a device by
+    /// USB. It now comes from the view model, which selects it by <c>CanUseUsb</c>, and no fixed
+    /// text in the view names USB.
+    /// </summary>
+    [Fact]
+    public void The_USB_texts_come_from_the_view_model()
+    {
+        var root = XDocument.Parse(BindingFacts.Source(View)).Root!;
+
+        Assert.Contains(root.Descendants(), e =>
+            e.Name.LocalName == "TextBlock" && e.Attribute("Text")?.Value == "{Binding NoDeviceHint}");
+        Assert.DoesNotContain(root.Descendants(), e =>
+            e.Attribute("Text")?.Value?.Contains("USB", StringComparison.Ordinal) == true);
     }
 
     /// <summary>The error card shows what to do, not only the terse message (#815).</summary>
