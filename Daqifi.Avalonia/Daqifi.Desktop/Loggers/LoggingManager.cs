@@ -1234,7 +1234,9 @@ public partial class LoggingManager : ObservableObject
                 Channels = SessionDeviceMetadata.SerializeChannels(subscribedChannelsSnapshot
                     .Where(c => string.Equals(c.DeviceSerialNo ?? string.Empty, serial, StringComparison.Ordinal))
                     .Select(c => new RecordedChannel(
-                        c.RecordedName, c.PhysicalName, c.IsScalingActive && !string.IsNullOrWhiteSpace(c.ScaleExpression))))
+                        c.RecordedName, c.PhysicalName, c.IsScalingActive && !string.IsNullOrWhiteSpace(c.ScaleExpression),
+                        // The samples of a device with a serial do not store their colour (#994).
+                        c.ChannelColorText)))
             });
         }
 

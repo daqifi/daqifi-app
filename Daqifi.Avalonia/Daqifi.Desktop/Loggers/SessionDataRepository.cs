@@ -287,7 +287,7 @@ public sealed class SessionDataRepository
             }
         }
 
-        var channels = DeduplicateChannelInfo(discovered);
+        var channels = WithSessionLabels(sessionId, DeduplicateChannelInfo(discovered));
 
         var totalSampleCount = readableQuery.Count();
 
@@ -434,6 +434,58 @@ public sealed class SessionDataRepository
             : samples.OrderBy(s => s.TimestampTicks))
         .Select(s => (long?)s.TimestampTicks)
         .FirstOrDefault();
+
+    /// <summary>
+    /// Fills in the device name and colour of each channel whose rows do not store them, from the
+    /// session's <see cref="SessionDeviceMetadata"/>: the device name from its row, the colour from
+    /// its channel list (<see cref="RecordedChannel.Color"/>). Since #994 a recorded sample of a
+    /// device with a serial stores neither. A row that stores them (an older session, an import, a
+    /// device with no serial) keeps its own. When the session has no metadata either, the channel
+    /// is drawn grey (<see cref="ChannelSeriesColor"/>) and labelled by its serial.
+    /// </summary>
+    private List<SessionChannelInfo> WithSessionLabels(int sessionId, List<SessionChannelInfo> channels)
+    {
+        if (channels.TrueForAll(c => !string.IsNullOrEmpty(c.Color) && !string.IsNullOrEmpty(c.DeviceName)))
+        {
+            return channels;
+        }
+
+        var names = new Dictionary<string, string>(StringComparer.Ordinal);
+        var colors = new Dictionary<(string, string), string>();
+        try
+        {
+            using var context = _loggingContext.CreateDbContext();
+            foreach (var metadata in context.SessionDeviceMetadata.AsNoTracking()
+                         .Where(m => m.LoggingSessionID == sessionId)
+                         .ToList())
+            {
+                var serial = metadata.DeviceSerialNo ?? string.Empty;
+                if (!string.IsNullOrEmpty(metadata.DeviceName))
+                {
+                    names.TryAdd(serial, metadata.DeviceName);
+                }
+
+                foreach (var channel in metadata.ReadChannels().Where(c => !string.IsNullOrEmpty(c.Color)))
+                {
+                    colors.TryAdd((serial, channel.Name), channel.Color!);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _appLogger.Error(ex, "Failed to load the stored device names and channel colours");
+        }
+
+        return channels.ConvertAll(c => c with
+        {
+            Color = string.IsNullOrEmpty(c.Color)
+                ? colors.GetValueOrDefault((c.DeviceSerialNo, c.ChannelName), c.Color)
+                : c.Color,
+            DeviceName = string.IsNullOrEmpty(c.DeviceName) && names.TryGetValue(c.DeviceSerialNo, out var name)
+                ? name
+                : c.DeviceName
+        });
+    }
 
     /// <summary>
     /// Collapses duplicate (device serial, channel name) rows to a single entry,

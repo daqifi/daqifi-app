@@ -270,6 +270,45 @@ public sealed class ChannelRenameDuringLoggingTests : IDisposable
     }
 
     /// <summary>
+    /// Issue #994: a recording stores the device name and each channel's colour once, in the
+    /// session's device row, and not on each sample. Logged Data still shows both.
+    /// </summary>
+    [Fact]
+    public async Task A_recording_stores_the_device_name_and_colours_once_and_Logged_Data_still_shows_them()
+    {
+        Assert.NotNull(_ai0.ChannelColorText);
+        Assert.NotNull(_ai1.ChannelColorText);
+        ConnectionManager.Instance.ConnectedDevices.Add(_device);
+        LoggingSession session;
+        try
+        {
+            session = await Record(() => Frames(5));
+        }
+        finally
+        {
+            ConnectionManager.Instance.ConnectedDevices.Remove(_device);
+        }
+
+        using (var context = _contexts.CreateDbContext())
+        {
+            var rows = context.Samples.Where(s => s.LoggingSessionID == session.ID).ToList();
+            Assert.Equal(10, rows.Count);
+            Assert.All(rows, row => Assert.Equal((string.Empty, string.Empty, Serial), (row.DeviceName, row.Color, row.DeviceSerialNo)));
+
+            var stored = Assert.Single(context.SessionDeviceMetadata.Where(m => m.LoggingSessionID == session.ID).ToList());
+            Assert.Equal(DeviceName, stored.DeviceName);
+            Assert.Equal(
+                [("AI0", _ai0.ChannelColorText), ("AI1", _ai1.ChannelColorText)],
+                stored.ReadChannels().Select(c => (c.Name, c.Color)));
+        }
+
+        var loggedData = new SessionDataRepository(_contexts, new RecordingAppLogger()).LoadInitialSession(session.ID);
+        Assert.Equal(
+            [("AI0", _ai0.ChannelColorText, DeviceName), ("AI1", _ai1.ChannelColorText, DeviceName)],
+            loggedData.Channels.Select(c => (c.ChannelName, (string?)c.Color, c.DeviceName)));
+    }
+
+    /// <summary>
     /// #677 / #938 review: Logged Data trusts a session's channel list, so the list must name a board
     /// with a blank serial too, under the blank serial its samples carry.
     /// </summary>

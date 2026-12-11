@@ -143,7 +143,12 @@ public class SessionDeviceMetadata
 /// <param name="Name">The name the samples carry (<see cref="Daqifi.Desktop.Channel.IChannel.RecordedName"/>).</param>
 /// <param name="Input">The input the channel reads, "AI5" or "DIO0".</param>
 /// <param name="Scaled">True when a scale expression was on at the start, so the values are not volts.</param>
-public sealed record RecordedChannel(string Name, string Input, bool Scaled)
+/// <param name="Color">
+/// The channel's colour at the start (<c>#aarrggbb</c>), or null when the list was written before
+/// this field existed (#994). A recorded sample of a device with a serial does not store its colour,
+/// so Logged Data reads it from here.
+/// </param>
+public sealed record RecordedChannel(string Name, string Input, bool Scaled, string? Color = null)
 {
     /// <summary>The analog unit when the source states none: the app records analog values in volts.</summary>
     public const string VOLTS = "V";

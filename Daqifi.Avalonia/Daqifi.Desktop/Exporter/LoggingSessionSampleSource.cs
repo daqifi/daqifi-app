@@ -102,7 +102,7 @@ public sealed class LoggingSessionSampleSource : ISampleSource
         // a channel virtually always has a single Type, so the result set is the same size.
         // The (pathological) multi-type collapse and the ordering happen client-side on the
         // handful of resulting rows.
-        _channelsCache = InCsvColumnOrder(context.Samples
+        var channels = context.Samples
             .AsNoTracking()
             .Where(s => s.LoggingSessionID == _session.ID)
             .Select(s => new { s.DeviceName, s.DeviceSerialNo, s.ChannelName, s.Type })
@@ -113,7 +113,21 @@ public sealed class LoggingSessionSampleSource : ISampleSource
                 g.Key.DeviceName,
                 g.Key.DeviceSerialNo,
                 g.Key.ChannelName,
-                g.Min(s => s.Type))));
+                g.Min(s => s.Type)))
+            .ToList();
+
+        // A recorded sample of a device with a serial stores no device name since #994: the session
+        // stores it once. Only then is the metadata read, for the column order.
+        var sessionDeviceNames = channels.Exists(c => string.IsNullOrEmpty(c.DeviceName))
+            ? context.SessionDeviceMetadata
+                .AsNoTracking()
+                .Where(m => m.LoggingSessionID == _session.ID)
+                .Select(m => new { m.DeviceSerialNo, m.DeviceName })
+                .AsEnumerable()
+                .GroupBy(m => m.DeviceSerialNo ?? string.Empty, StringComparer.Ordinal)
+                .ToDictionary(g => g.Key, g => g.First().DeviceName, StringComparer.Ordinal)
+            : null;
+        _channelsCache = InCsvColumnOrder(channels, sessionDeviceNames);
         return _channelsCache;
     }
 
@@ -152,9 +166,22 @@ public sealed class LoggingSessionSampleSource : ISampleSource
     /// bytes do not depend on the exporting machine's locale. Both paths above route through
     /// this method, which is what keeps them in step.
     /// </para>
+    /// <para>
+    /// <paramref name="sessionDeviceNames"/> (device serial to the name the session stored) orders a
+    /// channel whose rows store no device name (#994) under the session's name for its device, so
+    /// the columns come in the order they would with the name on each row. The descriptor itself
+    /// keeps the stored, empty name: its key must match the key <see cref="StreamSamplesAsync"/>
+    /// reads from the same rows.
+    /// </para>
     /// </remarks>
-    private static List<ChannelDescriptor> InCsvColumnOrder(IEnumerable<ChannelDescriptor> channels) =>
-        [.. channels.Order(ChannelDescriptorComparer.Default)];
+    private static List<ChannelDescriptor> InCsvColumnOrder(
+        IEnumerable<ChannelDescriptor> channels, IReadOnlyDictionary<string, string>? sessionDeviceNames = null) =>
+        [.. channels.OrderBy(
+            c => string.IsNullOrEmpty(c.DeviceName)
+                 && sessionDeviceNames?.TryGetValue(c.DeviceSerialNumber ?? string.Empty, out var name) == true
+                ? c with { DeviceName = name }
+                : c,
+            ChannelDescriptorComparer.Default)];
 
     /// <summary>
     /// Returns the total sample count for this session. Used by core's <see cref="CsvExporter"/>
