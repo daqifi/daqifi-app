@@ -24,6 +24,149 @@ public sealed class StreamSilenceWatchdogTests
     {
         Assert.Equal(TimeSpan.FromMilliseconds(WindowMs), StreamSilenceWatchdog.Window);
         Assert.Equal(TimeSpan.FromMilliseconds(BackstopMs), StreamSilenceWatchdog.BackstopInterval);
+        Assert.Equal(TimeSpan.FromMilliseconds(WindowMs / 2), StreamSilenceWatchdog.PauseGap);
+    }
+
+    /// <summary>
+    /// Issue #981. iOS suspended the app for 30 s in the background: no poll and no backstop tick
+    /// ran, and the samples waited in the socket. The first tick after the return must not trip,
+    /// and the stream goes on when the waiting samples arrive.
+    /// </summary>
+    [Fact]
+    public void A_pause_with_no_poll_and_no_tick_is_not_silence()
+    {
+        var clock = new ManualClock();
+        using var watchdog = new StreamSilenceWatchdog(clock);
+        var dead = false;
+        watchdog.Start(() => dead |= watchdog.Poll(true, out _));
+        clock.Advance(TimeSpan.FromMilliseconds(500));
+        watchdog.SampleArrived();
+        Assert.False(watchdog.Poll(true, out _));
+
+        clock.Advance(TimeSpan.FromSeconds(30));
+        clock.FireTimers();   // the backstop runs first on return
+
+        Assert.False(dead, "The time the app was suspended counted as silence.");
+        Assert.True(watchdog.IsSilentSincePause);
+
+        clock.Advance(TimeSpan.FromMilliseconds(500));
+        watchdog.SampleArrived();   // the samples that waited in the socket
+        Assert.False(watchdog.Poll(true, out var silentFor));
+        Assert.Equal(TimeSpan.Zero, silentFor);
+        Assert.False(watchdog.IsSilentSincePause);
+    }
+
+    /// <summary>
+    /// The same pause, with the render timer's poll first on return instead of the backstop.
+    /// </summary>
+    [Fact]
+    public void A_pause_is_found_by_a_poll_that_runs_before_the_backstop()
+    {
+        var clock = new ManualClock();
+        using var watchdog = new StreamSilenceWatchdog(clock);
+        watchdog.Start(() => { });
+
+        clock.Advance(TimeSpan.FromSeconds(30));
+
+        Assert.False(watchdog.Poll(true, out var silentFor), "The time the app was suspended counted as silence.");
+        Assert.Equal(TimeSpan.Zero, silentFor);
+        Assert.True(watchdog.IsSilentSincePause);
+    }
+
+    /// <summary>
+    /// A pause does not hide a dead stream: with no sample after the return, the watchdog trips one
+    /// window after the pause ended, and says that the silence followed a pause.
+    /// </summary>
+    [Fact]
+    public void A_stream_still_silent_a_window_after_a_pause_trips()
+    {
+        var clock = new ManualClock();
+        using var watchdog = new StreamSilenceWatchdog(clock);
+        watchdog.Start(() => { });
+        clock.Advance(TimeSpan.FromSeconds(30));
+        Assert.False(watchdog.Poll(true, out _));
+
+        Run(clock, TimeSpan.FromMilliseconds(WindowMs - 1));
+        Assert.False(watchdog.Poll(true, out _));
+        clock.Advance(TimeSpan.FromMilliseconds(1));
+
+        Assert.True(watchdog.Poll(true, out var silentFor));
+        Assert.Equal(StreamSilenceWatchdog.Window, silentFor);
+        Assert.True(watchdog.IsSilentSincePause);
+    }
+
+    /// <summary>
+    /// A UI-thread stall is not a pause (review of #604). The backstop timer still ticks on its own
+    /// thread while the polls it posts wait, so the poll that finally runs finds all the silence.
+    /// </summary>
+    [Fact]
+    public void A_UI_stall_with_the_backstop_still_ticking_is_not_a_pause()
+    {
+        var clock = new ManualClock();
+        using var watchdog = new StreamSilenceWatchdog(clock);
+        watchdog.Start(() => { });   // the posted poll waits behind the stalled UI thread
+        clock.Advance(TimeSpan.FromSeconds(1));
+        watchdog.SampleArrived();
+
+        for (var second = 0; second < 9; second++)
+        {
+            clock.Advance(TimeSpan.FromSeconds(1));
+            clock.FireTimers();
+        }
+
+        Assert.True(watchdog.Poll(true, out var silentFor));
+        Assert.Equal(TimeSpan.FromSeconds(9), silentFor);
+        Assert.False(watchdog.IsSilentSincePause);
+    }
+
+    /// <summary>
+    /// Review of #992: on return, the first backstop tick and the first render poll can overlap.
+    /// The tick recorded that the app ran, and was preempted before it recorded the pause. A poll
+    /// in that gap saw a recent tick, no pause, and 30 s of silence, and ended the recording. The
+    /// poll must see both or neither. The tick is held exactly in that gap here.
+    /// </summary>
+    [Fact]
+    public async Task A_poll_that_overlaps_the_first_tick_after_a_pause_does_not_trip()
+    {
+        using var clock = new HoldingClock();
+        using var watchdog = new StreamSilenceWatchdog(clock);
+        watchdog.Start(() => { });
+        clock.Advance(TimeSpan.FromSeconds(30));
+
+        var tick = Task.Run(() =>
+        {
+            clock.HoldThisThread();
+            clock.Tick();
+        });
+        Assert.True(clock.Held.Wait(TimeSpan.FromSeconds(10)), "Arrangement: the tick never reached the clock.");
+
+        var poll = Task.Run(() => (Dead: watchdog.Poll(true, out var silentFor), SilentFor: silentFor));
+        // A poll that does not wait for the tick has finished by now. One that waits is held.
+        await Task.WhenAny(poll, Task.Delay(TimeSpan.FromMilliseconds(200)));
+        clock.Release.Set();
+        await tick.WaitAsync(TimeSpan.FromSeconds(10));
+        var (dead, silent) = await poll.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.False(dead, $"A poll during the first tick after a pause found {silent} of silence.");
+        Assert.Equal(TimeSpan.Zero, silent);
+        Assert.True(watchdog.IsSilentSincePause);
+    }
+
+    /// <summary>A restart forgets the previous stream's pause.</summary>
+    [Fact]
+    public void A_restart_forgets_a_pause()
+    {
+        var clock = new ManualClock();
+        using var watchdog = new StreamSilenceWatchdog(clock);
+        watchdog.Start(() => { });
+        clock.Advance(TimeSpan.FromSeconds(30));
+        watchdog.Poll(true, out _);
+        Assert.True(watchdog.IsSilentSincePause);
+
+        watchdog.Stop();
+        watchdog.Start(() => { });
+
+        Assert.False(watchdog.IsSilentSincePause);
     }
 
     /// <summary>
@@ -110,13 +253,13 @@ public sealed class StreamSilenceWatchdogTests
         var clock = new ManualClock();
         using var watchdog = new StreamSilenceWatchdog(clock);
         watchdog.Start(() => { });
-        clock.Advance(TimeSpan.FromMilliseconds(WindowMs - 1));
+        Run(clock, TimeSpan.FromMilliseconds(WindowMs - 1));
         Assert.False(watchdog.Poll(true, out _));
 
         watchdog.Stop();
         watchdog.Start(() => { });
 
-        clock.Advance(TimeSpan.FromMilliseconds(WindowMs - 1));
+        Run(clock, TimeSpan.FromMilliseconds(WindowMs - 1));
         Assert.False(watchdog.Poll(true, out _), "The previous stream's silence carried over into the restart.");
         clock.Advance(TimeSpan.FromMilliseconds(1));
         Assert.True(watchdog.Poll(true, out var silentFor));
@@ -139,7 +282,7 @@ public sealed class StreamSilenceWatchdogTests
 
         clock.Advance(TimeSpan.FromSeconds(30));
         watchdog.Start(() => { });
-        clock.Advance(TimeSpan.FromMilliseconds(WindowMs - 1));
+        Run(clock, TimeSpan.FromMilliseconds(WindowMs - 1));
 
         Assert.False(watchdog.Poll(true, out _));
         clock.Advance(TimeSpan.FromMilliseconds(1));
@@ -195,6 +338,22 @@ public sealed class StreamSilenceWatchdogTests
         Assert.False(watchdog.IsPollOverdue);
         clock.Advance(TimeSpan.FromMilliseconds(BackstopMs));
         Assert.True(watchdog.IsPollOverdue);
+    }
+
+    /// <summary>
+    /// Moves the clock while the app runs: the backstop ticks every interval, as it does while the
+    /// process is scheduled. A bare <see cref="ManualClock.Advance"/> of <see cref="StreamSilenceWatchdog.PauseGap"/>
+    /// or more is a pause (#981).
+    /// </summary>
+    private static void Run(ManualClock clock, TimeSpan span)
+    {
+        var step = TimeSpan.FromMilliseconds(BackstopMs);
+        for (; span > step; span -= step)
+        {
+            clock.Advance(step);
+            clock.FireTimers();
+        }
+        clock.Advance(span);
     }
 
     /// <summary>
@@ -303,5 +462,70 @@ public sealed class StreamSilenceWatchdogTests
         }
 
         return tripMs;
+    }
+
+    /// <summary>
+    /// A manual clock that can hold one thread inside the watchdog: the first time that thread
+    /// asks for <see cref="TimestampFrequency"/> (which <see cref="TimeProvider.GetElapsedTime(long, long)"/>
+    /// does), it signals <see cref="Held"/> and waits for <see cref="Release"/>.
+    /// </summary>
+    private sealed class HoldingClock : TimeProvider, IDisposable
+    {
+        private readonly List<TimerCallback> _callbacks = [];
+        private long _ticks;
+        private int _heldThread = -1;
+
+        public ManualResetEventSlim Held { get; } = new();
+
+        public ManualResetEventSlim Release { get; } = new();
+
+        public override long TimestampFrequency
+        {
+            get
+            {
+                if (Interlocked.CompareExchange(ref _heldThread, -1, Environment.CurrentManagedThreadId)
+                    == Environment.CurrentManagedThreadId)
+                {
+                    Held.Set();
+                    Release.Wait(TimeSpan.FromSeconds(10));
+                }
+                return TimeSpan.TicksPerSecond;
+            }
+        }
+
+        public override long GetTimestamp() => Interlocked.Read(ref _ticks);
+
+        public void Advance(TimeSpan by) => Interlocked.Add(ref _ticks, by.Ticks);
+
+        public void HoldThisThread() => Volatile.Write(ref _heldThread, Environment.CurrentManagedThreadId);
+
+        /// <summary>Runs every timer's callback on the calling thread.</summary>
+        public void Tick()
+        {
+            TimerCallback[] callbacks;
+            lock (_callbacks) { callbacks = [.. _callbacks]; }
+            foreach (var callback in callbacks) { callback(null); }
+        }
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            lock (_callbacks) { _callbacks.Add(callback); }
+            return new NoTimer();
+        }
+
+        public void Dispose()
+        {
+            Held.Dispose();
+            Release.Dispose();
+        }
+
+        private sealed class NoTimer : ITimer
+        {
+            public bool Change(TimeSpan dueTime, TimeSpan period) => true;
+
+            public void Dispose() { }
+
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
     }
 }

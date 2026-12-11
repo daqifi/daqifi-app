@@ -988,16 +988,17 @@
                 <TextBlock Text="NO DEVICE CONNECTED"
                            Classes="emptyTitle"
                            Margin="0,0,0,10"/>
-                <TextBlock Text="Connect a DAQiFi device to view and activate channels."
+                <TextBlock Text="Connect a DAQiFi device over USB or WiFi to view and activate channels."
                            Classes="emptyBody"
                            Margin="0,0,0,20"/>
-                <!-- Hint under the sentence. TextTertiary, not TextSecondary: emptyBody is
-                     TextSecondary, so a secondary hint would sit at the body's own weight and
-                     the step down would be size alone. Matches ChannelsMobileView's hint. -->
-                <TextBlock Text="Open the Devices tab to get started"
-                           FontSize="{DynamicResource FontSizeSmall}"
-                           Foreground="{DynamicResource TextTertiary}"
-                           HorizontalAlignment="Center"/>
+                <!-- The same button as on Live Graph, not a hint to open the Devices tab (#988).
+                     This pane's DataContext is ChannelsPaneViewModel, so the command comes from
+                     the window. -->
+                <Button Theme="{StaticResource AccentPillButton}"
+                        AutomationProperties.AutomationId="ConnectDeviceButtonChannels"
+                        Content="CONNECT A DEVICE"
+                        HorizontalAlignment="Center"
+                        Command="{Binding $parent[Window].((vm:DaqifiViewModel)DataContext).ShowConnectionDialogCommand}"/>
             </StackPanel>
         </Grid>
 

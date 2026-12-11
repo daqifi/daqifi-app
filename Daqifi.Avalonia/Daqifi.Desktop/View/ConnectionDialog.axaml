@@ -474,15 +474,17 @@
                 <Grid Margin="16" RowDefinitions="*,Auto">
 
                     <StackPanel Grid.Row="0" VerticalAlignment="Top">
-                        <TextBlock Text="COM PORT" Classes="fieldLabel"/>
+                        <!-- PORT, not COM PORT: COM is a Windows word, and the hint gives this
+                             OS's port name (#986). -->
+                        <TextBlock Text="PORT" Classes="fieldLabel"/>
                         <Border Classes="darkTextField">
                             <TextBox Text="{Binding ManualPortName}"
                                      AutomationProperties.AutomationId="ManualPortInput"
-                                     AutomationProperties.Name="COM port"
+                                     AutomationProperties.Name="Port"
                                      KeyDown="ManualPortInput_KeyDown"
                                      Classes="darkTextBox"/>
                         </Border>
-                        <TextBlock Text="Enter the COM port name of the DAQiFi device (e.g. COM3)."
+                        <TextBlock Text="{Binding ManualPortHint}"
                                    FontSize="10" Foreground="{StaticResource TextTertiary}"
                                    Margin="0,6,0,0" TextWrapping="Wrap"/>
                         <TextBlock Text="{Binding ManualPortError}"

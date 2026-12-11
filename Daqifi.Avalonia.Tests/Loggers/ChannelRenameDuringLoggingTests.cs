@@ -230,6 +230,91 @@ public sealed class ChannelRenameDuringLoggingTests : IDisposable
     }
 
     /// <summary>
+    /// Issue #1003: START and REC save the next session's row on another thread before the run
+    /// starts (#871), and the run fixes its names only after that. A scaled channel renamed after the
+    /// last run was listed under its old name, so Logged Data and the CSV did not find it and showed
+    /// its scaled values in volts. The list must name what the samples carry.
+    /// </summary>
+    [Fact]
+    public async Task A_channel_renamed_between_runs_is_listed_under_the_name_its_samples_carry()
+    {
+        _ai1.Name = "Probe A";
+        _ai1.ScaleExpression = "x * 100";
+        _ai1.IsScalingActive = true;
+        ConnectionManager.Instance.ConnectedDevices.Add(_device);
+        LoggingSession session;
+        try
+        {
+            await Record(() => Frames(5));
+            _ai1.Name = "Probe B";
+            await Task.Run(_manager.PrepareApplicationSession);
+            session = await Record(() => Frames(5));
+        }
+        finally
+        {
+            ConnectionManager.Instance.ConnectedDevices.Remove(_device);
+        }
+
+        AssertListedAsSamplesCarry(session, "Probe B");
+    }
+
+    /// <summary>
+    /// Issue #1003: a rename while the row is saved, after its names were read. The start must not
+    /// take a row whose list names the channel wrongly.
+    /// </summary>
+    [Fact]
+    public async Task A_rename_after_the_row_was_saved_gives_the_start_a_row_of_its_own()
+    {
+        _ai1.Name = "Probe A";
+        _ai1.ScaleExpression = "x * 100";
+        _ai1.IsScalingActive = true;
+        ConnectionManager.Instance.ConnectedDevices.Add(_device);
+        LoggingSession session;
+        try
+        {
+            await Record(() => Frames(5));
+            await Task.Run(_manager.PrepareApplicationSession);
+            _ai1.Name = "Probe B";
+            session = await Record(() => Frames(5));
+        }
+        finally
+        {
+            ConnectionManager.Instance.ConnectedDevices.Remove(_device);
+        }
+
+        AssertListedAsSamplesCarry(session, "Probe B");
+        using var context = _contexts.CreateDbContext();
+        Assert.Equal(2, context.Sessions.Count()); // the row the start did not take is gone
+    }
+
+    /// <summary>
+    /// The channel list of <paramref name="session"/> names AI1 as its samples do, so the CSV header
+    /// and the Logged Data legend know it is scaled and show no unit, not "V".
+    /// </summary>
+    private void AssertListedAsSamplesCarry(LoggingSession session, string ai1Name)
+    {
+        using (var context = _contexts.CreateDbContext())
+        {
+            Assert.Equal(
+                [ai1Name, "AI0"],
+                context.Samples.Where(s => s.LoggingSessionID == session.ID)
+                    .Select(s => s.ChannelName).Distinct().OrderByDescending(n => n).ToList());
+            var stored = Assert.Single(context.SessionDeviceMetadata.Where(m => m.LoggingSessionID == session.ID).ToList());
+            Assert.Equal(
+                [new RecordedChannel("AI0", "AI0", false), new RecordedChannel(ai1Name, "AI1", true)],
+                stored.ReadChannels());
+        }
+
+        var path = Path.Combine(_directory, $"session-{session.ID}-{Guid.NewGuid():N}.csv");
+        Assert.True(new OptimizedLoggingSessionExporter(_contexts).ExportLoggingSession(
+            session, path, exportRelativeTime: false, new Progress<int>(), CancellationToken.None, 0, 1));
+        Assert.EndsWith($",AI0 (V),{ai1Name} [AI1]", File.ReadLines(path).First(), StringComparison.Ordinal);
+
+        _writer.DisplayLoggingSession(session);
+        Assert.Null(Assert.Single(_writer.LegendItems, item => item.ChannelName == ai1Name).Unit);
+    }
+
+    /// <summary>
     /// Issue #836 review: a board whose stored name is not its part number (a WiFi host name) and
     /// that has a friendly name keeps the label the live screens showed, after it disconnects and
     /// the session is opened again. The session start stores the label

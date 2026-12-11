@@ -73,6 +73,18 @@ public class DeviceMobileViewBindingTests
         Assert.Equal("•", box.Attribute("PasswordChar")?.Value);
     }
 
+    /// <summary>
+    /// #983: the text under a disabled LOG TO DEVICE comes from the view model, which names the
+    /// desktop app on a phone with no USB (iOS). It shows only when Log to Device is not offered.
+    /// </summary>
+    [Fact]
+    public void The_log_to_device_hint_comes_from_the_view_model()
+    {
+        var hint = Assert.Single(XDocument.Parse(BindingFacts.Source(View)).Root!.Descendants(),
+            e => e.Attribute("Text")?.Value == "{Binding LogToDeviceUnavailableText}");
+        Assert.Equal("{Binding !CanLogToDevice}", hint.Attribute("IsVisible")?.Value);
+    }
+
     private static IEnumerable<XElement> ButtonsFor(string command) =>
         XDocument.Parse(BindingFacts.Source(View)).Root!.Descendants()
             .Where(e => e.Name.LocalName == "Button" && e.Attribute("Command")?.Value == command);

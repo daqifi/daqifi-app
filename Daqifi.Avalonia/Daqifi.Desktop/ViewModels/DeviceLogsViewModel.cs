@@ -234,6 +234,29 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         SelectedDevice is { IsConnected: true, ConnectionType: ConnectionType.Wifi, SupportsSdOverWifi: false };
 
     /// <summary>
+    /// False when this app cannot connect a device by USB: the iOS head, which has no USB host
+    /// (#983). The desktop (serial) and Android (USB OTG) can. The mobile pane sets it from
+    /// <c>MobileUsbConnector.IsAvailable</c>. When false, the texts below and the SD failure
+    /// guidance send the user to the desktop app instead of to a USB cable on this phone.
+    /// </summary>
+    public bool CanUseUsb { get; init; } = true;
+
+    /// <summary>The mobile pane's no-device text: how the user can connect a device here.</summary>
+    public string NoDeviceHint => CanUseUsb ? NoDeviceUsbHint : NoDeviceWifiOnlyHint;
+
+    /// <summary>The text on the <see cref="NeedsUsbForSdCard"/> card in the mobile pane.</summary>
+    public string NeedsUsbForSdCardHint => CanUseUsb ? NeedsUsbHint : NeedsDesktopAppHint;
+
+    internal const string NoDeviceUsbHint =
+        "Connect a DAQiFi over WiFi or a USB-C cable to see the log files on its SD card.";
+    internal const string NoDeviceWifiOnlyHint =
+        "Connect a DAQiFi over WiFi to see the log files on its SD card.";
+    internal const string NeedsUsbHint =
+        "Reading the SD card over WiFi is not supported on this firmware. Connect the device by USB to read its SD card.";
+    internal const string NeedsDesktopAppHint =
+        "Reading the SD card over WiFi is not supported on this firmware. To read the SD card, connect the device to the DAQiFi desktop app over USB.";
+
+    /// <summary>
     /// True when the app lists the card without a user action: on selection, and when the list goes
     /// stale. Only over USB (#815). Each listing sends <c>SD:ENAble</c>, and <c>SD:ENAble</c> while a
     /// WiFi reply is stalled is a known trigger for the board's WiFi going mute (daqifi-core#977,
@@ -804,7 +827,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             // Route every failure through the classifier: typed Core SD conditions (no card, wedged
             // subsystem, filesystem error) become expected device conditions (Warning, no Sentry) with
             // actionable guidance; anything else keeps the Error path.
-            var failure = SdCardFailureClassifier.Classify(ex);
+            var failure = SdCardFailureClassifier.Classify(ex, CanUseUsb);
             // Only paint the SD surface if this refresh's device is still the selected one AND is
             // still connected. The selection half mirrors the success path's post-await check and
             // HandleImportFailure, so a stale failure can't overwrite the current device's panel.
@@ -1426,7 +1449,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.HandleImportFailure
     private SdCardFailure HandleImportFailure(Exception ex, string fileName, IStreamingDevice device)
     {
-        var failure = SdCardFailureClassifier.Classify(ex);
+        var failure = SdCardFailureClassifier.Classify(ex, CanUseUsb);
         // Only paint the card-wide SD panel for a DEVICE-WIDE failure (IsCardUnavailable) that is still
         // the selected device. A per-file failure (empty file, one corrupt file, a momentary stall) is
         // surfaced by the import summary dialog instead — painting the card-wide Error panel for it

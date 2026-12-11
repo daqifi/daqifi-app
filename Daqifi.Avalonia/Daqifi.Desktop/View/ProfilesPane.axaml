@@ -442,12 +442,7 @@
                                        Foreground="{DynamicResource StatusAmber}"/>
                         </Border>
                     </StackPanel>
-                    <Button Grid.Column="1"
-                            Theme="{StaticResource PillButton}"
-                            Content="+ ADD PROFILE"
-                            AutomationProperties.AutomationId="AddProfileButton"
-                            IsEnabled="{Binding !IsLoggingActive}"
-                            Command="{Binding OpenNewDrawerCommand}"/>
+                    <!-- No + ADD PROFILE here: the empty state above has the button (#988). -->
                 </Grid>
             </Border>
         </Grid>
@@ -826,6 +821,14 @@
                                         Theme="{StaticResource AccentPillButton}"
                                         AutomationProperties.AutomationId="SaveNewProfileButton"
                                         Command="{Binding SaveNewProfileCommand}"/>
+                                <!-- Why SAVE PROFILE is disabled, next to it (#1008). Hidden while it is enabled. -->
+                                <TextBlock Text="{Binding SaveNewProfileBlockedReason}"
+                                           IsVisible="{Binding SaveNewProfileBlockedReason, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                                           AutomationProperties.AutomationId="SaveNewProfileBlockedReason"
+                                           FontSize="11"
+                                           Foreground="{DynamicResource TextTertiary}"
+                                           TextWrapping="Wrap"
+                                           Margin="0,8,0,0"/>
 
                             </StackPanel>
 

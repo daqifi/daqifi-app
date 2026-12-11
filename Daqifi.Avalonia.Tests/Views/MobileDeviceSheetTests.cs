@@ -1,4 +1,6 @@
 using System.Reflection;
+using System.ComponentModel;
+using Daqifi.Avalonia.Services;
 using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Avalonia.Views;
 using Daqifi.Avalonia.Views.Mobile;
@@ -38,6 +40,7 @@ public sealed class MobileDeviceSheetTests : IDisposable
     /// <summary>A Nyquist 1 serial whose display form ends in E898 (as in DeviceLabelsTests).</summary>
     private const string Serial = "9090539562006014104";
 
+    private readonly IMobileUsbConnector? _usbConnectorBefore = MobileUsbConnector.Current;
     private readonly CapturingTransport _transport = new();
     private readonly CoreStreamingDevice _core;
     private readonly ShellTestDevice _device;
@@ -70,6 +73,7 @@ public sealed class MobileDeviceSheetTests : IDisposable
 
     public void Dispose()
     {
+        MobileUsbConnector.Current = _usbConnectorBefore;
         _shell.Dispose();
         _transport.CloseStream();
         _core.Dispose();
@@ -160,6 +164,29 @@ public sealed class MobileDeviceSheetTests : IDisposable
         Assert.NotNull(_shell.SetLoggingMode(logToDevice: true));
         Assert.False(_shell.IsLogToDeviceMode);
         Assert.Equal(DeviceMode.StreamToApp, _device.Mode);
+    }
+
+    /// <summary>
+    /// #983: the text under a disabled LOG TO DEVICE said that it needs a USB connection. An iPhone
+    /// has no USB connection to a device, so there the text names the desktop app. A phone with
+    /// USB OTG (Android) keeps the USB text. The text follows a connector registered later.
+    /// </summary>
+    [Fact]
+    public void The_log_to_device_text_offers_USB_only_where_USB_exists()
+    {
+        MobileUsbConnector.Current = null;
+        var sheet = OpenSheet(ConnectionType.Wifi);
+        var notified = new List<string?>();
+        sheet.PropertyChanged += (_, e) => notified.Add(e.PropertyName);
+
+        Assert.Equal(MobileDeviceSheetViewModel.LogToDeviceDesktopOnlyText, sheet.LogToDeviceUnavailableText);
+        Assert.Contains("desktop app", sheet.LogToDeviceUnavailableText, StringComparison.Ordinal);
+        Assert.DoesNotContain("needs a USB connection", sheet.LogToDeviceUnavailableText, StringComparison.Ordinal);
+
+        MobileUsbConnector.Current = new StubUsbConnector();
+
+        Assert.Contains(nameof(MobileDeviceSheetViewModel.LogToDeviceUnavailableText), notified);
+        Assert.Equal(MobileDeviceSheetViewModel.LogToDeviceNeedsUsbText, sheet.LogToDeviceUnavailableText);
     }
 
     [Fact]
@@ -303,6 +330,37 @@ public sealed class MobileDeviceSheetTests : IDisposable
         Assert.True(_shell.DeviceSheet!.IsLockedByRun);
     }
 
+    /// <summary>
+    /// Issue #985: the device never sends its WiFi password back, so for a WPA network the PASSWORD
+    /// box is empty each time the sheet opens. The sheet must not open on a red line the user did not
+    /// cause. APPLY stays disabled, and the line shows after an edit.
+    /// </summary>
+    [Fact]
+    public void A_wpa_network_opens_with_no_rule_line_until_the_user_edits()
+    {
+        _device.NetworkConfiguration.SecurityType = WifiSecurityType.WpaPskPhrase;
+        _device.NetworkConfiguration.Ssid = "Lab";
+        _device.NetworkConfiguration.Password = string.Empty;
+
+        var sheet = OpenSheet();
+
+        Assert.Null(sheet.NetworkSsidError);
+        Assert.Null(sheet.NetworkPasswordError);
+        Assert.False(sheet.ApplyNetworkSettingsCommand.CanExecute(null));
+
+        sheet.NetworkPassword = "short";
+
+        Assert.Equal(WifiSettingsRule.DescribePassword("short", WifiSecurityType.WpaPskPhrase), sheet.NetworkPasswordError);
+        Assert.False(sheet.ApplyNetworkSettingsCommand.CanExecute(null));
+
+        _shell.CloseDeviceSheet();
+        _shell.OpenDeviceSheetCommand.Execute(null);
+        var reopened = Assert.IsType<MobileDeviceSheetViewModel>(_shell.DeviceSheet);
+
+        Assert.Null(reopened.NetworkPasswordError);
+        Assert.False(reopened.ApplyNetworkSettingsCommand.CanExecute(null));
+    }
+
     /// <summary>Item 3: the desktop's rule (#700) disables APPLY and names the problem as it is typed.</summary>
     [Fact]
     public void The_network_boxes_check_the_values_as_they_are_typed()
@@ -436,5 +494,12 @@ public sealed class MobileDeviceSheetTests : IDisposable
         await _shell.PendingRelease("192.168.4.1").WaitAsync(ReleaseTimeout);
         Assert.Contains(ScpiMessageProducer.RebootDevice.Data, _device.Sent);
         Assert.Equal(1, _device.DisconnectCalls);
+    }
+
+    private sealed class StubUsbConnector : IMobileUsbConnector
+    {
+        public bool IsDeviceAttached => false;
+
+        public Task<UsbConnectResult> ConnectAsync() => Task.FromResult(new UsbConnectResult(null, "stub"));
     }
 }

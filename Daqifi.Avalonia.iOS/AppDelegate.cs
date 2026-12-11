@@ -43,6 +43,9 @@ public partial class AppDelegate : AvaloniaAppDelegate<App>
         // creates its file without replacing one (review of PR #603). Read only when an export
         // creates its file, so the position here is not load-bearing.
         Daqifi.Avalonia.Services.ScopedFolderAccess.Current = new BookmarkScopedFolderAccess();
+        // Background time for a running stream, so a short switch to another app does not
+        // suspend it (#981).
+        StreamingBackgroundTime.Attach();
         return base.CustomizeAppBuilder(builder)
             .WithInterFont()
             .WithMonospaceFallback();

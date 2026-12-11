@@ -12,9 +12,10 @@ question, not asserted here as a fact.
 on that date. The other sections are the research of 2026-10-29. Their reasons still apply, but
 their "today" is that date. The tracker is #480.
 
-**Microsoft Store update, 2026-12-11.** The Windows row of §1, the Microsoft Store rows of §4 and
-§6, and the notes on step 12 of §7 and on §9 question 2 show the state on 2026-12-11. The other
-rows still show 2026-12-07.
+**Microsoft Store and Homebrew update, 2026-12-11.** The Windows row of §1, the Microsoft Store
+rows of §4 and §6, the Homebrew tap row of §4, the note after the §1 table, and the notes on
+step 12 of §7 and on §9 question 2 show the state on 2026-12-11. The other rows still show
+2026-12-07.
 
 This is the channel strategy. It is **not** a restatement of #341, which decides how the desktop
 app *updates itself* once installed. The two are tightly coupled — [§3](#3-one-updater-per-channel-the-rule-that-keeps-channels-from-fighting)
@@ -42,6 +43,8 @@ nothing.** Android testers get 4.0.2 from the internal track. Public Play availa
 the production review. iOS testers get TestFlight build 4.0.2. All Apple signing and notarization
 secrets now exist in the `release` environment, so #350 is engineering work, not waiting. The
 Homebrew tap (#482) waits for #350.
+[2026-12-11: v4.0.2 has the notarized macOS zips, and the tap is live:
+`brew install --cask daqifi/tap/daqifi` (#482).]
 
 **The release pipeline exists.** A `v*` tag builds, signs and attaches a draft release with the
 Windows MSI and the Linux AppImage (`docs/RUNBOOK-release.md`). #344 stays open for the macOS
@@ -177,7 +180,7 @@ This is the one architectural consequence of this document, and it is cheap only
 | | Microsoft Store (MSI/EXE) | **Worth it** | Authenticode cert (#342) | **In review.** 4.0.2 submitted 2026-12-10 with the x64 and arm64 MSIs from `downloads.daqifi.com` (#483). Package validation had not finished at submission (`store/microsoft-store-listing.md`). |
 | | Microsoft Store (MSIX) | **Investigate** — free signing, manifest firewall rules | A feasibility spike | **Closed.** #484 is superseded: #342 removed the signing reason. |
 | **macOS** | Direct download (Velopack zip of `DAQiFi.app`), signed + notarized; a `.pkg` needs a Developer ID Installer certificate | **Ship first** | #109, #350 | **Next.** #109 is done and all signing and notarization secrets exist. The `macos` job of `release.yml` signs, notarizes and attaches `osx-arm64` and `osx-x64` zips from the next tag. Nothing is published yet, and no update between two tagged macOS releases is tested (#350). |
-| | Own Homebrew tap | **Ship second** — trivial once notarized | A notarized release | Waits for #350 (#482) |
+| | Own Homebrew tap | **Ship second** — trivial once notarized | A notarized release | **Ships.** [`daqifi/homebrew-tap`](https://github.com/daqifi/homebrew-tap) since 2026-12-11, with cask 4.0.2. A daily workflow moves the cask to each new stable release (#482). |
 | | `homebrew/cask` proper | **Blocked, not by us** | Notability: needs 225 stars / 90 forks / 90 watchers | Unchanged |
 | | Mac App Store | **Open question, not now** | Test single-file CoreCLR before assuming #102 | Unchanged |
 | **Linux** | AppImage | **Ship first** | #351 | **Ships** since v4.0.0 |

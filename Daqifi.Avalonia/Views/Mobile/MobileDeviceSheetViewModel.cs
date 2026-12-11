@@ -108,6 +108,19 @@ public sealed partial class MobileDeviceSheetViewModel : ObservableObject, IDisp
     /// </summary>
     public bool CanLogToDevice => Tile.IsUsb;
 
+    /// <summary>
+    /// Why Log to Device is not offered, shown when <see cref="CanLogToDevice"/> is false. A phone
+    /// with no USB host (iOS, #983) cannot make a USB connection, so there the text names the
+    /// desktop app.
+    /// </summary>
+    public string LogToDeviceUnavailableText =>
+        _shell.IsUsbAvailable ? LogToDeviceNeedsUsbText : LogToDeviceDesktopOnlyText;
+
+    internal const string LogToDeviceNeedsUsbText =
+        "Log to device needs a USB connection. Over WiFi the device streams to the phone only.";
+    internal const string LogToDeviceDesktopOnlyText =
+        "Log to device is available from the DAQiFi desktop app over USB. Over WiFi the device streams to the phone only.";
+
     /// <summary>Why the logging mode did not change, or null.</summary>
     [ObservableProperty]
     private string? _loggingModeError;
@@ -160,12 +173,26 @@ public sealed partial class MobileDeviceSheetViewModel : ObservableObject, IDisp
         set => EditNetworkConfiguration(configuration => configuration.Password = value ?? string.Empty);
     }
 
-    /// <summary>Why the device cannot take the SSID in the box, or null (issue #700).</summary>
-    public string? NetworkSsidError => WifiSettingsRule.DescribeSsid(Device.NetworkConfiguration.Ssid);
+    /// <summary>Why the device cannot take the SSID in the box, or null (issue #700). Shown only
+    /// after the user edits the settings (issue #985).</summary>
+    public string? NetworkSsidError => _isNetworkConfigurationEdited ? NetworkSsidProblem : null;
 
-    /// <summary>Why the device cannot take the password in the box, or null (issue #700).</summary>
-    public string? NetworkPasswordError =>
+    /// <summary>Why the device cannot take the password in the box, or null (issue #700). Shown
+    /// only after the user edits the settings (issue #985).</summary>
+    public string? NetworkPasswordError => _isNetworkConfigurationEdited ? NetworkPasswordProblem : null;
+
+    private string? NetworkSsidProblem => WifiSettingsRule.DescribeSsid(Device.NetworkConfiguration.Ssid);
+
+    private string? NetworkPasswordProblem =>
         WifiSettingsRule.DescribePassword(Device.NetworkConfiguration.Password, Device.NetworkConfiguration.SecurityType);
+
+    /// <summary>
+    /// True after the user edits MODE, SECURITY, SSID or PASSWORD in this sheet (issue #985). The
+    /// device never sends its password back, so for a WPA network the PASSWORD box is always empty
+    /// when the sheet opens. The rule lines wait for an edit, so the sheet does not open on a red
+    /// error. APPLY reads the rule at all times. Each opening makes a new sheet.
+    /// </summary>
+    private bool _isNetworkConfigurationEdited;
 
     /// <summary>"Settings applied" shows until the next edit or apply.</summary>
     [ObservableProperty]
@@ -205,6 +232,7 @@ public sealed partial class MobileDeviceSheetViewModel : ObservableObject, IDisp
         if (!IsApplyingNetworkSettings)
         {
             edit(Device.NetworkConfiguration);
+            _isNetworkConfigurationEdited = true;
             NetworkSettingsApplied = false;
             NetworkSettingsError = null;
         }
@@ -264,7 +292,7 @@ public sealed partial class MobileDeviceSheetViewModel : ObservableObject, IDisp
 
     private bool CanApplyNetworkSettings() =>
         DeviceCommandAvailability.IsAvailable(Device) && !IsLockedByRun && !IsApplyingNetworkSettings
-        && NetworkSsidError is null && NetworkPasswordError is null;
+        && NetworkSsidProblem is null && NetworkPasswordProblem is null;
 
     #endregion
 
@@ -313,6 +341,9 @@ public sealed partial class MobileDeviceSheetViewModel : ObservableObject, IDisp
         {
             case nameof(MobileShellViewModel.IsLogToDeviceMode):
                 OnPropertyChanged(nameof(IsLogToDeviceMode));
+                break;
+            case nameof(MobileShellViewModel.IsUsbAvailable):
+                OnPropertyChanged(nameof(LogToDeviceUnavailableText));
                 break;
             case nameof(MobileShellViewModel.IsDeviceSetupLockedByRun):
                 OnPropertyChanged(nameof(IsLockedByRun));

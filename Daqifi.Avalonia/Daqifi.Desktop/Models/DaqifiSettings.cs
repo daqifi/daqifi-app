@@ -10,12 +10,14 @@ using System.Globalization;
 using System.IO;
 using System.Xml;
 using System.Xml.Linq;
+using ChannelType = Daqifi.Core.Channel.ChannelType;
 
 namespace Daqifi.Desktop.Models;
 
 /// <summary>
-/// The app's own settings — the CSV delimiter, the last streaming rate the user chose (#770) and
-/// the WiFi devices that connected last (#837) — and the file they live in.
+/// The app's own settings — the CSV delimiter, the last streaming rate the user chose (#770), the
+/// WiFi devices that connected last (#837) and the name, scaling and colour of each input (#999) —
+/// and the file they live in.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -126,6 +128,14 @@ public class DaqifiSettings
 
     /// <summary>The user's answer to "Receive beta updates" (#349); <c>null</c> until the user chooses.</summary>
     private bool? _receiveBetaUpdates;
+
+    /// <summary>
+    /// The name, scaling and colour the user gave each input, by serial number and then by input
+    /// (issue #999). An input with the default settings has no entry. Guarded by itself, for the
+    /// same reason as <see cref="_streamingFrequencyLock"/>.
+    /// </summary>
+    private readonly Dictionary<string, Dictionary<(ChannelType Type, int Index), ChannelUserSettings>> _channelSettingsBySerial =
+        new(StringComparer.OrdinalIgnoreCase);
     #endregion
 
     #region Properties
@@ -372,6 +382,75 @@ public class DaqifiSettings
     }
 
     /// <summary>
+    /// The name, scaling and colour the user last gave input <paramref name="index"/> of type
+    /// <paramref name="type"/> on the device with serial number <paramref name="serial"/>; <c>null</c>
+    /// when the input has the default settings (issue #999).
+    /// </summary>
+    /// <remarks>Downstream addition, so no <c>@port</c> marker.</remarks>
+    internal ChannelUserSettings? RememberedChannelSettings(string? serial, ChannelType type, int index)
+    {
+        if (string.IsNullOrWhiteSpace(serial))
+        {
+            return null;
+        }
+
+        lock (_channelSettingsBySerial)
+        {
+            return _channelSettingsBySerial.TryGetValue(serial, out var inputs)
+                && inputs.TryGetValue((type, index), out var settings)
+                    ? settings
+                    : null;
+        }
+    }
+
+    /// <summary>
+    /// Records the name, scaling and colour the user gave an input, and saves them (issue #999).
+    /// <c>null</c> means the default settings, and removes the entry. A device without a serial
+    /// number cannot be told from another one, so nothing is recorded for it. Saves only when
+    /// something changed. Best effort: a failed save is logged, and the settings are still
+    /// remembered for this session.
+    /// </summary>
+    /// <remarks>Downstream addition, so no <c>@port</c> marker.</remarks>
+    internal void RememberChannelSettings(string? serial, ChannelType type, int index, ChannelUserSettings? settings)
+    {
+        if (string.IsNullOrWhiteSpace(serial))
+        {
+            return;
+        }
+
+        lock (_channelSettingsBySerial)
+        {
+            _channelSettingsBySerial.TryGetValue(serial, out var inputs);
+            var stored = inputs is not null && inputs.TryGetValue((type, index), out var entry) ? entry : null;
+            if (Equals(stored, settings))
+            {
+                return;
+            }
+
+            if (settings is null)
+            {
+                inputs!.Remove((type, index));
+                if (inputs.Count == 0)
+                {
+                    _channelSettingsBySerial.Remove(serial);
+                }
+            }
+            else
+            {
+                if (inputs is null)
+                {
+                    inputs = [];
+                    _channelSettingsBySerial[serial] = inputs;
+                }
+
+                inputs[(type, index)] = settings;
+            }
+        }
+
+        SaveSettings();
+    }
+
+    /// <summary>
     /// Whether the in-app updater offers betas (#349): <c>true</c> or <c>false</c> once the user
     /// chose in Settings, <c>null</c> before that, when <see cref="Daqifi.Desktop.UpdateVersion.UpdateChannel"/>
     /// decides from the installed version. Setting it saves it. Best effort: a failed save is
@@ -450,6 +529,7 @@ public class DaqifiSettings
             LoadStreamingFrequencies(settings);
             LoadRecentWifiDevices(settings);
             LoadReceiveBetaUpdates(settings);
+            LoadChannelSettings(settings);
         }
         catch (Exception ex) when (IsUnreadableContent(ex))
         {
@@ -743,6 +823,107 @@ public class DaqifiSettings
 
     private const string ReceiveBetaUpdatesElement = "ReceiveBetaUpdates";
 
+    /// <summary>
+    /// Reads the name, scaling and colour of each input (issue #999) from a settings file's root
+    /// element. A file from an earlier build has none, which is not damage. An entry without a
+    /// serial number, a known channel type, an input number or a name is skipped, so a hand-edited
+    /// entry cannot make the file unreadable. The colour is checked where it is applied.
+    /// </summary>
+    private void LoadChannelSettings(XElement? settings)
+    {
+        if (settings?.Element(ChannelSettingsElement) is not { } channels)
+        {
+            return;
+        }
+
+        lock (_channelSettingsBySerial)
+        {
+            foreach (var channel in channels.Elements(ChannelElement))
+            {
+                var serial = (string?)channel.Attribute(SerialAttribute);
+                var name = (string?)channel.Attribute(NameAttribute);
+                if (string.IsNullOrWhiteSpace(serial)
+                    || name is null
+                    || !Enum.TryParse<ChannelType>((string?)channel.Attribute(TypeAttribute), out var type)
+                    || !Enum.IsDefined(type)
+                    || !int.TryParse((string?)channel.Attribute(IndexAttribute), NumberStyles.None, CultureInfo.InvariantCulture, out var index))
+                {
+                    continue;
+                }
+
+                if (!_channelSettingsBySerial.TryGetValue(serial, out var inputs))
+                {
+                    inputs = [];
+                    _channelSettingsBySerial[serial] = inputs;
+                }
+
+                inputs[(type, index)] = new ChannelUserSettings(
+                    name,
+                    (string?)channel.Attribute(ScaleExpressionAttribute),
+                    bool.TryParse((string?)channel.Attribute(ScalingActiveAttribute), out var active) && active,
+                    (string?)channel.Attribute(ColorAttribute));
+            }
+        }
+    }
+
+    /// <summary>
+    /// The settings of each input as the element <see cref="LoadChannelSettings"/> reads; <c>null</c>
+    /// when every input has the default settings, so a file stays as it was until the user changes one.
+    /// </summary>
+    private XElement? ChannelSettingsToXml()
+    {
+        lock (_channelSettingsBySerial)
+        {
+            if (_channelSettingsBySerial.Count == 0)
+            {
+                return null;
+            }
+
+            return new XElement(ChannelSettingsElement,
+                _channelSettingsBySerial.SelectMany(device => device.Value
+                    .Where(input => IsXmlText(input.Value.Name) && IsXmlText(input.Value.ScaleExpression) && IsXmlText(input.Value.Color))
+                    .Select(input => new XElement(ChannelElement,
+                        new XAttribute(SerialAttribute, device.Key),
+                        new XAttribute(TypeAttribute, input.Key.Type.ToString()),
+                        new XAttribute(IndexAttribute, input.Key.Index.ToString(CultureInfo.InvariantCulture)),
+                        new XAttribute(NameAttribute, input.Value.Name),
+                        input.Value.ScaleExpression is { } expression ? new XAttribute(ScaleExpressionAttribute, expression) : null,
+                        new XAttribute(ScalingActiveAttribute, input.Value.IsScalingActive),
+                        input.Value.Color is { } color ? new XAttribute(ColorAttribute, color) : null))));
+        }
+    }
+
+    /// <summary>
+    /// Whether <paramref name="text"/> can go in an XML file. A name with a control character that
+    /// XML does not allow would make every later save of the file fail, so that input is not saved.
+    /// </summary>
+    private static bool IsXmlText(string? text)
+    {
+        if (text is null)
+        {
+            return true;
+        }
+
+        try
+        {
+            XmlConvert.VerifyXmlChars(text);
+            return true;
+        }
+        catch (XmlException)
+        {
+            return false;
+        }
+    }
+
+    private const string ChannelSettingsElement = "ChannelSettings";
+    private const string ChannelElement = "Channel";
+    private const string TypeAttribute = "type";
+    private const string IndexAttribute = "index";
+    private const string NameAttribute = "name";
+    private const string ScaleExpressionAttribute = "scaleExpression";
+    private const string ScalingActiveAttribute = "scalingActive";
+    private const string ColorAttribute = "color";
+
     private const string RecentWifiDevicesElement = "RecentWifiDevices";
     private const string LabelAttribute = "label";
     private const string IpAttribute = "ip";
@@ -839,6 +1020,7 @@ public class DaqifiSettings
         xml.Add(StreamingFrequenciesToXml());
         xml.Add(RecentWifiDevicesToXml());
         xml.Add(ReceiveBetaUpdatesToXml());
+        xml.Add(ChannelSettingsToXml());
 
         // Through a temporary file, because XElement.Save truncates its target first: a power
         // cut, a full disk or a crash part-way through that write is exactly how the unreadable

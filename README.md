@@ -14,8 +14,8 @@ watch signals live, and record them to CSV.
 ## Status
 
 The current desktop release is
-[v4.0.1](https://github.com/daqifi/daqifi-app/releases/latest) (a Windows MSI and a Linux
-AppImage).
+[v4.0.2](https://github.com/daqifi/daqifi-app/releases/latest) (Windows MSIs for x64 and Arm64,
+macOS apps for Apple silicon and Intel, and a Linux AppImage).
 
 Maturity differs sharply by platform, so it is worth being specific:
 
@@ -138,6 +138,31 @@ Get-NetFirewallApplicationFilter -Program "C:\Program Files\Daqifi.App\current\D
 Disable or remove each Block rule that applies to inbound UDP on the active network profile
 (`Disable-NetFirewallRule -Name <Name>`). Then start a new WiFi scan.
 
+## Installing on macOS
+
+The app needs macOS 14 (Sonoma) or later, on Apple silicon or Intel. With
+[Homebrew](https://brew.sh), use our tap ([daqifi/homebrew-tap](https://github.com/daqifi/homebrew-tap)):
+
+```bash
+brew install --cask daqifi/tap/daqifi
+```
+
+Without Homebrew, download `DAQiFi-<version>-osx-arm64.zip` (Apple silicon) or
+`DAQiFi-<version>-osx-x64.zip` (Intel) from the release, unzip it and move `DAQiFi.app` to
+Applications. The app is signed with the DAQiFi, LLC Developer ID and notarized by Apple, so it
+opens with no Gatekeeper warning.
+
+After that, the app updates itself, the same as on Windows and Linux. The cask says
+`auto_updates true`, so `brew upgrade` does not replace a copy that is already installed. The tap
+moves to each new stable release within a day, so a new `brew install` gets that release. An
+update from one released macOS version to the next is not yet proven (#350).
+
+Your data is in `~/Library/Application Support/DAQiFi`. `brew uninstall --cask daqifi` removes
+the app and keeps your data. `brew uninstall --zap --cask daqifi` also moves that folder, with
+your recordings and settings, to the Trash. Back up your recordings before you use `--zap`. If you
+used `--zap` by mistake, do not empty the Trash: drag the `DAQiFi` folder from the Trash back to
+`~/Library/Application Support`.
+
 ## Installing on Linux
 
 Releases built by the release workflow carry `DAQiFi-<version>-linux-x64.AppImage`.
@@ -230,7 +255,7 @@ serial number. The app does not add a name, email address or IP address, but a r
 includes the app's recent diagnostic messages, which can contain rejected readings and the
 names a user gave profiles or export files. Because of the ID, the App Store lists these
 reports as data linked to you. Crash reporting can be compiled out with `-p:SentryDsn=`.
-The installed Windows and Linux apps also check GitHub for updates (see "Installing on
+The installed Windows, macOS and Linux apps also check GitHub for updates (see "Installing on
 Linux" above), and the desktop app checks GitHub for Nyquist firmware while a device is
 connected.
 

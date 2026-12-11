@@ -247,6 +247,36 @@ public class LoggingSession : ObservableObject
     [NotMapped]
     public string SessionStartDisplay => SessionStart.ToString("g", System.Globalization.CultureInfo.CurrentCulture);
 
+    /// <summary>
+    /// The time from the first to the last stored sample, or null when nobody read it. Only the
+    /// phone's session list reads it (<see cref="LoggingManager.GetLoggingSessionsSnapshot"/>):
+    /// the table has no end time, so it comes from the samples. Downstream addition (#1008).
+    /// </summary>
+    [NotMapped]
+    public TimeSpan? Duration { get; set; }
+
+    /// <summary>
+    /// <see cref="Duration"/> as the phone's DURATION chip shows it: <c>0:42</c>, <c>12:05</c>,
+    /// <c>1:02:03</c>. Empty when there is no duration. Downstream addition (#1008).
+    /// </summary>
+    [NotMapped]
+    public string DurationDisplay => Duration is not { } duration ? string.Empty
+        : duration.TotalHours >= 1
+            ? $"{(long)duration.TotalHours}:{duration.Minutes:00}:{duration.Seconds:00}"
+            : $"{duration.Minutes}:{duration.Seconds:00}";
+
+    /// <summary>True when <see cref="DurationDisplay"/> has content to show. Downstream addition (#1008).</summary>
+    [NotMapped]
+    public bool HasDurationDisplay => Duration.HasValue;
+
+    /// <summary>
+    /// True for the session that records now. Its sample count is written when it stops, and its
+    /// duration still grows, so the phone's row says RECORDING in their place. Set only by
+    /// <see cref="LoggingManager.GetLoggingSessionsSnapshot"/>. Downstream addition (#1008).
+    /// </summary>
+    [NotMapped]
+    public bool IsRecording { get; set; }
+
     /// <summary>True when <see cref="SampleCount"/> is available.</summary>
     [NotMapped]
     // @port: Daqifi.Desktop.Logger.LoggingSession.HasSampleCount

@@ -421,6 +421,10 @@ internal static class AvaloniaCapture
                 continue;
             }
             Capture(name, main, paneAtRest);
+            if (prefix == "desktop" && tabs[i] == "channels")
+            {
+                RequireOpensConnectionDialog(main, name, "ConnectDeviceButtonChannels");
+            }
         }
 
         if (IsAccessibilityAudited($"{prefix}-1-{tabs[0]}")) { RequireTabsSelectableByInvoke(main, vm); }
@@ -860,7 +864,8 @@ internal static class AvaloniaCapture
         // 1. No device. The state a capture run is already in — nothing is connected, and nothing
         //    here connects anything — so this one needs no posing at all.
         CaptureDeviceLogsState(main, "devicelogs-1-no-device", "DeviceLogsNoDeviceTitle",
-                               "NO DEVICE", paneAtRest);
+                               "NO DEVICE CONNECTED", paneAtRest);
+        RequireOpensConnectionDialog(main, "devicelogs-1-no-device", "ConnectDeviceButtonDeviceLogs");
 
         // The remaining four all need CanAccessSdCard true, i.e. a selected device that reports
         // itself connected over USB or WiFi. Add it to the bound collection BEFORE selecting it:
@@ -1488,6 +1493,30 @@ internal static class AvaloniaCapture
     /// from the pixels. <c>AutomationProperties.AutomationId</c> rather than <c>x:Name</c> because
     /// these views already carry ids on the interesting elements, for the UI automation to use.
     /// </remarks>
+    /// <summary>
+    /// #988: the Channels and DEVICE LOGS empty states get the shell's ShowConnectionDialogCommand
+    /// through the window's DataContext, because their own DataContext is a pane view model. The
+    /// compiler checks the member name; only a real window shows that the binding finds the shell.
+    /// A null Command renders the same button, so a capture alone cannot see it.
+    /// </summary>
+    private static void RequireOpensConnectionDialog(Window main, string screenName, string automationId)
+    {
+        var expected = (main.DataContext as DaqifiViewModel)?.ShowConnectionDialogCommand;
+        var buttons = main.GetVisualDescendants().OfType<Button>()
+                          .Where(b => AutomationProperties.GetAutomationId(b) == automationId)
+                          .ToArray();
+        if (buttons.Length != 1 || !buttons[0].IsEffectivelyVisible || expected is null
+            || !ReferenceEquals(buttons[0].Command, expected))
+        {
+            _failed = true;
+            Console.WriteLine($"[FAIL] {screenName}: expected one visible '{automationId}' whose Command " +
+                              $"is the shell's ShowConnectionDialogCommand; found {buttons.Length}, " +
+                              $"Command={buttons.FirstOrDefault()?.Command?.GetType().Name ?? "(null)"}");
+            return;
+        }
+        Console.WriteLine($"[OK]   {screenName}: {automationId} runs ShowConnectionDialogCommand");
+    }
+
     private static void RequireRenderedText(Window w, string screenName, string automationId, string expected)
     {
         var matches = w.GetVisualDescendants()

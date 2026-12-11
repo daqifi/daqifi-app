@@ -832,7 +832,8 @@
 
                             <!-- SECURITY, SSID and PASSWORD go through the shell, which checks them as they are
                                  typed: APPLY stays disabled, and the line below the box says why, while the
-                                 device cannot take a value as typed (issue #700). -->
+                                 device cannot take a value as typed (issue #700). The line shows only after
+                                 an edit, so the drawer does not open on an error (#985). -->
                             <TextBlock Text="SSID" Classes="infoLabel" Margin="0,14,0,6"/>
                             <Border Classes="drawerTextField">
                                 <TextBox Classes="drawerTextBox"
@@ -858,8 +859,11 @@
 
                             <TextBlock Text="PASSWORD" Classes="infoLabel" Margin="0,14,0,6"/>
                             <Border Classes="drawerTextField">
+                                <!-- Masked, as on the phone (#985): a screen recording must not show the
+                                     WiFi password. -->
                                 <TextBox Classes="drawerTextBox"
                                          AutomationProperties.Name="WiFi password"
+                                         PasswordChar="•"
                                          Text="{Binding Shell.NetworkPassword, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
                             </Border>
                             <StackPanel Orientation="Horizontal"
@@ -1182,16 +1186,18 @@
                             HorizontalAlignment="Center"
                             VerticalAlignment="Center"/>
                 </Border>
-                <TextBlock Text="NO DEVICES CONNECTED"
+                <TextBlock Text="NO DEVICE CONNECTED"
                            Classes="emptyTitle"
                            Margin="0,0,0,10"/>
                 <TextBlock Text="Connect a DAQiFi device over USB or WiFi to get started."
                            Classes="emptyBody"
                            Margin="0,0,0,20"/>
+                <!-- CONNECT A DEVICE, as in every empty state with no device (#988). The footer
+                     keeps + ADD DEVICE, because there it adds to the devices in the list. -->
                 <Button Theme="{StaticResource AccentPillButton}"
                         AutomationProperties.AutomationId="AddDeviceButtonEmpty"
-                        Content="+ ADD DEVICE"
-                        ToolTip.Tip="{OnPlatform 'Add device (Ctrl+Shift+N)', macOS='Add device (⇧⌘N)'}"
+                        Content="CONNECT A DEVICE"
+                        ToolTip.Tip="{OnPlatform 'Connect a device (Ctrl+Shift+N)', macOS='Connect a device (⇧⌘N)'}"
                         HorizontalAlignment="Center"
                         Command="{Binding AddDeviceCommand}"/>
             </StackPanel>
