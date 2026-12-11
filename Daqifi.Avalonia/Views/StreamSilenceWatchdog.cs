@@ -28,6 +28,15 @@ namespace Daqifi.Avalonia.Views;
 /// active throughout it trips on the first poll at or after <see cref="Window"/> of silence.
 /// </para>
 /// <para>
+/// Only silence while the app ran counts (#981). iOS suspends an app soon after it goes to the
+/// background: no thread runs, but the socket stays open and the device's samples wait in it.
+/// The clock does not stop, so on return the last sample looked as old as the suspension, and the
+/// first poll dropped a good connection. When neither a poll nor a backstop tick ran for
+/// <see cref="PauseGap"/>, the app was not running, and silence is measured again from the first
+/// of them after the pause. A UI-thread stall is not a pause: the backstop timer still ticks on
+/// its own thread, so a late poll still finds the silence behind it (review of #604).
+/// </para>
+/// <para>
 /// <see cref="Poll"/> must be called from one thread (the UI thread). <see cref="Start"/> and
 /// <see cref="Stop"/> must not race each other; the shell calls both under its counting lock.
 /// </para>
@@ -47,12 +56,24 @@ internal sealed class StreamSilenceWatchdog(TimeProvider clock) : IDisposable
     /// </summary>
     public static readonly TimeSpan BackstopInterval = TimeSpan.FromSeconds(1);
 
+    /// <summary>
+    /// How long the app must have shown no sign of running (no poll and no backstop tick) for the
+    /// watchdog to treat the time as a pause, not as silence (#981). Several backstop intervals, so
+    /// a late timer is not a pause; half the window, so a live stream never trips because of a
+    /// pause: what silence counts is what came before the pause, which a live stream keeps short.
+    /// </summary>
+    public static readonly TimeSpan PauseGap = Window / 2;
+
     // Clock timestamps. Where the current window started (the stream start, or the previous poll
     // when a channel came back), the previous poll, and when the newest sample ARRIVED — the last
     // written by the receive thread, so it is only touched through Interlocked.
     private long _windowStart;
     private long _lastPollAt;
     private long _lastSampleArrivedAt;
+    // The last poll or backstop tick, and where the last pause ended (long.MinValue for none).
+    // Written by both the UI thread and the timer thread, so only touched through Interlocked.
+    private long _lastRanAt;
+    private long _pauseEndedAt = long.MinValue;
     // Whether the previous poll found any active channel.
     private bool _channelsActiveAtLastPoll;
     private ITimer? _backstop;
@@ -81,10 +102,16 @@ internal sealed class StreamSilenceWatchdog(TimeProvider clock) : IDisposable
         // it); the window is reset too so every field reads as this stream's.
         _windowStart = _lastPollAt = now;
         Interlocked.Exchange(ref _lastSampleArrivedAt, now);
+        Interlocked.Exchange(ref _lastRanAt, now);
+        Interlocked.Exchange(ref _pauseEndedAt, long.MinValue);
         _channelsActiveAtLastPoll = false;
 
         _backstop?.Dispose();
-        _backstop = Clock.CreateTimer(_ => onBackstopTick(), null, BackstopInterval, BackstopInterval);
+        _backstop = Clock.CreateTimer(_ =>
+        {
+            NoteRunning(Clock.GetTimestamp());
+            onBackstopTick();
+        }, null, BackstopInterval, BackstopInterval);
     }
 
     /// <summary>Stops the backstop timer. Every path that ends a stream calls this.</summary>
@@ -98,14 +125,30 @@ internal sealed class StreamSilenceWatchdog(TimeProvider clock) : IDisposable
     public void SampleArrived() => Interlocked.Exchange(ref _lastSampleArrivedAt, Clock.GetTimestamp());
 
     /// <summary>
+    /// Whether the app was paused (see <see cref="PauseGap"/>) and no sample has arrived since.
+    /// The shell uses it to say why a stream ended after the app came back from the background.
+    /// </summary>
+    public bool IsSilentSincePause
+    {
+        get
+        {
+            var pauseEndedAt = Interlocked.Read(ref _pauseEndedAt);
+            return pauseEndedAt != long.MinValue && Interlocked.Read(ref _lastSampleArrivedAt) <= pauseEndedAt;
+        }
+    }
+
+    /// <summary>
     /// Judges the stream at this poll.
     /// </summary>
     /// <param name="channelsActive">Whether any channel that should be producing samples is active.</param>
-    /// <param name="silentFor">How long since the last sample arrived.</param>
+    /// <param name="silentFor">
+    /// How long since the last sample arrived, or since the last pause ended when that is later.
+    /// </param>
     /// <returns><see langword="true"/> when the stream is to be declared dead.</returns>
     public bool Poll(bool channelsActive, out TimeSpan silentFor)
     {
         var now = Clock.GetTimestamp();
+        NoteRunning(now);
         if (channelsActive && !_channelsActiveAtLastPoll)
         {
             _windowStart = _lastPollAt;
@@ -113,10 +156,24 @@ internal sealed class StreamSilenceWatchdog(TimeProvider clock) : IDisposable
         _channelsActiveAtLastPoll = channelsActive;
         _lastPollAt = now;
 
-        var lastSampleAt = Interlocked.Read(ref _lastSampleArrivedAt);
-        _windowStart = Math.Max(_windowStart, lastSampleAt);
-        silentFor = Clock.GetElapsedTime(lastSampleAt, now);
+        // Silence while the app was paused is not the stream's: count from the end of the pause.
+        var heardFrom = Math.Max(Interlocked.Read(ref _lastSampleArrivedAt), Interlocked.Read(ref _pauseEndedAt));
+        _windowStart = Math.Max(_windowStart, heardFrom);
+        silentFor = Clock.GetElapsedTime(heardFrom, now);
         return Clock.GetElapsedTime(_windowStart, now) >= Window || silentFor >= Window * 2;
+    }
+
+    /// <summary>
+    /// Records that the app runs at <paramref name="now"/> (a poll or a backstop tick), and that it
+    /// was paused until now when nothing ran for <see cref="PauseGap"/>. From either thread.
+    /// </summary>
+    private void NoteRunning(long now)
+    {
+        var previous = Interlocked.Exchange(ref _lastRanAt, now);
+        if (Clock.GetElapsedTime(previous, now) >= PauseGap)
+        {
+            Interlocked.Exchange(ref _pauseEndedAt, now);
+        }
     }
 
     public void Dispose() => Stop();

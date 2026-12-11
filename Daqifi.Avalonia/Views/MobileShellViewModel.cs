@@ -51,6 +51,12 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     // Decides when a running stream has gone silent for too long — see StreamSilenceWatchdog.
     private StreamSilenceWatchdog _watchdog = new(TimeProvider.System);
 
+    // What a lost connection tells the user to tap: the route the device was connected by (#981).
+    // A scan finds only a device that answers discovery: one connected by IP may not (a bridge, or
+    // another subnet), and one connected over USB never does.
+    private string _reconnectHint = ScanToReconnect;
+    private const string ScanToReconnect = "Tap Scan to reconnect.";
+
     /// <summary>
     /// The clock the silent-stream watchdog measures silence with. A seam only so the tests can
     /// drive time; nothing in the app assigns it. Assign it before streaming starts.
@@ -967,7 +973,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         return ConnectCoreAsync(
             $"{ip}:{port}",
             ip.ToString(),
-            () => new DaqifiStreamingDevice(ip, port, $"DAQiFi @ {ip}"));
+            () => new DaqifiStreamingDevice(ip, port, $"DAQiFi @ {ip}"),
+            "Tap Connect to reconnect.");
     }
 
     // Experimental USB (OTG) connect. The affordance is shown only on a platform
@@ -1005,6 +1012,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             // as the shell's active device so the Stream tab drives it (pick channels,
             // stream, plot) exactly like a WiFi device.
             AdoptConnectedDevice(result.Device);
+            _reconnectHint = "Tap Connect via USB to reconnect.";
         }
         else
         {
@@ -1016,9 +1024,11 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         ConnectCoreAsync(
             $"{item.Name} ({item.Ip})",
             item.Ip,
-            () => new DaqifiStreamingDevice(item.Device));
+            () => new DaqifiStreamingDevice(item.Device),
+            ScanToReconnect);
 
-    private async Task ConnectCoreAsync(string label, string endpoint, Func<DaqifiStreamingDevice> factory)
+    private async Task ConnectCoreAsync(
+        string label, string endpoint, Func<DaqifiStreamingDevice> factory, string reconnectHint)
     {
         Status = $"Connecting to {label}…";
         AppLogger.Instance.AddBreadcrumb("ui", $"Tapped Connect — {label}");
@@ -1038,6 +1048,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             if (ok)
             {
                 AdoptConnectedDevice(device);
+                _reconnectHint = reconnectHint;
             }
             else
             {
@@ -2131,18 +2142,24 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// frozen plot indefinitely (#99). When the watchdog trips, and why its timing is what it is,
     /// is <see cref="StreamSilenceWatchdog"/>'s business; this method decides what a trip does.
     /// <para>
-    /// The render timer <b>does</b> keep firing while the app is backgrounded — measured, ticks
-    /// 1.000 s apart with no gap across a 45 s background window (#113). So this watchdog is armed
-    /// during background too, and that is the behaviour we want:
+    /// On Android the render timer <b>does</b> keep firing while the app is backgrounded —
+    /// measured, ticks 1.000 s apart with no gap across a 45 s background window (#113). So this
+    /// watchdog is armed during background too, and that is the behaviour we want:
     /// </para>
     /// <list type="bullet">
     /// <item>the foreground service keeps the socket alive, samples keep arriving, and the
     /// watchdog stays quiet — verified at 347 poll observations/s through 180 s with the device
     /// asleep (that measurement predates #120, so it is a poll rate, not an acquisition rate);</item>
     /// <item>if the stream dies anyway (an OEM kills the service, the AP drops), samples stop and
-    /// the watchdog tears the dead connection down. The user returns to "Tap Scan to reconnect"
-    /// rather than a frozen plot, which is the whole point.</item>
+    /// the watchdog tears the dead connection down. The user returns to "Lost connection" rather
+    /// than a frozen plot, which is the whole point.</item>
     /// </list>
+    /// <para>
+    /// iOS has no foreground service: it suspends the app soon after it goes to the background
+    /// (#981). Nothing runs while it is suspended, and the watchdog does not count that time as
+    /// silence. On return the stream continues if samples arrive again within the window; if none
+    /// arrive, the status says that the data stopped after the app came back from the background.
+    /// </para>
     /// <para>
     /// What a trip does depends on whether any analog channel was still active on the poll that
     /// tripped it (<paramref name="monitoredChannels"/>). With channels active, silence means the
@@ -2169,15 +2186,18 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             return;
         }
 
+        var afterPause = _watchdog.IsSilentSincePause;
         AppLogger.Instance.Warning(
-            $"No samples arrived for {silentSeconds} s while streaming; treating the connection as dead.");
+            $"No samples arrived for {silentSeconds} s while streaming" +
+            (afterPause ? " after the app came back from the background" : "") +
+            "; treating the connection as dead.");
 
         // Drop the connection, not just the stream. A device that has been told to stream at
         // 10 Hz or more and delivers nothing for eight seconds is not usefully connected, and the
         // transport underneath cannot be restarted (#99) — offering "Start streaming" on it would
         // just fail silently and re-arm this watchdog. Returning to the device list gives the user
-        // the one action that does work: scan and reconnect, which builds a fresh transport.
-        HandleConnectionLost();
+        // the one action that does work: reconnect, which builds a fresh transport.
+        HandleConnectionLost(afterPause ? "sent no data after the app came back from the background" : null);
     }
 
     private void StopStream()
@@ -2287,7 +2307,10 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// restarting the stream on it produces no data (#99). A fresh scan-and-connect builds a new
     /// transport, which does work.
     /// </remarks>
-    private void HandleConnectionLost()
+    /// <param name="reason">
+    /// Why, when it is known better than "lost connection"; the status names the device before it.
+    /// </param>
+    private void HandleConnectionLost(string? reason = null)
     {
         var lost = _connected;
         var name = lost?.ShortLabel ?? "device";
@@ -2300,7 +2323,9 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
 
         AppLogger.Instance.AddBreadcrumb(
             "device", $"Connection lost: {name}", BreadcrumbLevel.Error);
-        Status = $"Lost connection to {name}. Tap Scan to reconnect.";
+        Status = reason is null
+            ? $"Lost connection to {name}. {_reconnectHint}"
+            : $"{name} {reason}. {_reconnectHint}";
     }
 
     public void Dispose()
