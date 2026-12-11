@@ -287,7 +287,7 @@ public sealed class SessionDataRepository
             }
         }
 
-        var channels = WithSessionLabels(sessionId, DeduplicateChannelInfo(discovered));
+        var channels = WithSessionDeviceNames(sessionId, DeduplicateChannelInfo(discovered));
 
         var totalSampleCount = readableQuery.Count();
 
@@ -436,55 +436,40 @@ public sealed class SessionDataRepository
         .FirstOrDefault();
 
     /// <summary>
-    /// Fills in the device name and colour of each channel whose rows do not store them, from the
-    /// session's <see cref="SessionDeviceMetadata"/>: the device name from its row, the colour from
-    /// its channel list (<see cref="RecordedChannel.Color"/>). Since #994 a recorded sample of a
-    /// device with a serial stores neither. A row that stores them (an older session, an import, a
-    /// device with no serial) keeps its own. When the session has no metadata either, the channel
-    /// is drawn grey (<see cref="ChannelSeriesColor"/>) and labelled by its serial.
+    /// Fills in the device name of each channel whose rows do not store it, from the session's
+    /// <see cref="SessionDeviceMetadata"/> row for its serial. Since #994 a recorded sample of a
+    /// device with a serial stores no device name. A row that stores one (an older session, an
+    /// import, a device with no serial) keeps its own. When the session has no metadata either, the
+    /// legend labels the device by its serial.
     /// </summary>
-    private List<SessionChannelInfo> WithSessionLabels(int sessionId, List<SessionChannelInfo> channels)
+    private List<SessionChannelInfo> WithSessionDeviceNames(int sessionId, List<SessionChannelInfo> channels)
     {
-        if (channels.TrueForAll(c => !string.IsNullOrEmpty(c.Color) && !string.IsNullOrEmpty(c.DeviceName)))
+        if (channels.TrueForAll(c => !string.IsNullOrEmpty(c.DeviceName)))
         {
             return channels;
         }
 
         var names = new Dictionary<string, string>(StringComparer.Ordinal);
-        var colors = new Dictionary<(string, string), string>();
         try
         {
             using var context = _loggingContext.CreateDbContext();
             foreach (var metadata in context.SessionDeviceMetadata.AsNoTracking()
-                         .Where(m => m.LoggingSessionID == sessionId)
+                         .Where(m => m.LoggingSessionID == sessionId && m.DeviceName != "")
+                         .Select(m => new { m.DeviceSerialNo, m.DeviceName })
                          .ToList())
             {
-                var serial = metadata.DeviceSerialNo ?? string.Empty;
-                if (!string.IsNullOrEmpty(metadata.DeviceName))
-                {
-                    names.TryAdd(serial, metadata.DeviceName);
-                }
-
-                foreach (var channel in metadata.ReadChannels().Where(c => !string.IsNullOrEmpty(c.Color)))
-                {
-                    colors.TryAdd((serial, channel.Name), channel.Color!);
-                }
+                names.TryAdd(metadata.DeviceSerialNo ?? string.Empty, metadata.DeviceName);
             }
         }
         catch (Exception ex)
         {
-            _appLogger.Error(ex, "Failed to load the stored device names and channel colours");
+            _appLogger.Error(ex, "Failed to load the stored device names");
         }
 
-        return channels.ConvertAll(c => c with
-        {
-            Color = string.IsNullOrEmpty(c.Color)
-                ? colors.GetValueOrDefault((c.DeviceSerialNo, c.ChannelName), c.Color)
-                : c.Color,
-            DeviceName = string.IsNullOrEmpty(c.DeviceName) && names.TryGetValue(c.DeviceSerialNo, out var name)
-                ? name
-                : c.DeviceName
-        });
+        return channels.ConvertAll(c =>
+            string.IsNullOrEmpty(c.DeviceName) && names.TryGetValue(c.DeviceSerialNo, out var name)
+                ? c with { DeviceName = name }
+                : c);
     }
 
     /// <summary>

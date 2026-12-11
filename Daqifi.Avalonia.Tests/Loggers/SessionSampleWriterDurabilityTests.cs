@@ -582,13 +582,13 @@ public sealed class SessionSampleWriterDurabilityTests : IDisposable
     }
 
     /// <summary>
-    /// Issue #994: a row of a device with a serial does not store the device name or the colour. The
-    /// session stores both once (<c>SessionDeviceMetadata</c>), and on every row they were about 30
-    /// of the 104 bytes of a sample. The value, time, channel, serial and type stay on the row, and
-    /// the sample the caller holds (the one the live plot draws) keeps its labels.
+    /// Issue #994: a row of a device with a serial does not store the device name. The session
+    /// stores it once (<c>SessionDeviceMetadata</c>), and on every row it was about 20 of the 104
+    /// bytes of a sample. The value, time, channel, serial, colour and type stay on the row, and the
+    /// sample the caller holds (the one the live plot draws) keeps its device name.
     /// </summary>
     [Fact]
-    public void A_row_of_a_device_with_a_serial_stores_no_device_name_and_no_colour()
+    public void A_row_of_a_device_with_a_serial_stores_no_device_name()
     {
         using var writer = NewWriter();
         var offered = Sample(2.5);
@@ -599,21 +599,21 @@ public sealed class SessionSampleWriterDurabilityTests : IDisposable
         using var context = Verification();
         var row = Assert.Single(context.Samples.ToList());
         Assert.Equal(string.Empty, row.DeviceName);
-        Assert.Equal(string.Empty, row.Color);
-        Assert.Equal(("AI0", "SN0001", 2.5, offered.TimestampTicks), (row.ChannelName, row.DeviceSerialNo, row.Value, row.TimestampTicks));
+        Assert.Equal(
+            ("AI0", "SN0001", "#FF2196F3", 2.5, offered.TimestampTicks),
+            (row.ChannelName, row.DeviceSerialNo, row.Color, row.Value, row.TimestampTicks));
         Assert.Equal(offered.Type, row.Type);
 
         Assert.Equal("Test Device", offered.DeviceName);
-        Assert.Equal("#FF2196F3", offered.Color);
         Assert.Empty(_appLogger.Warnings);
     }
 
     /// <summary>
-    /// A device with no serial keeps its device name and colour on the row (#994). Two such devices
-    /// share one metadata row, so the name is what keeps their samples apart.
+    /// A device with no serial keeps its device name on the row (#994). Two such devices share one
+    /// metadata row, so the name is what keeps their samples apart.
     /// </summary>
     [Fact]
-    public void A_row_of_a_device_with_no_serial_keeps_its_device_name_and_colour()
+    public void A_row_of_a_device_with_no_serial_keeps_its_device_name()
     {
         using var writer = NewWriter();
 
@@ -636,8 +636,8 @@ public sealed class SessionSampleWriterDurabilityTests : IDisposable
     }
 
     /// <summary>
-    /// The device name and colour of a device with a serial are not stored, so a null in either is
-    /// no longer a missing label: nothing is reported, and the reading is stored.
+    /// The device name of a device with a serial is not stored, so a null there is no longer a
+    /// missing label: nothing is reported, and the reading is stored.
     /// </summary>
     [Fact]
     public void A_null_device_name_of_a_device_with_a_serial_is_not_reported()
@@ -652,7 +652,7 @@ public sealed class SessionSampleWriterDurabilityTests : IDisposable
             DeviceName = null!,
             ChannelName = "AI0",
             DeviceSerialNo = "SN0001",
-            Color = null!
+            Color = "#FF2196F3"
         });
         writer.WaitForIdle(TimeSpan.FromSeconds(15));
 

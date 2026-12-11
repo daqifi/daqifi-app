@@ -11,12 +11,12 @@ namespace Daqifi.Avalonia.Tests.Loggers;
 
 /// <summary>
 /// Issue #994: since this change a recorded sample of a device with a serial does not store the
-/// device name or the colour. The session stores them once (<see cref="SessionDeviceMetadata"/>).
+/// device name. The session stores it once (<see cref="SessionDeviceMetadata"/>).
 /// </summary>
 /// <remarks>
 /// Each test stores one recording twice in one migrated database: session 1 in the earlier form
-/// (every row holds the device name and the colour, as all existing databases do), and session 2
-/// through the real <see cref="SessionSampleWriter"/>, which now leaves them out. Both sessions have
+/// (every row holds the device name, as all existing databases do), and session 2 through the real
+/// <see cref="SessionSampleWriter"/>, which now leaves it out. Both sessions have
 /// the device rows that the session start writes. Logged Data and the CSV export must give the
 /// same result for both.
 /// </remarks>
@@ -52,16 +52,20 @@ public sealed class SampleDeviceLabelsStoredOnceTests : IDisposable
         try { Directory.Delete(_directory, recursive: true); } catch { /* best-effort cleanup */ }
     }
 
-    /// <summary>The new form is smaller: the rows hold no device name and no colour.</summary>
+    /// <summary>The new form is smaller: the rows hold no device name. They keep the colour.</summary>
     [Fact]
-    public void The_new_form_stores_no_device_name_and_no_colour_on_the_rows()
+    public void The_new_form_stores_no_device_name_on_the_rows()
     {
         StoreBothForms();
 
         using var context = _contexts.CreateDbContext();
         Assert.All(
             context.Samples.Where(s => s.LoggingSessionID == NewForm).ToList(),
-            row => Assert.Equal((string.Empty, string.Empty), (row.DeviceName, row.Color)));
+            row =>
+            {
+                Assert.Equal(string.Empty, row.DeviceName);
+                Assert.NotEqual(string.Empty, row.Color);
+            });
         Assert.All(
             context.Samples.Where(s => s.LoggingSessionID == EarlierForm).ToList(),
             row => Assert.NotEqual(string.Empty, row.DeviceName));
@@ -107,7 +111,8 @@ public sealed class SampleDeviceLabelsStoredOnceTests : IDisposable
 
     /// <summary>
     /// A new-form session whose device row is missing (its write failed at the session start) still
-    /// opens: its channels are drawn grey and labelled by the serial. The values are all there.
+    /// opens, with its colours: only the device name is unknown, so the legend labels the device by
+    /// its serial. The values are all there.
     /// </summary>
     [Fact]
     public void A_new_form_session_with_no_device_row_still_opens()
@@ -122,29 +127,10 @@ public sealed class SampleDeviceLabelsStoredOnceTests : IDisposable
 
         Assert.Equal(4, load.Channels.Count);
         Assert.Equal(12, load.TotalSampleCount);
-        Assert.All(load.Channels, c => Assert.Equal(
-            OxyPlot.OxyColor.Parse(ChannelSeriesColor.FALLBACK_CHANNEL_COLOR), ChannelSeriesColor.ParseOrFallback(c.Color)));
-    }
-
-    /// <summary>
-    /// The colour in the channel list reads back, and a list written before it existed reads as
-    /// no colour, so such a session keeps the colour its rows store.
-    /// </summary>
-    [Fact]
-    public void The_channel_list_keeps_the_colour_and_reads_an_earlier_list_without_one()
-    {
-        var current = new SessionDeviceMetadata
-        {
-            Channels = SessionDeviceMetadata.SerializeChannels([new RecordedChannel("AI0", "AI0", false, "#ffd32f2f")])
-        };
-        var earlier = new SessionDeviceMetadata
-        {
-            Channels = """{"Version":2,"Channels":[{"Name":"AI0","Input":"AI0","Scaled":false}]}"""
-        };
-
-        Assert.Equal("#ffd32f2f", Assert.Single(current.ReadChannels()).Color);
-        Assert.Null(Assert.Single(earlier.ReadChannels()).Color);
-        Assert.True(earlier.ListsEveryDevice());
+        Assert.All(load.Channels, c => Assert.Equal(string.Empty, c.DeviceName));
+        Assert.Equal(
+            ["#ffd32f2f", "#ff1976d2"],
+            load.Channels.OrderBy(c => c.DeviceSerialNo == FirstSerial ? 0 : 1).Select(c => c.Color).Distinct());
     }
 
     /// <summary>
@@ -168,7 +154,7 @@ public sealed class SampleDeviceLabelsStoredOnceTests : IDisposable
                         DeviceName = d.Item1,
                         SamplingFrequencyHz = 1000,
                         Channels = SessionDeviceMetadata.SerializeChannels(
-                            new[] { "AI0", "AI1" }.Select(c => new RecordedChannel(c, c, false, d.Item3))),
+                            new[] { "AI0", "AI1" }.Select(c => new RecordedChannel(c, c, false))),
                     }).ToList(),
                 });
             }

@@ -187,23 +187,28 @@ public sealed class SessionSampleWriter : IDisposable
     /// constraint, permanently and identically on every retry.
     /// </summary>
     private static bool HasEveryStoredLabel(DataSample dataSample) =>
-        dataSample.ChannelName is not null && dataSample.DeviceSerialNo is not null &&
-        (!StoresDeviceLabels(dataSample) || (dataSample.DeviceName is not null && dataSample.Color is not null));
+        dataSample.ChannelName is not null && dataSample.DeviceSerialNo is not null && dataSample.Color is not null &&
+        (!StoresDeviceName(dataSample) || dataSample.DeviceName is not null);
 
     /// <summary>
-    /// Whether the row stores its device name and colour itself. Only a device with no serial does
-    /// (#994). For a device with a serial, the session stores both once, in
-    /// <see cref="SessionDeviceMetadata.DeviceName"/> and <see cref="RecordedChannel.Color"/>, and the
-    /// readers take them from there. Repeated on every row, they were about 30 of the 104 bytes that
-    /// each sample used. A device with no serial keeps them on the row: two such devices share one
-    /// metadata row, and the device name is what keeps their samples apart.
+    /// Whether the row stores its device name itself. Only a device with no serial does (#994). For
+    /// a device with a serial, the session stores the name once, in
+    /// <see cref="SessionDeviceMetadata.DeviceName"/> (one row for each serial), and the readers take
+    /// it from there. Repeated on every row, it was about 20 of the 104 bytes that each sample used
+    /// on macOS (the serial port path). A device with no serial keeps it on the row: two such
+    /// devices share one metadata row, and the device name is what keeps their samples apart.
     /// </summary>
-    private static bool StoresDeviceLabels(DataSample dataSample) =>
+    /// <remarks>
+    /// The colour stays on the row. The session's channel list is keyed by the channel name, and
+    /// that name does not always agree with the name the samples carry (#1003), so a colour stored
+    /// only there could be lost.
+    /// </remarks>
+    private static bool StoresDeviceName(DataSample dataSample) =>
         string.IsNullOrEmpty(dataSample.DeviceSerialNo);
 
     /// <summary>
-    /// The row the database gets for <paramref name="dataSample"/>: the device name and colour empty
-    /// when the session stores them (<see cref="StoresDeviceLabels"/>), and any missing label filled
+    /// The row the database gets for <paramref name="dataSample"/>: the device name empty when the
+    /// session stores it (<see cref="StoresDeviceName"/>), and any missing label filled
     /// in with the empty string, so the reading is kept rather than discarded over a label the
     /// producer failed to supply. A copy rather than a mutation because the properties are
     /// <c>init</c>-only, and because the caller's instance is also the one the plot and the summary
@@ -213,8 +218,8 @@ public sealed class SessionSampleWriter : IDisposable
     /// </summary>
     private static DataSample ForStorage(DataSample dataSample)
     {
-        var storesDeviceLabels = StoresDeviceLabels(dataSample);
-        if (storesDeviceLabels && HasEveryStoredLabel(dataSample))
+        var storesDeviceName = StoresDeviceName(dataSample);
+        if (storesDeviceName && HasEveryStoredLabel(dataSample))
         {
             return dataSample;
         }
@@ -225,10 +230,10 @@ public sealed class SessionSampleWriter : IDisposable
             Value = dataSample.Value,
             TimestampTicks = dataSample.TimestampTicks,
             Type = dataSample.Type,
-            DeviceName = storesDeviceLabels ? dataSample.DeviceName ?? string.Empty : string.Empty,
+            DeviceName = storesDeviceName ? dataSample.DeviceName ?? string.Empty : string.Empty,
             ChannelName = dataSample.ChannelName ?? string.Empty,
             DeviceSerialNo = dataSample.DeviceSerialNo ?? string.Empty,
-            Color = storesDeviceLabels ? dataSample.Color ?? string.Empty : string.Empty
+            Color = dataSample.Color ?? string.Empty
         };
     }
 
