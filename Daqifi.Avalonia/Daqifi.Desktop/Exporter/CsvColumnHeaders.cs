@@ -60,10 +60,11 @@ internal static class CsvColumnHeaders
     public static List<string> Channels(
         IReadOnlyList<ChannelDescriptor> channels, IEnumerable<SessionDeviceMetadata> metadata, string? analogUnit)
     {
-        var recorded = metadata
+        var bySerial = metadata
             .GroupBy(m => m.DeviceSerialNo ?? string.Empty, StringComparer.Ordinal)
-            .ToDictionary(g => g.Key, g => g.First().ReadChannels(), StringComparer.Ordinal);
-        var deviceLabels = DeviceLabelsFor(channels);
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+        var recorded = bySerial.ToDictionary(e => e.Key, e => e.Value.ReadChannels(), StringComparer.Ordinal);
+        var deviceLabels = DeviceLabelsFor(channels, bySerial);
 
         var headers = new List<string>(channels.Count);
         foreach (var channel in channels)
@@ -116,8 +117,11 @@ internal static class CsvColumnHeaders
     /// The label is the one Logged Data shows (<see cref="DeviceLabels.ForStored"/>), made from
     /// the stored part number and serial: "Nyquist 1 E898". Two devices with the same label get
     /// their full serial after it, so no two devices share a header.
+    /// <para>A recorded sample of a device with a serial stores no device name since #994, so the
+    /// name then comes from the session's <paramref name="metadata"/> row for that serial.</para>
     /// </summary>
-    private static Dictionary<(string, string), string> DeviceLabelsFor(IReadOnlyList<ChannelDescriptor> channels)
+    private static Dictionary<(string, string), string> DeviceLabelsFor(
+        IReadOnlyList<ChannelDescriptor> channels, Dictionary<string, SessionDeviceMetadata> metadata)
     {
         var devices = channels.Select(c => (c.DeviceName, c.DeviceSerialNumber)).Distinct().ToList();
         if (devices.Count < 2)
@@ -125,7 +129,9 @@ internal static class CsvColumnHeaders
             return [];
         }
 
-        var labels = devices.ToDictionary(d => d, d => DeviceLabels.ForStored(d.DeviceName, d.DeviceSerialNumber));
+        var labels = devices.ToDictionary(d => d, d => DeviceLabels.ForStored(
+            string.IsNullOrEmpty(d.DeviceName) ? metadata.GetValueOrDefault(d.DeviceSerialNumber ?? string.Empty)?.DeviceName : d.DeviceName,
+            d.DeviceSerialNumber));
         var repeated = labels.Values.GroupBy(l => l, StringComparer.Ordinal)
             .Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
         foreach (var device in devices.Where(d => repeated.Contains(labels[d])))

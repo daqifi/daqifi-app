@@ -287,7 +287,7 @@ public sealed class SessionDataRepository
             }
         }
 
-        var channels = DeduplicateChannelInfo(discovered);
+        var channels = WithSessionDeviceNames(sessionId, DeduplicateChannelInfo(discovered));
 
         var totalSampleCount = readableQuery.Count();
 
@@ -434,6 +434,43 @@ public sealed class SessionDataRepository
             : samples.OrderBy(s => s.TimestampTicks))
         .Select(s => (long?)s.TimestampTicks)
         .FirstOrDefault();
+
+    /// <summary>
+    /// Fills in the device name of each channel whose rows do not store it, from the session's
+    /// <see cref="SessionDeviceMetadata"/> row for its serial. Since #994 a recorded sample of a
+    /// device with a serial stores no device name. A row that stores one (an older session, an
+    /// import, a device with no serial) keeps its own. When the session has no metadata either, the
+    /// legend labels the device by its serial.
+    /// </summary>
+    private List<SessionChannelInfo> WithSessionDeviceNames(int sessionId, List<SessionChannelInfo> channels)
+    {
+        if (channels.TrueForAll(c => !string.IsNullOrEmpty(c.DeviceName)))
+        {
+            return channels;
+        }
+
+        var names = new Dictionary<string, string>(StringComparer.Ordinal);
+        try
+        {
+            using var context = _loggingContext.CreateDbContext();
+            foreach (var metadata in context.SessionDeviceMetadata.AsNoTracking()
+                         .Where(m => m.LoggingSessionID == sessionId && m.DeviceName != "")
+                         .Select(m => new { m.DeviceSerialNo, m.DeviceName })
+                         .ToList())
+            {
+                names.TryAdd(metadata.DeviceSerialNo ?? string.Empty, metadata.DeviceName);
+            }
+        }
+        catch (Exception ex)
+        {
+            _appLogger.Error(ex, "Failed to load the stored device names");
+        }
+
+        return channels.ConvertAll(c =>
+            string.IsNullOrEmpty(c.DeviceName) && names.TryGetValue(c.DeviceSerialNo, out var name)
+                ? c with { DeviceName = name }
+                : c);
+    }
 
     /// <summary>
     /// Collapses duplicate (device serial, channel name) rows to a single entry,

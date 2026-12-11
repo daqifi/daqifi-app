@@ -199,6 +199,44 @@ public sealed class MobileDeleteAfterRefreshTests : IDisposable
     }
 
     /// <summary>
+    /// #998: the viewer covers the list, but the keyboard or switch access can reach a row's delete
+    /// behind it. When that deletes the session the viewer shows, the viewer closes. When it deletes
+    /// another session, the viewer stays.
+    /// </summary>
+    [Theory]
+    [InlineData(1, false)]
+    [InlineData(2, true)]
+    public async Task Delete_WithTheViewerOpenOnSession1_ClosesTheViewerOnlyForSession1(int deletedId, bool viewerStaysOpen)
+    {
+        Store(1, "Session_1", Start, samples: 10);
+        Store(2, "Session_2", Start.AddMinutes(1), samples: 10);
+        var appLogs = await OpenAsync();
+        await ShowInTheViewerAsync(appLogs, sessionId: 1);
+        var target = await _ui.Get(() => appLogs.Sessions.Single(s => s.ID == deletedId));
+
+        var delete = await _ui.Get(() => appLogs.DeleteSessionCommand.ExecuteAsync(target));
+        await WaitUntilAsync(() => appLogs.ConfirmOverlay.IsOpen, "the delete confirm never opened");
+        await _ui.Run(() => appLogs.ConfirmOverlay.AffirmativeCommand.Execute(null));
+        await delete.WaitAsync(Timeout);
+        await WaitUntilIdleAsync(appLogs);
+
+        Assert.DoesNotContain(deletedId, StoredIds());
+        Assert.Equal(viewerStaysOpen, await _ui.Get(() => appLogs.IsViewerOpen));
+    }
+
+    /// <summary>
+    /// The viewer as <c>ViewSession</c> leaves it before its first await. The load itself is not run:
+    /// it ends in <c>Dispatcher.UIThread.InvokeAsync</c>, which this test host never pumps.
+    /// </summary>
+    private Task ShowInTheViewerAsync(LoggedSessionsMobileViewModel appLogs, int sessionId) => _ui.Run(() =>
+    {
+        typeof(LoggedSessionsMobileViewModel)
+            .GetField("_viewedSessionId", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(appLogs, sessionId);
+        appLogs.IsViewerOpen = true;
+    });
+
+    /// <summary>
     /// The automatic refresh, between opening and accepting the confirm: a recording is committed, so
     /// the list re-reads SQLite and holds fresh objects for the same recordings.
     /// </summary>

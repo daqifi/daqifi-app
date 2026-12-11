@@ -1,5 +1,6 @@
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Common.Loggers;
+using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Models;
 using Microsoft.EntityFrameworkCore;
@@ -37,6 +38,12 @@ internal interface IMobileStreamRecorder
     /// </summary>
     /// <returns><c>null</c> when the session is open, or a sentence for the user that says why not.</returns>
     string? Start(IReadOnlyList<IChannel> channels);
+
+    /// <summary>
+    /// Stores in the open session the rate that <paramref name="device"/> streams at. Call it after
+    /// the device started: the start can lower the rate (#980). Runs on any thread, never throws.
+    /// </summary>
+    void RecordStreamingRate(IStreamingDevice device);
 
     /// <summary>
     /// Closes the open session at once (before the first await), then completes when the
@@ -140,6 +147,18 @@ internal sealed class LoggingManagerStreamRecorder : IMobileStreamRecorder
         {
             AppLogger.Instance.Error(ex, "Mobile: could not start recording the stream");
             return "Recording could not start, so nothing was streamed. See the app log.";
+        }
+    }
+
+    public void RecordStreamingRate(IStreamingDevice device)
+    {
+        try
+        {
+            _manager().RecordStreamingRates([device]);
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Instance.Warning(ex, "Mobile: could not store the streaming rate of the recording");
         }
     }
 

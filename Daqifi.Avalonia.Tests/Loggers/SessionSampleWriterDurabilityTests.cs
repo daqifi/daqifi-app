@@ -550,6 +550,7 @@ public sealed class SessionSampleWriterDurabilityTests : IDisposable
     /// sibling table (<c>device.Name ?? string.Empty</c>) — so this is the house policy, not a new
     /// one invented here. The good sample offered afterwards proves the writer was never
     /// wedged.</para>
+    /// <para>The device has no serial: only then does the row store the device name (#994).</para>
     /// </summary>
     [Fact]
     public void A_reading_missing_a_required_label_keeps_its_value_instead_of_wedging_the_writer()
@@ -563,7 +564,7 @@ public sealed class SessionSampleWriterDurabilityTests : IDisposable
             TimestampTicks = Interlocked.Increment(ref _nextTick),
             DeviceName = null!,
             ChannelName = "AI0",
-            DeviceSerialNo = "SN0001",
+            DeviceSerialNo = string.Empty,
             Color = "#FF2196F3"
         });
         writer.Add(Sample(1));
@@ -578,6 +579,85 @@ public sealed class SessionSampleWriterDurabilityTests : IDisposable
         Assert.Equal(0, writer.PendingRetryCount);
         Assert.Single(_appLogger.Warnings);
         Assert.Empty(_appLogger.Errors);
+    }
+
+    /// <summary>
+    /// Issue #994: a row of a device with a serial does not store the device name. The session
+    /// stores it once (<c>SessionDeviceMetadata</c>), and on every row it was about 20 of the 104
+    /// bytes of a sample. The value, time, channel, serial, colour and type stay on the row, and the
+    /// sample the caller holds (the one the live plot draws) keeps its device name.
+    /// </summary>
+    [Fact]
+    public void A_row_of_a_device_with_a_serial_stores_no_device_name()
+    {
+        using var writer = NewWriter();
+        var offered = Sample(2.5);
+
+        writer.Add(offered);
+        writer.WaitForIdle(TimeSpan.FromSeconds(15));
+
+        using var context = Verification();
+        var row = Assert.Single(context.Samples.ToList());
+        Assert.Equal(string.Empty, row.DeviceName);
+        Assert.Equal(
+            ("AI0", "SN0001", "#FF2196F3", 2.5, offered.TimestampTicks),
+            (row.ChannelName, row.DeviceSerialNo, row.Color, row.Value, row.TimestampTicks));
+        Assert.Equal(offered.Type, row.Type);
+
+        Assert.Equal("Test Device", offered.DeviceName);
+        Assert.Empty(_appLogger.Warnings);
+    }
+
+    /// <summary>
+    /// A device with no serial keeps its device name on the row (#994). Two such devices share one
+    /// metadata row, so the name is what keeps their samples apart.
+    /// </summary>
+    [Fact]
+    public void A_row_of_a_device_with_no_serial_keeps_its_device_name()
+    {
+        using var writer = NewWriter();
+
+        writer.Add(new DataSample
+        {
+            LoggingSessionID = SessionId,
+            Value = 3.5,
+            TimestampTicks = Interlocked.Increment(ref _nextTick),
+            DeviceName = "COM7",
+            ChannelName = "AI0",
+            DeviceSerialNo = string.Empty,
+            Color = "#FF2196F3"
+        });
+        writer.WaitForIdle(TimeSpan.FromSeconds(15));
+
+        using var context = Verification();
+        var row = Assert.Single(context.Samples.ToList());
+        Assert.Equal(("COM7", "#FF2196F3"), (row.DeviceName, row.Color));
+        Assert.Empty(_appLogger.Warnings);
+    }
+
+    /// <summary>
+    /// The device name of a device with a serial is not stored, so a null there is no longer a
+    /// missing label: nothing is reported, and the reading is stored.
+    /// </summary>
+    [Fact]
+    public void A_null_device_name_of_a_device_with_a_serial_is_not_reported()
+    {
+        using var writer = NewWriter();
+
+        writer.Add(new DataSample
+        {
+            LoggingSessionID = SessionId,
+            Value = 4.5,
+            TimestampTicks = Interlocked.Increment(ref _nextTick),
+            DeviceName = null!,
+            ChannelName = "AI0",
+            DeviceSerialNo = "SN0001",
+            Color = "#FF2196F3"
+        });
+        writer.WaitForIdle(TimeSpan.FromSeconds(15));
+
+        Assert.Equal(1, CountSamples());
+        Assert.Empty(_appLogger.Warnings);
     }
 
     /// <summary>

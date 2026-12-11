@@ -355,6 +355,73 @@ public sealed class ChannelRenameDuringLoggingTests : IDisposable
     }
 
     /// <summary>
+    /// Issue #994: a recording stores the device name once, in the session's device row, and not on
+    /// each sample. Logged Data still shows it, and each sample still stores its colour.
+    /// </summary>
+    [Fact]
+    public async Task A_recording_stores_the_device_name_once_and_Logged_Data_still_shows_it()
+    {
+        Assert.NotNull(_ai0.ChannelColorText);
+        Assert.NotNull(_ai1.ChannelColorText);
+        ConnectionManager.Instance.ConnectedDevices.Add(_device);
+        LoggingSession session;
+        try
+        {
+            session = await Record(() => Frames(5));
+        }
+        finally
+        {
+            ConnectionManager.Instance.ConnectedDevices.Remove(_device);
+        }
+
+        using (var context = _contexts.CreateDbContext())
+        {
+            var rows = context.Samples.Where(s => s.LoggingSessionID == session.ID).ToList();
+            Assert.Equal(10, rows.Count);
+            Assert.All(rows, row => Assert.Equal((string.Empty, Serial), (row.DeviceName, row.DeviceSerialNo)));
+            Assert.All(rows, row => Assert.Equal(
+                row.ChannelName == "AI0" ? _ai0.ChannelColorText : _ai1.ChannelColorText, row.Color));
+
+            var stored = Assert.Single(context.SessionDeviceMetadata.Where(m => m.LoggingSessionID == session.ID).ToList());
+            Assert.Equal(DeviceName, stored.DeviceName);
+        }
+
+        var loggedData = new SessionDataRepository(_contexts, new RecordingAppLogger()).LoadInitialSession(session.ID);
+        Assert.Equal(
+            [("AI0", _ai0.ChannelColorText, DeviceName), ("AI1", _ai1.ChannelColorText, DeviceName)],
+            loggedData.Channels.Select(c => (c.ChannelName, (string?)c.Color, c.DeviceName)));
+    }
+
+    /// <summary>
+    /// #994 review: the desktop saves the next session's row (and its channel list) before the start
+    /// fixes the recorded names (<see cref="LoggingManager.PrepareApplicationSession"/>), so after a
+    /// rename between runs the list names the channel by its earlier name (#1003). The trace of the
+    /// second run must keep its colour and its device name in Logged Data all the same.
+    /// </summary>
+    [Fact]
+    public async Task A_rename_between_runs_keeps_the_colour_and_device_name_of_the_second_session()
+    {
+        _ai1.Name = "Probe A";
+        ConnectionManager.Instance.ConnectedDevices.Add(_device);
+        LoggingSession second;
+        try
+        {
+            await Record(() => Frames(3));
+            _ai1.Name = "Probe B";
+            second = await Record(() => Frames(3), prepareFirst: true);
+        }
+        finally
+        {
+            ConnectionManager.Instance.ConnectedDevices.Remove(_device);
+        }
+
+        var loggedData = new SessionDataRepository(_contexts, new RecordingAppLogger()).LoadInitialSession(second.ID);
+        var probe = Assert.Single(loggedData.Channels, c => c.ChannelName == "Probe B");
+        Assert.Equal(_ai1.ChannelColorText, probe.Color);
+        Assert.Equal(DeviceName, probe.DeviceName);
+    }
+
+    /// <summary>
     /// #677 / #938 review: Logged Data trusts a session's channel list, so the list must name a board
     /// with a blank serial too, under the blank serial its samples carry.
     /// </summary>
@@ -406,10 +473,16 @@ public sealed class ChannelRenameDuringLoggingTests : IDisposable
     /// One logging session over AI0 and AI1, started and stopped the way the phone's recorder does it,
     /// which waits until the writer has committed every sample.
     /// </summary>
-    private async Task<LoggingSession> Record(Action duringSession)
+    private async Task<LoggingSession> Record(Action duringSession, bool prepareFirst = false)
     {
         var recorder = new LoggingManagerStreamRecorder(
             () => _manager, () => _contexts, _ => _writer, TimeSpan.FromSeconds(30));
+        if (prepareFirst)
+        {
+            // The desktop's order: the session row is saved before the start (#871).
+            _manager.PrepareApplicationSession();
+        }
+
         Assert.Null(recorder.Start([_ai0, _ai1]));
         var session = _manager.Session;
 

@@ -1524,6 +1524,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         Exception? failure;
         // The Channels pane locks its selection until the start ends (review of PR #891).
         var startInProgress = StreamStartInProgress.Begin();
+        var recording = IsRecording;
         try
         {
             var start = RunDeviceStart(() =>
@@ -1531,6 +1532,12 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
                 try
                 {
                     device.InitializeStreaming();
+                    if (recording)
+                    {
+                        // The start can lower the rate the session row holds (#980).
+                        Recorder.RecordStreamingRate(device);
+                    }
+
                     return null;
                 }
                 catch (Exception ex)
