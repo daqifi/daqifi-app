@@ -77,6 +77,21 @@ public sealed class CsvColumnHeadersTests : IDisposable
         Assert.Equal(["AI0 (V)", "Light sensor [AI5] (V)"], headers);
     }
 
+    /// <summary>
+    /// Issue #1003: the session lists the device's channels and this name is not in the list, so the
+    /// app does not know whether its values are volts. A scaled channel read "(V)" here. A device with
+    /// no list (an older session) still reads volts.
+    /// </summary>
+    [Fact]
+    public void A_channel_that_the_session_list_does_not_name_has_no_unit()
+    {
+        var headers = CsvColumnHeaders.Channels(
+            [Analog("Nq1", SerialE898, "AI0"), Analog("Nq1", SerialE898, "Probe B"), Analog("Nq2", Serial1234, "AI0")],
+            [Metadata(SerialE898, new("AI0", "AI0", false), new("Probe A", "AI1", true))], analogUnit: null);
+
+        Assert.Equal(["Nyquist 1 E898 · AI0 (V)", "Nyquist 1 E898 · Probe B", "Nyquist 2 1234 · AI0 (V)"], headers);
+    }
+
     [Fact]
     public void A_renamed_channel_of_an_older_session_shows_its_name_only()
     {
@@ -96,7 +111,7 @@ public sealed class CsvColumnHeadersTests : IDisposable
         var headers = CsvColumnHeaders.Channels(
             [Analog("Nq1", SerialE898, "AI0"), Analog("Nq1", SerialE898, "Temp"),
              new ChannelDescriptor("Nq1", SerialE898, "DIO0", ChannelType.Digital)],
-            [Metadata(SerialE898, new RecordedChannel("Temp", "AI3", Scaled: true))],
+            [Metadata(SerialE898, new RecordedChannel("AI0", "AI0", Scaled: false), new RecordedChannel("Temp", "AI3", Scaled: true))],
             analogUnit: "raw counts");
 
         Assert.Equal(["AI0 (raw counts)", "Temp [AI3]", "DIO0 (0/1)"], headers);

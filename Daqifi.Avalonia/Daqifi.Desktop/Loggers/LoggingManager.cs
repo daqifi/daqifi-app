@@ -347,6 +347,20 @@ public partial class LoggingManager : ObservableObject
     /// </remarks>
     internal static void FixRecordedNames(IEnumerable<IChannel> channels)
     {
+        foreach (var (channel, name) in RecordedNamesFor(channels))
+        {
+            channel.SetRecordedName(name);
+        }
+    }
+
+    /// <summary>
+    /// The names that <see cref="FixRecordedNames"/> gives <paramref name="channels"/>, by channel,
+    /// without setting them. A session row saved before its run starts takes its channel names from
+    /// here, because the start fixes the names only after the row is saved (#1003).
+    /// </summary>
+    internal static Dictionary<IChannel, string> RecordedNamesFor(IEnumerable<IChannel> channels)
+    {
+        var names = new Dictionary<IChannel, string>(ReferenceEqualityComparer.Instance);
         foreach (var device in channels.GroupBy(c => c.DeviceSerialNo ?? string.Empty, StringComparer.OrdinalIgnoreCase))
         {
             var taken = new HashSet<string>(StringComparer.Ordinal);
@@ -365,9 +379,11 @@ public partial class LoggingManager : ObservableObject
                     }
                 }
 
-                channel.SetRecordedName(unique);
+                names[channel] = unique;
             }
         }
+
+        return names;
     }
 
     /// <summary>
@@ -396,7 +412,16 @@ public partial class LoggingManager : ObservableObject
     private bool TryCreateApplicationSession()
     {
         // A row PrepareApplicationSession made for this start, or a new one now.
-        var row = Interlocked.Exchange(ref _preparedSessionRow, null) ?? CreateSessionRow();
+        var row = Interlocked.Exchange(ref _preparedSessionRow, null);
+        if (row?.Session is { } prepared && !SameNames(row.ChannelNames, NamesForNewSession()))
+        {
+            // A channel was renamed, added or removed while the row was saved, so its channel list
+            // does not name what the samples will carry (#1003). This start saves its own row.
+            DeleteLoggingSessionIfPresent(prepared.ID);
+            row = null;
+        }
+
+        row ??= CreateSessionRow();
         if (row.Session is { } session)
         {
             Session = session;
@@ -411,8 +436,42 @@ public partial class LoggingManager : ObservableObject
         return false;
     }
 
-    /// <summary>A session row that was saved, or why it could not be.</summary>
-    private sealed record SessionRow(LoggingSession? Session, string? Failure);
+    /// <summary>
+    /// A session row that was saved, or why it could not be, and the name its channel list gives
+    /// each channel.
+    /// </summary>
+    private sealed record SessionRow(
+        LoggingSession? Session, string? Failure, IReadOnlyDictionary<IChannel, string>? ChannelNames = null);
+
+    /// <summary>
+    /// The name each subscribed channel's samples carry in the session that is created now (#1003).
+    /// In a run, the start has fixed them already (<see cref="FixRecordedNames"/>). Before the start,
+    /// as when <see cref="PrepareApplicationSession"/> saves the row, they are the names the start
+    /// will fix: <see cref="IChannel.RecordedName"/> still has the last run's names then, and a
+    /// channel renamed since that run would get a channel list that does not name it.
+    /// </summary>
+    private Dictionary<IChannel, string> NamesForNewSession()
+    {
+        var channels = SubscribedChannels?.ToList() ?? [];
+        if (!Active)
+        {
+            return RecordedNamesFor(channels);
+        }
+
+        var names = new Dictionary<IChannel, string>(ReferenceEqualityComparer.Instance);
+        foreach (var channel in channels)
+        {
+            names[channel] = channel.RecordedName;
+        }
+
+        return names;
+    }
+
+    /// <summary>Whether two name maps give the same channels the same names.</summary>
+    private static bool SameNames(IReadOnlyDictionary<IChannel, string>? saved, Dictionary<IChannel, string> now) =>
+        saved is not null
+        && saved.Count == now.Count
+        && now.All(entry => saved.TryGetValue(entry.Key, out var name) && name == entry.Value);
 
     /// <summary>The row <see cref="PrepareApplicationSession"/> made for the next start.</summary>
     private SessionRow? _preparedSessionRow;
@@ -465,6 +524,7 @@ public partial class LoggingManager : ObservableObject
                 // with this run's when a stopped-empty run's ID is reused.
                 var session = new LoggingSession(newId, name);
                 context.Sessions.Add(session);
+                var channelNames = NamesForNewSession();
 
                 // Capture per-device metadata (sampling frequency, name) for the
                 // devices that own the subscribed channels, so the session UI can
@@ -474,7 +534,7 @@ public partial class LoggingManager : ObservableObject
                 // sampling frequency.
                 try
                 {
-                    foreach (var metadata in BuildDeviceMetadataForSession(newId))
+                    foreach (var metadata in BuildDeviceMetadataForSession(newId, channelNames))
                     {
                         // EF Core's relationship fix-up automatically attaches
                         // this row to session.DeviceMetadata because the FK
@@ -501,7 +561,7 @@ public partial class LoggingManager : ObservableObject
 
                 context.SaveChanges();
 
-                return new SessionRow(session, null);
+                return new SessionRow(session, null, channelNames);
             }
         }
         catch (Exception ex)
@@ -1164,9 +1224,14 @@ public partial class LoggingManager : ObservableObject
     /// at least one subscribed channel at the start of a logging session.
     /// </summary>
     /// <param name="sessionId">The id of the session being created.</param>
+    /// <param name="channelNames">
+    /// The subscribed channels, each with the name its samples carry in this session
+    /// (<see cref="NamesForNewSession"/>).
+    /// </param>
     /// <returns>One materialized metadata entry per distinct device serial number.</returns>
     /// <remarks>
-    /// Snapshots <see cref="SubscribedChannels"/> and
+    /// Takes the subscribed channels from <paramref name="channelNames"/>, a snapshot of
+    /// <see cref="SubscribedChannels"/>, and snapshots
     /// <see cref="ConnectionManager.ConnectedDevices"/> up front so the result is
     /// computed against stable copies — these collections can otherwise mutate
     /// concurrently (e.g., from device-connection background threads) and throw
@@ -1176,13 +1241,14 @@ public partial class LoggingManager : ObservableObject
     /// because device serials are opaque identifiers, not culture-sensitive text.
     /// </remarks>
     // @port: Daqifi.Desktop.Logger.LoggingManager.BuildDeviceMetadataForSession
-    private List<SessionDeviceMetadata> BuildDeviceMetadataForSession(int sessionId)
+    private List<SessionDeviceMetadata> BuildDeviceMetadataForSession(
+        int sessionId, IReadOnlyDictionary<IChannel, string> channelNames)
     {
         var result = new List<SessionDeviceMetadata>();
 
         // Snapshot inputs before iterating to avoid concurrent-modification
         // exceptions on the underlying mutable lists.
-        var subscribedChannelsSnapshot = SubscribedChannels?.ToList() ?? new List<IChannel>();
+        var subscribedChannelsSnapshot = channelNames.Keys.ToList();
         var connectedDevicesSnapshot = ConnectionManager.Instance.ConnectedDevices?.ToList()
             ?? new List<IStreamingDevice>();
 
@@ -1230,11 +1296,12 @@ public partial class LoggingManager : ObservableObject
                 // The name the live screens show, kept for Logged Data (issue #836).
                 DeviceLabel = device.ShortLabel,
                 SamplingFrequencyHz = device.StreamingFrequency,
-                // After FixRecordedNames, so each name is the one this device's samples will carry.
+                // The name this device's samples will carry, also for a row saved before the start
+                // fixes the names (#1003).
                 Channels = SessionDeviceMetadata.SerializeChannels(subscribedChannelsSnapshot
                     .Where(c => string.Equals(c.DeviceSerialNo ?? string.Empty, serial, StringComparison.Ordinal))
                     .Select(c => new RecordedChannel(
-                        c.RecordedName, c.PhysicalName, c.IsScalingActive && !string.IsNullOrWhiteSpace(c.ScaleExpression))))
+                        channelNames[c], c.PhysicalName, c.IsScalingActive && !string.IsNullOrWhiteSpace(c.ScaleExpression))))
             });
         }
 

@@ -159,10 +159,15 @@ public sealed record RecordedChannel(string Name, string Input, bool Scaled)
     /// Null for an analog channel whose scale expression was on: the expression can make anything
     /// of volts (°C, psi, %), and the app does not know what. With no <paramref name="record"/> (an
     /// older session, or an import) the values are taken as volts, as the Logged Data plot takes them.
+    /// Null too for an analog channel with no <paramref name="record"/> when
+    /// <paramref name="deviceListsChannels"/>: the session lists its device's channels and this name
+    /// is not in the list, so the app does not know whether its values are volts (#1003).
     /// </summary>
-    public static string? UnitOf(ChannelType type, RecordedChannel? record, string? analogUnit) => type switch
+    public static string? UnitOf(
+        ChannelType type, RecordedChannel? record, string? analogUnit, bool deviceListsChannels = false) => type switch
     {
         ChannelType.Digital => DIGITAL_UNIT,
+        ChannelType.Analog when record is null && deviceListsChannels => null,
         ChannelType.Analog when record?.Scaled != true =>
             string.IsNullOrWhiteSpace(analogUnit) ? VOLTS : analogUnit,
         _ => null
