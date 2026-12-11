@@ -90,6 +90,53 @@ public sealed class DeviceLogsWifiFirmwareGateTests : IDisposable
         Assert.False(new CoreGatedDevice().SupportsSdOverWifi);
     #endregion
 
+    #region A phone with no USB host (#983)
+    /// <summary>
+    /// An iPhone cannot connect a device by USB, so its texts must not tell the user to. The
+    /// desktop and Android (USB OTG) keep the USB texts. The desktop pane uses its own texts; these
+    /// two are the mobile pane's.
+    /// </summary>
+    [Theory]
+    [InlineData(true, DeviceLogsViewModel.NoDeviceUsbHint, DeviceLogsViewModel.NeedsUsbHint)]
+    [InlineData(false, DeviceLogsViewModel.NoDeviceWifiOnlyHint, DeviceLogsViewModel.NeedsDesktopAppHint)]
+    public void The_pane_texts_offer_USB_only_where_USB_exists(bool canUseUsb, string noDevice, string needsUsb)
+    {
+        Wifi(AffectedFirmware);
+        var vm = OpenPane(canUseUsb: canUseUsb);
+
+        Assert.True(vm.NeedsUsbForSdCard);
+        Assert.Equal(noDevice, vm.NoDeviceHint);
+        Assert.Equal(needsUsb, vm.NeedsUsbForSdCardHint);
+        Assert.Equal(canUseUsb, vm.NoDeviceHint.Contains("USB", StringComparison.Ordinal));
+        if (!canUseUsb)
+        {
+            Assert.Contains("desktop app", vm.NeedsUsbForSdCardHint, StringComparison.Ordinal);
+            Assert.DoesNotContain("Connect the device by USB", vm.NeedsUsbForSdCardHint, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>The desktop constructs the pane without setting it: USB is the default.</summary>
+    [Fact]
+    public void USB_is_available_by_default() => Assert.True(OpenPane().CanUseUsb);
+
+    /// <summary>
+    /// The SD failure guidance follows the same flag: an unfinished listing over WiFi offers the
+    /// desktop app, not a USB cable on this phone.
+    /// </summary>
+    [Fact]
+    public async Task A_failed_listing_on_a_phone_with_no_USB_names_the_desktop_app()
+    {
+        var device = Wifi(FixedFirmware);
+        var vm = OpenPane(canUseUsb: false);
+        device.SdListingRefusal = new SdCardListIncompleteException([]);
+
+        await vm.RefreshFilesCommand.ExecuteAsync(null);
+
+        Assert.True(vm.HasSdCardError);
+        Assert.Equal(SdCardFailureClassifier.LIST_INCOMPLETE_NO_USB_GUIDANCE, vm.SdCardErrorGuidance);
+    }
+    #endregion
+
     #region WiFi on an affected firmware
     /// <summary>
     /// The issue's repro: WiFi, firmware 3.9.1. REFRESH cannot run, a direct call sends nothing,
@@ -279,10 +326,10 @@ public sealed class DeviceLogsWifiFirmwareGateTests : IDisposable
             throw new NotSupportedException();
     }
 
-    private DeviceLogsViewModel OpenPane(ISdCardSessionImporter? importer = null)
+    private DeviceLogsViewModel OpenPane(ISdCardSessionImporter? importer = null, bool canUseUsb = true)
     {
         // Run marshalled work inline on the calling thread.
-        var vm = new DeviceLogsViewModel(new RecordingAppLogger(), importer, update => update());
+        var vm = new DeviceLogsViewModel(new RecordingAppLogger(), importer, update => update()) { CanUseUsb = canUseUsb };
         _panes.Add(vm);
         return vm;
     }
