@@ -317,6 +317,26 @@ public partial class ConnectionDialogViewModel : ObservableObject
     [ObservableProperty]
     private string? _manualPortError;
 
+    /// <summary>The Manual USB tab's help text, with a port name as this OS writes one (#986).</summary>
+    // Downstream-only: upstream is Windows-only and says "COM port (e.g. COM3)".
+    public string ManualPortHint { get; } =
+        ManualPortHintFor(OperatingSystem.IsWindows(), OperatingSystem.IsMacOS());
+
+    /// <summary>
+    /// The Manual USB help text for a platform. COM3 and Device Manager are Windows words: a Mac
+    /// names the port <c>/dev/cu.usbmodem…</c> and Linux <c>/dev/ttyACM…</c> (#986).
+    /// </summary>
+    internal static string ManualPortHintFor(bool isWindows, bool isMacOS) =>
+        "Enter the port name of the DAQiFi device (e.g. " +
+        (isWindows ? "COM3" : isMacOS ? "/dev/cu.usbmodem1101" : "/dev/ttyACM0") + ").";
+
+    /// <summary>The "port is not available" message for a platform. Only Windows has Device Manager (#986).</summary>
+    internal static string PortNotAvailableMessageFor(string portName, bool isWindows) =>
+        $"Port '{portName}' is not available. " +
+        (isWindows
+            ? "Plug in the device or check Device Manager for the correct port name."
+            : "Plug in the device, then use the USB tab to find it.");
+
     // @port: Daqifi.Desktop.ViewModels.ConnectionDialogViewModel.ManualSerialDevice
     public SerialStreamingDevice ManualSerialDevice { get; set; }
 
@@ -902,9 +922,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
             // Avoid the FileNotFoundException round-trip from SerialPort.Open by
             // pre-checking against the system's enumerated ports. Surface a friendly
             // message in the dialog instead of silently closing.
-            ManualPortError =
-                $"Port '{portName}' is not available. " +
-                "Plug in the device or check Device Manager for the correct port name.";
+            ManualPortError = PortNotAvailableMessageFor(portName, OperatingSystem.IsWindows());
             Common.Loggers.AppLogger.Instance.Warning(
                 $"Manual serial connect rejected: port '{portName}' is not present on the system.");
             return;

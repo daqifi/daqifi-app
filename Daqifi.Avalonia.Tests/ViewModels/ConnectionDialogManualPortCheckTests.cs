@@ -44,9 +44,9 @@ public class ConnectionDialogManualPortCheckTests
             Assert.False(closeRequested, "A refused port must leave the dialog open.");
             Assert.Null(viewModel.ManualSerialDevice);
             Assert.Equal(
-                $"Port '{AbsentPort}' is not available. " +
-                "Plug in the device or check Device Manager for the correct port name.",
+                ConnectionDialogViewModel.PortNotAvailableMessageFor(AbsentPort, OperatingSystem.IsWindows()),
                 viewModel.ManualPortError);
+            Assert.StartsWith($"Port '{AbsentPort}' is not available. ", viewModel.ManualPortError);
         }
         finally
         {
@@ -65,6 +65,36 @@ public class ConnectionDialogManualPortCheckTests
             Assert.True(IsPortAvailable(port.ToUpperInvariant()), $"'{port}' upper-cased must pass.");
             Assert.True(IsPortAvailable(port.ToLowerInvariant()), $"'{port}' lower-cased must pass.");
         }
+    }
+
+    /// <summary>
+    /// #986: COM3 and Device Manager are Windows words. A Mac or Linux user must see the port name
+    /// their OS uses, and no Windows program.
+    /// </summary>
+    [Theory]
+    [InlineData(true, false, "COM3")]
+    [InlineData(false, true, "/dev/cu.usbmodem1101")]
+    [InlineData(false, false, "/dev/ttyACM0")]
+    public void The_manual_port_hint_names_a_port_as_the_platform_does(bool isWindows, bool isMacOS, string example)
+    {
+        var hint = ConnectionDialogViewModel.ManualPortHintFor(isWindows, isMacOS);
+
+        Assert.Equal($"Enter the port name of the DAQiFi device (e.g. {example}).", hint);
+        Assert.DoesNotContain("COM port", hint, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void The_port_not_available_message_names_Device_Manager_only_on_Windows()
+    {
+        Assert.Equal(
+            "Port 'COM9' is not available. Plug in the device or check Device Manager for the correct port name.",
+            ConnectionDialogViewModel.PortNotAvailableMessageFor("COM9", isWindows: true));
+
+        var unix = ConnectionDialogViewModel.PortNotAvailableMessageFor("/dev/cu.usbmodem9", isWindows: false);
+        Assert.Equal(
+            "Port '/dev/cu.usbmodem9' is not available. Plug in the device, then use the USB tab to find it.",
+            unix);
+        Assert.DoesNotContain("Device Manager", unix, StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool IsPortAvailable(string portName)

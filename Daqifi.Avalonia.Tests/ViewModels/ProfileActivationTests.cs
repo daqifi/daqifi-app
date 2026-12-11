@@ -1025,8 +1025,8 @@ public sealed class ProfileActivationTests : IDisposable
     /// <summary>
     /// #1002: the new-profile form saved a profile with a device and no channel. Activating it
     /// switched every channel of the device off. SAVE PROFILE must stay disabled, with the reason
-    /// under it, while a selected device has no selected channel, and it must be enabled again
-    /// when each selected device has one.
+    /// under it (<see cref="ProfilesPaneViewModel.SaveNewProfileBlockedReason"/>), while a selected
+    /// device has no selected channel, and it must be enabled again when each selected device has one.
     /// </summary>
     [Fact]
     public void A_new_profile_with_a_device_and_no_channel_cannot_be_saved_and_says_why()
@@ -1040,23 +1040,25 @@ public sealed class ProfileActivationTests : IDisposable
         var hintChanges = 0;
         _pane.PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName == nameof(ProfilesPaneViewModel.NewProfileChannelsHint)) hintChanges++;
+            if (e.PropertyName == nameof(ProfilesPaneViewModel.SaveNewProfileBlockedReason)) hintChanges++;
         };
 
-        Assert.Equal(string.Empty, _pane.NewProfileChannelsHint);
+        Assert.Equal("Select a device to save this profile.", _pane.SaveNewProfileBlockedReason);
 
         firstItem.IsSelected = true;
         Assert.False(_pane.SaveNewProfileCommand.CanExecute(null));
-        Assert.Equal(ProfilesPaneViewModel.SelectAChannelMessage, _pane.NewProfileChannelsHint);
+        Assert.Equal(ProfilesPaneViewModel.SelectAChannelMessage, _pane.SaveNewProfileBlockedReason);
 
+        var beforeChannel = hintChanges;
         firstItem.ChannelItems[0].IsSelected = true;
+        Assert.True(hintChanges > beforeChannel, "A channel check box did not announce the reason to the view.");
         Assert.True(_pane.SaveNewProfileCommand.CanExecute(null));
-        Assert.Equal(string.Empty, _pane.NewProfileChannelsHint);
+        Assert.Equal(string.Empty, _pane.SaveNewProfileBlockedReason);
 
         // Each selected device needs a channel, not only one of them.
         secondItem.IsSelected = true;
         Assert.False(_pane.SaveNewProfileCommand.CanExecute(null));
-        Assert.Equal(ProfilesPaneViewModel.SelectAChannelMessage, _pane.NewProfileChannelsHint);
+        Assert.Equal(ProfilesPaneViewModel.SelectAChannelMessage, _pane.SaveNewProfileBlockedReason);
 
         // Run anyway (a stale CanExecute): nothing is saved.
         var before = LoggingManager.Instance.SubscribedProfiles.Count;
@@ -1065,8 +1067,7 @@ public sealed class ProfileActivationTests : IDisposable
 
         secondItem.IsSelected = false;
         Assert.True(_pane.SaveNewProfileCommand.CanExecute(null));
-        Assert.Equal(string.Empty, _pane.NewProfileChannelsHint);
-        Assert.True(hintChanges >= 4, $"The view must be told each time the hint can change; it was told {hintChanges} times.");
+        Assert.Equal(string.Empty, _pane.SaveNewProfileBlockedReason);
     }
 
     /// <summary>

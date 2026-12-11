@@ -505,12 +505,12 @@
                       Content="SAVE PROFILE"
                       AutomationProperties.AutomationId="SaveNewProfileButton"
                       Command="{Binding SaveNewProfileCommand}"/>
-              <!-- Downstream-only: why SAVE PROFILE is disabled (#1002). -->
-              <TextBlock Text="{Binding NewProfileChannelsHint}"
-                         IsVisible="{Binding NewProfileChannelsHint, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
-                         AutomationProperties.AutomationId="NewProfileChannelsHint"
-                         Foreground="{DynamicResource StatusAmber}"
+              <!-- Why SAVE PROFILE is disabled, next to it (#1008). Hidden while it is enabled. -->
+              <TextBlock Text="{Binding SaveNewProfileBlockedReason}"
+                         IsVisible="{Binding SaveNewProfileBlockedReason, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                         AutomationProperties.AutomationId="SaveNewProfileBlockedReason"
                          FontSize="{DynamicResource FontSizeSmall}"
+                         Foreground="{DynamicResource TextTertiary}"
                          TextWrapping="Wrap"/>
 
             </StackPanel>

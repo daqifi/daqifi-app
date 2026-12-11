@@ -72,7 +72,7 @@ internal static class CsvColumnHeaders
                 ? list.FirstOrDefault(r => string.Equals(r.Name, channel.ChannelName, StringComparison.Ordinal))
                 : null;
             deviceLabels.TryGetValue((channel.DeviceName, channel.DeviceSerialNumber), out var device);
-            headers.Add(Channel(channel, record, device, analogUnit));
+            headers.Add(Channel(channel, record, device, analogUnit, deviceListsChannels: list is { Count: > 0 }));
         }
 
         return headers;
@@ -86,9 +86,12 @@ internal static class CsvColumnHeaders
     /// The unit is <see cref="RecordedChannel.UnitOf"/>, the rule the Logged Data statistics use
     /// too. Raw ADC counts from an uncalibrated SD import, for one, must never read as volts. With
     /// no <paramref name="record"/> (an older session, or an import), the input is not known.
+    /// <paramref name="deviceListsChannels"/> says that the session lists the device's channels, so a
+    /// missing <paramref name="record"/> means an unknown unit, not volts (#1003).
     /// </remarks>
     public static string Channel(
-        ChannelDescriptor channel, RecordedChannel? record, string? deviceLabel, string? analogUnit)
+        ChannelDescriptor channel, RecordedChannel? record, string? deviceLabel, string? analogUnit,
+        bool deviceListsChannels = false)
     {
         var name = channel.ChannelName;
         var input = record?.Input;
@@ -99,7 +102,7 @@ internal static class CsvColumnHeaders
             ? name
             : $"{name} [{input}]";
 
-        var unit = RecordedChannel.UnitOf(channel.ChannelType, record, analogUnit);
+        var unit = RecordedChannel.UnitOf(channel.ChannelType, record, analogUnit, deviceListsChannels);
         if (unit != null)
         {
             text = $"{text} ({unit})";

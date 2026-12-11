@@ -330,6 +330,37 @@ public sealed class MobileDeviceSheetTests : IDisposable
         Assert.True(_shell.DeviceSheet!.IsLockedByRun);
     }
 
+    /// <summary>
+    /// Issue #985: the device never sends its WiFi password back, so for a WPA network the PASSWORD
+    /// box is empty each time the sheet opens. The sheet must not open on a red line the user did not
+    /// cause. APPLY stays disabled, and the line shows after an edit.
+    /// </summary>
+    [Fact]
+    public void A_wpa_network_opens_with_no_rule_line_until_the_user_edits()
+    {
+        _device.NetworkConfiguration.SecurityType = WifiSecurityType.WpaPskPhrase;
+        _device.NetworkConfiguration.Ssid = "Lab";
+        _device.NetworkConfiguration.Password = string.Empty;
+
+        var sheet = OpenSheet();
+
+        Assert.Null(sheet.NetworkSsidError);
+        Assert.Null(sheet.NetworkPasswordError);
+        Assert.False(sheet.ApplyNetworkSettingsCommand.CanExecute(null));
+
+        sheet.NetworkPassword = "short";
+
+        Assert.Equal(WifiSettingsRule.DescribePassword("short", WifiSecurityType.WpaPskPhrase), sheet.NetworkPasswordError);
+        Assert.False(sheet.ApplyNetworkSettingsCommand.CanExecute(null));
+
+        _shell.CloseDeviceSheet();
+        _shell.OpenDeviceSheetCommand.Execute(null);
+        var reopened = Assert.IsType<MobileDeviceSheetViewModel>(_shell.DeviceSheet);
+
+        Assert.Null(reopened.NetworkPasswordError);
+        Assert.False(reopened.ApplyNetworkSettingsCommand.CanExecute(null));
+    }
+
     /// <summary>Item 3: the desktop's rule (#700) disables APPLY and names the problem as it is typed.</summary>
     [Fact]
     public void The_network_boxes_check_the_values_as_they_are_typed()

@@ -157,6 +157,42 @@ public sealed class LoggingSessionSampleSource : ISampleSource
         [.. channels.Order(ChannelDescriptorComparer.Default)];
 
     /// <summary>
+    /// Whether every timestamp of the session holds exactly <paramref name="count"/> samples. The
+    /// averaged export uses it to tell whether a window counted in samples lands on row boundaries
+    /// (see <c>OptimizedLoggingSessionExporter.CoreAverageWindow</c>, a workaround for
+    /// daqifi/daqifi-core#1183; delete this method with it).
+    /// </summary>
+    /// <remarks>
+    /// One grouped pass over the session's rows in <c>IX_Samples_SessionTime</c>, the index the export
+    /// itself reads, and only for an averaged export.
+    /// </remarks>
+    internal bool EveryTimestampHoldsSamples(int count)
+    {
+        if (_inMemorySamples != null)
+        {
+            return _inMemorySamples.GroupBy(s => s.TimestampTicks).All(g => g.Count() == count);
+        }
+
+        using var context = _contextFactory.CreateDbContext();
+        var connection = context.Database.GetDbConnection();
+        context.Database.OpenConnection();
+        using var command = connection.CreateCommand();
+        command.CommandText =
+            "SELECT EXISTS (SELECT 1 FROM Samples WHERE LoggingSessionID = $session " +
+            "GROUP BY TimestampTicks HAVING COUNT(*) <> $count)";
+        var session = command.CreateParameter();
+        session.ParameterName = "$session";
+        session.Value = _session.ID;
+        command.Parameters.Add(session);
+        var expected = command.CreateParameter();
+        expected.ParameterName = "$count";
+        expected.Value = count;
+        command.Parameters.Add(expected);
+
+        return Convert.ToInt64(command.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture) == 0;
+    }
+
+    /// <summary>
     /// Returns the total sample count for this session. Used by core's <see cref="CsvExporter"/>
     /// to drive progress reporting. Honors <paramref name="cancellationToken"/> on the DB path.
     /// </summary>

@@ -1,3 +1,4 @@
+using System.Xml.Linq;
 using Xunit;
 
 namespace Daqifi.Avalonia.Tests.Views;
@@ -25,4 +26,16 @@ public class DevicesPanePrototypeBindingTests
 
     [Fact]
     public void The_view_opens_no_escape_hatch() => BindingFacts.AssertNoEscapeHatch(View);
+
+    /// <summary>
+    /// Issue #985: the drawer's PASSWORD box showed the WiFi password in clear text, so a screen
+    /// recording showed it. It is masked, as the phone's Device sheet is.
+    /// </summary>
+    [Fact]
+    public void The_wifi_password_box_is_masked()
+    {
+        var box = Assert.Single(XDocument.Parse(BindingFacts.Source(View)).Root!.Descendants(),
+            e => e.Attribute("Text")?.Value == "{Binding Shell.NetworkPassword, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}");
+        Assert.Equal("•", box.Attribute("PasswordChar")?.Value);
+    }
 }

@@ -88,6 +88,33 @@ public sealed class MobileDeleteAfterRefreshTests : IDisposable
     }
 
     /// <summary>
+    /// #1008: a delete while logging is refused BEFORE the "can't be undone" confirm. It used to ask
+    /// first and refuse only after the user accepted.
+    /// </summary>
+    [Fact]
+    public async Task Delete_WhileLogging_IsRefusedBeforeTheConfirmAndDeletesNothing()
+    {
+        Store(1, "Session_1", Start, samples: 10);
+        var appLogs = await OpenAsync();
+        var target = await _ui.Get(() => appLogs.Sessions.Single());
+        try
+        {
+            LoggingManager.Instance.Active = true;
+
+            // A delete that reached the confirm would wait for an answer, and time out here.
+            await _ui.Get(() => appLogs.DeleteSessionCommand.ExecuteAsync(target)).Unwrap().WaitAsync(Timeout);
+        }
+        finally
+        {
+            LoggingManager.Instance.Active = false;
+        }
+
+        Assert.False(await _ui.Get(() => appLogs.ConfirmOverlay.IsOpen));
+        Assert.Equal([1], StoredIds());
+        Assert.Equal("Stop logging before deleting a session.", await _ui.Get(() => appLogs.StatusMessage));
+    }
+
+    /// <summary>
     /// #698 (b): logging has stopped, but the stopped session is still being saved in the background.
     /// DELETE ALL waits for the save, asks nothing and deletes nothing. Driven through the saver's
     /// counter, as <c>UpdateBlockerConditionTests</c> does.

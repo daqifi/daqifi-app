@@ -69,8 +69,9 @@ public class NetworkSettingsValidationTests
     {
         var (shell, device) = DrawerOpenOnADevice();
 
-        device.NetworkConfiguration.Ssid = ssid;
+        shell.NetworkSsid = ssid;
 
+        Assert.Equal(ssid, device.NetworkConfiguration.Ssid);
         Assert.False(shell.UpdateNetworkConfigurationCommand.CanExecute(null));
         Assert.Equal(WifiSettingsRule.DescribeSsid(ssid), shell.NetworkSsidError);
         Assert.NotNull(shell.NetworkSsidError);
@@ -82,8 +83,9 @@ public class NetworkSettingsValidationTests
     {
         var (shell, device) = DrawerOpenOnADevice();
 
-        device.NetworkConfiguration.Password = password;
+        shell.NetworkPassword = password;
 
+        Assert.Equal(password, device.NetworkConfiguration.Password);
         Assert.False(shell.UpdateNetworkConfigurationCommand.CanExecute(null));
         Assert.Equal(
             WifiSettingsRule.DescribePassword(password, WifiSecurityType.WpaPskPhrase),
@@ -131,6 +133,8 @@ public class NetworkSettingsValidationTests
     public void Selecting_another_device_shows_that_devices_settings_and_judges_them()
     {
         var (shell, _) = DrawerOpenOnADevice();
+        shell.NetworkPassword = "short77";
+        Assert.NotNull(shell.NetworkPasswordError);
         var other = new RecordingStreamingDevice("SN-OTHER");
         other.NetworkConfiguration.Ssid = new string('S', 33);
         var changed = new List<string?>();
@@ -140,7 +144,62 @@ public class NetworkSettingsValidationTests
 
         Assert.Contains(nameof(DaqifiViewModel.NetworkSsid), changed);
         Assert.Contains(nameof(DaqifiViewModel.NetworkSsidError), changed);
+        Assert.Contains(nameof(DaqifiViewModel.NetworkPasswordError), changed);
         Assert.Equal(other.NetworkConfiguration.Ssid, shell.NetworkSsid);
+        Assert.False(shell.UpdateNetworkConfigurationCommand.CanExecute(null));
+        // The user edited the first device, not this one (#985).
+        Assert.Null(shell.NetworkSsidError);
+        Assert.Null(shell.NetworkPasswordError);
+    }
+
+    /// <summary>
+    /// Issue #985: the device never sends its WiFi password back, so for a WPA network the PASSWORD
+    /// box is empty each time the drawer opens. The drawer opened on a red "Enter a password" line
+    /// that the user did not cause. The line now waits for an edit; APPLY stays disabled.
+    /// </summary>
+    [Fact]
+    public void A_wpa_network_opens_with_no_rule_line_until_the_user_edits()
+    {
+        var (shell, device) = DrawerOpenOnADevice();
+        device.NetworkConfiguration.Password = string.Empty;
+        using var pane = new DevicesPaneViewModel(shell);
+        pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(device));
+
+        Assert.Null(shell.NetworkPasswordError);
+        Assert.Null(shell.NetworkSsidError);
+        Assert.False(shell.UpdateNetworkConfigurationCommand.CanExecute(null));
+
+        shell.NetworkPassword = "short77";
+
+        Assert.Equal(
+            WifiSettingsRule.DescribePassword("short77", WifiSecurityType.WpaPskPhrase),
+            shell.NetworkPasswordError);
+        Assert.False(shell.UpdateNetworkConfigurationCommand.CanExecute(null));
+
+        shell.NetworkPassword = "site-passphrase";
+
+        Assert.Null(shell.NetworkPasswordError);
+        Assert.True(shell.UpdateNetworkConfigurationCommand.CanExecute(null));
+    }
+
+    /// <summary>Issue #985: an edit in an earlier drawer session does not show its line again when
+    /// the drawer opens again on the same device.</summary>
+    [Fact]
+    public void Opening_the_drawer_again_hides_the_rule_line_of_an_earlier_edit()
+    {
+        var (shell, device) = DrawerOpenOnADevice();
+        using var pane = new DevicesPaneViewModel(shell);
+        pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(device));
+        shell.NetworkPassword = string.Empty;
+        Assert.NotNull(shell.NetworkPasswordError);
+        pane.CloseSettingsCommand.Execute(null);
+        var changed = new List<string?>();
+        ((INotifyPropertyChanged)shell).PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+
+        pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(device));
+
+        Assert.Contains(nameof(DaqifiViewModel.NetworkPasswordError), changed);
+        Assert.Null(shell.NetworkPasswordError);
         Assert.False(shell.UpdateNetworkConfigurationCommand.CanExecute(null));
     }
 

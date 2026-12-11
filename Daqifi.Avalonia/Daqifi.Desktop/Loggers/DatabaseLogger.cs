@@ -509,7 +509,8 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
                 legendItem.Unit = RecordedChannel.UnitOf(
                     chInfo.Type,
                     recordedChannels.GetValueOrDefault((chInfo.DeviceSerialNo, chInfo.ChannelName)),
-                    analogUnit);
+                    analogUnit,
+                    deviceListsChannels: recordedChannels.Keys.Any(key => key.DeviceSerialNo == chInfo.DeviceSerialNo));
                 tempSeriesList.Add(series);
                 tempLegendItemsList.Add(legendItem);
             }
