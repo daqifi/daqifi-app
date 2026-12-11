@@ -28,6 +28,60 @@ flowchart LR
 
 ## Results
 
+### 2026-12-10: v4.0.1-beta.2 → v4.0.2-beta.1 (the first release with a `win-arm64` channel)
+
+v4.0.2-beta.1 is `b6f4bc6f` (draft, prerelease, 20 files). N-1 is v4.0.1-beta.2, the newest signed
+prerelease (it contains #753). Same VM (Windows 11 ARM64, x64 app through emulation). Local feed
+with `releases.win.json`, `RELEASES` and the full nupkg from the draft; every file's SHA-256 equal to
+the release digest. Sentry environments `update-test-20261210-402b1-user`, `-machine`, `-fail`.
+The data folder of earlier runs was moved aside first, so the run started from an empty data
+folder. The bench Nq1 (fw 3.9.1) was connected to the VM (COM5) for rows 5 and 17
+and for the logging gate.
+
+#### Draft gate (local feed)
+
+| # | Test | Per-user install | Machine install |
+|---|---|---|---|
+| 1 | N-1 finds N, about 30 s after start | Pass (about 36 s) | Pass (about 34 s) |
+| 3 | Download, size and SHA-256 | Pass (82,310,395 bytes; the package in `packages\` has the release digest) | Pass; the package goes to the user's `%LOCALAPPDATA%\Daqifi.App` (#747) |
+| 4 | Elevation | Not needed | "Installing needs administrator permission. Windows will ask when DAQiFi restarts.", OK, then UAC for `Update.exe`; a person clicked Yes |
+| 5 | Restart to update relaunches as N | Pass, not elevated, about 20 s. **The Nq1 was connected (not logging) at the restart** | Pass, not elevated |
+| 6 | Apps entry DisplayVersion is N | Pass (`sq.version` 4.0.2-beta.1, channel `win`) | Pass. The hidden Windows Installer entry stays at the N-1 product code, as before |
+| 7 | Data folder kept (a marker file in it) | Pass | Pass |
+| 8 | Uninstall after the self-update | Pass: no install folder, no Apps entry, data folder kept, and `velopack_Daqifi.App.log` removed (#948, new in N) | Pass (uninstall as SYSTEM): only `packages\.betaId` stays in the user's `%LOCALAPPDATA%\Daqifi.App`, as "What an uninstall removes" says |
+| 9 | Sentry sessions (sessions API, by release and environment) | Pass: `-user` has one 4.0.1-beta.2 session, `healthy` (Restart to update ended it: #753), and one 4.0.2-beta.1 session, `healthy` | Pass: `-machine` has one 4.0.2-beta.1 session, `healthy`, and one 4.0.1-beta.2 session, `errored`: it reported the handled COM5 connect error (DAQIFI-AVALONIA-V, see the note below), so `errored` passes |
+| — | Signatures after the update | `Update.exe`, `DAQiFi.exe`, and in `current\` `Daqifi.Avalonia.Desktop.exe`, `.dll`, `Daqifi.Avalonia.dll`, `Daqifi.Core.dll`: all `Valid`, `DAQiFi, LLC` | The same six files, all `Valid`, `DAQiFi, LLC` |
+| — | Restart gate during logging (real hardware, first run) | — | **Pass**: with a logging session running, Settings says "DAQiFi 4.0.2-beta.1 is ready. Restart when logging stops." and Restart to update is not shown. After logging stopped, the button came back |
+| 11 | Offline (dead proxy) | Pass: "Couldn't check for updates.", one WARN per check (4 checks), no error event queued (the only queued envelope is the start-up session) | Not tested |
+| 12 | Connection drops at 20 MB | Pass: "Couldn't download the update." + Try again; with mode `ok`, Try again downloads the exact package and Restart to update installs N | Not tested |
+| 13 | Corrupt package | Pass: `ChecksumFailedException: SHA256 doesn't match`; partial file deleted; N-1 unchanged. (Velopack also logs "Failed to extract new Update.exe": a side step, not the cause) | Not tested |
+| 14 | DLL locked during Restart to update | **Pass with the #753 hand-off**: Velopack retries for about 10 s, gives up ("one or more running processes prevented it") and relaunches N-1, which says "DAQiFi 4.0.2-beta.1 wasn't installed." + Try again. After the lock, Try again and Restart to update install N | Not tested |
+| 15 | `current\sq.version` locked | **Partial, as in the beta.1 → beta.2 run**: the update stops after about 2 s ("Manifest file does not exist or is not readable") and nothing is relaunched, so DAQiFi stays closed. N-1 is unchanged and starts normally; it says "wasn't installed" + Try again, and Try again installs N. #753 does not change this | Not tested |
+| 16 | Second copy | Pass: "Restart when other copies of DAQiFi on this PC are closed."; with the other copy closed, the same button installs N. The message does not change when the other copy closes (as before) | Not tested |
+| 17 | N reads the data of N-1 | **Pass, the first full pass**: the CSV delimiter (semicolon) is kept; the profile "UpdateTest402b1 AI0+AI3" (AI0 + AI3, 1 Hz) is listed and, applied to the connected Nq1, sets AI0 and AI3 active at 1 Hz; Session_0 (11:13, 18 samples, 1 Hz) is in Logged Data; a new CSV export has the same 9 data rows as the N-1 export. The header (`AI0 (V)`) and the UTC offset in the time column differ: intended changes of #814 and #832 | Not repeated |
+| — | N checks again | "Up to date"; Settings shows CHANNEL Beta with "Receive beta updates" on | "Up to date" |
+
+While N is a draft, Settings → UPDATES says "Release notes unavailable." (row 2 after publication).
+
+Note, N-1 behaviour (not N): in the machine run, the first USB connect in 4.0.1-beta.2 failed with
+`SerialPortConnectException: Serial port 'COM5' is in use` about 20 s after the copy's own USB
+scan added the device; the second press connected. Sentry DAQIFI-AVALONIA-V. The per-user N copy
+connected at the first press.
+
+Sessions in `-fail` (rows 11 to 16, not part of row 9): 4.0.2-beta.1 healthy 4; 4.0.1-beta.2 healthy 7, abnormal 1. The abnormal session is not attributed to one row: the rig closes copies with CloseMainWindow and kills a copy that does not exit in 15 s, and the run did not log which copies it killed.
+
+#### After publication (GitHub)
+
+Per-user install only. v4.0.2-beta.1 was published as a prerelease at 20:14 UTC on 2026-12-10
+(v4.0.1 stays the latest stable release). A new 4.0.1-beta.2 installation from its MSI, with
+`DAQIFI_UPDATE_FEED` not set in the shell, the user or the machine, with the local feed stopped
+(port 8765 closed), and with no `update-attempt` file. Environment `update-test-20261210-402b1-live`.
+
+| # | Test | Per-user install |
+|---|---|---|
+| 2 | Release notes of N in Settings → UPDATES | Pass: "DAQiFi 4.0.2-beta.1 is available." and the v4.0.2-beta.1 notes from GitHub (Highlights, Devices and connection, …) |
+| 10 | Download and Restart to update from GitHub | Pass: 4.0.1-beta.2 found 4.0.2-beta.1 by itself in less than 60 s. The download took about 3 s; the package is 82,310,395 bytes with the release's SHA-256. It relaunched as 4.0.2-beta.1, not elevated. The Apps entry shows 4.0.2-beta.1, the marker file and the semicolon delimiter were kept, the six files are `Valid` / `DAQiFi, LLC`, and N says "Up to date". Sentry: the 4.0.1-beta.2 session and the 4.0.2-beta.1 session are both `healthy`. Velopack logs at Trace level that v3.3.0-beta.1 and beta.2 have no `releases.win.json` (the known skip) |
+
 ### 2026-12-02: v4.0.1-beta.2 and v4.0.0 → v4.0.1 (the first signed stable release)
 
 v4.0.1 is `22a8de22`. Since v4.0.1-beta.2 only the documentation changed (#758), so the
@@ -245,15 +299,14 @@ Per-user install only. This simulates a withdrawal: the GitHub step (back to a d
 
 ### Not tested yet
 
-- **Data readability (row 17):** that N loads a saved profile of N-1, and opens and exports a
-  session that N-1 recorded. A changed setting (the CSV delimiter) is verified in the v4.0.0 run.
-  Row 7 shows only that the data folder stays.
+- **Data readability (row 17) on a machine install.** The per-user install passed all of row 17
+  in the v4.0.2-beta.1 run (setting, profile, session and export).
 - **Disk full** during the download.
 - **Skipping versions** further than one release: the v4.0.1-beta.2 run skips v4.0.0 (N-2 → N
   with a full package). A longer skip has not been tested.
-- **The restart gates on real hardware:** a restart must not occur during a logging session or a
-  firmware update. Unit tests cover the gates; a run with a Nyquist connected in the VM does not
-  exist yet.
+- **The firmware-update restart gate on real hardware:** a restart must not occur during a
+  firmware update. Unit tests cover this gate. The logging gate passed with a Nyquist connected in
+  the VM in the v4.0.2-beta.1 run.
 - **macOS:** since #350 each release has a signed, notarized app and an update package for
   `osx-arm64` and `osx-x64`, each on its own channel. No update from one tagged macOS release
   to the next has been done; it needs two such releases. Test both an app in a folder the user
@@ -263,9 +316,8 @@ Per-user install only. This simulates a withdrawal: the GitHub step (back to a d
   AppImage ("Update the AppImage from an older version"). A real desktop update from N-1 has not
   been done.
 - The machine install for rows 11 to 16 (in no run), and for the rows after publication.
-- **The failure paths with the #753 hand-off:** rows 11 to 16 from an N-1 that contains #753
-  (4.0.1-beta.2 or later). Rows 14 and 15 lock files during Restart to update, and #753 changed
-  what happens then. Do this in the draft gate of the next release, from 4.0.1.
+- **The `win-arm64` channel:** since v4.0.2-beta.1 each release has a `win-arm64` MSI and update
+  package. No update on that channel has been done; it needs two releases that have it.
 
 ## How to run it (Windows)
 
