@@ -1,8 +1,10 @@
 using Daqifi.Core.Communication.Messages;
 using Daqifi.Desktop;
+using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.ViewModels;
 using Xunit;
+using CoreAnalogChannel = Daqifi.Core.Channel.AnalogChannel;
 using ConnectionType = Daqifi.Desktop.Device.ConnectionType;
 using IStreamingDevice = Daqifi.Desktop.Device.IStreamingDevice;
 
@@ -56,6 +58,10 @@ public sealed class ProfileSaveReasonTests : IDisposable
         Assert.False(pane.SaveNewProfileCommand.CanExecute(null));
 
         pane.NewDeviceItems.Single().IsSelected = true;
+        Assert.Equal(ProfilesPaneViewModel.SelectAChannelMessage, pane.SaveNewProfileBlockedReason);
+        Assert.False(pane.SaveNewProfileCommand.CanExecute(null));
+
+        pane.NewDeviceItems.Single().ChannelItems.Single().IsSelected = true;
         Assert.Equal(string.Empty, pane.SaveNewProfileBlockedReason);
         Assert.True(pane.SaveNewProfileCommand.CanExecute(null));
 
@@ -81,8 +87,12 @@ public sealed class ProfileSaveReasonTests : IDisposable
         Assert.True(afterOpen > 0, "Opening the form did not announce the reason.");
 
         pane.NewDeviceItems.Single().IsSelected = true;
+        var afterDevice = announced;
+        Assert.True(afterDevice > afterOpen, "Selecting a device did not announce the reason.");
+
+        pane.NewDeviceItems.Single().ChannelItems.Single().IsSelected = true;
         var afterSelect = announced;
-        Assert.True(afterSelect > afterOpen, "Selecting a device did not announce the reason.");
+        Assert.True(afterSelect > afterDevice, "Selecting a channel did not announce the reason.");
 
         pane.NewProfileName = string.Empty;
         Assert.True(announced > afterSelect, "Clearing the name did not announce the reason.");
@@ -144,6 +154,10 @@ public sealed class ProfileSaveReasonTests : IDisposable
         Assert.Equal(250, pane.NewProfileFrequency);
 
         pane.NewDeviceItems.Single().IsSelected = true;
+        Assert.Equal(ProfilesPaneViewModel.SelectAChannelMessage, pane.SaveNewProfileBlockedReason);
+        Assert.False(pane.SaveNewProfileCommand.CanExecute(null));
+        pane.NewDeviceItems.Single().ChannelItems.Single().IsSelected = true;
+        Assert.Equal(string.Empty, pane.SaveNewProfileBlockedReason);
         Assert.True(pane.SaveNewProfileCommand.CanExecute(null));
     }
 
@@ -154,7 +168,7 @@ public sealed class ProfileSaveReasonTests : IDisposable
         var first = Connect("PROFILE-SAVE-REASON-FIRST");
         var pane = Pane();
         pane.OpenNewDrawerCommand.Execute(null);
-        pane.NewDeviceItems.Single().IsSelected = true;
+        Choose(pane.NewDeviceItems.Single());
 
         var second = Connect("PROFILE-SAVE-REASON-SECOND");
         Assert.Equal(2, pane.NewDeviceItems.Count);
@@ -195,9 +209,17 @@ public sealed class ProfileSaveReasonTests : IDisposable
     private IStreamingDevice Connect(string serial)
     {
         var device = new BenchDevice { Name = serial, DeviceSerialNo = serial };
+        device.DataChannels.Add(new AnalogChannel(device, new CoreAnalogChannel(0)) { Name = "AI0" });
         ConnectionManager.Instance.RegisterConnectedDevice(device);
         _registered.Add(device);
         return device;
+    }
+
+    /// <summary>Selects the device and its channel: a profile needs a channel to be saved (#1002).</summary>
+    private static void Choose(NewProfileDeviceItem item)
+    {
+        item.IsSelected = true;
+        item.ChannelItems.Single().IsSelected = true;
     }
 
     private sealed class BenchDevice : AbstractStreamingDevice
