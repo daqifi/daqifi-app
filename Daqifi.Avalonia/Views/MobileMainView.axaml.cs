@@ -47,6 +47,9 @@ public partial class MobileMainView : UserControl
     // top-bar bell badge and the Notifications overlay list (#11).
     private readonly MobileNotificationsViewModel _notifications = new();
 
+    // Settings > ABOUT and the Open-source licenses page (#1004).
+    private readonly MobileAboutViewModel _about = new();
+
     public MobileMainView()
     {
         Services.StartupTimeline.Mark("MobileMainView: XAML (with the Live Graph view) start");
@@ -55,6 +58,7 @@ public partial class MobileMainView : UserControl
         // Both the bell badge (in TopCommandBar) and the overlay list bind to the one VM instance.
         TopCommandBar.DataContext = _notifications;
         NotificationsOverlay.DataContext = _notifications;
+        AboutSection.DataContext = _about;
 
         _ = ReportQuarantinedDatabaseAsync();
         _navButtons = [NavStream, NavStorage, NavChannels, NavProfiles];
@@ -285,21 +289,21 @@ public partial class MobileMainView : UserControl
     /// <summary>Opens the DAQiFi support page via the platform launcher (the
     /// desktop top bar's help button; Process.Start on desktop → LaunchUriAsync
     /// cross-platform).</summary>
-    private async void OnHelp(object? sender, RoutedEventArgs e)
+    private void OnHelp(object? sender, RoutedEventArgs e) => _ = LaunchAsync(MobileAboutViewModel.SupportUri);
+
+    private void OnPrivacyPolicy(object? sender, RoutedEventArgs e) => _ = LaunchAsync(MobileAboutViewModel.PrivacyPolicyUri);
+
+    private void OnSupport(object? sender, RoutedEventArgs e) => _ = LaunchAsync(MobileAboutViewModel.SupportUri);
+
+    /// <summary>Opens the Open-source licenses page over Settings (#1004).</summary>
+    private void OnLicenses(object? sender, RoutedEventArgs e)
     {
-        try
-        {
-            var top = TopLevel.GetTopLevel(this);
-            if (top?.Launcher is { } launcher)
-            {
-                await launcher.LaunchUriAsync(new Uri("https://www.daqifi.com/support"));
-            }
-        }
-        catch
-        {
-            // best-effort: a missing browser / launcher must not crash the shell
-        }
+        LicensesOverlay.DataContext ??= _about;
+        LicensesOverlay.IsVisible = true;
     }
+
+    private void OnCloseLicenses(object? sender, RoutedEventArgs e) =>
+        LicensesOverlay.IsVisible = false;
 
     /// <summary>Opens the settings overlay (#11) — the mobile analog of the desktop
     /// settings drawer. Binds a standalone <see cref="SettingsViewModel"/> (backed by
@@ -309,6 +313,7 @@ public partial class MobileMainView : UserControl
         // Only one full-screen overlay at a time — close the other so keyboard/switch-access
         // navigation can't leave both stacked (their scrims block touch but not Tab focus).
         NotificationsOverlay.IsVisible = false;
+        LicensesOverlay.IsVisible = false;
         SettingsOverlay.DataContext ??= new SettingsViewModel();
         SettingsOverlay.IsVisible = true;
     }
@@ -322,6 +327,7 @@ public partial class MobileMainView : UserControl
     {
         // Mutually exclusive with the settings overlay (see OnSettings).
         SettingsOverlay.IsVisible = false;
+        LicensesOverlay.IsVisible = false;
         NotificationsOverlay.IsVisible = true;
     }
 
@@ -340,13 +346,15 @@ public partial class MobileMainView : UserControl
 
     /// <summary>
     /// Closes ONE item, the top-most first, and returns <c>true</c> when it did: the settings or
-    /// notifications overlay (they cover the whole shell), then an item inside the visible pane
+    /// notifications overlay (they cover the whole shell; the licenses page first, because it covers
+    /// Settings and goes back to it), then an item inside the visible pane
     /// (<see cref="MobileBackNavigation"/>, or the Device sheet on Live Graph), then a secondary
     /// tab, which goes back to Live Graph.
     /// The hidden panes are not touched: an item the user cannot see is not the top-most one.
     /// </summary>
     private bool CloseTopmost()
     {
+        if (LicensesOverlay.IsVisible) { LicensesOverlay.IsVisible = false; return true; }
         if (SettingsOverlay.IsVisible) { SettingsOverlay.IsVisible = false; return true; }
         if (NotificationsOverlay.IsVisible) { NotificationsOverlay.IsVisible = false; return true; }
         // On Live Graph, the Device sheet is the one item that can be open (#628).
@@ -383,12 +391,21 @@ public partial class MobileMainView : UserControl
             return;
         }
 
+        await LaunchAsync(uri);
+    }
+
+    /// <summary>
+    /// Opens a web link in the platform browser. Failures are logged, not swallowed, and never
+    /// crash the shell: this runs from click handlers, where an exception ends the process.
+    /// </summary>
+    private async Task LaunchAsync(Uri uri)
+    {
         try
         {
             var launcher = TopLevel.GetTopLevel(this)?.Launcher;
             if (launcher is null)
             {
-                AppLogger.Instance.Warning("No platform launcher available to open a notification link.");
+                AppLogger.Instance.Warning($"No platform launcher available to open {uri}.");
                 return;
             }
             // LaunchUriAsync returns false (it does NOT throw) when the OS has no handler for the URI —
@@ -397,13 +414,13 @@ public partial class MobileMainView : UserControl
             var launched = await launcher.LaunchUriAsync(uri);
             if (!launched)
             {
-                AppLogger.Instance.Warning($"Platform launcher could not open notification link: {url}");
+                AppLogger.Instance.Warning($"Platform launcher could not open {uri}");
             }
         }
         catch (Exception ex)
         {
             // Best-effort: a launch failure must not crash the shell, but log it for diagnosis.
-            AppLogger.Instance.Error(ex, $"Failed to open notification link: {url}");
+            AppLogger.Instance.Error(ex, $"Failed to open {uri}");
         }
     }
 
