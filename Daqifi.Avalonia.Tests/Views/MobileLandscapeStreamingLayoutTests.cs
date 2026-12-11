@@ -17,6 +17,7 @@ public class MobileLandscapeStreamingLayoutTests
 {
     private const string View = "Daqifi.Avalonia/Views/MobileShellView.axaml";
     private const string WideStreaming = "views|MobileShellView.wide Border.shellRoot.streaming ";
+    private const string RoomyStreaming = "views|MobileShellView.wide.rateInRow Border.shellRoot.streaming ";
 
     private static readonly XNamespace Avalonia = "https://github.com/avaloniaui";
 
@@ -59,13 +60,30 @@ public class MobileLandscapeStreamingLayoutTests
     [InlineData("Grid.Row", "0")]
     [InlineData("Grid.Column", "1")]
     [InlineData("Grid.ColumnSpan", "1")]
-    public void Streaming_on_a_wide_screen_puts_the_rate_picker_in_the_device_row(string property, string value)
+    public void Streaming_on_a_roomy_wide_screen_puts_the_rate_picker_in_the_device_row(string property, string value)
     {
         var root = Root();
 
-        Assert.Equal(value, Setter(root, WideStreaming + "Grid.rateRow", property));
+        Assert.Equal(value, Setter(root, RoomyStreaming + "Grid.rateRow", property));
         Assert.Equal("2", Setter(root, "views|MobileShellView.wide Button.streamToggle", "Grid.Column"));
     }
+
+    /// <summary>
+    /// #982 review: on a narrow landscape screen, or with large text, the rate picker in the device
+    /// row drew DISCONNECT across it. The picker stays under the row unless the view is wide enough
+    /// for the text size. Sizes are the view's own, without the side rail.
+    /// </summary>
+    [Theory]
+    [InlineData(731, 320, 1.0, true)]     // Galaxy A16 landscape (820 x 360 window)
+    [InlineData(785, 364, 1.0, true)]     // iPhone 17 Pro landscape
+    [InlineData(480, 280, 1.0, false)]    // 568 x 320 window
+    [InlineData(552, 280, 1.3, false)]    // 640 x 320 window at 1.3x text
+    [InlineData(731, 320, 1.3, false)]    // the A16 at 1.3x text
+    [InlineData(936, 400, 1.3, true)]
+    [InlineData(384, 800, 1.0, false)]    // portrait
+    public void The_rate_picker_joins_the_device_row_only_when_it_fits(
+        double width, double height, double textScale, bool inRow) =>
+        Assert.Equal(inRow, MobileShellView.PutsRateInDeviceRow(new global::Avalonia.Size(width, height), textScale));
 
     [Fact]
     public void Streaming_on_a_wide_screen_puts_the_legend_at_the_side() =>
@@ -100,6 +118,22 @@ public class MobileLandscapeStreamingLayoutTests
     [Fact]
     public void Channels_that_fit_one_column_take_one() =>
         Assert.Equal((1, 4), LivePlot.SideLegendGrid(4, 220, 18));
+
+    /// <summary>
+    /// #982 review: at 720 x 320 with 1.3x text, three 79 px columns left no room for any name.
+    /// Columns that cannot hold the value, the unit and a short name send the legend to the strip.
+    /// </summary>
+    [Fact]
+    public void Columns_too_narrow_for_a_name_do_not_fit() =>
+        Assert.False(LivePlot.SideLegendFits(columnWidth: 79, widest: 140, widestValue: 72, minimumNameWidth: 47));
+
+    [Fact]
+    public void Columns_with_room_for_a_short_name_fit() =>
+        Assert.True(LivePlot.SideLegendFits(columnWidth: 100, widest: 140, widestValue: 50, minimumNameWidth: 34));
+
+    [Fact]
+    public void Columns_as_wide_as_the_widest_label_fit() =>
+        Assert.True(LivePlot.SideLegendFits(columnWidth: 80, widest: 80, widestValue: 50, minimumNameWidth: 36));
 
     [Fact]
     public void A_plot_too_short_for_one_row_still_draws_every_channel() =>

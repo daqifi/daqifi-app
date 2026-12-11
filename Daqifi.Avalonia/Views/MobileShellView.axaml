@@ -140,9 +140,12 @@
 		</Style>
 		<!-- The plot still had only about a fifth of the height of a phone in landscape (#982): the
 		     rate row and a legend of three rows took the rest. The device row is lower and its
-		     stream button narrower (above), the rate picker sits in that row between the device bar
-		     and the stream button, and the legend is in columns at the right of the traces. -->
-		<Style Selector="views|MobileShellView.wide Border.shellRoot.streaming Grid.rateRow">
+		     stream button narrower (above), and the legend is in columns at the right of the traces.
+		     When the screen is wide enough ("rateInRow", set by the code-behind), the rate picker
+		     also sits in that row, between the device bar and the stream button. On a narrower
+		     screen, or with large text, it stays under the row, so that DISCONNECT and the device
+		     name keep their width (#982 review). -->
+		<Style Selector="views|MobileShellView.wide.rateInRow Border.shellRoot.streaming Grid.rateRow">
 			<Setter Property="Grid.Row" Value="0"/>
 			<Setter Property="Grid.Column" Value="1"/>
 			<Setter Property="Grid.ColumnSpan" Value="1"/>
@@ -150,7 +153,7 @@
 		</Style>
 		<!-- In the device row the hint goes under the picker, in smaller text, so that the row does
 		     not get wider and the device name keeps its width. -->
-		<Style Selector="views|MobileShellView.wide Border.shellRoot.streaming TextBlock.rateHint">
+		<Style Selector="views|MobileShellView.wide.rateInRow Border.shellRoot.streaming TextBlock.rateHint">
 			<Setter Property="Grid.Row" Value="1"/>
 			<Setter Property="Grid.Column" Value="0"/>
 			<Setter Property="Grid.ColumnSpan" Value="2"/>

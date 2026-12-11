@@ -46,6 +46,11 @@ public sealed class LivePlot : Control
     private const double MaximumLegendNameWidth = 90;
     /// <summary>The largest part of the width that a legend at the side can take (#982).</summary>
     private const double MaximumSideLegendShare = 0.4;
+    /// <summary>
+    /// The least name width a legend at the side keeps, at the designed text size: room for "AI15"
+    /// (#982 review). Narrower columns put the legend back in the strip.
+    /// </summary>
+    private const double MinimumSideLegendNameWidth = 36;
 
     /// <summary>
     /// The longest time between two plotted points, in <see cref="PointPeriod"/>s, that is still
@@ -381,9 +386,9 @@ public sealed class LivePlot : Control
             values.Add(value);
         }
 
+        int columns = 1, rows = 1;
+        double columnWidth = 0, left = 0;
         var atSide = LegendAtSide;
-        int columns, rows;
-        double columnWidth, left;
         if (atSide)
         {
             (columns, rows) = SideLegendGrid(series.Count, height - LegendTop, lineHeight);
@@ -392,8 +397,13 @@ public sealed class LivePlot : Control
                 width * MaximumSideLegendShare / columns);
             // The last column needs no gap after it.
             left = width - Inset - columns * columnWidth + LegendColumnGap;
+            // A short or narrow plot (large text, a small phone) can leave columns too narrow for a
+            // channel's name, value and unit. Every reading must say which input it is (#982
+            // review), so the legend goes back to the strip then.
+            atSide = SideLegendFits(columnWidth, _legendColumnWidth, _legendValueWidth,
+                MinimumSideLegendNameWidth * maximumNameWidth / MaximumLegendNameWidth);
         }
-        else
+        if (!atSide)
         {
             columnWidth = LegendColumnWidth(_legendColumnWidth, _legendValueWidth, available, series.Count,
                 maximumNameWidth);
@@ -418,6 +428,18 @@ public sealed class LivePlot : Control
 
         return atSide ? (LegendTop, left - LegendColumnGap) : (LegendTop + rows * lineHeight, width - Inset);
     }
+
+    /// <summary>
+    /// Whether columns of <paramref name="columnWidth"/> hold every channel's value, unit and gap
+    /// and at least <paramref name="minimumNameWidth"/> of its name (or the whole label, when the
+    /// widest label is shorter than that).
+    /// </summary>
+    /// <param name="columnWidth">The width of one column at the side.</param>
+    /// <param name="widest">The widest label, with the gap after it.</param>
+    /// <param name="widestValue">The widest value text (" 1.234 V").</param>
+    /// <param name="minimumNameWidth">The least name width that still tells the channels apart.</param>
+    public static bool SideLegendFits(double columnWidth, double widest, double widestValue, double minimumNameWidth) =>
+        columnWidth >= Math.Min(widest, widestValue + minimumNameWidth + LegendColumnGap);
 
     /// <summary>
     /// The columns and rows of a legend at the side (#982): as many rows as
