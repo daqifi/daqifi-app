@@ -2186,22 +2186,45 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         set => EditNetworkConfiguration(configuration => configuration.SecurityType = value);
     }
 
-    /// <summary>Why the device cannot take the SSID in the box, or null (issue #700).</summary>
+    /// <summary>Why the device cannot take the SSID in the box, or null (issue #700). Shown only
+    /// after the user edits the settings (issue #985).</summary>
     // Downstream-only: no upstream counterpart.
-    public string? NetworkSsidError =>
+    public string? NetworkSsidError => _isNetworkConfigurationEdited ? NetworkSsidProblem : null;
+
+    /// <summary>Why the device cannot take the password in the box, or null (issue #700). Shown
+    /// only after the user edits the settings (issue #985).</summary>
+    // Downstream-only: no upstream counterpart.
+    public string? NetworkPasswordError => _isNetworkConfigurationEdited ? NetworkPasswordProblem : null;
+
+    private string? NetworkSsidProblem =>
         SelectedDevice is { } device ? WifiSettingsRule.DescribeSsid(device.NetworkConfiguration.Ssid) : null;
 
-    /// <summary>Why the device cannot take the password in the box, or null (issue #700).</summary>
-    // Downstream-only: no upstream counterpart.
-    public string? NetworkPasswordError =>
+    private string? NetworkPasswordProblem =>
         SelectedDevice is { NetworkConfiguration: var configuration }
             ? WifiSettingsRule.DescribePassword(configuration.Password, configuration.SecurityType)
             : null;
+
+    /// <summary>
+    /// True after the user edits SECURITY, SSID or PASSWORD in this drawer (issue #985). The device
+    /// never sends its password back, so for a WPA network the PASSWORD box is always empty when
+    /// the drawer opens. The rule lines wait for an edit, so the drawer does not open on a red
+    /// error. APPLY reads the rule at all times.
+    /// </summary>
+    private bool _isNetworkConfigurationEdited;
+
+    /// <summary>The drawer opens with no rule line (issue #985). Called when it opens.</summary>
+    // Downstream-only: no upstream counterpart.
+    public void HideNetworkSettingsErrors()
+    {
+        _isNetworkConfigurationEdited = false;
+        RaiseNetworkConfigurationChanged();
+    }
 
     private void EditNetworkConfiguration(Action<NetworkConfiguration> edit)
     {
         if (SelectedDevice is not { } device) return;
         edit(device.NetworkConfiguration);
+        _isNetworkConfigurationEdited = true;
         RaiseNetworkConfigurationChanged();
     }
 
@@ -2402,7 +2425,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     // Downstream-only: no upstream counterpart.
     private bool CanUpdateNetworkConfiguration() =>
         CanUseDeviceCommands() && !IsDeviceSetupLockedByRun
-        && NetworkSsidError is null && NetworkPasswordError is null;
+        && NetworkSsidProblem is null && NetworkPasswordProblem is null;
 
     /// <summary>
     /// True while a run is ON or starting (issue #699): a recording, a live preview, a device that
@@ -2565,6 +2588,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             newNotifier.PropertyChanged += OnSelectedDeviceNetworkConfigurationChanged;
         }
 
+        // The user's edit was to the other device's settings (#985).
+        _isNetworkConfigurationEdited = false;
         RaiseNetworkConfigurationChanged();
     }
 
