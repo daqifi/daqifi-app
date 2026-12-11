@@ -573,6 +573,14 @@ card edge): the side margins are now the page ScrollViewer's Padding. The other 
 did not move. On the same host, `main` at `f8ad6fb9` reproduced the old manifest on all forty,
 three `--determinism` runs of the branch agreed on all forty, and the hashes are from run 1.
 
+Eight screens were re-recorded 2026-12-11 (macOS 26.5, Apple silicon, .NET SDK 10.0.303) for the
+desktop wording (#986). The Logged Data segments read `ON THIS COMPUTER` and `ON THE DEVICE`
+where they read `APP LOGS` and `DEVICE LOGS`, and the empty state names REC: `desktop-2-loggeddata`,
+`desktop-min-2-loggeddata` and the five `devicelogs-*` screens, which show the segment strip. The
+Manual USB tab reads `PORT` where it read `COM PORT`, and its hint gives the port name of the host
+OS (`/dev/cu.usbmodem1101` on macOS): `dialog-connect-manual-usb-error`. The other thirty-two
+hashes did not move. Three `--determinism` runs agreed on all forty, and the hashes are from run 1.
+
 `desktop-8-livegraph-settings-flyout` and `desktop-min-8-livegraph-settings-flyout` were
 re-recorded again 2026-12-07 (macOS 26.5, Apple silicon, .NET SDK 10.0.303) for the Live Graph
 Sweep mode (#499). Plot Settings has a new MODE section above TIME WINDOW, which shows "Strip" on

@@ -7,7 +7,7 @@
        DEVICE LOGS = the SD-card offload pane (DeviceLogsMobileView). Uses the same
        shared SegmentedToggle the desktop pivot uses. The phone names the two halves by where the
        data is, ON THIS PHONE and ON THE DEVICE (#984): a new user does not know that a
-       "log" is their recording. The desktop keeps APP LOGS / DEVICE LOGS. -->
+       "log" is their recording. The desktop says ON THIS COMPUTER / ON THE DEVICE (#986). -->
   <Grid Background="{DynamicResource Surface}" RowDefinitions="Auto,*">
 
     <!-- Pivot strip -->
