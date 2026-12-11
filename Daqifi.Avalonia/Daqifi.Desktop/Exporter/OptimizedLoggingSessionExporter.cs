@@ -159,13 +159,14 @@ public class OptimizedLoggingSessionExporter
     }
 
     /// <summary>
-    /// Exports samples grouped into rolling windows of <paramref name="averageQuantity"/> samples,
-    /// writing one averaged row per window. Trailing partial windows are flushed (a behavior change
+    /// Exports one averaged row for each <paramref name="averageQuantity"/> rows (timestamps) of
+    /// the all-samples export: each cell is the mean of that channel over the window, and the time
+    /// is the time of the window's last row. Trailing partial windows are flushed (a behavior change
     /// vs the legacy implementation, which silently dropped them).
     /// </summary>
     /// <param name="session">Session to export.</param>
     /// <param name="filepath">Absolute path to the output CSV file.</param>
-    /// <param name="averageQuantity">Window size in samples. Must be 1 or more.</param>
+    /// <param name="averageQuantity">Window size in rows (timestamps) — the dialog's "N". Must be 1 or more.</param>
     /// <param name="exportRelativeTime">When true, the time column is seconds-since-first-sample; otherwise ISO 8601.</param>
     /// <param name="progress">Optional progress sink reporting overall percentage across all sessions.</param>
     /// <param name="cancellationToken">Token that aborts the export.</param>
@@ -221,13 +222,33 @@ public class OptimizedLoggingSessionExporter
         {
             Delimiter = _delimiter,
             UseRelativeTime = relativeTime,
-            AverageWindow = averageWindow,
+            AverageWindow = averageWindow is { } rows ? CoreAverageWindow(rows, source.Channels.Count) : null,
             TimeZone = LocalZone,
             ColumnHeader = CsvColumnHeaders.For(source.Channels, source.LoadDeviceMetadata(), source.ValueUnit),
         };
         RunExport(source, filepath, options, progress, cancellationToken, sessionIndex, totalSessions, replaceExisting);
         return true;
     }
+
+    /// <summary>
+    /// The <see cref="CsvExportOptions.AverageWindow"/> that averages <paramref name="rows"/> rows of
+    /// a session with <paramref name="channelCount"/> channels.
+    /// </summary>
+    /// <remarks>
+    /// <para>A WORKAROUND for daqifi/daqifi-core#1183, to delete when the app takes up the Core
+    /// release with daqifi/daqifi-core#1184. Daqifi.Core 2.1.0 counts the window in samples of ALL
+    /// channels together, so passing the dialog's N unchanged gave a 6-channel session rows of
+    /// raw values with an empty cell in each (issue #997). A session row holds one sample of each
+    /// channel, so N rows are N × channels samples.</para>
+    /// <para>That is exact only when every timestamp has a sample of every channel, which is what one
+    /// device's frames give. Two devices with their own timestamps, or a frame without a channel, can
+    /// still put a window boundary inside a timestamp; the Core fix counts timestamps and has no such
+    /// limit.</para>
+    /// <para>When Core counts timestamps, this multiplication makes each window channels times too
+    /// long. <c>ExportAverageWindowTests</c> then fails, which is the signal to delete this method.</para>
+    /// </remarks>
+    internal static int CoreAverageWindow(int rows, int channelCount) =>
+        (int)Math.Min((long)rows * channelCount, int.MaxValue);
 
     /// <summary>
     /// Builds the appropriate <see cref="ISampleSource"/> for this session, or
