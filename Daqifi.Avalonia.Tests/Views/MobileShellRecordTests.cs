@@ -148,8 +148,28 @@ public sealed class MobileShellRecordTests : IDisposable
         Assert.False(_shell.IsSavingRecording);
         Assert.True(_shell.RecordingSaved);
         Assert.Equal(
-            $"Session_7 saved: {1_600:N0} samples. Open Logged Data > APP LOGS to see it.",
+            $"Session_7 saved: {1_600:N0} samples. To see it, open Logged Data, ON THIS PHONE.",
             _shell.RecordingOutcome);
+    }
+
+    /// <summary>
+    /// #984: the saved banner stayed above the empty plot card after a disconnect, until the next
+    /// stream. Its close button removes it.
+    /// </summary>
+    [Fact]
+    public async Task The_close_button_removes_the_saved_banner()
+    {
+        _shell.RecordStream = true;
+        StartStream();
+        _shell.StreamToggleCommand.Execute(null);
+        _recorder.Complete(new RecordingResult("Session_7", 1_600, null));
+        await _shell.RecordingSaveTask.WaitAsync(SendTimeout);
+        Assert.True(_shell.HasRecordingOutcome, "Arrangement: the recording must show its banner.");
+
+        _shell.DismissRecordingOutcomeCommand.Execute(null);
+
+        Assert.False(_shell.HasRecordingOutcome);
+        Assert.Equal("", _shell.RecordingOutcome);
     }
 
     [Fact]
@@ -398,6 +418,33 @@ public sealed class MobileShellRecordTests : IDisposable
     }
 
     /// <summary>
+    /// #984: the busy overlay said "Exporting…", and the status line behind its scrim said it too.
+    /// The overlay has its own text now, and the status line keeps only a result.
+    /// </summary>
+    [Fact]
+    public async Task An_export_says_Exporting_once_and_a_cancel_leaves_no_text()
+    {
+        var database = new CommittedSessions(new LoggingSession(6, "Session_6"));
+        var appLogs = await OpenAppLogsAsync(database);
+        await _ui.Run(() => appLogs.StatusMessage = "Session deleted.");
+        var picker = new TaskCompletionSource<IStorageFile?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await _ui.Run(() => appLogs.SaveFileResolver = _ => picker.Task);
+
+        var export = await _ui.Get(() => appLogs.ExportSessionCommand.ExecuteAsync(appLogs.Sessions[0]));
+
+        Assert.True(await _ui.Get(() => appLogs.IsBusy), "Arrangement: the export must hold the list busy.");
+        Assert.Equal("Exporting…", await _ui.Get(() => appLogs.BusyMessage));
+        Assert.Equal("", await _ui.Get(() => appLogs.StatusMessage));
+
+        picker.SetResult(null);
+        await export.WaitAsync(SendTimeout);
+
+        Assert.False(await _ui.Get(() => appLogs.IsBusy));
+        Assert.Equal("", await _ui.Get(() => appLogs.BusyMessage));
+        Assert.Equal("", await _ui.Get(() => appLogs.StatusMessage));
+    }
+
+    /// <summary>
     /// The same review, for a failed delete. <c>DeleteSession</c> itself is out of reach here (it
     /// reads <c>LoggingManager.Instance.Active</c>, which this project cannot construct), so the
     /// test plays its part: it holds the list busy while the delete runs, writes the line its
@@ -536,7 +583,7 @@ public sealed class MobileShellRecordTests : IDisposable
         var view = BindingFacts.Source("Daqifi.Avalonia/Views/Mobile/LoggedSessionsMobileView.axaml");
 
         Assert.DoesNotContain("Streamed sessions you log on this device appear here.", view, StringComparison.Ordinal);
-        Assert.Contains("Record to APP LOGS", view, StringComparison.Ordinal);
+        Assert.Contains("turn on Record on this phone", view, StringComparison.Ordinal);
     }
 
     /// <summary>
