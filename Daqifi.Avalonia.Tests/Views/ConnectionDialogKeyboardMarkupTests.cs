@@ -26,7 +26,7 @@ public class ConnectionDialogKeyboardMarkupTests
 
     [Theory]
     [InlineData("ManualIpInput", "IP address", "ManualIpInput_KeyDown")]
-    [InlineData("ManualPortInput", "COM port", "ManualPortInput_KeyDown")]
+    [InlineData("ManualPortInput", "Port", "ManualPortInput_KeyDown")]
     public void Each_manual_field_is_named_and_connects_on_enter(string automationId, string name, string handler)
     {
         var field = Assert.Single(
