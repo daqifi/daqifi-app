@@ -256,6 +256,37 @@ public class SdCardFailureClassifierTests
         Assert.True(failure.IsCardUnavailable);
     }
 
+    /// <summary>
+    /// #983: an iPhone cannot connect a device by USB. With no USB, the two WiFi SD failures that
+    /// offer USB send the user to the desktop app instead. Everything else in the result is the same.
+    /// </summary>
+    [Fact]
+    public void Without_USB_the_WiFi_SD_guidance_names_the_desktop_app()
+    {
+        var cases = new (Exception Cause, string WithUsb, string WithoutUsb)[]
+        {
+            (new SdCardListIncompleteException([]),
+                SdCardFailureClassifier.LIST_INCOMPLETE_GUIDANCE,
+                SdCardFailureClassifier.LIST_INCOMPLETE_NO_USB_GUIDANCE),
+            (new FeatureNotSupportedException(DeviceFeature.SdFileTransferOverWifi),
+                SdCardFailureClassifier.FIRMWARE_TOO_OLD_FOR_WIFI_SD_GUIDANCE,
+                SdCardFailureClassifier.FIRMWARE_TOO_OLD_FOR_WIFI_SD_NO_USB_GUIDANCE),
+        };
+
+        foreach (var (cause, withUsbText, withoutUsbText) in cases)
+        {
+            var withUsb = SdCardFailureClassifier.Classify(cause, canUseUsb: true);
+            var withoutUsb = SdCardFailureClassifier.Classify(cause, canUseUsb: false);
+
+            Assert.Equal(withUsbText, withUsb.Guidance);
+            Assert.Equal(withoutUsbText, withoutUsb.Guidance);
+            Assert.Contains("connect the device by USB", withUsb.Guidance, StringComparison.Ordinal);
+            Assert.DoesNotContain("connect the device by USB", withoutUsb.Guidance, StringComparison.Ordinal);
+            Assert.Contains("DAQiFi desktop app over USB", withoutUsb.Guidance, StringComparison.Ordinal);
+            Assert.Equal(withUsb with { Guidance = withoutUsb.Guidance }, withoutUsb);
+        }
+    }
+
     [Fact]
     public void Firmware_too_old_for_sd_over_wifi_is_still_a_firmware_message()
     {

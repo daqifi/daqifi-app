@@ -108,6 +108,19 @@ public sealed partial class MobileDeviceSheetViewModel : ObservableObject, IDisp
     /// </summary>
     public bool CanLogToDevice => Tile.IsUsb;
 
+    /// <summary>
+    /// Why Log to Device is not offered, shown when <see cref="CanLogToDevice"/> is false. A phone
+    /// with no USB host (iOS, #983) cannot make a USB connection, so there the text names the
+    /// desktop app.
+    /// </summary>
+    public string LogToDeviceUnavailableText =>
+        _shell.IsUsbAvailable ? LogToDeviceNeedsUsbText : LogToDeviceDesktopOnlyText;
+
+    internal const string LogToDeviceNeedsUsbText =
+        "Log to device needs a USB connection. Over WiFi the device streams to the phone only.";
+    internal const string LogToDeviceDesktopOnlyText =
+        "Log to device is available from the DAQiFi desktop app over USB. Over WiFi the device streams to the phone only.";
+
     /// <summary>Why the logging mode did not change, or null.</summary>
     [ObservableProperty]
     private string? _loggingModeError;
@@ -313,6 +326,9 @@ public sealed partial class MobileDeviceSheetViewModel : ObservableObject, IDisp
         {
             case nameof(MobileShellViewModel.IsLogToDeviceMode):
                 OnPropertyChanged(nameof(IsLogToDeviceMode));
+                break;
+            case nameof(MobileShellViewModel.IsUsbAvailable):
+                OnPropertyChanged(nameof(LogToDeviceUnavailableText));
                 break;
             case nameof(MobileShellViewModel.IsDeviceSetupLockedByRun):
                 OnPropertyChanged(nameof(IsLockedByRun));
