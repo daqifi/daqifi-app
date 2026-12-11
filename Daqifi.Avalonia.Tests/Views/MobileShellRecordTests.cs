@@ -143,6 +143,40 @@ public sealed class MobileShellRecordTests : IDisposable
     }
 
     /// <summary>
+    /// #980: a start that lowers the rate the user set says so in the status line, with both rates.
+    /// The lowering is played inside the device start, where
+    /// <c>HoldRateToCurrentConfigurationCap</c> does it.
+    /// </summary>
+    [Fact]
+    public void A_start_at_a_lowered_rate_says_so_in_the_status()
+    {
+        _shell.SampleRate = 1000;
+        _shell.RunDeviceStart = work =>
+        {
+            var failure = work();
+            _device.StreamingFrequency = 500;
+            return Task.FromResult(failure);
+        };
+
+        StartStream();
+
+        Assert.Equal(
+            "Streaming 16 channels @ 500 Hz. The 1 kHz you set is too fast for the enabled channels, so the device runs at 500 Hz.",
+            _shell.Status);
+    }
+
+    /// <summary>A start at the rate the user set adds nothing to the status.</summary>
+    [Fact]
+    public void A_start_at_the_rate_set_says_nothing_more()
+    {
+        _shell.SampleRate = 1000;
+
+        StartStream();
+
+        Assert.Equal("Streaming 16 channels @ 1000 Hz", _shell.Status);
+    }
+
+    /// <summary>
     /// PR #609 review: "saved" must wait for the samples to be committed to SQLite, because APP LOGS
     /// lists only committed sessions. Until the recorder confirms, the banner says "saving".
     /// </summary>

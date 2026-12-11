@@ -1577,7 +1577,9 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
                 ConnectionManager.ActiveChannelCount(device));
         }
         Status = IsStreaming
-            ? $"{(IsRecording ? "Recording" : "Streaming")} {CountOf(channelCount, "channel")} @ {device.StreamingFrequency} Hz"
+            ? WithLoweredRate(
+                $"{(IsRecording ? "Recording" : "Streaming")} {CountOf(channelCount, "channel")} @ {device.StreamingFrequency} Hz",
+                device, rate)
             : "Device did not enter streaming.";
     }
 
@@ -1652,9 +1654,21 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
 
         IsLoggingToDevice = device.IsLoggingToSdCard;
         Status = IsLoggingToDevice
-            ? $"Logging {CountOf(channelCount, "channel")} @ {device.StreamingFrequency} Hz to the device's SD card."
+            ? WithLoweredRate(
+                $"Logging {CountOf(channelCount, "channel")} @ {device.StreamingFrequency} Hz to the device's SD card.",
+                device, rate)
             : "The device did not start the log.";
     }
+
+    /// <summary>
+    /// <paramref name="status"/>, and when the device started at a lower rate than
+    /// <paramref name="requestedRate"/>, a sentence that says so (#980). The device lowers its rate
+    /// during the start to what its enabled channels can sustain.
+    /// </summary>
+    private static string WithLoweredRate(string status, AbstractStreamingDevice device, int requestedRate) =>
+        device.StreamingFrequency < requestedRate
+            ? $"{status.TrimEnd('.')}. {AbstractStreamingDevice.DescribeLoweredRate(requestedRate, device.StreamingFrequency)}"
+            : status;
 
     /// <summary>
     /// Stop while the device logs to its SD card (#628). A refused stop keeps the log on screen,
