@@ -11,19 +11,19 @@
         Topmost="True"
         Background="Transparent"
         TransparencyLevelHint="Transparent">
-    <!-- The upstream WPF SplashScreen("Images/DAQiFi.png") shows the logo alone, at the image's
-         own size, straight over the desktop. Its lettering is near-black, so on a dark wallpaper
-         it could not be read (#854). The logo now sits on a solid Surface panel, the same look
-         as MigrationStatusWindow, with the light-lettered variant: it reads the same on any
-         wallpaper. The window is still 824 x 498; it is transparent only at the rounded corners. -->
-    <Border Background="{StaticResource Surface}"
-            BorderBrush="{StaticResource BorderDim}"
-            BorderThickness="1"
-            CornerRadius="12"
-            Padding="23">
-        <Image Source="avares://Daqifi.Avalonia/Daqifi.Desktop/Images/DAQiFi-light.png"
-               Width="776"
-               Height="450"
-               RenderOptions.BitmapInterpolationMode="HighQuality" />
-    </Border>
+    <!-- The upstream WPF SplashScreen("Images/DAQiFi.png"): the logo alone, at the image's own
+         size, transparent around it. Its lettering is near-black, so a soft shadow just lighter
+         than a dark window gives it an edge there; the margin keeps the shadow from clipping.
+         4.0.2 put the light logo on a solid Surface panel instead (#854); that panel was reverted
+         at the owner's request, because this outline already gives the lettering its contrast on a
+         dark wallpaper and the floating logo is the product's splash. Keep it this way. -->
+    <Image Source="avares://Daqifi.Avalonia/Daqifi.Desktop/Images/DAQiFi.png"
+           Width="776"
+           Height="450"
+           Margin="24"
+           RenderOptions.BitmapInterpolationMode="HighQuality">
+        <Image.Effect>
+            <DropShadowEffect OffsetX="0" OffsetY="0" BlurRadius="12" Color="#5A6068" Opacity="1" />
+        </Image.Effect>
+    </Image>
 </Window>
