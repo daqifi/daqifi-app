@@ -269,6 +269,18 @@ public partial class ProfilesPaneViewModel : ObservableObject
     public ObservableCollection<NewProfileDeviceItem> NewDeviceItems { get; } = [];
 
     /// <summary>
+    /// Why SAVE PROFILE is disabled, for the line under the button; empty when it is enabled. The
+    /// button used to be disabled with no reason near it (#1008). <see cref="CanSaveNewProfile"/>
+    /// reads this, so the rule and the reason cannot differ: a new save rule adds its reason here.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    public string SaveNewProfileBlockedReason =>
+        NewDeviceItems.Count == 0 ? "Connect a device to save a profile."
+        : !NewDeviceItems.Any(d => d.IsSelected) ? "Select a device to save this profile."
+        : string.IsNullOrWhiteSpace(NewProfileName) ? "Enter a name to save this profile."
+        : string.Empty;
+
+    /// <summary>
     /// Backs the in-pane confirm overlay. Bound by the Profiles confirm overlay via
     /// <c>ConfirmOverlay.IsOpen</c> / <c>ConfirmOverlay.Title</c> / <c>ConfirmOverlay.Message</c> /
     /// <c>ConfirmOverlay.AffirmativeLabel</c> and the affirmative/negative button commands.
@@ -419,8 +431,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
     }
 
     // @port: Daqifi.Desktop.ViewModels.ProfilesPaneViewModel.OnNewProfileNameChanged
-    partial void OnNewProfileNameChanged(string value) =>
-        SaveNewProfileCommand.NotifyCanExecuteChanged();
+    partial void OnNewProfileNameChanged(string value) => RefreshCanSaveNewProfile();
 
     // @port: Daqifi.Desktop.ViewModels.ProfilesPaneViewModel.OnNewDeviceItemPropertyChanged
     private void OnNewDeviceItemPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -440,7 +451,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
         }
 
         RefreshNewProfileMaxFrequency();
-        SaveNewProfileCommand.NotifyCanExecuteChanged();
+        RefreshCanSaveNewProfile();
     }
 
     /// <summary>
@@ -517,6 +528,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
         // Issue #798: the device default (100 Hz), held to the devices' maximum.
         RefreshNewProfileMaxFrequency();
         NewProfileFrequency = AbstractStreamingDevice.DefaultStreamingFrequency;
+        RefreshCanSaveNewProfile();
 
         IsDrawerOpen = true;
     }
@@ -574,6 +586,9 @@ public partial class ProfilesPaneViewModel : ObservableObject
         // DeactivateProfile still flips IsProfileActive so the UI stays consistent.)
         if (anyActive != null && anyActive.ProfileId == profile.ProfileId)
         {
+            // As the activate branch below does: the banner may say "Deactivate '...' before you
+            // delete it.", which stops being true here (#1008).
+            DrawerError = string.Empty;
             ChangeDevices(() => DeactivateProfile(profile));
             return;
         }
@@ -1320,10 +1335,18 @@ public partial class ProfilesPaneViewModel : ObservableObject
         ActiveProfileName = Profiles.FirstOrDefault(p => p.IsProfileActive)?.Name;
 
     // @port: Daqifi.Desktop.ViewModels.ProfilesPaneViewModel.CanSaveNewProfile
+    // The rate needs no reason: NewProfileFrequency holds itself to 1 Hz or more.
     private bool CanSaveNewProfile() =>
-        !string.IsNullOrWhiteSpace(NewProfileName) &&
-        NewDeviceItems.Any(d => d.IsSelected) &&
+        SaveNewProfileBlockedReason.Length == 0 &&
         NewProfileFrequency > 0;
+
+    /// <summary>Tells SAVE PROFILE and the line under it that the form changed.</summary>
+    // Downstream-only: no upstream counterpart.
+    private void RefreshCanSaveNewProfile()
+    {
+        OnPropertyChanged(nameof(SaveNewProfileBlockedReason));
+        SaveNewProfileCommand.NotifyCanExecuteChanged();
+    }
     #endregion
 
     #region Cleanup

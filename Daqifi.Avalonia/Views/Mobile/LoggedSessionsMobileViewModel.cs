@@ -597,6 +597,10 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         // (e.g. via keyboard/switch-access reaching a delete button behind the scrim).
         if (session is null || IsBusy || ConfirmOverlay.IsOpen) { return; }
 
+        // Refuse before the confirm, as DELETE ALL does: a "can't be undone" warning followed by a
+        // refusal asked the user to accept a delete the app was never going to do (#1008).
+        if (RefusedWhileLogging()) { return; }
+
         var confirmed = await ConfirmOverlay.ShowAsync(
             "Delete session?",
             $"Delete “{session.Name}”? This permanently removes its logged data and can't be undone.",
@@ -605,11 +609,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
 
         // Re-verify no logging is active before touching storage — it may have started while the
         // confirm was open, and a delete must not race an in-flight logging session's writes.
-        if (LoggingManager.Instance.Active)
-        {
-            StatusMessage = "Stop logging before deleting a session.";
-            return;
-        }
+        if (RefusedWhileLogging()) { return; }
 
         var repo = Repo();
         if (repo is null) { StatusMessage = "Delete isn't available on this device."; return; }
@@ -640,6 +640,14 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         {
             IsBusy = false;
         }
+    }
+
+    /// <summary>Refuses a one-session delete while logging is active, saying why on the status line.</summary>
+    private bool RefusedWhileLogging()
+    {
+        if (!LoggingManager.Instance.Active) { return false; }
+        StatusMessage = "Stop logging before deleting a session.";
+        return true;
     }
 
     /// <summary>

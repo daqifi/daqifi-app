@@ -83,6 +83,21 @@
                         <Border Classes="chip">
                           <TextBlock Text="{Binding SessionStartDisplay}" />
                         </Border>
+                        <!-- How long the recording is (#1008). The session that records now has no
+                             final duration and no sample count yet, so it says RECORDING instead;
+                             the list loads again when the recording is saved. -->
+                        <Border Classes="chip" IsVisible="{Binding HasDurationDisplay}">
+                          <StackPanel Orientation="Horizontal" Spacing="4">
+                            <TextBlock Text="DURATION" />
+                            <TextBlock Text="{Binding DurationDisplay}" Classes="chipValue" />
+                          </StackPanel>
+                        </Border>
+                        <Border Classes="chip"
+                                BorderThickness="1"
+                                BorderBrush="{DynamicResource StatusRed}"
+                                IsVisible="{Binding IsRecording}">
+                          <TextBlock Text="RECORDING" />
+                        </Border>
                         <Border Classes="chip" IsVisible="{Binding HasSampleCountDisplay}">
                           <StackPanel Orientation="Horizontal" Spacing="4">
                             <TextBlock Text="SAMPLES" />
