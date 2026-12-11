@@ -158,8 +158,10 @@ moves to each new stable release within a day, so a new `brew install` gets that
 update from one released macOS version to the next is not yet proven (#350).
 
 Your data is in `~/Library/Application Support/DAQiFi`. `brew uninstall --cask daqifi` removes
-the app and keeps your data. `brew uninstall --zap --cask daqifi` also deletes that folder,
-including your recordings. You cannot undo that.
+the app and keeps your data. `brew uninstall --zap --cask daqifi` also moves that folder, with
+your recordings and settings, to the Trash. Back up your recordings before you use `--zap`. If you
+used `--zap` by mistake, do not empty the Trash: drag the `DAQiFi` folder from the Trash back to
+`~/Library/Application Support`.
 
 ## Installing on Linux
 
