@@ -111,6 +111,73 @@ public sealed class ProfileSaveReasonTests : IDisposable
         Assert.Equal("Select a device to save this profile.", lastAnnounced);
     }
 
+    /// <summary>
+    /// Review of #1014: the user follows "Connect a device to save a profile." The phone keeps the
+    /// new-profile form open across tabs, so on return the form must list the board and keep the
+    /// name. It used to keep the device list it read when it opened, so SAVE stayed disabled with
+    /// nothing to select.
+    /// </summary>
+    [Fact]
+    public void Connecting_a_device_while_the_form_is_open_lists_it_and_keeps_the_draft()
+    {
+        var pane = Pane();
+        pane.OpenNewDrawerCommand.Execute(null);
+        pane.NewProfileName = "Bench draft";
+        pane.NewProfileFrequency = 250;
+        Assert.Equal("Connect a device to save a profile.", pane.SaveNewProfileBlockedReason);
+
+        // The phone's tab change: the new-profile form has nothing to save, so it stays open.
+        Assert.Null(Daqifi.Avalonia.Views.Mobile.MobileProfileEdit.SaveOnLeave(pane));
+        string? lastAnnounced = null;
+        pane.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(ProfilesPaneViewModel.SaveNewProfileBlockedReason))
+                lastAnnounced = pane.SaveNewProfileBlockedReason;
+        };
+        var device = Connect("PROFILE-SAVE-REASON-LATE");
+
+        Assert.True(pane.IsDrawerOpen);
+        Assert.Same(device, Assert.Single(pane.NewDeviceItems).Device);
+        Assert.Equal("Select a device to save this profile.", pane.SaveNewProfileBlockedReason);
+        Assert.Equal("Select a device to save this profile.", lastAnnounced);
+        Assert.Equal("Bench draft", pane.NewProfileName);
+        Assert.Equal(250, pane.NewProfileFrequency);
+
+        pane.NewDeviceItems.Single().IsSelected = true;
+        Assert.True(pane.SaveNewProfileCommand.CanExecute(null));
+    }
+
+    /// <summary>A selection survives another board connecting; a board that disconnects leaves the list.</summary>
+    [Fact]
+    public void A_connection_change_keeps_the_selection_of_a_board_that_is_still_connected()
+    {
+        var first = Connect("PROFILE-SAVE-REASON-FIRST");
+        var pane = Pane();
+        pane.OpenNewDrawerCommand.Execute(null);
+        pane.NewDeviceItems.Single().IsSelected = true;
+
+        var second = Connect("PROFILE-SAVE-REASON-SECOND");
+        Assert.Equal(2, pane.NewDeviceItems.Count);
+        Assert.True(pane.NewDeviceItems.Single(i => ReferenceEquals(i.Device, first)).IsSelected);
+        Assert.Equal(string.Empty, pane.SaveNewProfileBlockedReason);
+
+        ConnectionManager.Instance.UnregisterConnectedDevice(first);
+        Assert.Same(second, Assert.Single(pane.NewDeviceItems).Device);
+        Assert.Equal("Select a device to save this profile.", pane.SaveNewProfileBlockedReason);
+        Assert.False(pane.SaveNewProfileCommand.CanExecute(null));
+    }
+
+    /// <summary>Only an open new-profile form follows the devices: a closed form is built again when it opens.</summary>
+    [Fact]
+    public void A_closed_form_does_not_follow_the_devices()
+    {
+        var pane = Pane();
+
+        Connect("PROFILE-SAVE-REASON-CLOSED");
+
+        Assert.Empty(pane.NewDeviceItems);
+    }
+
     [Theory]
     [InlineData(DesktopProfilesView)]
     [InlineData(MobileProfilesView)]
@@ -119,16 +186,18 @@ public sealed class ProfileSaveReasonTests : IDisposable
 
     private ProfilesPaneViewModel Pane()
     {
-        var pane = new ProfilesPaneViewModel();
+        // The test project pumps no dispatcher, so a connection change is handled inline.
+        var pane = new ProfilesPaneViewModel { MarshalToUiThread = action => action() };
         _panes.Add(pane);
         return pane;
     }
 
-    private void Connect(string serial)
+    private IStreamingDevice Connect(string serial)
     {
         var device = new BenchDevice { Name = serial, DeviceSerialNo = serial };
         ConnectionManager.Instance.RegisterConnectedDevice(device);
         _registered.Add(device);
+        return device;
     }
 
     private sealed class BenchDevice : AbstractStreamingDevice

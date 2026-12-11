@@ -6,6 +6,7 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Xml;
+using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Daqifi.Core.Export;
@@ -377,6 +378,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
         SaveCurrentSettingsCommand = new RelayCommand(SaveCurrentSettings);
 
         LoggingManager.Instance.PropertyChanged += OnLoggingManagerPropertyChanged;
+        ConnectionManager.Instance.PropertyChanged += OnConnectionManagerPropertyChanged;
         IsLoggingActive = LoggingManager.Instance.Active;
         HasProfiles = Profiles.Count > 0;
         foreach (var p in Profiles) p.PropertyChanged += OnProfilePropertyChanged;
@@ -428,6 +430,56 @@ public partial class ProfilesPaneViewModel : ObservableObject
             // The logging refusal stops being true the moment logging stops.
             if (!IsLoggingActive) Notice = string.Empty;
         }
+    }
+
+    /// <summary>
+    /// Runs an action on the UI thread: inline when already there, else posted. A test runs it
+    /// inline, because the test project pumps no dispatcher (as <c>ChannelsPaneViewModel</c> does).
+    /// </summary>
+    internal Action<Action> MarshalToUiThread { get; set; } = static action =>
+    {
+        if (Dispatcher.UIThread.CheckAccess()) action();
+        else Dispatcher.UIThread.Post(action);
+    };
+
+    /// <summary>
+    /// A device connected or disconnected. The device list can change off the UI thread (the
+    /// phone registers a device from its connect task), and the form's list is bound to the view.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    private void OnConnectionManagerPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(ConnectionManager.ConnectedDevices))
+            MarshalToUiThread(ReconcileNewDeviceItems);
+    }
+
+    /// <summary>
+    /// Keeps an open new-profile form's device list equal to the connected devices. The phone
+    /// keeps the form open across tabs, so a user who follows "Connect a device to save a profile."
+    /// comes back to it; the list used to be read only when the form opened, so SAVE stayed
+    /// disabled with no device to select (review of #1014). The name, the rate and the selection of
+    /// each device that is still connected stay as they are.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    private void ReconcileNewDeviceItems()
+    {
+        if (!IsDrawerOpen || !IsNewProfile) return;
+
+        var connected = ConnectionManager.Instance.ConnectedDevices.ToList();
+        foreach (var gone in NewDeviceItems.Where(item => !connected.Any(d => ReferenceEquals(d, item.Device))).ToList())
+        {
+            gone.PropertyChanged -= OnNewDeviceItemPropertyChanged;
+            NewDeviceItems.Remove(gone);
+        }
+        foreach (var device in connected.Where(d => NewDeviceItems.All(item => !ReferenceEquals(item.Device, d))))
+        {
+            var item = new NewProfileDeviceItem { Device = device };
+            item.PropertyChanged += OnNewDeviceItemPropertyChanged;
+            NewDeviceItems.Add(item);
+        }
+
+        RefreshNewProfileMaxFrequency();
+        RefreshCanSaveNewProfile();
     }
 
     // @port: Daqifi.Desktop.ViewModels.ProfilesPaneViewModel.OnNewProfileNameChanged
@@ -1374,6 +1426,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
         if (unsaved != null) _logger.Warning(unsaved);
 
         LoggingManager.Instance.PropertyChanged -= OnLoggingManagerPropertyChanged;
+        ConnectionManager.Instance.PropertyChanged -= OnConnectionManagerPropertyChanged;
         Profiles.CollectionChanged -= OnProfilesCollectionChanged;
         foreach (var p in Profiles) p.PropertyChanged -= OnProfilePropertyChanged;
         foreach (var item in NewDeviceItems)
