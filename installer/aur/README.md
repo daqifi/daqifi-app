@@ -114,7 +114,7 @@ Do this for each stable release. Do not package a prerelease (`-beta.N`) in `daq
 2. Get the digest of the AppImage from the release:
 
    ```bash
-   gh release view v4.0.3 --repo daqifi/daqifi-app --json assets --jq '.assets[] | select(.name | endswith("linux-x64.AppImage")) | .digest'
+   gh release view v4.0.3 --repo daqifi/daqifi-app --json assets --jq '.assets[] | select(.name | endswith("linux-x64.AppImage")) | .digest | ltrimstr("sha256:")'
    ```
 
    Put it in the first `sha256sums` entry. The `LICENSE` entry changes only when the license
