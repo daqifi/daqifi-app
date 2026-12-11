@@ -57,7 +57,7 @@ public sealed class ReconnectChannelSetTests : IDisposable
 
     private ConnectionManager NewRun() =>
         new(() => _subscribed.ToList(), c => _subscribed.Remove(c), action => action(),
-            rateSettings: null, subscribeChannel: c => _subscribed.Add(c));
+            settings: null, subscribeChannel: c => _subscribed.Add(c));
 
     private ReconnectingBenchDevice Board(string serial, int inputs = 8)
     {
