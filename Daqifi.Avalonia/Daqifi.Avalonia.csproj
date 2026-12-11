@@ -59,6 +59,9 @@
 	<ItemGroup>
 		<!-- Upstream ships images as WPF Resource; Avalonia loads them via avares:// URIs -->
 		<AvaloniaResource Include="Daqifi.Desktop\Images\**" />
+		<!-- The phone's Open-source licenses page (#1004). ThirdPartyNoticesTests keeps it in step
+		     with the packages that the iOS and Android heads ship. -->
+		<EmbeddedResource Include="ThirdPartyNotices.txt" LogicalName="ThirdPartyNotices.txt" />
 	</ItemGroup>
 
 	<ItemGroup>

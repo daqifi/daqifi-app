@@ -563,6 +563,14 @@ captures once and verifies against the one for the current host, failing on a ch
 screen, a missing one, and one the baseline does not list (`shasum -c` only checks the
 names it was given, so the extra-file direction is checked separately).
 
+`mobile-portrait-5-settings` was re-recorded 2026-12-11 (macOS 26.5, Apple silicon, .NET SDK
+10.0.303) for the phone ABOUT section (#1004). The Settings drawer has a new ABOUT section below
+EXPORT: VERSION, which reads `4.0.2 (capture)`, then the Privacy policy, Open-source licenses and
+Support rows. The sections now scroll under the drawer title. The
+other thirty-nine hashes did not move. Two captures of the branch agreed on this screen, and the
+hash is from the first. **This screen now shows the app's version, so a version bump in
+`Directory.Build.props` moves five screens, not four.**
+
 `desktop-8-livegraph-settings-flyout` and `desktop-min-8-livegraph-settings-flyout` were
 re-recorded again 2026-12-07 (macOS 26.5, Apple silicon, .NET SDK 10.0.303) for the Live Graph
 Sweep mode (#499). Plot Settings has a new MODE section above TIME WINDOW, which shows "Strip" on

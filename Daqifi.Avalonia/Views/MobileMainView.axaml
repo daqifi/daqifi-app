@@ -13,12 +13,13 @@
        rail vs the bottom bar). Rail styling mirrors the desktop NavTabItem theme.
 
        Compiled bindings (issue #327): this view has no view model of its own. The root's
-       DataContext is never set; every binding sits in one of three subtrees whose DataContext
-       the code-behind assigns, so each of those declares its own scope and the root declares
+       DataContext is never set; every binding sits in a subtree whose DataContext the
+       code-behind assigns, so each of those declares its own scope and the root declares
        none. AvaloniaUseCompiledBindingsByDefault is false in this project, so the root's
-       CompileBindings is what makes all three scopes the compiler's business:
+       CompileBindings is what makes all of these scopes the compiler's business:
          TopCommandBar, NotificationsOverlay → MobileNotificationsViewModel (ctor, one instance)
          SettingsOverlay                     → SettingsViewModel (OnSettings, ??=)
+         AboutSection, LicensesOverlay       → MobileAboutViewModel (ctor / OnLicenses, #1004)
        A binding added outside those subtrees has no scope and is a build error, not a
        silent reflection lookup. The notification list's item template is inferred from
        NotificationList's element type, so it declares nothing. -->
@@ -142,6 +143,25 @@
       <Setter Property="TextTrimming" Value="CharacterEllipsis" />
       <Setter Property="FontSize" Value="{DynamicResource FontSizeSmall}" />
       <Setter Property="Margin" Value="0,6,0,0" />
+    </Style>
+
+    <!-- A link row in the Settings drawer's ABOUT section (#1004): the label on the left, an
+         icon on the right that says where the tap goes (out to the browser, or on to a page).
+         The full drawer width is the tap target. -->
+    <Style Selector="Button.aboutRow">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+      <Setter Property="Padding" Value="0,10" />
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
+      <Setter Property="FontSize" Value="{DynamicResource FontSizeLabel}" />
+      <Setter Property="Cursor" Value="Hand" />
+    </Style>
+    <Style Selector="Button.aboutRow i|Icon">
+      <Setter Property="FontSize" Value="18" />
+      <Setter Property="Foreground" Value="{DynamicResource TextTertiary}" />
+      <Setter Property="VerticalAlignment" Value="Center" />
     </Style>
 
     <!-- Top command-bar button (flat, matches the desktop windowCommand) -->
@@ -286,8 +306,9 @@
     </Border>
 
     <!-- Settings overlay (#11) — mirrors the desktop settings drawer's EXPORT /
-         CSV DELIMITER preference. Right-anchored drawer over a scrim; hidden
-         until the top-bar gear opens it. -->
+         CSV DELIMITER preference, then ABOUT (#1004). Right-anchored drawer over a scrim;
+         hidden until the top-bar gear opens it. The title stays put and the sections scroll,
+         because ABOUT does not fit below EXPORT on a phone in landscape. -->
     <Grid x:Name="SettingsOverlay" x:DataType="vm:SettingsViewModel"
           Grid.ColumnSpan="2" Grid.RowSpan="3"
           IsVisible="False" ZIndex="30">
@@ -296,8 +317,8 @@
       <Border HorizontalAlignment="Right" VerticalAlignment="Stretch" Width="320"
               Background="{DynamicResource SurfaceRaised}"
               BorderBrush="{DynamicResource BorderDim}" BorderThickness="1,0,0,0">
-        <StackPanel Margin="24,28,24,24" Spacing="0">
-          <Grid ColumnDefinitions="*,Auto">
+        <Grid Margin="24,28,24,0" RowDefinitions="Auto,*">
+          <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
             <StackPanel Grid.Column="0">
               <TextBlock Text="PREFERENCES" FontSize="{DynamicResource FontSizeOverline}" FontWeight="Bold"
                          Foreground="{DynamicResource TextTertiary}" />
@@ -309,6 +330,8 @@
                     Foreground="{DynamicResource TextSecondary}" Click="OnCloseSettings" />
           </Grid>
 
+          <ScrollViewer Grid.Row="1">
+          <StackPanel Margin="0,0,0,24" Spacing="0">
           <!-- Recovery notice (#193) — the phone's copy of the desktop drawer's. Shown once, the
                first time Settings is opened after startup found DAQifiConfiguration.xml unreadable
                and moved it aside; absent on every ordinary launch. Same SettingsViewModel, so the
@@ -341,8 +364,83 @@
                            Theme="{StaticResource SegmentedToggle}" />
             </StackPanel>
           </Border>
+
+          <!-- ABOUT (#1004): the version while connected too (the Live Graph shows it only
+               while no device is connected, #796), the privacy policy that the store
+               listings name, the open-source licenses and support. Its own view model,
+               set in code-behind. -->
+          <StackPanel x:Name="AboutSection" x:DataType="mobile:MobileAboutViewModel">
+            <TextBlock Text="ABOUT" Classes="sectionLabel" Margin="0,28,0,10" />
+            <Rectangle Height="1" Fill="{DynamicResource BorderDim}" Margin="0,0,0,16" />
+
+            <TextBlock Text="VERSION" FontSize="{DynamicResource FontSizeFootnote}" FontWeight="SemiBold"
+                       Foreground="{DynamicResource TextSecondary}" />
+            <SelectableTextBlock Text="{Binding Version}" FontSize="{DynamicResource FontSizeBody}"
+                                 Foreground="{DynamicResource TextPrimary}" Margin="0,4,0,10" />
+
+            <Button Classes="aboutRow" Click="OnPrivacyPolicy" AutomationProperties.Name="Privacy policy">
+              <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Text="Privacy policy" />
+                <i:Icon Grid.Column="1" Value="mdi-open-in-new" />
+              </Grid>
+            </Button>
+            <Button Classes="aboutRow" Click="OnLicenses" AutomationProperties.Name="Open-source licenses">
+              <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Text="Open-source licenses" />
+                <i:Icon Grid.Column="1" Value="mdi-chevron-right" />
+              </Grid>
+            </Button>
+            <Button Classes="aboutRow" Click="OnSupport" AutomationProperties.Name="Support">
+              <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Text="Support" />
+                <i:Icon Grid.Column="1" Value="mdi-open-in-new" />
+              </Grid>
+            </Button>
+          </StackPanel>
+          </StackPanel>
+          </ScrollViewer>
+        </Grid>
+      </Border>
+    </Grid>
+
+    <!-- Open-source licenses (#1004), opened from Settings > ABOUT. A full-width page over
+         the shell, because license text needs the width; the arrow goes back to Settings.
+         Its DataContext is set on first open, so start-up does not read the notices. -->
+    <Grid x:Name="LicensesOverlay" x:DataType="mobile:MobileAboutViewModel"
+          Grid.ColumnSpan="2" Grid.RowSpan="3"
+          IsVisible="False" ZIndex="31"
+          Background="{DynamicResource SurfaceRaised}" RowDefinitions="Auto,*">
+      <Border Grid.Row="0" BorderBrush="{DynamicResource BorderDim}" BorderThickness="0,0,0,1"
+              Padding="8,8,16,8">
+        <StackPanel Orientation="Horizontal" Spacing="4">
+          <Button Classes="topCommand" Click="OnCloseLicenses" AutomationProperties.Name="Back to Settings">
+            <i:Icon Value="mdi-arrow-left" FontSize="20" />
+          </Button>
+          <TextBlock Text="Open-source licenses" VerticalAlignment="Center"
+                     FontSize="{DynamicResource FontSizeSubtitle}" FontWeight="SemiBold"
+                     Foreground="{DynamicResource TextPrimary}" />
         </StackPanel>
       </Border>
+      <ScrollViewer Grid.Row="1">
+        <ItemsControl ItemsSource="{Binding Licenses}" Margin="16,12,16,24" MaxWidth="760">
+          <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate>
+              <VirtualizingStackPanel />
+            </ItemsPanelTemplate>
+          </ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate>
+            <DataTemplate>
+              <StackPanel Spacing="4" Margin="0,0,0,18">
+                <TextBlock Text="{Binding Title}" TextWrapping="Wrap" FontWeight="SemiBold"
+                           FontSize="{DynamicResource FontSizeLabel}" Foreground="{DynamicResource TextPrimary}" />
+                <SelectableTextBlock Text="{Binding Body}" TextWrapping="Wrap"
+                                     FontSize="{DynamicResource FontSizeSmall}"
+                                     Foreground="{DynamicResource TextSecondary}" />
+              </StackPanel>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </ScrollViewer>
     </Grid>
 
     <!-- Notifications overlay (#11) — the phone analog of the desktop bell's flyout: a
