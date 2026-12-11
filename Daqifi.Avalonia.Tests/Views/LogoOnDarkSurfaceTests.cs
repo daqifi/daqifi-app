@@ -12,8 +12,7 @@ namespace Daqifi.Avalonia.Tests.Views;
 /// <c>Surface</c>, where that lettering cannot be read, so it shows <c>Images/DAQiFi-light.png</c>
 /// (made from <c>DAQiFi.png</c> by <c>tools/logo/make_light_logo.py</c>). The splash is transparent
 /// and draws over the user's wallpaper: it keeps the original logo, and a soft light outline gives
-/// the lettering its edge on a dark wallpaper. 4.0.2 put the splash on a solid panel; the owner
-/// asked for the outlined floating logo back. Neither window is in the capture sweep, so a change
+/// the lettering its edge on a dark wallpaper. Neither window is in the capture sweep, so a change
 /// to either would show in no baseline; these tests name it.
 /// </para>
 ///
