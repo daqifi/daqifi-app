@@ -224,7 +224,7 @@ adb logcat -d | awk -v p="$PID" '$3==p' | tail -30
 adb logcat -d -b crash            # empty is what you want
 ```
 
-The in-app **Logged Data → APP LOGS** tab is a list of recorded streaming
+The in-app **Logged Data → ON THIS PHONE** tab is a list of recorded streaming
 sessions, not a diagnostic log. It will not show you any of the above.
 
 ---
