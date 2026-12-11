@@ -85,6 +85,36 @@ public class MobileLandscapeStreamingLayoutTests
         double width, double height, double textScale, bool inRow) =>
         Assert.Equal(inRow, MobileShellView.PutsRateInDeviceRow(new global::Avalonia.Size(width, height), textScale));
 
+    /// <summary>
+    /// #982 review: Android changes the system font size in place (ConfigChanges.FontScale), with no
+    /// resize, so the "rateInRow" test must follow the text size, not only the bounds. The view's
+    /// BodyFontSize follows the FontSizeBody token through a dynamic resource; a static one would
+    /// keep the size the view started with.
+    /// </summary>
+    [Fact]
+    public void The_view_follows_the_body_text_size_dynamically() =>
+        Assert.Equal("{DynamicResource FontSizeBody}", Setter(Root(), "views|MobileShellView", "BodyFontSize"));
+
+    /// <summary>
+    /// The same bounds (the A16 in landscape, 731 x 321), with the text size changed in place to
+    /// 1.3x and back: the picker leaves the device row at 1.3x and returns to it at 1.0x.
+    /// </summary>
+    [Fact]
+    public void An_in_place_text_size_change_moves_the_rate_picker_both_ways()
+    {
+        var bounds = new global::Avalonia.Size(731, 321);
+        var resources = new global::Avalonia.Controls.ResourceDictionary();
+        bool InRowAt(double scale)
+        {
+            Daqifi.Avalonia.Services.FontScale.Apply(resources, scale);
+            return MobileShellView.PutsRateInDeviceRow(bounds, MobileShellView.TextScale((double)resources["FontSizeBody"]!));
+        }
+
+        Assert.True(InRowAt(1.0));
+        Assert.False(InRowAt(1.3));
+        Assert.True(InRowAt(1.0));
+    }
+
     [Fact]
     public void Streaming_on_a_wide_screen_puts_the_legend_at_the_side() =>
         Assert.Equal("True", Setter(Root(), WideStreaming + "views|LivePlot", "LegendAtSide"));

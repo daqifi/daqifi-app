@@ -37,6 +37,11 @@
 	    bindings resolve, so the file needs no escape hatch.
 	-->
 	<UserControl.Styles>
+		<!-- The body text size, for the code-behind's "rateInRow" test (#982 review). A dynamic
+		     resource, because Android changes the system font size in place, with no resize. -->
+		<Style Selector="views|MobileShellView">
+			<Setter Property="BodyFontSize" Value="{DynamicResource FontSizeBody}"/>
+		</Style>
 		<!-- The scan button below puts a Panel in its Content and swaps which of
 		     two TextBlocks is visible, so its automation peer has no string to fall back
 		     on and announces "Avalonia.Controls.Panel" instead of the label (#356). The

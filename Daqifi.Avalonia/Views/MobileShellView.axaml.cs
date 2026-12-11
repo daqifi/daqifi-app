@@ -87,11 +87,34 @@ public partial class MobileShellView : UserControl
     {
         base.OnSizeChanged(e);
         Classes.Set("wide", e.NewSize.Width > e.NewSize.Height);
-        var textScale = this.TryFindResource("FontSizeBody", out var body) && body is double size
-            ? size / FontScale.DesignedSizes["FontSizeBody"]
-            : 1;
-        Classes.Set("rateInRow", PutsRateInDeviceRow(e.NewSize, textScale));
+        UpdateRateInRow(e.NewSize);
     }
+
+    /// <summary>
+    /// The body text size. The view binds it to the FontSizeBody token, so it follows the system
+    /// font size, which Android changes in place with no resize (#865, #982 review).
+    /// </summary>
+    public static readonly StyledProperty<double> BodyFontSizeProperty =
+        AvaloniaProperty.Register<MobileShellView, double>(nameof(BodyFontSize), FontScale.DesignedSizes["FontSizeBody"]);
+
+    public double BodyFontSize
+    {
+        get => GetValue(BodyFontSizeProperty);
+        set => SetValue(BodyFontSizeProperty, value);
+    }
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+        if (change.Property == BodyFontSizeProperty) { UpdateRateInRow(Bounds.Size); }
+    }
+
+    /// <summary>Sets "rateInRow" for the view's size and the current text size.</summary>
+    private void UpdateRateInRow(Size size) =>
+        Classes.Set("rateInRow", PutsRateInDeviceRow(size, TextScale(BodyFontSize)));
+
+    /// <summary>The system text scale that a body text size means: 1.0 at the designed size.</summary>
+    internal static double TextScale(double bodyFontSize) => bodyFontSize / FontScale.DesignedSizes["FontSizeBody"];
 
     /// <summary>
     /// The least width of this view, at the designed text size, that holds the device bar (with
