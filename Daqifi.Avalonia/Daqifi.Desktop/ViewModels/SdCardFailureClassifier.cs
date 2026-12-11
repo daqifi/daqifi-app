@@ -182,6 +182,14 @@ public static class SdCardFailureClassifier
         "or connect the device by USB to read its SD card.";
 
     /// <summary>
+    /// <see cref="FIRMWARE_TOO_OLD_FOR_WIFI_SD_GUIDANCE"/> for an app that cannot connect a device by
+    /// USB (iOS, #983). The firmware update and the USB read are both done from the desktop app.
+    /// </summary>
+    internal const string FIRMWARE_TOO_OLD_FOR_WIFI_SD_NO_USB_GUIDANCE =
+        "This device's firmware is too old for SD card access over WiFi. To update the firmware or " +
+        "to read the SD card, connect the device to the DAQiFi desktop app over USB.";
+
+    /// <summary>
     /// Guidance for a file listing that did not finish (#815). The device was still answering, so
     /// this must not say that the connection was lost: over WiFi the listing failed while the same
     /// link streamed without a gap, and "reconnect" sent the user to a reconnect that cannot help.
@@ -190,6 +198,14 @@ public static class SdCardFailureClassifier
     internal const string LIST_INCOMPLETE_GUIDANCE =
         "Refresh to try again. If the listing keeps failing over WiFi, connect the device by USB " +
         "to read its SD card.";
+
+    /// <summary>
+    /// <see cref="LIST_INCOMPLETE_GUIDANCE"/> for an app that cannot connect a device by USB (iOS,
+    /// #983): the USB fallback is the desktop app.
+    /// </summary>
+    internal const string LIST_INCOMPLETE_NO_USB_GUIDANCE =
+        "Refresh to try again. If the listing keeps failing over WiFi, connect the device to the " +
+        "DAQiFi desktop app over USB to read its SD card.";
 
     /// <summary>Guidance when the user disconnected the device while a file downloaded (#890).</summary>
     internal const string DISCONNECTED_DURING_IMPORT_GUIDANCE =
@@ -213,8 +229,12 @@ public static class SdCardFailureClassifier
     /// Classifies an exception thrown by an SD card refresh, download, or import.
     /// </summary>
     /// <param name="ex">The exception to classify. Never null.</param>
+    /// <param name="canUseUsb">
+    /// False when this app cannot connect a device by USB (iOS, #983). The guidance then sends the
+    /// user to the desktop app instead of to a USB connection on this device.
+    /// </param>
     /// <returns>The UI-facing description of the failure.</returns>
-    public static SdCardFailure Classify(Exception ex)
+    public static SdCardFailure Classify(Exception ex, bool canUseUsb = true)
     {
         ArgumentNullException.ThrowIfNull(ex);
 
@@ -345,7 +365,7 @@ public static class SdCardFailureClassifier
             SdCardListIncompleteException => new SdCardFailure(
                 State: SdCardState.Error,
                 StatusMessage: "The device did not finish listing the SD card.",
-                Guidance: LIST_INCOMPLETE_GUIDANCE,
+                Guidance: canUseUsb ? LIST_INCOMPLETE_GUIDANCE : LIST_INCOMPLETE_NO_USB_GUIDANCE,
                 IsExpectedDeviceCondition: true,
                 IsCardUnavailable: true),
 
@@ -403,7 +423,9 @@ public static class SdCardFailureClassifier
                 StatusMessage: featureNotSupported.RequiredVersion is { } required
                     ? $"SD card access over WiFi requires device firmware {required} or newer."
                     : "SD card access over WiFi is not supported by this device's firmware.",
-                Guidance: FIRMWARE_TOO_OLD_FOR_WIFI_SD_GUIDANCE,
+                Guidance: canUseUsb
+                    ? FIRMWARE_TOO_OLD_FOR_WIFI_SD_GUIDANCE
+                    : FIRMWARE_TOO_OLD_FOR_WIFI_SD_NO_USB_GUIDANCE,
                 IsExpectedDeviceCondition: true,
                 IsCardUnavailable: true),
 

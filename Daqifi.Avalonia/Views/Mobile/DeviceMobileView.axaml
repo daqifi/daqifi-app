@@ -139,7 +139,7 @@
             <TextBlock Classes="hint" IsVisible="{Binding CanLogToDevice}"
                        Text="Log to device: the device writes the samples to its SD card. To get the log, open Logged Data, DEVICE LOGS." />
             <TextBlock Classes="hint" IsVisible="{Binding !CanLogToDevice}"
-                       Text="Log to device needs a USB connection. Over WiFi the device streams to the phone only." />
+                       Text="{Binding LogToDeviceUnavailableText}" />
             <TextBlock Classes="hint" IsVisible="{Binding IsLockedByRun}"
                        Text="Stop streaming to change the logging mode." />
             <TextBlock Classes="error" Text="{Binding LoggingModeError}"
