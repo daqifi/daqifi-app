@@ -22,8 +22,31 @@ public partial class StorageMobileView : UserControl
     public StorageMobileView()
     {
         InitializeComponent();
-        AppLogsHost.DataContext = new LoggedSessionsMobileViewModel();
+        var appLogs = new LoggedSessionsMobileViewModel();
+        appLogs.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(LoggedSessionsMobileViewModel.IsViewerOpen)) { UpdatePivotStrip(); }
+        };
+        AppLogsHost.DataContext = appLogs;
     }
+
+    protected override void OnSizeChanged(SizeChangedEventArgs e)
+    {
+        base.OnSizeChanged(e);
+        UpdatePivotStrip();
+    }
+
+    /// <summary>
+    /// On a phone in landscape the ON THIS PHONE / ON THE DEVICE strip took height that the session
+    /// plot needs (#1021). It is hidden while the viewer shows a session on a wide pane; Close and
+    /// Back bring it back. The test uses this pane's own size, which hiding the strip does not
+    /// change, so the strip cannot hide and show again in a loop.
+    /// </summary>
+    private void UpdatePivotStrip() =>
+        PivotStrip.IsVisible = ShowsPivotStrip(Bounds.Size, VisibleAppLogs?.IsViewerOpen == true);
+
+    internal static bool ShowsPivotStrip(Size size, bool viewerOpen) =>
+        !(viewerOpen && LoggedSessionsMobileView.IsWide(size));
 
     /// <summary>Re-hydrate the locally-logged session list. Called each time the APP LOGS half
     /// becomes visible: by the shell when the Storage pane is shown, and by <see cref="OnAppLogs"/>
@@ -83,6 +106,7 @@ public partial class StorageMobileView : UserControl
     {
         AppLogsHost.IsVisible = true;
         DeviceLogsHost.IsVisible = false;
+        UpdatePivotStrip();
 
         // The pivot is the one route into this half that the shell's Refresh does not cover, and
         // it is the route an SD import takes: importing happens on the DEVICE LOGS half, over its
@@ -128,5 +152,6 @@ public partial class StorageMobileView : UserControl
         }
         AppLogsHost.IsVisible = false;
         DeviceLogsHost.IsVisible = true;
+        UpdatePivotStrip();
     }
 }
