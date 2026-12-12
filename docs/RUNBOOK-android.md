@@ -231,10 +231,11 @@ sessions, not a diagnostic log. It will not show you any of the above.
 
 ## 6. Checking the Android-specific machinery
 
-These are the parts that only a real phone can prove. All verified working on
-2026-09-12.
+These are the parts that only a real phone can prove.
 
-**Notification choice on Android 13 and later ([#1079](https://github.com/daqifi/daqifi-app/issues/1079))**
+### Notification choice on Android 13 and later ([#1079](https://github.com/daqifi/daqifi-app/issues/1079))
+
+Verified on a Galaxy A16 5G running Android 16 on 2026-12-12.
 
 Use a fresh test install. Force-stop the app between cold launches. Check the
 screen and the permission state after each choice.
@@ -251,6 +252,10 @@ adb shell dumpsys package com.daqifi.app | grep 'POST_NOTIFICATIONS: granted='
    foreground service as described below. Stop and reopen the saved session.
 4. Enable notifications in Android Settings. Cold-launch and verify
    `granted=true` without another prompt. Also test **Allow** on a fresh install.
+
+### Discovery and streaming
+
+Verified on 2026-09-12.
 
 **Discovery holds a MulticastLock** — without it Android power-save-filters the
 UDP broadcast replies and discovery silently finds nothing.
