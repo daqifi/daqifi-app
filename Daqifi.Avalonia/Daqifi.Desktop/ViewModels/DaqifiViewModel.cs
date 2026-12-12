@@ -2864,39 +2864,17 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             var result = await Task.Run(() =>
                 importer.ImportFromFileAsync(selectedPath, progress, CancellationToken.None));
 
-            string message;
             if (result.SessionPersisted)
             {
                 Dispatcher.UIThread.Invoke(() =>
                 {
                     LoggingManager.Instance.LoggingSessions.Add(result.Session);
                 });
-
-                message = $"Successfully imported {System.IO.Path.GetFileName(selectedPath)}";
-
-                // A persisted session can still owe the user a word — readings that were NaN
-                // and had to be left out of an otherwise good import (#412).
-                if (result.OutcomeGuidance.Length > 0)
-                {
-                    message += $"\n\n{result.OutcomeGuidance}";
-                }
-            }
-            else
-            {
-                // Nothing threw, but no finished session came of it — an empty log, or samples
-                // that could not be recorded as a completed session. The message must not claim a
-                // session was created; the importer supplies the sentence that says which it was,
-                // so this and the device-import dialogs cannot drift apart.
-                message = $"{System.IO.Path.GetFileName(selectedPath)}: {result.OutcomeGuidance}";
             }
 
-            var timestampWarning = result.TimestampQuality.BuildUserWarning();
-            if (timestampWarning != null)
-            {
-                message += $"\n\nWarning: {timestampWarning}";
-            }
-
-            await ShowMessage("Import Complete", message, MessageBoxButton.OK);
+            // The sample count and any recovery warnings must agree with device imports.
+            var outcome = DeviceLogsViewModel.DescribeImport(System.IO.Path.GetFileName(selectedPath), result);
+            await ShowMessage(outcome.Title, outcome.Message, MessageBoxButton.OK);
         }
         catch (OperationCanceledException)
         {
