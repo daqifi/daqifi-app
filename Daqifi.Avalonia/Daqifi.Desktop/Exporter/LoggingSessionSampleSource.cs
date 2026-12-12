@@ -45,7 +45,10 @@ public sealed class LoggingSessionSampleSource : ISampleSource
     /// Creates a sample source backed by a pre-populated in-memory sample collection.
     /// Used by tests that don't have a real database available.
     /// </summary>
-    /// <param name="session">The session the samples belong to (only <see cref="LoggingSession.ID"/> is read).</param>
+    /// <param name="session">
+    /// The session the samples belong to. Its <see cref="LoggingSession.ID"/> and its
+    /// <see cref="LoggingSession.DeviceMetadata"/> (the device names, inputs and units) are read.
+    /// </param>
     /// <param name="inMemorySamples">Sample rows to enumerate.</param>
     public LoggingSessionSampleSource(LoggingSession session, ICollection<DataSample> inMemorySamples)
     {
@@ -90,7 +93,7 @@ public sealed class LoggingSessionSampleSource : ISampleSource
                     g.Key.DeviceName,
                     g.Key.DeviceSerialNo,
                     g.Key.ChannelName,
-                    g.First().Type)));
+                    g.First().Type)), LoadDeviceMetadata());
             return _channelsCache;
         }
 
@@ -116,18 +119,9 @@ public sealed class LoggingSessionSampleSource : ISampleSource
                 g.Min(s => s.Type)))
             .ToList();
 
-        // A recorded sample of a device with a serial stores no device name since #994: the session
-        // stores it once. Only then is the metadata read, for the column order.
-        var sessionDeviceNames = channels.Exists(c => string.IsNullOrEmpty(c.DeviceName))
-            ? context.SessionDeviceMetadata
-                .AsNoTracking()
-                .Where(m => m.LoggingSessionID == _session.ID)
-                .Select(m => new { m.DeviceSerialNo, m.DeviceName })
-                .AsEnumerable()
-                .GroupBy(m => m.DeviceSerialNo ?? string.Empty, StringComparer.Ordinal)
-                .ToDictionary(g => g.Key, g => g.First().DeviceName, StringComparer.Ordinal)
-            : null;
-        _channelsCache = InCsvColumnOrder(channels, sessionDeviceNames);
+        // The metadata gives the column order: the device name a recorded sample does not store
+        // since #994, and the input of each channel name (#1038).
+        _channelsCache = InCsvColumnOrder(channels, LoadDeviceMetadata());
         return _channelsCache;
     }
 
@@ -151,15 +145,20 @@ public sealed class LoggingSessionSampleSource : ISampleSource
     }
 
     /// <summary>
-    /// The column order <see cref="CsvExporter"/> writes: device name, then serial number, then
-    /// channel name.
+    /// The column order <see cref="CsvExporter"/> writes (Core writes the columns in the order of
+    /// <see cref="ISampleSource.Channels"/>): device name, then serial number, then the hardware
+    /// place of the channel (<see cref="ChannelOrder.ByRecordedPlace"/>): analog before digital,
+    /// then the input number that the session's channel list stores for the name. A channel that
+    /// the list does not name (an older session, or an import) comes after the others of its type,
+    /// in the natural order of its name.
     /// </summary>
     /// <remarks>
-    /// The rule itself is Core's: <see cref="ChannelDescriptorComparer"/> is device name, then
-    /// serial number, then channel name, the first two ordinal and the last through
-    /// <see cref="ChannelNameComparer"/>. Core added it in 1.8.0 precisely because
-    /// <see cref="ISampleSource"/> is implemented once per application and each implementation
-    /// was choosing its own column order; this app restated the rule locally until then.
+    /// <para>
+    /// Until #1038 the last key was the channel name (Core's <see cref="ChannelDescriptorComparer"/>),
+    /// so a rename moved the column of an input: AI0 named "Temp" came after AI15. The column of an
+    /// input now stays where its input is, whatever its name. A session with the default names
+    /// has the same columns as before.
+    /// </para>
     /// <para>
     /// Device name and serial number are compared ORDINALLY, matching the BINARY collation the
     /// DB path's rows are read under, so the two paths cannot disagree and a session's exported
@@ -167,37 +166,69 @@ public sealed class LoggingSessionSampleSource : ISampleSource
     /// this method, which is what keeps them in step.
     /// </para>
     /// <para>
-    /// <paramref name="sessionDeviceNames"/> (device serial to the name the session stored) orders a
-    /// channel whose rows store no device name (#994) under the session's name for its device, so
-    /// the columns come in the order they would with the name on each row. The descriptor itself
-    /// keeps the stored, empty name: its key must match the key <see cref="StreamSamplesAsync"/>
-    /// reads from the same rows.
+    /// <paramref name="metadata"/> also orders a channel whose rows store no device name (#994)
+    /// under the session's name for its device, so the columns come in the order they would with
+    /// the name on each row. The descriptor itself keeps the stored, empty name: its key must match
+    /// the key <see cref="StreamSamplesAsync"/> reads from the same rows.
     /// </para>
     /// </remarks>
     private static List<ChannelDescriptor> InCsvColumnOrder(
-        IEnumerable<ChannelDescriptor> channels, IReadOnlyDictionary<string, string>? sessionDeviceNames = null) =>
-        [.. channels.OrderBy(
-            c => string.IsNullOrEmpty(c.DeviceName)
-                 && sessionDeviceNames?.TryGetValue(c.DeviceSerialNumber ?? string.Empty, out var name) == true
-                ? c with { DeviceName = name }
-                : c,
-            ChannelDescriptorComparer.Default)];
+        IEnumerable<ChannelDescriptor> channels, IReadOnlyList<SessionDeviceMetadata> metadata)
+    {
+        var deviceNames = new Dictionary<string, string>(StringComparer.Ordinal);
+        var inputs = new Dictionary<(string, string), string>();
+        foreach (var device in metadata)
+        {
+            var serial = device.DeviceSerialNo ?? string.Empty;
+            deviceNames.TryAdd(serial, device.DeviceName);
+            foreach (var channel in device.ReadChannels())
+            {
+                inputs.TryAdd((serial, channel.Name), channel.Input);
+            }
+        }
+
+        string DeviceNameOf(ChannelDescriptor c) =>
+            string.IsNullOrEmpty(c.DeviceName) && deviceNames.TryGetValue(c.DeviceSerialNumber ?? string.Empty, out var name)
+                ? name ?? string.Empty
+                : c.DeviceName ?? string.Empty;
+
+        return
+        [
+            .. ChannelOrder.ThenByRecordedPlace(
+                channels
+                    .OrderBy(DeviceNameOf, StringComparer.Ordinal)
+                    .ThenBy(c => c.DeviceSerialNumber ?? string.Empty, StringComparer.Ordinal),
+                c => c.ChannelType,
+                c => inputs.GetValueOrDefault((c.DeviceSerialNumber ?? string.Empty, c.ChannelName)),
+                c => c.ChannelName)
+        ];
+    }
 
     /// <summary>
-    /// Whether every timestamp of the session holds exactly <paramref name="count"/> samples. The
-    /// averaged export uses it to tell whether a window counted in samples lands on row boundaries
-    /// (see <c>OptimizedLoggingSessionExporter.CoreAverageWindow</c>, a workaround for
+    /// Whether every timestamp of the session holds exactly <paramref name="count"/> samples, the
+    /// last one excepted, which can hold fewer. The averaged export uses it to tell whether a window
+    /// counted in samples lands on row boundaries (see
+    /// <c>OptimizedLoggingSessionExporter.CoreAverageWindow</c>, a workaround for
     /// daqifi/daqifi-core#1183; delete this method with it).
     /// </summary>
     /// <remarks>
+    /// <para>
+    /// A short LAST timestamp moves no window boundary: it only makes the last window shorter, as a
+    /// row count that N does not divide does. A recording made before #1037 can end so: a stop
+    /// between two channels of a frame saved the frame's first channels only.
+    /// </para>
+    /// <para>
     /// One grouped pass over the session's rows in <c>IX_Samples_SessionTime</c>, the index the export
-    /// itself reads, and only for an averaged export.
+    /// itself reads, and only for an averaged export. The last timestamp is one seek on that index.
+    /// </para>
     /// </remarks>
     internal bool EveryTimestampHoldsSamples(int count)
     {
         if (_inMemorySamples != null)
         {
-            return _inMemorySamples.GroupBy(s => s.TimestampTicks).All(g => g.Count() == count);
+            var frames = _inMemorySamples.GroupBy(s => s.TimestampTicks).ToList();
+            var last = frames.Count == 0 ? 0 : frames.Max(g => g.Key);
+            return frames.All(g => g.Count() == count || (g.Key == last && g.Count() < count));
         }
 
         using var context = _contextFactory.CreateDbContext();
@@ -206,7 +237,8 @@ public sealed class LoggingSessionSampleSource : ISampleSource
         using var command = connection.CreateCommand();
         command.CommandText =
             "SELECT EXISTS (SELECT 1 FROM Samples WHERE LoggingSessionID = $session " +
-            "GROUP BY TimestampTicks HAVING COUNT(*) <> $count)";
+            "GROUP BY TimestampTicks HAVING COUNT(*) > $count OR (COUNT(*) < $count AND TimestampTicks < " +
+            "(SELECT MAX(TimestampTicks) FROM Samples WHERE LoggingSessionID = $session)))";
         var session = command.CreateParameter();
         session.ParameterName = "$session";
         session.Value = _session.ID;

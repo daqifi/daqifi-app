@@ -1,15 +1,18 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Avalonia;
 using Avalonia.Media;
 using Avalonia.Media.Immutable;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Daqifi.Avalonia.Services;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Exporter;
 using Daqifi.Desktop.Logger;
@@ -53,6 +56,21 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     /// (one CSV per session) and returns the picked folder, or null if cancelled.</summary>
     public Func<Task<IStorageFolder?>>? SaveFolderResolver { get; set; }
 
+    /// <summary>Set by the view: where the user last tapped, in top-level coordinates, so an iPad
+    /// can point the share popover at the Share button (#1019). Null gives a centred sheet.</summary>
+    public Func<Rect?>? ShareAnchorResolver { get; set; }
+
+    /// <summary>The platform share sheet, or null where the head registers none (desktop). Settable
+    /// for the tests, which have no phone head.</summary>
+    internal IFileSharer? Sharer { get; set; } = FileSharer.Current;
+
+    /// <summary>True when this head can open a share sheet. The Share buttons show only then.</summary>
+    public bool CanShare => Sharer is not null;
+
+    /// <summary>Makes the exporter for one export or share. Settable for the tests, which give it
+    /// their own database instead of the app's.</summary>
+    internal Func<OptimizedLoggingSessionExporter> NewExporter { get; set; } = static () => new OptimizedLoggingSessionExporter();
+
     public ObservableCollection<LoggingSession> Sessions { get; } = new();
 
     [ObservableProperty]
@@ -76,7 +94,21 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     public bool LoadFailed => LoadFailedFlag;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowBusyOverlay))]
     private bool _isBusy;
+
+    /// <summary>True while a share prepares its CSV. A share can start from the session viewer,
+    /// so its progress must show above the viewer (review of PR #1031).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowBusyOverlay))]
+    private bool _isSharing;
+
+    /// <summary>
+    /// Whether the busy overlay shows. It is above the session viewer, so it does not show for a
+    /// list reload while the viewer is open: that reload is not the user's action, and the viewer
+    /// would flash under a scrim. A share from the viewer is the user's action, so it shows.
+    /// </summary>
+    public bool ShowBusyOverlay => IsBusy && (!IsViewerOpen || IsSharing);
 
     /// <summary>The status line: the result of the last export, delete or load.</summary>
     [ObservableProperty]
@@ -108,7 +140,16 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
 
     /// <summary>True while the session-viewer overlay is open.</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowBusyOverlay))]
     private bool _isViewerOpen;
+
+    /// <summary>A share failure while the viewer is open. The viewer covers the list's status
+    /// line, so it shows this itself (review of PR #1031). Empty when there is nothing to say.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ViewerHasNotice))]
+    private string _viewerNotice = string.Empty;
+
+    public bool ViewerHasNotice => !string.IsNullOrEmpty(ViewerNotice);
 
     /// <summary>True while the viewer is loading the session's samples off the UI thread.</summary>
     [ObservableProperty]
@@ -349,9 +390,10 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
                     // One exporter for the operation captures the CSV delimiter ONCE (its ctor
                     // reads DaqifiSettings.CsvDelimiter), so toggling the delimiter in Settings
                     // mid-export can't change it under us.
-                    var exporter = new OptimizedLoggingSessionExporter();
+                    var exporter = NewExporter();
+                    var progress = BusyProgress("Exporting…");
                     var outcome = await writer.WriteAsync(file,
-                        staging => ExportOne(exporter, single, staging, sessionIndex: 0, totalSessions: 1));
+                        staging => ExportOne(exporter, single, staging, sessionIndex: 0, totalSessions: 1, progress));
                     // A listed session always has samples, so NotWritten here means the export
                     // FAILED (unwritable destination, disk full) — not that it was "empty". The
                     // picked file is then as it was, earlier content included (#943).
@@ -381,7 +423,8 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
                     // One exporter for the WHOLE batch captures the CSV delimiter once (its ctor
                     // reads DaqifiSettings.CsvDelimiter), so toggling the delimiter in Settings
                     // mid-"Export all" can't produce a folder of mixed-delimiter CSVs.
-                    var exporter = new OptimizedLoggingSessionExporter();
+                    var exporter = NewExporter();
+                    var progress = BusyProgress("Exporting…");
                     // Disambiguate duplicate / sanitization-colliding names so two sessions never
                     // target the same file. Shared with the desktop Export dialog, which has to
                     // make the same promise.
@@ -392,7 +435,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
                         var session = toExport[i];
                         var index = i;
                         var name = await writer.WriteNewAsync(folder, namer.NextCsvName(session.Name, session.ID),
-                            staging => ExportOne(exporter, session, staging, sessionIndex: index, totalSessions: toExport.Length));
+                            staging => ExportOne(exporter, session, staging, sessionIndex: index, totalSessions: toExport.Length, progress));
                         if (name is not null) { written.Add(name); }
                     }
 
@@ -410,6 +453,120 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             IsBusy = false;
         }
     }
+
+    // ---- Share (#1019): one session to the system share sheet ----
+
+    [RelayCommand]
+    private Task ShareSession(LoggingSession? session) => ShareSessionAsync(session);
+
+    /// <summary>Shares the session the viewer shows, from the viewer's header.</summary>
+    [RelayCommand]
+    private Task ShareViewedSession() =>
+        ShareSessionAsync(Sessions.FirstOrDefault(s => s.ID == _viewedSessionId));
+
+    /// <summary>
+    /// Writes the session's CSV into the share folder, with the same exporter and options as Export,
+    /// and opens the system share sheet with it. Failures are logged and shown on the status line,
+    /// never thrown.
+    /// </summary>
+    private async Task ShareSessionAsync(LoggingSession? session)
+    {
+        if (session is null || IsBusy || Sharer is not { } sharer) { return; }
+
+        // Read before the export: the tap is what the popover must point at.
+        var anchor = ShareAnchorResolver?.Invoke();
+        IsSharing = true;
+        IsBusy = true;
+        BusyMessage = PreparingToShare;
+        try
+        {
+            StatusMessage = string.Empty;
+            ViewerNotice = string.Empty;
+            string? path;
+            try
+            {
+                var exporter = NewExporter();
+                var progress = BusyProgress(PreparingToShare);
+                var directory = sharer.ShareDirectory;
+                path = await Task.Run(() => WriteShareFile(exporter, directory, session, progress, _appLogger));
+            }
+            catch (Exception ex)
+            {
+                _appLogger.Error(ex, "Mobile: could not write the session to share");
+                path = null;
+            }
+
+            if (path is null)
+            {
+                ReportShareFailure("Couldn't prepare the session to share. Nothing was shared — see logs.");
+                return;
+            }
+
+            try
+            {
+                await sharer.ShareAsync(path, "text/csv", anchor);
+            }
+            catch (Exception ex)
+            {
+                _appLogger.Error(ex, "Mobile: could not open the share sheet");
+                ReportShareFailure("Couldn't open the share sheet — see logs.");
+            }
+        }
+        finally
+        {
+            IsBusy = false;
+            IsSharing = false;
+        }
+    }
+
+    /// <summary>Shows a share failure on the status line, and in the viewer when it is open.</summary>
+    private void ReportShareFailure(string message)
+    {
+        StatusMessage = message;
+        if (IsViewerOpen) { ViewerNotice = message; }
+    }
+
+    private const string PreparingToShare = "Preparing to share…";
+
+    /// <summary>
+    /// Writes one session's CSV for the share sheet into a new folder of its own under
+    /// <paramref name="shareRoot"/>, after it deletes the shares that have expired
+    /// (<see cref="FileSharer.DeleteExpiredShares"/>). The file name is the session's safe file name,
+    /// so the receiving app shows the name Export suggests.
+    /// </summary>
+    /// <remarks>
+    /// A folder per share, because the sheet returns before the receiving app reads the file. Two
+    /// sessions can have the same safe name ("Bench:1" and "Bench_1"), and a later share must not
+    /// replace or delete a file that an earlier receiver has not read yet (review of PR #1031).
+    /// </remarks>
+    /// <returns>The CSV's path, or null when the export wrote nothing.</returns>
+    internal static string? WriteShareFile(OptimizedLoggingSessionExporter exporter, string shareRoot,
+        LoggingSession session, IProgress<int> progress, IAppLogger logger)
+    {
+        if (!FileSharer.DeleteExpiredShares(shareRoot, DateTime.UtcNow))
+        {
+            logger.Warning($"Mobile share: could not delete every expired share in {shareRoot}");
+        }
+
+        var directory = Path.Combine(shareRoot, Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        var path = Path.Combine(directory,
+            ExportFileNamer.SafeName(session.Name, session.ID) + "." + ExportFileNamer.CsvExtension);
+        if (ExportOne(exporter, session, path, sessionIndex: 0, totalSessions: 1, progress)) { return path; }
+
+        // Nothing to share: do not leave an empty folder until it expires.
+        try { Directory.Delete(directory, recursive: true); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* the expiry deletes it */ }
+        return null;
+    }
+
+    /// <summary>
+    /// Shows an export's percentage in the busy overlay, so a long export of a large session shows
+    /// that it moves. Made on the UI thread, so its reports come back to the UI thread. A late
+    /// report after the operation ends changes nothing.
+    /// </summary>
+    private IProgress<int> BusyProgress(string action) =>
+        new Progress<int>(percent => { if (IsBusy) { BusyMessage = $"{action} {percent}%"; } });
 
     // ---- Session viewer (#7 phase-2): tap a session → plot its logged data ----
 
@@ -455,6 +612,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         ViewerChannels.Clear();
         SessionPlotModel = null;
         ViewerStatus = "Loading…";
+        ViewerNotice = string.Empty;
         IsViewerOpen = true;
         IsViewerLoading = true;
         try
@@ -531,6 +689,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         SessionPlotModel = null;
         ViewerChannels.Clear();
         ViewerStatus = string.Empty;
+        ViewerNotice = string.Empty;
     }
 
     /// <summary>Builds a styled OxyPlot model (analog/digital/time axes, dark theme) with one line
@@ -825,10 +984,11 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             : $"Exported {written.Count} of {total} sessions to {folderName}: {what}. The others failed — see logs.";
     }
 
-    private static bool ExportOne(OptimizedLoggingSessionExporter exporter, LoggingSession session, string filepath, int sessionIndex, int totalSessions) =>
+    private static bool ExportOne(OptimizedLoggingSessionExporter exporter, LoggingSession session, string filepath,
+        int sessionIndex, int totalSessions, IProgress<int> progress) =>
         exporter.TryExportLoggingSession(
             session, filepath, exportRelativeTime: false,
-            new Progress<int>(), CancellationToken.None,
+            progress, CancellationToken.None,
             sessionIndex, totalSessions);
 
 }

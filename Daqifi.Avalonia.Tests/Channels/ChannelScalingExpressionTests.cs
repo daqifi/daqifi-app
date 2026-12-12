@@ -611,6 +611,71 @@ public class ChannelScalingExpressionTests
         BindingFacts.AssertExposes(typeof(IChannel), nameof(IChannel.HasRejectedScaleResults));
     }
 
+    // ---- When INVALID EXPRESSION shows (#1034) ------------------------------------------------
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void Switching_scaling_on_over_an_empty_box_shows_no_error(string? expression)
+    {
+        var channel = new ScalingChannel { ScaleExpression = expression! };
+        var raised = new List<string?>();
+        channel.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+
+        channel.IsScalingActive = true;
+
+        Assert.False(channel.ShowsScaleExpressionError);
+        Assert.False(channel.HasValidExpression);
+        Assert.Null(channel.Expression);
+        Assert.Contains(nameof(AbstractChannel.ShowsScaleExpressionError), raised);
+    }
+
+    [Fact]
+    public void The_error_follows_the_typed_text()
+    {
+        var channel = new ScalingChannel { IsScalingActive = true };
+        var raised = new List<string?>();
+        channel.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+
+        channel.ScaleExpression = "x*";
+        Assert.True(channel.ShowsScaleExpressionError);
+
+        channel.ScaleExpression = "x*2+1";
+        Assert.False(channel.ShowsScaleExpressionError);
+
+        channel.ScaleExpression = "x*";
+        Assert.True(channel.ShowsScaleExpressionError);
+
+        // Clearing the box keeps HasValidExpression false, so only the setter's own notification
+        // can hide the label.
+        raised.Clear();
+        channel.ScaleExpression = "";
+        Assert.False(channel.ShowsScaleExpressionError);
+        Assert.Contains(nameof(AbstractChannel.ShowsScaleExpressionError), raised);
+
+        // Bad text with scaling off shows nothing; switching it on shows the error.
+        channel.ScaleExpression = "x*";
+        channel.IsScalingActive = false;
+        Assert.False(channel.ShowsScaleExpressionError);
+        channel.IsScalingActive = true;
+        Assert.True(channel.ShowsScaleExpressionError);
+    }
+
+    [Fact]
+    public void The_error_label_is_bound_on_both_heads()
+    {
+        const string desktop = "Daqifi.Avalonia/Daqifi.Desktop/View/Prototype/ChannelsPanePrototype.axaml";
+        const string mobile = "Daqifi.Avalonia/Views/Mobile/ChannelsMobileView.axaml";
+
+        foreach (var view in new[] { desktop, mobile })
+        {
+            BindingFacts.AssertBinds(view, "IsVisible=\"{Binding SelectedChannel.ShowsScaleExpressionError}\"");
+        }
+
+        BindingFacts.AssertExposes(typeof(IChannel), nameof(IChannel.ShowsScaleExpressionError));
+    }
+
     // ---- The bounds on what reaches the parser (#311) ----------------------------------------
     //
     // NCalc's grammar backtracks exponentially over a run of unclosed '(' and recurses once per

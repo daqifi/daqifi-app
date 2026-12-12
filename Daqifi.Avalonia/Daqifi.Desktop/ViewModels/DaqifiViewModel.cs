@@ -37,7 +37,6 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Daqifi.Core.Device.Network;
 using Daqifi.Core.Device.SdCard;
-using Daqifi.Core.Export;
 using ChannelType = Daqifi.Core.Channel.ChannelType;
 
 namespace Daqifi.Desktop.ViewModels;
@@ -429,7 +428,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                     ShowRunOn();
                     if (OpenRun(warningShown))
                     {
-                        FinishStart(StartDevices(ConnectedDevices.ToList()));
+                        var devices = ConnectedDevices.ToList();
+                        var requested = RatesOf(devices);
+                        FinishStart(StartDevices(devices), requested);
                     }
                 }
 
@@ -567,12 +568,37 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         return start;
     }
 
+    /// <summary>Each device's rate now, before a start can lower it (#980).</summary>
+    private static IReadOnlyList<(IStreamingDevice Device, int RequestedHz)> RatesOf(IEnumerable<IStreamingDevice> devices) =>
+        devices.Select(device => (device, device.StreamingFrequency)).ToList();
+
+    /// <summary>
+    /// Tells the user, in the bell, about each device that started at a lower rate than the one
+    /// they set (#980). A device lowers its rate during its start to what its enabled channels can
+    /// sustain, and before this only the log file said so. The RATE chip shows the lower rate; the
+    /// notice says why. One notice per device and text, removed when the device disconnects.
+    /// </summary>
+    private void ReportLoweredRates(
+        FleetCommandResult start, IReadOnlyList<(IStreamingDevice Device, int RequestedHz)> requestedRates)
+    {
+        foreach (var (device, requestedHz) in requestedRates)
+        {
+            if (device.StreamingFrequency < requestedHz && start.Succeeded.Contains(device))
+            {
+                AddDeviceNoticeOnce(
+                    device.DeviceSerialNo,
+                    $"{device.ShortLabel}: {AbstractStreamingDevice.DescribeLoweredRate(requestedHz, device.StreamingFrequency)}");
+            }
+        }
+    }
+
     /// <summary>
     /// The part of a start that runs on the UI thread after the devices answered: what their
     /// answers mean for the run.
     /// </summary>
     /// <param name="start">What each device did with the start command.</param>
-    private void FinishStart(FleetCommandResult start)
+    /// <param name="requestedRates">Each device's rate before the start, from <see cref="RatesOf"/>.</param>
+    private void FinishStart(FleetCommandResult start, IReadOnlyList<(IStreamingDevice Device, int RequestedHz)> requestedRates)
     {
         // Bookkeeping AFTER the fan-out, never before it. A device that ACCEPTED the start
         // has just told the app what it is doing, so the doubt an earlier failed stop left
@@ -624,6 +650,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                 "Logging started, but these devices are not part of it:"
                 + Environment.NewLine + start.RefusalSummary);
         }
+
+        ReportLoweredRates(start, requestedRates);
 
         OnPropertyChanged(nameof(IsLogging));
         OnPropertyChanged(nameof(IsSdCardLoggingActive));
@@ -709,6 +737,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         _stopAfterStart = false;
         IsStartingRun = true;
         FleetCommandResult? start = null;
+        IReadOnlyList<(IStreamingDevice Device, int RequestedHz)> requested = [];
         try
         {
             if (opensSession)
@@ -720,6 +749,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             {
                 // A snapshot taken here: ConnectedDevices belongs to the UI thread.
                 var devices = ConnectedDevices.ToList();
+                requested = RatesOf(devices);
                 start = await RunDeviceStart(() => StartDevices(devices));
             }
         }
@@ -734,7 +764,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             return;
         }
 
-        FinishStart(start);
+        FinishStart(start, requested);
 
         if (_stopAfterStart && _isLogging)
         {
@@ -3804,9 +3834,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                 }
                 LegendChannels.Clear();
 
-                // Sort channels naturally by name before adding to collections
-                var sortedChannels = LoggingManager.Instance.SubscribedChannels
-                    .OrderBy(channel => channel.Name, ChannelNameComparer.Default);
+                // By hardware place, not by name, as the Channels pane and the phone (#1038).
+                var sortedChannels = ChannelOrder.ByHardwarePlace(LoggingManager.Instance.SubscribedChannels.ToList());
 
                 foreach (var channel in sortedChannels)
                 {

@@ -320,6 +320,14 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             $"it has enabled; recording at {cappedRateHz} Hz instead.");
     }
 
+    /// <summary>
+    /// The sentence that tells the user a start lowered the rate they set (#980), for example "The
+    /// 22 kHz you set is too fast for the enabled channels, so the device runs at 3.52 kHz."
+    /// </summary>
+    internal static string DescribeLoweredRate(int requestedHz, int actualHz) =>
+        $"The {Daqifi.Desktop.Logger.DeviceLegendGroup.FormatFrequency(requestedHz)} you set is too fast " +
+        $"for the enabled channels, so the device runs at {Daqifi.Desktop.Logger.DeviceLegendGroup.FormatFrequency(actualHz)}.";
+
     // DeviceType property with default value of Unknown.
     // HasWincWifiModule now reads Core's capability flag rather than DeviceType, but the two are
     // refreshed by the same HydrateDeviceMetadata call, so this notification is still the one that

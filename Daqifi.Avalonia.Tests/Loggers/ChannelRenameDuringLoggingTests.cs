@@ -230,6 +230,57 @@ public sealed class ChannelRenameDuringLoggingTests : IDisposable
     }
 
     /// <summary>
+    /// Issue #1038: a renamed channel keeps its hardware place in Logged Data (the series and the
+    /// legend) and in the CSV columns. Sorted by name, "Alpha" (AI10) came before "Zeta" (AI2). The
+    /// header labels stay as they were: the name, then the input.
+    /// </summary>
+    [Fact]
+    public async Task A_renamed_channel_keeps_its_hardware_place_in_Logged_Data_and_the_CSV()
+    {
+        var zeta = new AnalogChannel(_device, new CoreAnalogChannel(2)) { Name = "Zeta" };
+        var alpha = new AnalogChannel(_device, new CoreAnalogChannel(10)) { Name = "Alpha" };
+        _device.DataChannels.Add(zeta);
+        _device.DataChannels.Add(alpha);
+        ConnectionManager.Instance.ConnectedDevices.Add(_device);
+        LoggingSession session;
+        try
+        {
+            var recorder = new LoggingManagerStreamRecorder(
+                () => _manager, () => _contexts, _ => _writer, TimeSpan.FromSeconds(30));
+            Assert.Null(recorder.Start([alpha, _ai0, zeta]));
+            session = _manager.Session;
+            for (var i = 0; i < 3; i++)
+            {
+                _ticks += TimeSpan.TicksPerMillisecond * 10;
+                var timestamp = new DateTime(_ticks, DateTimeKind.Utc);
+                foreach (var channel in new[] { alpha, _ai0, zeta })
+                {
+                    channel.ActiveSample = new DataSample(_device, channel, timestamp, Ai0Reading);
+                }
+
+                // The frame's device message ends the frame, as the device sends it (#1037).
+                _manager.HandleDeviceMessage(_device, new DeviceMessage { DeviceName = DeviceName });
+            }
+
+            var result = await recorder.StopAsync().WaitAsync(TimeSpan.FromSeconds(60));
+            Assert.True(result.IsSaved, result.Problem);
+        }
+        finally
+        {
+            ConnectionManager.Instance.ConnectedDevices.Remove(_device);
+        }
+
+        string[] hardwareOrder = ["AI0", "Zeta", "Alpha"];
+        Assert.Equal(
+            hardwareOrder,
+            new SessionDataRepository(_contexts, new RecordingAppLogger()).LoadInitialSession(session.ID)
+                .Channels.Select(c => c.ChannelName));
+        _writer.DisplayLoggingSession(session);
+        Assert.Equal(hardwareOrder, _writer.LegendItems.Select(item => item.ChannelName));
+        Assert.Equal(["AI0", "Zeta [AI2]", "Alpha [AI10]"], Export(session).Channels);
+    }
+
+    /// <summary>
     /// Issue #1003: START and REC save the next session's row on another thread before the run
     /// starts (#871), and the run fixes its names only after that. A scaled channel renamed after the
     /// last run was listed under its old name, so Logged Data and the CSV did not find it and showed
@@ -440,6 +491,7 @@ public sealed class ChannelRenameDuringLoggingTests : IDisposable
             Assert.Null(recorder.Start([ai0]));
             session = _manager.Session;
             ai0.ActiveSample = new DataSample(blank, ai0, new DateTime(_ticks, DateTimeKind.Utc), Ai0Reading);
+            _manager.HandleDeviceMessage(blank, new DeviceMessage { DeviceName = DeviceName });
             var result = await recorder.StopAsync().WaitAsync(TimeSpan.FromSeconds(60));
             Assert.True(result.IsSaved, result.Problem);
         }
@@ -505,6 +557,8 @@ public sealed class ChannelRenameDuringLoggingTests : IDisposable
             var timestamp = new DateTime(_ticks, DateTimeKind.Utc);
             _ai0.ActiveSample = new DataSample(_device, _ai0, timestamp, Ai0Reading);
             _ai1.ActiveSample = new DataSample(_device, _ai1, timestamp, Ai1Reading);
+            // The frame's device message ends the frame, as the device sends it (#1037).
+            _manager.HandleDeviceMessage(_device, new DeviceMessage { DeviceName = DeviceName });
         }
     }
 

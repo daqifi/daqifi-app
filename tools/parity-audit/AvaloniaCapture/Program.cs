@@ -34,7 +34,7 @@ using Daqifi.Desktop.ViewModels;
 // Usage:  AvaloniaCapture <output-dir>
 // The output dir receives desktop-*.png, mobile-*.png and dialog-*.png. See ../README.md.
 
-internal static class AvaloniaCapture
+internal static partial class AvaloniaCapture
 {
     private static string _outDir = "";
     private static bool _failed;   // any [FAIL] → non-zero exit so run.sh aborts the pipeline
@@ -578,6 +578,124 @@ internal static class AvaloniaCapture
         Resize(host, 384, 800);
     }
 
+    // ---- Mobile: the device bar shows the whole device name and the firmware (#1020) ----
+    //
+    // On a Galaxy A16 (384 dp wide) the bar cut "Nyquist 1 E898" and the firmware at the normal
+    // text size, and kept six letters of the name at 1.3x. A unit test cannot measure text, so this
+    // check poses a connected device on the real shell at 384 x 800 and reads the two lines at 1.0x
+    // and 1.3x text. The name must never be cut (at 1.3x it can take two lines), and the detail line
+    // must not be cut at 1.0x. At 1.3x the detail line can lose the end of the address: the firmware
+    // is first. It saves no screen, and it puts the view model and the text size back.
+    private static void CheckDeviceBarNamesFit(MobileMainView mobile, Window host)
+    {
+        const string name = "device-bar-names-fit";
+        var shell = mobile.FindControl<MobileShellView>("StreamView");
+        if (shell?.DataContext is not MobileShellViewModel vm)
+        {
+            _failed = true;
+            Console.WriteLine($"[FAIL] {name}: no StreamView view model");
+            return;
+        }
+
+        static bool Cut(TextBlock? block) => block is null || block.TextLayout.TextLines.Any(l => l.HasCollapsed);
+        Resize(host, 384, 800);
+        vm.ConnectedDeviceName = "Nyquist 1 E898";
+        vm.ConnectedDeviceDetail = "FW 3.9.1  •  192.168.1.30";
+        vm.IsConnected = true;
+        var ok = true;
+        var seen = new List<string>();
+        try
+        {
+            foreach (var scale in new[] { 1.0, 1.3 })
+            {
+                Daqifi.Avalonia.Services.FontScale.ApplyToApplication(scale);
+                Pump();
+                var shown = shell.GetVisualDescendants().OfType<TextBlock>().Where(b => b.IsEffectivelyVisible).ToList();
+                var nameCut = Cut(shown.FirstOrDefault(b => b.Text == vm.ConnectedDeviceName));
+                var detailCut = Cut(shown.FirstOrDefault(b => b.Text == vm.ConnectedDeviceDetail));
+                ok &= !nameCut && (scale > 1.0 || !detailCut);
+                seen.Add(string.Create(CultureInfo.InvariantCulture,
+                    $"{scale:0.0}x name {(nameCut ? "cut" : "whole")}, detail {(detailCut ? "cut" : "whole")}"));
+            }
+        }
+        finally
+        {
+            Daqifi.Avalonia.Services.FontScale.ApplyToApplication(1.0);
+            vm.IsConnected = false;
+            vm.ConnectedDeviceName = "";
+            vm.ConnectedDeviceDetail = "";
+            Pump();
+        }
+
+        if (!ok) { _failed = true; }
+        Console.WriteLine($"[{(ok ? "OK" : "FAIL")}]{(ok ? "  " : "")} {name} 384x800: {string.Join("; ", seen)} " +
+                          "(the name must be whole; the detail must be whole at 1.0x)");
+    }
+
+    // ---- Mobile: a 16-channel legend at 1.3x text leaves room for the traces (#1020 review) ----
+    //
+    // The legend does not cut a short channel name (#1020), so it can use fewer, wider columns.
+    // Two cases then took all of the plot's height, and LivePlot drew no trace: a device name on two
+    // lines in the device row at 640 x 360, and a six-character name ("PWMOUT") at 360 x 740, which
+    // made one column of 16 rows. This check streams 16 seeded channels (AI0 to AI15) on the real
+    // shell at 1.3x text at the A16's 384 x 800 and at 640 x 360, then renames AI15 to PWMOUT at
+    // 360 x 740, and reads LivePlot.TracesHeight. In that order, because the legend's column width
+    // only grows while one series list is shown. It saves no screen, and it puts the view model,
+    // the text size and the window size back.
+    private static void CheckLegendKeepsTraces(MobileMainView mobile, Window host)
+    {
+        const string name = "legend-keeps-traces";
+        var shell = mobile.FindControl<MobileShellView>("StreamView");
+        var plot = shell?.FindControl<LivePlot>("Plot");
+        if (shell?.DataContext is not MobileShellViewModel vm || plot is null)
+        {
+            _failed = true;
+            Console.WriteLine($"[FAIL] {name}: no StreamView view model or no Plot");
+            return;
+        }
+
+        vm.ConnectedDeviceName = "Nyquist 1 E898";
+        vm.ConnectedDeviceDetail = "FW 3.9.1  •  192.168.1.30";
+        vm.IsConnected = true;
+        static ChannelSeries Seeded(string channel, int i)
+        {
+            var series = new ChannelSeries(channel, 0xFF1976D2, 100);
+            for (var k = 0; k < 100; k++) { series.Append(i + Math.Sin(k * 0.1), k * 0.01); }
+            return series;
+        }
+        for (var i = 0; i < 16; i++) { vm.Series.Add(Seeded($"AI{i}", i)); }
+        vm.IsStreaming = true;
+        var ok = true;
+        var seen = new List<string>();
+        try
+        {
+            Daqifi.Avalonia.Services.FontScale.ApplyToApplication(1.3);
+            foreach (var (width, height) in new[] { (384, 800), (640, 360), (360, 740) })
+            {
+                if (width == 360) { vm.Series[15] = Seeded("PWMOUT", 15); }
+                Resize(host, width, height);
+                Encode(host);   // renders the plot once at this size, which sets TracesHeight
+                ok &= plot.TracesHeight >= 1;
+                seen.Add(string.Create(CultureInfo.InvariantCulture,
+                    $"{width}x{height}{(width == 360 ? " (PWMOUT)" : "")} {plot.TracesHeight:0} px"));
+            }
+        }
+        finally
+        {
+            Daqifi.Avalonia.Services.FontScale.ApplyToApplication(1.0);
+            vm.IsStreaming = false;
+            vm.Series.Clear();
+            vm.IsConnected = false;
+            vm.ConnectedDeviceName = "";
+            vm.ConnectedDeviceDetail = "";
+            Resize(host, 384, 800);
+        }
+
+        if (!ok) { _failed = true; }
+        Console.WriteLine($"[{(ok ? "OK" : "FAIL")}]{(ok ? "  " : "")} {name} at 1.3x, 16 channels: traces " +
+                          $"{string.Join(", ", seen)} (each must be at least 1 px)");
+    }
+
     // ---- Mobile: the landscape rate row follows an in-place text-size change (#982 review) ----
     //
     // While streaming in landscape, the rate picker sits in the device row only when the row is
@@ -640,6 +758,231 @@ internal static class AvaloniaCapture
                           "(expected in-row, below, in-row)");
     }
 
+    // ---- Mobile: the Logged Data session plot gets most of a landscape screen (#1021) ----
+    //
+    // On a phone in landscape the ON THIS PHONE / ON THE DEVICE strip, the session title and two
+    // rows of channel chips left the plot about 11% of the screen. The viewer now puts the title
+    // and the chips in a column at the right of the plot and hides the strip. Nothing in the
+    // sweep opens a session, and a unit test builds no controls, so this check opens the viewer
+    // on the real shell with 16 made-up channels (the list is empty here, so no session is read
+    // from a database), and reads the height of the plot's data area at the A16 and the
+    // iPhone 17 Pro landscape sizes. It saves no screen. It closes the viewer, which brings the
+    // strip back, and puts the window back at 820 x 360.
+    private const double MinimumLandscapeSessionPlotShare = 0.45;
+
+    private static void CheckSessionPlotHeightInLandscape(MobileMainView mobile, Window host)
+    {
+        const string name = "session-plot-height-landscape";
+        var storage = mobile.FindControl<ContentControl>("SecondaryHost")?.Content
+            as Daqifi.Avalonia.Views.Mobile.StorageMobileView;
+        var list = storage?.FindControl<Daqifi.Avalonia.Views.Mobile.LoggedSessionsMobileView>("AppLogsHost");
+        var strip = storage?.FindControl<Border>("PivotStrip");
+        if (list?.DataContext is not Daqifi.Avalonia.Views.Mobile.LoggedSessionsMobileViewModel vm || strip is null)
+        {
+            _failed = true;
+            Console.WriteLine($"[FAIL] {name}: no Storage pane, no APP LOGS view model or no PivotStrip");
+            return;
+        }
+
+        string[] colors = ["#FFD32F2F", "#FF1976D2", "#FF388E3C", "#FFF57C00", "#FF607D8B", "#FF00796B",
+                           "#FFE64A19", "#FF2196F3", "#FFE91E63", "#FF689F38", "#FF0097A7", "#FFFF9800",
+                           "#FF9E9E9E", "#FF0288D1", "#FFAFB42B", "#FFFBC02D"];
+        var factory = new Daqifi.Desktop.Logger.PlotModelFactory();
+        var model = factory.CreateMainPlotModel();
+        for (var c = 0; c < colors.Length; c++)
+        {
+            var (series, _) = factory.CreateChannelSeries(
+                $"AI{c}", "0", Daqifi.Core.Channel.ChannelType.Analog, colors[c], model, null);
+            series.ItemsSource = Enumerable.Range(0, 200)
+                .Select(i => new OxyPlot.DataPoint(i, 0.001 * c + 0.0005 * Math.Sin(i / 10.0)))
+                .ToList();
+            model.Series.Add(series);
+            vm.ViewerChannels.Add(new Daqifi.Avalonia.Views.Mobile.ViewerChannel($"AI{c}", colors[c]));
+        }
+
+        var results = new List<string>();
+        var ok = true;
+        try
+        {
+            vm.ViewerTitle = "Session 2";
+            vm.SessionPlotModel = model;
+            vm.IsViewerOpen = true;
+            foreach (var (width, height) in new[] { (820, 360), (874, 402) })
+            {
+                Resize(host, width, height);
+                Pump();
+                // The plot's axes and data area are laid out when the plot is drawn.
+                _ = Encode(host);
+                var share = model.PlotArea.Height / height;
+                var fits = share >= MinimumLandscapeSessionPlotShare && !strip.IsVisible;
+                ok &= fits;
+                results.Add($"{width}x{height} plot {share:P0}{(strip.IsVisible ? " with the pivot strip shown" : "")}");
+            }
+        }
+        finally
+        {
+            vm.CloseViewerCommand.Execute(null);
+            Resize(host, 820, 360);
+            Pump();
+        }
+
+        // Close must bring the strip back, or the user cannot reach ON THE DEVICE.
+        ok &= strip.IsVisible;
+        if (!ok) { _failed = true; }
+        Console.WriteLine($"[{(ok ? "OK" : "FAIL")}]{(ok ? "  " : "")} {name}: {string.Join(", ", results)} " +
+                          $"(expected at least {MinimumLandscapeSessionPlotShare:P0}, strip hidden); " +
+                          $"pivot strip after Close {(strip.IsVisible ? "shown" : "hidden")}");
+    }
+
+    // ---- Mobile: the lowered-rate notice shows while streaming, in landscape too (#980) ----
+    //
+    // A start can lower the rate the user picked to what the enabled channels can sustain. The
+    // phone says so in the rate row, in the place of the "Stop recording" hint. The status line
+    // would not do: a landscape stream hides it (the wide streaming style hides
+    // StackPanel.belowPlot, review of PR #1010). This check puts the shell in a recording stream
+    // with the notice set, at landscape phone sizes and the A16 portrait size, at 1.0 and 1.3x text
+    // (the largest FontScale), and fails the run unless the notice, Stop and DISCONNECT are all on
+    // screen. It also fails the run when the plot has no height left for the traces: before the
+    // side legend (#982), a notice that added a line took it all at 640x330 and 642x334, and a
+    // notice that wrapped took it at 640x368 with 1.3x text (reviews of PR #1010). So in landscape
+    // the notice must be one line, and it must still show the rate the device runs at. The plot is
+    // fed 16 series of 200 points, as a 16-input recording. It saves no screen, and it puts the
+    // shell and the text scale back as it found them.
+    private const double MinimumTraceHeight = 1;
+
+    private static void CheckRateNoticeShowsWhileStreaming(MobileMainView mobile, Window host)
+    {
+        var shell = mobile.FindControl<MobileShellView>("StreamView");
+        var notice = shell?.FindControl<TextBlock>("RateNoticeText");
+        var plot = shell?.FindControl<LivePlot>("Plot");
+        if (shell?.DataContext is not MobileShellViewModel vm || notice is null || plot is null)
+        {
+            _failed = true;
+            Console.WriteLine("[FAIL] rate-notice-while-streaming: no StreamView view model, RateNoticeText or Plot");
+            return;
+        }
+
+        var showRateOnPicker = typeof(MobileShellViewModel).GetMethod(
+            "ShowRateOnPicker", BindingFlags.Instance | BindingFlags.NonPublic);
+        if (showRateOnPicker is null)
+        {
+            _failed = true;
+            Console.WriteLine("[FAIL] rate-notice-while-streaming: MobileShellViewModel.ShowRateOnPicker not found");
+            return;
+        }
+
+        vm.IsConnected = true;
+        vm.IsStreaming = true;
+        vm.IsRecording = true;
+        // The text StartDeviceAsync writes for a 16-input recording lowered from 10000 Hz, with
+        // 10000 on the picker: a wider picker leaves the notice less room. Shown as the shell shows
+        // a rate (ShowRateOnPicker), not picked, so nothing restarts and no rate is remembered.
+        const string ratePart = "Limited to 3518 Hz";
+        var pickedRate = vm.SampleRate;
+        showRateOnPicker.Invoke(vm, [10000]);
+        vm.RateNotice = $"{ratePart} by these channels.";
+        for (var channel = 0; channel < 16; channel++)
+        {
+            var series = new Daqifi.Avalonia.Services.ChannelSeries($"AI{channel}", 0xFF3B82F6u, 600);
+            for (var i = 0; i < 200; i++)
+            {
+                series.Append(Math.Sin(i / 10.0 + channel), i / 3518.0);
+            }
+            vm.Series.Add(series);
+        }
+        // FontScale writes its tokens over the application's resources. Keep what was there, so
+        // the screens captured after this check see the text scale they would have seen without it.
+        var resources = Application.Current!.Resources;
+        var savedTokens = FontScale.DesignedSizes.Keys.Concat(["LineHeightLabel", "MinHeightStatus"])
+            .ToDictionary(key => key, key => resources.TryGetValue(key, out var value) ? value : null);
+        try
+        {
+            var buttons = shell.GetVisualDescendants().OfType<Button>().ToList();
+            var stop = buttons.FirstOrDefault(b => b.Classes.Contains("streamToggle"));
+            var disconnect = buttons.FirstOrDefault(b => AutomationProperties.GetName(b) == "Disconnect");
+            foreach (var (width, height, textScale) in new[]
+                     {
+                         (640, 330, 1.0), (642, 334, 1.0), (820, 360, 1.0), (874, 402, 1.0), (384, 800, 1.0),
+                         (640, 368, 1.3), (820, 360, 1.3), (874, 402, 1.3), (384, 800, 1.3),
+                     })
+            {
+                FontScale.Apply(resources, textScale);
+                Resize(host, width, height);
+                Pump();
+                // Rendering the plot is what measures its trace area (LivePlot.TracesHeight).
+                if (plot.Bounds.Width >= 1 && plot.Bounds.Height >= 1)
+                {
+                    using var frame = new RenderTargetBitmap(
+                        new PixelSize((int)plot.Bounds.Width, (int)plot.Bounds.Height));
+                    frame.Render(plot);
+                }
+                var report = new List<string>();
+                var allOnScreen = true;
+                foreach (var (name, control) in new (string, Control?)[] { ("notice", notice), ("Stop", stop), ("DISCONNECT", disconnect) })
+                {
+                    var top = control?.TranslatePoint(default, host)?.Y ?? double.NaN;
+                    var onScreen = control is { IsEffectivelyVisible: true } && control.Bounds.Height > 0
+                                   && top >= 0 && top + control.Bounds.Height <= height;
+                    allOnScreen &= onScreen;
+                    report.Add($"{name} {(onScreen ? "on screen" : "NOT on screen")} " +
+                               $"(visible={control?.IsEffectivelyVisible}, top={top.ToString("0.#", CultureInfo.InvariantCulture)})");
+                }
+                // LivePlot draws no trace below 1 px; MinimumTraceHeight asks for a visible band.
+                var traces = plot.Bounds.Height >= 1 && plot.TracesHeight >= MinimumTraceHeight;
+                allOnScreen &= traces;
+                report.Add($"trace area {plot.TracesHeight.ToString("0.#", CultureInfo.InvariantCulture)} px " +
+                           $"({(traces ? "OK" : $"under {MinimumTraceHeight} px")})");
+                // In landscape: one line, which still shows the rate. Measured with a probe in the
+                // notice's font, as the ellipsis trims from the end.
+                if (width > height)
+                {
+                    var line = Measure(notice, "X").Height;
+                    var oneLine = notice.Bounds.Height <= line + 0.5;
+                    var rateShown = notice.Bounds.Width >= Measure(notice, ratePart).Width;
+                    allOnScreen &= oneLine && rateShown;
+                    report.Add($"notice {(oneLine ? "one line" : "MORE THAN ONE LINE")} " +
+                               $"({notice.Bounds.Height.ToString("0.#", CultureInfo.InvariantCulture)} px), " +
+                               $"\"{ratePart}\" {(rateShown ? "shown" : "TRIMMED")}");
+                }
+                if (!allOnScreen) { _failed = true; }
+                Console.WriteLine($"[{(allOnScreen ? "OK" : "FAIL")}]{(allOnScreen ? "  " : "")} rate-notice-while-streaming " +
+                                  $"{width}x{height} @{textScale.ToString("0.0", CultureInfo.InvariantCulture)}x: " +
+                                  string.Join(", ", report));
+            }
+        }
+        finally
+        {
+            foreach (var (key, value) in savedTokens)
+            {
+                if (value is null) { resources.Remove(key); } else { resources[key] = value; }
+            }
+            // Recording off first, so the stream's end does not close a recording that never opened.
+            vm.Series.Clear();
+            vm.RateNotice = "";
+            showRateOnPicker.Invoke(vm, [pickedRate]);
+            vm.IsRecording = false;
+            vm.IsStreaming = false;
+            vm.IsConnected = false;
+            Resize(host, 820, 360);
+            Pump();
+        }
+    }
+
+    // The unconstrained size of text in the font of the given TextBlock.
+    private static Size Measure(TextBlock like, string text)
+    {
+        var probe = new TextBlock
+        {
+            Text = text,
+            FontFamily = like.FontFamily,
+            FontSize = like.FontSize,
+            FontWeight = like.FontWeight,
+            FontStyle = like.FontStyle,
+        };
+        probe.Measure(Size.Infinity);
+        return probe.DesiredSize;
+    }
+
     // ---- Mobile: MobileMainView hosted at phone portrait + landscape sizes ----
     private static void CaptureMobile()
     {
@@ -673,6 +1016,8 @@ internal static class AvaloniaCapture
         Resize(host, 384, 800);
         Capture("mobile-portrait-1-stream", host);
         CheckIpRowHoldsStill(mobile, host);
+        CheckDeviceBarNamesFit(mobile, host);
+        CheckLegendKeepsTraces(mobile, host);
         if (NavClick(mobile, "NavChannels")) { Capture("mobile-portrait-2-channels", host); }
         if (NavClick(mobile, "NavStorage"))  { Capture("mobile-portrait-3-storage", host, StorageLoaded(mobile)); }
         if (NavClick(mobile, "NavProfiles")) { Capture("mobile-portrait-4-profiles", host); }
@@ -713,13 +1058,24 @@ internal static class AvaloniaCapture
             Console.WriteLine("[SKIP] mobile-landscape-1-stream: the view is not on Stream");
         }
         if (NavClick(mobile, "RailChannels")) { Capture("mobile-landscape-2-channels", host); }
-        if (NavClick(mobile, "RailStorage"))  { Capture("mobile-landscape-3-storage", host, StorageLoaded(mobile)); }
+        if (NavClick(mobile, "RailStorage"))
+        {
+            Capture("mobile-landscape-3-storage", host, StorageLoaded(mobile));
+            CheckSessionPlotHeightInLandscape(mobile, host);
+        }
         if (NavClick(mobile, "RailProfiles")) { Capture("mobile-landscape-4-profiles", host); }
-        if (NavClick(mobile, "RailStream")) { CheckRateRowFollowsTextSize(mobile, host); }
+        if (NavClick(mobile, "RailStream"))
+        {
+            CheckRateRowFollowsTextSize(mobile, host);
+            CheckRateNoticeShowsWhileStreaming(mobile, host);
+        }
 
         // Last in the mobile phase: it leaves the Storage pane on DEVICE LOGS, and no mobile
         // screen is captured after it.
         CheckDeviceLogsConnectGoesToLiveGraph(mobile);
+        CheckRecordingStoppedByCloseShowsOnReopen(mobile, host);
+        // In its own window, with its own view-model: see ChannelSettingsInView.cs (#1022).
+        CheckChannelSettingsInView();
     }
 
     // ---- Mobile: DEVICE LOGS with no device shows one way to connect, and it works (#819) ----
@@ -776,6 +1132,55 @@ internal static class AvaloniaCapture
         if (!onStream) { _failed = true; }
         Console.WriteLine($"[{(onStream ? "OK" : "FAIL")}]{(onStream ? "  " : "")} {name}: " +
                           $"Connect a device {(onStream ? "shows" : "did not show")} Live Graph");
+    }
+
+    // ---- Mobile: closing the app while it records says so on the next open, on any tab (#1015) ----
+    //
+    // A swipe in Recents destroys the activity: the stream view detaches, its view model is
+    // disposed, and that stops the recording. The next open attaches the same views with a new
+    // view model, which shows the old recording's result on Live Graph. The app can reopen on
+    // another tab, where Live Graph is hidden (review of PR #1040), so the shell then shows Live
+    // Graph. No unit test can see that: it needs the real views, a detach and an attach. This check
+    // selects Channels, marks the stream view model as recording, takes the shell out of the window
+    // and puts it back, and reads the banner on screen. No device and no recorder session are open,
+    // so the result is "no samples". It saves no screen, and it closes the banner after.
+    private static void CheckRecordingStoppedByCloseShowsOnReopen(MobileMainView mobile, Window host)
+    {
+        const string name = "recording-stopped-by-close-shows-on-reopen";
+        Resize(host, 384, 800);
+        if (!NavClick(mobile, "NavChannels")) { return; }
+        var shell = mobile.FindControl<MobileShellView>("StreamView");
+        if (shell?.DataContext is not MobileShellViewModel before)
+        {
+            _failed = true;
+            Console.WriteLine($"[FAIL] {name}: no StreamView view model");
+            return;
+        }
+
+        before.IsRecording = true;
+        host.Content = null;
+        Pump();
+        host.Content = mobile;
+        MobileShellViewModel? after = null;
+        for (var i = 0; i < 50; i++)
+        {
+            Pump();
+            after = shell.DataContext as MobileShellViewModel;
+            if (after is { IsSavingRecording: false, HasRecordingOutcome: true }) { break; }
+        }
+
+        var banner = shell.GetVisualDescendants().OfType<Border>().FirstOrDefault(b => b.Classes.Contains("recordOutcome"));
+        var text = after?.RecordingOutcome ?? "";
+        var ok = after is not null && !ReferenceEquals(after, before)
+                 && banner is { IsEffectivelyVisible: true }
+                 && text.StartsWith("The app was closed, so the recording stopped. ", StringComparison.Ordinal)
+                 && mobile.FindControl<Control>("SecondaryHost") is { IsVisible: false };
+        if (!ok) { _failed = true; }
+        Console.WriteLine($"[{(ok ? "OK" : "FAIL")}]{(ok ? "  " : "")} {name} 384x800 from Channels: " +
+                          $"new view model={(after is not null && !ReferenceEquals(after, before))}, " +
+                          $"banner on screen={banner?.IsEffectivelyVisible ?? false}, text=\"{text}\"");
+        after?.DismissRecordingOutcomeCommand.Execute(null);
+        Pump();
     }
 
     // ---- Device Logs: the LOGGED DATA pane's second tab, in each of its five empty states ----
@@ -1572,6 +1977,7 @@ internal static class AvaloniaCapture
                               $"seeded \"{expected}\" - the binding did not resolve to it");
         }
     }
+
 
     // ---- helpers ----
     private static void Resize(Window w, int width, int height)

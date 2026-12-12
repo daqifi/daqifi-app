@@ -17,6 +17,72 @@
        StorageMobileView's ctor, hands this view a new LoggedSessionsMobileViewModel. Neither item
        template declares anything: their scopes are inferred from Sessions and ViewerChannels, and
        the row buttons' $parent[ItemsControl].DataContext reaches back out to the view model. -->
+  <UserControl.Styles>
+    <!-- The session viewer's layout (#1021). In portrait the title, the channel chips and the plot
+         are three rows, one above the other. On a wide (landscape) view the plot gets the full
+         height of the viewer, and the title and the chips go into a column at its right. Before,
+         on a phone in landscape, the title and two rows of chips left the plot about 11% of the
+         screen height. The chips flow down that column and then into a new column; the column
+         cannot be wider than the Live Graph's side legend may be (code-behind), and if the chips need
+         more, the column scrolls sideways. The positions are set here and not on the elements,
+         because a local value beats every style. The view sets the "wide" class itself, with the
+         same width-greater-than-height test MobileMainView uses for its side rail. -->
+    <Style Selector="Grid.viewerBody">
+      <Setter Property="Margin" Value="16,20"/>
+    </Style>
+    <Style Selector="Grid.viewerHeader">
+      <Setter Property="Grid.ColumnSpan" Value="2"/>
+    </Style>
+    <Style Selector="TextBlock.viewerTitle">
+      <Setter Property="FontSize" Value="{DynamicResource FontSizeTitle}"/>
+    </Style>
+    <Style Selector="ScrollViewer.viewerLegend">
+      <Setter Property="Grid.Row" Value="1"/>
+      <Setter Property="Grid.ColumnSpan" Value="2"/>
+      <Setter Property="Margin" Value="0,12,0,8"/>
+      <Setter Property="HorizontalScrollBarVisibility" Value="Disabled"/>
+      <Setter Property="VerticalScrollBarVisibility" Value="Disabled"/>
+    </Style>
+    <Style Selector="Panel.viewerPlot">
+      <Setter Property="Grid.Row" Value="2"/>
+      <Setter Property="Grid.ColumnSpan" Value="2"/>
+    </Style>
+
+    <Style Selector="mobile|LoggedSessionsMobileView.wide Grid.viewerBody">
+      <Setter Property="Margin" Value="16,8,16,8"/>
+    </Style>
+    <Style Selector="mobile|LoggedSessionsMobileView.wide Grid.viewerHeader">
+      <Setter Property="Grid.Column" Value="1"/>
+      <Setter Property="Grid.ColumnSpan" Value="1"/>
+      <Setter Property="Margin" Value="12,0,0,0"/>
+    </Style>
+    <Style Selector="mobile|LoggedSessionsMobileView.wide TextBlock.viewerTitle">
+      <Setter Property="TextWrapping" Value="Wrap"/>
+      <Setter Property="MaxLines" Value="2"/>
+      <Setter Property="FontSize" Value="{DynamicResource FontSizeSubtitle}"/>
+      <Setter Property="Margin" Value="0,0,8,0"/>
+    </Style>
+    <Style Selector="mobile|LoggedSessionsMobileView.wide StackPanel.viewerActions">
+      <Setter Property="VerticalAlignment" Value="Top"/>
+    </Style>
+    <Style Selector="mobile|LoggedSessionsMobileView.wide ScrollViewer.viewerLegend">
+      <Setter Property="Grid.Row" Value="2"/>
+      <Setter Property="Grid.Column" Value="1"/>
+      <Setter Property="Grid.ColumnSpan" Value="1"/>
+      <Setter Property="Margin" Value="12,10,0,0"/>
+      <Setter Property="HorizontalScrollBarVisibility" Value="Auto"/>
+      <Setter Property="VerticalAlignment" Value="Top"/>
+    </Style>
+    <Style Selector="mobile|LoggedSessionsMobileView.wide ScrollViewer.viewerLegend WrapPanel">
+      <Setter Property="Orientation" Value="Vertical"/>
+    </Style>
+    <Style Selector="mobile|LoggedSessionsMobileView.wide Panel.viewerPlot">
+      <Setter Property="Grid.Row" Value="0"/>
+      <Setter Property="Grid.RowSpan" Value="3"/>
+      <Setter Property="Grid.ColumnSpan" Value="1"/>
+    </Style>
+  </UserControl.Styles>
+
   <Grid Background="{DynamicResource Surface}">
     <ScrollViewer>
       <StackPanel Classes="paneContent" Spacing="14" Margin="16">
@@ -61,18 +127,22 @@
           <ItemsControl.ItemTemplate>
             <DataTemplate>
               <Border Classes="listRow">
-                <Grid ColumnDefinitions="*,Auto" ClipToBounds="True">
+                <!-- Two rows: the session info, then the actions under it (review of PR #1031).
+                     With Export, Share and Delete beside the info, a narrow phone or a large text
+                     size left a chip narrower than its text, and the time and the duration were
+                     cut. Under the info, every chip has the full width of the row. -->
+                <Grid RowDefinitions="Auto,Auto" ClipToBounds="True">
                   <!-- Tap the session info to open the plot viewer. A flat transparent Button reads
                        as a row (no chrome) while giving a full-width, touch-friendly hit target;
-                       Export/Delete live in their own column so they don't trigger the viewer. -->
-                  <Button Grid.Column="0"
+                       Export/Delete live in their own row so they don't trigger the viewer. -->
+                  <Button Grid.Row="0"
                           AutomationProperties.Name="{Binding Name}"
                           Command="{Binding $parent[ItemsControl].DataContext.ViewSessionCommand}"
                           CommandParameter="{Binding}"
                           Background="Transparent" BorderThickness="0" Padding="0"
                           HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
                           Cursor="Hand" ToolTip.Tip="View logged data">
-                    <StackPanel Spacing="6" Margin="0,0,10,0">
+                    <StackPanel Spacing="6">
                       <TextBlock Text="{Binding Name}"
                                  FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold"
                                  Foreground="{DynamicResource TextPrimary}"
@@ -119,11 +189,22 @@
                       </WrapPanel>
                     </StackPanel>
                   </Button>
-                  <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6"
-                              VerticalAlignment="Center">
+                  <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="6"
+                              HorizontalAlignment="Right" Margin="0,10,0,0">
                     <Button Content="Export" Theme="{StaticResource AccentPillButton}"
                             Command="{Binding $parent[ItemsControl].DataContext.ExportSessionCommand}"
                             CommandParameter="{Binding}" MinHeight="36" />
+                    <!-- Share (#1019): the CSV to the system share sheet. An icon, like Delete, so the
+                         row keeps its width on a narrow phone. Hidden where the head registers no
+                         share sheet (desktop). -->
+                    <Button Theme="{StaticResource PillButton}"
+                            AutomationProperties.Name="Share session"
+                            Command="{Binding $parent[ItemsControl].DataContext.ShareSessionCommand}"
+                            CommandParameter="{Binding}" MinHeight="36" MinWidth="44"
+                            IsVisible="{Binding $parent[ItemsControl].DataContext.CanShare}"
+                            ToolTip.Tip="Share session">
+                      <i:Icon Value="mdi-share-variant" FontSize="16" />
+                    </Button>
                     <Button Theme="{StaticResource DangerPillButton}"
                             AutomationProperties.Name="Delete session"
                             Command="{Binding $parent[ItemsControl].DataContext.DeleteSessionCommand}"
@@ -147,8 +228,10 @@
       </StackPanel>
     </ScrollViewer>
 
-    <!-- Busy overlay -->
-    <Border IsVisible="{Binding IsBusy}" Background="{DynamicResource Scrim}">
+    <!-- Busy overlay. Above the session viewer (ZIndex 30), so a Share from the viewer shows its
+         progress (review of PR #1031); ShowBusyOverlay keeps a background reload of the list from
+         covering the viewer. Below the confirm (ZIndex 40). -->
+    <Border IsVisible="{Binding ShowBusyOverlay}" ZIndex="35" Background="{DynamicResource Scrim}">
       <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="14">
         <ProgressBar IsIndeterminate="{Binding IsBusy}" Width="200" />
         <TextBlock Text="{Binding BusyMessage}" HorizontalAlignment="Center"
@@ -160,38 +243,57 @@
          The OxyPlot theme StyleInclude is wired app-wide in App.axaml, so PlotView renders on
          mobile too; pan/zoom work by touch. -->
     <Grid IsVisible="{Binding IsViewerOpen}" ZIndex="30" Background="{DynamicResource Surface}">
-      <Grid RowDefinitions="Auto,Auto,*" Margin="16,20">
-        <!-- Header: session name + Close -->
-        <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
-          <TextBlock Grid.Column="0" Text="{Binding ViewerTitle}"
-                     FontSize="{DynamicResource FontSizeTitle}" FontWeight="Bold"
+      <Grid Classes="viewerBody" RowDefinitions="Auto,Auto,*" ColumnDefinitions="*,Auto">
+        <!-- Header: session name + Share (#1019) + Close -->
+        <Grid x:Name="ViewerHeader" Classes="viewerHeader" ColumnDefinitions="*,Auto">
+          <TextBlock Grid.Column="0" Classes="viewerTitle" Text="{Binding ViewerTitle}"
+                     FontWeight="Bold"
                      Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center"
                      TextTrimming="CharacterEllipsis" />
-          <Button Grid.Column="1" Content="Close" Theme="{StaticResource PillButton}"
-                  Command="{Binding CloseViewerCommand}" MinHeight="36" />
+          <StackPanel Grid.Column="1" Classes="viewerActions" Orientation="Horizontal" Spacing="8">
+            <Button Theme="{StaticResource PillButton}"
+                    AutomationProperties.Name="Share session"
+                    Command="{Binding ShareViewedSessionCommand}"
+                    IsVisible="{Binding CanShare}"
+                    MinHeight="36" MinWidth="44" ToolTip.Tip="Share session">
+              <i:Icon Value="mdi-share-variant" FontSize="16" />
+            </Button>
+            <Button Classes="viewerClose" Content="Close" Theme="{StaticResource PillButton}"
+                    Command="{Binding CloseViewerCommand}" MinHeight="36" />
+          </StackPanel>
         </Grid>
 
         <!-- Legend chips (name + colour swatch matching each plotted line) -->
-        <ItemsControl Grid.Row="1" ItemsSource="{Binding ViewerChannels}" Margin="0,12,0,8"
-                      IsVisible="{Binding !ViewerHasStatus}">
-          <ItemsControl.ItemsPanel>
-            <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
-          </ItemsControl.ItemsPanel>
-          <ItemsControl.ItemTemplate>
-            <DataTemplate>
-              <Border Classes="chip" Margin="0,0,6,6">
-                <StackPanel Orientation="Horizontal" Spacing="6">
-                  <Border Width="12" Height="12" CornerRadius="3"
-                          Background="{Binding Swatch}" VerticalAlignment="Center" />
-                  <TextBlock Text="{Binding Name}" VerticalAlignment="Center" />
-                </StackPanel>
-              </Border>
-            </DataTemplate>
-          </ItemsControl.ItemTemplate>
-        </ItemsControl>
+        <ScrollViewer x:Name="ViewerLegend" Classes="viewerLegend" IsVisible="{Binding !ViewerHasStatus}">
+          <ItemsControl ItemsSource="{Binding ViewerChannels}">
+            <ItemsControl.ItemsPanel>
+              <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <Border Classes="chip" Margin="0,0,6,6">
+                  <StackPanel Orientation="Horizontal" Spacing="6">
+                    <Border Width="12" Height="12" CornerRadius="3"
+                            Background="{Binding Swatch}" VerticalAlignment="Center" />
+                    <TextBlock Text="{Binding Name}" VerticalAlignment="Center" />
+                  </StackPanel>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </ScrollViewer>
 
         <!-- Plot, with a centered status/loading overlay for the loading / empty / error states -->
-        <Panel Grid.Row="2">
+        <Panel Classes="viewerPlot">
+          <!-- A failed Share from the header (review of PR #1031): the viewer covers the list's
+               status line, so it says so here, over the top of the plot. -->
+          <Border IsVisible="{Binding ViewerHasNotice}" ZIndex="1" VerticalAlignment="Top"
+                  Background="{DynamicResource SurfaceRaised}" BorderBrush="{DynamicResource StatusRed}"
+                  BorderThickness="1" CornerRadius="8" Padding="10,6" Margin="0,4,0,0">
+            <TextBlock Text="{Binding ViewerNotice}" TextWrapping="Wrap"
+                       FontSize="{DynamicResource FontSizeCaption}"
+                       Foreground="{DynamicResource TextPrimary}" />
+          </Border>
           <oxy:PlotView Model="{Binding SessionPlotModel}" Background="Transparent"
                         IsVisible="{Binding !ViewerHasStatus}" />
           <StackPanel IsVisible="{Binding ViewerHasStatus}" Spacing="12"

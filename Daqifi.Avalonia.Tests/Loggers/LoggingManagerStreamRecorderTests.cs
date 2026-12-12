@@ -1,6 +1,7 @@
 using System.Reflection;
 using Daqifi.Avalonia.Views;
 using Daqifi.Desktop.Channel;
+using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Models;
 using Microsoft.EntityFrameworkCore;
@@ -59,7 +60,9 @@ public sealed class LoggingManagerStreamRecorderTests : IDisposable
     private LoggingManagerStreamRecorder Recorder(TimeSpan commitWait) =>
         new(() => _manager, () => _contexts, _ => _writer, commitWait);
 
-    private void Sample(double value) =>
+    /// <summary>One whole frame: the sample, then the device message that ends the frame (#1037).</summary>
+    private void Sample(double value)
+    {
         _manager.HandleChannelUpdate(_channel, new DataSample
         {
             Value = value,
@@ -70,6 +73,8 @@ public sealed class LoggingManagerStreamRecorderTests : IDisposable
             Color = "#FF0000",
             Type = ChannelType.Analog,
         });
+        _manager.HandleDeviceMessage(_channel, new DeviceMessage { DeviceName = "Nq1", DeviceSerialNo = Serial });
+    }
 
     [Fact]
     public async Task Stop_is_not_confirmed_until_the_paused_writer_commits_the_samples()

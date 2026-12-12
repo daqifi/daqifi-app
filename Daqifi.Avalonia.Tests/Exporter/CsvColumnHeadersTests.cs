@@ -232,8 +232,10 @@ public sealed class CsvColumnHeadersTests : IDisposable
             string.Join(delimiter,
                 timeHeader,
                 "AI0 (V)",
-                "DIO0 (0/1)",
-                CsvExporter.EscapeField("Light, sensor [AI5] (V)", delimiter)),
+                // In its hardware place (#1038): AI5, an analog input, before the digital DIO0,
+                // whatever its name.
+                CsvExporter.EscapeField("Light, sensor [AI5] (V)", delimiter),
+                "DIO0 (0/1)"),
             lines[0]);
         Assert.StartsWith("2026-12-05T08:44:50.0000000-07:00" + delimiter, lines[1], StringComparison.Ordinal);
 

@@ -3,6 +3,7 @@ using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Daqifi.Avalonia.Services;
 using Daqifi.Desktop.Common;
@@ -83,7 +84,7 @@ public partial class MobileShellView : UserControl
         _renderTimer.Tick += (_, _) =>
         {
             var viewModel = ViewModel;
-            if (!viewModel.IsStreaming) { return; }
+            if (!viewModel.IsStreaming) { PulseRecDot(recording: false); return; }
             viewModel.PollActiveSamples();
             _trace?.Tick(Stopwatch.GetTimestamp(), Plot.RenderCount, Plot.LastRenderMs);
             var now = Environment.TickCount64;
@@ -92,8 +93,10 @@ public partial class MobileShellView : UserControl
             _trace?.Requested();
             Plot.SampleCount = viewModel.TotalSamples;
             // Every sample is plotted at its device time (#799), so points are one sample apart.
-            Plot.PointPeriod = 1.0 / Math.Max(1, viewModel.SampleRate);
+            Plot.PointPeriod = viewModel.PlotPointPeriod;
             Plot.InvalidateVisual();
+            // In the same tick as the plot, so the dot changes only in frames the plot draws anyway.
+            PulseRecDot(viewModel.IsRecording);
         };
 
         // Back on Android's main screen destroys the activity but not the process, and Avalonia
@@ -103,7 +106,64 @@ public partial class MobileShellView : UserControl
             create: static () => new MobileShellViewModel(),
             bind: Bind,
             startPolling: _renderTimer.Start,
-            stopPolling: _renderTimer.Stop);
+            stopPolling: _renderTimer.Stop,
+            // A recording that the detach stopped says so on the next open (#1015).
+            replaced: OnViewModelReplaced);
+    }
+
+    /// <summary>
+    /// Raised, bubbling, on the next open when closing the app stopped a recording (#1015 review).
+    /// The result shows on Live Graph, and the app can reopen on another tab, so
+    /// <see cref="MobileMainView"/> handles the event and shows Live Graph.
+    /// </summary>
+    public static readonly RoutedEvent<RoutedEventArgs> RecordingStoppedByCloseEvent =
+        RoutedEvent.Register<MobileShellView, RoutedEventArgs>(
+            "RecordingStoppedByClose", RoutingStrategies.Bubble);
+
+    private void OnViewModelReplaced(MobileShellViewModel previous, MobileShellViewModel next)
+    {
+        if (!previous.RecordingStoppedByDispose) { return; }
+        _ = next.ShowWhyTheRecordingStoppedAsync(previous);
+        RaiseEvent(new RoutedEventArgs(RecordingStoppedByCloseEvent));
+    }
+
+    /// <summary>One fade of the REC dot, full to dim or dim to full, in milliseconds.</summary>
+    private const long RecPulseFadeMs = 900;
+
+    /// <summary>The REC dot's opacity at the dim end of a fade.</summary>
+    private const double RecPulseDimOpacity = 0.2;
+
+    /// <summary>When the REC dot started to pulse, in <see cref="Environment.TickCount64"/> ms; null when no recording runs.</summary>
+    private long? _recPulseStartMs;
+
+    /// <summary>
+    /// The REC dot's opacity <paramref name="elapsedMs"/> into a recording: a linear fade from 1 to
+    /// 0.2 in 0.9 s, and back. This is the look of the infinite animation it replaces (#1017).
+    /// </summary>
+    internal static double RecPulseOpacity(long elapsedMs)
+    {
+        var position = (double)(elapsedMs % (2 * RecPulseFadeMs)) / RecPulseFadeMs;
+        var fade = position <= 1 ? position : 2 - position;
+        return 1 - fade * (1 - RecPulseDimOpacity);
+    }
+
+    /// <summary>
+    /// Pulses the REC dot while a recording runs. The render timer calls this only when the plot
+    /// redraws, so the dot adds no frames of its own (#1017). The animation that did this before
+    /// asked for a new frame on every display refresh, so a recording drew the whole screen at
+    /// about 75 fps on a 90 Hz phone, against about 10 fps for a stream without a recording.
+    /// </summary>
+    private void PulseRecDot(bool recording)
+    {
+        if (!recording)
+        {
+            _recPulseStartMs = null;
+            RecDot.Opacity = 1;
+            return;
+        }
+        var now = Environment.TickCount64;
+        _recPulseStartMs ??= now;
+        RecDot.Opacity = RecPulseOpacity(now - _recPulseStartMs.Value);
     }
 
     /// <summary>

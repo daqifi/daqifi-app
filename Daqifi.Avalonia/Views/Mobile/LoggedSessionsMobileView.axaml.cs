@@ -1,5 +1,8 @@
 using System.Threading.Tasks;
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using Daqifi.Desktop.Exporter;
 
@@ -11,6 +14,13 @@ public partial class LoggedSessionsMobileView : UserControl
     {
         InitializeComponent();
         DataContextChanged += (_, _) => WireResolver();
+
+        // Where the last tap went up, for the iPad share popover (#1019). Tunnel + handledEventsToo:
+        // the Share button handles the release itself, and this must still see it.
+        AddHandler(PointerReleasedEvent, (_, e) =>
+        {
+            if (TopLevel.GetTopLevel(this) is { } top) { _lastTap = e.GetPosition(top); }
+        }, RoutingStrategies.Tunnel, handledEventsToo: true);
 
         // Detach fires only when the shell reassigns the content host (Storage → Channels/Profiles);
         // release the viewer + pending confirm immediately on that path. The IsVisible-only exit paths
@@ -26,6 +36,25 @@ public partial class LoggedSessionsMobileView : UserControl
         };
     }
 
+    /// <summary>
+    /// Sets the "wide" class in landscape, the same test <see cref="MobileMainView"/> uses for its
+    /// side rail. The styles in the markup then give the session plot the full height (#1021).
+    /// </summary>
+    protected override void OnSizeChanged(SizeChangedEventArgs e)
+    {
+        base.OnSizeChanged(e);
+        var wide = IsWide(e.NewSize);
+        Classes.Set("wide", wide);
+        // The title and the chips can take as much of the width as the Live Graph's side legend
+        // (#982), and the plot keeps the rest; chips that need more scroll sideways. An Auto grid
+        // column measures its cells with no width limit, so the limit goes on the cells.
+        var sideColumn = wide ? e.NewSize.Width * LivePlot.MaximumSideLegendShare : double.PositiveInfinity;
+        ViewerHeader.MaxWidth = sideColumn;
+        ViewerLegend.MaxWidth = sideColumn;
+    }
+
+    internal static bool IsWide(Size size) => size.Width > size.Height;
+
     // The VM owns the export logic but not the platform picker; the view (which has
     // the TopLevel) supplies the resolvers via StorageProvider — the same
     // cross-platform pickers the desktop loggers use. A single session exports to a
@@ -37,8 +66,11 @@ public partial class LoggedSessionsMobileView : UserControl
         {
             vm.SaveFileResolver = SaveFileAsync;
             vm.SaveFolderResolver = SaveFolderAsync;
+            vm.ShareAnchorResolver = () => _lastTap is { } tap ? new Rect(tap, new Size(1, 1)) : null;
         }
     }
+
+    private Point? _lastTap;
 
     // Both resolvers return the storage ITEM, never TryGetLocalPath(): on Android every pick
     // is a content:// URI with no path, and the old path-only resolvers returned null for it,

@@ -114,6 +114,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         // Static, so this subscription outlives the view-model unless Dispose runs — which it
         // does when MobileShellView is detached (ViewAttachmentLifetime, #763).
         MobileUsbConnector.AvailabilityChanged += OnUsbAvailabilityChanged;
+        // Static as well; Dispose unsubscribes (#1018).
+        BackgroundActivityStatus.StopRequested += StopRunFromNotification;
         PrefillManualEndpointFromRecentDevice();
     }
 
@@ -261,7 +263,26 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(StreamButtonText))]
     [NotifyPropertyChangedFor(nameof(ShowRecordStyle))]
+    [NotifyPropertyChangedFor(nameof(ShowStopToChangeRateHint))]
     private bool _isRecording;
+
+    /// <summary>
+    /// One line beside the rate picker while streaming, when the start lowered the rate the user
+    /// set (#980): the device lowers its rate to what its enabled channels can sustain. Empty
+    /// otherwise. Beside the picker, not in <see cref="Status"/>, because a landscape stream hides
+    /// the status, and the picker still shows the rate that was asked for. It takes the place of
+    /// the "Stop recording" hint, so the rate row does not grow: on a short landscape screen one
+    /// more line took all the height of the traces (review of PR #1010).
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowStopToChangeRateHint))]
+    private string _rateNotice = "";
+
+    /// <summary>
+    /// The "Stop recording to change the rate" hint beside the rate picker: while recording, unless
+    /// <see cref="RateNotice"/> takes its place.
+    /// </summary>
+    public bool ShowStopToChangeRateHint => IsRecording && string.IsNullOrEmpty(RateNotice);
 
     /// <summary>
     /// What the last recording produced: the saved session, or why nothing was saved. Shown as a
@@ -351,6 +372,16 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     // Rolling per-channel buffers the LivePlot renders. Each one is drawn in its
     // channel's OWN colour — see SeriesColorArgb.
     public ObservableCollection<ChannelSeries> Series { get; } = [];
+
+    /// <summary>
+    /// The time between two samples of the stream, in seconds: the sample period of the plot's
+    /// gap rule (#799). It comes from the rate the device streams at, not from the picker. The
+    /// start can lower the rate to what the enabled channels can sustain (#980), and the picker
+    /// keeps the rate that was asked for. With 22000 Hz asked and 3518 Hz streamed, the gap rule
+    /// found a gap between every two samples, and the plot drew no trace (#1024).
+    /// </summary>
+    public double PlotPointPeriod => 1.0 / Math.Max(1, _connected?.StreamingFrequency ?? SampleRate);
+
     /// <summary>
     /// The seconds of data the live plot holds (#799). Every sample is plotted now, so the series
     /// capacity follows the rate: 3,000 points at 100 Hz, the same 30 s window the 20 Hz poll gave
@@ -1519,6 +1550,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     private async Task StartDeviceAsync(AbstractStreamingDevice device, int rate, int channelCount)
     {
         IsStartingStream = true;
+        RateNotice = "";
         // One message while the device starts, in place of the idle "tap Start" (review of PR #891).
         Status = IsRecording ? "Starting the recording…" : "Starting the stream…";
         Exception? failure;
@@ -1573,6 +1605,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         }
 
         EndStartRateWrite(device, rate);
+        _runChannelCount = channelCount;
         IsStreaming = device.IsStreaming;
         if (!IsStreaming)
         {
@@ -1597,6 +1630,9 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         Status = IsStreaming
             ? $"{(IsRecording ? "Recording" : "Streaming")} {CountOf(channelCount, "channel")} @ {device.StreamingFrequency} Hz"
             : "Device did not enter streaming.";
+        RateNotice = IsStreaming && device.StreamingFrequency < rate
+            ? $"Limited to {device.StreamingFrequency} Hz by these channels."
+            : "";
     }
 
     /// <summary>
@@ -1668,11 +1704,24 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             return;
         }
 
+        _runChannelCount = channelCount;
         IsLoggingToDevice = device.IsLoggingToSdCard;
         Status = IsLoggingToDevice
-            ? $"Logging {CountOf(channelCount, "channel")} @ {device.StreamingFrequency} Hz to the device's SD card."
+            ? WithLoweredRate(
+                $"Logging {CountOf(channelCount, "channel")} @ {device.StreamingFrequency} Hz to the device's SD card.",
+                device, rate)
             : "The device did not start the log.";
     }
+
+    /// <summary>
+    /// <paramref name="status"/>, and when the device started at a lower rate than
+    /// <paramref name="requestedRate"/>, a sentence that says so (#980). The device lowers its rate
+    /// during the start to what its enabled channels can sustain.
+    /// </summary>
+    private static string WithLoweredRate(string status, AbstractStreamingDevice device, int requestedRate) =>
+        device.StreamingFrequency < requestedRate
+            ? $"{status.TrimEnd('.')}. {AbstractStreamingDevice.DescribeLoweredRate(requestedRate, device.StreamingFrequency)}"
+            : status;
 
     /// <summary>
     /// Stop while the device logs to its SD card (#628). A refused stop keeps the log on screen,
@@ -2214,6 +2263,69 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         HandleConnectionLost(afterPause ? "sent no data after the app came back from the background" : null);
     }
 
+    // The channels of the run on now, for the notification (#1018). Set when a stream or an SD log
+    // starts, as the status line is.
+    private int _runChannelCount;
+    private BackgroundActivityKind _activityKind;
+    private DateTimeOffset _activitySince;
+    private long _activityRunId;
+
+    /// <summary>
+    /// What the phone does now, for the notification outside the app (#1018). The same flags the
+    /// stream button reads, so the notification cannot say more than the screen does.
+    /// </summary>
+    internal BackgroundActivity BackgroundActivity => _activityKind switch
+    {
+        BackgroundActivityKind.None => BackgroundActivity.None,
+        BackgroundActivityKind.Connected => new(_activityKind, ConnectedDeviceName, 0, 0, _activitySince, _activityRunId),
+        _ => new(_activityKind, ConnectedDeviceName, _runChannelCount, _connected?.StreamingFrequency ?? 0, _activitySince, _activityRunId),
+    };
+
+    private BackgroundActivityKind ActivityKindNow =>
+        _disposed || !IsConnected || _connected is null ? BackgroundActivityKind.None
+        : IsLoggingToDevice ? BackgroundActivityKind.LoggingToDevice
+        : !IsStreaming ? BackgroundActivityKind.Connected
+        : IsRecording ? BackgroundActivityKind.Recording
+        : BackgroundActivityKind.Streaming;
+
+    protected override void OnPropertyChanged(PropertyChangedEventArgs e)
+    {
+        base.OnPropertyChanged(e);
+        switch (e.PropertyName)
+        {
+            case nameof(IsConnected):
+            case nameof(IsStreaming):
+            case nameof(IsRecording):
+            case nameof(IsLoggingToDevice):
+            case nameof(ConnectedDeviceName):
+                var kind = ActivityKindNow;
+                if (kind != _activityKind)
+                {
+                    _activityKind = kind;
+                    _activitySince = DateTimeOffset.Now;
+                    _activityRunId = BackgroundActivity.NextRunId();
+                }
+                BackgroundActivityStatus.Publish(BackgroundActivity);
+                break;
+        }
+    }
+
+    /// <summary>
+    /// Stop in the notification (#1018): the same path as the Stop button, so a recording is saved.
+    /// Only the run the notification showed is stopped (<paramref name="runId"/>). A late tap after
+    /// that run ended must not start a new run, which a plain toggle would do, and must not end a
+    /// later run either (review of PR #1025). Checked in the posted callback, so a callback still
+    /// queued while the user stops and starts again is checked against the new run.
+    /// </summary>
+    internal void StopRunFromNotification(long runId) => PostToUiThread(() =>
+    {
+        if (_disposed || IsStartingStream) { return; }
+        var shown = BackgroundActivity;
+        if (!shown.IsRunning || shown.RunId != runId) { return; }
+        AppLogger.Instance.AddBreadcrumb("ui", "Tapped Stop in the notification");
+        StreamToggle();
+    });
+
     private void StopStream()
     {
         try { _connected?.StopStreaming(); }
@@ -2342,14 +2454,61 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             : $"{name} {reason}. {_reconnectHint}";
     }
 
+    /// <summary>
+    /// True when this view model was disposed while it recorded (#1015). The stop of the stream in
+    /// <see cref="Dispose"/> closes the recording, but this view model is no longer on screen, so
+    /// its outcome banner is not seen. See <see cref="ShowWhyTheRecordingStoppedAsync"/>.
+    /// </summary>
+    internal bool RecordingStoppedByDispose { get; private set; }
+
+    /// <summary>The text in front of the outcome of a recording that stopped because the app closed.</summary>
+    internal const string AppClosedRecordingPrefix = "The app was closed, so the recording stopped.";
+
+    /// <summary>
+    /// Shows, on the shell that replaces <paramref name="previous"/>, why its recording stopped and
+    /// what it saved (#1015).
+    /// </summary>
+    /// <remarks>
+    /// Android destroys the activity when the user swipes the app away in Recents. The stream view
+    /// then disposes its view model, which stops the stream, ends the recording and disconnects
+    /// (#763). The process stays alive, and the next open attaches the same view with a new view
+    /// model. Before this, that new view model showed the disconnected start screen and nothing
+    /// told the user that the recording had stopped or where it was saved. The banner says
+    /// "saving" until <paramref name="previous"/> has its result, then shows that result. A stream
+    /// that the user starts before then owns the banner, as with any recording result.
+    /// </remarks>
+    internal async Task ShowWhyTheRecordingStoppedAsync(MobileShellViewModel previous)
+    {
+        if (!previous.RecordingStoppedByDispose) { return; }
+        var generation = _recordingGeneration;
+        RecordingSaved = false;
+        IsSavingRecording = true;
+        RecordingOutcome = $"{AppClosedRecordingPrefix} Saving the recording…";
+
+        await previous.RecordingSaveTask;
+
+        // Each stream start advances the generation and clears the banner: that stream owns it now.
+        if (generation != _recordingGeneration) { return; }
+        IsSavingRecording = false;
+        RecordingSaved = previous.RecordingSaved;
+        RecordingOutcome = $"{AppClosedRecordingPrefix} {previous.RecordingOutcome}";
+    }
+
     public void Dispose()
     {
         // First, so a connect that completes during or after this teardown is released, not adopted
         // (see AdoptConnectedDevice).
         _disposed = true;
+        if (IsRecording) { RecordingStoppedByDispose = true; }
         MobileUsbConnector.AvailabilityChanged -= OnUsbAvailabilityChanged;
+        BackgroundActivityStatus.StopRequested -= StopRunFromNotification;
         if (IsScanning) { StopScan(); }
         if (IsStreaming) { StopStream(); }
+        // A recording opens before the device streams, so a dispose during the start finds it open
+        // with IsStreaming still false, and StopStream did not end it. End it here, so that
+        // RecordingSaveTask is this recording's save when the next shell reads it (#1015 review).
+        // The start's own EndRecording then does nothing: EndRecording is idempotent.
+        EndRecording();
         // Unconditional backstop: StopStream only runs when the shell still believes it is
         // streaming, and a subscription that outlives this view-model would keep a channel —
         // and through it the device — reachable.
@@ -2499,18 +2658,19 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     }
 
     /// <summary>
-    /// The second line of the connected device bar: the address (IP for WiFi, "USB" for OTG) and
-    /// the firmware version, as far as the device has reported them. The address is left out when
-    /// the bar's first line already is the address (a device that has not reported a name or a
-    /// serial), so it shows once (#796).
+    /// The second line of the connected device bar: the firmware version and the address (IP for
+    /// WiFi, "USB" for OTG), as far as the device has reported them. The firmware is first, so that
+    /// a line too long for a phone cuts the address, not the firmware (#1020). The address is left
+    /// out when the bar's first line already is the address (a device that has not reported a name
+    /// or a serial), so it shows once (#796).
     /// </summary>
     internal static string DescribeConnection(AbstractStreamingDevice device)
     {
         var parts = new List<string>(2);
-        var address = device.ConnectionType == ConnectionType.Usb ? "USB" : device.IpAddress;
-        if (!string.IsNullOrWhiteSpace(address) && address != device.ShortLabel) { parts.Add(address); }
         var firmware = device.Metadata.FirmwareVersion;
         if (!string.IsNullOrWhiteSpace(firmware)) { parts.Add($"FW {firmware}"); }
+        var address = device.ConnectionType == ConnectionType.Usb ? "USB" : device.IpAddress;
+        if (!string.IsNullOrWhiteSpace(address) && address != device.ShortLabel) { parts.Add(address); }
         return parts.Count == 0 ? "Connected" : string.Join("  •  ", parts);
     }
 }

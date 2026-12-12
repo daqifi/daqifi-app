@@ -348,6 +348,27 @@ public sealed class ProfileActivationTests : IDisposable
     }
 
     /// <summary>
+    /// Issue #1038: the new-profile drawer lists the channels of a device in hardware order, and the
+    /// profile keeps that order, also for a renamed channel. Sorted by name, "Alpha" (AI10) came
+    /// before "Zeta" (AI2).
+    /// </summary>
+    [Fact]
+    public void The_new_profile_drawer_lists_a_renamed_channel_in_its_hardware_place()
+    {
+        var device = Connect("PROFILE-ORDER", channelCount: 12);
+        device.DataChannels.Single(c => c.Index == 2).Name = "Zeta";
+        device.DataChannels.Single(c => c.Index == 10).Name = "Alpha";
+
+        _pane.OpenNewDrawerCommand.Execute(null);
+        var item = _pane.NewDeviceItems.Single(d => ReferenceEquals(d.Device, device));
+        item.IsSelected = true;
+
+        Assert.Equal(
+            ["AI0", "AI1", "Zeta", "AI3", "AI4", "AI5", "AI6", "AI7", "AI8", "AI9", "Alpha", "AI11"],
+            item.ChannelItems.Select(c => c.Channel.Name));
+    }
+
+    /// <summary>
     /// The new-profile drawer: choose one connected device and some of its channels, and save.
     /// Every other device stays unchosen.
     /// </summary>

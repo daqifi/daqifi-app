@@ -70,6 +70,8 @@ public partial class MobileMainView : UserControl
         AddHandler(TappedEvent, OnTapped, RoutingStrategies.Bubble, handledEventsToo: true);
         // DEVICE LOGS with no device: its button goes to the connect controls on Live Graph (#819).
         AddHandler(Mobile.DeviceLogsMobileView.ConnectDeviceRequestedEvent, (_, _) => ShowStream());
+        // Closing the app stopped a recording: its result is on Live Graph (#1015 review).
+        AddHandler(MobileShellView.RecordingStoppedByCloseEvent, (_, _) => ShowStream());
     }
 
     /// <summary>

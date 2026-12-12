@@ -95,6 +95,56 @@ public sealed class SessionRecordedRateTests : IDisposable
         shell.IsRecording = true;
 
         AssertSessionRate(1000, "1 kHz");
+        Assert.Empty(shell.NotificationList);
+    }
+
+    /// <summary>
+    /// The issue's second check: the start that lowers the rate shows one notice in the bell, and it
+    /// names both rates. Before, only the log file said so.
+    /// </summary>
+    [Fact]
+    public void A_lowered_rate_gives_one_notice_that_names_both_rates()
+    {
+        LowersTheRateWhenItStarts();
+        var shell = Shell();
+
+        shell.IsRecording = true;
+
+        var notice = Assert.Single(shell.NotificationList);
+        Assert.Equal(
+            $"{_device.ShortLabel}: The 22 kHz you set is too fast for the enabled channels, so the device runs at 3.52 kHz.",
+            notice.Message);
+        // Owned by the device, so the bell drops it when the device disconnects.
+        Assert.Equal(_device.DeviceSerialNo, notice.DeviceSerialNo);
+        Assert.Equal(1, shell.NotificationCount);
+    }
+
+    /// <summary>A preview is lowered the same way, and says so the same way.</summary>
+    [Fact]
+    public void A_preview_at_a_lowered_rate_gives_the_notice_too()
+    {
+        LowersTheRateWhenItStarts();
+        var shell = Shell();
+
+        shell.StartLiveViewCommand.Execute(null);
+
+        Assert.True(shell.IsPreviewing, "Arrangement: START did not start a preview.");
+        Assert.Contains("so the device runs at 3.52 kHz.", Assert.Single(shell.NotificationList).Message);
+    }
+
+    /// <summary>The same lowering at the next start does not add a second notice.</summary>
+    [Fact]
+    public void The_same_lowering_again_does_not_add_a_second_notice()
+    {
+        LowersTheRateWhenItStarts();
+        var shell = Shell();
+        shell.IsRecording = true;
+        shell.IsLogging = false;
+
+        _device.StreamingFrequency = RequestedHz;
+        shell.IsRecording = true;
+
+        Assert.Single(shell.NotificationList);
     }
 
     /// <summary>

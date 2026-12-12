@@ -145,6 +145,17 @@
 			<Setter Property="Margin" Value="0,6,0,6"/>
 			<Setter Property="MinWidth" Value="180"/>
 		</Style>
+		<!-- The lowered-rate notice beside the rate picker (#980) wraps in portrait, where there is
+		     height to spare, and is one line in landscape at any text size: a second line there takes
+		     the height of the traces (review of PR #1010). In styles, not on the TextBlock: a local
+		     TextWrapping would beat the landscape setter. -->
+		<Style Selector="TextBlock.rateNotice">
+			<Setter Property="TextWrapping" Value="Wrap"/>
+		</Style>
+		<Style Selector="views|MobileShellView.wide TextBlock.rateNotice">
+			<Setter Property="TextWrapping" Value="NoWrap"/>
+			<Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+		</Style>
 		<Style Selector="views|MobileShellView.wide Border.shellRoot.streaming Panel.plotArea">
 			<Setter Property="MinHeight" Value="120"/>
 			<Setter Property="Margin" Value="0"/>
@@ -170,6 +181,15 @@
 			<Setter Property="Grid.ColumnSpan" Value="2"/>
 			<Setter Property="Margin" Value="0,2,0,0"/>
 			<Setter Property="FontSize" Value="{DynamicResource FontSizeFootnote}"/>
+		</Style>
+		<!-- The device name can take two lines (#1020), but not in the low device row of a phone in
+		     landscape while it streams: a second line there took the last of the traces' height on
+		     a short screen (#1020 review). The ellipsis is the last resort there. -->
+		<Style Selector="TextBlock.deviceName">
+			<Setter Property="MaxLines" Value="2"/>
+		</Style>
+		<Style Selector="views|MobileShellView.wide Border.shellRoot.streaming TextBlock.deviceName">
+			<Setter Property="MaxLines" Value="1"/>
 		</Style>
 		<Style Selector="views|MobileShellView.wide Border.shellRoot.streaming views|LivePlot">
 			<Setter Property="LegendAtSide" Value="True"/>
@@ -197,21 +217,6 @@
 		</Style>
 		<Style Selector="Border.recordOutcome.saved">
 			<Setter Property="BorderBrush" Value="{DynamicResource StatusGreen}"/>
-		</Style>
-
-		<!-- The REC dot pulses only while a recording runs: the class, not IsVisible, starts and
-		     stops the animation, so a hidden badge costs no frames. -->
-		<Style Selector="Ellipse.recDot.live">
-			<Style.Animations>
-				<Animation Duration="0:0:0.9" IterationCount="Infinite" PlaybackDirection="Alternate">
-					<KeyFrame Cue="0%">
-						<Setter Property="Opacity" Value="1"/>
-					</KeyFrame>
-					<KeyFrame Cue="100%">
-						<Setter Property="Opacity" Value="0.2"/>
-					</KeyFrame>
-				</Animation>
-			</Style.Animations>
 		</Style>
 	</UserControl.Styles>
 
@@ -299,10 +304,15 @@
 							<Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
 								<Ellipse Grid.Column="0" Width="10" Height="10" VerticalAlignment="Center"
 								         Fill="{DynamicResource StatusGreen}" />
+								<!-- The name has priority (#1020). It is in the UI font, which is narrower than
+								     mono, and with large text it goes on to a second line; the ellipsis is
+								     the last resort. The detail line starts with the firmware, so that the
+								     address is what an ellipsis cuts. -->
 								<StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-									<TextBlock Text="{Binding ConnectedDeviceName}" Classes="mono"
+									<TextBlock Classes="deviceName" Text="{Binding ConnectedDeviceName}"
 									           FontSize="{DynamicResource FontSizeSubtitle}" FontWeight="SemiBold"
 									           Foreground="{DynamicResource TextPrimary}"
+									           TextWrapping="Wrap"
 									           TextTrimming="CharacterEllipsis" />
 									<TextBlock Text="{Binding ConnectedDeviceDetail}"
 									           FontSize="{DynamicResource FontSizeCaption}"
@@ -313,11 +323,13 @@
 								        Foreground="{DynamicResource TextTertiary}" />
 							</Grid>
 						</Button>
+						<!-- Sentence case and the pill's own padding, so that the pill leaves the device
+						     name more width (#1020). -->
 						<Button Grid.Column="1" Theme="{StaticResource DangerPillButton}"
-						        Content="DISCONNECT"
+						        Content="Disconnect"
 						        AutomationProperties.Name="Disconnect"
 						        Command="{Binding DisconnectCommand}"
-						        MinHeight="44" Padding="18,0" VerticalAlignment="Center"
+						        MinHeight="44" Padding="14,0" VerticalAlignment="Center"
 						        FontSize="{DynamicResource FontSizeSmall}" />
 					</Grid>
 				</Border>
@@ -359,9 +371,18 @@
 					          SelectedItem="{Binding SampleRate}"
 					          IsEnabled="{Binding !IsRecording}" />
 					<TextBlock Classes="rateHint" Text="Stop recording to change the rate."
-					           IsVisible="{Binding IsRecording}"
+					           IsVisible="{Binding ShowStopToChangeRateHint}"
 					           VerticalAlignment="Center" TextWrapping="Wrap"
 					           Foreground="{DynamicResource TextTertiary}" />
+					<!-- The rate the device runs at when the start lowered the one picked (#980), in the
+					     place of the hint above, so the row does not grow. Not in the status, because a
+					     landscape stream hides the status. One line in landscape (see the "rateNotice"
+					     styles): a second line there took the height of the traces (review of PR #1010). -->
+					<TextBlock x:Name="RateNoticeText" Classes="rateHint rateNotice"
+					           Text="{Binding RateNotice}"
+					           IsVisible="{Binding RateNotice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+					           VerticalAlignment="Center"
+					           Foreground="{DynamicResource StatusAmber}" />
 				</Grid>
 				</Grid>
 
@@ -444,7 +465,9 @@
 							<ComboBox Grid.Column="1" MinWidth="90" HorizontalAlignment="Left"
 							          ItemsSource="{Binding AvailableRates}"
 							          SelectedItem="{Binding SampleRate}" />
-							<Button Grid.Column="2" Content="All" Theme="{StaticResource AccentPillButton}"
+							<!-- Neutral, like None: an accent All looked selected when only some of the
+							     channels were (#1020). -->
+							<Button Grid.Column="2" Content="All" Theme="{StaticResource PillButton}"
 							        Command="{Binding SelectAllChannelsCommand}" Margin="0,0,6,0" />
 							<Button Grid.Column="3" Content="None" Theme="{StaticResource PillButton}"
 							        Command="{Binding SelectNoChannelsCommand}" />
@@ -494,7 +517,9 @@
 				        BorderBrush="{DynamicResource StatusRed}" BorderThickness="1"
 				        CornerRadius="10" Padding="9,3">
 					<StackPanel Orientation="Horizontal" Spacing="6">
-						<Ellipse Classes="recDot" Classes.live="{Binding IsRecording}"
+						<!-- The dot pulses from the view's render timer, not from an animation: an infinite
+						     animation drew the whole screen on every display refresh, ~75 fps (#1017). -->
+						<Ellipse x:Name="RecDot"
 						         Width="8" Height="8" VerticalAlignment="Center"
 						         Fill="{DynamicResource StatusRed}" />
 						<TextBlock Text="REC" VerticalAlignment="Center"
