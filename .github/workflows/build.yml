@@ -553,6 +553,8 @@ jobs:
               "legend-chip-trim": [("LOGGED-LEGEND", "trim")],
               "first-live-trace": [("LIVE-FIRST", "works"), ("LIVE-FIRST", "start"), ("LIVE-FIRST", "choose")],
           }
+          # The shell drawer shares this populated session list with the pane's own checks.
+          required["session-list-keys"].append(("LOGGED-KEYS", "drawer-focus"))
           root = pathlib.Path(sys.argv[1])
           failed = False
           for state, wanted in required.items():
