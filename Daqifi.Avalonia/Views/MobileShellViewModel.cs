@@ -17,6 +17,7 @@ using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Device.WiFiDevice;
 using Daqifi.Desktop.Models;
 using Daqifi.Desktop.ViewModels;
+using static Daqifi.Desktop.Channel.StreamedInputs;
 using ChannelType = Daqifi.Core.Channel.ChannelType;
 // Disambiguates our logger's level enum from the Sentry.BreadcrumbLevel that the
 // Sentry package brings into scope globally.
@@ -494,14 +495,6 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// live as it does on replay.
     /// </para>
     /// </remarks>
-    /// <summary>
-    /// An input the device streams while it is active: an analog input, or a digital input (the
-    /// Channels tab's DIGITAL IN shelf: not an output, not driving PWM).
-    /// </summary>
-    private static bool IsStreamedInput(IChannel channel) =>
-        !channel.IsOutput
-        && (channel.Type == ChannelType.Analog || (channel.Type == ChannelType.Digital && !channel.IsPwmEnabled));
-
     internal static uint SeriesColorArgb(IChannel channel) =>
         channel.ChannelColorBrush is ISolidColorBrush solid
             ? solid.Color.ToUInt32()

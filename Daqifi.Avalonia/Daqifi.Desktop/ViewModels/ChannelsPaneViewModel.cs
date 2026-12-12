@@ -96,7 +96,11 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
     [ObservableProperty] private int _totalDigitalInCount;
     [ObservableProperty] private int _activeDigitalOutCount;
     [ObservableProperty] private int _totalDigitalOutCount;
-    [ObservableProperty] private int _totalActive;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ActiveChannelSummary))]
+    private int _totalActive;
+
+    public string ActiveChannelSummary => TotalActive == 1 ? "1 CHANNEL ACTIVE" : $"{TotalActive} CHANNELS ACTIVE";
 
     [ObservableProperty] private IChannel? _selectedChannel;
 
