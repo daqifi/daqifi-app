@@ -257,6 +257,9 @@ public sealed class ChannelRenameDuringLoggingTests : IDisposable
                 {
                     channel.ActiveSample = new DataSample(_device, channel, timestamp, Ai0Reading);
                 }
+
+                // The frame's device message ends the frame, as the device sends it (#1037).
+                _manager.HandleDeviceMessage(_device, new DeviceMessage { DeviceName = DeviceName });
             }
 
             var result = await recorder.StopAsync().WaitAsync(TimeSpan.FromSeconds(60));
