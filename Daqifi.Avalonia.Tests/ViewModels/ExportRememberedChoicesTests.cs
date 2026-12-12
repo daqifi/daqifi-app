@@ -58,6 +58,55 @@ public sealed class ExportRememberedChoicesTests : IDisposable
         return viewModel;
     }
 
+    [Theory]
+    [InlineData("Scope run 1?.csv")]
+    [InlineData("Scope: pass 2.csv")]
+    [InlineData("Data|run 3.csv")]
+    [InlineData("NUL.csv")]
+    public void The_path_box_respects_the_current_os_and_keeps_legal_unix_names(string file)
+    {
+        using var dialog = OpenSingle(SeedSession("Scope"));
+        dialog.ExportFilePath = Path.Combine(_documents, file);
+
+        Assert.Equal(OperatingSystem.IsWindows(), dialog.ExportLocationError is not null);
+        Assert.Equal(!OperatingSystem.IsWindows(), dialog.ExportLoggingSessionsCommand.CanExecute(null));
+        Assert.Equal(OperatingSystem.IsWindows() ? "Scope.csv" : file, dialog.ExportFilePickerOptions().SuggestedFileName);
+    }
+
+    [Theory]
+    [InlineData(@"C:\Lab results\Scope run 1.csv")]
+    [InlineData(@"\\server\share\Lab results\Scope run 1.csv")]
+    [InlineData(@"\\?\C:\Lab results\Scope run 1.csv")]
+    [InlineData("/tmp/Lab results/Scope run 1.csv")]
+    public void Drive_and_unc_prefixes_are_not_part_of_the_file_name(string path) =>
+        Assert.Null(ExportFileNamer.DestinationNameError(path));
+
+    [Fact]
+    public async Task Correcting_the_name_clears_the_error_and_enables_export()
+    {
+        using var dialog = OpenSingle(SeedSession("Scope"));
+        var updates = 0;
+        dialog.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(dialog.ExportLocationError)) { updates++; }
+        };
+
+        dialog.ExportFilePath = Path.Combine(_documents, "Scope\0.csv");
+        Assert.Contains("control characters", dialog.ExportLocationError);
+        Assert.False(dialog.ExportLoggingSessionsCommand.CanExecute(null));
+        await dialog.ExportLoggingSessionsCommand.ExecuteAsync(null);
+        Assert.False(dialog.IsExportComplete);
+        Assert.False(dialog.IsExporting);
+
+        dialog.ExportFilePath = Path.Combine(_documents, "Scope run 1.csv");
+        Assert.Null(dialog.ExportLocationError);
+        Assert.True(dialog.ExportLoggingSessionsCommand.CanExecute(null));
+        Assert.Equal(2, updates);
+        await dialog.ExportLoggingSessionsCommand.ExecuteAsync(null);
+        Assert.True(dialog.ExportSucceeded);
+        Assert.True(File.Exists(dialog.ExportFilePath));
+    }
+
     [Fact]
     public void With_nothing_remembered_a_single_session_opens_on_its_csv_in_the_fallback_folder()
     {
