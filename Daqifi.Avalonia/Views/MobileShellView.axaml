@@ -148,21 +148,6 @@
 		<Style Selector="Border.recordOutcome.saved">
 			<Setter Property="BorderBrush" Value="{DynamicResource StatusGreen}"/>
 		</Style>
-
-		<!-- The REC dot pulses only while a recording runs: the class, not IsVisible, starts and
-		     stops the animation, so a hidden badge costs no frames. -->
-		<Style Selector="Ellipse.recDot.live">
-			<Style.Animations>
-				<Animation Duration="0:0:0.9" IterationCount="Infinite" PlaybackDirection="Alternate">
-					<KeyFrame Cue="0%">
-						<Setter Property="Opacity" Value="1"/>
-					</KeyFrame>
-					<KeyFrame Cue="100%">
-						<Setter Property="Opacity" Value="0.2"/>
-					</KeyFrame>
-				</Animation>
-			</Style.Animations>
-		</Style>
 	</UserControl.Styles>
 
 	<Panel>
@@ -444,7 +429,9 @@
 				        BorderBrush="{DynamicResource StatusRed}" BorderThickness="1"
 				        CornerRadius="10" Padding="9,3">
 					<StackPanel Orientation="Horizontal" Spacing="6">
-						<Ellipse Classes="recDot" Classes.live="{Binding IsRecording}"
+						<!-- The dot pulses from the view's render timer, not from an animation: an infinite
+						     animation drew the whole screen on every display refresh, ~75 fps (#1017). -->
+						<Ellipse x:Name="RecDot"
 						         Width="8" Height="8" VerticalAlignment="Center"
 						         Fill="{DynamicResource StatusRed}" />
 						<TextBlock Text="REC" VerticalAlignment="Center"
