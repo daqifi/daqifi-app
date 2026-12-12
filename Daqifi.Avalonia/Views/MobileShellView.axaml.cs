@@ -4,7 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Threading;
 using Daqifi.Desktop.Common;
-using Daqifi.Desktop.Loggers;
+using Daqifi.Desktop.Logger;
 
 namespace Daqifi.Avalonia.Views;
 

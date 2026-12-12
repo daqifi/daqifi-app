@@ -1,5 +1,5 @@
 using Daqifi.Avalonia.Views;
-using Daqifi.Desktop.Loggers;
+using Daqifi.Desktop.Logger;
 using Xunit;
 
 namespace Daqifi.Avalonia.Tests.Views;
