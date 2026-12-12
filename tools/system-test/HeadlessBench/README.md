@@ -128,11 +128,12 @@ dotnet run --project tools/system-test/HeadlessBench/HeadlessBench.csproj --no-r
   --scripted sessions-500 --out "/tmp/headlessbench-t1-$(date +%Y%m%d-%H%M%S)"
 ```
 
-Thirteen states, one matrix row each. `--port` is not used and no serial port is opened, so these
+Fourteen states, one matrix row each. `--port` is not used and no serial port is opened, so these
 are the only rows that can run on a machine with no hardware attached:
 
 | state | row | what it fabricates | what it checks |
 | --- | --- | --- | --- |
+| `profile-names` | `PROFILE-NAMES` | four profiles, two differing only by the final digit | #1074 checks the desktop rows at 1260, 860 and 720 px, full tooltips and accessible names, keyboard settings and cancellation, and the phone edit heading at 360 px. Captures `profile-names-<width>`, `profile-drawer` and `profile-mobile`. |
 | `sessions-500` | `LOGGED-LIST` | 500 persisted sessions, one sample each, `SampleCount` NULL | all 500 reach the Logged Data pane's own `SessionList`, keep their exact names and their metadata, and get their counts backfilled |
 | `session-10h` | `LOGGED-PLOT` | one session, 108 000 samples at 3 Hz across ten hours | the Logged Data pane plots it and the drawn range covers all ten hours. The plot view is hidden before the load (the empty state shows) and shown after it (#616) |
 | `export-readonly` | `EXPORT-FAIL` | one 600-sample session, plus a `chmod 555` destination | the export fails with the *classified* message and leaves the destination empty — measured against a control export to a writable folder in the same run |

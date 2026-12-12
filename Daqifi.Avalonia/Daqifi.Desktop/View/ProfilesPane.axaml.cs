@@ -5,6 +5,8 @@
 
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Threading;
 using Daqifi.Desktop.ViewModels;
 
 namespace Daqifi.Desktop.View;
@@ -22,6 +24,38 @@ public partial class ProfilesPane : UserControl
     public ProfilesPane()
     {
         InitializeComponent();
+        TrackOverlayFocus(ProfileDrawer, () => EditProfileName.IsEffectivelyVisible ? EditProfileName : CreateProfileName);
+        TrackOverlayFocus(ProfileConfirmation, () => ProfileCancel);
+    }
+
+    // Enter on the gear must not leave keyboard focus (and its focus ring) on the tile
+    // underneath the drawer. A nested confirmation returns to the drawer on Cancel.
+    private void TrackOverlayFocus(Grid overlay, Func<Control> initialFocus)
+    {
+        Control? previous = null;
+        overlay.PropertyChanged += (_, e) =>
+        {
+            if (e.Property != IsVisibleProperty || !IsLoaded) { return; }
+            var opening = overlay.IsVisible;
+            var restore = previous;
+            previous = opening ? TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() as Control : null;
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (!IsEffectivelyVisible || opening != overlay.IsVisible
+                    || (overlay == ProfileDrawer && ProfileConfirmation.IsVisible)) { return; }
+                if (opening)
+                {
+                    var target = initialFocus();
+                    target.Focus();
+                    // Show the distinguishing suffix of a long name without changing the edit.
+                    if (target is TextBox box) { box.CaretIndex = box.Text?.Length ?? 0; }
+                }
+                else if (restore is { IsEffectivelyVisible: true, IsEffectivelyEnabled: true })
+                {
+                    restore.Focus(NavigationMethod.Tab);
+                }
+            }, DispatcherPriority.Loaded);
+        };
     }
 
     // On attach, not on Loaded as upstream does: Loaded runs below Render, so the pane was

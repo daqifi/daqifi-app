@@ -1211,7 +1211,7 @@ internal static partial class HeadlessBench
         [StateSessions500, StateSession10H, StateExportReadonly, StateSdEmpty, StateDropMidStream,
          StateDisconnectMidStream, StateModeChangeMidSession, StateNameRefused, StatePlotIngest,
          StateSessionNameBox, StateSessionIdReuse, StateSessionListKeys, StateLegendChipTrim,
-         StateFirstLiveTrace];
+         StateFirstLiveTrace, StateProfileNames];
 
     /// <summary>Serial number the two device states give their <see cref="ScriptedDevice"/>. It
     /// reaches the UI — the drop notification names the device by it — so the rows assert against
@@ -1269,7 +1269,7 @@ internal static partial class HeadlessBench
         // The two device states have nothing to seed: their double is a ScriptedDevice, and the
         // database they do touch (drop-mid-stream opens a real logging session) is the one the app
         // creates and migrates for itself at boot, under <out>/appdata.
-        if (_scripted is StateNameRefused) { return; }
+        if (_scripted is StateNameRefused or StateProfileNames) { return; }
         if (_scripted is StateSdEmpty or StateDropMidStream or StateDisconnectMidStream
             or StateModeChangeMidSession or StatePlotIngest or StateFirstLiveTrace) { return; }
 
@@ -1404,6 +1404,7 @@ internal static partial class HeadlessBench
             case StateDropMidStream: UiProbe = (1, "CONN-LOST"); RunDropMidStreamRow(main, shell); break;
             case StateDisconnectMidStream: UiProbe = (1, "CONN-DISC"); RunDisconnectMidStreamRow(main, shell); break;
             case StateModeChangeMidSession: UiProbe = (1, "LOG-MODE"); RunModeChangeMidSessionRow(main, shell); break;
+            case StateProfileNames: UiProbe = (1, "PROFILE-NAMES"); RunProfileNames(main, shell); break;
             case StatePlotIngest: UiProbe = (1, "GRAPH-INGEST"); RunPlotIngestRow(main, shell); break;
             case StateSessionNameBox: UiProbe = (1, "LOGGED-NAME"); RunSessionNameBoxRow(main, shell); break;
             case StateSessionIdReuse: UiProbe = (1, "LOGGED-DEL"); RunSessionIdReuseRow(main, shell); break;
