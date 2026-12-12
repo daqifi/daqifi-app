@@ -370,6 +370,16 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     // Rolling per-channel buffers the LivePlot renders. Each one is drawn in its
     // channel's OWN colour — see SeriesColorArgb.
     public ObservableCollection<ChannelSeries> Series { get; } = [];
+
+    /// <summary>
+    /// The time between two samples of the stream, in seconds: the sample period of the plot's
+    /// gap rule (#799). It comes from the rate the device streams at, not from the picker. The
+    /// start can lower the rate to what the enabled channels can sustain (#980), and the picker
+    /// keeps the rate that was asked for. With 22000 Hz asked and 3518 Hz streamed, the gap rule
+    /// found a gap between every two samples, and the plot drew no trace (#1024).
+    /// </summary>
+    public double PlotPointPeriod => 1.0 / Math.Max(1, _connected?.StreamingFrequency ?? SampleRate);
+
     /// <summary>
     /// The seconds of data the live plot holds (#799). Every sample is plotted now, so the series
     /// capacity follows the rate: 3,000 points at 100 Hz, the same 30 s window the 20 Hz poll gave
