@@ -578,6 +578,124 @@ internal static class AvaloniaCapture
         Resize(host, 384, 800);
     }
 
+    // ---- Mobile: the device bar shows the whole device name and the firmware (#1020) ----
+    //
+    // On a Galaxy A16 (384 dp wide) the bar cut "Nyquist 1 E898" and the firmware at the normal
+    // text size, and kept six letters of the name at 1.3x. A unit test cannot measure text, so this
+    // check poses a connected device on the real shell at 384 x 800 and reads the two lines at 1.0x
+    // and 1.3x text. The name must never be cut (at 1.3x it can take two lines), and the detail line
+    // must not be cut at 1.0x. At 1.3x the detail line can lose the end of the address: the firmware
+    // is first. It saves no screen, and it puts the view model and the text size back.
+    private static void CheckDeviceBarNamesFit(MobileMainView mobile, Window host)
+    {
+        const string name = "device-bar-names-fit";
+        var shell = mobile.FindControl<MobileShellView>("StreamView");
+        if (shell?.DataContext is not MobileShellViewModel vm)
+        {
+            _failed = true;
+            Console.WriteLine($"[FAIL] {name}: no StreamView view model");
+            return;
+        }
+
+        static bool Cut(TextBlock? block) => block is null || block.TextLayout.TextLines.Any(l => l.HasCollapsed);
+        Resize(host, 384, 800);
+        vm.ConnectedDeviceName = "Nyquist 1 E898";
+        vm.ConnectedDeviceDetail = "FW 3.9.1  •  192.168.1.30";
+        vm.IsConnected = true;
+        var ok = true;
+        var seen = new List<string>();
+        try
+        {
+            foreach (var scale in new[] { 1.0, 1.3 })
+            {
+                Daqifi.Avalonia.Services.FontScale.ApplyToApplication(scale);
+                Pump();
+                var shown = shell.GetVisualDescendants().OfType<TextBlock>().Where(b => b.IsEffectivelyVisible).ToList();
+                var nameCut = Cut(shown.FirstOrDefault(b => b.Text == vm.ConnectedDeviceName));
+                var detailCut = Cut(shown.FirstOrDefault(b => b.Text == vm.ConnectedDeviceDetail));
+                ok &= !nameCut && (scale > 1.0 || !detailCut);
+                seen.Add(string.Create(CultureInfo.InvariantCulture,
+                    $"{scale:0.0}x name {(nameCut ? "cut" : "whole")}, detail {(detailCut ? "cut" : "whole")}"));
+            }
+        }
+        finally
+        {
+            Daqifi.Avalonia.Services.FontScale.ApplyToApplication(1.0);
+            vm.IsConnected = false;
+            vm.ConnectedDeviceName = "";
+            vm.ConnectedDeviceDetail = "";
+            Pump();
+        }
+
+        if (!ok) { _failed = true; }
+        Console.WriteLine($"[{(ok ? "OK" : "FAIL")}]{(ok ? "  " : "")} {name} 384x800: {string.Join("; ", seen)} " +
+                          "(the name must be whole; the detail must be whole at 1.0x)");
+    }
+
+    // ---- Mobile: a 16-channel legend at 1.3x text leaves room for the traces (#1020 review) ----
+    //
+    // The legend does not cut a short channel name (#1020), so it can use fewer, wider columns.
+    // Two cases then took all of the plot's height, and LivePlot drew no trace: a device name on two
+    // lines in the device row at 640 x 360, and a six-character name ("PWMOUT") at 360 x 740, which
+    // made one column of 16 rows. This check streams 16 seeded channels (AI0 to AI15) on the real
+    // shell at 1.3x text at the A16's 384 x 800 and at 640 x 360, then renames AI15 to PWMOUT at
+    // 360 x 740, and reads LivePlot.TracesHeight. In that order, because the legend's column width
+    // only grows while one series list is shown. It saves no screen, and it puts the view model,
+    // the text size and the window size back.
+    private static void CheckLegendKeepsTraces(MobileMainView mobile, Window host)
+    {
+        const string name = "legend-keeps-traces";
+        var shell = mobile.FindControl<MobileShellView>("StreamView");
+        var plot = shell?.FindControl<LivePlot>("Plot");
+        if (shell?.DataContext is not MobileShellViewModel vm || plot is null)
+        {
+            _failed = true;
+            Console.WriteLine($"[FAIL] {name}: no StreamView view model or no Plot");
+            return;
+        }
+
+        vm.ConnectedDeviceName = "Nyquist 1 E898";
+        vm.ConnectedDeviceDetail = "FW 3.9.1  •  192.168.1.30";
+        vm.IsConnected = true;
+        static ChannelSeries Seeded(string channel, int i)
+        {
+            var series = new ChannelSeries(channel, 0xFF1976D2, 100);
+            for (var k = 0; k < 100; k++) { series.Append(i + Math.Sin(k * 0.1), k * 0.01); }
+            return series;
+        }
+        for (var i = 0; i < 16; i++) { vm.Series.Add(Seeded($"AI{i}", i)); }
+        vm.IsStreaming = true;
+        var ok = true;
+        var seen = new List<string>();
+        try
+        {
+            Daqifi.Avalonia.Services.FontScale.ApplyToApplication(1.3);
+            foreach (var (width, height) in new[] { (384, 800), (640, 360), (360, 740) })
+            {
+                if (width == 360) { vm.Series[15] = Seeded("PWMOUT", 15); }
+                Resize(host, width, height);
+                Encode(host);   // renders the plot once at this size, which sets TracesHeight
+                ok &= plot.TracesHeight >= 1;
+                seen.Add(string.Create(CultureInfo.InvariantCulture,
+                    $"{width}x{height}{(width == 360 ? " (PWMOUT)" : "")} {plot.TracesHeight:0} px"));
+            }
+        }
+        finally
+        {
+            Daqifi.Avalonia.Services.FontScale.ApplyToApplication(1.0);
+            vm.IsStreaming = false;
+            vm.Series.Clear();
+            vm.IsConnected = false;
+            vm.ConnectedDeviceName = "";
+            vm.ConnectedDeviceDetail = "";
+            Resize(host, 384, 800);
+        }
+
+        if (!ok) { _failed = true; }
+        Console.WriteLine($"[{(ok ? "OK" : "FAIL")}]{(ok ? "  " : "")} {name} at 1.3x, 16 channels: traces " +
+                          $"{string.Join(", ", seen)} (each must be at least 1 px)");
+    }
+
     // ---- Mobile: the landscape rate row follows an in-place text-size change (#982 review) ----
     //
     // While streaming in landscape, the rate picker sits in the device row only when the row is
@@ -749,6 +867,8 @@ internal static class AvaloniaCapture
         Resize(host, 384, 800);
         Capture("mobile-portrait-1-stream", host);
         CheckIpRowHoldsStill(mobile, host);
+        CheckDeviceBarNamesFit(mobile, host);
+        CheckLegendKeepsTraces(mobile, host);
         if (NavClick(mobile, "NavChannels")) { Capture("mobile-portrait-2-channels", host); }
         if (NavClick(mobile, "NavStorage"))  { Capture("mobile-portrait-3-storage", host, StorageLoaded(mobile)); }
         if (NavClick(mobile, "NavProfiles")) { Capture("mobile-portrait-4-profiles", host); }

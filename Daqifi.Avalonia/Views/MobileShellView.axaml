@@ -171,6 +171,15 @@
 			<Setter Property="Margin" Value="0,2,0,0"/>
 			<Setter Property="FontSize" Value="{DynamicResource FontSizeFootnote}"/>
 		</Style>
+		<!-- The device name can take two lines (#1020), but not in the low device row of a phone in
+		     landscape while it streams: a second line there took the last of the traces' height on
+		     a short screen (#1020 review). The ellipsis is the last resort there. -->
+		<Style Selector="TextBlock.deviceName">
+			<Setter Property="MaxLines" Value="2"/>
+		</Style>
+		<Style Selector="views|MobileShellView.wide Border.shellRoot.streaming TextBlock.deviceName">
+			<Setter Property="MaxLines" Value="1"/>
+		</Style>
 		<Style Selector="views|MobileShellView.wide Border.shellRoot.streaming views|LivePlot">
 			<Setter Property="LegendAtSide" Value="True"/>
 		</Style>
@@ -299,10 +308,15 @@
 							<Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
 								<Ellipse Grid.Column="0" Width="10" Height="10" VerticalAlignment="Center"
 								         Fill="{DynamicResource StatusGreen}" />
+								<!-- The name has priority (#1020). It is in the UI font, which is narrower than
+								     mono, and with large text it goes on to a second line; the ellipsis is
+								     the last resort. The detail line starts with the firmware, so that the
+								     address is what an ellipsis cuts. -->
 								<StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-									<TextBlock Text="{Binding ConnectedDeviceName}" Classes="mono"
+									<TextBlock Classes="deviceName" Text="{Binding ConnectedDeviceName}"
 									           FontSize="{DynamicResource FontSizeSubtitle}" FontWeight="SemiBold"
 									           Foreground="{DynamicResource TextPrimary}"
+									           TextWrapping="Wrap"
 									           TextTrimming="CharacterEllipsis" />
 									<TextBlock Text="{Binding ConnectedDeviceDetail}"
 									           FontSize="{DynamicResource FontSizeCaption}"
@@ -313,11 +327,13 @@
 								        Foreground="{DynamicResource TextTertiary}" />
 							</Grid>
 						</Button>
+						<!-- Sentence case and the pill's own padding, so that the pill leaves the device
+						     name more width (#1020). -->
 						<Button Grid.Column="1" Theme="{StaticResource DangerPillButton}"
-						        Content="DISCONNECT"
+						        Content="Disconnect"
 						        AutomationProperties.Name="Disconnect"
 						        Command="{Binding DisconnectCommand}"
-						        MinHeight="44" Padding="18,0" VerticalAlignment="Center"
+						        MinHeight="44" Padding="14,0" VerticalAlignment="Center"
 						        FontSize="{DynamicResource FontSizeSmall}" />
 					</Grid>
 				</Border>
@@ -444,7 +460,9 @@
 							<ComboBox Grid.Column="1" MinWidth="90" HorizontalAlignment="Left"
 							          ItemsSource="{Binding AvailableRates}"
 							          SelectedItem="{Binding SampleRate}" />
-							<Button Grid.Column="2" Content="All" Theme="{StaticResource AccentPillButton}"
+							<!-- Neutral, like None: an accent All looked selected when only some of the
+							     channels were (#1020). -->
+							<Button Grid.Column="2" Content="All" Theme="{StaticResource PillButton}"
 							        Command="{Binding SelectAllChannelsCommand}" Margin="0,0,6,0" />
 							<Button Grid.Column="3" Content="None" Theme="{StaticResource PillButton}"
 							        Command="{Binding SelectNoChannelsCommand}" />

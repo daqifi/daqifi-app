@@ -83,7 +83,7 @@ public sealed class MobileShellDisconnectTests : IDisposable
         _device.AdoptInto(_shell);
 
         Assert.Equal("Nyquist 1 E898", _shell.ConnectedDeviceName);
-        Assert.Equal("192.168.4.1  •  FW 3.9.0", _shell.ConnectedDeviceDetail);
+        Assert.Equal("FW 3.9.0  •  192.168.4.1", _shell.ConnectedDeviceDetail);
 
         _shell.DisconnectCommand.Execute(null);
 
@@ -106,7 +106,7 @@ public sealed class MobileShellDisconnectTests : IDisposable
         board.AdoptInto(_shell);
 
         Assert.Equal("Nyquist 1 E898", _shell.ConnectedDeviceName);
-        Assert.Equal("192.168.4.50  •  FW 3.9.1", _shell.ConnectedDeviceDetail);
+        Assert.Equal("FW 3.9.1  •  192.168.4.50", _shell.ConnectedDeviceDetail);
         Assert.StartsWith("Connected: Nyquist 1 E898  •", _shell.Status, StringComparison.Ordinal);
     }
 
@@ -137,7 +137,7 @@ public sealed class MobileShellDisconnectTests : IDisposable
         _device.FriendlyName = "Kiln";
 
         Assert.Equal("Kiln", _shell.ConnectedDeviceName);
-        Assert.Equal("192.168.4.1  •  FW 3.9.0", _shell.ConnectedDeviceDetail);
+        Assert.Equal("FW 3.9.0  •  192.168.4.1", _shell.ConnectedDeviceDetail);
     }
 
     [Fact]
@@ -397,7 +397,7 @@ public sealed class MobileShellDisconnectTests : IDisposable
     [Fact]
     public void A_USB_device_bar_says_USB_instead_of_an_address() =>
         Assert.Equal(
-            "USB  •  FW 3.9.0",
+            "FW 3.9.0  •  USB",
             MobileShellViewModel.DescribeConnection(new UsbShellDevice { DeviceVersion = "3.9.0", DeviceSerialNo = Serial }));
 
     [Fact]
