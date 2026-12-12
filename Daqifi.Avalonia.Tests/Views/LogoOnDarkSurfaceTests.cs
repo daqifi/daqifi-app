@@ -11,8 +11,9 @@ namespace Daqifi.Avalonia.Tests.Views;
 /// <c>Images/DAQiFi.png</c> has near-black "DAQIFI" lettering. The migration window draws on the dark
 /// <c>Surface</c>, where that lettering cannot be read, so it shows <c>Images/DAQiFi-light.png</c>
 /// (made from <c>DAQiFi.png</c> by <c>tools/logo/make_light_logo.py</c>). The splash is transparent
-/// and draws over the user's wallpaper: it keeps the original logo, and a soft light outline gives
-/// the lettering its edge on a dark wallpaper. Neither window is in the capture sweep, so a change
+/// and draws over the user's desktop: its markup shows the original logo with a tight light rim,
+/// and on a dark desktop <c>SplashWindow.MatchBackdrop</c> swaps in the light-lettered logo with a
+/// dark rim. Neither window is in the capture sweep, so a change
 /// to either would show in no baseline; these tests name it.
 /// </para>
 ///
@@ -38,8 +39,9 @@ public class LogoOnDarkSurfaceTests
     }
 
     /// <summary>
-    /// The splash is the logo alone over the wallpaper, as upstream's WPF splash: a transparent
-    /// window, no panel, and a light drop shadow that outlines the near-black lettering.
+    /// The splash is the logo alone over the desktop, as upstream's WPF splash: a transparent
+    /// window, no panel, and a tight light rim that outlines the near-black lettering. The image is
+    /// named, because <c>MatchBackdrop</c> swaps its source and rim on a dark desktop.
     /// </summary>
     [Fact]
     public void The_splash_floats_the_outlined_logo_over_the_desktop()
@@ -51,10 +53,20 @@ public class LogoOnDarkSurfaceTests
         Assert.Equal("Transparent", window.Attribute("Background")?.Value);
         Assert.Equal(XName.Get("Image", AvaloniaNamespace), image.Name);
         Assert.Equal(DarkLogo, image.Attribute("Source")?.Value);
+        Assert.Equal("Logo", image.Attribute(XName.Get("Name", "http://schemas.microsoft.com/winfx/2006/xaml"))?.Value);
 
-        var shadow = Assert.Single(image.Descendants(XName.Get("DropShadowEffect", AvaloniaNamespace)));
-        Assert.Equal("#5A6068", shadow.Attribute("Color")?.Value);
-        Assert.Equal("12", shadow.Attribute("BlurRadius")?.Value);
+        var rim = Assert.Single(image.Descendants(XName.Get("DropShadowEffect", AvaloniaNamespace)));
+        Assert.Equal("#C9D1DA", rim.Attribute("Color")?.Value);
+        Assert.Equal("4", rim.Attribute("BlurRadius")?.Value);
+        Assert.Equal("0.85", rim.Attribute("Opacity")?.Value);
+    }
+
+    /// <summary>On a dark desktop the splash swaps in the light-lettered logo, so it must exist.</summary>
+    [Fact]
+    public void The_splash_swaps_in_the_light_lettered_logo()
+    {
+        Assert.Equal(LightLogo, Daqifi.Desktop.View.SplashWindow.LIGHT_LETTERED_LOGO);
+        Assert.True(File.Exists(Path.Combine(BindingFacts.RepoRoot(), ImagesDirectory, "DAQiFi-light.png")));
     }
 
     /// <summary>
