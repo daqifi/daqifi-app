@@ -380,6 +380,71 @@ public sealed class MobileShellWiFiDiscoveryTests : IDisposable
         Assert.Equal("Scan stopped — no devices found.", _shell.Status);
     }
 
+    // #1087. Hold the UI posting until the connection has failed, just as a late
+    // device or the 30 s timeout can arrive immediately after a refused tap.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_late_reply_or_empty_timeout_preserves_the_refusal_until_a_new_scan(bool reply)
+    {
+        var posted = new Queue<Action>();
+        _shell.PostToUiThread = action => { lock (posted) { posted.Enqueue(action); } };
+        _shell.CreateWifiFinder = () => new ScriptedFinder(_ => reply ? Board : null);
+        if (!reply) { _shell.WifiSweepLimit = TimeSpan.FromMilliseconds(200); }
+        _shell.ScanCommand.Execute(null);
+        Assert.True(WaitUntil(() => { lock (posted) { return posted.Count > 0; } }));
+
+        var port = MobileShellConnectFailureTests.ClosedLoopbackPort();
+        _shell.ManualIp = IPAddress.Loopback.ToString();
+        _shell.ManualPort = port.ToString();
+        await _shell.ManualConnectCommand.ExecuteAsync(null);
+        var refusal = _shell.Status;
+        Assert.Contains("connection refused", refusal, StringComparison.Ordinal);
+        Assert.True(_shell.IsScanning);
+
+        RunPosted(posted);
+        Assert.Equal(refusal, _shell.Status);
+        Assert.Equal(reply, _shell.IsScanning);
+        if (reply)
+        {
+            Assert.Single(_shell.Devices);
+            _shell.ScanCommand.Execute(null);
+        }
+        _shell.ScanCommand.Execute(null);
+        Assert.Equal(MobileShellViewModel.ScanningStatus, _shell.Status);
+    }
+
+    [Fact]
+    public async Task Stopping_and_restarting_discovery_during_a_connect_keeps_its_progress()
+    {
+        _shell.CreateWifiFinder = () => new ScriptedFinder(_ => null);
+        _shell.ManualIp = IPAddress.Loopback.ToString();
+        _shell.ManualPort = MobileShellConnectFailureTests.ClosedLoopbackPort().ToString();
+        _shell.ScanCommand.Execute(null);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        PendingDeviceReleases.Process.Add(_shell.ManualIp, release.Task);
+        var pending = _shell.ManualConnectCommand.ExecuteAsync(null);
+        try
+        {
+            var progress = _shell.Status;
+            Assert.StartsWith("Connecting to", progress, StringComparison.Ordinal);
+            _shell.ScanCommand.Execute(null);
+            Assert.False(_shell.IsScanning);
+            Assert.Equal(progress, _shell.Status);
+            _shell.ScanCommand.Execute(null);
+            Assert.True(_shell.IsScanning);
+            Assert.Equal(progress, _shell.Status);
+            _shell.StopScanForBackground();
+            Assert.Equal(progress, _shell.Status);
+        }
+        finally
+        {
+            release.TrySetResult();
+            await pending.WaitAsync(Wait);
+        }
+        Assert.Contains("connection refused", _shell.Status, StringComparison.Ordinal);
+    }
+
     private static void RunPosted(Queue<Action> posted)
     {
         while (true)
