@@ -31,7 +31,7 @@ internal static partial class HeadlessBench
         var vm = main.GetVisualDescendants().OfType<Control>().Select(c => c.DataContext)
             .OfType<ProfilesPaneViewModel>().First();
         const string prefix = "Nyquist USB bench • 500 Hz • pressure, temperature and motion, afternoon calibration run — sensor bank ";
-        var names = new[] { prefix + "1", prefix + "2", "Bench", new string('W', 220) };
+        var names = new[] { prefix + "1", prefix + "2", "Bench", new string('W', 400) };
         foreach (var name in names)
         {
             vm.Profiles.Add(new Profile { Name = name, ProfileId = Guid.NewGuid(), CreatedOn = DateTime.Today, Devices = [] });
