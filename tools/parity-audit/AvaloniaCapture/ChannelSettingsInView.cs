@@ -101,6 +101,26 @@ internal static partial class AvaloniaCapture
         // The user scrolls the tile on screen before the tap.
         gear.BringIntoView();
         Pump();
+        // #1089: selection can lock while the user is already at the end of the list.
+        // The reason stays on screen, the settings gear works and Stop restores selection.
+        foreach (var locked in new[] { true, false })
+        {
+            vm.IsSelectionLocked = locked;
+            Pump();
+            var notice = Find<TextBlock>(view, "SelectionLockNotice");
+            var toggle = Find<Button>(tile, "ChannelTile");
+            var noticeMatches = locked
+                ? notice is not null && notice.Text == vm.SelectionLockedText && OutsideWindow(notice, host) is null
+                : notice is null;
+            if (!noticeMatches || tile.Opacity != 1 || toggle is null
+                || toggle.IsEffectivelyEnabled == locked || !gear.IsEffectivelyEnabled)
+            {
+                _failed = true;
+                Console.WriteLine($"[FAIL] {name} {label}: tile opacity, selection controls or notice with lock at {locked}");
+            }
+        }
+        gear.BringIntoView();
+        Pump();
         var listOffset = list.Offset;
         gear.Focus();
 
