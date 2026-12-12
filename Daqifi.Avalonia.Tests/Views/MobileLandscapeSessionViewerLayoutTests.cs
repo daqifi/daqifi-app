@@ -83,7 +83,7 @@ public class MobileLandscapeSessionViewerLayoutTests
     [InlineData("TextBlock", "viewerTitle", "TextWrapping")]
     [InlineData("TextBlock", "viewerTitle", "MaxLines")]
     [InlineData("TextBlock", "viewerTitle", "Margin")]
-    [InlineData("Button", "viewerClose", "VerticalAlignment")]
+    [InlineData("StackPanel", "viewerActions", "VerticalAlignment")]
     [InlineData("ScrollViewer", "viewerLegend", "Grid.Row")]
     [InlineData("ScrollViewer", "viewerLegend", "Grid.Column")]
     [InlineData("ScrollViewer", "viewerLegend", "Grid.ColumnSpan")]
