@@ -9,7 +9,6 @@ using System.Xml;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using Daqifi.Core.Export;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Device;
@@ -519,7 +518,8 @@ public partial class ProfilesPaneViewModel : ObservableObject
 
         if (deviceItem.IsSelected)
         {
-            foreach (var ch in deviceItem.Device.DataChannels.OrderBy(c => c.Name, ChannelNameComparer.Default))
+            // By hardware place, not by name, as the Channels pane (#1038).
+            foreach (var ch in ChannelOrder.ByHardwarePlace(deviceItem.Device.DataChannels.ToList()))
             {
                 var channelItem = new NewProfileChannelItem { Channel = ch };
                 channelItem.PropertyChanged += OnNewChannelItemPropertyChanged;
@@ -1338,7 +1338,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
                 DeviceSerialNo = device.DeviceSerialNo,
                 MacAddress = device.MacAddress,
                 SamplingFrequency = device.StreamingFrequency,
-                Channels = device.DataChannels
+                Channels = ChannelOrder.ByHardwarePlace(device.DataChannels.ToList())
                     .Where(c => c.IsActive)
                     .Select(c => new ProfileChannel
                     {
