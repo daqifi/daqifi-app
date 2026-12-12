@@ -76,7 +76,7 @@ public sealed class MobileShellConnectFailureTests : IDisposable
         Assert.False(_shell.IsConnected);
         Assert.Equal(
             $"Could not connect to 127.0.0.1:{port} — connection refused. " +
-            "Make sure that the phone and the device are on the same WiFi network.",
+            "Make sure that both devices are on the same WiFi network.",
             _shell.Status);
         Assert.DoesNotContain("log", _shell.Status, StringComparison.OrdinalIgnoreCase);
     }

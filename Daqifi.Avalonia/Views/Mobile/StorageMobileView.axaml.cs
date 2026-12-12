@@ -37,7 +37,7 @@ public partial class StorageMobileView : UserControl
     }
 
     /// <summary>
-    /// On a phone in landscape the ON THIS PHONE / ON THE DEVICE strip took height that the session
+    /// In landscape the storage strip took height that the session
     /// plot needs (#1021). It is hidden while the viewer shows a session on a wide pane; Close and
     /// Back bring it back. The test uses this pane's own size, which hiding the strip does not
     /// change, so the strip cannot hide and show again in a loop.

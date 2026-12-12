@@ -507,7 +507,7 @@
 								         HorizontalAlignment="Center" VerticalAlignment="Center" />
 							</Border>
 							<StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
-								<TextBlock Text="Record on this phone" TextWrapping="Wrap"
+								<TextBlock Text="Record in this app" TextWrapping="Wrap"
 								           FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold"
 								           Foreground="{DynamicResource TextPrimary}" />
 								<TextBlock Text="Keep every sample as a session to plot and export."
@@ -515,7 +515,7 @@
 								           Foreground="{DynamicResource TextTertiary}" TextWrapping="Wrap" />
 							</StackPanel>
 							<ToggleSwitch Grid.Column="2" IsChecked="{Binding RecordStream}"
-							              AutomationProperties.Name="Record on this phone"
+							              AutomationProperties.Name="Record in this app"
 							              OnContent="" OffContent="" MinWidth="0"
 							              VerticalAlignment="Center" />
 						</Grid>

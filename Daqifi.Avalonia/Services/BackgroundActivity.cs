@@ -72,7 +72,7 @@ public sealed record BackgroundActivity(
     {
         BackgroundActivityKind.Connected => "Not streaming. Tap to open DAQiFi.",
         BackgroundActivityKind.Recording when WaitingForFirstSample => $"{Device} · {Run}",
-        BackgroundActivityKind.Recording => $"{Run} · saved on this phone",
+        BackgroundActivityKind.Recording => $"{Run} · saved in this app",
         BackgroundActivityKind.Streaming or BackgroundActivityKind.LoggingToDevice => Run,
         _ => "",
     };

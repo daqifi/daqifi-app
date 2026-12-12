@@ -389,7 +389,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
 
     /// <summary>What the plot card says while the device logs to its SD card (#628).</summary>
     internal const string LoggingToDeviceDetail =
-        "The device writes every sample to its SD card. Stop the log, then download it from Logged Data, ON THE DEVICE.";
+        "The device writes every sample to its SD card. Stop the log, then download it from Logged Data, DAQiFi SD CARD.";
 
     /// <summary>
     /// The stream button turns record-red when the tap starts a recording, and while one runs.
@@ -904,8 +904,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
                     if (!ReferenceEquals(_cts, cts)) { return; }
                     EndScanSweep();
                     ReportScanStatus(Devices.Count == 0
-                        ? "No DAQiFi device found on this WiFi network. Make sure that the phone " +
-                          "and the device are on the same network, or connect by IP."
+                        ? "No DAQiFi device found on this WiFi network. Make sure that both devices " +
+                          "are on the same network, or connect by IP."
                         : $"Scan finished — {CountOf(Devices.Count, "device")} found — tap one to connect.");
                     AppLogger.Instance.AddBreadcrumb(
                         "discovery", $"Discovery reached its time limit — {Devices.Count} device(s) found");
@@ -1179,7 +1179,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
                 AppLogger.Instance.AddBreadcrumb(
                     "device", $"Connect refused by {label}: {reason}", BreadcrumbLevel.Warning);
                 Status = $"Could not connect to {label} — {reason}. " +
-                         "Make sure that the phone and the device are on the same WiFi network.";
+                         "Make sure that both devices are on the same WiFi network.";
             }
         }
         catch (Exception ex)
@@ -1832,7 +1832,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         // DEVICE LOGS lists the card again, so the new log shows (#780).
         StreamingStopped?.Invoke();
         Status = failure == null
-            ? "Logging stopped. To get the log, open Logged Data, ON THE DEVICE."
+            ? "Logging stopped. To get the log, open Logged Data, DAQiFi SD CARD."
             : $"Logging stopped, with an error: {failure}";
     }
 
@@ -2098,7 +2098,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         RecordingOutcome = result switch
         {
             { IsSaved: true } =>
-                $"{result.SessionName} saved: {result.CommittedSamples:N0} samples. To see it, open Logged Data, ON THIS PHONE.",
+                $"{result.SessionName} saved: {result.CommittedSamples:N0} samples. To see it, open Logged Data, IN THIS APP.",
             { Problem: { } problem } =>
                 $"The recording could not be confirmed as saved: {problem}.",
             _ => "No samples arrived, so no session was saved.",

@@ -353,8 +353,8 @@
                             Margin="0,8,0,8">
                         <StackPanel Orientation="Horizontal">
                             <!-- Plain words, not APP LOGS / DEVICE LOGS: a new user reads "app logs" as
-                                 the app's diagnostic log (#986). The phone says ON THIS PHONE and
-                                 ON THE DEVICE (#984). The names and AutomationIds keep "AppLogs" /
+                                 the app's diagnostic log (#986). The mobile app says IN THIS APP and
+                                 DAQiFi SD CARD (#984). The names and AutomationIds keep "AppLogs" /
                                  "DeviceLogs". -->
                             <RadioButton x:Name="AppLogsTab"
                                          AutomationProperties.AutomationId="AppLogsTab"

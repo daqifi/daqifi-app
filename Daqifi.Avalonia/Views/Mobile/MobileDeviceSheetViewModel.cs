@@ -117,9 +117,9 @@ public sealed partial class MobileDeviceSheetViewModel : ObservableObject, IDisp
         _shell.IsUsbAvailable ? LogToDeviceNeedsUsbText : LogToDeviceDesktopOnlyText;
 
     internal const string LogToDeviceNeedsUsbText =
-        "Log to device needs a USB connection. Over WiFi the device streams to the phone only.";
+        "Log to device needs a USB connection. Over WiFi the device streams to the app only.";
     internal const string LogToDeviceDesktopOnlyText =
-        "Log to device is available from the DAQiFi desktop app over USB. Over WiFi the device streams to the phone only.";
+        "Log to device is available from the DAQiFi desktop app over USB. Over WiFi the device streams to the app only.";
 
     /// <summary>Why the logging mode did not change, or null.</summary>
     [ObservableProperty]
