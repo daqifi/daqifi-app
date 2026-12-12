@@ -25,6 +25,19 @@ namespace Daqifi.Desktop.Device.WiFiDevice;
 // @port: Daqifi.Desktop.Device.WiFiDevice.DaqifiStreamingDevice
 public class DaqifiStreamingDevice : AbstractStreamingDevice
 {
+    // The early status event can replace Metadata during InitializeAsync. Keep the
+    // original discovery identity separately, and leave manual IP connections unpinned.
+    private readonly ulong? _discoveredSerial;
+
+    protected override void VerifyConnectedIdentity(DeviceMetadata metadata)
+    {
+        var actual = WifiIdentity.Serial(metadata.SerialNumber);
+        if (_discoveredSerial is { } expected && actual != expected)
+        {
+            throw new WifiIdentityException(expected, actual);
+        }
+    }
+
     #region Properties
 
     // @port: Daqifi.Desktop.Device.WiFiDevice.DaqifiStreamingDevice.Port
@@ -84,6 +97,7 @@ public class DaqifiStreamingDevice : AbstractStreamingDevice
             throw new ArgumentException("WiFi device discovery info must include a TCP port.", nameof(deviceInfo));
         }
 
+        _discoveredSerial = WifiIdentity.Serial(deviceInfo.SerialNumber);
         Name = deviceInfo.Name;
         Metadata = Metadata with
         {
@@ -245,6 +259,9 @@ public class DaqifiStreamingDevice : AbstractStreamingDevice
     {
         switch (ex)
         {
+            case WifiIdentityException:
+                AppLogger.Warning(ex, $"WiFi discovery identity no longer matches {IpAddress}:{Port}");
+                break;
             case TimeoutException:
                 // Core's TcpStreamTransport surfaces an exhausted connection timeout as a
                 // TimeoutException (daqifi-core#237). An unreachable device (powered off,

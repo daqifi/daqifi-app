@@ -936,6 +936,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             // Blocking on Core's async initialization is safe because Connect() is invoked
             // from Task.Run by ConnectionManager (see remarks).
             coreDevice.InitializeAsync().GetAwaiter().GetResult();
+            VerifyConnectedIdentity(coreDevice.Metadata);
 
             // Re-read Core's metadata now that initialization is complete. The only other hydrate
             // runs from ChannelsPopulated, which Core raises while waiting for the device's first
@@ -975,6 +976,12 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             return false;
         }
     }
+
+    /// <summary>
+    /// Check the first status against the identity selected in discovery before adopting
+    /// the channel set, which can itself send a disable-all command (#1097).
+    /// </summary>
+    protected virtual void VerifyConnectedIdentity(DeviceMetadata metadata) { }
 
     /// <summary>
     /// Why the last <see cref="Connect"/> failed: the exception it caught, or <c>null</c> when it

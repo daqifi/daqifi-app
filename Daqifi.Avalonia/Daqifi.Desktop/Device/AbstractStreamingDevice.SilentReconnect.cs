@@ -53,6 +53,9 @@ public abstract partial class AbstractStreamingDevice
         {
             Enabled = true,
             MaximumAttempts = 1,
+            // Different APs can use the same address. Core checks identity before
+            // reinitializing, even on this path that never re-enters Connect (#1097).
+            RequireSameIdentity = true,
             ResumeStreaming = false
         };
     }
