@@ -124,6 +124,17 @@
                     <Button Content="Export" Theme="{StaticResource AccentPillButton}"
                             Command="{Binding $parent[ItemsControl].DataContext.ExportSessionCommand}"
                             CommandParameter="{Binding}" MinHeight="36" />
+                    <!-- Share (#1019): the CSV to the system share sheet. An icon, like Delete, so the
+                         row keeps its width on a narrow phone. Hidden where the head registers no
+                         share sheet (desktop). -->
+                    <Button Theme="{StaticResource PillButton}"
+                            AutomationProperties.Name="Share session"
+                            Command="{Binding $parent[ItemsControl].DataContext.ShareSessionCommand}"
+                            CommandParameter="{Binding}" MinHeight="36" MinWidth="44"
+                            IsVisible="{Binding $parent[ItemsControl].DataContext.CanShare}"
+                            ToolTip.Tip="Share session">
+                      <i:Icon Value="mdi-share-variant" FontSize="16" />
+                    </Button>
                     <Button Theme="{StaticResource DangerPillButton}"
                             AutomationProperties.Name="Delete session"
                             Command="{Binding $parent[ItemsControl].DataContext.DeleteSessionCommand}"
@@ -161,14 +172,21 @@
          mobile too; pan/zoom work by touch. -->
     <Grid IsVisible="{Binding IsViewerOpen}" ZIndex="30" Background="{DynamicResource Surface}">
       <Grid RowDefinitions="Auto,Auto,*" Margin="16,20">
-        <!-- Header: session name + Close -->
-        <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
+        <!-- Header: session name + Share (#1019) + Close -->
+        <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto">
           <TextBlock Grid.Column="0" Text="{Binding ViewerTitle}"
                      FontSize="{DynamicResource FontSizeTitle}" FontWeight="Bold"
                      Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center"
                      TextTrimming="CharacterEllipsis" />
-          <Button Grid.Column="1" Content="Close" Theme="{StaticResource PillButton}"
-                  Command="{Binding CloseViewerCommand}" MinHeight="36" />
+          <Button Grid.Column="1" Theme="{StaticResource PillButton}"
+                  AutomationProperties.Name="Share session"
+                  Command="{Binding ShareViewedSessionCommand}"
+                  IsVisible="{Binding CanShare}"
+                  MinHeight="36" MinWidth="44" Margin="8,0,0,0" ToolTip.Tip="Share session">
+            <i:Icon Value="mdi-share-variant" FontSize="16" />
+          </Button>
+          <Button Grid.Column="2" Content="Close" Theme="{StaticResource PillButton}"
+                  Command="{Binding CloseViewerCommand}" MinHeight="36" Margin="8,0,0,0" />
         </Grid>
 
         <!-- Legend chips (name + colour swatch matching each plotted line) -->

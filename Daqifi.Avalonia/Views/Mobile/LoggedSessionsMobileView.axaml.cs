@@ -1,5 +1,8 @@
 using System.Threading.Tasks;
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using Daqifi.Desktop.Exporter;
 
@@ -11,6 +14,13 @@ public partial class LoggedSessionsMobileView : UserControl
     {
         InitializeComponent();
         DataContextChanged += (_, _) => WireResolver();
+
+        // Where the last tap went up, for the iPad share popover (#1019). Tunnel + handledEventsToo:
+        // the Share button handles the release itself, and this must still see it.
+        AddHandler(PointerReleasedEvent, (_, e) =>
+        {
+            if (TopLevel.GetTopLevel(this) is { } top) { _lastTap = e.GetPosition(top); }
+        }, RoutingStrategies.Tunnel, handledEventsToo: true);
 
         // Detach fires only when the shell reassigns the content host (Storage → Channels/Profiles);
         // release the viewer + pending confirm immediately on that path. The IsVisible-only exit paths
@@ -37,8 +47,11 @@ public partial class LoggedSessionsMobileView : UserControl
         {
             vm.SaveFileResolver = SaveFileAsync;
             vm.SaveFolderResolver = SaveFolderAsync;
+            vm.ShareAnchorResolver = () => _lastTap is { } tap ? new Rect(tap, new Size(1, 1)) : null;
         }
     }
+
+    private Point? _lastTap;
 
     // Both resolvers return the storage ITEM, never TryGetLocalPath(): on Android every pick
     // is a content:// URI with no path, and the old path-only resolvers returned null for it,
