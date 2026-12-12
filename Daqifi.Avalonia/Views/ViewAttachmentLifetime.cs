@@ -33,19 +33,24 @@ internal sealed class ViewAttachmentLifetime<TViewModel> where TViewModel : clas
     private readonly Action<TViewModel> _bind;
     private readonly Action _startPolling;
     private readonly Action _stopPolling;
+    private readonly Action<TViewModel, TViewModel>? _replaced;
     private bool _released;
 
     /// <summary>
     /// Builds and binds the first view model. Polling starts on <see cref="Attached"/>, not here:
-    /// a view that is built and never shown has nothing to poll.
+    /// a view that is built and never shown has nothing to poll. <paramref name="replaced"/> gets the
+    /// disposed view model and its bound replacement, so the new one can show what the old one ended
+    /// (#1015).
     /// </summary>
     public ViewAttachmentLifetime(
-        Func<TViewModel> create, Action<TViewModel> bind, Action startPolling, Action stopPolling)
+        Func<TViewModel> create, Action<TViewModel> bind, Action startPolling, Action stopPolling,
+        Action<TViewModel, TViewModel>? replaced = null)
     {
         _create = create;
         _bind = bind;
         _startPolling = startPolling;
         _stopPolling = stopPolling;
+        _replaced = replaced;
         Current = create();
         bind(Current);
     }
@@ -61,9 +66,11 @@ internal sealed class ViewAttachmentLifetime<TViewModel> where TViewModel : clas
     {
         if (_released)
         {
+            var previous = Current;
             Current = _create();
             _bind(Current);
             _released = false;
+            _replaced?.Invoke(previous, Current);
         }
         _startPolling();
     }

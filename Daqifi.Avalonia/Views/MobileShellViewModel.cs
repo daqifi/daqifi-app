@@ -2454,15 +2454,61 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             : $"{name} {reason}. {_reconnectHint}";
     }
 
+    /// <summary>
+    /// True when this view model was disposed while it recorded (#1015). The stop of the stream in
+    /// <see cref="Dispose"/> closes the recording, but this view model is no longer on screen, so
+    /// its outcome banner is not seen. See <see cref="ShowWhyTheRecordingStoppedAsync"/>.
+    /// </summary>
+    internal bool RecordingStoppedByDispose { get; private set; }
+
+    /// <summary>The text in front of the outcome of a recording that stopped because the app closed.</summary>
+    internal const string AppClosedRecordingPrefix = "The app was closed, so the recording stopped.";
+
+    /// <summary>
+    /// Shows, on the shell that replaces <paramref name="previous"/>, why its recording stopped and
+    /// what it saved (#1015).
+    /// </summary>
+    /// <remarks>
+    /// Android destroys the activity when the user swipes the app away in Recents. The stream view
+    /// then disposes its view model, which stops the stream, ends the recording and disconnects
+    /// (#763). The process stays alive, and the next open attaches the same view with a new view
+    /// model. Before this, that new view model showed the disconnected start screen and nothing
+    /// told the user that the recording had stopped or where it was saved. The banner says
+    /// "saving" until <paramref name="previous"/> has its result, then shows that result. A stream
+    /// that the user starts before then owns the banner, as with any recording result.
+    /// </remarks>
+    internal async Task ShowWhyTheRecordingStoppedAsync(MobileShellViewModel previous)
+    {
+        if (!previous.RecordingStoppedByDispose) { return; }
+        var generation = _recordingGeneration;
+        RecordingSaved = false;
+        IsSavingRecording = true;
+        RecordingOutcome = $"{AppClosedRecordingPrefix} Saving the recording…";
+
+        await previous.RecordingSaveTask;
+
+        // Each stream start advances the generation and clears the banner: that stream owns it now.
+        if (generation != _recordingGeneration) { return; }
+        IsSavingRecording = false;
+        RecordingSaved = previous.RecordingSaved;
+        RecordingOutcome = $"{AppClosedRecordingPrefix} {previous.RecordingOutcome}";
+    }
+
     public void Dispose()
     {
         // First, so a connect that completes during or after this teardown is released, not adopted
         // (see AdoptConnectedDevice).
         _disposed = true;
+        if (IsRecording) { RecordingStoppedByDispose = true; }
         MobileUsbConnector.AvailabilityChanged -= OnUsbAvailabilityChanged;
         BackgroundActivityStatus.StopRequested -= StopRunFromNotification;
         if (IsScanning) { StopScan(); }
         if (IsStreaming) { StopStream(); }
+        // A recording opens before the device streams, so a dispose during the start finds it open
+        // with IsStreaming still false, and StopStream did not end it. End it here, so that
+        // RecordingSaveTask is this recording's save when the next shell reads it (#1015 review).
+        // The start's own EndRecording then does nothing: EndRecording is idempotent.
+        EndRecording();
         // Unconditional backstop: StopStream only runs when the shell still believes it is
         // streaming, and a subscription that outlives this view-model would keep a channel —
         // and through it the device — reachable.

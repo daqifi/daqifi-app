@@ -234,6 +234,49 @@ public sealed class MobileShellRecordTests : IDisposable
         Assert.Equal("", _shell.RecordingOutcome);
     }
 
+    /// <summary>
+    /// #1015: a swipe in Recents destroys the activity, and the detach disposes the shell while it
+    /// records. The next open has a new shell. It must say that the recording stopped, "saving"
+    /// until the old shell has its result, and then where the session is.
+    /// </summary>
+    [Fact]
+    public async Task The_next_shell_says_that_closing_the_app_stopped_the_recording()
+    {
+        _shell.RecordStream = true;
+        StartStream();
+        _shell.Dispose();
+        Assert.True(_transport.WaitForSentText("SYSTem:StopStreamData", SendTimeout), "Arrangement: the dispose did not stop the stream.");
+        using var next = new MobileShellViewModel { PostToUiThread = action => action() };
+
+        var shown = next.ShowWhyTheRecordingStoppedAsync(_shell);
+
+        Assert.True(next.IsSavingRecording);
+        Assert.Equal($"{MobileShellViewModel.AppClosedRecordingPrefix} Saving the recording…", next.RecordingOutcome);
+
+        _recorder.Complete(new RecordingResult("Session_32", 364_000, null));
+        await shown.WaitAsync(SendTimeout);
+
+        Assert.False(next.IsSavingRecording);
+        Assert.True(next.RecordingSaved);
+        Assert.Equal(
+            $"{MobileShellViewModel.AppClosedRecordingPrefix} Session_32 saved: {364_000:N0} samples. To see it, open Logged Data, ON THIS PHONE.",
+            next.RecordingOutcome);
+    }
+
+    /// <summary>A stream that did not record, or no stream, leaves nothing to report.</summary>
+    [Fact]
+    public async Task The_next_shell_says_nothing_when_no_recording_was_running()
+    {
+        StartStream();
+        _shell.Dispose();
+        using var next = new MobileShellViewModel { PostToUiThread = action => action() };
+
+        await next.ShowWhyTheRecordingStoppedAsync(_shell).WaitAsync(SendTimeout);
+
+        Assert.False(next.HasRecordingOutcome);
+        Assert.False(next.IsSavingRecording);
+    }
+
     [Fact]
     public async Task A_recording_that_kept_no_samples_says_so()
     {
