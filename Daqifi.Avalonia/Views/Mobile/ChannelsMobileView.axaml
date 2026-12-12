@@ -14,8 +14,8 @@
 
        Dialect notes:
        - The desktop 380 px slide-in settings drawer (gated by IsSettingsOpen)
-         becomes an INLINE expandable card in the same scroll flow, gated by the
-         SAME IsSettingsOpen binding. No fixed-width side drawer / scrim.
+         becomes a FULL-PANE page in place of the channel list, gated by the SAME
+         IsSettingsOpen binding (#1022). No fixed-width side drawer / scrim.
        - The scrim tap-to-close (InvokeCommandAction.Command) and the header "x"
          (Button.Command) both survive as two Buttons wired to CloseSettingsCommand.
        - Hover-only affordances and ToolTip-only text dropped; the direction /
@@ -182,7 +182,11 @@
   </UserControl.Resources>
 
   <Grid Background="{DynamicResource Surface}">
-    <ScrollViewer>
+    <!-- Hidden while the settings page is open (#1022 review): a covered list still took keyboard
+         focus, so Tab and Enter could open a channel the user could not see. A hidden
+         ScrollViewer keeps its Offset, so Back shows the list at the position it had. -->
+    <ScrollViewer x:Name="ChannelListScroller"
+                  IsVisible="{Binding !IsSettingsOpen}">
       <StackPanel Spacing="12" Margin="16">
 
         <!-- ============================================================
@@ -356,296 +360,6 @@
         </StackPanel>
 
         <!-- ============================================================
-             CHANNEL SETTINGS  (desktop: 380 px drawer -> inline card)
-             gated by the same IsSettingsOpen binding
-             ============================================================ -->
-        <Border IsVisible="{Binding IsSettingsOpen}"
-                Background="{DynamicResource SurfaceRaised}"
-                BorderBrush="{DynamicResource BorderDim}"
-                BorderThickness="1"
-                CornerRadius="12"
-                Padding="16">
-          <StackPanel Spacing="14">
-
-            <!-- Back to channel list (desktop scrim tap-to-close). -->
-            <Button Theme="{StaticResource PillButton}"
-                    Content="&#x2039;  Back to channels"
-                    HorizontalAlignment="Left"
-                    MinHeight="44"
-                    Command="{Binding CloseSettingsCommand}" />
-
-            <!-- Header: color bar + channel name + close x -->
-            <Grid ColumnDefinitions="Auto,*,Auto">
-              <Rectangle Grid.Column="0"
-                         Width="4"
-                         Height="34"
-                         Fill="{Binding SelectedChannel.ChannelColorBrush}"
-                         Margin="0,0,12,0" />
-              <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
-                <TextBlock Text="CHANNEL"
-                           FontSize="{DynamicResource FontSizeSmall}"
-                           FontWeight="Bold"
-                           Foreground="{DynamicResource TextTertiary}" />
-                <TextBlock Text="{Binding SelectedChannel.Name}"
-                           AutomationProperties.AutomationId="ChannelSettingsName"
-                           Classes="mono"
-                           FontSize="{DynamicResource FontSizeSubtitle}"
-                           FontWeight="Medium"
-                           Foreground="{DynamicResource TextPrimary}" />
-              </StackPanel>
-              <Button Grid.Column="2"
-                      Classes="rowAction"
-                      Content="&#x00D7;"
-                      FontSize="{DynamicResource FontSizeSubtitle}"
-                      MinHeight="44"
-                      MinWidth="44"
-                      VerticalAlignment="Center"
-                      AutomationProperties.AutomationId="CloseChannelSettingsButton"
-                      Command="{Binding CloseSettingsCommand}" />
-            </Grid>
-
-            <!-- NAME -->
-            <StackPanel Spacing="8">
-              <TextBlock Text="NAME" Classes="sectionLabel" />
-              <Border Background="{DynamicResource Surface}"
-                      BorderBrush="{DynamicResource BorderDim}"
-                      BorderThickness="1"
-                      CornerRadius="8"
-                      Padding="10,2">
-                <TextBox Text="{Binding SelectedChannel.Name}"
-                         Background="Transparent"
-                         BorderThickness="0"
-                         Foreground="{DynamicResource TextPrimary}"
-                         FontFamily="{DynamicResource MonoFontFamily}"
-                         FontSize="{DynamicResource FontSizeLabel}"
-                         MinHeight="40"
-                         VerticalContentAlignment="Center"
-                         CaretBrush="{DynamicResource TextPrimary}" />
-              </Border>
-            </StackPanel>
-
-            <!-- COLOR -->
-            <StackPanel Spacing="8">
-              <TextBlock Text="COLOR" Classes="sectionLabel" />
-              <ItemsControl ItemsSource="{Binding Palette}">
-                <ItemsControl.ItemsPanel>
-                  <ItemsPanelTemplate>
-                    <WrapPanel />
-                  </ItemsPanelTemplate>
-                </ItemsControl.ItemsPanel>
-                <ItemsControl.ItemTemplate>
-                  <DataTemplate x:DataType="IBrush">
-                    <!-- 52 = the 44 swatch + the 8 gap it had as a margin, so the pitch is
-                         unchanged; the ring marks the channel's current colour, as on desktop. -->
-                    <Grid Width="52" Height="52">
-                      <Border CornerRadius="11"
-                              BorderBrush="{DynamicResource TextPrimary}"
-                              BorderThickness="2">
-                        <Border.IsVisible>
-                          <MultiBinding Converter="{StaticResource BrushColorMatch}">
-                            <Binding />
-                            <Binding Path="$parent[ItemsControl].DataContext.SelectedChannel.ChannelColorBrush" />
-                          </MultiBinding>
-                        </Border.IsVisible>
-                      </Border>
-                      <Button Width="44"
-                              Height="44"
-                              CornerRadius="8"
-                              BorderBrush="{DynamicResource BorderDim}"
-                              BorderThickness="1"
-                              Background="{Binding}"
-                              Command="{Binding $parent[ItemsControl].DataContext.SetColorCommand}"
-                              CommandParameter="{Binding}" />
-                    </Grid>
-                  </DataTemplate>
-                </ItemsControl.ItemTemplate>
-              </ItemsControl>
-            </StackPanel>
-
-            <!-- DIRECTION (bidirectional only; hidden while PWM runs).
-                 Desktop MultiBinding (IsBidirectional AND !IsPwmEnabled) -> nested
-                 IsVisible containers. -->
-            <StackPanel Spacing="8" IsVisible="{Binding SelectedChannel.IsBidirectional}">
-              <StackPanel Spacing="8" IsVisible="{Binding !SelectedChannel.IsPwmEnabled}">
-                <TextBlock Text="DIRECTION" Classes="sectionLabel" />
-                <Border Background="{DynamicResource Surface}"
-                        BorderBrush="{DynamicResource BorderDim}"
-                        BorderThickness="1"
-                        CornerRadius="8"
-                        Padding="4">
-                  <Grid ColumnDefinitions="*,*">
-                    <RadioButton Grid.Column="0"
-                                 GroupName="direction"
-                                 Content="INPUT"
-                                 MinHeight="44"
-                                 HorizontalAlignment="Stretch"
-                                 HorizontalContentAlignment="Center"
-                                 AutomationProperties.AutomationId="DirectionInputRadio"
-                                 IsChecked="{Binding !SelectedChannel.IsOutput}" />
-                    <RadioButton Grid.Column="1"
-                                 GroupName="direction"
-                                 Content="OUTPUT"
-                                 MinHeight="44"
-                                 HorizontalAlignment="Stretch"
-                                 HorizontalContentAlignment="Center"
-                                 AutomationProperties.AutomationId="DirectionOutputRadio"
-                                 IsChecked="{Binding SelectedChannel.IsOutput}" />
-                  </Grid>
-                </Border>
-                <TextBlock Classes="caption"
-                           Text="Pin numbers are firmware DIO indices — the numbering SCPI and streamed data use. Board terminal labels may differ." />
-              </StackPanel>
-            </StackPanel>
-
-            <!-- DIGITAL OUTPUT STATE (digital output; desktop MultiBinding
-                 IsDigital AND IsOutput -> nested IsVisible containers). -->
-            <StackPanel Spacing="8" IsVisible="{Binding SelectedChannel.IsDigital}">
-              <StackPanel Spacing="8" IsVisible="{Binding SelectedChannel.IsOutput}">
-                <TextBlock Text="OUTPUT STATE" Classes="sectionLabel" />
-                <Border Background="{DynamicResource Surface}"
-                        BorderBrush="{DynamicResource BorderDim}"
-                        BorderThickness="1"
-                        CornerRadius="8"
-                        Padding="4">
-                  <Grid ColumnDefinitions="*,*">
-                    <RadioButton Grid.Column="0"
-                                 GroupName="outputstate"
-                                 Content="LOW"
-                                 MinHeight="44"
-                                 HorizontalAlignment="Stretch"
-                                 HorizontalContentAlignment="Center"
-                                 AutomationProperties.AutomationId="OutputStateLowRadio"
-                                 IsChecked="{Binding !SelectedChannel.IsDigitalOn}" />
-                    <RadioButton Grid.Column="1"
-                                 GroupName="outputstate"
-                                 Content="HIGH"
-                                 MinHeight="44"
-                                 HorizontalAlignment="Stretch"
-                                 HorizontalContentAlignment="Center"
-                                 AutomationProperties.AutomationId="OutputStateHighRadio"
-                                 IsChecked="{Binding SelectedChannel.IsDigitalOn}" />
-                  </Grid>
-                </Border>
-              </StackPanel>
-            </StackPanel>
-
-            <!-- PWM OUTPUT (PWM-capable channels only) -->
-            <StackPanel Spacing="8" IsVisible="{Binding SelectedChannel.IsPwmCapable}">
-              <Grid ColumnDefinitions="*,Auto">
-                <TextBlock Grid.Column="0" Text="PWM OUTPUT" Classes="sectionLabel" />
-                <ToggleButton Grid.Column="1"
-                              AutomationProperties.AutomationId="PwmModeToggle"
-                              IsChecked="{Binding SelectedChannel.IsPwmEnabled}"
-                              VerticalAlignment="Center" />
-              </Grid>
-              <Grid ColumnDefinitions="*,Auto">
-                <TextBlock Grid.Column="0"
-                           Text="DUTY CYCLE"
-                           FontSize="{DynamicResource FontSizeSmall}"
-                           Foreground="{DynamicResource TextTertiary}"
-                           VerticalAlignment="Center" />
-                <TextBlock Grid.Column="1"
-                           Classes="mono"
-                           FontSize="{DynamicResource FontSizeCaption}"
-                           Foreground="{DynamicResource TextPrimary}"><Run Text="{Binding SelectedChannel.PwmDutyCyclePercent}" /><Run Text=" %" /></TextBlock>
-              </Grid>
-              <!-- Issue #915: ScrollSafe, so a swipe that starts on the slider scrolls the pane
-                   and does not change the duty cycle of a live output. -->
-              <Slider AutomationProperties.AutomationId="PwmDutyCycleSlider"
-                      mobile:TouchSlider.ScrollSafe="True"
-                      Minimum="1"
-                      Maximum="100"
-                      IsSnapToTickEnabled="True"
-                      TickFrequency="1"
-                      Value="{Binding SelectedChannel.PwmDutyCyclePercent}" />
-              <TextBlock Classes="caption"
-                         Text="1–100 %. Applied live while PWM is running." />
-
-              <TextBlock Text="FREQUENCY &#x00B7; DEVICE-WIDE"
-                         FontSize="{DynamicResource FontSizeSmall}"
-                         Foreground="{DynamicResource TextTertiary}"
-                         Margin="0,6,0,0" />
-              <Border Background="{DynamicResource Surface}"
-                      BorderBrush="{DynamicResource BorderDim}"
-                      BorderThickness="1"
-                      CornerRadius="8"
-                      Padding="10,2">
-                <DockPanel>
-                  <TextBlock DockPanel.Dock="Right"
-                             Text="Hz"
-                             FontSize="{DynamicResource FontSizeSmall}"
-                             Foreground="{DynamicResource TextTertiary}"
-                             VerticalAlignment="Center"
-                             Margin="8,0,0,0" />
-                  <TextBox AutomationProperties.AutomationId="PwmFrequencyInput"
-                           Text="{Binding SelectedDevice.PwmFrequencyHz}"
-                           Background="Transparent"
-                           BorderThickness="0"
-                           Foreground="{DynamicResource TextPrimary}"
-                           FontFamily="{DynamicResource MonoFontFamily}"
-                           FontSize="{DynamicResource FontSizeLabel}"
-                           MinHeight="40"
-                           VerticalContentAlignment="Center"
-                           CaretBrush="{DynamicResource TextPrimary}" />
-                </DockPanel>
-              </Border>
-              <TextBlock Classes="caption"
-                         Text="{Binding SelectedDevice.PwmFrequencyFloorHz, StringFormat='{}{0:N0}–50,000 Hz. One hardware timer drives PWM, so this frequency is shared by every PWM channel on this device.'}" />
-            </StackPanel>
-
-            <!-- SCALING (analog only) -->
-            <StackPanel Spacing="8" IsVisible="{Binding SelectedChannel.IsAnalog}">
-              <Grid ColumnDefinitions="*,Auto">
-                <TextBlock Grid.Column="0" Text="SCALING" Classes="sectionLabel" />
-                <ToggleButton Grid.Column="1"
-                              IsChecked="{Binding SelectedChannel.IsScalingActive}"
-                              VerticalAlignment="Center" />
-              </Grid>
-              <Border Background="{DynamicResource Surface}"
-                      BorderBrush="{DynamicResource BorderDim}"
-                      BorderThickness="1"
-                      CornerRadius="8"
-                      Padding="10,2"
-                      IsEnabled="{Binding SelectedChannel.IsScalingActive}">
-                <TextBox Text="{Binding SelectedChannel.ScaleExpression}"
-                         Background="Transparent"
-                         BorderThickness="0"
-                         Foreground="{DynamicResource TextPrimary}"
-                         FontFamily="{DynamicResource MonoFontFamily}"
-                         FontSize="{DynamicResource FontSizeCaption}"
-                         MinHeight="40"
-                         VerticalContentAlignment="Center"
-                         CaretBrush="{DynamicResource TextPrimary}" />
-              </Border>
-              <TextBlock Classes="caption"
-                         Text="e.g. x * 2 + 1   (x = raw value)" />
-              <!-- INVALID EXPRESSION: shown only for typed text that is refused, never for an
-                   empty box (#1034). -->
-              <StackPanel IsVisible="{Binding SelectedChannel.IsScalingActive}">
-                <!-- Text is bound, not literal: a refusal for length or nesting depth says
-                     which, instead of the generic wording (#311). -->
-                <TextBlock Text="{Binding SelectedChannel.ScaleExpressionError}"
-                           FontSize="{DynamicResource FontSizeSmall}"
-                           FontWeight="SemiBold"
-                           Foreground="{DynamicResource StatusRed}"
-                           TextWrapping="Wrap"
-                           IsVisible="{Binding SelectedChannel.ShowsScaleExpressionError}" />
-                <!-- Valid expression, no result for some samples, which the app dropped (#540).
-                     Inside this unspaced panel rather than the Spacing="8" one above, so a
-                     collapsed label adds no gap. -->
-                <TextBlock Text="{Binding SelectedChannel.RejectedScaleResultsMessage}"
-                           FontSize="{DynamicResource FontSizeSmall}"
-                           FontWeight="SemiBold"
-                           Foreground="{DynamicResource StatusAmber}"
-                           TextWrapping="Wrap"
-                           IsVisible="{Binding SelectedChannel.HasRejectedScaleResults}" />
-              </StackPanel>
-            </StackPanel>
-
-          </StackPanel>
-        </Border>
-
-        <!-- ============================================================
              EMPTY STATE  (desktop: empty Grid, IsVisible)
              ============================================================ -->
         <StackPanel IsVisible="{Binding !HasConnectedDevice}"
@@ -674,6 +388,307 @@
         </StackPanel>
 
       </StackPanel>
+    </ScrollViewer>
+
+    <!-- ============================================================
+         CHANNEL SETTINGS  (desktop: 380 px drawer -> full-pane page)
+         A page over the list, gated by the same IsSettingsOpen binding, with its own scroll
+         viewer. It was an inline card after the last tile, and nothing scrolled to it, so with
+         16 analog and 16 digital channels the gear seemed to do nothing (#1022). In place of the
+         list, it is on screen at once, and Back shows the list at the position it had. The
+         code-behind scrolls the page to the top and moves the focus to Back on each open, and
+         gives the focus back to the gear on close.
+         ============================================================ -->
+    <ScrollViewer x:Name="SettingsPage"
+                  IsVisible="{Binding IsSettingsOpen}"
+                  Background="{DynamicResource Surface}">
+      <Border Margin="16"
+              Background="{DynamicResource SurfaceRaised}"
+              BorderBrush="{DynamicResource BorderDim}"
+              BorderThickness="1"
+              CornerRadius="12"
+              Padding="16">
+        <StackPanel Spacing="14">
+
+          <!-- Back to channel list (desktop scrim tap-to-close). -->
+          <Button x:Name="BackToChannelsButton"
+                  Theme="{StaticResource PillButton}"
+                  Content="&#x2039;  Back to channels"
+                  HorizontalAlignment="Left"
+                  MinHeight="44"
+                  AutomationProperties.AutomationId="BackToChannelsButton"
+                  Command="{Binding CloseSettingsCommand}" />
+
+          <!-- Header: color bar + channel name + close x -->
+          <Grid ColumnDefinitions="Auto,*,Auto">
+            <Rectangle Grid.Column="0"
+                       Width="4"
+                       Height="34"
+                       Fill="{Binding SelectedChannel.ChannelColorBrush}"
+                       Margin="0,0,12,0" />
+            <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+              <TextBlock Text="CHANNEL"
+                         FontSize="{DynamicResource FontSizeSmall}"
+                         FontWeight="Bold"
+                         Foreground="{DynamicResource TextTertiary}" />
+              <TextBlock Text="{Binding SelectedChannel.Name}"
+                         AutomationProperties.AutomationId="ChannelSettingsName"
+                         Classes="mono"
+                         FontSize="{DynamicResource FontSizeSubtitle}"
+                         FontWeight="Medium"
+                         Foreground="{DynamicResource TextPrimary}" />
+            </StackPanel>
+            <Button Grid.Column="2"
+                    Classes="rowAction"
+                    Content="&#x00D7;"
+                    FontSize="{DynamicResource FontSizeSubtitle}"
+                    MinHeight="44"
+                    MinWidth="44"
+                    VerticalAlignment="Center"
+                    AutomationProperties.AutomationId="CloseChannelSettingsButton"
+                    Command="{Binding CloseSettingsCommand}" />
+          </Grid>
+
+          <!-- NAME -->
+          <StackPanel Spacing="8">
+            <TextBlock Text="NAME" Classes="sectionLabel" />
+            <Border Background="{DynamicResource Surface}"
+                    BorderBrush="{DynamicResource BorderDim}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="10,2">
+              <TextBox Text="{Binding SelectedChannel.Name}"
+                       Background="Transparent"
+                       BorderThickness="0"
+                       Foreground="{DynamicResource TextPrimary}"
+                       FontFamily="{DynamicResource MonoFontFamily}"
+                       FontSize="{DynamicResource FontSizeLabel}"
+                       MinHeight="40"
+                       VerticalContentAlignment="Center"
+                       CaretBrush="{DynamicResource TextPrimary}" />
+            </Border>
+          </StackPanel>
+
+          <!-- COLOR -->
+          <StackPanel Spacing="8">
+            <TextBlock Text="COLOR" Classes="sectionLabel" />
+            <ItemsControl ItemsSource="{Binding Palette}">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                  <WrapPanel />
+                </ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="IBrush">
+                  <!-- 52 = the 44 swatch + the 8 gap it had as a margin, so the pitch is
+                       unchanged; the ring marks the channel's current colour, as on desktop. -->
+                  <Grid Width="52" Height="52">
+                    <Border CornerRadius="11"
+                            BorderBrush="{DynamicResource TextPrimary}"
+                            BorderThickness="2">
+                      <Border.IsVisible>
+                        <MultiBinding Converter="{StaticResource BrushColorMatch}">
+                          <Binding />
+                          <Binding Path="$parent[ItemsControl].DataContext.SelectedChannel.ChannelColorBrush" />
+                        </MultiBinding>
+                      </Border.IsVisible>
+                    </Border>
+                    <Button Width="44"
+                            Height="44"
+                            CornerRadius="8"
+                            BorderBrush="{DynamicResource BorderDim}"
+                            BorderThickness="1"
+                            Background="{Binding}"
+                            Command="{Binding $parent[ItemsControl].DataContext.SetColorCommand}"
+                            CommandParameter="{Binding}" />
+                  </Grid>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+
+          <!-- DIRECTION (bidirectional only; hidden while PWM runs).
+               Desktop MultiBinding (IsBidirectional AND !IsPwmEnabled) -> nested
+               IsVisible containers. -->
+          <StackPanel Spacing="8" IsVisible="{Binding SelectedChannel.IsBidirectional}">
+            <StackPanel Spacing="8" IsVisible="{Binding !SelectedChannel.IsPwmEnabled}">
+              <TextBlock Text="DIRECTION" Classes="sectionLabel" />
+              <Border Background="{DynamicResource Surface}"
+                      BorderBrush="{DynamicResource BorderDim}"
+                      BorderThickness="1"
+                      CornerRadius="8"
+                      Padding="4">
+                <Grid ColumnDefinitions="*,*">
+                  <RadioButton Grid.Column="0"
+                               GroupName="direction"
+                               Content="INPUT"
+                               MinHeight="44"
+                               HorizontalAlignment="Stretch"
+                               HorizontalContentAlignment="Center"
+                               AutomationProperties.AutomationId="DirectionInputRadio"
+                               IsChecked="{Binding !SelectedChannel.IsOutput}" />
+                  <RadioButton Grid.Column="1"
+                               GroupName="direction"
+                               Content="OUTPUT"
+                               MinHeight="44"
+                               HorizontalAlignment="Stretch"
+                               HorizontalContentAlignment="Center"
+                               AutomationProperties.AutomationId="DirectionOutputRadio"
+                               IsChecked="{Binding SelectedChannel.IsOutput}" />
+                </Grid>
+              </Border>
+              <TextBlock Classes="caption"
+                         Text="Pin numbers are firmware DIO indices — the numbering SCPI and streamed data use. Board terminal labels may differ." />
+            </StackPanel>
+          </StackPanel>
+
+          <!-- DIGITAL OUTPUT STATE (digital output; desktop MultiBinding
+               IsDigital AND IsOutput -> nested IsVisible containers). -->
+          <StackPanel Spacing="8" IsVisible="{Binding SelectedChannel.IsDigital}">
+            <StackPanel Spacing="8" IsVisible="{Binding SelectedChannel.IsOutput}">
+              <TextBlock Text="OUTPUT STATE" Classes="sectionLabel" />
+              <Border Background="{DynamicResource Surface}"
+                      BorderBrush="{DynamicResource BorderDim}"
+                      BorderThickness="1"
+                      CornerRadius="8"
+                      Padding="4">
+                <Grid ColumnDefinitions="*,*">
+                  <RadioButton Grid.Column="0"
+                               GroupName="outputstate"
+                               Content="LOW"
+                               MinHeight="44"
+                               HorizontalAlignment="Stretch"
+                               HorizontalContentAlignment="Center"
+                               AutomationProperties.AutomationId="OutputStateLowRadio"
+                               IsChecked="{Binding !SelectedChannel.IsDigitalOn}" />
+                  <RadioButton Grid.Column="1"
+                               GroupName="outputstate"
+                               Content="HIGH"
+                               MinHeight="44"
+                               HorizontalAlignment="Stretch"
+                               HorizontalContentAlignment="Center"
+                               AutomationProperties.AutomationId="OutputStateHighRadio"
+                               IsChecked="{Binding SelectedChannel.IsDigitalOn}" />
+                </Grid>
+              </Border>
+            </StackPanel>
+          </StackPanel>
+
+          <!-- PWM OUTPUT (PWM-capable channels only) -->
+          <StackPanel Spacing="8" IsVisible="{Binding SelectedChannel.IsPwmCapable}">
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBlock Grid.Column="0" Text="PWM OUTPUT" Classes="sectionLabel" />
+              <ToggleButton Grid.Column="1"
+                            AutomationProperties.AutomationId="PwmModeToggle"
+                            IsChecked="{Binding SelectedChannel.IsPwmEnabled}"
+                            VerticalAlignment="Center" />
+            </Grid>
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBlock Grid.Column="0"
+                         Text="DUTY CYCLE"
+                         FontSize="{DynamicResource FontSizeSmall}"
+                         Foreground="{DynamicResource TextTertiary}"
+                         VerticalAlignment="Center" />
+              <TextBlock Grid.Column="1"
+                         Classes="mono"
+                         FontSize="{DynamicResource FontSizeCaption}"
+                         Foreground="{DynamicResource TextPrimary}"><Run Text="{Binding SelectedChannel.PwmDutyCyclePercent}" /><Run Text=" %" /></TextBlock>
+            </Grid>
+            <!-- Issue #915: ScrollSafe, so a swipe that starts on the slider scrolls the pane
+                 and does not change the duty cycle of a live output. -->
+            <Slider AutomationProperties.AutomationId="PwmDutyCycleSlider"
+                    mobile:TouchSlider.ScrollSafe="True"
+                    Minimum="1"
+                    Maximum="100"
+                    IsSnapToTickEnabled="True"
+                    TickFrequency="1"
+                    Value="{Binding SelectedChannel.PwmDutyCyclePercent}" />
+            <TextBlock Classes="caption"
+                       Text="1–100 %. Applied live while PWM is running." />
+
+            <TextBlock Text="FREQUENCY &#x00B7; DEVICE-WIDE"
+                       FontSize="{DynamicResource FontSizeSmall}"
+                       Foreground="{DynamicResource TextTertiary}"
+                       Margin="0,6,0,0" />
+            <Border Background="{DynamicResource Surface}"
+                    BorderBrush="{DynamicResource BorderDim}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="10,2">
+              <DockPanel>
+                <TextBlock DockPanel.Dock="Right"
+                           Text="Hz"
+                           FontSize="{DynamicResource FontSizeSmall}"
+                           Foreground="{DynamicResource TextTertiary}"
+                           VerticalAlignment="Center"
+                           Margin="8,0,0,0" />
+                <TextBox AutomationProperties.AutomationId="PwmFrequencyInput"
+                         Text="{Binding SelectedDevice.PwmFrequencyHz}"
+                         Background="Transparent"
+                         BorderThickness="0"
+                         Foreground="{DynamicResource TextPrimary}"
+                         FontFamily="{DynamicResource MonoFontFamily}"
+                         FontSize="{DynamicResource FontSizeLabel}"
+                         MinHeight="40"
+                         VerticalContentAlignment="Center"
+                         CaretBrush="{DynamicResource TextPrimary}" />
+              </DockPanel>
+            </Border>
+            <TextBlock Classes="caption"
+                       Text="{Binding SelectedDevice.PwmFrequencyFloorHz, StringFormat='{}{0:N0}–50,000 Hz. One hardware timer drives PWM, so this frequency is shared by every PWM channel on this device.'}" />
+          </StackPanel>
+
+          <!-- SCALING (analog only) -->
+          <StackPanel Spacing="8" IsVisible="{Binding SelectedChannel.IsAnalog}">
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBlock Grid.Column="0" Text="SCALING" Classes="sectionLabel" />
+              <ToggleButton Grid.Column="1"
+                            IsChecked="{Binding SelectedChannel.IsScalingActive}"
+                            VerticalAlignment="Center" />
+            </Grid>
+            <Border Background="{DynamicResource Surface}"
+                    BorderBrush="{DynamicResource BorderDim}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="10,2"
+                    IsEnabled="{Binding SelectedChannel.IsScalingActive}">
+              <TextBox Text="{Binding SelectedChannel.ScaleExpression}"
+                       Background="Transparent"
+                       BorderThickness="0"
+                       Foreground="{DynamicResource TextPrimary}"
+                       FontFamily="{DynamicResource MonoFontFamily}"
+                       FontSize="{DynamicResource FontSizeCaption}"
+                       MinHeight="40"
+                       VerticalContentAlignment="Center"
+                       CaretBrush="{DynamicResource TextPrimary}" />
+            </Border>
+            <TextBlock Classes="caption"
+                       Text="e.g. x * 2 + 1   (x = raw value)" />
+            <!-- INVALID EXPRESSION: shown only for typed text that is refused, never for an
+                 empty box (#1034). -->
+            <StackPanel IsVisible="{Binding SelectedChannel.IsScalingActive}">
+              <!-- Text is bound, not literal: a refusal for length or nesting depth says
+                   which, instead of the generic wording (#311). -->
+              <TextBlock Text="{Binding SelectedChannel.ScaleExpressionError}"
+                         FontSize="{DynamicResource FontSizeSmall}"
+                         FontWeight="SemiBold"
+                         Foreground="{DynamicResource StatusRed}"
+                         TextWrapping="Wrap"
+                         IsVisible="{Binding SelectedChannel.ShowsScaleExpressionError}" />
+              <!-- Valid expression, no result for some samples, which the app dropped (#540).
+                   Inside this unspaced panel rather than the Spacing="8" one above, so a
+                   collapsed label adds no gap. -->
+              <TextBlock Text="{Binding SelectedChannel.RejectedScaleResultsMessage}"
+                         FontSize="{DynamicResource FontSizeSmall}"
+                         FontWeight="SemiBold"
+                         Foreground="{DynamicResource StatusAmber}"
+                         TextWrapping="Wrap"
+                         IsVisible="{Binding SelectedChannel.HasRejectedScaleResults}" />
+            </StackPanel>
+          </StackPanel>
+
+        </StackPanel>
+      </Border>
     </ScrollViewer>
   </Grid>
 </UserControl>
