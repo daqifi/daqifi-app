@@ -463,9 +463,9 @@ These are real limits of the current rig, not of the app.
   Background priority, which disposes every tile and builds new ones. Read a tile through
   `FindTile` after each such change rather than reusing the reference from before it, or the
   row asserts against a dead object that will never update again. The same goes for a command
-  that is already running: `DeviceLogsViewModel` fires an SD refresh of its own when a device
-  becomes selected, and a second `RefreshFilesCommand.ExecuteAsync` while the first is in
-  flight is dropped, so `SD-LIST` waits for `CanExecute` before it drives the button.
+  that is already running. `DeviceLogsViewModel` first lists a USB card when DEVICE LOGS
+  is visible and the device is idle (#1077). `SD-LIST` waits for that listing to finish
+  before driving the REFRESH button.
 
 - **An unrealised pane reads as a broken one — and, worse, as a working one.** Avalonia's
   `TabControl` only builds the selected tab's content, so a row that does not set

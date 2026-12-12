@@ -2053,6 +2053,11 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             throw new InvalidOperationException("Cannot start SD card logging while in StreamToApp mode");
         }
 
+        StartCapture(DeviceMode.LogToDevice, StartCardLog);
+    }
+
+    private void StartCardLog()
+    {
         try
         {
             var coreDevice = GetConnectedCoreDevice(CoreDeviceForSd);
@@ -2185,7 +2190,6 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.RefreshSdCardFiles
     public void RefreshSdCardFiles()
     {
-        EnsureSdOperationsQuiesced();
         using var sdOperation = TrackSdOperation();
 
         var coreDevice = GetConnectedCoreDevice(CoreDeviceForSd);
@@ -2269,7 +2273,6 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         IProgress<SdCardTransferProgress>? progress = null,
         CancellationToken ct = default)
     {
-        EnsureSdOperationsQuiesced();
         using var sdOperation = TrackSdOperation();
 
         var coreDevice = GetConnectedCoreDevice(CoreDeviceForSd);
@@ -2285,7 +2288,6 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.DeleteSdCardFileAsync
     public async Task DeleteSdCardFileAsync(string fileName, CancellationToken ct = default)
     {
-        EnsureSdOperationsQuiesced();
         using var sdOperation = TrackSdOperation();
 
         var coreDevice = GetConnectedCoreDevice(CoreDeviceForSd);
@@ -2334,22 +2336,56 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.EnsureSdOperationsQuiesced
     private void EnsureSdOperationsQuiesced()
     {
-        if (IsLoggingToSdCard)
+        if (IsLoggingToSdCard || _startingCapture == DeviceMode.LogToDevice)
         {
             throw new SdOperationBlockedException(SdOperationBlockedReason.SdCardLogging);
         }
 
-        if (IsStreaming)
+        if (IsStreaming || _startingCapture == DeviceMode.StreamToApp)
         {
             throw new SdOperationBlockedException(SdOperationBlockedReason.Streaming);
         }
     }
 
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.InitializeStreaming
-    public void InitializeStreaming()
-    {
-        if (IsStreaming) return;
+    public void InitializeStreaming() => StartCapture(DeviceMode.StreamToApp, StartLiveStream);
 
+    private void StartCapture(DeviceMode target, Action start)
+    {
+        // A user can leave Device Logs and click Start before a listing has finished.
+        // A retry would divert live frames to the text reader or tear down the SD write
+        // session (#1077, daqifi-core#851). Do not block the UI waiting for card I/O.
+        lock (_sdAndStreamGate)
+        {
+            if (target == DeviceMode.StreamToApp && IsStreaming) return;
+            if (_startingCapture != null)
+            {
+                throw new InvalidOperationException("The device is already starting a recording or stream.");
+            }
+
+            if (Volatile.Read(ref _sdOperationsInFlight) != 0)
+            {
+                throw new InvalidOperationException("Wait for the SD card operation to finish, then try again.");
+            }
+
+            _startingCapture = target;
+        }
+
+        try
+        {
+            start();
+        }
+        finally
+        {
+            lock (_sdAndStreamGate)
+            {
+                _startingCapture = null;
+            }
+        }
+    }
+
+    private void StartLiveStream()
+    {
         if (Mode != DeviceMode.StreamToApp)
         {
             throw new InvalidOperationException("Cannot initialize streaming while in LogToDevice mode");

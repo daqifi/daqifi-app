@@ -331,6 +331,7 @@ public sealed class DeviceLogsWifiFirmwareGateTests : IDisposable
         // Run marshalled work inline on the calling thread.
         var vm = new DeviceLogsViewModel(new RecordingAppLogger(), importer, update => update()) { CanUseUsb = canUseUsb };
         _panes.Add(vm);
+        vm.SetViewVisible(true);
         return vm;
     }
 

@@ -49,13 +49,95 @@ public sealed class DeviceLogsStaleListTests : IDisposable
         }
     }
 
+    // #1077: the desktop shell creates this pane at startup, even if the user only records.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Connecting_with_the_pane_hidden_sends_no_listing_until_the_first_visit(bool connectedFirst)
+    {
+        var device = new RecordingStreamingDevice("AAAA0001") { SdCardFiles = [Old] };
+        if (connectedFirst) { Register(device); }
+        var vm = OpenPane(visible: false);
+        if (!connectedFirst) { Register(device); }
+
+        Assert.Same(device, vm.SelectedDevice);
+        Assert.Null(vm.InitialRefreshTask);
+        Assert.Null(vm.StaleRefreshTask);
+        Assert.False(vm.IsBusy);
+        Assert.Equal(0, device.SdCardListings);
+
+        vm.SetViewVisible(true);
+        await vm.InitialRefreshTask!;
+        Assert.Same(Old, Assert.Single(vm.DeviceFiles));
+        Assert.Equal(1, device.SdCardListings);
+    }
+
+    [Fact]
+    public async Task Opening_during_capture_defers_the_first_listing_until_the_stream_stops()
+    {
+        var device = new DroppableTestDevice("DDDD0004", ConnectionType.Usb) { PretendConnectSucceeds = true };
+        device.Connect();
+        Register(device);
+        var vm = OpenPane(visible: false);
+
+        device.IsStreaming = true;
+        vm.SetViewVisible(true);
+        Assert.True(vm.HasSdCardBusy);
+        Assert.Null(vm.InitialRefreshTask);
+        Assert.Null(vm.StaleRefreshTask);
+        device.IsStreaming = false;
+        vm.NotifyStreamingStopped();
+        await vm.StaleRefreshTask!;
+    }
+
+    [Fact]
+    public async Task A_hidden_selection_change_clears_the_old_card_and_waits_to_list_the_new_one()
+    {
+        var (vm, _) = await PaneOnDevice();
+        var next = new RecordingStreamingDevice("BBBB0002") { SdCardFiles = [New] };
+        vm.SetViewVisible(false);
+        Register(next);
+        vm.SelectedDevice = next;
+
+        Assert.Empty(vm.DeviceFiles);
+        Assert.Null(vm.InitialRefreshTask);
+        Assert.Equal(0, next.SdCardListings);
+        vm.SetViewVisible(true);
+        await vm.InitialRefreshTask!;
+        Assert.Same(New, Assert.Single(vm.DeviceFiles));
+        Assert.Equal(1, next.SdCardListings);
+    }
+
+    [Fact]
+    public async Task Refresh_cannot_start_a_second_listing_while_the_pane_is_busy()
+    {
+        var (vm, device) = await PaneOnDevice();
+        var changes = 0;
+        vm.RefreshFilesCommand.CanExecuteChanged += (_, _) => changes++;
+        vm.BeginBusy();
+        Assert.False(vm.RefreshFilesCommand.CanExecute(null));
+        Assert.True(changes > 0);
+
+        // AsyncRelayCommand.ExecuteAsync itself need not check CanExecute.
+        await vm.RefreshFilesCommand.ExecuteAsync(null);
+        Assert.Equal(1, device.SdCardListings);
+        Assert.Same(Old, Assert.Single(vm.DeviceFiles));
+
+        changes = 0;
+        vm.EndBusy();
+        Assert.True(changes > 0);
+        Assert.True(vm.RefreshFilesCommand.CanExecute(null));
+        await vm.RefreshFilesCommand.ExecuteAsync(null);
+        Assert.Equal(2, device.SdCardListings);
+        Assert.Same(Old, Assert.Single(vm.DeviceFiles));
+    }
+
     #region A stopped SD session refreshes the list
     /// <summary>The issue's repro with the list on screen: logging stops, the new file appears.</summary>
     [Fact]
     public async Task Stopping_an_SD_session_while_the_list_is_visible_lists_the_card_again()
     {
         var (vm, device) = await PaneOnDevice();
-        vm.SetViewVisible(true);
         device.StartSdCardLogging();
         var before = device.SdCardListings;
 
@@ -75,7 +157,6 @@ public sealed class DeviceLogsStaleListTests : IDisposable
     public async Task Starting_an_SD_session_sends_no_listing()
     {
         var (vm, device) = await PaneOnDevice();
-        vm.SetViewVisible(true);
         var before = device.SdCardListings;
 
         device.StartSdCardLogging();
@@ -89,14 +170,15 @@ public sealed class DeviceLogsStaleListTests : IDisposable
     public async Task A_list_that_went_stale_while_hidden_is_listed_when_it_becomes_visible()
     {
         var (vm, device) = await PaneOnDevice();
+        vm.SetViewVisible(false);
         device.StartSdCardLogging();
         device.SdCardFiles = [Old, New];
         device.StopSdCardLogging();
         var before = device.SdCardListings;
 
         Assert.Null(vm.StaleRefreshTask);   // hidden: nothing is listed yet
-
         vm.SetViewVisible(true);
+
         await vm.StaleRefreshTask!;
 
         Assert.Equal(before + 1, device.SdCardListings);
@@ -110,8 +192,8 @@ public sealed class DeviceLogsStaleListTests : IDisposable
         var (vm, device) = await PaneOnDevice();
         var before = device.SdCardListings;
 
+        vm.SetViewVisible(false);
         vm.SetViewVisible(true);
-
         Assert.Null(vm.StaleRefreshTask);
         Assert.Equal(before, device.SdCardListings);
     }
@@ -121,7 +203,6 @@ public sealed class DeviceLogsStaleListTests : IDisposable
     public async Task A_listing_clears_the_stale_mark()
     {
         var (vm, device) = await PaneOnDevice();
-        vm.SetViewVisible(true);
         device.StartSdCardLogging();
         device.StopSdCardLogging();
         await vm.StaleRefreshTask!;
@@ -140,7 +221,6 @@ public sealed class DeviceLogsStaleListTests : IDisposable
     public async Task A_mode_change_marks_the_list_stale()
     {
         var (vm, device) = await PaneOnDevice();
-        vm.SetViewVisible(true);
         var before = device.SdCardListings;
 
         device.Announce(nameof(IStreamingDevice.Mode));
@@ -154,7 +234,6 @@ public sealed class DeviceLogsStaleListTests : IDisposable
     public async Task An_unrelated_device_change_does_not_mark_the_list_stale()
     {
         var (vm, device) = await PaneOnDevice();
-        vm.SetViewVisible(true);
 
         device.Announce(nameof(IStreamingDevice.StreamingFrequency));
 
@@ -169,7 +248,6 @@ public sealed class DeviceLogsStaleListTests : IDisposable
     public async Task A_list_that_goes_stale_during_another_operation_is_listed_when_it_ends()
     {
         var (vm, device) = await PaneOnDevice();
-        vm.SetViewVisible(true);
         vm.BeginBusy();   // an import runs
         device.StartSdCardLogging();
         device.StopSdCardLogging();
@@ -202,7 +280,6 @@ public sealed class DeviceLogsStaleListTests : IDisposable
         var vm = OpenPane();
         Assert.Same(device, vm.SelectedDevice);
         await vm.InitialRefreshTask!;
-        vm.SetViewVisible(true);
 
         device.IsStreaming = true;
         device.Announce(nameof(IStreamingDevice.Mode));
@@ -222,7 +299,6 @@ public sealed class DeviceLogsStaleListTests : IDisposable
         var other = new RecordingStreamingDevice("BBBB0002") { AnnouncesSdCardLogging = true };
         Register(other);
         Assert.Same(selected, vm.SelectedDevice);
-        vm.SetViewVisible(true);
 
         other.StartSdCardLogging();
         other.StopSdCardLogging();
@@ -250,7 +326,6 @@ public sealed class DeviceLogsStaleListTests : IDisposable
         var vm = OpenPane();
         await vm.InitialRefreshTask!;
         Assert.Equal(SdCardState.Busy, vm.SdCardState);
-        vm.SetViewVisible(true);
         var before = device.SdCardListings;
 
         device.SdListingRefusal = null;   // the stream stopped
@@ -267,7 +342,6 @@ public sealed class DeviceLogsStaleListTests : IDisposable
     public async Task A_stream_stopping_does_not_relist_a_list_that_loaded()
     {
         var (vm, device) = await PaneOnDevice();
-        vm.SetViewVisible(true);
         var before = device.SdCardListings;
 
         vm.NotifyStreamingStopped();
@@ -329,11 +403,12 @@ public sealed class DeviceLogsStaleListTests : IDisposable
         return (vm, device);
     }
 
-    private DeviceLogsViewModel OpenPane()
+    private DeviceLogsViewModel OpenPane(bool visible = true)
     {
         // Run marshalled work inline on the calling thread.
         var vm = new DeviceLogsViewModel(new RecordingAppLogger(), null, update => update());
         _panes.Add(vm);
+        vm.SetViewVisible(visible);
         return vm;
     }
 
