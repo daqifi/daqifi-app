@@ -52,6 +52,9 @@ public sealed class PlotModelFactory
     /// <summary>Title of the analog axis for a session in volts.</summary>
     public const string ANALOG_AXIS_TITLE = "Analog (V)";
 
+    /// <summary>Shared axis title when the analog values have no known common unit (#1107).</summary>
+    internal const string UNITLESS_ANALOG_TITLE = "Analog";
+
     /// <summary>Title of the analog axis for a session of raw ADC counts (#801).</summary>
     public const string RAW_COUNTS_AXIS_TITLE = "Analog (raw counts)";
     #endregion
@@ -154,14 +157,14 @@ public sealed class PlotModelFactory
     }
 
     /// <summary>
-    /// Names the unit of the analog axis: volts, or raw counts for a session whose analog values
-    /// could not be scaled (#801). The tracker reads the axis title, so it follows.
+    /// Only name a unit if it describes every analog series. The tracker and PNG both use this axis.
     /// </summary>
-    public static void LabelAnalogAxis(PlotModel plotModel, bool rawCounts)
+    public static void LabelAnalogAxis(PlotModel plotModel, bool rawCounts, bool unknownUnit = false)
     {
         if (plotModel.Axes.FirstOrDefault(axis => axis.Key == ANALOG_AXIS_KEY) is { } analogAxis)
         {
-            analogAxis.Title = rawCounts ? RAW_COUNTS_AXIS_TITLE : ANALOG_AXIS_TITLE;
+            analogAxis.Title = rawCounts ? RAW_COUNTS_AXIS_TITLE
+                : unknownUnit ? UNITLESS_ANALOG_TITLE : ANALOG_AXIS_TITLE;
         }
     }
 

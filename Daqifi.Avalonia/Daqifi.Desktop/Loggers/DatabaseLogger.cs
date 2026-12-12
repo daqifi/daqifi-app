@@ -501,6 +501,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
                 return;
             }
 
+            var unknownAnalogUnit = false;
             foreach (var chInfo in initial.Channels)
             {
                 var (series, legendItem) = _plotModelFactory.CreateChannelSeries(
@@ -513,6 +514,8 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
                     recordedChannels.GetValueOrDefault((chInfo.DeviceSerialNo, chInfo.ChannelName)),
                     analogUnit,
                     deviceListsChannels: recordedChannels.Keys.Any(key => key.DeviceSerialNo == chInfo.DeviceSerialNo));
+                // Use the same unit decision as the per-channel statistics and CSV header.
+                unknownAnalogUnit |= series.YAxisKey == PlotModelFactory.ANALOG_AXIS_KEY && legendItem.Unit is null;
                 tempSeriesList.Add(series);
                 tempLegendItemsList.Add(legendItem);
             }
@@ -540,7 +543,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
                 PlotModel.Title = string.Empty;
                 // The load finished, so the header strip has a session to name.
                 CurrentSession = session;
-                PlotModelFactory.LabelAnalogAxis(PlotModel, session.AnalogValuesAreRawCounts);
+                PlotModelFactory.LabelAnalogAxis(PlotModel, session.AnalogValuesAreRawCounts, unknownAnalogUnit);
                 PlotModel.Subtitle = totalSamplesCount > SessionDataRepository.INITIAL_LOAD_POINTS
                     ? "\nLoading full dataset..."
                     : string.Empty;

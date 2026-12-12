@@ -167,7 +167,28 @@ public sealed class DatabaseLoggerVisibleRangeStatsTests : IDisposable
         Assert.EndsWith(" mV", Item(logger, "AI0").VisibleStats.MaxText);
         Assert.Null(Item(logger, "Temp").VisibleStats.Unit);
         Assert.Equal(RecordedChannel.DIGITAL_UNIT, Item(logger, "DIO0").VisibleStats.Unit);
+        Assert.Equal("Analog", AnalogTitle(logger));
     }
+
+    [Theory]
+    [InlineData("Probe", true, "Analog")]
+    [InlineData("Probe", false, "Analog (V)")]
+    [InlineData("Other", false, "Analog")] // Missing metadata for a channel on a listed device (#1003).
+    public void The_recorded_axis_does_not_claim_volts_for_unknown_units(string recordedName, bool scaled, string title)
+    {
+        SeedSession();
+        SeedSamples("Probe", count: 10, value: i => 100 + i);
+        SeedRecordedChannels(new RecordedChannel(recordedName, "AI0", scaled));
+
+        using var logger = Logger();
+        logger.DisplayLoggingSession(new LoggingSession(SessionId, "Session"));
+        Assert.Equal(title, AnalogTitle(logger));
+        logger.ClearPlot();
+        Assert.Equal("Analog (V)", AnalogTitle(logger));
+    }
+
+    private static string AnalogTitle(DatabaseLogger logger) =>
+        logger.PlotModel.Axes.Single(a => a.Key == PlotModelFactory.ANALOG_AXIS_KEY).Title;
 
     /// <summary>A session recorded before the channels were stored is taken as volts, as the plot takes it.</summary>
     [Fact]
@@ -197,6 +218,7 @@ public sealed class DatabaseLoggerVisibleRangeStatsTests : IDisposable
 
         Assert.Equal(DatabaseLogger.RAW_COUNTS_STATS_UNIT, Item(logger, "AI0").VisibleStats.Unit);
         Assert.EndsWith(" counts", Item(logger, "AI0").VisibleStats.MaxText);
+        Assert.Equal("Analog (raw counts)", AnalogTitle(logger));
     }
 
     [Fact]

@@ -50,6 +50,7 @@ public partial class PlotLogger : ObservableObject, ILogger
     /// faster cadence costs nothing while the device is idle.
     /// </summary>
     private bool _hasNewData;
+    private bool _hasScaledAnalog;
 
     /// <summary>
     /// Samples <see cref="Log(DataSample)"/> has accepted and the render tick has not yet moved into
@@ -587,8 +588,8 @@ public partial class PlotLogger : ObservableObject, ILogger
             PreferredMinimumStep = MinimumStepFor(_precision),
             MinimumAutoSpan = AnalogAxis.LIVE_MINIMUM_SPAN,
             AxisDistance = 5,
-            Key = "Analog",
-            Title = "Analog (V)"
+            Key = PlotModelFactory.ANALOG_AXIS_KEY,
+            Title = PlotModelFactory.ANALOG_AXIS_TITLE
         };
 
         var digitalAxis = new LinearAxis
@@ -783,6 +784,14 @@ public partial class PlotLogger : ObservableObject, ILogger
     /// </summary>
     private bool AppendSample(DataSample dataSample)
     {
+        // A preview can change scale on an existing series. Once transformed values have
+        // entered this plot, its history can span multiple units even after scaling is off.
+        if (!_hasScaledAnalog && dataSample.IsScaled && dataSample.Type == ChannelType.Analog)
+        {
+            _hasScaledAnalog = true;
+            PlotModelFactory.LabelAnalogAxis(PlotModel, rawCounts: false, unknownUnit: true);
+        }
+
         var key = (dataSample.DeviceSerialNo, dataSample.ChannelName);
         var seriesChanged = false;
 
@@ -1187,6 +1196,8 @@ public partial class PlotLogger : ObservableObject, ILogger
             Volatile.Write(ref _pendingOverflowed, 0);
             LoggedChannels.Clear();
             LoggedPoints.Clear();
+            _hasScaledAnalog = false;
+            PlotModelFactory.LabelAnalogAxis(PlotModel, rawCounts: false);
             _sweepEchoes.Clear();
             _reducers.Clear();
             _rawSeriesColors.Clear();
