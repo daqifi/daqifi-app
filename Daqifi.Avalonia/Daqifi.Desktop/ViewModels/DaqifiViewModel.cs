@@ -772,8 +772,11 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         }
     }
 
-    /// <summary>Why a recording cannot start while DELETE ALL replaces the database (review of #914).</summary>
-    internal const string RecordingWaitsForDeleteAllMessage = "Wait for DELETE ALL to finish, then turn REC on again.";
+    /// <summary>
+    /// Why a recording cannot start while DELETE ALL replaces the database (review of #914), or while a
+    /// delete rewrites it to give back its storage (#1039).
+    /// </summary>
+    internal const string RecordingWaitsForDeleteAllMessage = "Wait for the delete to finish, then turn REC on again.";
 
     /// <summary>
     /// Claims the session store for the session row of a recording start (review of #914). The row

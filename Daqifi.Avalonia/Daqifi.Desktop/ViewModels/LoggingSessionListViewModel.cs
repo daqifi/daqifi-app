@@ -255,6 +255,8 @@ public class LoggingSessionListViewModel
                         _host.ClearPlot();
                     }
                     _host.IsLoggingSessionSettingsOpen = false;
+
+                    await EnableIncrementalVacuumAsync();
                 }
             }
             finally
@@ -414,6 +416,31 @@ public class LoggingSessionListViewModel
                 // reach the command that invoked it — which is the shape of crash #183 is about.
                 _appLogger.Error(ex, "Failed to show the delete-all result dialog");
             }
+        }
+    }
+
+    /// <summary>
+    /// After a single delete: makes a database from before #1039 use incremental auto-vacuum, so that
+    /// this delete and every later one give their space back. The delete itself gives back its pages
+    /// once the database uses it (<c>SessionDataRepository.DeleteSession</c>).
+    /// </summary>
+    /// <remarks>
+    /// The switch rewrites the file once (<see cref="DatabaseMigrator.EnableIncrementalVacuum"/>), so
+    /// it runs only when DELETE ALL could run too: no recording, no save after a stop, no import. It
+    /// holds the store as the purge does, so no import or recording starts during the rewrite. When
+    /// something writes, it does nothing, and a later delete tries again. It never throws.
+    /// </remarks>
+    private async Task EnableIncrementalVacuumAsync()
+    {
+        if (WhyDeleteAllMustWait() is not null)
+        {
+            return;
+        }
+
+        using var store = _host.SessionStore.TryBeginPurge();
+        if (store is not null)
+        {
+            await Task.Run(() => DatabaseMigrator.EnableIncrementalVacuum(_databasePath));
         }
     }
 

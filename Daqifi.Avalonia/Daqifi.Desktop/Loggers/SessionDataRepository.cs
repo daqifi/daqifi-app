@@ -1101,6 +1101,8 @@ public sealed class SessionDataRepository
             }
 
             transaction.Commit();
+
+            GiveBackFreePages(connection);
         }
         catch (SessionReplacedException)
         {
@@ -1121,6 +1123,60 @@ public sealed class SessionDataRepository
             stopwatch.Stop();
             _appLogger.Information($"DeleteLoggingSession completed in {stopwatch.ElapsedMilliseconds}ms");
         }
+    }
+
+    /// <summary>
+    /// Gives the pages that a committed delete freed back to the file system (#1039). Without this, the
+    /// database file and its WAL never get smaller: a phone kept 2.1 GB after Delete all.
+    /// </summary>
+    /// <remarks>
+    /// <c>PRAGMA incremental_vacuum</c> moves pages from the end of the file into the free pages and
+    /// makes the file shorter. It works only when the database uses incremental auto-vacuum
+    /// (<see cref="DatabaseMigrator.EnableIncrementalVacuum"/>); otherwise it does nothing. It is a
+    /// write transaction like the delete, and its cost is in proportion to the freed pages, not to the
+    /// data that stays, so it is safe at every place where a delete is. Then
+    /// <c>PRAGMA wal_checkpoint(TRUNCATE)</c> copies the WAL into the file and cuts the WAL to zero
+    /// bytes; when another connection reads or writes, it does what it can and the WAL stays.
+    /// The delete is already committed, so a failure here is logged and not thrown.
+    /// </remarks>
+    private void GiveBackFreePages(DbConnection connection)
+    {
+        try
+        {
+            using var command = connection.CreateCommand();
+
+            // Read to the end: each step of this pragma can free part of the list.
+            command.CommandText = "PRAGMA incremental_vacuum;";
+            using (var reader = command.ExecuteReader())
+            {
+                while (reader.Read()) { }
+            }
+
+            command.CommandText = "PRAGMA wal_checkpoint(TRUNCATE);";
+            command.ExecuteNonQuery();
+        }
+        catch (Exception ex)
+        {
+            _appLogger.Warning(ex, "A session was deleted, but its storage could not be given back yet");
+        }
+    }
+
+    /// <summary>
+    /// Switches this repository's database to incremental auto-vacuum
+    /// (<see cref="DatabaseMigrator.EnableIncrementalVacuum"/>), with no size limit. That rewrites all
+    /// the data that is in use, once. Call it off the UI thread, and only while nothing writes to the
+    /// database: no recording, no save after a stop, no import.
+    /// </summary>
+    /// <returns><c>true</c> when the database uses incremental auto-vacuum after the call.</returns>
+    public bool EnableIncrementalVacuum()
+    {
+        string databasePath;
+        using (var context = _loggingContext.CreateDbContext())
+        {
+            databasePath = context.Database.GetDbConnection().DataSource;
+        }
+
+        return DatabaseMigrator.EnableIncrementalVacuum(databasePath);
     }
     #endregion
 }

@@ -6,6 +6,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Daqifi.Avalonia.Services;
 using Daqifi.Desktop.Common.Loggers;
+using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels;
 
 namespace Daqifi.Avalonia.Views.Mobile;
@@ -132,7 +133,8 @@ public partial class StorageMobileView : UserControl
             try
             {
                 // An iPhone cannot connect a device by USB (#983): only a head with a USB connector can.
-                var viewModel = new DeviceLogsViewModel { CanUseUsb = MobileUsbConnector.IsAvailable };
+                // The phone's one gate (#1039): a delete's rewrite and an import must not overlap.
+                var viewModel = new DeviceLogsViewModel(SessionStoreGate.Phone) { CanUseUsb = MobileUsbConnector.IsAvailable };
                 DeviceLogsHost.Content = new DeviceLogsMobileView { DataContext = viewModel };
                 _deviceLogsReady = true;
             }

@@ -244,6 +244,10 @@ public static class App
             }
         }
 
+        // So that a delete gives its space back (#1039). Only a small database switches here, so the
+        // start is never slow; a larger one switches after a delete. Never throws.
+        DatabaseMigrator.EnableIncrementalVacuum(DatabasePath, DatabaseMigrator.StartupIncrementalVacuumLimitBytes);
+
         // So an export or the Logged Data pane can read while the logger writes. Never throws.
         DatabaseMigrator.EnableWriteAheadLog(DatabasePath);
 
@@ -476,6 +480,7 @@ public static class App
             }
 
             // Same as the desktop path. Never throws.
+            DatabaseMigrator.EnableIncrementalVacuum(DatabasePath, DatabaseMigrator.StartupIncrementalVacuumLimitBytes);
             DatabaseMigrator.EnableWriteAheadLog(DatabasePath);
             StartupTimeline.Mark("database migrated");
         }

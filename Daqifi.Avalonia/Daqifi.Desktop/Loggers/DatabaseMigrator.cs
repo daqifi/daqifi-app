@@ -391,6 +391,102 @@ public static class DatabaseMigrator
     }
 
     /// <summary>
+    /// The most data in use, in bytes, that a start-up rewrites to switch a database to incremental
+    /// auto-vacuum (<see cref="EnableIncrementalVacuum"/>). On a Mac the rewrite of 55 MB took 170 ms,
+    /// so a start never waits long. A larger database switches after a delete, off the UI thread.
+    /// </summary>
+    public const long StartupIncrementalVacuumLimitBytes = 32L * 1024 * 1024;
+
+    /// <summary>
+    /// Switches the database to incremental auto-vacuum, so that each delete can give its free pages
+    /// back to the file system (#1039). The switch also gives back every free page that is in the file
+    /// now. It does nothing when the database already uses incremental auto-vacuum.
+    /// </summary>
+    /// <remarks>
+    /// SQLite never makes its file smaller by itself: a delete puts the pages on a free list, and only
+    /// <c>VACUUM</c> or incremental auto-vacuum gives them back. On a phone, Delete all of 31 sessions
+    /// left a 1.25 GB file with no session in it. After this switch,
+    /// <see cref="SessionDataRepository.DeleteSession"/> runs <c>PRAGMA incremental_vacuum</c> after
+    /// each delete, which moves only the freed pages (on a Mac, 2.5 s for a 340 MB session, where a
+    /// full <c>VACUUM</c> took 13 s and needed twice the data's size in extra space).
+    /// <para>
+    /// The switch itself is one <c>VACUUM</c>, which rewrites all the data that is in use. So it must
+    /// not run while anything writes to the file (a recording, the save after a stop, an import, or
+    /// another DAQiFi window), and the caller gives a limit: the start-up gives
+    /// <see cref="StartupIncrementalVacuumLimitBytes"/>, so that a start is never slow; a delete with
+    /// no writer gives none, off the UI thread. It takes the migration file lock and refuses while
+    /// another window is registered, as <see cref="ReplaceWithEmptyDatabase"/> does.
+    /// </para>
+    /// <para>
+    /// <c>VACUUM</c> keeps every <c>INTEGER PRIMARY KEY</c>, so the sample IDs that the gap guard
+    /// stores (<c>PreviousLastSampleId</c>) stay valid. This never throws.
+    /// </para>
+    /// </remarks>
+    /// <param name="databasePath">Full path to the SQLite database file.</param>
+    /// <param name="maxLiveBytes">Do not switch when more data than this is in use.</param>
+    /// <returns><c>true</c> when the database uses incremental auto-vacuum after the call.</returns>
+    public static bool EnableIncrementalVacuum(string databasePath, long maxLiveBytes = long.MaxValue)
+    {
+        if (!File.Exists(databasePath))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var migrationFileLock = AcquireMigrationFileLock(databasePath, waitingForOtherProcess: null, TimeSpan.Zero);
+            if (AnotherWindowIsOpen(databasePath))
+            {
+                return false;
+            }
+
+            using var connection = new SqliteConnection(UnpooledConnectionString(databasePath));
+            connection.Open();
+            if (ReadPragma(connection, "auto_vacuum") == IncrementalAutoVacuum)
+            {
+                return true;
+            }
+
+            var liveBytes = (ReadPragma(connection, "page_count") - ReadPragma(connection, "freelist_count"))
+                            * ReadPragma(connection, "page_size");
+            if (liveBytes > maxLiveBytes)
+            {
+                return false;
+            }
+
+            var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandText = "PRAGMA auto_vacuum = INCREMENTAL; VACUUM; PRAGMA wal_checkpoint(TRUNCATE);";
+                command.ExecuteNonQuery();
+            }
+
+            var switched = ReadPragma(connection, "auto_vacuum") == IncrementalAutoVacuum;
+            AppLogger.Instance.Information(
+                $"Switched the database to incremental auto-vacuum ({liveBytes / (1024 * 1024)} MB in use) in "
+                + $"{stopwatch.ElapsedMilliseconds} ms: {(switched ? "done" : "SQLite kept the old mode")}.");
+            return switched;
+        }
+        catch (Exception ex)
+        {
+            // Another window holds the migration lock, the disk is full (VACUUM needs space for a copy
+            // of the data), or the file is read-only. Nothing changed; a later delete tries again.
+            AppLogger.Instance.Warning(ex, $"Could not switch the database at '{databasePath}' to incremental auto-vacuum.");
+            return false;
+        }
+    }
+
+    /// <summary>The value of <c>PRAGMA auto_vacuum</c> for incremental auto-vacuum.</summary>
+    private const long IncrementalAutoVacuum = 2;
+
+    private static long ReadPragma(SqliteConnection connection, string pragma)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = $"PRAGMA {pragma};";
+        return Convert.ToInt64(command.ExecuteScalar());
+    }
+
+    /// <summary>
     /// Removes a migration lock that a killed process left behind. Call it only where no other
     /// process can be migrating the same file, and before migrating.
     /// </summary>
@@ -606,7 +702,9 @@ public static class DatabaseMigrator
             throw RestoreAfterFailedReplacement(databasePath, relocatedPath, moved, ex);
         }
 
-        // The replacement is a new file, so it starts in SQLite's default DELETE mode.
+        // The replacement is a new file, so it starts in SQLite's default DELETE mode and without
+        // incremental auto-vacuum. It is empty, so the switch costs nothing now (#1039).
+        EnableIncrementalVacuum(databasePath);
         EnableWriteAheadLog(databasePath);
 
         // Only now is the old set redundant: a working, migrated database is in its place.
