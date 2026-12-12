@@ -563,6 +563,19 @@ captures once and verifies against the one for the current host, failing on a ch
 screen, a missing one, and one the baseline does not list (`shasum -c` only checks the
 names it was given, so the extra-file direction is checked separately).
 
+`mobile-portrait-5-settings` was re-recorded 2026-12-11 (macOS 26.5, Apple silicon, .NET SDK
+10.0.303) for the phone ABOUT section (#1004). The Settings drawer has a new ABOUT section below
+EXPORT: VERSION, which reads `4.0.2 (capture)`, then the Privacy policy, Open-source licenses and
+Support rows. The sections now scroll under the drawer title, and the 24 px side margins are the
+ScrollViewer's Padding, so that in phone landscape its scroll bar is in the right margin and not
+on the text and the link icons. The other thirty-nine hashes did not move. The hash was recorded
+after the merge of `main` at `718626fb` (with #993, whose own note is below), and checked again
+after the merge of `main` at `69a39439` (with #988): each time three `--determinism` runs of
+the merged tree agreed on all forty, the other thirty-nine matched `main`'s manifest, and the hash
+is from run 1. Against the capture before that merge, this screen
+differs in 4 pixels by 1 of 255, on the plot card edge behind the scrim (#993). **This screen now shows the app's version, so a version bump in
+`Directory.Build.props` moves five screens, not four.**
+
 Nine screens were re-recorded 2026-12-11 (macOS 26.5, Apple silicon, .NET SDK 10.0.303) for the
 desktop empty states (#988), on top of the #986 manifest below. With no device, Channels, Devices
 and DEVICE LOGS say `NO DEVICE CONNECTED`, "over USB or WiFi", and have a `CONNECT A DEVICE` button
