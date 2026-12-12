@@ -1,5 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Text;
+using Daqifi.Avalonia.Tests.Device;
+using Daqifi.Avalonia.Tests.Exporter;
 using Daqifi.Core.Device.SdCard;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Loggers;
@@ -262,6 +264,61 @@ public sealed class SdCardImportNaNTests : IDisposable
         Assert.Contains("Keep the original file.", import.Message);
         var export = DeviceLogsViewModel.DescribeCsvExport(name, "out.csv", false, result);
         Assert.Contains("No CSV was written", export.Message);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Unreadable_rows_in_the_middle_are_counted_separately_from_a_cut_tail(bool cut)
+    {
+        const string name = "log_20261212_120002.csv";
+        var path = WriteCsv(name, "420000,8,420000,12", "garbage", "630000,5,630000",
+            "840000,10,840000,13", cut ? "1260000,9,1260000" : "1260000,9,1260000,14");
+
+        var result = await Importer().ImportFromFileAsync(path);
+        Assert.Equal(cut, result.TruncatedFinalRow);
+        Assert.Equal(2, result.RowsSkipped);
+        Assert.Equal(cut ? 4 : 6, SampleCountFor(result.Session.ID));
+
+        var import = DeviceLogsViewModel.DescribeImport(name, result);
+        var export = DeviceLogsViewModel.DescribeCsvExport(name, "out.csv", true, result);
+        Assert.Equal("Partial Import", import.Title);
+        Assert.Equal("Partial Export", export.Title);
+        foreach (var outcome in new[] { import, export })
+        {
+            Assert.Contains("2 rows could not be read and were left out", outcome.Message);
+            Assert.Equal(cut, outcome.Message.Contains("ends partway", StringComparison.Ordinal));
+        }
+    }
+
+    [Fact]
+    public async Task Device_download_reports_a_cut_CSV_and_preserves_the_complete_row()
+    {
+        const string name = "log_20261212_120003.csv";
+        const string serial = "12302652060662169617"; // AABBCCDDEEFF0011 in the CSV header
+        var device = new RecordingStreamingDevice(serial)
+        {
+            SdCardConfiguration = new SdCardDeviceConfiguration
+            {
+                AnalogPortCount = 16,
+                DigitalPortCount = 16,
+                TimestampFrequencyHz = 50_000_000,
+                DeviceSerialNumber = serial,
+                DevicePartNumber = "Nq1",
+                FirmwareVersion = "3.9.1",
+                CalibrationValues = null,
+            },
+            OnDownload = (file, _) => Task.FromResult(SdCardCsvExportTests.Downloaded(file,
+                WriteCsv(file, "420000,8,420000,12", "840000,10,840000"))),
+        };
+
+        var result = await Importer().ImportFromDeviceAsync(device, name);
+
+        Assert.True(result.TruncatedFinalRow);
+        Assert.Equal(0, result.RowsSkipped);
+        Assert.True(result.SessionPersisted);
+        Assert.Equal(2, SampleCountFor(result.Session.ID));
+        Assert.Equal("Partial Import", DeviceLogsViewModel.DescribeImport(name, result).Title);
     }
 
     #region Fixtures
