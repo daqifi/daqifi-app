@@ -123,6 +123,26 @@ public sealed class MobileShellRecordTests : IDisposable
     }
 
     /// <summary>
+    /// #980: the device start can lower the rate the session row was saved with, so the recording
+    /// stores the rate again once the device was told to stream. A stream that records nothing
+    /// stores nothing.
+    /// </summary>
+    [Fact]
+    public void A_recording_stores_the_rate_after_the_device_started()
+    {
+        StartStream();
+        _shell.StreamToggleCommand.Execute(null);
+        Assert.Empty(_recorder.RecordedRates);
+
+        _shell.RecordStream = true;
+        StartStream();
+
+        var (rate, deviceWasStreaming) = Assert.Single(_recorder.RecordedRates);
+        Assert.True(deviceWasStreaming, "The rate was stored before the device started, so a lowered rate was missed.");
+        Assert.Equal(_device.StreamingFrequency, rate);
+    }
+
+    /// <summary>
     /// PR #609 review: "saved" must wait for the samples to be committed to SQLite, because APP LOGS
     /// lists only committed sessions. Until the recorder confirms, the banner says "saving".
     /// </summary>
@@ -859,6 +879,13 @@ public sealed class MobileShellRecordTests : IDisposable
                 transport.SentText.Contains("SYSTem:StartStreamData", StringComparison.Ordinal);
             return StartFailure;
         }
+
+        /// <summary>Each rate stored in the session, and whether the device had started to stream by then.</summary>
+        public List<(int Rate, bool DeviceWasStreaming)> RecordedRates { get; } = [];
+
+        public void RecordStreamingRate(Daqifi.Desktop.Device.IStreamingDevice device) =>
+            RecordedRates.Add((device.StreamingFrequency,
+                device is Daqifi.Desktop.Device.AbstractStreamingDevice { IsStreaming: true }));
 
         public Task<RecordingResult> StopAsync()
         {

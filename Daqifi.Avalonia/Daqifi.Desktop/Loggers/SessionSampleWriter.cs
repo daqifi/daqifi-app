@@ -166,53 +166,76 @@ public sealed class SessionSampleWriter : IDisposable
         // Only the infinities and the extremes reach here among the unusual values: they store and
         // read back without complaint, so refusing them would be the writer discarding readings the
         // database would have kept, on its own opinion about what a meaningful reading is.
-        var storable = dataSample;
-        if (!HasEveryLabel(dataSample))
+        if (!HasEveryStoredLabel(dataSample))
         {
             Report(
                 OriginOf(dataSample),
                 "a reading arrived without all of its labels and was stored with the missing ones empty");
-            storable = WithLabelsFilledIn(dataSample);
         }
 
         try
         {
-            _buffer.Add(storable);
+            _buffer.Add(ForStorage(dataSample));
         }
         catch (ObjectDisposedException) { }
         catch (InvalidOperationException) { }
     }
 
     /// <summary>
-    /// Whether the row carries all four of the text columns the schema declares <c>NOT NULL</c>
-    /// (<c>DeviceName</c>, <c>ChannelName</c>, <c>DeviceSerialNo</c>, <c>Color</c>). A null in any
-    /// of them fails the insert on the constraint, permanently and identically on every retry.
+    /// Whether the row carries every text column it stores (see <see cref="ForStorage"/>). The schema
+    /// declares all four <c>NOT NULL</c>, and a null in any of them fails the insert on the
+    /// constraint, permanently and identically on every retry.
     /// </summary>
-    private static bool HasEveryLabel(DataSample dataSample) =>
-        dataSample.DeviceName is not null && dataSample.ChannelName is not null &&
-        dataSample.DeviceSerialNo is not null && dataSample.Color is not null;
+    private static bool HasEveryStoredLabel(DataSample dataSample) =>
+        dataSample.ChannelName is not null && dataSample.DeviceSerialNo is not null && dataSample.Color is not null &&
+        (!StoresDeviceName(dataSample) || dataSample.DeviceName is not null);
 
     /// <summary>
-    /// A copy of the row with its missing labels filled in with the empty string, so the reading is
-    /// kept rather than discarded over a label the producer failed to supply. A copy rather than a
-    /// mutation because the properties are <c>init</c>-only, and because the caller's instance is
-    /// also the one the plot and the summary hold. The unmapped members
-    /// (<see cref="DataSample.FollowsGap"/>, <see cref="DataSample.CoreChannel"/>) are not
-    /// carried over: this copy exists only to be persisted, and the original is what every other
-    /// consumer received.
+    /// Whether the row stores its device name itself. Only a device with no serial does (#994). For
+    /// a device with a serial, the session stores the name once, in
+    /// <see cref="SessionDeviceMetadata.DeviceName"/> (one row for each serial), and the readers take
+    /// it from there. Repeated on every row, it was about 20 of the 104 bytes that each sample used
+    /// on macOS (the serial port path). A device with no serial keeps it on the row: two such
+    /// devices share one metadata row, and the device name is what keeps their samples apart.
     /// </summary>
-    private static DataSample WithLabelsFilledIn(DataSample dataSample) =>
-        new()
+    /// <remarks>
+    /// The colour stays on the row. The session's channel list is keyed by the channel name, and
+    /// that name does not always agree with the name the samples carry (#1003), so a colour stored
+    /// only there could be lost.
+    /// </remarks>
+    private static bool StoresDeviceName(DataSample dataSample) =>
+        string.IsNullOrEmpty(dataSample.DeviceSerialNo);
+
+    /// <summary>
+    /// The row the database gets for <paramref name="dataSample"/>: the device name empty when the
+    /// session stores it (<see cref="StoresDeviceName"/>), and any missing label filled
+    /// in with the empty string, so the reading is kept rather than discarded over a label the
+    /// producer failed to supply. A copy rather than a mutation because the properties are
+    /// <c>init</c>-only, and because the caller's instance is also the one the plot and the summary
+    /// hold. The unmapped members (<see cref="DataSample.FollowsGap"/>,
+    /// <see cref="DataSample.CoreChannel"/>) are not carried over: this copy exists only to be
+    /// persisted, and the original is what every other consumer received.
+    /// </summary>
+    private static DataSample ForStorage(DataSample dataSample)
+    {
+        var storesDeviceName = StoresDeviceName(dataSample);
+        if (storesDeviceName && HasEveryStoredLabel(dataSample))
+        {
+            return dataSample;
+        }
+
+        return new DataSample
         {
             LoggingSessionID = dataSample.LoggingSessionID,
             Value = dataSample.Value,
             TimestampTicks = dataSample.TimestampTicks,
             Type = dataSample.Type,
-            DeviceName = dataSample.DeviceName ?? string.Empty,
+            DeviceName = storesDeviceName ? dataSample.DeviceName ?? string.Empty : string.Empty,
             ChannelName = dataSample.ChannelName ?? string.Empty,
             DeviceSerialNo = dataSample.DeviceSerialNo ?? string.Empty,
             Color = dataSample.Color ?? string.Empty
         };
+    }
 
     /// <summary>
     /// Reports a row the schema could not take as offered, at a rate that stays readable whether it

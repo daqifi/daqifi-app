@@ -429,7 +429,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                     ShowRunOn();
                     if (OpenRun(warningShown))
                     {
-                        FinishStart(LoggingFleet.Start(ConnectedDevices, _appLogger));
+                        FinishStart(StartDevices(ConnectedDevices.ToList()));
                     }
                 }
 
@@ -553,6 +553,18 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// The device half of a start. After the devices started, the session stores the rate each one
+    /// streams at, which the start can lower below the rate the user asked for (#980).
+    /// </summary>
+    /// <param name="devices">A snapshot of the fleet.</param>
+    private FleetCommandResult StartDevices(IReadOnlyList<IStreamingDevice> devices)
+    {
+        var start = LoggingFleet.Start(devices, _appLogger);
+        LoggingManager.Instance.RecordStreamingRates(devices);
+        return start;
     }
 
     /// <summary>
@@ -708,7 +720,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             {
                 // A snapshot taken here: ConnectedDevices belongs to the UI thread.
                 var devices = ConnectedDevices.ToList();
-                start = await RunDeviceStart(() => LoggingFleet.Start(devices, _appLogger));
+                start = await RunDeviceStart(() => StartDevices(devices));
             }
         }
         finally
@@ -4618,6 +4630,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
         NotifyLoggingSessionsChanged();
     }
+
+    /// <summary>The session the plot shows (#998). Null until a load finishes, and after a clear.</summary>
+    int? ILoggingSessionListHost.DisplayedSessionId => DbLogger.CurrentSession?.ID;
 
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ILoggingSessionListHost.DisplaySessionOnPlot
     void ILoggingSessionListHost.DisplaySessionOnPlot(LoggingSession session) => DbLogger.DisplayLoggingSession(session);
