@@ -348,7 +348,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     public IAsyncRelayCommand RefreshFilesCommand { get; }
 
     /// <summary>
-    /// The first refresh kicked off when a device becomes selected. Exposed so a test can await the
+    /// The first visible refresh for the selection. Exposed so a test can await the
     /// initial load; production code fires it and forgets it.
     /// </summary>
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.InitialRefreshTask
@@ -520,21 +520,14 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         SdCardState = SdCardState.Unknown;
         SdCardErrorMessage = string.Empty;
 
-        if (value != null)
-        {
-            if (ListsAutomatically)
-            {
-                InitialRefreshTask = RefreshFilesAsync();
-            }
-            else
-            {
-                DeviceFiles.Clear();
-            }
-        }
-        else
-        {
-            DeviceFiles.Clear();
-        }
+        // Both shells can keep this pane alive behind the Live Graph. A USB listing takes
+        // Core's reader out of protobuf mode for several text exchanges. Starting a recording
+        // during those exchanges loses samples (#1077). Treat the first listing like every
+        // later automatic refresh: wait until the user is looking at this card.
+        DeviceFiles.Clear();
+        InitialRefreshTask = null;
+        _filesStale = ListsAutomatically;
+        RefreshIfStale();
 
         RaiseSdGateChanged();
     }
@@ -726,7 +719,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     /// </remarks>
     private void RefreshIfStale()
     {
-        if (!_filesStale || !_isViewVisible || IsBusy || !CanAccessSdCard)
+        if (_disposed || !_filesStale || !_isViewVisible || IsBusy || !CanAccessSdCard)
         {
             return;
         }
@@ -734,6 +727,16 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         // IsStreaming is not on IStreamingDevice; an SD session sets it as well as IsLoggingToSdCard.
         if (SelectedDevice is { IsLoggingToSdCard: true } or AbstractStreamingDevice { IsStreaming: true })
         {
+            // A first visit mid-stream still needs the same guidance as a refused refresh.
+            // Keep the pending listing for the stop notification, without touching the device.
+            if (ListsAutomatically && SdCardState == SdCardState.Unknown)
+            {
+                var reason = SelectedDevice.IsLoggingToSdCard
+                    ? SdOperationBlockedReason.SdCardLogging
+                    : SdOperationBlockedReason.Streaming;
+                ApplyFailureState(SdCardFailureClassifier.Classify(new SdOperationBlockedException(reason), CanUseUsb));
+            }
+
             return;
         }
 
@@ -748,7 +751,14 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             return;
         }
 
-        StaleRefreshTask = RefreshFilesAsync();
+        if (SdCardState == SdCardState.Unknown)
+        {
+            InitialRefreshTask = RefreshFilesAsync();
+        }
+        else
+        {
+            StaleRefreshTask = RefreshFilesAsync();
+        }
     }
 
     private void RaiseSdGateChanged()

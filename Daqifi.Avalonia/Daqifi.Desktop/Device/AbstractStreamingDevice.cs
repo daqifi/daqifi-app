@@ -2185,7 +2185,6 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.RefreshSdCardFiles
     public void RefreshSdCardFiles()
     {
-        EnsureSdOperationsQuiesced();
         using var sdOperation = TrackSdOperation();
 
         var coreDevice = GetConnectedCoreDevice(CoreDeviceForSd);
@@ -2269,7 +2268,6 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         IProgress<SdCardTransferProgress>? progress = null,
         CancellationToken ct = default)
     {
-        EnsureSdOperationsQuiesced();
         using var sdOperation = TrackSdOperation();
 
         var coreDevice = GetConnectedCoreDevice(CoreDeviceForSd);
@@ -2285,7 +2283,6 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.DeleteSdCardFileAsync
     public async Task DeleteSdCardFileAsync(string fileName, CancellationToken ct = default)
     {
-        EnsureSdOperationsQuiesced();
         using var sdOperation = TrackSdOperation();
 
         var coreDevice = GetConnectedCoreDevice(CoreDeviceForSd);
@@ -2339,7 +2336,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             throw new SdOperationBlockedException(SdOperationBlockedReason.SdCardLogging);
         }
 
-        if (IsStreaming)
+        if (IsStreaming || _startingStream)
         {
             throw new SdOperationBlockedException(SdOperationBlockedReason.Streaming);
         }
@@ -2348,8 +2345,40 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.InitializeStreaming
     public void InitializeStreaming()
     {
-        if (IsStreaming) return;
+        // A user can leave Device Logs and click Start before a requested listing has
+        // finished. Refuse before sending anything, rather than losing live frames to
+        // the pending text replies (#1077). Do not block the UI waiting for card I/O.
+        lock (_sdAndStreamGate)
+        {
+            if (IsStreaming) return;
+            if (_startingStream)
+            {
+                throw new InvalidOperationException("The device is already starting a stream.");
+            }
 
+            if (Volatile.Read(ref _sdOperationsInFlight) != 0)
+            {
+                throw new InvalidOperationException("Wait for the SD card operation to finish, then start streaming again.");
+            }
+
+            _startingStream = true;
+        }
+
+        try
+        {
+            StartLiveStream();
+        }
+        finally
+        {
+            lock (_sdAndStreamGate)
+            {
+                _startingStream = false;
+            }
+        }
+    }
+
+    private void StartLiveStream()
+    {
         if (Mode != DeviceMode.StreamToApp)
         {
             throw new InvalidOperationException("Cannot initialize streaming while in LogToDevice mode");

@@ -256,6 +256,7 @@ public sealed class DeviceLogsSelectionTests : IDisposable
         // Run the update inline on the calling thread.
         var vm = new DeviceLogsViewModel(new RecordingAppLogger(), null, update => update());
         _panes.Add(vm);
+        vm.SetViewVisible(withCombo);
 
         CollectRefreshes(vm);
         if (withCombo)

@@ -357,6 +357,7 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
         // Marshal inline. Disposed on teardown, so it ignores later tests' devices.
         var vm = new DeviceLogsViewModel(new RecordingAppLogger(), importer, update => update(), _dialogs, store);
         _panes.Add(vm);
+        vm.SetViewVisible(true);
         return vm;
     }
 

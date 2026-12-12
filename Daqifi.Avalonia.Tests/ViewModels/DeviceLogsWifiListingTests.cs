@@ -287,6 +287,7 @@ public sealed class DeviceLogsWifiListingTests : IDisposable
         // Run marshalled work inline on the calling thread.
         var vm = new DeviceLogsViewModel(new RecordingAppLogger(), null, update => update());
         _panes.Add(vm);
+        vm.SetViewVisible(true);
         return vm;
     }
 
