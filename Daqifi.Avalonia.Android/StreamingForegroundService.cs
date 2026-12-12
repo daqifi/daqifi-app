@@ -1,11 +1,13 @@
 using Android.App;
 using Android.Content;
 using Android.Content.PM;
+using Android.Graphics.Drawables;
 // WifiMode lives in Android.Net, NOT Android.Net.Wifi alongside WifiManager.
 using Android.Net;
 using Android.Net.Wifi;
 using Android.OS;
 using Android.Util;
+using Daqifi.Avalonia.Services;
 
 namespace Daqifi.Avalonia.Android;
 
@@ -39,27 +41,43 @@ namespace Daqifi.Avalonia.Android;
 [Service(Exported = false, ForegroundServiceType = ForegroundService.TypeConnectedDevice)]
 internal sealed class StreamingForegroundService : Service
 {
-    /// <summary>Intent extra carrying the notification body text.</summary>
-    internal const string ExtraStatusText = "status_text";
+    /// <summary>The intent action of the notification's Stop button (#1018).</summary>
+    private const string ActionStop = "com.daqifi.action.STOP_RUN";
 
     private const string LogTag = "DaqifiFgs";
+    // Unchanged since the first release: a new id would drop the user's settings for this channel.
     private const string ChannelId = "daqifi_streaming";
-    private const int NotificationId = 1001;
+    internal const int NotificationId = 1001;
 
     private WifiManager.WifiLock? _wifiLock;
+    private bool _foreground;
 
     // Started, not bound — nothing needs to call into it.
     public override IBinder? OnBind(Intent? intent) => null;
 
     public override StartCommandResult OnStartCommand(Intent? intent, StartCommandFlags flags, int startId)
     {
-        var text = intent?.GetStringExtra(ExtraStatusText) ?? "Connected to a device";
+        if (intent?.Action == ActionStop)
+        {
+            // Stop in the notification. The shell stops the run as its own Stop button does, so a
+            // recording is saved; the notification then follows the shell's new state. A plain
+            // start (not a foreground start) brings this intent, so a service that is not in the
+            // foreground must not stay up for it.
+            BackgroundActivityStatus.RequestStop();
+            if (!_foreground) { StopSelf(startId); }
+            return StartCommandResult.NotSticky;
+        }
 
         try
         {
             // Safe to call repeatedly: on an already-foreground service this just
-            // replaces the notification, which is how the text stays current.
-            StartForeground(NotificationId, BuildNotification(text), ForegroundService.TypeConnectedDevice);
+            // replaces the notification. Later changes replace it through the notification
+            // manager (ForegroundServiceCoordinator).
+            StartForeground(
+                NotificationId,
+                BuildNotification(this, ForegroundServiceCoordinator.Shown, ForegroundServiceCoordinator.ConnectedCount),
+                ForegroundService.TypeConnectedDevice);
+            _foreground = true;
         }
         catch (global::System.Exception ex)
         {
@@ -182,9 +200,14 @@ internal sealed class StreamingForegroundService : Service
         }
     }
 
-    private Notification BuildNotification(string text)
+    /// <summary>
+    /// The notification for <paramref name="activity"/> (#1018): what the phone does and with which
+    /// device, a timer from the start of a run, and a Stop action while a run is on.
+    /// </summary>
+    /// <param name="connected">The device count, for the text when the shell published no state.</param>
+    internal static Notification BuildNotification(Context context, BackgroundActivity activity, int connected)
     {
-        if (GetSystemService(NotificationService) is NotificationManager manager)
+        if (context.GetSystemService(NotificationService) is NotificationManager manager)
         {
             // Creating an existing channel is a no-op, so this is safe on every start.
             // Low importance: ongoing status, never worth a sound or a heads-up.
@@ -199,17 +222,46 @@ internal sealed class StreamingForegroundService : Service
         // Typed Intent rather than a class name string: MainActivity's Java name is a
         // mangled crc64 hash that changes across SDK bumps, and hard-coding it would
         // silently break the tap target (same reasoning as the note in AndroidManifest.xml).
-        var open = new Intent(this, typeof(MainActivity));
+        var open = new Intent(context, typeof(MainActivity));
         open.SetFlags(ActivityFlags.NewTask | ActivityFlags.ClearTop);
         var contentIntent = PendingIntent.GetActivity(
-            this, 0, open, PendingIntentFlags.UpdateCurrent | PendingIntentFlags.Immutable);
+            context, 0, open, PendingIntentFlags.UpdateCurrent | PendingIntentFlags.Immutable);
 
-        return new Notification.Builder(this, ChannelId)
-            .SetContentTitle("DAQiFi")
-            .SetContentText(text)
+        var builder = new Notification.Builder(context, ChannelId)
             .SetSmallIcon(Resource.Drawable.ic_stat_daqifi)
             .SetOngoing(true)
-            .SetContentIntent(contentIntent)
-            .Build();
+            // An update replaces the text in place; it must never sound or vibrate again.
+            .SetOnlyAlertOnce(true)
+            .SetContentIntent(contentIntent);
+
+        if (activity.Kind == BackgroundActivityKind.None)
+        {
+            // The shell published nothing yet (it publishes when its connect lands).
+            builder
+                .SetContentTitle("DAQiFi")
+                .SetContentText(connected == 1 ? "Connected to 1 device" : $"Connected to {connected} devices");
+            return builder.Build();
+        }
+
+        builder
+            .SetContentTitle(activity.Title)
+            .SetContentText(activity.Text)
+            .SetWhen(activity.Since.ToUnixTimeMilliseconds())
+            .SetShowWhen(true);
+
+        if (activity.IsRunning)
+        {
+            // The system counts the time up from SetWhen, so the timer runs without an update
+            // each second.
+            builder.SetUsesChronometer(true);
+            var stop = new Intent(context, typeof(StreamingForegroundService));
+            stop.SetAction(ActionStop);
+            var stopIntent = PendingIntent.GetService(
+                context, 1, stop, PendingIntentFlags.UpdateCurrent | PendingIntentFlags.Immutable);
+            builder.AddAction(new Notification.Action.Builder(
+                Icon.CreateWithResource(context, Resource.Drawable.ic_stat_daqifi), activity.StopLabel, stopIntent).Build());
+        }
+
+        return builder.Build();
     }
 }

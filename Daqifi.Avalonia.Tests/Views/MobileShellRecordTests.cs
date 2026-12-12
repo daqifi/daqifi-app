@@ -1,5 +1,6 @@
 using System.Reflection;
 using Avalonia.Platform.Storage;
+using Daqifi.Avalonia.Services;
 using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Avalonia.Views;
 using Daqifi.Avalonia.Views.Mobile;
@@ -727,6 +728,88 @@ public sealed class MobileShellRecordTests : IDisposable
             count++;
         }
         return count;
+    }
+
+    /// <summary>
+    /// #1018: the Android notification shows what the shell does. A connection names the device;
+    /// a recording says so, with its channels and rate, and counts from the start of the stream.
+    /// </summary>
+    [Fact]
+    public void The_notification_state_follows_the_connection_the_recording_and_the_stop()
+    {
+        var connected = _shell.BackgroundActivity;
+        Assert.Equal(BackgroundActivityKind.Connected, connected.Kind);
+        Assert.Equal(_shell.ConnectedDeviceName, connected.DeviceName);
+
+        _shell.RecordStream = true;
+        var beforeStart = DateTimeOffset.Now;
+        StartStream();
+
+        var recording = _shell.BackgroundActivity;
+        Assert.Equal(BackgroundActivityKind.Recording, recording.Kind);
+        Assert.Equal(AnalogPorts, recording.ChannelCount);
+        Assert.Equal(_device.StreamingFrequency, recording.RateHz);
+        Assert.InRange(recording.Since, beforeStart, DateTimeOffset.Now);
+        // Unchanged state is the same value, so it causes no notification update.
+        Assert.Equal(recording, _shell.BackgroundActivity);
+
+        _shell.StreamToggleCommand.Execute(null);
+
+        var stopped = _shell.BackgroundActivity;
+        Assert.Equal(BackgroundActivityKind.Connected, stopped.Kind);
+        Assert.Equal(0, stopped.ChannelCount);
+        Assert.True(stopped.Since >= recording.Since);
+    }
+
+    [Fact]
+    public void The_notification_state_says_streaming_without_the_record_switch()
+    {
+        StartStream();
+
+        Assert.Equal(BackgroundActivityKind.Streaming, _shell.BackgroundActivity.Kind);
+    }
+
+    [Fact]
+    public void Disconnect_clears_the_notification_state()
+    {
+        _shell.DisconnectCommand.Execute(null);
+
+        Assert.Equal(BackgroundActivity.None, _shell.BackgroundActivity);
+    }
+
+    /// <summary>
+    /// #1018: Stop in the notification stops the recording through the Stop button's path, so the
+    /// session is closed and saved.
+    /// </summary>
+    [Fact]
+    public void Stop_in_the_notification_ends_the_recording_like_the_stop_button()
+    {
+        _shell.RecordStream = true;
+        StartStream();
+
+        _shell.StopRunFromNotification();
+
+        Assert.False(_shell.IsStreaming);
+        Assert.False(_shell.IsRecording);
+        Assert.Equal(1, _recorder.Stops);
+        Assert.Equal(BackgroundActivityKind.Connected, _shell.BackgroundActivity.Kind);
+    }
+
+    /// <summary>
+    /// A Stop tap that comes after the run ended must not start a new run, which the toggle
+    /// behind the stream button would do.
+    /// </summary>
+    [Fact]
+    public void Stop_in_the_notification_with_no_run_starts_nothing()
+    {
+        _shell.RecordStream = true;
+
+        _shell.StopRunFromNotification();
+
+        Assert.False(_shell.IsStreaming);
+        Assert.False(_shell.IsStartingStream);
+        Assert.Equal(0, _recorder.Starts);
+        Assert.False(_transport.WaitForSentText("SYSTem:StartStreamData", TimeSpan.FromMilliseconds(200)));
     }
 
     private void StartStream()

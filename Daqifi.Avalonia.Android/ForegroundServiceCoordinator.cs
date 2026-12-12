@@ -1,7 +1,9 @@
 using System.Linq;
 using System.ComponentModel;
 using Android.Content;
+using Android.App;
 using Android.OS;
+using Daqifi.Avalonia.Services;
 using Daqifi.Desktop;
 using Daqifi.Desktop.Device;
 
@@ -13,7 +15,7 @@ namespace Daqifi.Avalonia.Android;
 
 /// <summary>
 /// Runs <see cref="StreamingForegroundService"/> for exactly as long as at least one device
-/// is connected.
+/// is connected, and keeps its notification in step with what the phone does (#1018).
 /// </summary>
 /// <remarks>
 /// Driven off <see cref="ConnectionManager"/>'s change notification rather than from the
@@ -27,6 +29,23 @@ internal static class ForegroundServiceCoordinator
     private static bool _attached;
     private static bool _serviceRunning;
 
+    // Every Sync runs on the main thread, so a notification update can never land after the
+    // service stopped: that would leave an ongoing notification with no service behind it.
+    private static readonly Handler MainThread = new(Looper.MainLooper!);
+    private static readonly object Gate = new();
+    private static bool _syncPosted;
+
+    // At most one notification update a second (#1018). A change inside the second waits, and
+    // the latest state then goes out once.
+    private static readonly UpdateThrottle Throttle = new(TimeSpan.FromSeconds(1));
+    private static bool _updateScheduled;
+
+    /// <summary>What the notification shows now. The service builds its first notification from it.</summary>
+    internal static BackgroundActivity Shown { get; private set; } = BackgroundActivity.None;
+
+    /// <summary>The device count, for the fallback text when the shell published no state.</summary>
+    internal static int ConnectedCount { get; private set; }
+
     /// <summary>
     /// Begins tracking connection state. Safe to call more than once.
     /// </summary>
@@ -38,6 +57,7 @@ internal static class ForegroundServiceCoordinator
         // activity, and holding the activity would pin a destroyed one.
         _context = context.ApplicationContext ?? context;
         ConnectionManager.Instance.PropertyChanged += OnConnectionManagerPropertyChanged;
+        BackgroundActivityStatus.Changed += PostSync;
         _attached = true;
     }
 
@@ -45,7 +65,26 @@ internal static class ForegroundServiceCoordinator
     {
         if (e.PropertyName != nameof(ConnectionManager.ConnectedDevices)) { return; }
 
-        Sync();
+        PostSync();
+    }
+
+    /// <summary>
+    /// Runs <see cref="Sync"/> on the main thread. The connection events come on whichever thread
+    /// drives a connect; a burst of them makes one pass.
+    /// </summary>
+    private static void PostSync()
+    {
+        lock (Gate)
+        {
+            if (_syncPosted) { return; }
+            _syncPosted = true;
+        }
+
+        MainThread.Post(() =>
+        {
+            lock (Gate) { _syncPosted = false; }
+            Sync();
+        });
     }
 
     /// <summary>
@@ -63,7 +102,7 @@ internal static class ForegroundServiceCoordinator
     {
         if (e.PropertyName != nameof(IStreamingDevice.IsConnected)) { return; }
 
-        Sync();
+        PostSync();
     }
 
     private static void Sync()
@@ -97,21 +136,68 @@ internal static class ForegroundServiceCoordinator
             return;
         }
 
-        // Deliberately reports connection, not streaming. IsStreaming lives on the concrete
-        // device and raises no notification that reaches this class, so a "Streaming…" label
-        // here would go stale the moment a stream stopped — which is precisely the failure
-        // mode tracked in #99. Connection count is what gates this service and is always current.
-        var text = connected == 1
-            ? "Connected to 1 device"
-            : $"Connected to {connected} devices";
+        // The connection count gates the service and is always current. The text comes from the
+        // mobile shell, which owns the stream and recording state (#1018); the device's own
+        // IsStreaming raises no notification that reaches this class, so reading it here would go
+        // stale the moment a stream stopped (#99).
+        var activity = BackgroundActivityStatus.Current;
+        if (!_serviceRunning)
+        {
+            Start(context, activity, connected);
+            return;
+        }
 
-        Start(context, text);
+        if (activity == Shown && connected == ConnectedCount) { return; }
+        ScheduleUpdate(context, activity, connected);
     }
 
-    private static void Start(Context context, string statusText)
+    /// <summary>
+    /// Replaces the notification of the running service, at most once a second. Through the
+    /// notification manager, not another StartForegroundService: from Android 12 that call throws
+    /// while the app is in the background, and a state change in the background (a lost device,
+    /// Stop in the notification) is normal.
+    /// </summary>
+    private static void ScheduleUpdate(Context context, BackgroundActivity activity, int connected)
     {
+        if (_updateScheduled) { return; }
+
+        var delay = Throttle.DelayAt(DateTimeOffset.UtcNow);
+        if (delay > TimeSpan.Zero)
+        {
+            _updateScheduled = true;
+            MainThread.PostDelayed(() =>
+            {
+                _updateScheduled = false;
+                Sync();
+            }, (long)Math.Ceiling(delay.TotalMilliseconds));
+            return;
+        }
+
+        Shown = activity;
+        ConnectedCount = connected;
+        Throttle.MarkSent(DateTimeOffset.UtcNow);
+        try
+        {
+            if (context.GetSystemService(Context.NotificationService) is NotificationManager manager)
+            {
+                manager.Notify(
+                    StreamingForegroundService.NotificationId,
+                    StreamingForegroundService.BuildNotification(context, Shown, ConnectedCount));
+            }
+        }
+        catch (global::System.Exception)
+        {
+            // A notification that did not update must not break the acquisition; the next
+            // change tries again.
+        }
+    }
+
+    private static void Start(Context context, BackgroundActivity activity, int connected)
+    {
+        Shown = activity;
+        ConnectedCount = connected;
+        Throttle.MarkSent(DateTimeOffset.UtcNow);
         var intent = new Intent(context, typeof(StreamingForegroundService));
-        intent.PutExtra(StreamingForegroundService.ExtraStatusText, statusText);
 
         try
         {
@@ -142,5 +228,7 @@ internal static class ForegroundServiceCoordinator
         }
 
         _serviceRunning = false;
+        Shown = BackgroundActivity.None;
+        Throttle.Reset();
     }
 }

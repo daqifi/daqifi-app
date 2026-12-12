@@ -114,6 +114,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         // Static, so this subscription outlives the view-model unless Dispose runs — which it
         // does when MobileShellView is detached (ViewAttachmentLifetime, #763).
         MobileUsbConnector.AvailabilityChanged += OnUsbAvailabilityChanged;
+        // Static as well; Dispose unsubscribes (#1018).
+        BackgroundActivityStatus.StopRequested += StopRunFromNotification;
         PrefillManualEndpointFromRecentDevice();
     }
 
@@ -1573,6 +1575,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         }
 
         EndStartRateWrite(device, rate);
+        _runChannelCount = channelCount;
         IsStreaming = device.IsStreaming;
         if (!IsStreaming)
         {
@@ -1668,6 +1671,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             return;
         }
 
+        _runChannelCount = channelCount;
         IsLoggingToDevice = device.IsLoggingToSdCard;
         Status = IsLoggingToDevice
             ? $"Logging {CountOf(channelCount, "channel")} @ {device.StreamingFrequency} Hz to the device's SD card."
@@ -2214,6 +2218,63 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         HandleConnectionLost(afterPause ? "sent no data after the app came back from the background" : null);
     }
 
+    // The channels of the run on now, for the notification (#1018). Set when a stream or an SD log
+    // starts, as the status line is.
+    private int _runChannelCount;
+    private BackgroundActivityKind _activityKind;
+    private DateTimeOffset _activitySince;
+
+    /// <summary>
+    /// What the phone does now, for the notification outside the app (#1018). The same flags the
+    /// stream button reads, so the notification cannot say more than the screen does.
+    /// </summary>
+    internal BackgroundActivity BackgroundActivity => _activityKind switch
+    {
+        BackgroundActivityKind.None => BackgroundActivity.None,
+        BackgroundActivityKind.Connected => new(_activityKind, ConnectedDeviceName, 0, 0, _activitySince),
+        _ => new(_activityKind, ConnectedDeviceName, _runChannelCount, _connected?.StreamingFrequency ?? 0, _activitySince),
+    };
+
+    private BackgroundActivityKind ActivityKindNow =>
+        _disposed || !IsConnected || _connected is null ? BackgroundActivityKind.None
+        : IsLoggingToDevice ? BackgroundActivityKind.LoggingToDevice
+        : !IsStreaming ? BackgroundActivityKind.Connected
+        : IsRecording ? BackgroundActivityKind.Recording
+        : BackgroundActivityKind.Streaming;
+
+    protected override void OnPropertyChanged(PropertyChangedEventArgs e)
+    {
+        base.OnPropertyChanged(e);
+        switch (e.PropertyName)
+        {
+            case nameof(IsConnected):
+            case nameof(IsStreaming):
+            case nameof(IsRecording):
+            case nameof(IsLoggingToDevice):
+            case nameof(ConnectedDeviceName):
+                var kind = ActivityKindNow;
+                if (kind != _activityKind)
+                {
+                    _activityKind = kind;
+                    _activitySince = DateTimeOffset.Now;
+                }
+                BackgroundActivityStatus.Publish(BackgroundActivity);
+                break;
+        }
+    }
+
+    /// <summary>
+    /// Stop in the notification (#1018): the same path as the Stop button, so a recording is saved.
+    /// Only a run is stopped. A late tap after the run ended must not start a new one, which a
+    /// plain toggle would do.
+    /// </summary>
+    internal void StopRunFromNotification() => PostToUiThread(() =>
+    {
+        if (_disposed || IsStartingStream || !(IsStreaming || IsLoggingToDevice)) { return; }
+        AppLogger.Instance.AddBreadcrumb("ui", "Tapped Stop in the notification");
+        StreamToggle();
+    });
+
     private void StopStream()
     {
         try { _connected?.StopStreaming(); }
@@ -2348,6 +2409,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         // (see AdoptConnectedDevice).
         _disposed = true;
         MobileUsbConnector.AvailabilityChanged -= OnUsbAvailabilityChanged;
+        BackgroundActivityStatus.StopRequested -= StopRunFromNotification;
         if (IsScanning) { StopScan(); }
         if (IsStreaming) { StopStream(); }
         // Unconditional backstop: StopStream only runs when the shell still believes it is
