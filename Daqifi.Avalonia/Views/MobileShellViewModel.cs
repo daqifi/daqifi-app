@@ -286,11 +286,20 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     // Digital inputs can also be enabled from Channels, without a change to an analog checkbox.
     internal void RefreshChannelSelectionHint()
     {
-        if (ShowChannelSelectionHint && _connected is { } device &&
-            device.DataChannels.Exists(c => IsStreamedInput(c) && c.IsActive))
+        if (!ShowChannelSelectionHint || _connected is not { } device) { return; }
+        // Core rebuilds this list on its receive thread. Clear can expose null entries and
+        // AddRange can race the copy (see ConnectionManager.ActiveChannelCount). A missed
+        // read here only keeps the hint until the next tick.
+        bool active;
+        try
         {
-            Status = "";
+            active = device.DataChannels.ToList().Exists(c => c is not null && IsStreamedInput(c) && c.IsActive);
         }
+        catch (Exception)
+        {
+            return;
+        }
+        if (active) { Status = ""; }
     }
 
     /// <summary>
