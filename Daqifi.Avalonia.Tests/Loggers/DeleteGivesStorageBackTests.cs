@@ -1,0 +1,339 @@
+using System.Collections.ObjectModel;
+using Daqifi.Desktop.Logger;
+using Daqifi.Desktop.ViewModels;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Xunit;
+
+namespace Daqifi.Avalonia.Tests.Loggers;
+
+/// <summary>
+/// #1039: a delete must give its storage back. On a phone, Delete all of 31 sessions left a 1.25 GB
+/// database and an 831 MB WAL with no session in them, because SQLite puts deleted pages on a free
+/// list and never makes the file smaller without <c>VACUUM</c> or incremental auto-vacuum, and nothing
+/// cut the WAL.
+/// </summary>
+/// <remarks>
+/// Each size is the main file plus its WAL, read while another connection holds the database open, as
+/// the app's connection pool does. (When the last connection closes, SQLite deletes the WAL itself,
+/// which a phone that kills the app never does.)
+/// </remarks>
+public sealed class DeleteGivesStorageBackTests : IDisposable
+{
+    /// <summary>About 13 MB of samples: enough that a kept file is clearly bigger than a reclaimed one.</summary>
+    private const int LargeSession = 150_000;
+
+    private readonly string _directory =
+        Path.Combine(Path.GetTempPath(), "daqifi-avalonia-tests", "storage-back-" + Guid.NewGuid().ToString("N"));
+
+    private string DatabasePath => Path.Combine(_directory, "DAQiFiDatabase.db");
+
+    public DeleteGivesStorageBackTests()
+    {
+        Directory.CreateDirectory(_directory);
+        DatabaseMigrator.ApplyMigrations(TestDatabase.Contexts(DatabasePath), DatabasePath);
+        DatabaseMigrator.EnableWriteAheadLog(DatabasePath);
+    }
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_directory, recursive: true); } catch { /* best-effort cleanup */ }
+    }
+
+    /// <summary>
+    /// The delete itself gives back the pages it freed, once the database uses incremental
+    /// auto-vacuum: the file and the WAL shrink by most of the deleted session.
+    /// </summary>
+    [Fact]
+    public void ADelete_FromADatabaseWithIncrementalAutoVacuum_GivesItsSpaceBack()
+    {
+        StorageTestData.Execute(DatabasePath, "PRAGMA auto_vacuum = INCREMENTAL; VACUUM;");
+        StorageTestData.StoreSession(DatabasePath, id: 1, samples: 1_000);
+        var withoutLarge = StorageTestData.CheckpointedBytes(DatabasePath);
+        StorageTestData.StoreSession(DatabasePath, id: 2, samples: LargeSession);
+        var withLarge = StorageTestData.CheckpointedBytes(DatabasePath);
+        var largeBytes = withLarge - withoutLarge;
+
+        using (StorageTestData.KeepOpen(DatabasePath))
+        {
+            Repository().DeleteSession(StorageTestData.LoadListed(DatabasePath, 2));
+
+            AssertGaveBack(withLarge, largeBytes);
+        }
+
+        Assert.Equal(1_000L, StorageTestData.Scalar(DatabasePath, "SELECT COUNT(*) FROM Samples"));
+    }
+
+    /// <summary>
+    /// The desktop's single delete, on a database from before #1039 (no incremental auto-vacuum):
+    /// the first delete with nothing writing switches the database, which gives back the space.
+    /// </summary>
+    [Fact]
+    public async Task ASingleDeleteOnTheDesktop_FromAnOlderDatabase_GivesItsSpaceBack()
+    {
+        StorageTestData.StoreSession(DatabasePath, id: 1, samples: 1_000);
+        var withoutLarge = StorageTestData.CheckpointedBytes(DatabasePath);
+        StorageTestData.StoreSession(DatabasePath, id: 2, samples: LargeSession);
+        var withLarge = StorageTestData.CheckpointedBytes(DatabasePath);
+        Assert.Equal(0L, StorageTestData.AutoVacuum(DatabasePath));
+        var host = new Host(DatabasePath, StorageTestData.LoadListed(DatabasePath, 1), StorageTestData.LoadListed(DatabasePath, 2));
+
+        using (StorageTestData.KeepOpen(DatabasePath))
+        {
+            await ListViewModel(host).DeleteSessionAsync(host.LoggingSessions.Single(s => s.ID == 2));
+
+            AssertGaveBack(withLarge, withLarge - withoutLarge);
+        }
+
+        Assert.Equal(2L, StorageTestData.AutoVacuum(DatabasePath));
+        Assert.Equal([1], host.LoggingSessions.Select(s => s.ID));
+        Assert.Empty(host.MessagesShown);
+    }
+
+    /// <summary>
+    /// The rewrite must never run beside a writer: during a recording, or the save after a stop, the
+    /// delete goes through and the database keeps its mode. A later delete switches it.
+    /// </summary>
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task ASingleDeleteOnTheDesktop_WhileLoggingWrites_DoesNotRewriteTheFile(bool recording, bool saving)
+    {
+        StorageTestData.StoreSession(DatabasePath, id: 1, samples: 1_000);
+        StorageTestData.StoreSession(DatabasePath, id: 2, samples: 1_000);
+        var host = new Host(DatabasePath, StorageTestData.LoadListed(DatabasePath, 1), StorageTestData.LoadListed(DatabasePath, 2))
+        {
+            IsLoggingActive = recording,
+            IsSavingSession = saving,
+        };
+
+        await ListViewModel(host).DeleteSessionAsync(host.LoggingSessions.Single(s => s.ID == 2));
+
+        Assert.Equal([1], host.LoggingSessions.Select(s => s.ID));
+        Assert.Equal(0L, StorageTestData.AutoVacuum(DatabasePath));
+    }
+
+    /// <summary>The rewrite does not run while an import holds the store either.</summary>
+    [Fact]
+    public async Task ASingleDeleteOnTheDesktop_WhileAnImportWrites_DoesNotRewriteTheFile()
+    {
+        StorageTestData.StoreSession(DatabasePath, id: 1, samples: 1_000);
+        var host = new Host(DatabasePath, StorageTestData.LoadListed(DatabasePath, 1));
+        using var import = host.SessionStore.TryBeginImport();
+
+        await ListViewModel(host).DeleteSessionAsync(host.LoggingSessions.Single());
+
+        Assert.Empty(host.LoggingSessions);
+        Assert.Equal(0L, StorageTestData.AutoVacuum(DatabasePath));
+    }
+
+    /// <summary>
+    /// The desktop's DELETE ALL puts an empty database in place. It must use incremental auto-vacuum
+    /// from the start, so that its later deletes give their space back without a rewrite.
+    /// </summary>
+    [Fact]
+    public void TheEmptyDatabaseOfDeleteAll_UsesIncrementalAutoVacuum()
+    {
+        StorageTestData.StoreSession(DatabasePath, id: 1, samples: 1_000);
+
+        Assert.Null(DatabaseMigrator.ReplaceWithEmptyDatabase(TestDatabase.Contexts(DatabasePath), DatabasePath));
+
+        Assert.Equal(2L, StorageTestData.AutoVacuum(DatabasePath));
+        Assert.Equal("wal", StorageTestData.Scalar(DatabasePath, "PRAGMA journal_mode"));
+    }
+
+    /// <summary>
+    /// The start-up switches only a small database, so a start never waits for the rewrite of a large
+    /// one. With no limit, the large one switches too.
+    /// </summary>
+    [Fact]
+    public void TheStartUpLimit_SkipsADatabaseWithMoreDataInUse()
+    {
+        StorageTestData.StoreSession(DatabasePath, id: 1, samples: LargeSession);
+
+        Assert.False(DatabaseMigrator.EnableIncrementalVacuum(DatabasePath, maxLiveBytes: 1024 * 1024));
+        Assert.Equal(0L, StorageTestData.AutoVacuum(DatabasePath));
+
+        Assert.True(DatabaseMigrator.EnableIncrementalVacuum(DatabasePath));
+        Assert.Equal(2L, StorageTestData.AutoVacuum(DatabasePath));
+        Assert.Equal((long)LargeSession, StorageTestData.Scalar(DatabasePath, "SELECT COUNT(*) FROM Samples"));
+    }
+
+    /// <summary>
+    /// The rewrite keeps every sample ID and the next one. The gap guard stores sample IDs
+    /// (<c>PreviousLastSampleId</c>), so a renumbered row would break it.
+    /// </summary>
+    [Fact]
+    public void TheSwitch_KeepsEverySampleIdAndTheNextOne()
+    {
+        StorageTestData.StoreSession(DatabasePath, id: 1, samples: 5_000);
+        StorageTestData.StoreSession(DatabasePath, id: 2, samples: 5_000);
+        StorageTestData.Execute(DatabasePath, "DELETE FROM Samples WHERE LoggingSessionID = 1");
+        const string Ids = "SELECT COUNT(*) || ':' || MIN(ID) || ':' || MAX(ID) || ':' || SUM(ID) FROM Samples";
+        const string Next = "SELECT seq FROM sqlite_sequence WHERE name = 'Samples'";
+        var idsBefore = StorageTestData.Scalar(DatabasePath, Ids);
+        var nextBefore = StorageTestData.Scalar(DatabasePath, Next);
+
+        Assert.True(DatabaseMigrator.EnableIncrementalVacuum(DatabasePath));
+
+        Assert.Equal(idsBefore, StorageTestData.Scalar(DatabasePath, Ids));
+        Assert.Equal(nextBefore, StorageTestData.Scalar(DatabasePath, Next));
+    }
+
+    /// <summary>
+    /// The main file and the WAL together end at most 20% of the deleted session above the size
+    /// without it: most of the deleted data is given back.
+    /// </summary>
+    private void AssertGaveBack(long withLarge, long largeBytes)
+    {
+        Assert.True(largeBytes > 8 * 1024 * 1024, $"Arrangement: the large session took only {largeBytes} bytes.");
+        var after = StorageTestData.FileBytes(DatabasePath);
+        Assert.True(after <= withLarge - (largeBytes * 8 / 10),
+            $"After the delete the database and its WAL hold {after:N0} bytes. With the session they held "
+            + $"{withLarge:N0}, and the session took {largeBytes:N0}, so at least 80% of that must be given back.");
+    }
+
+    private SessionDataRepository Repository() => new(TestDatabase.Contexts(DatabasePath), new RecordingAppLogger());
+
+    private static LoggingSessionListViewModel ListViewModel(Host host) =>
+        new(host,
+            () => throw new InvalidOperationException("a single delete must not resolve the logging context factory"),
+            host.DatabasePath,
+            new RecordingAppLogger());
+
+    /// <summary>The list host, with a real delete through <see cref="SessionDataRepository"/>.</summary>
+    private sealed class Host(string databasePath, params LoggingSession[] sessions) : ILoggingSessionListHost
+    {
+        internal string DatabasePath { get; } = databasePath;
+
+        internal List<string> MessagesShown { get; } = [];
+
+        public ObservableCollection<LoggingSession> LoggingSessions { get; } = new(sessions);
+
+        public LoggingSession SelectedLoggingSession { set { } }
+
+        public bool IsLoggedDataBusy { set { } }
+
+        public string LoggedDataBusyReason { set { } }
+
+        public bool IsLoggingSessionSettingsOpen { set { } }
+
+        public int? DisplayedSessionId => null;
+
+        public bool IsLoggingActive { get; init; }
+
+        public bool IsSavingSession { get; init; }
+
+        public SessionStoreGate SessionStore { get; } = new();
+
+        public void NotifyLoggingSessionsChanged() { }
+
+        public void DisplaySessionOnPlot(LoggingSession session) { }
+
+        public void DeleteSessionFromDatabase(LoggingSession session) =>
+            new SessionDataRepository(TestDatabase.Contexts(DatabasePath), new RecordingAppLogger()).DeleteSession(session);
+
+        public void ClearPlot() { }
+
+        public void SuspendConsumer() { }
+
+        public void ResumeConsumer() { }
+
+        public void ClearBuffer() { }
+
+        public void DiscardPendingBatch() { }
+
+        public Task ShowExportDialogForSessionAsync(int sessionId) => Task.CompletedTask;
+
+        public Task ShowExportDialogForSessionsAsync(IReadOnlyList<LoggingSession> sessions) => Task.CompletedTask;
+
+        public Task<bool> ShowConfirmAsync(string title, string message, string affirmativeLabel, bool isDestructive) =>
+            Task.FromResult(true);
+
+        public Task ShowMessageAsync(string title, string message)
+        {
+            MessagesShown.Add($"{title}: {message}");
+            return Task.CompletedTask;
+        }
+    }
+}
+
+/// <summary>Sessions with many samples, and the size of the files that hold them (#1039).</summary>
+internal static class StorageTestData
+{
+    /// <summary>
+    /// Stores a session through EF (so the database gives it its identity) and <paramref name="samples"/>
+    /// rows of 16 channels in one statement, which is much faster than EF for 100,000 rows.
+    /// </summary>
+    internal static void StoreSession(string databasePath, int id, int samples)
+    {
+        using (var context = TestDatabase.Contexts(databasePath).CreateDbContext())
+        {
+            context.Sessions.Add(new LoggingSession(id, $"Session_{id}")
+            {
+                SessionStart = new DateTime(2026, 12, 11, 10, 0, 0, DateTimeKind.Local).AddHours(id),
+                SampleCount = samples,
+            });
+            context.SaveChanges();
+        }
+
+        Execute(databasePath,
+            "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < " + (samples - 1) + ") "
+            + "INSERT INTO Samples (LoggingSessionID, Value, TimestampTicks, DeviceName, ChannelName, DeviceSerialNo, Color, Type) "
+            + $"SELECT {id}, i * 0.001, 639000000000000000 + i * 10000, '', 'AI' || (i % 16), 'SERIAL-A', '#FF0288D1', 0 FROM n;");
+    }
+
+    /// <summary>The session as a list holds it after a load: read through EF, untracked.</summary>
+    internal static LoggingSession LoadListed(string databasePath, int id)
+    {
+        using var context = TestDatabase.Contexts(databasePath).CreateDbContext();
+        return context.Sessions.AsNoTracking().Single(s => s.ID == id);
+    }
+
+    /// <summary>The main file plus its WAL, in bytes.</summary>
+    internal static long FileBytes(string databasePath) =>
+        new FileInfo(databasePath).Length
+        + (File.Exists(databasePath + "-wal") ? new FileInfo(databasePath + "-wal").Length : 0);
+
+    /// <summary>The size after the WAL is copied into the main file and cut to zero bytes.</summary>
+    internal static long CheckpointedBytes(string databasePath)
+    {
+        Execute(databasePath, "PRAGMA wal_checkpoint(TRUNCATE);");
+        return FileBytes(databasePath);
+    }
+
+    /// <summary>0 for no auto-vacuum (every database before #1039), 2 for incremental.</summary>
+    internal static long AutoVacuum(string databasePath) => (long)Scalar(databasePath, "PRAGMA auto_vacuum")!;
+
+    /// <summary>
+    /// A connection that stays open, as the app's pool keeps one: while it is open, SQLite does not
+    /// delete the WAL when the other connections close.
+    /// </summary>
+    internal static IDisposable KeepOpen(string databasePath)
+    {
+        var connection = new SqliteConnection(TestDatabase.ConnectionString(databasePath));
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT COUNT(*) FROM Sessions";
+        command.ExecuteScalar();
+        return connection;
+    }
+
+    internal static void Execute(string databasePath, string sql)
+    {
+        using var connection = new SqliteConnection(TestDatabase.ConnectionString(databasePath));
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        command.ExecuteNonQuery();
+    }
+
+    internal static object? Scalar(string databasePath, string sql)
+    {
+        using var connection = new SqliteConnection(TestDatabase.ConnectionString(databasePath));
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        return command.ExecuteScalar();
+    }
+}

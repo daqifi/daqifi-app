@@ -634,7 +634,15 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         BusyMessage = "Deleting…";
         try
         {
-            await Task.Run(() => repo.DeleteSession(session));
+            // The delete gives its space back to the phone when the database uses incremental
+            // auto-vacuum (#1039). An older database switches here, once: that rewrites the file, so
+            // not while logging writes or a stopped session is saved. A later delete tries again.
+            var maySwitch = WhyLoggingBlocksDeleteAll() is null;
+            await Task.Run(() =>
+            {
+                repo.DeleteSession(session);
+                if (maySwitch) { repo.EnableIncrementalVacuum(); }
+            });
             RemoveListed(session.ID);
             StatusMessage = "Session deleted.";
             OnPropertyChanged(nameof(HasSessions));
@@ -739,6 +747,10 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
                     }
                     catch (Exception ex) { _appLogger.Error(ex, $"Mobile: delete-all failed for session {session.ID}"); }
                 }
+
+                // Gives the space back to the phone (#1039); see DeleteSession. Logging and a save
+                // were refused above, so nothing writes beside the rewrite.
+                repo.EnableIncrementalVacuum();
                 return succeeded;
             });
 

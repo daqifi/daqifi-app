@@ -1,0 +1,109 @@
+using System.Reflection;
+using Daqifi.Avalonia.Tests.Loggers;
+using Daqifi.Avalonia.Views.Mobile;
+using Daqifi.Desktop.Logger;
+using Microsoft.EntityFrameworkCore;
+using Xunit;
+
+namespace Daqifi.Avalonia.Tests.Views;
+
+/// <summary>
+/// #1039, on the phone: after DELETE ALL, the app gave nothing back. The list said "NO LOGGED
+/// SESSIONS" and the database and its WAL still took 2.1 GB, because SQLite does not make its file
+/// smaller after a delete. The database here is one from before the fix (no incremental auto-vacuum),
+/// as on every phone that has the app now.
+/// </summary>
+/// <remarks>
+/// The real APP LOGS view model and the real <see cref="SessionDataRepository"/> over a real SQLite
+/// file, set up as <c>MobileDeleteAfterRefreshTests</c> does. A second connection stays open, as the
+/// app's pool keeps one, so that SQLite does not delete the WAL when the delete's connection closes.
+/// </remarks>
+[Collection(ConnectionManagerSingletonCollection.Name)]
+public sealed class MobileDeleteGivesStorageBackTests : IDisposable
+{
+    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
+
+    private readonly string _directory =
+        Path.Combine(Path.GetTempPath(), "daqifi-avalonia-tests", "mobile-storage-back-" + Guid.NewGuid().ToString("N"));
+
+    private readonly SerialTestUi _ui = new();
+
+    private string DatabasePath => Path.Combine(_directory, "DAQiFiDatabase.db");
+
+    public MobileDeleteGivesStorageBackTests()
+    {
+        Directory.CreateDirectory(_directory);
+        DatabaseMigrator.ApplyMigrations(TestDatabase.Contexts(DatabasePath), DatabasePath);
+        DatabaseMigrator.EnableWriteAheadLog(DatabasePath);
+        Daqifi.Desktop.App.InitializeMobile();
+    }
+
+    public void Dispose()
+    {
+        _ui.Dispose();
+        try { Directory.Delete(_directory, recursive: true); } catch { /* best-effort cleanup */ }
+    }
+
+    /// <summary>
+    /// The issue's case: DELETE ALL of three long sessions. Without an app restart, the database and
+    /// its WAL must end near the size of an empty database, and later deletes give back their own pages.
+    /// </summary>
+    [Fact]
+    public async Task DeleteAll_GivesTheSpaceBackToThePhone()
+    {
+        var empty = StorageTestData.CheckpointedBytes(DatabasePath);
+        StorageTestData.StoreSession(DatabasePath, id: 1, samples: 100_000);
+        StorageTestData.StoreSession(DatabasePath, id: 2, samples: 100_000);
+        StorageTestData.StoreSession(DatabasePath, id: 3, samples: 100_000);
+        var full = StorageTestData.CheckpointedBytes(DatabasePath);
+        Assert.Equal(0L, StorageTestData.AutoVacuum(DatabasePath));
+
+        using (StorageTestData.KeepOpen(DatabasePath))
+        {
+            var appLogs = await OpenAsync();
+            var deleteAll = await _ui.Get(() => appLogs.DeleteAllCommand.ExecuteAsync(null));
+            await WaitUntilAsync(() => appLogs.ConfirmOverlay.IsOpen, "the confirm never opened");
+            await _ui.Run(() => appLogs.ConfirmOverlay.AffirmativeCommand.Execute(null));
+            await deleteAll.WaitAsync(Timeout);
+            await WaitUntilAsync(() => !appLogs.IsBusy, "the list never went idle");
+
+            Assert.Equal("Deleted 3 sessions.", await _ui.Get(() => appLogs.StatusMessage));
+            var after = StorageTestData.FileBytes(DatabasePath);
+            Assert.True(after <= empty + ((full - empty) / 10),
+                $"After DELETE ALL the database and its WAL hold {after:N0} bytes; empty it held {empty:N0}, "
+                + $"and with the sessions {full:N0}.");
+        }
+
+        Assert.Equal(0L, StorageTestData.Scalar(DatabasePath, "SELECT COUNT(*) FROM Sessions"));
+        Assert.Equal(2L, StorageTestData.AutoVacuum(DatabasePath));
+    }
+
+    /// <summary>The real APP LOGS view model over the test's SQLite file, with its first load finished.</summary>
+    private async Task<LoggedSessionsMobileViewModel> OpenAsync()
+    {
+        var appLogs = await _ui.Get(() => new LoggedSessionsMobileViewModel(ReadStored, _ui.Run));
+        typeof(LoggedSessionsMobileViewModel)
+            .GetField("_repository", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(appLogs, new SessionDataRepository(TestDatabase.Contexts(DatabasePath), new RecordingAppLogger()));
+        await WaitUntilAsync(() => appLogs.Loaded && !appLogs.IsBusy && appLogs.Sessions.Count > 0,
+                             "the first APP LOGS load never finished");
+        return appLogs;
+    }
+
+    /// <summary>Polls <paramref name="condition"/> on the UI thread until it holds.</summary>
+    private async Task WaitUntilAsync(Func<bool> condition, string failure)
+    {
+        var deadline = DateTime.UtcNow + Timeout;
+        while (!await _ui.Get(condition))
+        {
+            Assert.True(DateTime.UtcNow < deadline, failure);
+            await Task.Delay(10);
+        }
+    }
+
+    private IReadOnlyList<LoggingSession> ReadStored()
+    {
+        using var context = TestDatabase.Contexts(DatabasePath).CreateDbContext();
+        return context.Sessions.AsNoTracking().OrderBy(s => s.ID).ToList();
+    }
+}
