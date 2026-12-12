@@ -44,6 +44,13 @@ public sealed class LivePlot : Control
     private const int MinimumLegendColumns = 3;
     /// <summary>The widest a channel name is drawn in the legend before it ends in an ellipsis.</summary>
     private const double MaximumLegendNameWidth = 90;
+    /// <summary>The largest part of the width that a legend at the side can take (#982).</summary>
+    private const double MaximumSideLegendShare = 0.4;
+    /// <summary>
+    /// The least name width a legend at the side keeps, at the designed text size: room for "AI15"
+    /// (#982 review). Narrower columns put the legend back in the strip.
+    /// </summary>
+    private const double MinimumSideLegendNameWidth = 36;
 
     /// <summary>
     /// The longest time between two plotted points, in <see cref="PointPeriod"/>s, that is still
@@ -117,7 +124,15 @@ public sealed class LivePlot : Control
     public static readonly StyledProperty<double> AxisFontSizeProperty =
         AvaloniaProperty.Register<LivePlot, double>(nameof(AxisFontSize), DefaultAxisFontSize);
 
-    static LivePlot() => AffectsRender<LivePlot>(LegendFontSizeProperty, AxisFontSizeProperty);
+    /// <summary>
+    /// Puts the legend in columns at the right of the traces, not in a strip above them (#982). A
+    /// phone in landscape sets it: the screen is short and wide there, and a strip of three rows
+    /// took the height that the traces need.
+    /// </summary>
+    public static readonly StyledProperty<bool> LegendAtSideProperty =
+        AvaloniaProperty.Register<LivePlot, bool>(nameof(LegendAtSide));
+
+    static LivePlot() => AffectsRender<LivePlot>(LegendFontSizeProperty, AxisFontSizeProperty, LegendAtSideProperty);
 
     public double LegendFontSize
     {
@@ -129,6 +144,12 @@ public sealed class LivePlot : Control
     {
         get => GetValue(AxisFontSizeProperty);
         set => SetValue(AxisFontSizeProperty, value);
+    }
+
+    public bool LegendAtSide
+    {
+        get => GetValue(LegendAtSideProperty);
+        set => SetValue(LegendAtSideProperty, value);
     }
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
@@ -227,16 +248,16 @@ public sealed class LivePlot : Control
             }
         }
 
-        // Nothing is drawn over the traces (#796). The legend is a strip along the top, the value
-        // axis is a gutter at the left, and the time axis and the sample count are strips along
-        // the bottom. The readouts this replaces sat on the plot on opaque plates (#117), and at
-        // 16 channels the legend's plate covered most of it.
+        // Nothing is drawn over the traces (#796). The legend is a strip along the top (or columns
+        // at the right, #982), the value axis is a gutter at the left, and the time axis and the
+        // sample count are strips along the bottom. The readouts this replaces sat on the plot on
+        // opaque plates (#117), and at 16 channels the legend's plate covered most of it.
         var culture = CultureInfo.CurrentCulture;
         // The axis rows and the gutter grow with the axis text, so that larger labels do not run
         // into the traces (#865). The tick spacing does not: 32 px still holds a 1.3x label.
         var axisSize = AxisFontSize;
         var (unitRowHeight, timeLabelHeight, captionHeight, minimumGutter) = AxisMetrics(axisSize);
-        var legendBottom = DrawLegend(ctx, series, w);
+        var (legendBottom, plotRight) = DrawLegend(ctx, series, w, h - captionHeight);
         var plotTop = legendBottom + unitRowHeight;
         var plotBottom = Math.Max(plotTop, h - captionHeight - timeLabelHeight);
         var plotHeight = plotBottom - plotTop;
@@ -270,7 +291,7 @@ public sealed class LivePlot : Control
         var unit = Text(VoltsUnit, axisSize, AxisText);
 
         var plotLeft = gutter;
-        var plotWidth = Math.Max(1, w - plotLeft - Inset);
+        var plotWidth = Math.Max(1, plotRight - plotLeft);
         var plotArea = new Rect(plotLeft, plotTop, plotWidth, plotHeight);
         ctx.FillRectangle(PlotAreaFill, plotArea);
 
@@ -291,7 +312,7 @@ public sealed class LivePlot : Control
                 var x = plotLeft + plotWidth * (t - tMin) / span;
                 ctx.DrawLine(GridPen, new Point(x, plotTop), new Point(x, plotBottom));
                 var label = Text(FormatElapsed(t, timeStep, tMax, culture), axisSize, AxisText);
-                var labelX = Math.Clamp(x - label.Width / 2, plotLeft, Math.Max(plotLeft, w - Inset - label.Width));
+                var labelX = Math.Clamp(x - label.Width / 2, plotLeft, Math.Max(plotLeft, plotRight - label.Width));
                 ctx.DrawText(label, new Point(labelX, plotBottom + 2));
             }
         }
@@ -341,8 +362,11 @@ public sealed class LivePlot : Control
     }
 
     /// <summary>
-    /// Draws the legend strip — each channel's name and latest value with its unit, in the trace's
-    /// colour, in as many columns as fit — and returns the strip's bottom edge.
+    /// Draws the legend — each channel's name and latest value with its unit, in the trace's
+    /// colour. In a strip along the top, in as many columns as fit; with <see cref="LegendAtSide"/>,
+    /// in columns at the right, as many rows as <paramref name="height"/> holds. Returns the bottom
+    /// of the strip (the top inset for a legend at the side) and the right edge that the traces can
+    /// use.
     /// </summary>
     /// <remarks>
     /// The widest label sets the column width, which only grows while one series list is shown, so
@@ -350,7 +374,8 @@ public sealed class LivePlot : Control
     /// the plot, from one redraw to the next. <see cref="LegendColumnWidth"/> limits it, so that one
     /// long channel name cannot take the plot's height.
     /// </remarks>
-    private double DrawLegend(DrawingContext ctx, IReadOnlyList<ChannelSeries> series, double width)
+    private (double Bottom, double PlotRight) DrawLegend(DrawingContext ctx, IReadOnlyList<ChannelSeries> series,
+        double width, double height)
     {
         var available = Math.Max(1, width - 2 * Inset);
         var size = LegendFontSize;
@@ -370,13 +395,37 @@ public sealed class LivePlot : Control
             values.Add(value);
         }
 
-        var columnWidth = LegendColumnWidth(_legendColumnWidth, _legendValueWidth, available, series.Count,
-            maximumNameWidth);
-        var columns = Math.Max(1, (int)(available / columnWidth));
+        int columns = 1, rows = 1;
+        double columnWidth = 0, left = 0;
+        var atSide = LegendAtSide;
+        if (atSide)
+        {
+            (columns, rows) = SideLegendGrid(series.Count, height - LegendTop, lineHeight);
+            columnWidth = Math.Min(
+                Math.Min(_legendColumnWidth, _legendValueWidth + maximumNameWidth + LegendColumnGap),
+                width * MaximumSideLegendShare / columns);
+            // The last column needs no gap after it.
+            left = width - Inset - columns * columnWidth + LegendColumnGap;
+            // A short or narrow plot (large text, a small phone) can leave columns too narrow for a
+            // channel's name, value and unit. Every reading must say which input it is (#982
+            // review), so the legend goes back to the strip then.
+            atSide = SideLegendFits(columnWidth, _legendColumnWidth, _legendValueWidth,
+                MinimumSideLegendNameWidth * maximumNameWidth / MaximumLegendNameWidth);
+        }
+        if (!atSide)
+        {
+            columnWidth = LegendColumnWidth(_legendColumnWidth, _legendValueWidth, available, series.Count,
+                maximumNameWidth);
+            columns = Math.Max(1, (int)(available / columnWidth));
+            rows = (names.Count + columns - 1) / columns;
+            left = Inset;
+        }
         for (var i = 0; i < names.Count; i++)
         {
-            var x = Inset + i % columns * columnWidth;
-            var y = LegendTop + i / columns * lineHeight;
+            // A strip fills each row from left to right; columns at the side fill from the top down.
+            var (column, row) = atSide ? (i / rows, i % rows) : (i % columns, i / columns);
+            var x = left + column * columnWidth;
+            var y = LegendTop + row * lineHeight;
             // A name too long for its column ends in an ellipsis; the value and the unit always show.
             var name = names[i];
             name.MaxTextWidth = Math.Max(1, columnWidth - LegendColumnGap - values[i].Width);
@@ -386,8 +435,32 @@ public sealed class LivePlot : Control
             ctx.DrawText(values[i], new Point(x + name.Width, y));
         }
 
-        var rows = (names.Count + columns - 1) / columns;
-        return LegendTop + rows * lineHeight;
+        return atSide ? (LegendTop, left - LegendColumnGap) : (LegendTop + rows * lineHeight, width - Inset);
+    }
+
+    /// <summary>
+    /// Whether columns of <paramref name="columnWidth"/> hold every channel's value, unit and gap
+    /// and at least <paramref name="minimumNameWidth"/> of its name (or the whole label, when the
+    /// widest label is shorter than that).
+    /// </summary>
+    /// <param name="columnWidth">The width of one column at the side.</param>
+    /// <param name="widest">The widest label, with the gap after it.</param>
+    /// <param name="widestValue">The widest value text (" 1.234 V").</param>
+    /// <param name="minimumNameWidth">The least name width that still tells the channels apart.</param>
+    public static bool SideLegendFits(double columnWidth, double widest, double widestValue, double minimumNameWidth) =>
+        columnWidth >= Math.Min(widest, widestValue + minimumNameWidth + LegendColumnGap);
+
+    /// <summary>
+    /// The columns and rows of a legend at the side (#982): as many rows as
+    /// <paramref name="height"/> holds, as few columns as hold <paramref name="count"/> channels,
+    /// and the channels then spread evenly over those columns.
+    /// </summary>
+    public static (int Columns, int Rows) SideLegendGrid(int count, double height, double lineHeight)
+    {
+        count = Math.Max(1, count);
+        var fit = Math.Max(1, (int)(height / lineHeight));
+        var columns = (count + fit - 1) / fit;
+        return (columns, (count + columns - 1) / columns);
     }
 
     /// <summary>
