@@ -274,9 +274,37 @@ public sealed class DatabaseLoggerVisibleRangeStatsTests : IDisposable
         Assert.Equal(0, stats.NonFiniteCount);
     }
 
+    [Theory]
+    [InlineData(505)]
+    [InlineData(320_000)] // Above the Phase 1 cap, with >100 rows per nonempty seek window.
+    public void A_legacy_requested_rate_above_the_actual_rate_preserves_the_trace_and_the_hole(int count)
+    {
+        SeedSession();
+        SeedMetadata(22_000);
+        // #980: the device actually ran at 3518 Hz. The requested rate would flag every pair.
+        const double period = 1000.0 / 3518;
+        const int holeMs = 15_000;
+        SeedSamples("AI0", count, i => i % 7, atMs: i => i * period + (i < count / 2 ? 0 : holeMs));
+        using var logger = Logger();
+        logger.DisplayLoggingSession(new LoggingSession(SessionId, "Session"));
+
+        foreach (var plot in new[] { logger.PlotModel, logger.MinimapPlotModel })
+        {
+            var line = Assert.IsType<LineSeries>(Assert.Single(plot.Series));
+            var points = Assert.IsAssignableFrom<IEnumerable<DataPoint>>(line.ItemsSource).ToList();
+            var split = points.FindIndex(p => double.IsNaN(p.X));
+            Assert.Equal(1, points.Count(p => double.IsNaN(p.X)));
+            Assert.InRange(split, 2, points.Count - 3);
+            Assert.True(points[split - 1].X < count / 2 * period);
+            Assert.True(points[split + 1].X >= count / 2 * period + holeMs - 0.0001);
+        }
+    }
+
     #region Helpers
 
-    private void SeedRecordedChannels(params RecordedChannel[] channels)
+    private void SeedRecordedChannels(params RecordedChannel[] channels) => SeedMetadata(1000, channels);
+
+    private void SeedMetadata(int frequencyHz, params RecordedChannel[] channels)
     {
         using var context = TestDatabase.Contexts(DatabasePath).CreateDbContext();
         context.SessionDeviceMetadata.Add(new SessionDeviceMetadata
@@ -284,7 +312,7 @@ public sealed class DatabaseLoggerVisibleRangeStatsTests : IDisposable
             LoggingSessionID = SessionId,
             DeviceSerialNo = "SERIAL-A",
             DeviceName = "Nq1",
-            SamplingFrequencyHz = 1000,
+            SamplingFrequencyHz = frequencyHz,
             Channels = SessionDeviceMetadata.SerializeChannels(channels)
         });
         context.SaveChanges();
@@ -332,7 +360,7 @@ public sealed class DatabaseLoggerVisibleRangeStatsTests : IDisposable
 
     /// <summary>One sample per millisecond from the session origin unless explicit times are supplied.</summary>
     private void SeedSamples(string channel, int count, Func<int, double> value, ChannelType type = ChannelType.Analog,
-        Func<int, int>? atMs = null)
+        Func<int, double>? atMs = null)
     {
         using var connection = new SqliteConnection(TestDatabase.ConnectionString(DatabasePath));
         connection.Open();
@@ -350,7 +378,7 @@ public sealed class DatabaseLoggerVisibleRangeStatsTests : IDisposable
         for (var i = 0; i < count; i++)
         {
             valueParam.Value = value(i);
-            ticksParam.Value = T0 + (atMs?.Invoke(i) ?? i) * TimeSpan.TicksPerMillisecond;
+            ticksParam.Value = T0 + (long)Math.Round((atMs?.Invoke(i) ?? i) * TimeSpan.TicksPerMillisecond);
             insert.ExecuteNonQuery();
         }
 

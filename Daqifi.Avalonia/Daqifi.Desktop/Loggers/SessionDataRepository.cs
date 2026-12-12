@@ -839,6 +839,13 @@ public sealed class SessionDataRepository
     {
         private readonly List<(double Start, double End)> _unread = [];
 
+        /// <summary>Whether a pair can establish a sample period. Advance in timestamp order.</summary>
+        internal bool ReadThrough(double left, double right, ref int index)
+        {
+            while (index < _unread.Count && _unread[index].End <= left) { index++; }
+            return index == _unread.Count || _unread[index].Start >= right;
+        }
+
         /// <summary>True if any uninterrupted stretch between consecutive channel timestamps
         /// was read in full and exceeds the expected gap tolerance. Scan forward once per channel.
         /// An interval left unread by a capped seek is never evidence of missing samples.</summary>

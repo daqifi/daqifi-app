@@ -21,8 +21,8 @@ internal sealed class LoggedPlotGaps
         {
             if (!rates.TryGetValue(key.deviceSerial, out var hz) || hz <= 0) { continue; }
 
-            // Use Core's gap tolerance with the device's recorded nominal period (X is in ms).
-            var threshold = TimestampGapDetector.DefaultGapThresholdMultiplier * 1000.0 / hz;
+            var period = Math.Max(1000.0 / hz, ObservedPeriod(samples, coverage));
+            var threshold = TimestampGapDetector.DefaultGapThresholdMultiplier * period;
             var unreadIndex = 0;
             for (var i = 1; i < samples.Count; i++)
             {
@@ -45,6 +45,32 @@ internal sealed class LoggedPlotGaps
             }
         }
         return gaps;
+    }
+
+    /// <summary>
+    /// Older recordings can store the requested rate before the device capped it (#980).
+    /// Use the median of a bounded sample of fully read steps, so neither an isolated hole
+    /// nor spacing between database seeks sets the cadence. With fewer than three steps
+    /// there is no majority to distinguish a gap from a typical step, so use metadata alone.
+    /// </summary>
+    private static double ObservedPeriod(List<DataPoint> samples, SessionDataRepository.SeekCoverage? coverage)
+    {
+        Span<double> steps = stackalloc double[257];
+        var count = 0;
+        var unreadIndex = 0;
+        for (var i = 1; i < samples.Count && count < steps.Length; i++)
+        {
+            var left = samples[i - 1].X;
+            var right = samples[i].X;
+            if (right > left && (coverage is null || coverage.ReadThrough(left, right, ref unreadIndex)))
+            {
+                steps[count++] = right - left;
+            }
+        }
+
+        if (count < 3) { return 0; }
+        steps[..count].Sort();
+        return steps[(count - 1) / 2];
     }
 
     /// <summary>Insert OxyPlot's line breaks only in the final display list. Even when min/max
