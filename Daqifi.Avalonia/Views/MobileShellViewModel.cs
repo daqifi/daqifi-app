@@ -2401,6 +2401,11 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         MobileUsbConnector.AvailabilityChanged -= OnUsbAvailabilityChanged;
         if (IsScanning) { StopScan(); }
         if (IsStreaming) { StopStream(); }
+        // A recording opens before the device streams, so a dispose during the start finds it open
+        // with IsStreaming still false, and StopStream did not end it. End it here, so that
+        // RecordingSaveTask is this recording's save when the next shell reads it (#1015 review).
+        // The start's own EndRecording then does nothing: EndRecording is idempotent.
+        EndRecording();
         // Unconditional backstop: StopStream only runs when the shell still believes it is
         // streaming, and a subscription that outlives this view-model would keep a channel —
         // and through it the device — reachable.

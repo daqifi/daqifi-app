@@ -920,6 +920,7 @@ internal static partial class AvaloniaCapture
         // Last in the mobile phase: it leaves the Storage pane on DEVICE LOGS, and no mobile
         // screen is captured after it.
         CheckDeviceLogsConnectGoesToLiveGraph(mobile);
+        CheckRecordingStoppedByCloseShowsOnReopen(mobile, host);
         // In its own window, with its own view-model: see ChannelSettingsInView.cs (#1022).
         CheckChannelSettingsInView();
     }
@@ -978,6 +979,55 @@ internal static partial class AvaloniaCapture
         if (!onStream) { _failed = true; }
         Console.WriteLine($"[{(onStream ? "OK" : "FAIL")}]{(onStream ? "  " : "")} {name}: " +
                           $"Connect a device {(onStream ? "shows" : "did not show")} Live Graph");
+    }
+
+    // ---- Mobile: closing the app while it records says so on the next open, on any tab (#1015) ----
+    //
+    // A swipe in Recents destroys the activity: the stream view detaches, its view model is
+    // disposed, and that stops the recording. The next open attaches the same views with a new
+    // view model, which shows the old recording's result on Live Graph. The app can reopen on
+    // another tab, where Live Graph is hidden (review of PR #1040), so the shell then shows Live
+    // Graph. No unit test can see that: it needs the real views, a detach and an attach. This check
+    // selects Channels, marks the stream view model as recording, takes the shell out of the window
+    // and puts it back, and reads the banner on screen. No device and no recorder session are open,
+    // so the result is "no samples". It saves no screen, and it closes the banner after.
+    private static void CheckRecordingStoppedByCloseShowsOnReopen(MobileMainView mobile, Window host)
+    {
+        const string name = "recording-stopped-by-close-shows-on-reopen";
+        Resize(host, 384, 800);
+        if (!NavClick(mobile, "NavChannels")) { return; }
+        var shell = mobile.FindControl<MobileShellView>("StreamView");
+        if (shell?.DataContext is not MobileShellViewModel before)
+        {
+            _failed = true;
+            Console.WriteLine($"[FAIL] {name}: no StreamView view model");
+            return;
+        }
+
+        before.IsRecording = true;
+        host.Content = null;
+        Pump();
+        host.Content = mobile;
+        MobileShellViewModel? after = null;
+        for (var i = 0; i < 50; i++)
+        {
+            Pump();
+            after = shell.DataContext as MobileShellViewModel;
+            if (after is { IsSavingRecording: false, HasRecordingOutcome: true }) { break; }
+        }
+
+        var banner = shell.GetVisualDescendants().OfType<Border>().FirstOrDefault(b => b.Classes.Contains("recordOutcome"));
+        var text = after?.RecordingOutcome ?? "";
+        var ok = after is not null && !ReferenceEquals(after, before)
+                 && banner is { IsEffectivelyVisible: true }
+                 && text.StartsWith("The app was closed, so the recording stopped. ", StringComparison.Ordinal)
+                 && mobile.FindControl<Control>("SecondaryHost") is { IsVisible: false };
+        if (!ok) { _failed = true; }
+        Console.WriteLine($"[{(ok ? "OK" : "FAIL")}]{(ok ? "  " : "")} {name} 384x800 from Channels: " +
+                          $"new view model={(after is not null && !ReferenceEquals(after, before))}, " +
+                          $"banner on screen={banner?.IsEffectivelyVisible ?? false}, text=\"{text}\"");
+        after?.DismissRecordingOutcomeCommand.Execute(null);
+        Pump();
     }
 
     // ---- Device Logs: the LOGGED DATA pane's second tab, in each of its five empty states ----

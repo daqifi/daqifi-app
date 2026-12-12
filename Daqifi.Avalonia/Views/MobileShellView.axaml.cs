@@ -2,6 +2,7 @@ using System;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Daqifi.Avalonia.Services;
 using Daqifi.Desktop.Common;
@@ -78,7 +79,23 @@ public partial class MobileShellView : UserControl
             startPolling: _renderTimer.Start,
             stopPolling: _renderTimer.Stop,
             // A recording that the detach stopped says so on the next open (#1015).
-            replaced: static (previous, next) => _ = next.ShowWhyTheRecordingStoppedAsync(previous));
+            replaced: OnViewModelReplaced);
+    }
+
+    /// <summary>
+    /// Raised, bubbling, on the next open when closing the app stopped a recording (#1015 review).
+    /// The result shows on Live Graph, and the app can reopen on another tab, so
+    /// <see cref="MobileMainView"/> handles the event and shows Live Graph.
+    /// </summary>
+    public static readonly RoutedEvent<RoutedEventArgs> RecordingStoppedByCloseEvent =
+        RoutedEvent.Register<MobileShellView, RoutedEventArgs>(
+            "RecordingStoppedByClose", RoutingStrategies.Bubble);
+
+    private void OnViewModelReplaced(MobileShellViewModel previous, MobileShellViewModel next)
+    {
+        if (!previous.RecordingStoppedByDispose) { return; }
+        _ = next.ShowWhyTheRecordingStoppedAsync(previous);
+        RaiseEvent(new RoutedEventArgs(RecordingStoppedByCloseEvent));
     }
 
     /// <summary>
