@@ -620,7 +620,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             var repo = Repo();
             if (repo is null)
             {
-                ViewerStatus = "Logged data isn't available on this device.";
+                ViewerStatus = "Logged data isn't available in this app.";
                 return;
             }
 
@@ -789,7 +789,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         if (RefusedWhileLogging()) { return; }
 
         var repo = Repo();
-        if (repo is null) { StatusMessage = "Delete isn't available on this device."; return; }
+        if (repo is null) { StatusMessage = "Delete isn't available in this app."; return; }
 
         IsBusy = true;
         BusyMessage = "Deleting…";
@@ -879,7 +879,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         }
 
         var repo = Repo();
-        if (repo is null) { StatusMessage = "Delete isn't available on this device."; return; }
+        if (repo is null) { StatusMessage = "Delete isn't available in this app."; return; }
 
         IsBusy = true;
         BusyMessage = "Deleting…";

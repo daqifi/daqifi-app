@@ -563,11 +563,13 @@ captures once and verifies against the one for the current host, failing on a ch
 screen, a missing one, and one the baseline does not list (`shasum -c` only checks the
 names it was given, so the extra-file direction is checked separately).
 
-The two mobile Logged Data screens were re-recorded 2026-12-12 (macOS 26.5, Apple silicon,
-.NET SDK 10.0.303) for #1100. The tabs now read `IN THIS APP` and `DAQiFi SD CARD` on phones
+The two mobile Logged Data screens, both desktop Logged Data sizes and the five desktop
+`devicelogs-*` captures were re-recorded 2026-12-12 (macOS 26.5, Apple silicon, .NET SDK
+10.0.303) for #1100. The tabs now read `IN THIS APP` and `DAQiFi SD CARD` on phones
 and tablets. The empty state names both `Record in this app` and `Start recording`. Three
 `--determinism` runs agreed on all forty screens. The hashes are from run 1. The other
-thirty-eight hashes were unchanged from `dbe0d728`.
+thirty-one hashes were unchanged from `dbe0d728`. Desktop retains `ON THIS COMPUTER` for
+local sessions and uses the same `DAQiFi SD CARD` as mobile for the board.
 
 The two mobile Live Graph screens and `mobile-portrait-5-settings` were re-recorded
 2026-12-12 (macOS 26.5, Apple silicon, .NET SDK 10.0.303) for #1049 and #1050.

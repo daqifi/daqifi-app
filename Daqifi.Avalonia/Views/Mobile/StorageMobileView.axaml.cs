@@ -141,7 +141,7 @@ public partial class StorageMobileView : UserControl
                 AppLogger.Instance.Error(ex, "Mobile: failed to build the Device Logs pane");
                 DeviceLogsHost.Content = new TextBlock
                 {
-                    Text = "Device logs are unavailable right now. Tap again to retry.",
+                    Text = "DAQiFi SD card logs are unavailable right now. Tap again to retry.",
                     Margin = new Thickness(24),
                     TextWrapping = TextWrapping.Wrap,
                     TextAlignment = TextAlignment.Center,
