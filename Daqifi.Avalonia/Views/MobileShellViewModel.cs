@@ -135,6 +135,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowChannelSelectionHint))]
     private string _status = "Tap Scan to find DAQiFi devices on this WiFi network.";
 
     /// <summary>
@@ -161,6 +162,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     [NotifyPropertyChangedFor(nameof(ShowDeviceList))]
     [NotifyCanExecuteChangedFor(nameof(DisconnectCommand))]
     [NotifyCanExecuteChangedFor(nameof(OpenDeviceSheetCommand))]
+    [NotifyPropertyChangedFor(nameof(PlotPlaceholderDetail))]
+    [NotifyPropertyChangedFor(nameof(ShowChannelSelectionHint))]
     private bool _isConnected;
 
     /// <summary>
@@ -183,6 +186,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     [NotifyPropertyChangedFor(nameof(StreamButtonText))]
     [NotifyPropertyChangedFor(nameof(ShowRecordStyle))]
     [NotifyPropertyChangedFor(nameof(IsDeviceSetupLockedByRun))]
+    [NotifyPropertyChangedFor(nameof(ShowRecordingIndicator))]
     private bool _isStreaming;
 
     /// <summary>
@@ -264,7 +268,30 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     [NotifyPropertyChangedFor(nameof(StreamButtonText))]
     [NotifyPropertyChangedFor(nameof(ShowRecordStyle))]
     [NotifyPropertyChangedFor(nameof(ShowStopToChangeRateHint))]
+    [NotifyPropertyChangedFor(nameof(ShowRecordingIndicator))]
     private bool _isRecording;
+
+    // The recorder must be armed before starting the device, even if the device never delivers
+    // a sample (#1059). Keep Stop available, but do not light REC until a usable sample arrives.
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowRecordingIndicator))]
+    private bool _isWaitingForFirstSample;
+
+    public bool ShowRecordingIndicator => IsStreaming && IsRecording && !IsWaitingForFirstSample;
+    private Func<bool>? _hasPublishedSample;
+
+    private const string NoChannelSelected = "Select at least one channel to stream.";
+    public bool ShowChannelSelectionHint => IsConnected && Status == NoChannelSelected;
+
+    // Digital inputs can also be enabled from Channels, without a change to an analog checkbox.
+    internal void RefreshChannelSelectionHint()
+    {
+        if (ShowChannelSelectionHint && _connected is { } device &&
+            device.DataChannels.Exists(c => IsStreamedInput(c) && c.IsActive))
+        {
+            Status = "";
+        }
+    }
 
     /// <summary>
     /// One line beside the rate picker while streaming, when the start lowered the rate the user
@@ -345,6 +372,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             : "Waiting for the device. Live data shows here when it starts.")
         : IsLoggingToDevice ? LoggingToDeviceDetail
         : IsLogToDeviceMode ? "Log to device is on: the samples go to the device's SD card, not to this screen."
+        : IsConnected ? "Select your inputs and start streaming to see live data."
         : "Connect a device and start streaming to see live data.";
 
     /// <summary>What the plot card says while the device logs to its SD card (#628).</summary>
@@ -1366,7 +1394,9 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// <summary>Starts the stream a tap asked for once the connect default has landed.</summary>
     private void OnChannelToggleChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName != nameof(ChannelToggle.IsSelected) || !_startWhenConnectDefaultLands) { return; }
+        if (e.PropertyName != nameof(ChannelToggle.IsSelected)) { return; }
+        RefreshChannelSelectionHint();
+        if (!_startWhenConnectDefaultLands) { return; }
         var device = _connected;
         if (device == null || ConnectDefaultStillLanding(device)) { return; }
         _startWhenConnectDefaultLands = false;
@@ -1427,7 +1457,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         var analog = inputs.Where(c => c.Type == ChannelType.Analog).ToList();
         if (inputs.Count == 0)
         {
-            Status = "Select at least one channel to stream.";
+            Status = NoChannelSelected;
             return;
         }
 
@@ -1627,9 +1657,9 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
                 device.ConnectionType == ConnectionType.Usb ? "usb" : "wifi",
                 ConnectionManager.ActiveChannelCount(device));
         }
-        Status = IsStreaming
-            ? $"{(IsRecording ? "Recording" : "Streaming")} {CountOf(channelCount, "channel")} @ {device.StreamingFrequency} Hz"
-            : "Device did not enter streaming.";
+        Status = !IsStreaming ? "Device did not enter streaming."
+            : IsWaitingForFirstSample ? "Waiting for the first sample…"
+            : RunStatus(device);
         RateNotice = IsStreaming && device.StreamingFrequency < rate
             ? $"Limited to {device.StreamingFrequency} Hz by these channels."
             : "";
@@ -1919,6 +1949,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// </remarks>
     partial void OnIsStreamingChanged(bool value)
     {
+        IsWaitingForFirstSample = value && IsRecording && _hasPublishedSample?.Invoke() != true;
         if (!value)
         {
             // The start may have lowered the device rate to the cap of its channel set. Put the
@@ -2041,6 +2072,11 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     {
         var device = _connected;
         if (device == null || !IsStreaming) { return; }
+        if (IsWaitingForFirstSample && _hasPublishedSample?.Invoke() == true)
+        {
+            IsWaitingForFirstSample = false;
+            Status = RunStatus(device);
+        }
         var monitored = 0;
         foreach (var channel in device.DataChannels)
         {
@@ -2094,9 +2130,14 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             // expression drops is not drawn, as it is not logged (#540). The map and the origin
             // belong to this stream, so a stale callback cannot draw into the next one.
             var origin = long.MinValue;
+            // This flag belongs to this run. A late callback cannot confirm a later recording.
+            // Count digital inputs too, but exclude raw samples rejected by scaling (#540).
+            var published = false;
+            _hasPublishedSample = () => Volatile.Read(ref published);
             _plotHandler = (sender, sample) =>
             {
                 if (Volatile.Read(ref _countingGeneration) != generation) { return; }
+                if (!Volatile.Read(ref published)) { Volatile.Write(ref published, true); }
                 if (sender is not IChannel { Type: ChannelType.Analog } channel
                     || !seriesByIndex.TryGetValue(channel.Index, out var series)) { return; }
                 var ticks = sample.TimestampTicks;
@@ -2182,6 +2223,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             var plotHandler = _plotHandler;
             _sampleHandler = null;
             _plotHandler = null;
+            _hasPublishedSample = null;
             if (handler != null)
             {
                 foreach (var channel in _countedChannels)
@@ -2266,6 +2308,10 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     // The channels of the run on now, for the notification (#1018). Set when a stream or an SD log
     // starts, as the status line is.
     private int _runChannelCount;
+
+    private string RunStatus(AbstractStreamingDevice device) =>
+        $"{(IsRecording ? "Recording" : "Streaming")} {CountOf(_runChannelCount, "channel")} @ {device.StreamingFrequency} Hz";
+
     private BackgroundActivityKind _activityKind;
     private DateTimeOffset _activitySince;
     private long _activityRunId;
@@ -2278,7 +2324,10 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     {
         BackgroundActivityKind.None => BackgroundActivity.None,
         BackgroundActivityKind.Connected => new(_activityKind, ConnectedDeviceName, 0, 0, _activitySince, _activityRunId),
-        _ => new(_activityKind, ConnectedDeviceName, _runChannelCount, _connected?.StreamingFrequency ?? 0, _activitySince, _activityRunId),
+        _ => new(_activityKind, ConnectedDeviceName, _runChannelCount, _connected?.StreamingFrequency ?? 0, _activitySince, _activityRunId)
+        {
+            WaitingForFirstSample = IsWaitingForFirstSample,
+        },
     };
 
     private BackgroundActivityKind ActivityKindNow =>
@@ -2295,6 +2344,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         {
             case nameof(IsConnected):
             case nameof(IsStreaming):
+            case nameof(IsWaitingForFirstSample):
             case nameof(IsRecording):
             case nameof(IsLoggingToDevice):
             case nameof(ConnectedDeviceName):

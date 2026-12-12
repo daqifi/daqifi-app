@@ -120,6 +120,20 @@ public sealed class MobileShellRecordTests : IDisposable
         Assert.All(_recorder.Channels, channel => Assert.True(channel.IsActive));
         Assert.Equal("Stop recording", _shell.StreamButtonText);
         Assert.True(_shell.ShowRecordStyle);
+        Assert.True(_shell.IsWaitingForFirstSample);
+        Assert.False(_shell.ShowRecordingIndicator);
+        Assert.Equal("Waiting for the first sample…", _shell.Status);
+        var waiting = _shell.BackgroundActivity;
+        Assert.Equal("Waiting for the first sample…", waiting.Title);
+        Assert.DoesNotContain("saved", waiting.Text, StringComparison.Ordinal);
+        Assert.Equal("Stop recording", waiting.StopLabel);
+        Assert.True(waiting.IsRunning);
+
+        PublishFirstSample();
+        Assert.True(_shell.ShowRecordingIndicator);
+        Assert.False(_shell.IsWaitingForFirstSample);
+        Assert.Equal(waiting.RunId, _shell.BackgroundActivity.RunId);
+        Assert.StartsWith("Recording from ", _shell.BackgroundActivity.Title, StringComparison.Ordinal);
         Assert.StartsWith("Recording 16 channels @", _shell.Status, StringComparison.Ordinal);
     }
 
@@ -165,6 +179,7 @@ public sealed class MobileShellRecordTests : IDisposable
         StartStream();
 
         Assert.Equal("Limited to 500 Hz by these channels.", _shell.RateNotice);
+        PublishFirstSample();
         Assert.Equal("Recording 16 channels @ 500 Hz", _shell.Status);
         Assert.False(_shell.ShowStopToChangeRateHint);
     }
@@ -180,6 +195,7 @@ public sealed class MobileShellRecordTests : IDisposable
         StartStream();
 
         Assert.Equal("", _shell.RateNotice);
+        PublishFirstSample();
         Assert.Equal("Recording 16 channels @ 1000 Hz", _shell.Status);
         Assert.True(_shell.ShowStopToChangeRateHint);
     }
@@ -670,7 +686,9 @@ public sealed class MobileShellRecordTests : IDisposable
     [InlineData("Classes.record=\"{Binding ShowRecordStyle}\"")]
     [InlineData("Text=\"{Binding StreamButtonText}\"")]
     [InlineData("AutomationProperties.Name=\"{Binding StreamButtonText}\"")]
-    [InlineData("IsVisible=\"{Binding IsRecording}\"")]
+    [InlineData("IsVisible=\"{Binding IsWaitingForFirstSample}\"")]
+    [InlineData("IsVisible=\"{Binding ShowChannelSelectionHint}\"")]
+    [InlineData("IsVisible=\"{Binding ShowRecordingIndicator}\"")]
     [InlineData("IsVisible=\"{Binding HasRecordingOutcome}\"")]
     [InlineData("Text=\"{Binding RecordingOutcome}\"")]
     [InlineData("Classes.saving=\"{Binding IsSavingRecording}\"")]
@@ -937,6 +955,39 @@ public sealed class MobileShellRecordTests : IDisposable
         Assert.True(_shell.IsStreaming);
         Assert.True(_shell.IsRecording);
         Assert.Equal(0, _recorder.Stops);
+    }
+
+    [Fact]
+    public async Task Stop_while_waiting_saves_nothing_and_a_new_run_needs_its_own_sample()
+    {
+        _shell.RecordStream = true;
+        StartStream();
+        _shell.PollActiveSamples();
+        Assert.True(_shell.IsWaitingForFirstSample);
+
+        _shell.StopRunFromNotification(_shell.BackgroundActivity.RunId);
+        Assert.False(_shell.IsWaitingForFirstSample);
+        Assert.False(_shell.ShowRecordingIndicator);
+        _recorder.Complete(new RecordingResult(null, 0, null));
+        await _shell.RecordingSaveTask.WaitAsync(SendTimeout);
+        Assert.Equal("No samples arrived, so no session was saved.", _shell.RecordingOutcome);
+
+        StartStream();
+        PublishFirstSample();
+        Assert.True(_shell.ShowRecordingIndicator);
+        _shell.StreamToggleCommand.Execute(null);
+        Assert.False(_shell.ShowRecordingIndicator);
+
+        StartStream();
+        _shell.PollActiveSamples();
+        Assert.True(_shell.IsWaitingForFirstSample);
+        Assert.False(_shell.ShowRecordingIndicator);
+    }
+
+    private void PublishFirstSample()
+    {
+        _recorder.Channels[0].ActiveSample = new DataSample { Value = 1, TimestampTicks = 1 };
+        _shell.PollActiveSamples();
     }
 
     private void StartStream()
