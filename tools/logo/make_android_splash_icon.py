@@ -27,7 +27,7 @@ Usage:
 import os
 import sys
 
-from PIL import Image, ImageChops
+from PIL import Image
 
 S = 1024  # the master size in generate.py
 DENSITIES = {'mdpi': 1, 'hdpi': 1.5, 'xhdpi': 2, 'xxhdpi': 3, 'xxxhdpi': 4}
@@ -69,7 +69,9 @@ def main(argv):
     without_logo.paste((0, 0, 0, 0), box)
     rebuilt = without_logo.copy()
     rebuilt.alpha_composite(positive)
-    if ImageChops.difference(rebuilt, master).getbbox() is not None:
+    # Compare the bytes: getbbox() on an RGBA image sees only the alpha channel, so it misses
+    # a change of colour at the same opacity.
+    if rebuilt.tobytes() != master.tobytes():
         sys.exit('the positive logo does not give back the master: generate.py changed, '
                  'or other ink is in the logo area')
 
