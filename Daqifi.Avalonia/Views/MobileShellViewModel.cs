@@ -2509,18 +2509,19 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     }
 
     /// <summary>
-    /// The second line of the connected device bar: the address (IP for WiFi, "USB" for OTG) and
-    /// the firmware version, as far as the device has reported them. The address is left out when
-    /// the bar's first line already is the address (a device that has not reported a name or a
-    /// serial), so it shows once (#796).
+    /// The second line of the connected device bar: the firmware version and the address (IP for
+    /// WiFi, "USB" for OTG), as far as the device has reported them. The firmware is first, so that
+    /// a line too long for a phone cuts the address, not the firmware (#1020). The address is left
+    /// out when the bar's first line already is the address (a device that has not reported a name
+    /// or a serial), so it shows once (#796).
     /// </summary>
     internal static string DescribeConnection(AbstractStreamingDevice device)
     {
         var parts = new List<string>(2);
-        var address = device.ConnectionType == ConnectionType.Usb ? "USB" : device.IpAddress;
-        if (!string.IsNullOrWhiteSpace(address) && address != device.ShortLabel) { parts.Add(address); }
         var firmware = device.Metadata.FirmwareVersion;
         if (!string.IsNullOrWhiteSpace(firmware)) { parts.Add($"FW {firmware}"); }
+        var address = device.ConnectionType == ConnectionType.Usb ? "USB" : device.IpAddress;
+        if (!string.IsNullOrWhiteSpace(address) && address != device.ShortLabel) { parts.Add(address); }
         return parts.Count == 0 ? "Connected" : string.Join("  •  ", parts);
     }
 }
