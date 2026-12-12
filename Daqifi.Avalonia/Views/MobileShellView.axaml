@@ -49,6 +49,7 @@
 		     class pair does — the same shape LiveGraphPane.axaml uses to keep the UIA name
 		     of its LOGGING ON/OFF readout in step with the text a style writes. -->
 		<Style Selector="Button.scanToggle">
+			<Setter Property="Margin" Value="0,20,0,10"/>
 			<Setter Property="(AutomationProperties.Name)" Value="Scan for devices"/>
 		</Style>
 		<Style Selector="Button.scanToggle.scanning">
@@ -130,7 +131,7 @@
 		<Style Selector="views|MobileShellView.wide Border.shellRoot.streaming">
 			<Setter Property="Padding" Value="0,0,0,8"/>
 		</Style>
-		<Style Selector="views|MobileShellView.wide Border.shellRoot.streaming StackPanel.belowPlot">
+		<Style Selector="views|MobileShellView.wide Border.shellRoot.streaming Grid.belowPlot">
 			<Setter Property="IsVisible" Value="False"/>
 		</Style>
 		<Style Selector="views|MobileShellView.wide Border.shellRoot.streaming Border.deviceBar">
@@ -207,6 +208,58 @@
 			<Setter Property="MinHeight" Value="{DynamicResource MinHeightStatus}"/>
 		</Style>
 
+		<!-- On short screens give Scan, its feedback and the first result priority over the
+		     disconnected plot and logo (#1049). Keep the status space stable while scanning. -->
+		<Style Selector="views|MobileShellView.stackAddress Border.shellRoot.disconnected">
+			<Setter Property="Padding" Value="0,16,0,8"/>
+		</Style>
+		<Style Selector="views|MobileShellView.short Border.shellRoot.disconnected">
+			<Setter Property="Padding" Value="0,0,0,4"/>
+		</Style>
+		<Style Selector="Border.shellRoot.connected StackPanel.brand, views|MobileShellView.short StackPanel.brand, views|MobileShellView.short Panel.plotArea.noDevice">
+			<Setter Property="IsVisible" Value="False"/>
+		</Style>
+		<Style Selector="views|MobileShellView.short Button.scanToggle">
+			<Setter Property="Margin" Value="0,4,0,4"/>
+		</Style>
+		<Style Selector="Grid.belowPlot">
+			<Setter Property="Grid.Row" Value="2"/>
+		</Style>
+		<Style Selector="views|MobileShellView.short Grid.belowPlot.noDevice">
+			<Setter Property="Grid.Row" Value="1"/>
+			<Setter Property="VerticalAlignment" Value="Top"/>
+		</Style>
+		<Style Selector="StackPanel#ManualConnectRow">
+			<Setter Property="Grid.Row" Value="1"/>
+		</Style>
+		<Style Selector="TextBlock.status">
+			<Setter Property="Grid.Row" Value="2"/>
+		</Style>
+		<Style Selector="views|MobileShellView.short TextBlock.status.noDevice">
+			<Setter Property="Grid.Row" Value="0"/>
+		</Style>
+		<!-- On a wide phone the longest standard message fits on two lines even at
+		     1.3x. Reserving five left a large gap before the Connect action. -->
+		<Style Selector="views|MobileShellView.short:not(.stackAddress) TextBlock.status.noDevice">
+			<Setter Property="MinHeight" Value="46"/>
+		</Style>
+		<Style Selector="views|MobileShellView.short ScrollViewer.results">
+			<Setter Property="Grid.Row" Value="1"/>
+		</Style>
+		<Style Selector="views|MobileShellView.short StackPanel#ManualConnectRow">
+			<Setter Property="Grid.Row" Value="2"/>
+		</Style>
+		<Style Selector="StackPanel.portAndConnect">
+			<Setter Property="Grid.Column" Value="1"/>
+			<Setter Property="Margin" Value="8,0,0,0"/>
+		</Style>
+		<Style Selector="views|MobileShellView.stackAddress StackPanel.portAndConnect">
+			<Setter Property="Grid.Row" Value="1"/>
+			<Setter Property="Grid.Column" Value="0"/>
+			<Setter Property="HorizontalAlignment" Value="Right"/>
+			<Setter Property="Margin" Value="0,8,0,0"/>
+		</Style>
+
 		<!-- Recording outcome banner: neutral while the samples are being committed, green once
 		     they are confirmed in SQLite, amber when nothing is confirmed saved. -->
 		<Style Selector="Border.recordOutcome">
@@ -221,7 +274,7 @@
 	</UserControl.Styles>
 
 	<Panel>
-	<Border Classes="shellRoot" Classes.connected="{Binding IsConnected}" Classes.streaming="{Binding IsStreaming}"
+	<Border Classes="shellRoot" Classes.disconnected="{Binding !IsConnected}" Classes.connected="{Binding IsConnected}" Classes.streaming="{Binding IsStreaming}"
 	        Background="{DynamicResource Surface}">
 		<!-- Scroll so the bottom-docked connect actions (IP row + USB-OTG button) stay
 		     reachable when the viewport is short — e.g. phone landscape, where an
@@ -243,17 +296,17 @@
 		     as its widest text: about a third of an iPad, and a different width in every state,
 		     because idle, scanning, connected and streaming each show different text.
 
-		     Rows: the controls (Auto), the plot (*), the device list (Auto), the connect row
-		     (Auto). The ScrollViewer arranges its content at least as tall as the viewport, so
+		     Rows: the controls (Auto), the plot (*) and the connection controls (Auto).
+		     The ScrollViewer arranges its content at least as tall as the viewport, so
 		     the * row takes every pixel that the other rows leave, and the plot fills a tablet
 		     screen instead of staying a 360 px strip. When the rows do not fit (a phone, or the
 		     channel picker on a short screen) the * row falls back to the plot's MinHeight and
 		     the page scrolls, which is what the phone did before. -->
-		<Grid MaxWidth="1100" RowDefinitions="Auto,*,Auto,Auto">
+		<Grid MaxWidth="1100" RowDefinitions="Auto,*,Auto">
 			<StackPanel Grid.Row="0">
 				<!-- The logo and version only while no device is connected (#796). Connected, the
 				     device bar names what the phone holds, and the plot takes this height. -->
-				<StackPanel Spacing="6" IsVisible="{Binding !IsConnected}">
+				<StackPanel Spacing="6" Classes="brand">
 					<TextBlock Text="DAQiFi"
 					           FontSize="{DynamicResource FontSizeDisplay}" FontWeight="Bold"
 					           Foreground="{DynamicResource TextPrimary}" HorizontalAlignment="Center" />
@@ -272,7 +325,7 @@
 				        IsVisible="{Binding !IsConnected}"
 				        HorizontalAlignment="Stretch"
 				        HorizontalContentAlignment="Center"
-				        Margin="0,20,0,10" Padding="0,14"
+				        Padding="0,14"
 				        FontSize="{DynamicResource FontSizeSubtitle}" FontWeight="SemiBold"
 				        Foreground="White" Background="{DynamicResource Accent}"
 				        CornerRadius="10">
@@ -496,13 +549,8 @@
 				</Border>
 			</StackPanel>
 
-			<!-- Plot area is ALWAYS present (not just while streaming) so the Live Graph
-			     chrome shows in every state — disconnected, connected, streaming — mirroring
-			     the desktop, instead of the pane collapsing to a bare launcher when not
-			     streaming (#10). The live plot shows while streaming; otherwise an empty-state
-			     skeleton (like the desktop "No channels streaming" card). The connect actions
-			     below coexist with it — connect never replaces the plot, and the plot never
-			     hides connect. -->
+			<!-- Keep the Live Graph placeholder (#10) unless a short screen needs its
+			     space for discovery (#1049). The live plot always shows while streaming. -->
 			<Panel Grid.Row="1" Classes="plotArea" Classes.noDevice="{Binding !IsConnected}">
 				<!-- The plot draws its own text, so it takes the sizes from the tokens that follow the
 				     Android font size (#865). -->
@@ -546,51 +594,51 @@
 				</Border>
 			</Panel>
 
-			<ScrollViewer Grid.Row="2" IsVisible="{Binding ShowDeviceList}">
-				<ItemsControl ItemsSource="{Binding Devices}">
-					<ItemsControl.ItemTemplate>
-						<DataTemplate x:DataType="views:MobileDeviceItem">
-							<Button Command="{Binding ConnectCommand}"
-							        AutomationProperties.Name="{Binding Name}"
-							        HorizontalAlignment="Stretch"
-							        HorizontalContentAlignment="Stretch"
-							        Margin="0,6" Padding="16,12"
-							        Background="{DynamicResource SurfaceRaised}"
-							        BorderBrush="{DynamicResource BorderDim}" BorderThickness="1"
-							        CornerRadius="12">
-								<!-- The call to action has its own column (#867): on a narrow phone the
-								     address ends with an ellipsis, and the call to action stays. -->
-								<Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-									<StackPanel Spacing="4">
-										<TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis"
-										           FontSize="{DynamicResource FontSizeSubtitle}" FontWeight="SemiBold"
-										           Foreground="{DynamicResource TextPrimary}" />
-										<TextBlock Text="{Binding Detail}" TextTrimming="CharacterEllipsis"
-										           FontSize="{DynamicResource FontSizeCaption}"
-										           Foreground="{DynamicResource TextTertiary}" />
-									</StackPanel>
-									<StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2"
-									            VerticalAlignment="Center">
-										<TextBlock Text="Connect" VerticalAlignment="Center"
-										           FontSize="{DynamicResource FontSizeCaption}" FontWeight="SemiBold"
-										           Foreground="{DynamicResource Accent}" />
-										<i:Icon Value="mdi-chevron-right" FontSize="18" VerticalAlignment="Center"
-										        Foreground="{DynamicResource Accent}" />
-									</StackPanel>
-								</Grid>
-							</Button>
-						</DataTemplate>
-					</ItemsControl.ItemTemplate>
-				</ItemsControl>
-			</ScrollViewer>
+			<Grid Classes="belowPlot" Classes.noDevice="{Binding !IsConnected}" RowDefinitions="Auto,Auto,Auto,Auto">
+				<ScrollViewer Classes="results" IsVisible="{Binding ShowDeviceList}">
+					<ItemsControl ItemsSource="{Binding Devices}">
+						<ItemsControl.ItemTemplate>
+							<DataTemplate x:DataType="views:MobileDeviceItem">
+								<Button Command="{Binding ConnectCommand}"
+								        AutomationProperties.Name="{Binding Name}"
+								        HorizontalAlignment="Stretch"
+								        HorizontalContentAlignment="Stretch"
+								        Margin="0,6" Padding="16,12"
+								        Background="{DynamicResource SurfaceRaised}"
+								        BorderBrush="{DynamicResource BorderDim}" BorderThickness="1"
+								        CornerRadius="12">
+									<!-- The call to action has its own column (#867): on a narrow phone the
+									     address ends with an ellipsis, and the call to action stays. -->
+									<Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+										<StackPanel Spacing="4">
+											<TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis"
+											           FontSize="{DynamicResource FontSizeSubtitle}" FontWeight="SemiBold"
+											           Foreground="{DynamicResource TextPrimary}" />
+											<TextBlock Text="{Binding Detail}" TextTrimming="CharacterEllipsis"
+											           FontSize="{DynamicResource FontSizeCaption}"
+											           Foreground="{DynamicResource TextTertiary}" />
+										</StackPanel>
+										<StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2"
+										            VerticalAlignment="Center">
+											<TextBlock Text="Connect" VerticalAlignment="Center"
+											           FontSize="{DynamicResource FontSizeCaption}" FontWeight="SemiBold"
+											           Foreground="{DynamicResource Accent}" />
+											<i:Icon Value="mdi-chevron-right" FontSize="18" VerticalAlignment="Center"
+											        Foreground="{DynamicResource Accent}" />
+										</StackPanel>
+									</Grid>
+								</Button>
+							</DataTemplate>
+						</ItemsControl.ItemTemplate>
+					</ItemsControl>
+				</ScrollViewer>
 
-			<StackPanel Grid.Row="3" Classes="belowPlot" Spacing="8" Margin="0,12,0,0">
 				<!-- Manual IP: AP client-isolation drops broadcast discovery
 				     on many networks; connect directly like the desktop app.
 				     Only while no device is connected (#799): the phone holds one device (#761), so
 				     a second connect has no use, and in portrait the row took about 230 px from the
 				     plot. -->
-				<StackPanel x:Name="ManualConnectRow" Spacing="8" IsVisible="{Binding !IsConnected}">
+				<StackPanel x:Name="ManualConnectRow" Margin="0,12,0,8" Spacing="8" IsVisible="{Binding !IsConnected}">
 					<TextBlock Text="Or connect by IP (data port 9760):"
 					           FontSize="{DynamicResource FontSizeSmall}"
 					           Foreground="{DynamicResource TextTertiary}" />
@@ -598,10 +646,9 @@
 					     box is as wide on a tablet as it needs to be and no wider. It was a * column in
 					     a left-aligned grid, which sizes to its content, so the box grew with every
 					     digit typed (#783). Both widths are fixed now; only the screen sets them. -->
-					<Grid ColumnSpacing="8">
+					<Grid RowDefinitions="Auto,Auto">
 						<Grid.ColumnDefinitions>
 							<ColumnDefinition Width="*" MaxWidth="380" />
-							<ColumnDefinition Width="90" />
 							<ColumnDefinition Width="Auto" />
 						</Grid.ColumnDefinitions>
 						<!-- Number pad for the address and the port (#589): Number is the pad that has the dot.
@@ -611,20 +658,19 @@
 						         TextInputOptions.ReturnKeyType="Go"
 						         KeyDown="OnManualEntryKeyDown"
 						         PlaceholderText="192.168.1.234" FontSize="{DynamicResource FontSizeBody}" />
-						<TextBox Grid.Column="1" Text="{Binding ManualPort}"
-						         TextInputOptions.ContentType="Digits"
-						         TextInputOptions.ReturnKeyType="Go"
-						         KeyDown="OnManualEntryKeyDown"
-						         FontSize="{DynamicResource FontSizeBody}" />
-						<Button Grid.Column="2" Content="Connect" Theme="{StaticResource AccentPillButton}"
-						        Command="{Binding ManualConnectCommand}" />
+						<StackPanel Classes="portAndConnect" Orientation="Horizontal" Spacing="8">
+							<TextBox Width="90" Text="{Binding ManualPort}"
+							         TextInputOptions.ContentType="Digits"
+							         TextInputOptions.ReturnKeyType="Go"
+							         KeyDown="OnManualEntryKeyDown"
+							         FontSize="{DynamicResource FontSizeBody}" />
+							<Button Content="Connect" Theme="{StaticResource AccentPillButton}"
+							        Command="{Binding ManualConnectCommand}" />
+						</StackPanel>
 					</Grid>
 				</StackPanel>
 
-				<!-- Under the IP row, not above it (#783). The status grows to three lines when a scan
-				     or a connect fails, and above the row it pushed Connect under the tab bar, or
-				     under the keyboard while the address was being typed. Here it moves nothing the
-				     user is about to tap, and a connect error shows next to the button that caused it. -->
+				<!-- Under the IP row on tall screens (#783), next to Scan on short screens (#1049). -->
 				<TextBlock Text="{Binding Status}"
 				           Classes="status" Classes.noDevice="{Binding !IsConnected}"
 				           TextWrapping="Wrap" LineHeight="{DynamicResource LineHeightLabel}"
@@ -636,10 +682,9 @@
 				     over USB-CDC and registers it, lighting up SD offload in the
 				     Storage tab. StatusAmber signals the experimental path.
 				     See docs/mobile-usb-feasibility.md. Hidden while a device is connected,
-				     for the same reason as the IP row (#799). The USB gate is on the outer panel:
-				     a visible panel adds the stack's 8 px spacing even when it is empty, and on a
-				     head with no USB connector the disconnected layout must not change. -->
-				<Panel IsVisible="{Binding IsUsbAvailable}">
+				     for the same reason as the IP row (#799). The outer panel hides the 8 px gap
+				     on platforms without USB. -->
+				<Panel Grid.Row="3" Margin="0,8,0,0" IsVisible="{Binding IsUsbAvailable}">
 					<Button x:Name="UsbConnectButton" Content="Connect via USB (OTG)"
 					        Command="{Binding ConnectUsbCommand}"
 					        IsVisible="{Binding !IsConnected}"
@@ -650,7 +695,7 @@
 					        Foreground="{DynamicResource Surface}"
 					        Background="{DynamicResource StatusAmber}" CornerRadius="8" />
 				</Panel>
-			</StackPanel>
+			</Grid>
 		</Grid>
 		</ScrollViewer>
 	</Border>

@@ -67,6 +67,20 @@ public sealed class KeyboardInsetTests
         Assert.Contains("BringIntoView()", code, StringComparison.Ordinal);
     }
 
+    // #1052: rotating with the keyboard already open need not raise another StateChanged.
+    // Watch the slot independent of the child that has the previous keyboard margin.
+    [Fact]
+    public void Rotation_reads_the_current_keyboard_bounds_after_the_navigation_moves()
+    {
+        var code = BindingFacts.CodeOnly(BindingFacts.Source(MainView));
+        Assert.Contains("ContentSlot.SizeChanged += (_, _) => RefreshKeyboardInset()", code, StringComparison.Ordinal);
+        Assert.Contains("ContentSlot.TranslatePoint(", code, StringComparison.Ordinal);
+        Assert.Contains("SafeAreaChanged += OnSafeAreaChanged", code, StringComparison.Ordinal);
+        Assert.Contains("SafeAreaChanged -= OnSafeAreaChanged", code, StringComparison.Ordinal);
+        Assert.Contains("pane.OccludedRect", code, StringComparison.Ordinal);
+        Assert.Contains("ContentArea.Margin = default", code, StringComparison.Ordinal);
+    }
+
     /// <summary>
     /// The address box must open the number pad that has the dot, and the port box a digit pad.
     /// The default letter keyboard made the user change pages for every digit.

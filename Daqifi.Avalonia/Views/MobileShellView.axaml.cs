@@ -147,7 +147,7 @@ public partial class MobileShellView : UserControl
     {
         base.OnSizeChanged(e);
         Classes.Set("wide", e.NewSize.Width > e.NewSize.Height);
-        UpdateRateInRow(e.NewSize);
+        UpdateLayoutClasses(e.NewSize);
     }
 
     /// <summary>
@@ -166,12 +166,19 @@ public partial class MobileShellView : UserControl
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
-        if (change.Property == BodyFontSizeProperty) { UpdateRateInRow(Bounds.Size); }
+        if (change.Property == BodyFontSizeProperty) { UpdateLayoutClasses(Bounds.Size); }
     }
 
-    /// <summary>Sets "rateInRow" for the view's size and the current text size.</summary>
-    private void UpdateRateInRow(Size size) =>
-        Classes.Set("rateInRow", PutsRateInDeviceRow(size, TextScale(BodyFontSize)));
+    private void UpdateLayoutClasses(Size size)
+    {
+        var scale = Math.Max(1, TextScale(BodyFontSize));
+        Classes.Set("rateInRow", PutsRateInDeviceRow(size, scale));
+        // Reserve the space for a full IPv4 address, the port, Connect and margins
+        // before the user types. Changing the text must never move a button (#1050).
+        Classes.Set("stackAddress", size.Width < 400 * scale);
+        // Use the actual viewport: the keyboard can make even a portrait phone short.
+        Classes.Set("short", size.Height < 460 * scale);
+    }
 
     /// <summary>The system text scale that a body text size means: 1.0 at the designed size.</summary>
     internal static double TextScale(double bodyFontSize) => bodyFontSize / FontScale.DesignedSizes["FontSizeBody"];

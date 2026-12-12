@@ -1030,6 +1030,7 @@ internal static partial class AvaloniaCapture
         Resize(host, 384, 800);
         Capture("mobile-portrait-1-stream", host);
         CheckIpRowHoldsStill(mobile, host);
+        CheckConnectionLayout(mobile, host);
         CheckDeviceBarNamesFit(mobile, host);
         CheckLegendKeepsTraces(mobile, host);
         if (NavClick(mobile, "NavChannels")) { Capture("mobile-portrait-2-channels", host); }
