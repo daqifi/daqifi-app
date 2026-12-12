@@ -578,6 +578,144 @@ internal static class AvaloniaCapture
         Resize(host, 384, 800);
     }
 
+    // ---- Mobile: the landscape rate row follows an in-place text-size change (#982 review) ----
+    //
+    // While streaming in landscape, the rate picker sits in the device row only when the row is
+    // wide enough for the text size ("rateInRow"). Android changes the system font size in place
+    // (ConfigChanges.FontScale), with no resize, so the view must re-check it when the text size
+    // changes, not only on a resize. A unit test can call the width rule, but not see the view
+    // react, so this check poses a stream on the real shell at 820 x 360 (the A16 in landscape),
+    // applies 1.0x, 1.3x and 1.0x text with no resize, and reads where the picker is. It saves no
+    // screen, and it puts the view model and the text size back as it found them.
+    private static void CheckRateRowFollowsTextSize(MobileMainView mobile, Window host)
+    {
+        const string name = "rate-row-follows-text-size";
+        var shell = mobile.FindControl<MobileShellView>("StreamView");
+        if (shell?.DataContext is not MobileShellViewModel vm)
+        {
+            _failed = true;
+            Console.WriteLine($"[FAIL] {name}: no StreamView view model");
+            return;
+        }
+
+        Resize(host, 820, 360);
+        vm.IsConnected = true;
+        vm.IsStreaming = true;
+        Pump();
+        var bar = shell.GetVisualDescendants().OfType<Border>().Single(b => b.Classes.Contains("deviceBar"));
+        var rate = shell.GetVisualDescendants().OfType<Grid>().Single(g => g.Classes.Contains("rateRow"));
+        // Below the bar means the picker's top is at or under the bar's bottom; in the row means
+        // it starts to the right of the bar.
+        string Where()
+        {
+            var barAt = bar.TranslatePoint(default, shell) ?? default;
+            var rateAt = rate.TranslatePoint(default, shell) ?? default;
+            return rateAt.Y >= barAt.Y + bar.Bounds.Height ? "below"
+                : rateAt.X >= barAt.X + bar.Bounds.Width ? "in-row"
+                : "overlapping";
+        }
+
+        var seen = new List<string>();
+        try
+        {
+            foreach (var scale in new[] { 1.0, 1.3, 1.0 })
+            {
+                Daqifi.Avalonia.Services.FontScale.ApplyToApplication(scale);
+                Pump();
+                seen.Add(Where());
+            }
+        }
+        finally
+        {
+            Daqifi.Avalonia.Services.FontScale.ApplyToApplication(1.0);
+            vm.IsStreaming = false;
+            vm.IsConnected = false;
+            Pump();
+        }
+
+        var ok = seen.SequenceEqual(["in-row", "below", "in-row"]);
+        if (!ok) { _failed = true; }
+        Console.WriteLine($"[{(ok ? "OK" : "FAIL")}]{(ok ? "  " : "")} {name} 820x360: rate picker at " +
+                          $"1.0x, 1.3x, 1.0x text with no resize = {string.Join(", ", seen)} " +
+                          "(expected in-row, below, in-row)");
+    }
+
+    // ---- Mobile: the Logged Data session plot gets most of a landscape screen (#1021) ----
+    //
+    // On a phone in landscape the ON THIS PHONE / ON THE DEVICE strip, the session title and two
+    // rows of channel chips left the plot about 11% of the screen. The viewer now puts the title
+    // and the chips in a column at the right of the plot and hides the strip. Nothing in the
+    // sweep opens a session, and a unit test builds no controls, so this check opens the viewer
+    // on the real shell with 16 made-up channels (the list is empty here, so no session is read
+    // from a database), and reads the height of the plot's data area at the A16 and the
+    // iPhone 17 Pro landscape sizes. It saves no screen. It closes the viewer, which brings the
+    // strip back, and puts the window back at 820 x 360.
+    private const double MinimumLandscapeSessionPlotShare = 0.45;
+
+    private static void CheckSessionPlotHeightInLandscape(MobileMainView mobile, Window host)
+    {
+        const string name = "session-plot-height-landscape";
+        var storage = mobile.FindControl<ContentControl>("SecondaryHost")?.Content
+            as Daqifi.Avalonia.Views.Mobile.StorageMobileView;
+        var list = storage?.FindControl<Daqifi.Avalonia.Views.Mobile.LoggedSessionsMobileView>("AppLogsHost");
+        var strip = storage?.FindControl<Border>("PivotStrip");
+        if (list?.DataContext is not Daqifi.Avalonia.Views.Mobile.LoggedSessionsMobileViewModel vm || strip is null)
+        {
+            _failed = true;
+            Console.WriteLine($"[FAIL] {name}: no Storage pane, no APP LOGS view model or no PivotStrip");
+            return;
+        }
+
+        string[] colors = ["#FFD32F2F", "#FF1976D2", "#FF388E3C", "#FFF57C00", "#FF607D8B", "#FF00796B",
+                           "#FFE64A19", "#FF2196F3", "#FFE91E63", "#FF689F38", "#FF0097A7", "#FFFF9800",
+                           "#FF9E9E9E", "#FF0288D1", "#FFAFB42B", "#FFFBC02D"];
+        var factory = new Daqifi.Desktop.Logger.PlotModelFactory();
+        var model = factory.CreateMainPlotModel();
+        for (var c = 0; c < colors.Length; c++)
+        {
+            var (series, _) = factory.CreateChannelSeries(
+                $"AI{c}", "0", Daqifi.Core.Channel.ChannelType.Analog, colors[c], model, null);
+            series.ItemsSource = Enumerable.Range(0, 200)
+                .Select(i => new OxyPlot.DataPoint(i, 0.001 * c + 0.0005 * Math.Sin(i / 10.0)))
+                .ToList();
+            model.Series.Add(series);
+            vm.ViewerChannels.Add(new Daqifi.Avalonia.Views.Mobile.ViewerChannel($"AI{c}", colors[c]));
+        }
+
+        var results = new List<string>();
+        var ok = true;
+        try
+        {
+            vm.ViewerTitle = "Session 2";
+            vm.SessionPlotModel = model;
+            vm.IsViewerOpen = true;
+            foreach (var (width, height) in new[] { (820, 360), (874, 402) })
+            {
+                Resize(host, width, height);
+                Pump();
+                // The plot's axes and data area are laid out when the plot is drawn.
+                _ = Encode(host);
+                var share = model.PlotArea.Height / height;
+                var fits = share >= MinimumLandscapeSessionPlotShare && !strip.IsVisible;
+                ok &= fits;
+                results.Add($"{width}x{height} plot {share:P0}{(strip.IsVisible ? " with the pivot strip shown" : "")}");
+            }
+        }
+        finally
+        {
+            vm.CloseViewerCommand.Execute(null);
+            Resize(host, 820, 360);
+            Pump();
+        }
+
+        // Close must bring the strip back, or the user cannot reach ON THE DEVICE.
+        ok &= strip.IsVisible;
+        if (!ok) { _failed = true; }
+        Console.WriteLine($"[{(ok ? "OK" : "FAIL")}]{(ok ? "  " : "")} {name}: {string.Join(", ", results)} " +
+                          $"(expected at least {MinimumLandscapeSessionPlotShare:P0}, strip hidden); " +
+                          $"pivot strip after Close {(strip.IsVisible ? "shown" : "hidden")}");
+    }
+
     // ---- Mobile: MobileMainView hosted at phone portrait + landscape sizes ----
     private static void CaptureMobile()
     {
@@ -651,9 +789,13 @@ internal static class AvaloniaCapture
             Console.WriteLine("[SKIP] mobile-landscape-1-stream: the view is not on Stream");
         }
         if (NavClick(mobile, "RailChannels")) { Capture("mobile-landscape-2-channels", host); }
-        if (NavClick(mobile, "RailStorage"))  { Capture("mobile-landscape-3-storage", host, StorageLoaded(mobile)); }
+        if (NavClick(mobile, "RailStorage"))
+        {
+            Capture("mobile-landscape-3-storage", host, StorageLoaded(mobile));
+            CheckSessionPlotHeightInLandscape(mobile, host);
+        }
         if (NavClick(mobile, "RailProfiles")) { Capture("mobile-landscape-4-profiles", host); }
-        NavClick(mobile, "RailStream");
+        if (NavClick(mobile, "RailStream")) { CheckRateRowFollowsTextSize(mobile, host); }
 
         // Last in the mobile phase: it leaves the Storage pane on DEVICE LOGS, and no mobile
         // screen is captured after it.
@@ -1510,6 +1652,7 @@ internal static class AvaloniaCapture
                               $"seeded \"{expected}\" - the binding did not resolve to it");
         }
     }
+
 
     // ---- helpers ----
     private static void Resize(Window w, int width, int height)

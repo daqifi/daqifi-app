@@ -55,7 +55,8 @@ public sealed class MobileShareSessionTests : IDisposable
         await appLogs.ShareSessionCommand.ExecuteAsync(session);
 
         var shared = Assert.Single(_sharer.Shares);
-        Assert.Equal(Path.Combine(_sharer.ShareDirectory, "Bench run_ 16ch.csv"), shared.Path);
+        Assert.Equal("Bench run_ 16ch.csv", Path.GetFileName(shared.Path));
+        Assert.Equal(_sharer.ShareDirectory, Path.GetDirectoryName(Path.GetDirectoryName(shared.Path)));
         Assert.Equal("text/csv", shared.MimeType);
         Assert.Equal(new Rect(120, 640, 1, 1), shared.Anchor);
 
@@ -70,18 +71,41 @@ public sealed class MobileShareSessionTests : IDisposable
         Assert.Equal(string.Empty, appLogs.StatusMessage);
     }
 
+    /// <summary>
+    /// Review of PR #1031: the sheet returns before the receiver reads the file. "Bench:1" and
+    /// "Bench_1" have the same safe name, and the second share replaced the first file, so a late
+    /// reader of the first share got the second session.
+    /// </summary>
     [Fact]
-    public async Task Share_DeletesTheFilesEarlierSharesLeft()
+    public async Task TwoSharesWithTheSameFileName_KeepEachFileForItsOwnReader()
     {
-        Directory.CreateDirectory(_sharer.ShareDirectory);
-        var earlier = Path.Combine(_sharer.ShareDirectory, "Earlier session.csv");
-        File.WriteAllText(earlier, "time,AI0\n");
+        var first = Seed(1, "Bench:1", timestamps: 3);
+        var second = Seed(2, "Bench_1", timestamps: 9);
+        var appLogs = await OpenAsync();
+
+        await appLogs.ShareSessionCommand.ExecuteAsync(first);
+        await appLogs.ShareSessionCommand.ExecuteAsync(second);
+
+        Assert.Equal(2, _sharer.Shares.Count);
+        Assert.All(_sharer.Shares, share => Assert.Equal("Bench_1.csv", Path.GetFileName(share.Path)));
+        Assert.NotEqual(_sharer.Shares[0].Path, _sharer.Shares[1].Path);
+        Assert.Equal(1 + 3, File.ReadAllLines(_sharer.Shares[0].Path).Length);
+        Assert.Equal(1 + 9, File.ReadAllLines(_sharer.Shares[1].Path).Length);
+    }
+
+    [Fact]
+    public async Task Share_DeletesOnlyTheSharesThatHaveExpired()
+    {
+        var expired = MakeEarlierShare("expired", FileSharer.ShareLifetime + TimeSpan.FromMinutes(1));
+        var recent = MakeEarlierShare("recent", FileSharer.ShareLifetime - TimeSpan.FromMinutes(5));
         var session = Seed(1, "Session_1", timestamps: 3);
         var appLogs = await OpenAsync();
 
         await appLogs.ShareSessionCommand.ExecuteAsync(session);
 
-        Assert.Equal(["Session_1.csv"], Directory.GetFiles(_sharer.ShareDirectory).Select(Path.GetFileName));
+        Assert.False(Directory.Exists(expired));
+        Assert.True(Directory.Exists(recent));
+        Assert.True(File.Exists(Assert.Single(_sharer.Shares).Path));
     }
 
     [Fact]
@@ -93,7 +117,7 @@ public sealed class MobileShareSessionTests : IDisposable
         await appLogs.ShareSessionCommand.ExecuteAsync(session);
 
         Assert.Empty(_sharer.Shares);
-        Assert.Empty(Directory.GetFiles(_sharer.ShareDirectory));
+        Assert.Empty(Directory.GetFileSystemEntries(_sharer.ShareDirectory));
         Assert.Equal("Couldn't prepare the session to share. Nothing was shared — see logs.", appLogs.StatusMessage);
         Assert.False(appLogs.IsBusy);
     }
@@ -141,9 +165,69 @@ public sealed class MobileShareSessionTests : IDisposable
         Assert.Equal(1 + 4, File.ReadAllLines(shared.Path).Length);
     }
 
+    /// <summary>Review of PR #1031: the viewer covers the list, so a share from it must show its
+    /// progress above the viewer, and say there when it fails.</summary>
     [Fact]
-    public void DeleteEarlierFiles_OfAFolderThatIsNotThere_Succeeds() =>
-        Assert.True(FileSharer.DeleteEarlierFiles(Path.Combine(_root, "never-made")));
+    public async Task ShareFromTheViewer_ShowsItsProgressAndItsFailureInTheViewer()
+    {
+        Seed(1, "Session_1", timestamps: 3);
+        _sharer.Failure = new InvalidOperationException("no window to show the share sheet in");
+        var appLogs = await OpenAsync(listed: [new LoggingSession { ID = 1, Name = "Session_1" }]);
+        OpenTheViewerOn(appLogs, 1);
+        var overlay = new List<bool>();
+        appLogs.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(appLogs.ShowBusyOverlay)) { overlay.Add(appLogs.ShowBusyOverlay); }
+        };
+
+        await appLogs.ShareViewedSessionCommand.ExecuteAsync(null);
+
+        Assert.Contains(true, overlay);
+        Assert.False(appLogs.ShowBusyOverlay);
+        Assert.Equal("Couldn't open the share sheet — see logs.", appLogs.ViewerNotice);
+        Assert.True(appLogs.ViewerHasNotice);
+    }
+
+    [Fact]
+    public async Task AReloadWhileTheViewerIsOpen_DoesNotCoverTheViewer()
+    {
+        var appLogs = await OpenAsync(listed: [new LoggingSession { ID = 1, Name = "Session_1" }]);
+        OpenTheViewerOn(appLogs, 1);
+        var overlay = new List<bool>();
+        var sawBusy = false;
+        appLogs.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(appLogs.IsBusy) && appLogs.IsBusy) { sawBusy = true; }
+            if (e.PropertyName == nameof(appLogs.ShowBusyOverlay)) { overlay.Add(appLogs.ShowBusyOverlay); }
+        };
+
+        appLogs.RefreshSessions();
+        await WaitIdleAsync(appLogs);
+
+        Assert.True(sawBusy, "Arrangement: the reload never ran.");
+        Assert.DoesNotContain(true, overlay);
+    }
+
+    [Fact]
+    public void DeleteExpiredShares_OfAFolderThatIsNotThere_Succeeds() =>
+        Assert.True(FileSharer.DeleteExpiredShares(Path.Combine(_root, "never-made"), DateTime.UtcNow));
+
+    private string MakeEarlierShare(string name, TimeSpan age)
+    {
+        var folder = Path.Combine(_sharer.ShareDirectory, name);
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "Earlier.csv"), "time,AI0\n");
+        Directory.SetLastWriteTimeUtc(folder, DateTime.UtcNow - age);
+        return folder;
+    }
+
+    private static void OpenTheViewerOn(LoggedSessionsMobileViewModel appLogs, int sessionId)
+    {
+        typeof(LoggedSessionsMobileViewModel)
+            .GetField("_viewedSessionId", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(appLogs, sessionId);
+        appLogs.IsViewerOpen = true;
+    }
 
     private OptimizedLoggingSessionExporter NewExporter() => new(_contexts) { LocalZone = TimeZoneInfo.Utc };
 
@@ -155,14 +239,18 @@ public sealed class MobileShareSessionTests : IDisposable
             NewExporter = NewExporter,
         };
         // The constructor starts the first load; a share while it holds IsBusy is dropped.
+        await WaitIdleAsync(appLogs);
+        return appLogs;
+    }
+
+    private static async Task WaitIdleAsync(LoggedSessionsMobileViewModel appLogs)
+    {
         var deadline = DateTime.UtcNow + Timeout;
         while (!appLogs.Loaded || appLogs.IsBusy)
         {
-            Assert.True(DateTime.UtcNow < deadline, "the first APP LOGS load never finished");
+            Assert.True(DateTime.UtcNow < deadline, "the APP LOGS load never finished");
             await Task.Delay(10);
         }
-
-        return appLogs;
     }
 
     /// <summary>Stores a session with one analog channel and <paramref name="timestamps"/> samples,
