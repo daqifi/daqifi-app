@@ -92,6 +92,39 @@ public sealed class ExportAverageWindowTests : IDisposable
     }
 
     /// <summary>
+    /// A session recorded before #1037 can end with a part of a frame: the stop came between two
+    /// channels, and only the first channels of the last frame were saved. The last window is then
+    /// shorter, and every window before it still holds N rows.
+    /// </summary>
+    [Theory]
+    [InlineData(2)]
+    [InlineData(5)]
+    public void A_session_that_ends_with_a_part_of_a_frame(int window)
+    {
+        string[] channels = ["AI0", "AI1", "DIO0", "DIO1", "DIO2", "DIO3"];
+        const int rowCount = 23;
+        Seed(Enumerable.Range(0, rowCount).SelectMany(r => channels
+            .Take(r == rowCount - 1 ? 3 : channels.Length)
+            .Select((name, c) => new DataSample
+            {
+                DeviceName = "Nyquist",
+                Color = "#FF0288D1",
+                DeviceSerialNo = "SERIAL-1",
+                ChannelName = name,
+                Type = c < 2 ? ChannelType.Analog : ChannelType.Digital,
+                TimestampTicks = Start.Ticks + r * TenMs,
+                Value = c < 2 ? r * 0.25 + c : (r + c) % 2,
+            })));
+
+        var (all, averaged) = Export(window);
+
+        Assert.Equal(rowCount, all.Count);
+        Assert.Equal(3, all[^1].Count(cell => cell.Length == 0));
+        // At N = 2 the last window holds the part frame alone, so its empty cells stay empty.
+        Assert.Equal(Expected(all, window), averaged);
+    }
+
+    /// <summary>
     /// Two devices with their own timestamps, alternating every 10 ms, so each timestamp holds ONE
     /// sample of the session's two channels. A window of N × channels samples would merge readings
     /// taken at different times — even at N = 1 (review of PR #1005) — so a window must still be N

@@ -53,13 +53,25 @@ public partial class LoggingManager : ObservableObject
     private readonly object _subscribedChannelsSync = new();
 
     /// <summary>
-    /// Guards the two flags below and the database side of each sample (#845). The transport thread
-    /// takes it once per sample to decide and enqueue; the session open and close take it to change
-    /// the flags. Never held across database work or a call into a display logger.
+    /// Guards the fields below and the database side of each sample (#845). The transport thread
+    /// takes it once per sample and once per frame end to decide and enqueue; the session open and
+    /// close take it to change the flags. Never held across database work or a call into a display
+    /// logger.
     /// </summary>
     private readonly object _sessionGate = new();
     private bool _hasActiveApplicationSession;
     private bool _hasActiveApplicationSamples;
+
+    /// <summary>
+    /// Moves on at each session open, so a frame that started before the open is not saved in the
+    /// session, also when a close came first (#1037).
+    /// </summary>
+    private int _sessionEpoch;
+
+    /// <summary>
+    /// The frame that the calling thread delivers now (#1037). See <see cref="FrameInProgress"/>.
+    /// </summary>
+    private readonly ThreadLocal<FrameInProgress> _frameInProgress = new(static () => new FrameInProgress());
     #endregion
 
     #region Properties
@@ -260,6 +272,7 @@ public partial class LoggingManager : ObservableObject
         {
             _hasActiveApplicationSamples = false;
             _hasActiveApplicationSession = created;
+            _sessionEpoch++;
         }
     }
 
@@ -1371,6 +1384,10 @@ public partial class LoggingManager : ObservableObject
         // the Summary always, so its flyout refreshes in a preview too.
         lock (_sessionGate)
         {
+            // A stream frame's device message comes after the last sample of the frame, on the same
+            // thread, so it ends the frame that HandleChannelUpdate holds (#1037).
+            CommitFrameInProgress();
+
             if (_hasActiveApplicationSession)
             {
                 sample.LoggingSessionID = Session.ID;
@@ -1397,6 +1414,13 @@ public partial class LoggingManager : ObservableObject
     /// The enqueue does not block (the writer's queue is unbounded), so the lock is short.
     /// </para>
     /// <para>
+    /// The database takes whole frames only (#1037). A device frame arrives here as one call for
+    /// each channel, and a stop on the UI thread can come between two of them. So a sample is held
+    /// in <see cref="FrameInProgress"/> until the frame's device message (<see
+    /// cref="HandleDeviceMessage"/>) ends the frame, and the frame is saved only when the session
+    /// that was open at its first sample is still open at its end.
+    /// </para>
+    /// <para>
     /// The live plot and the other display loggers get every sample of a Stream-mode run, outside
     /// the lock and whether or not a session is open: a preview, the moment REC opens a session,
     /// and a recording all draw one continuous trace.
@@ -1411,9 +1435,41 @@ public partial class LoggingManager : ObservableObject
 
         lock (_sessionGate)
         {
-            if (_hasActiveApplicationSession)
+            var frame = _frameInProgress.Value!;
+            if (!frame.IsOpen || frame.TimestampTicks != sample.TimestampTicks)
             {
-                _hasActiveApplicationSamples = true;
+                // The first sample of a frame decides the frame's session. Samples still held are
+                // of a frame that got no device message: Core stopped it part way, so it is dropped.
+                frame.Samples.Clear();
+                frame.IsOpen = true;
+                frame.TimestampTicks = sample.TimestampTicks;
+                frame.SessionEpoch = _hasActiveApplicationSession ? _sessionEpoch : null;
+            }
+
+            if (frame.SessionEpoch == _sessionEpoch)
+            {
+                frame.Samples.Add(sample);
+            }
+        }
+
+        foreach (var logger in Loggers)
+        {
+            if (logger is not DatabaseLogger) { logger.Log(sample); }
+        }
+    }
+
+    /// <summary>
+    /// Ends the calling thread's frame: gives its samples to the database when the session they
+    /// started in is still open, and drops them when not. Call it under <see cref="_sessionGate"/>.
+    /// </summary>
+    private void CommitFrameInProgress()
+    {
+        var frame = _frameInProgress.Value!;
+        if (frame.Samples.Count > 0 && _hasActiveApplicationSession && frame.SessionEpoch == _sessionEpoch)
+        {
+            _hasActiveApplicationSamples = true;
+            foreach (var sample in frame.Samples)
+            {
                 sample.LoggingSessionID = Session.ID;
                 foreach (var logger in Loggers)
                 {
@@ -1422,10 +1478,42 @@ public partial class LoggingManager : ObservableObject
             }
         }
 
-        foreach (var logger in Loggers)
-        {
-            if (logger is not DatabaseLogger) { logger.Log(sample); }
-        }
+        frame.Samples.Clear();
+        frame.IsOpen = false;
+    }
+
+    /// <summary>
+    /// The samples of one device frame that one thread delivers, held until the frame ends (#1037).
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A frame is the samples with one timestamp, the unit the export's averaging counts in
+    /// (<c>LoggingSessionSampleSource.EveryTimestampHoldsSamples</c>). Core raises the samples of a
+    /// frame one channel at a time and then <c>StreamFrameDecoded</c>, which the device sends here
+    /// as its <see cref="DeviceMessage"/>, all on the device's consumer thread. So one object for
+    /// each thread follows the frames of the device on that thread, and no device identity has to
+    /// match between a sample and a message.
+    /// </para>
+    /// <para>
+    /// Read and written only under <see cref="_sessionGate"/>, by the thread that owns it.
+    /// </para>
+    /// </remarks>
+    private sealed class FrameInProgress
+    {
+        /// <summary>True from the first sample of a frame until the frame's device message.</summary>
+        public bool IsOpen;
+
+        /// <summary>The timestamp of the frame's samples. A sample with another one starts a new frame.</summary>
+        public long TimestampTicks;
+
+        /// <summary>
+        /// The <see cref="_sessionEpoch"/> of the session that was open at the frame's first
+        /// sample, or null when none was: a frame that started before Record holds nothing.
+        /// </summary>
+        public int? SessionEpoch;
+
+        /// <summary>The samples to save when the frame ends.</summary>
+        public readonly List<DataSample> Samples = [];
     }
 
     // @port: Daqifi.Desktop.Logger.LoggingManager.AddLogger

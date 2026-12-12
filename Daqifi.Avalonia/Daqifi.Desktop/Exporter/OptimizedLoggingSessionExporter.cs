@@ -241,7 +241,9 @@ public class OptimizedLoggingSessionExporter
     /// channels together, so passing the dialog's N unchanged gave a 6-channel session rows of
     /// raw values with an empty cell in each (issue #997).</para>
     /// <para>When every timestamp holds exactly one sample per channel — one device's frames — N rows
-    /// are exactly N × channels samples, and the window is given in those. Otherwise (two devices
+    /// are exactly N × channels samples, and the window is given in those. The last timestamp can
+    /// hold fewer (a recording cut part-way through its last frame, before #1037): that only
+    /// shortens the last window. Otherwise (two devices
     /// with their own timestamps, or a frame without a channel) no sample count lands on row
     /// boundaries, so N goes to Core unchanged, as before: multiplying there would merge readings
     /// taken at different times (review of PR #1005). One row is the All Samples export in every
