@@ -106,4 +106,15 @@ public class ChannelTileActiveStateTests
             t => (string?)t.Attribute("Text") == "ACTIVE");
         Assert.Equal("{Binding IsActive}", (string?)pill.Parent?.Attribute("IsVisible"));
     }
+
+    [Fact]
+    public void Mobile_uses_primary_text_for_the_reading_and_the_channel_colour_as_an_accent()
+    {
+        var tile = Tile(MobileView);
+        var reading = Assert.Single(tile.Descendants(Avalonia + "TextBlock"),
+            text => (string?)text.Attribute("Text") == "{Binding Value}");
+        Assert.Equal("{DynamicResource TextPrimary}", (string?)reading.Attribute("Foreground"));
+        Assert.Contains(tile.Descendants(), e =>
+            (string?)e.Attribute("Background") == "{Binding Channel.ChannelColorBrush}");
+    }
 }
