@@ -550,8 +550,8 @@ jobs:
               "session-name-box": [("LOGGED-NAME", "empty"), ("LOGGED-NAME", "works"), ("LOGGED-NAME", "commit"), ("LOGGED-NAME", "leave"), ("LOGGED-NAME", "pending")],
               "session-id-reuse": [("LOGGED-DEL", "reused"), ("LOGGED-DEL", "after-all"), ("LOGGED-DEL", "replaced")],
               "session-list-keys": [("LOGGED-KEYS", "search"), ("LOGGED-KEYS", "enter"), ("LOGGED-KEYS", "delete"), ("LOGGED-KEYS", "f2"), ("LOGGED-KEYS", "dates")],
-              "legend-chip-trim": [("LOGGED-LEGEND", "trim")],
-              "first-live-trace": [("LIVE-FIRST", "works"), ("LIVE-FIRST", "start"), ("LIVE-FIRST", "choose")],
+              "legend-chip-trim": [("LOGGED-LEGEND", "trim"), ("LOGGED-LEGEND", "visibility"), ("GRAPH-IMAGE", "logged"), ("GRAPH-IMAGE", "filtered")],
+              "first-live-trace": [("GRAPH-IMAGE", "live"), ("LIVE-FIRST", "works"), ("LIVE-FIRST", "start"), ("LIVE-FIRST", "choose")],
           }
           root = pathlib.Path(sys.argv[1])
           failed = False

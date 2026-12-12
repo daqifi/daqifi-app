@@ -182,7 +182,26 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
     /// samples leaves this false, which is what <see cref="IsSessionOpen"/> exists to disambiguate.
     /// </summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasVisibleChannels))]
+    [NotifyCanExecuteChangedFor(nameof(SaveGraphCommand))]
     private bool _hasSessionData;
+
+    // A hidden channel still belongs to the session. Keep the legend available to turn it back on.
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasVisibleChannels))]
+    [NotifyCanExecuteChangedFor(nameof(SaveGraphCommand))]
+    private bool _allChannelsHidden;
+
+    public bool HasVisibleChannels => HasSessionData && !AllChannelsHidden;
+
+    [RelayCommand]
+    private void ShowAllChannels()
+    {
+        foreach (var item in LegendItems)
+        {
+            item.IsVisible = true;
+        }
+    }
 
     /// <summary>
     /// True while fetching high-fidelity data from the database in the background.
@@ -419,6 +438,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             PlotModelFactory.ShowDigitalAxisOnlyWhenUsed(PlotModel);
             PlotModelFactory.LabelAnalogAxis(PlotModel, rawCounts: false);
             LegendItems.Clear();
+            AllChannelsHidden = false;
             DeviceLegendGroups.Clear();
             PlotModel.Title = string.Empty;
             PlotModel.Subtitle = string.Empty;
@@ -1243,6 +1263,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
     // @port: Daqifi.Desktop.Logger.DatabaseLogger.SetMinimapSeriesVisibility
     public void SetMinimapSeriesVisibility(string deviceSerialNo, string channelName, bool visible)
     {
+        AllChannelsHidden = HasSessionData && !LegendItems.Any(item => item.IsVisible);
         if (_minimapSeries.TryGetValue((deviceSerialNo, channelName), out var series))
         {
             series.IsVisible = visible;
@@ -1252,7 +1273,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
     #endregion
 
     #region Commands
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(HasVisibleChannels))]
     // @port: Daqifi.Desktop.Logger.DatabaseLogger.SaveGraph
     private Task SaveGraphAsync() => GraphImageSaver.SaveAsync(PlotModel, "Save Graph", CurrentSession?.Name);
 

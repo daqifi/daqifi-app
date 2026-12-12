@@ -82,6 +82,7 @@ internal static partial class HeadlessBench
             var plotShownStreaming = PlotShown(main, livePlot);
             var streamingButtons = EmptyStateButtons(main);
             var streamingShot = Capture(main, "t1-firsttrace-streaming");
+            CheckGraphExport(livePlot, null, "live");
 
             Step(1, "LIVE-FIRST", "works",
                  noChannel is { Choose: true, StartWithAi0: true, Start: false } && plotShownNoChannel == false

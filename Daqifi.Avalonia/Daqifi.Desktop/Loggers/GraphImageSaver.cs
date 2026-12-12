@@ -3,14 +3,20 @@
 
 using System.IO;
 using Avalonia;
+using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
 using Daqifi.Desktop.Common.Loggers;
+using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Exporter;
+using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Services;
 using OxyPlot;
-// Alias (not `using OxyPlot.Avalonia;`) — that namespace re-declares LineSeries etc.
-using PngExporter = OxyPlot.Avalonia.PngExporter;
+using OxyPlot.Avalonia;
+using LineSeries = OxyPlot.Series.LineSeries;
 // Sentry declares a BreadcrumbLevel of its own, and the Sentry namespace is in scope here.
 using BreadcrumbLevel = Daqifi.Desktop.Common.Loggers.BreadcrumbLevel;
 
@@ -43,7 +49,7 @@ namespace Daqifi.Desktop.Logger;
 internal static class GraphImageSaver
 {
     #region Constants
-    /// <summary>Exported image size, unchanged from the two copies this replaces.</summary>
+    /// <summary>Standard image size. A long legend may need extra height.</summary>
     private const int WIDTH_PIXELS = 1024;
     private const int HEIGHT_PIXELS = 768;
 
@@ -121,7 +127,14 @@ internal static class GraphImageSaver
 
         if (path == null) { return; } // cancelled, or a location with no local path
 
-        var failure = SaveTo(path, stream => Render(plotModel, stream));
+        // Visibility can change while the native picker is open.
+        if (!VisibleChannels(plotModel).Any())
+        {
+            await ReportAsync("Show at least one channel before saving the graph.", caption);
+            return;
+        }
+
+        var failure = SaveTo(path, stream => Render(plotModel, stream, sessionName));
         if (failure != null)
         {
             await ReportAsync(failure, caption);
@@ -150,7 +163,7 @@ internal static class GraphImageSaver
     /// <param name="render">
     /// Writes the image into the supplied stream. A delegate rather than a
     /// <see cref="PlotModel"/> so the failure handling can be tested without an Avalonia render
-    /// backend — <c>PngExporter</c> goes through <c>RenderTargetBitmap</c>, which needs a platform
+    /// backend — <c>RenderTargetBitmap</c> needs a platform
     /// rendering interface that a plain xUnit host does not have.
     /// </param>
     internal static string? SaveTo(string path, Action<Stream> render)
@@ -269,11 +282,88 @@ internal static class GraphImageSaver
     #endregion
 
     #region Private Methods
-    /// <summary>Renders <paramref name="plotModel"/> as a PNG into <paramref name="stream"/>.</summary>
-    private static void Render(PlotModel plotModel, Stream stream)
+    // The sweep echo draws the previous pass of its channel. It is not a second channel.
+    internal static IEnumerable<(string Label, OxyColor Color)> VisibleChannels(PlotModel model)
     {
-        var pngExporter = new PngExporter { Width = WIDTH_PIXELS, Height = HEIGHT_PIXELS };
-        pngExporter.Export(plotModel, stream);
+        var lines = model.Series.OfType<LineSeries>()
+            .Where(s => s.IsVisible && s.XAxisKey != PlotLogger.SWEEP_ECHO_AXIS_KEY).ToArray();
+        foreach (var line in lines)
+        {
+            var label = line.Title;
+            if (line.Tag is (string serial, string _) && lines.Any(s => s != line && s.Title == label))
+            {
+                label += $" ({DeviceSerials.ToShortDisplay(serial)})";
+            }
+            yield return (label, line.Color);
+        }
+    }
+
+    /// <summary>Compose a separate title and key. The on-screen model keeps its own legend and title.</summary>
+    internal static void Render(PlotModel plotModel, Stream stream, string? sessionName)
+    {
+        var legend = new WrapPanel();
+        foreach (var (label, color) in VisibleChannels(plotModel))
+        {
+            legend.Children.Add(new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 7, Margin = new Thickness(0, 4, 20, 4),
+                Children =
+                {
+                    new Border { Width = 16, Height = 4, Background = color.ToBrush() },
+                    new TextBlock
+                    {
+                        Text = label, FontSize = 14, Foreground = OxyPlotDarkTheme.TextPrimary.ToBrush(),
+                        MaxWidth = WIDTH_PIXELS - 96, TextWrapping = TextWrapping.Wrap
+                    }
+                }
+            });
+        }
+        var header = new StackPanel
+        {
+            Margin = new Thickness(24, 16, 24, 4), Spacing = 6,
+            Children =
+            {
+                new TextBlock
+                {
+                    Text = sessionName ?? "Live Graph", FontSize = 21, FontWeight = FontWeight.SemiBold,
+                    Foreground = OxyPlotDarkTheme.TextPrimary.ToBrush(), TextTrimming = TextTrimming.CharacterEllipsis
+                },
+                legend
+            }
+        };
+        header.Measure(new Size(WIDTH_PIXELS, double.PositiveInfinity));
+        // Bound the allocation even for an imported session with pathological channel names.
+        if (header.DesiredSize.Height > 3600)
+        {
+            throw new InvalidOperationException("The graph legend is too large to export.");
+        }
+        var height = Math.Max(HEIGHT_PIXELS, (int)Math.Ceiling(header.DesiredSize.Height) + 420);
+        var canvas = new Canvas { Width = WIDTH_PIXELS, Height = height - header.DesiredSize.Height };
+        var frame = new StackPanel
+        {
+            Background = OxyPlotDarkTheme.Surface.ToBrush(),
+            Children = { header, canvas }
+        };
+        try
+        {
+            // Render through the same Avalonia backend as PngExporter, onto the dark frame.
+            IPlotModel model = plotModel;
+            model.Update(true);
+            model.Render(new CanvasRenderContext(canvas) { RendersToScreen = false },
+                new OxyRect(0, 0, canvas.Width, canvas.Height));
+            var size = new Size(WIDTH_PIXELS, height);
+            frame.Measure(size);
+            frame.Arrange(new Rect(size));
+            using var bitmap = new RenderTargetBitmap(new PixelSize(WIDTH_PIXELS, height), new Vector(96, 96));
+            bitmap.Render(frame);
+            bitmap.Save(stream, PngBitmapEncoderOptions.Default);
+        }
+        finally
+        {
+            // OxyPlot caches transforms at the export size. Refresh the viewer at its own size.
+            plotModel.InvalidatePlot(false);
+        }
     }
 
     /// <summary>
