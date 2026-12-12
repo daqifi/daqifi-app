@@ -282,9 +282,10 @@ internal static partial class HeadlessBench
         PumpUntil(() => !shell.ConfirmOverlay.IsOpen && !shell.IsLoggedDataBusy, KeysStepTimeout);
         PumpFor(TimeSpan.FromMilliseconds(200));
         var kept = shell.LoggingSessions.Contains(tank) && StoredSessionIds().Contains(tank.ID);
-        var cancelOk = asked && question == $"Are you sure you want to delete {tank.Name}?" && storedWhileAsking && kept;
+        var rowFocused = ReferenceEquals(FocusedRow(list), tank);
+        var cancelOk = rowFocused && asked && question == $"Are you sure you want to delete {tank.Name}?" && storedWhileAsking && kept;
         evidence.Add($"Delete on '{tank.Name}': asked={asked} '{question}', still stored while asking={storedWhileAsking}; " +
-                     $"cancel: in the list and the database={kept}");
+                     $"cancel: row focused={rowFocused}, in the list and the database={kept}");
 
         // Backspace (the Mac "delete" key), then accept: only that session goes.
         var othersBefore = StoredSessionIds().Where(id => id != tank.ID).ToList();
@@ -324,6 +325,25 @@ internal static partial class HeadlessBench
                 inside &= drawer.IsKeyboardFocusWithin;
             }
         }
+        // A nested confirmation must return focus to the drawer on cancel.
+        var delete = drawer.GetVisualDescendants().OfType<Button>().Single(b => b.Command == shell.DeleteLoggingSessionCommand);
+        for (var i = 0; i < 8 && !delete.IsFocused; i++)
+        {
+            PressKey(main, Key.Tab, PhysicalKey.Tab);
+        }
+        var cancel = main.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "ConfirmCancelButton");
+        if (delete.IsFocused)
+        {
+            PressKey(main, Key.Enter, PhysicalKey.Enter);
+        }
+        var asked = PumpUntil(() => shell.ConfirmOverlay.IsOpen && cancel.IsFocused, KeysStepTimeout);
+        if (asked)
+        {
+            PressKey(main, Key.Enter, PhysicalKey.Enter);
+        }
+        var returned = PumpUntil(() => !shell.ConfirmOverlay.IsOpen && delete.IsFocused, KeysStepTimeout);
+        PressKey(main, Key.Tab, PhysicalKey.Tab);
+        var cancelOk = asked && returned && drawer.IsKeyboardFocusWithin;
         PressKey(main, Key.Escape, PhysicalKey.Escape);
         PumpFor(TimeSpan.FromMilliseconds(200));
         var restored = !drawer.IsVisible && ReferenceEquals(FocusedRow(list), pump) && search.Text == "Pump";
@@ -336,8 +356,8 @@ internal static partial class HeadlessBench
         var cleared = !drawer.IsVisible && shell.SelectedLoggingSession is null;
         shell.ClearSessionSearchCommand.Execute(null);
         Pump();
-        Step(1, "LOGGED-KEYS", "drawer", inside && restored && cleared,
-            $"Tab always inside={inside}, Escape restores row and keeps search={restored}, lost selection closes drawer={cleared}", null);
+        Step(1, "LOGGED-KEYS", "drawer", inside && cancelOk && restored && cleared,
+            $"Tab always inside={inside}, cancel stays inside={cancelOk}, Escape restores row and keeps search={restored}, lost selection closes drawer={cleared}", null);
     }
 
     private static void RunSessionF2Check(Window main, DaqifiViewModel shell, ListBox list, TextBox search, LoggingSession pump)

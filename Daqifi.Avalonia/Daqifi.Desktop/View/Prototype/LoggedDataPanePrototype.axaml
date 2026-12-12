@@ -1336,11 +1336,9 @@
             divergence: WPF's IsVisibleChanged event has no Avalonia XAML analog. This
             zero-size, non-hit-testable sentinel mirrors the confirm overlay's IsOpen
             state and forwards AvaloniaObject.PropertyChanged to the code-behind handler,
-            which reacts only to a true NewValue (this element's IsVisible flip when the
-            overlay opens) and moves focus to ConfirmCancelButton. Attaching
-            PropertyChanged to the overlay grid itself would also fire on its
-            IsPointerOver transitions and steal focus on hover. The PropertyChanged
-            attribute is last so construction-time property sets don't invoke the handler.
+            which moves focus to Cancel on open and restores it on close. The
+            PropertyChanged attribute is last so construction-time property sets
+            don't invoke the handler.
         -->
         <Control Width="0" Height="0"
                  IsHitTestVisible="False"
