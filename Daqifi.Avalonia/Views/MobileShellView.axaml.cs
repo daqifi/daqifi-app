@@ -4,24 +4,27 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Threading;
 using Daqifi.Desktop.Common;
+using Daqifi.Desktop.Loggers;
 
 namespace Daqifi.Avalonia.Views;
 
 public partial class MobileShellView : UserControl
 {
     /// <summary>
-    /// Polls per plot redraw. The poll runs at 50 ms and must stay there: the stream watchdog runs
-    /// inside it (its 8 s deadline is elapsed time, #601), and it re-arms the sample subscriptions
-    /// after a channel re-sync. It no longer adds the plot's points: each sample goes into its
-    /// series as it arrives (#799). Redrawing is the expensive half — the picture, not the data —
-    /// and it is what was costing ~1.7 cores on a phone (#122), so the plot is drawn on every
-    /// second poll, 10 times a second.
+    /// The render timer's interval, in milliseconds: about 30 polls a second (#1016). The poll runs
+    /// the stream watchdog (its 8 s deadline is elapsed time, so the rate does not change it, #601),
+    /// and it re-arms the sample subscriptions after a channel re-sync. It no longer adds the plot's
+    /// points: each sample goes into its series as it arrives (#799), so the poll rate loses no data.
+    /// The plot redraws on every poll, about 30 fps, as the desktop graph does (#944). It was every
+    /// second poll of 50 ms, 10 fps, from when a redraw cost ~1.7 cores on a phone (#122); the trace
+    /// moved in visible steps. The redraw budget below still spaces the redraws on a slow phone.
     /// </summary>
-    private const int PollsPerRedraw = 2;
+    internal const int RenderTimerIntervalMs = 33;
 
     private readonly DispatcherTimer _renderTimer;
     private readonly ViewAttachmentLifetime<MobileShellViewModel> _lifetime;
-    private int _pollsSinceRedraw;
+    /// <summary>When the plot last redrew, in <see cref="Environment.TickCount64"/> milliseconds.</summary>
+    private long _lastRedrawMs;
 
     /// <summary>
     /// The current view model. Not a fixed field: Android can detach this view and attach it to a
@@ -47,9 +50,9 @@ public partial class MobileShellView : UserControl
 #endif
         VersionText.Text = $"v{semver}{sha}";
 
-        // Poll the device at ~20 Hz while streaming — decoupled from the 100 Hz sample rate so
-        // the UI thread isn't flooded — and redraw the strip-chart on every second poll (~10 fps).
-        _renderTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50) };
+        // Poll the device about 30 times a second while streaming — decoupled from the sample rate so
+        // the UI thread isn't flooded — and redraw the strip-chart on each poll the budget allows.
+        _renderTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(RenderTimerIntervalMs) };
         // NOTE (#113): this timer keeps firing at its full rate while the Android activity is
         // stopped — measured on a Galaxy A16 / Android 16, ticks exactly 1.000 s apart with no gap
         // across a 45 s background window. It is NOT suspended with the activity. The stream
@@ -59,9 +62,12 @@ public partial class MobileShellView : UserControl
             var viewModel = ViewModel;
             if (!viewModel.IsStreaming) { return; }
             viewModel.PollActiveSamples();
-            _pollsSinceRedraw++;
-            if (_pollsSinceRedraw < PollsPerRedraw) { return; }
-            _pollsSinceRedraw = 0;
+            // The desktop graph's redraw budget (#595): a redraw that cost the UI thread C ms waits
+            // at least 3C, so the plot takes at most about a third of the UI thread on a slow phone.
+            // A redraw that costs up to about 11 ms is due on every 33 ms tick.
+            var now = Environment.TickCount64;
+            if (!PlotLogger.IsRedrawDue(now, _lastRedrawMs, Plot.LastRenderMs)) { return; }
+            _lastRedrawMs = now;
             Plot.SampleCount = viewModel.TotalSamples;
             // Every sample is plotted at its device time (#799), so points are one sample apart.
             Plot.PointPeriod = 1.0 / Math.Max(1, viewModel.SampleRate);
@@ -115,7 +121,6 @@ public partial class MobileShellView : UserControl
         DataContext = viewModel;
         Plot.Series = viewModel.Series;
         Plot.SampleCount = viewModel.TotalSamples;
-        _pollsSinceRedraw = 0;
         Plot.InvalidateVisual();
     }
 

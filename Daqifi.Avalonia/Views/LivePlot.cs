@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
@@ -57,7 +58,7 @@ public sealed class LivePlot : Control
     private static readonly double[] ClockSteps = [10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600];
 
     // Render runs off the view's render timer while streaming, so anything constructed inside it
-    // is allocated ~10x/second — and with 16 channels the per-series brush and pen made that
+    // is allocated ~30x/second — and with 16 channels the per-series brush and pen made that
     // hundreds of allocations/second of pure churn. These are immutable and shared instead.
     //
     // The per-colour caches are plain Dictionaries with no lock: Render is only ever invoked on
@@ -163,7 +164,20 @@ public sealed class LivePlot : Control
     /// </summary>
     public double PointPeriod { get; set; }
 
+    /// <summary>
+    /// What the last <see cref="Render"/> cost the UI thread, in milliseconds. The view spaces its
+    /// redraws by it, so an expensive plot on a slow phone gets fewer redraws (#1016).
+    /// </summary>
+    internal double LastRenderMs { get; private set; }
+
     public override void Render(DrawingContext ctx)
+    {
+        var start = Stopwatch.GetTimestamp();
+        try { RenderPlot(ctx); }
+        finally { LastRenderMs = Stopwatch.GetElapsedTime(start).TotalMilliseconds; }
+    }
+
+    private void RenderPlot(DrawingContext ctx)
     {
         var w = Bounds.Width;
         var h = Bounds.Height;
