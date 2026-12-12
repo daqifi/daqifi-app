@@ -171,6 +171,15 @@
 			<Setter Property="Margin" Value="0,2,0,0"/>
 			<Setter Property="FontSize" Value="{DynamicResource FontSizeFootnote}"/>
 		</Style>
+		<!-- The device name can take two lines (#1020), but not in the low device row of a phone in
+		     landscape while it streams: a second line there took the last of the traces' height on
+		     a short screen (#1020 review). The ellipsis is the last resort there. -->
+		<Style Selector="TextBlock.deviceName">
+			<Setter Property="MaxLines" Value="2"/>
+		</Style>
+		<Style Selector="views|MobileShellView.wide Border.shellRoot.streaming TextBlock.deviceName">
+			<Setter Property="MaxLines" Value="1"/>
+		</Style>
 		<Style Selector="views|MobileShellView.wide Border.shellRoot.streaming views|LivePlot">
 			<Setter Property="LegendAtSide" Value="True"/>
 		</Style>
@@ -304,10 +313,10 @@
 								     the last resort. The detail line starts with the firmware, so that the
 								     address is what an ellipsis cuts. -->
 								<StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-									<TextBlock Text="{Binding ConnectedDeviceName}"
+									<TextBlock Classes="deviceName" Text="{Binding ConnectedDeviceName}"
 									           FontSize="{DynamicResource FontSizeSubtitle}" FontWeight="SemiBold"
 									           Foreground="{DynamicResource TextPrimary}"
-									           TextWrapping="Wrap" MaxLines="2"
+									           TextWrapping="Wrap"
 									           TextTrimming="CharacterEllipsis" />
 									<TextBlock Text="{Binding ConnectedDeviceDetail}"
 									           FontSize="{DynamicResource FontSizeCaption}"

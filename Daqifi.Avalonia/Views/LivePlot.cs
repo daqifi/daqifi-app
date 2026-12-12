@@ -45,10 +45,17 @@ public sealed class LivePlot : Control
     /// <summary>The widest a channel name is drawn in the legend before it ends in an ellipsis.</summary>
     private const double MaximumLegendNameWidth = 90;
     /// <summary>
-    /// The longest channel name that the legend never cuts (#1020): "AI15", or a short custom
-    /// name. Fewer columns are used before such a name ends in an ellipsis.
+    /// The longest channel name that the legend does not cut (#1020): "AI15", or a short custom
+    /// name. Fewer columns are used before such a name ends in an ellipsis, but never fewer than
+    /// <see cref="MinimumShortNameColumns"/>.
     /// </summary>
     private const int ShortLegendNameLength = 6;
+    /// <summary>
+    /// The fewest legend columns that a short name can force (#1020 review). One column put each
+    /// of 16 channels on its own row, and at 1.3x text on a 360 dp phone the legend then took all of
+    /// the plot's height, so no trace was drawn.
+    /// </summary>
+    private const int MinimumShortNameColumns = 2;
     /// <summary>The largest part of the width that a legend at the side can take (#982).</summary>
     private const double MaximumSideLegendShare = 0.4;
     /// <summary>
@@ -157,6 +164,12 @@ public sealed class LivePlot : Control
         set => SetValue(LegendAtSideProperty, value);
     }
 
+    /// <summary>
+    /// The height that the last render left for the traces. Zero means that the legend and the axes
+    /// took all of it and no trace was drawn. The capture harness reads it (#1020 review).
+    /// </summary>
+    public double TracesHeight { get; private set; }
+
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
@@ -258,6 +271,7 @@ public sealed class LivePlot : Control
         var plotTop = legendBottom + unitRowHeight;
         var plotBottom = Math.Max(plotTop, h - captionHeight - timeLabelHeight);
         var plotHeight = plotBottom - plotTop;
+        TracesHeight = plotHeight;
 
         // Samples acquired — every sample the device has delivered, not the subset this control
         // drew (see the SampleCount remarks, and #120). "acquired" is spelled out because the trace
@@ -487,9 +501,11 @@ public sealed class LivePlot : Control
     /// there are fewer channels than that). One long channel name used to widen every column, so 16
     /// channels took 16 rows and left the traces almost no height (#797 review). A longer name now
     /// ends in an ellipsis. A short name (<see cref="ShortLegendNameLength"/> characters or fewer)
-    /// never does: when it does not fit beside the value in that width, the column is wider and
+    /// does not: when it does not fit beside the value in that width, the column is wider and
     /// fewer columns are used (#1020). At 1.3x text on a 384 dp phone, "AI10 0.000 V" was wider
-    /// than one third of the strip, and the legend showed "AI…" for AI10 to AI15.
+    /// than one third of the strip, and the legend showed "AI…" for AI10 to AI15. The column is
+    /// never wider than <see cref="MinimumShortNameColumns"/> columns allow, so that the legend
+    /// keeps room for the traces; a short name that is still too wide ends in an ellipsis.
     /// </summary>
     /// <param name="widest">The widest label, with the gap after it.</param>
     /// <param name="widestValue">The widest value text (" 1.234 V").</param>
@@ -505,7 +521,7 @@ public sealed class LivePlot : Control
             available / Math.Clamp(count, 1, MinimumLegendColumns));
         if (shortNameWidth <= 0) { return width; }
         var shortLabel = Math.Min(widest, widestValue + shortNameWidth + LegendColumnGap);
-        return Math.Max(width, Math.Min(shortLabel, available));
+        return Math.Max(width, Math.Min(shortLabel, available / Math.Clamp(count, 1, MinimumShortNameColumns)));
     }
 
     /// <summary>

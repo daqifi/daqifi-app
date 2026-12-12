@@ -247,6 +247,21 @@ public class LivePlotAxesTests
         Assert.Equal(2, (int)(332 / width));
     }
 
+    /// <summary>
+    /// #1020 review: a wide six-character name ("PWMOUT") at 1.3x on a 360 dp phone made one column,
+    /// so 16 rows, and the legend took all the plot's height. A short name can force two columns,
+    /// not one; past that it ends in an ellipsis.
+    /// </summary>
+    [Fact]
+    public void A_wide_short_name_cannot_force_fewer_than_two_legend_columns()
+    {
+        var width = LivePlot.LegendColumnWidth(widest: 75 + 63 + 16, widestValue: 63, available: 300, count: 16,
+            maximumNameWidth: 117, shortNameWidth: 75);
+
+        Assert.Equal(150, width);
+        Assert.Equal(2, (int)(300 / width));
+    }
+
     /// <summary>A long custom name beside short ones still ends in an ellipsis in three columns (#797).</summary>
     [Fact]
     public void A_long_channel_name_beside_short_ones_still_keeps_three_legend_columns()
