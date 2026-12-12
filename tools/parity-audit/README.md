@@ -697,7 +697,7 @@ Before it, `rate-notice-while-streaming` (#980) also saves no screen. It runs af
 lowered-rate notice set, 10000 Hz on the picker and 16 plotted series, at 640x330, 642x334,
 820x360, 874x402 and 384x800 with 1.0x text, and at 640x368, 820x360, 874x402 and 384x800 with
 1.3x text (the largest `FontScale`). It fails the run unless the notice, Stop and DISCONNECT are
-all on screen and the plot keeps a trace area (`LivePlot.TraceAreaHeight`) of at least 1 px. In
+all on screen and the plot keeps a trace area (`LivePlot.TracesHeight`) of at least 1 px. In
 landscape it also fails when the notice takes more than one line, or when the ellipsis trims
 "Limited to 3518 Hz". A landscape stream hides the status line, so the notice is in the rate row,
 in the place of the "Stop recording" hint. Before the side legend (#982), a notice on a line of its
