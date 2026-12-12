@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Reflection;
 using Avalonia.Threading;
 using Daqifi.Avalonia.Tests.Device;
@@ -30,6 +31,7 @@ public sealed class LoggingElapsedTimerTests : IDisposable
 {
     private readonly DaqifiViewModel _viewModel;
     private readonly ManualClock _clock = new();
+    private readonly CultureInfo _culture = CultureInfo.CurrentCulture;
 
     public LoggingElapsedTimerTests()
     {
@@ -41,6 +43,7 @@ public sealed class LoggingElapsedTimerTests : IDisposable
 
     public void Dispose()
     {
+        CultureInfo.CurrentCulture = _culture;
         try { LoggingManager.Instance.Active = false; } catch { /* best-effort cleanup */ }
         LoggingManager.Instance.CurrentMode = LoggingMode.Stream;
         _viewModel.Dispose();
@@ -87,9 +90,16 @@ public sealed class LoggingElapsedTimerTests : IDisposable
         Assert.Equal("00:00:02", _viewModel.LoggingElapsed);
     }
 
-    [Fact]
-    public void LastStreamStopTime_UsesLocalTime_AndIsNotRewrittenByReconnectingWithAnSdRun()
+    [Theory]
+    [InlineData("HH:mm:ss", "03:01:05")]
+    [InlineData("h:mm:ss tt", "3:01:05 AM")]
+    public void LastStreamStopTime_UsesLocalTime_AndIsNotRewrittenByReconnectingWithAnSdRun(
+        string clockPattern, string expected)
     {
+        var culture = (CultureInfo)CultureInfo.InvariantCulture.Clone();
+        culture.DateTimeFormat.LongTimePattern = clockPattern;
+        CultureInfo.CurrentCulture = culture;
+
         var announced = AnnouncementsOf(nameof(DaqifiViewModel.LastStreamStopTime));
         var streaming = new RecordingStreamingDevice("Nq1-STREAM");
         _viewModel.ConnectedDevices.Add(streaming);
@@ -98,7 +108,7 @@ public sealed class LoggingElapsedTimerTests : IDisposable
         Assert.Empty(announced);
 
         _viewModel.IsLogging = false;
-        Assert.Equal("03:01:05", _viewModel.LastStreamStopTime);
+        Assert.Equal(expected, _viewModel.LastStreamStopTime);
         Assert.Single(announced);
 
         _viewModel.ConnectedDevices.Remove(streaming);
@@ -111,7 +121,7 @@ public sealed class LoggingElapsedTimerTests : IDisposable
         device.StopSdCardLogging();
 
         Assert.False(_viewModel.IsLogging);
-        Assert.Equal("03:01:05", _viewModel.LastStreamStopTime);
+        Assert.Equal(expected, _viewModel.LastStreamStopTime);
         Assert.Single(announced);
     }
 

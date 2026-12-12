@@ -34,7 +34,8 @@ internal static partial class HeadlessBench
             var graph = PlotShown(main, shell.Plotter.PlotModel) == true;
             var pass = visible == stopped && follow == paused &&
                        (!stopped || (graph && chip?.Text == "STOPPED" &&
-                         ByAutomationId(main, "StoppedTraceTime") is TextBlock { Text.Length: 8, IsEffectivelyVisible: true })) &&
+                         ByAutomationId(main, "StoppedTraceTime") is TextBlock { Text.Length: > 0, IsEffectivelyVisible: true } time &&
+                         time.Text == shell.LastStreamStopTime)) &&
                        first?.IsEffectivelyVisible == (disconnected && !stopped) &&
                        retained?.IsEffectivelyVisible == (disconnected && stopped) && canConnect == disconnected;
             Step(1, row, $"{state}-{width}", pass,
