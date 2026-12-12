@@ -153,8 +153,11 @@ public sealed class MobileDeviceSheetTests : IDisposable
     [Fact]
     public void The_WiFi_module_row_shows_only_a_known_version()
     {
+        _device.Metadata = _device.Metadata with
+        {
+            Capabilities = _device.Metadata.Capabilities with { HasWincWifiModule = true }
+        };
         var sheet = OpenSheet();
-        Assert.True(_device.HasWincWifiModule, "Arrangement: a Nyquist 1 has the WINC module.");
         var raised = new List<string?>();
         sheet.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
 
@@ -169,6 +172,14 @@ public sealed class MobileDeviceSheetTests : IDisposable
         _device.WifiFirmwareVersion = "Unknown";
         Assert.False(sheet.ShowsWifiModule);
         Assert.Null(sheet.WifiModuleVersionText);
+
+        // A board with no WINC module (an ESP32 board) shows no row, whatever the version says.
+        _device.WifiFirmwareVersion = "19.7.7";
+        _device.Metadata = _device.Metadata with
+        {
+            Capabilities = _device.Metadata.Capabilities with { HasWincWifiModule = false }
+        };
+        Assert.False(sheet.ShowsWifiModule);
     }
 
     /// <summary>Item 1 on WiFi: the device refuses Log to Device there, so the phone does not offer it.</summary>

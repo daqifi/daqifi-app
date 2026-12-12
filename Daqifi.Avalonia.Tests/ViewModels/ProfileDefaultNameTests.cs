@@ -1,4 +1,4 @@
-using Daqifi.Desktop.Loggers;
+using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Models;
 using Daqifi.Desktop.ViewModels;
 using Xunit;
