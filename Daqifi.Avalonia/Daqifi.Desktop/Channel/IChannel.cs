@@ -144,6 +144,13 @@ public interface IChannel
     string ScaleExpressionError { get; }
 
     /// <summary>
+    /// Whether the red label under the scaling box shows: scaling is on and non-empty text is
+    /// refused (#1034). Declared here for the same <c>SelectedChannel</c> reason as
+    /// <see cref="ScaleExpressionError"/>.
+    /// </summary>
+    bool ShowsScaleExpressionError { get; }
+
+    /// <summary>
     /// Whether the scale expression had no valid result for any sample this session, so the app
     /// dropped it (#540). Declared here for the same <c>SelectedChannel</c> reason as
     /// <see cref="ScaleExpressionError"/>.

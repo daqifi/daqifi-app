@@ -143,6 +143,47 @@ public sealed class MobileShellRecordTests : IDisposable
     }
 
     /// <summary>
+    /// #980: a start that lowers the rate the user set says so beside the rate picker, where the
+    /// picker shows the rate asked for. Not in the status: a landscape stream hides the status
+    /// (review of PR #1010). The notice takes the place of the "Stop recording" hint, so the rate
+    /// row does not grow on a short landscape screen. The lowering is played inside the device
+    /// start, where <c>HoldRateToCurrentConfigurationCap</c> does it.
+    /// </summary>
+    [Fact]
+    public void A_start_at_a_lowered_rate_says_so_beside_the_rate_picker()
+    {
+        _shell.RecordStream = true;
+        _shell.SampleRate = 1000;
+        _shell.RunDeviceStart = work =>
+        {
+            var failure = work();
+            _device.StreamingFrequency = 500;
+            return Task.FromResult(failure);
+        };
+
+        StartStream();
+
+        Assert.Equal("Limited to 500 Hz by these channels.", _shell.RateNotice);
+        Assert.Equal("Recording 16 channels @ 500 Hz", _shell.Status);
+        Assert.False(_shell.ShowStopToChangeRateHint);
+    }
+
+    /// <summary>A start at the rate the user set shows no notice, and clears one a start left.</summary>
+    [Fact]
+    public void A_start_at_the_rate_set_shows_no_notice()
+    {
+        _shell.RecordStream = true;
+        _shell.SampleRate = 1000;
+        _shell.RateNotice = "Limited to 500 Hz by these channels.";
+
+        StartStream();
+
+        Assert.Equal("", _shell.RateNotice);
+        Assert.Equal("Recording 16 channels @ 1000 Hz", _shell.Status);
+        Assert.True(_shell.ShowStopToChangeRateHint);
+    }
+
+    /// <summary>
     /// PR #609 review: "saved" must wait for the samples to be committed to SQLite, because APP LOGS
     /// lists only committed sessions. Until the recorder confirms, the banner says "saving".
     /// </summary>

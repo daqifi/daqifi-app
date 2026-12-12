@@ -934,20 +934,15 @@
                                            Foreground="{DynamicResource TextTertiary}"
                                            Margin="0,6,0,0"/>
                                 <!-- Text is bound, not literal: a refusal for length or nesting
-                                     depth says which, instead of the generic wording (#311). -->
+                                     depth says which, instead of the generic wording (#311).
+                                     An empty box shows no error (#1034). -->
                                 <TextBlock Text="{Binding SelectedChannel.ScaleExpressionError}"
                                            FontSize="10"
                                            FontWeight="SemiBold"
                                            Foreground="#F43F5E"
                                            TextWrapping="Wrap"
-                                           Margin="0,6,0,0">
-                                    <TextBlock.IsVisible>
-                                        <MultiBinding Converter="{StaticResource BoolAndToVis}">
-                                            <Binding Path="SelectedChannel.IsScalingActive"/>
-                                            <Binding Path="!SelectedChannel.HasValidExpression"/>
-                                        </MultiBinding>
-                                    </TextBlock.IsVisible>
-                                </TextBlock>
+                                           Margin="0,6,0,0"
+                                           IsVisible="{Binding SelectedChannel.ShowsScaleExpressionError}"/>
                                 <!-- The expression is valid but had no result for some samples,
                                      which the app dropped (#540). Amber, not red: scaling still
                                      runs. Last child of an Auto-height StackPanel and collapsed

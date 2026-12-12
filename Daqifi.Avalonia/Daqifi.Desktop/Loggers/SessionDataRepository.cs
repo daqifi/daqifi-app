@@ -35,7 +35,7 @@ internal sealed record SessionChannelInfo(
 /// initial point batch for each of them, the session's first timestamp, and the total sample
 /// count. <see cref="IsEmpty"/> is true for a session with no samples.
 /// </summary>
-/// <param name="Channels">Channels that have a row in the session, naturally ordered and de-duplicated.</param>
+/// <param name="Channels">Channels that have a row in the session, in hardware order (#1038) and de-duplicated.</param>
 /// <param name="Points">One point list per discovered channel, filled with its rows in the initial batch (empty for a channel that starts after it).</param>
 /// <param name="FirstTime">The session's earliest readable timestamp (the delta-time origin), or null for an empty session.</param>
 /// <param name="TotalSampleCount">
@@ -287,7 +287,7 @@ public sealed class SessionDataRepository
             }
         }
 
-        var channels = WithSessionDeviceNames(sessionId, DeduplicateChannelInfo(discovered));
+        var channels = WithSessionDeviceNames(sessionId, DeduplicateChannelInfo(discovered, LoadRecordedChannels(sessionId)));
 
         var totalSampleCount = readableQuery.Count();
 
@@ -474,19 +474,28 @@ public sealed class SessionDataRepository
 
     /// <summary>
     /// Collapses duplicate (device serial, channel name) rows to a single entry,
-    /// keeping the first occurrence, and orders the result naturally by channel name.
+    /// keeping the first occurrence, and orders the result by hardware place
+    /// (<see cref="ChannelOrder.ByRecordedPlace"/>, #1038): a renamed AI0 stays first.
     /// A session can contain several samples for one channel at a single timestamp
     /// (duplicate device messages, SD imports without reconstructable timestamps);
     /// series and legend construction require exactly one entry per channel.
     /// </summary>
     /// <param name="rows">Channel rows discovered from a session's samples.</param>
-    /// <returns>One entry per (device serial, channel name), naturally ordered.</returns>
+    /// <param name="recorded">
+    /// The session's channel lists (<see cref="LoadRecordedChannels"/>), which give the input of each
+    /// name. Without one, a channel takes the natural order of its name.
+    /// </param>
+    /// <returns>One entry per (device serial, channel name), in hardware order.</returns>
     // @port: Daqifi.Desktop.Logger.SessionDataRepository.DeduplicateChannelInfo
-    internal static List<SessionChannelInfo> DeduplicateChannelInfo(IEnumerable<SessionChannelInfo> rows)
+    internal static List<SessionChannelInfo> DeduplicateChannelInfo(
+        IEnumerable<SessionChannelInfo> rows,
+        IReadOnlyDictionary<(string DeviceSerialNo, string Name), RecordedChannel>? recorded = null)
     {
-        return rows
-            .DistinctBy(r => (r.DeviceSerialNo, r.ChannelName))
-            .OrderBy(r => r.ChannelName, ChannelNameComparer.Default)
+        return ChannelOrder.ByRecordedPlace(
+                rows.DistinctBy(r => (r.DeviceSerialNo, r.ChannelName)),
+                r => r.Type,
+                r => recorded?.GetValueOrDefault((r.DeviceSerialNo, r.ChannelName))?.Input,
+                r => r.ChannelName)
             .ToList();
     }
     #endregion

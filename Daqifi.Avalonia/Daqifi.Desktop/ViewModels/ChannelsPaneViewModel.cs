@@ -8,7 +8,6 @@ using System.ComponentModel;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using Daqifi.Core.Export;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Helpers;
@@ -388,7 +387,8 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
                 _labelSources.Add(labelSource);
             }
 
-            foreach (var channel in device.DataChannels.OrderBy(c => c.Name, ChannelNameComparer.Default))
+            // By hardware place, not by name: a renamed AI0 stays first (#1038).
+            foreach (var channel in ChannelOrder.ByHardwarePlace(device.DataChannels.ToList()))
             {
                 _channelOwners[channel] = device;
                 var tile = new ChannelTileViewModel(channel, this, device.ShortLabel, HasMultipleDevices);

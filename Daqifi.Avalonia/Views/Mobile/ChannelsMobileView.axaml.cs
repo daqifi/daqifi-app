@@ -4,16 +4,23 @@
 // it reproduces is fixed by the projection spec; layout is authored by the
 // apply loop from the mobile dialect brief.
 using System;
+using System.ComponentModel;
 using System.Linq;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Markup.Xaml;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Daqifi.Desktop.Channel;
+using Daqifi.Desktop.ViewModels;
 
 namespace Daqifi.Avalonia.Views.Mobile;
 
 public partial class ChannelsMobileView : UserControl
 {
+    private ChannelsPaneViewModel? _vm;
+
     public ChannelsMobileView()
     {
         InitializeComponent();
@@ -22,7 +29,49 @@ public partial class ChannelsMobileView : UserControl
         // STRETCH to the column width (UniformGrid), so the tile's internal Grid
         // always gets the full column and never clips — unlike a fixed tile width.
         SizeChanged += (_, _) => UpdateTileColumns();
+        DataContextChanged += (_, _) => HookViewModel();
+        HookViewModel();
     }
+
+    private void HookViewModel()
+    {
+        if (_vm is not null) { _vm.PropertyChanged -= OnViewModelChanged; }
+        _vm = DataContext as ChannelsPaneViewModel;
+        if (_vm is not null) { _vm.PropertyChanged += OnViewModelChanged; }
+    }
+
+    /// <summary>
+    /// Each open of the channel settings page starts at the top, with Back and the channel name
+    /// on screen (#1022). The page keeps its scroll position while it is closed, so without this
+    /// a second channel opened at the place where the user left the first one.
+    /// </summary>
+    /// <remarks>
+    /// The focus goes to Back on open, because the list that had it is hidden, and back to the
+    /// channel's gear on close, so a keyboard user continues from the same tile. Posted: the
+    /// IsVisible bindings that show the page and the list update on the same notification.
+    /// </remarks>
+    private void OnViewModelChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != nameof(ChannelsPaneViewModel.IsSettingsOpen) || _vm is null) { return; }
+        if (_vm.IsSettingsOpen)
+        {
+            SettingsPage.Offset = default;
+            Dispatcher.UIThread.Post(() => BackToChannelsButton.Focus());
+        }
+        else
+        {
+            // Read now: CloseSettings clears SelectedChannel just after this notification.
+            var channel = _vm.SelectedChannel;
+            Dispatcher.UIThread.Post(() => SettingsButtonOf(channel)?.Focus());
+        }
+    }
+
+    private Button? SettingsButtonOf(IChannel? channel) => channel is null
+        ? null
+        : ChannelListScroller.GetVisualDescendants().OfType<Button>().FirstOrDefault(b =>
+            AutomationProperties.GetAutomationId(b) == "ChannelSettingsButton"
+            && b.DataContext is ChannelTileViewModel tile
+            && ReferenceEquals(tile.Channel, channel));
 
     private void UpdateTileColumns()
     {
