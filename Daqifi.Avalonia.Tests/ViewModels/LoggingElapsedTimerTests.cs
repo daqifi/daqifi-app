@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Reflection;
 using Avalonia.Threading;
 using Daqifi.Avalonia.Tests.Device;
@@ -5,6 +6,7 @@ using Daqifi.Core.Device;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.DialogService;
 using Daqifi.Desktop.Logger;
+using Daqifi.Desktop.Models;
 using Daqifi.Desktop.ViewModels;
 using DeviceMode = Daqifi.Desktop.Device.DeviceMode;
 using Xunit;
@@ -29,16 +31,21 @@ public sealed class LoggingElapsedTimerTests : IDisposable
 {
     private readonly DaqifiViewModel _viewModel;
     private readonly ManualClock _clock = new();
+    private readonly CultureInfo _culture = CultureInfo.CurrentCulture;
 
     public LoggingElapsedTimerTests()
     {
         Daqifi.Desktop.App.InitializeMobile();
+        // The logger is shared with tests that switch it to SD recording.
+        LoggingManager.Instance.CurrentMode = LoggingMode.Stream;
         _viewModel = new DaqifiViewModel(new NullDialogService()) { LoggingClock = _clock };
     }
 
     public void Dispose()
     {
+        CultureInfo.CurrentCulture = _culture;
         try { LoggingManager.Instance.Active = false; } catch { /* best-effort cleanup */ }
+        LoggingManager.Instance.CurrentMode = LoggingMode.Stream;
         _viewModel.Dispose();
     }
 
@@ -81,6 +88,41 @@ public sealed class LoggingElapsedTimerTests : IDisposable
         Assert.Equal("00:00:00", _viewModel.LoggingElapsed);
         _clock.Advance(TimeSpan.FromSeconds(2));
         Assert.Equal("00:00:02", _viewModel.LoggingElapsed);
+    }
+
+    [Theory]
+    [InlineData("HH:mm:ss", "03:01:05")]
+    [InlineData("h:mm:ss tt", "3:01:05 AM")]
+    public void LastStreamStopTime_UsesLocalTime_AndIsNotRewrittenByReconnectingWithAnSdRun(
+        string clockPattern, string expected)
+    {
+        var culture = (CultureInfo)CultureInfo.InvariantCulture.Clone();
+        culture.DateTimeFormat.LongTimePattern = clockPattern;
+        CultureInfo.CurrentCulture = culture;
+
+        var announced = AnnouncementsOf(nameof(DaqifiViewModel.LastStreamStopTime));
+        var streaming = new RecordingStreamingDevice("Nq1-STREAM");
+        _viewModel.ConnectedDevices.Add(streaming);
+        _viewModel.IsLogging = true;
+        _clock.Advance(TimeSpan.FromSeconds(65));
+        Assert.Empty(announced);
+
+        _viewModel.IsLogging = false;
+        Assert.Equal(expected, _viewModel.LastStreamStopTime);
+        Assert.Single(announced);
+
+        _viewModel.ConnectedDevices.Remove(streaming);
+        _clock.Advance(TimeSpan.FromHours(1));
+        var device = new RecordingStreamingDevice("Nq1-SD") { AnnouncesSdCardLogging = true };
+        device.SwitchMode(DeviceMode.LogToDevice);
+        device.StartSdCardLogging();
+        _viewModel.ConnectedDevices.Add(device);
+        Assert.True(_viewModel.IsLogging);
+        device.StopSdCardLogging();
+
+        Assert.False(_viewModel.IsLogging);
+        Assert.Equal(expected, _viewModel.LastStreamStopTime);
+        Assert.Single(announced);
     }
 
     [Fact]
@@ -264,6 +306,11 @@ public sealed class LoggingElapsedTimerTests : IDisposable
         public override long TimestampFrequency => TimeSpan.TicksPerSecond;
 
         public override long GetTimestamp() => _ticks;
+
+        public override DateTimeOffset GetUtcNow() => DateTimeOffset.UnixEpoch.AddTicks(_ticks);
+
+        public override TimeZoneInfo LocalTimeZone { get; } =
+            TimeZoneInfo.CreateCustomTimeZone("Test", TimeSpan.FromHours(2), "Test", "Test");
 
         public void Advance(TimeSpan by) => _ticks += by.Ticks;
     }

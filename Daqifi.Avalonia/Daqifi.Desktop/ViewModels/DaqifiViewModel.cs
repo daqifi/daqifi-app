@@ -3,6 +3,7 @@
 // DO NOT manually delete the `// @port:` markers — they link symbols back to
 // the correspondence map.
 
+using System.Globalization;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Configuration;
@@ -3724,6 +3725,11 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// <summary>Whether the elapsed clock counts a recording (true) or a preview (false).</summary>
     private bool _elapsedCountsRecording;
 
+    // A device already recording to SD can start the timer on reconnect, without
+    // changing the retained plot. Only a stream to this app dates that trace (#1062).
+    private bool _elapsedCountsStream;
+    public string LastStreamStopTime { get; private set; } = "";
+
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.UpdateSdLoggingTimer
     private void UpdateLoggingElapsedTimer()
     {
@@ -3731,6 +3737,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         if (active && _loggingElapsedTimer == null)
         {
             _loggingStartedAt = LoggingClock.GetTimestamp();
+            _elapsedCountsStream = _isLogging && LoggingManager.Instance.CurrentMode == LoggingMode.Stream;
             _elapsedCountsRecording = IsRecording;
             _loggingElapsedTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
             _loggingElapsedTimer.Tick += OnLoggingElapsedTimerTick;
@@ -3748,6 +3755,11 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         }
         else if (!active && _loggingElapsedTimer != null)
         {
+            if (_elapsedCountsStream)
+            {
+                LastStreamStopTime = LoggingClock.GetLocalNow().ToString("T", CultureInfo.CurrentCulture);
+                OnPropertyChanged(nameof(LastStreamStopTime));
+            }
             StopLoggingElapsedTimer();
             OnPropertyChanged(nameof(LoggingElapsed));
             OnPropertyChanged(nameof(IsFirstSampleOverdue));
