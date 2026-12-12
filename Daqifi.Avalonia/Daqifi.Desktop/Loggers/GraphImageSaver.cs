@@ -103,6 +103,13 @@ internal static class GraphImageSaver
             return; // headless run — nothing can own a picker
         }
 
+        // Live Graph can hide all traces. Check before asking for a filename or an overwrite.
+        if (VisibilityError(plotModel) is { } beforePicker)
+        {
+            await ReportAsync(beforePicker, caption);
+            return;
+        }
+
         string? path;
         try
         {
@@ -128,9 +135,9 @@ internal static class GraphImageSaver
         if (path == null) { return; } // cancelled, or a location with no local path
 
         // Visibility can change while the native picker is open.
-        if (!VisibleChannels(plotModel).Any())
+        if (VisibilityError(plotModel) is { } afterPicker)
         {
-            await ReportAsync("Show at least one channel before saving the graph.", caption);
+            await ReportAsync(afterPicker, caption);
             return;
         }
 
@@ -282,6 +289,9 @@ internal static class GraphImageSaver
     #endregion
 
     #region Private Methods
+    internal static string? VisibilityError(PlotModel model) =>
+        VisibleChannels(model).Any() ? null : "Show at least one channel before saving the graph.";
+
     // The sweep echo draws the previous pass of its channel. It is not a second channel.
     internal static IEnumerable<(string Label, OxyColor Color)> VisibleChannels(PlotModel model)
     {

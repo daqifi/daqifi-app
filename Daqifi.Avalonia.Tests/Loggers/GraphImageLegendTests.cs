@@ -8,6 +8,22 @@ namespace Daqifi.Avalonia.Tests.Loggers;
 public class GraphImageLegendTests
 {
     [Fact]
+    public void Save_preflight_requires_a_visible_channel_and_rechecks_when_the_picker_returns()
+    {
+        var model = new PlotModel();
+        var live = new LineSeries { Title = "AI0", IsVisible = false };
+        model.Series.Add(live);
+        model.Series.Add(new LineSeries { Title = "AI0", XAxisKey = PlotLogger.SWEEP_ECHO_AXIS_KEY });
+
+        const string guidance = "Show at least one channel before saving the graph.";
+        Assert.Equal(guidance, GraphImageSaver.VisibilityError(model));
+        live.IsVisible = true;
+        Assert.Null(GraphImageSaver.VisibilityError(model));
+        live.IsVisible = false;
+        Assert.Equal(guidance, GraphImageSaver.VisibilityError(model));
+    }
+
+    [Fact]
     public void Image_labels_only_visible_channels_and_not_a_live_sweep_echo()
     {
         var model = new PlotModel();
