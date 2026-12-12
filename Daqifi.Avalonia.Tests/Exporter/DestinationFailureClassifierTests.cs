@@ -17,6 +17,15 @@ namespace Daqifi.Avalonia.Tests.Exporter;
 /// </summary>
 public sealed class DestinationFailureClassifierTests
 {
+    [Fact]
+    public void Windows_invalid_name_is_actionable_only_on_windows()
+    {
+        var error = new IOException("Bad syntax", unchecked((int)0x8007007B));
+        Assert.Equal(OperatingSystem.IsWindows(), DestinationFailureClassifier.IsBlocked(error));
+        var message = DestinationFailureClassifier.Describe(error, "Scope?.csv", "the export file");
+        Assert.Equal(OperatingSystem.IsWindows(), message.Contains("Choose another name", StringComparison.Ordinal));
+    }
+
     /// <summary>
     /// The failures that are the destination's fault, and are therefore reported to the user
     /// as something they can act on and logged at Warning rather than raising a Sentry issue.
