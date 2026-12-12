@@ -124,9 +124,15 @@ public sealed class LivePlot : Control
     private double[][] _samples = [];
     private double[][] _times = [];
     private int[] _sampleCounts = [];
-    // The x of each point, and the points one run keeps after decimation, for the series being drawn.
-    private double[] _xs = [];
+    // The block summaries of each series' samples, and where its first block starts (see
+    // ChannelSeries.CopyTo).
+    private ChannelSeries.Block[][] _blocks = [];
+    private int[] _firstBlockStarts = [];
+    // The points the series being drawn keeps after decimation, and which of them start a figure.
     private int[] _kept = [];
+    private bool[] _figureStarts = [];
+    // 0, 1, 2, ...: the x keys when every sample has the same time (see DecimateRuns).
+    private double[] _indices = [];
 
     // The texts the last render drew, and the ones this render draws (see Text). UI thread only.
     private Dictionary<(string Text, double Size, IBrush Brush, double MaxWidth), FormattedText> _texts = [];
@@ -269,6 +275,8 @@ public sealed class LivePlot : Control
             Array.Resize(ref _samples, series.Count);
             Array.Resize(ref _times, series.Count);
             Array.Resize(ref _sampleCounts, series.Count);
+            Array.Resize(ref _blocks, series.Count);
+            Array.Resize(ref _firstBlockStarts, series.Count);
         }
         var min = double.MaxValue;
         var max = double.MinValue;
@@ -279,27 +287,23 @@ public sealed class LivePlot : Control
             var s = series[si];
             var d = _samples[si];
             var t = _times[si];
-            if (d == null || t == null || d.Length < s.Capacity)
+            var blocks = _blocks[si];
+            if (d == null || t == null || blocks == null || d.Length < s.Capacity || blocks.Length < s.BlockCapacity)
             {
                 d = new double[s.Capacity];
                 t = new double[s.Capacity];
+                blocks = new ChannelSeries.Block[s.BlockCapacity];
                 _samples[si] = d;
                 _times[si] = t;
+                _blocks[si] = blocks;
             }
-            var n = s.CopyTo(d, t);
+            var n = s.CopyTo(d, t, blocks, out var firstBlockStart);
             _sampleCounts[si] = n;
+            _firstBlockStarts[si] = firstBlockStart;
             if (n == 0) { continue; }
             tMin = Math.Min(tMin, t[0]);
             tMax = Math.Max(tMax, t[n - 1]);
-            for (var i = 0; i < n; i++)
-            {
-                // A non-finite sample would make the range infinite, and the tick loops below
-                // would never end. It is left out of the range and the trace.
-                var v = d[i];
-                if (!double.IsFinite(v)) { continue; }
-                if (v < min) { min = v; }
-                if (v > max) { max = v; }
-            }
+            WidenToFiniteRange(d, n, blocks, firstBlockStart, ref min, ref max);
         }
 
         // Nothing is drawn over the traces (#796). The legend is a strip along the top (or columns
@@ -393,38 +397,45 @@ public sealed class LivePlot : Control
                 var n = _sampleCounts[si];
                 if (n < 2) { continue; }
                 var pen = PenFor(series[si].ColorArgb);
-                if (_xs.Length < n)
+                if (_kept.Length < n)
                 {
-                    _xs = new double[d.Length];
                     _kept = new int[d.Length];
+                    _figureStarts = new bool[d.Length];
                 }
-                // A multiply, not a divide, a point: this loop and Decimate run over every
-                // buffered point on each redraw (240,000 at 16 channels x 1 kHz).
+                // x = plotLeft + (key - keyOrigin) * scale, where the key is the sample's time. When
+                // every sample has the same time, the samples are spread evenly across the plot.
+                var keys = times;
+                double keyOrigin = tMin, scale;
                 if (span > 0)
                 {
-                    var scale = plotWidth / span;
-                    for (var i = 0; i < n; i++) { _xs[i] = plotLeft + (times[i] - tMin) * scale; }
+                    scale = plotWidth / span;
                 }
                 else
                 {
-                    for (var i = 0; i < n; i++) { _xs[i] = plotLeft + plotWidth * i / (n - 1); }
+                    if (_indices.Length < n)
+                    {
+                        _indices = new double[d.Length];
+                        for (var i = 0; i < _indices.Length; i++) { _indices[i] = i; }
+                    }
+                    keys = _indices;
+                    keyOrigin = 0;
+                    scale = plotWidth / (n - 1);
                 }
+                var kept = DecimateRuns(d, times, keys, n, maxGap, keyOrigin, plotLeft, scale, _kept, _figureStarts,
+                    _blocks[si], _firstBlockStarts[si]);
+                // One figure per run of finite samples with no pause between them: a gap of
+                // non-finite samples (#797 review) or of device time (#799) stays a gap, and no line
+                // is drawn across a time that has no valid reading.
                 var geo = new StreamGeometry();
                 using (var g = geo.Open())
                 {
-                    // One figure per run of finite samples with no pause between them: a gap of
-                    // non-finite samples (#797 review) or of device time (#799) stays a gap, and no
-                    // line is drawn across a time that has no valid reading.
-                    foreach (var (start, end) in Runs(d, times, n, maxGap))
+                    for (var k = 0; k < kept; k++)
                     {
-                        var kept = Decimate(d, _xs, start, end, _kept);
-                        for (var k = 0; k < kept; k++)
-                        {
-                            var i = _kept[k];
-                            var pt = new Point(_xs[i], plotTop + plotHeight * (1 - (d[i] - min) / (max - min)));
-                            if (k == 0) { g.BeginFigure(pt, false); }
-                            else { g.LineTo(pt); }
-                        }
+                        var i = _kept[k];
+                        var pt = new Point(plotLeft + (keys[i] - keyOrigin) * scale,
+                            plotTop + plotHeight * (1 - (d[i] - min) / (max - min)));
+                        if (_figureStarts[k]) { g.BeginFigure(pt, false); }
+                        else { g.LineTo(pt); }
                     }
                 }
                 ctx.DrawGeometry(null, pen, geo);
@@ -599,67 +610,135 @@ public sealed class LivePlot : Control
     }
 
     /// <summary>
-    /// The runs of finite values in the first <paramref name="count"/> items of
-    /// <paramref name="values"/>, as a start index (inclusive) and an end index (exclusive). A run
-    /// also ends where the next point's time is more than <paramref name="maxGap"/> seconds after
-    /// the point before it.
+    /// Widens <paramref name="min"/> and <paramref name="max"/> to take in every finite value of the
+    /// first <paramref name="count"/> samples. A non-finite sample would make the range infinite,
+    /// and the tick loops would never end, so it is left out of the range (and of the trace).
     /// </summary>
-    public static IEnumerable<(int Start, int End)> Runs(double[] values, double[] times, int count, double maxGap)
+    /// <remarks>
+    /// Whole blocks are read from their summaries. Only the oldest block, when some of its samples
+    /// have left the buffer, is read sample by sample. In the iOS simulator, reading all 240,000
+    /// samples of 16 channels at 1 kHz cost 3.3 ms a redraw (#1016).
+    /// </remarks>
+    public static void WidenToFiniteRange(double[] values, int count, ChannelSeries.Block[] blocks,
+        int firstBlockStart, ref double min, ref double max)
     {
-        var start = -1;
-        for (var i = 0; i < count; i++)
+        var k = 0;
+        if (firstBlockStart < 0)
         {
-            if (!double.IsFinite(values[i]))
+            for (var i = 0; i < Math.Min(count, firstBlockStart + ChannelSeries.BlockSize); i++)
             {
-                if (start >= 0) { yield return (start, i); }
-                start = -1;
+                var v = values[i];
+                if (!double.IsFinite(v)) { continue; }
+                if (v < min) { min = v; }
+                if (v > max) { max = v; }
             }
-            else if (start < 0)
-            {
-                start = i;
-            }
-            else if (times[i] - times[i - 1] > maxGap)
-            {
-                yield return (start, i);
-                start = i;
-            }
+            k = 1;
         }
-        if (start >= 0) { yield return (start, count); }
+        for (; firstBlockStart + k * ChannelSeries.BlockSize < count; k++)
+        {
+            if (blocks[k].Min < min) { min = blocks[k].Min; }
+            if (blocks[k].Max > max) { max = blocks[k].Max; }
+        }
     }
 
     /// <summary>
-    /// Min/max decimation of the run from <paramref name="start"/> (inclusive) to
-    /// <paramref name="end"/> (exclusive): for each column of <see cref="DecimationColumnWidth"/>
-    /// pixels, the lowest and the highest point, in time order. Writes their indices to
-    /// <paramref name="kept"/> and returns how many it wrote.
+    /// Splits the first <paramref name="count"/> samples into runs and decimates each run, in one
+    /// pass. A run is a stretch of finite values; it also ends where a sample's time is more than
+    /// <paramref name="maxGap"/> seconds after the sample before it. In a run, each column of
+    /// <see cref="DecimationColumnWidth"/> pixels keeps its lowest and its highest sample, in time
+    /// order. Writes the indices of the kept samples to <paramref name="kept"/>, marks in
+    /// <paramref name="figureStarts"/> each one that starts a run, and returns how many it kept.
     /// </summary>
+    /// <param name="keys">What sets each sample's x: x = <paramref name="xOrigin"/> +
+    /// (key - <paramref name="keyOrigin"/>) x <paramref name="scale"/>. The keys must not go down.
+    /// The plot passes the times, or the indices when every sample has the same time.</param>
+    /// <param name="blocks">The block summaries of the samples (see
+    /// <see cref="ChannelSeries.CopyTo(double[], double[], ChannelSeries.Block[], out int)"/>), or
+    /// null to read every sample. The result is the same either way.</param>
+    /// <param name="firstBlockStart">Where the first block starts in <paramref name="values"/>.</param>
     /// <remarks>
+    /// <para>
     /// No peak is lost: inside one column the line only goes between its lowest and its highest
     /// point, so the trace covers the same height as with every point. A run with fewer points than
     /// columns keeps every point. Measured with 16 channels and 3,000 points each (100 Hz, 30 s):
     /// one column per pixel and four points per column (first, lowest, highest, last) made a redraw
     /// 1.5 to 2.6 times slower than the 600-point trace before #799; two points per 2 px column cost
     /// the same as that trace.
+    /// </para>
+    /// <para>
+    /// This runs for 240,000 samples on each redraw at 16 channels x 1 kHz. As three passes over
+    /// every sample (the x of each sample, an iterator over the runs, and the decimation of each
+    /// run) it cost 16 ms of a 22 ms redraw in the iOS simulator, the iterator alone about 9 ms
+    /// (#1016). Now it is one pass, and a column ends at the first x at or past its right edge: one
+    /// compare a sample, not a divide and a floor.
+    /// </para>
+    /// <para>
+    /// With <paramref name="blocks"/>, a block of samples that has no non-finite sample and no
+    /// pause, and that lies inside the column, is taken from its summary: its lowest and its highest
+    /// sample, which are the ones the samples would give. Only the samples near the edges of the
+    /// columns are read one by one. At 1 kHz a 2 px column on a phone holds about 90 samples. In the
+    /// iOS simulator this pass went from 7.6 ms to 2.5 ms a redraw.
+    /// </para>
     /// </remarks>
-    public static int Decimate(double[] values, double[] xs, int start, int end, int[] kept)
+    public static int DecimateRuns(double[] values, double[] times, double[] keys, int count, double maxGap,
+        double keyOrigin, double xOrigin, double scale, int[] kept, bool[] figureStarts,
+        ChannelSeries.Block[]? blocks = null, int firstBlockStart = 0)
     {
-        var count = 0;
-        var i = start;
-        while (i < end)
+        const double w = DecimationColumnWidth;
+        const int b = ChannelSeries.BlockSize;
+        var n = 0;
+        var i = 0;
+        while (i < count)
         {
-            // The xs go up in time order, so the column ends at the first x at or past its right
-            // edge: one compare a point, not a divide and a floor.
-            var right = (Math.Floor(xs[i] / DecimationColumnWidth) + 1) * DecimationColumnWidth;
-            int low = i, high = i;
-            for (i++; i < end && xs[i] < right; i++)
+            if (!double.IsFinite(values[i])) { i++; continue; }
+            // A run starts at i. Each turn of this loop is one column.
+            var figureStart = true;
+            while (true)
             {
-                if (values[i] < values[low]) { low = i; }
-                if (values[i] > values[high]) { high = i; }
+                var right = (Math.Floor((xOrigin + (keys[i] - keyOrigin) * scale) / w) + 1) * w;
+                int low = i, high = i;
+                double lowest = values[i], highest = lowest;
+                i++;
+                // The first block that starts at or after i.
+                var boundary = i + (b - (i - firstBlockStart) % b) % b;
+                for (; i < count; i++)
+                {
+                    if (blocks != null && i == boundary)
+                    {
+                        boundary += b;
+                        ref readonly var block = ref blocks[(i - firstBlockStart) / b];
+                        var end = Math.Min(i + b, count);
+                        if (!block.HasNonFinite && block.MaxStep <= maxGap
+                            && xOrigin + (keys[end - 1] - keyOrigin) * scale < right)
+                        {
+                            if (block.Min < lowest) { low = i + block.MinAt; lowest = block.Min; }
+                            if (block.Max > highest) { high = i + block.MaxAt; highest = block.Max; }
+                            i = end - 1;
+                            continue;
+                        }
+                    }
+                    var v = values[i];
+                    if (!double.IsFinite(v) || times[i] - times[i - 1] > maxGap
+                        || xOrigin + (keys[i] - keyOrigin) * scale >= right)
+                    {
+                        break;
+                    }
+                    if (v < lowest) { low = i; lowest = v; }
+                    if (v > highest) { high = i; highest = v; }
+                }
+                kept[n] = Math.Min(low, high);
+                figureStarts[n++] = figureStart;
+                figureStart = false;
+                if (low != high)
+                {
+                    kept[n] = Math.Max(low, high);
+                    figureStarts[n++] = false;
+                }
+                // The column ended. The run goes on only if the next sample is finite and on time.
+                if (i >= count || !double.IsFinite(values[i]) || times[i] - times[i - 1] > maxGap) { break; }
             }
-            kept[count++] = Math.Min(low, high);
-            if (low != high) { kept[count++] = Math.Max(low, high); }
         }
-        return count;
+        return n;
     }
 
     /// <summary>

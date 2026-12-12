@@ -6,11 +6,43 @@ namespace Daqifi.Avalonia.Services;
 /// </summary>
 public sealed class ChannelSeries
 {
+    /// <summary>
+    /// How many samples one <see cref="Block"/> sums up. The blocks start at sample 0, 16, 32, ...
+    /// counted from the first sample this series took.
+    /// </summary>
+    public const int BlockSize = 16;
+
+    /// <summary>
+    /// A summary of the samples in one block of <see cref="BlockSize"/> (fewer in the newest block,
+    /// which is still filling), kept as each sample is added. The live plot reads a block summary
+    /// instead of its samples, so a redraw does not go through all 240,000 samples of 16 channels
+    /// at 1 kHz (#1016).
+    /// </summary>
+    /// <remarks>
+    /// <see cref="Min"/> and <see cref="Max"/> are of the finite samples only (positive and negative
+    /// infinity when there is none), and <see cref="MinAt"/> and <see cref="MaxAt"/> are where in the
+    /// block they first occur. <see cref="MaxStep"/> is the longest time from one sample to the next,
+    /// including from the sample before the block to the block's first sample.
+    /// </remarks>
+    public struct Block
+    {
+        public double Min;
+        public double Max;
+        public int MinAt;
+        public int MaxAt;
+        public double MaxStep;
+        public bool HasNonFinite;
+    }
+
     private readonly double[] _buffer;
     private readonly double[] _times;
+    private readonly Block[] _blocks;
     private readonly object _gate = new();
     private int _count;
     private int _head;
+    // Every sample this series has taken, and the time of the last one.
+    private long _taken;
+    private double _lastTime;
 
     public ChannelSeries(string name, uint colorArgb, int capacity)
     {
@@ -18,6 +50,7 @@ public sealed class ChannelSeries
         ColorArgb = colorArgb;
         _buffer = new double[capacity];
         _times = new double[capacity];
+        _blocks = new Block[BlockCapacity];
     }
 
     public string Name { get; }
@@ -28,6 +61,12 @@ public sealed class ChannelSeries
     /// <summary>Largest number of samples this series can hold — the size a
     /// <see cref="CopyTo"/> destination needs to be to take all of them.</summary>
     public int Capacity => _buffer.Length;
+
+    /// <summary>
+    /// Largest number of blocks the buffered samples can touch — the size a
+    /// <see cref="CopyTo(double[], double[], Block[], out int)"/> block destination needs to be.
+    /// </summary>
+    public int BlockCapacity => _buffer.Length / BlockSize + 2;
 
     /// <summary>
     /// Adds <paramref name="value"/>, plotted at <paramref name="seconds"/> after the stream started.
@@ -45,6 +84,33 @@ public sealed class ChannelSeries
             _head = (_head + 1) % _buffer.Length;
             if (_count < _buffer.Length) { _count++; }
             Latest = value;
+
+            ref var block = ref _blocks[(int)(_taken / BlockSize % _blocks.Length)];
+            var at = (int)(_taken % BlockSize);
+            var step = _taken > 0 ? seconds - _lastTime : 0;
+            if (at == 0)
+            {
+                block = new Block
+                {
+                    Min = double.PositiveInfinity, Max = double.NegativeInfinity, MinAt = -1, MaxAt = -1,
+                    MaxStep = step,
+                };
+            }
+            else if (!(step <= block.MaxStep))
+            {
+                block.MaxStep = step;
+            }
+            if (!double.IsFinite(value))
+            {
+                block.HasNonFinite = true;
+            }
+            else
+            {
+                if (value < block.Min) { block.Min = value; block.MinAt = at; }
+                if (value > block.Max) { block.Max = value; block.MaxAt = at; }
+            }
+            _taken++;
+            _lastTime = seconds;
         }
     }
 
@@ -73,6 +139,35 @@ public sealed class ChannelSeries
             Array.Copy(_buffer, 0, destination, beforeWrap, count - beforeWrap);
             Array.Copy(_times, start, times, 0, beforeWrap);
             Array.Copy(_times, 0, times, beforeWrap, count - beforeWrap);
+            return count;
+        }
+    }
+
+    /// <summary>
+    /// Copies the buffered samples and their times, as <see cref="CopyTo(double[], double[])"/>
+    /// does, and the summary of each block they touch into <paramref name="blocks"/>, oldest first.
+    /// </summary>
+    /// <param name="firstBlockStart">Where the first block starts in <paramref name="destination"/>:
+    /// 0, or less than 0 when the oldest samples of that block have left the buffer. Block k holds
+    /// the samples from firstBlockStart + k x <see cref="BlockSize"/>.</param>
+    /// <returns>How many samples were written.</returns>
+    public int CopyTo(double[] destination, double[] times, Block[] blocks, out int firstBlockStart)
+    {
+        ArgumentNullException.ThrowIfNull(blocks);
+        if (blocks.Length < BlockCapacity)
+        {
+            throw new ArgumentException($"Needs room for {BlockCapacity} blocks.", nameof(blocks));
+        }
+        lock (_gate)
+        {
+            var count = CopyTo(destination, times);
+            var first = _taken - count;
+            firstBlockStart = -(int)(first % BlockSize);
+            var block = first / BlockSize;
+            for (var k = 0; firstBlockStart + k * BlockSize < count; k++, block++)
+            {
+                blocks[k] = _blocks[(int)(block % _blocks.Length)];
+            }
             return count;
         }
     }
