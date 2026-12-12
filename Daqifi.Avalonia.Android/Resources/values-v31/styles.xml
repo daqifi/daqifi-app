@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+	<!-- Android 12 and later draw a system splash screen at each cold start (#1033).
+	     Without windowSplashScreenAnimatedIcon it shows the launcher icon foreground, whose
+	     near-black DAQIFI lettering is made for the white launcher ground. The splash does not
+	     draw that ground, so the lettering was almost invisible on the dark window colour.
+	     splash_icon is the same icon with the white-lettered logo, made from the design-tokens
+	     artwork by tools/logo/make_android_splash_icon.py. Do not edit the PNGs by hand.
+	     The launcher icon does not change. -->
+	<style name="MyTheme.NoActionBar" parent="Base.MyTheme">
+		<item name="android:windowSplashScreenBackground">@color/daqifi_surface</item>
+		<item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_icon</item>
+	</style>
+</resources>
