@@ -37,4 +37,53 @@ internal static class LivePlotRuns
         var n = LivePlot.DecimateRuns(values, times, xs, values.Length, double.PositiveInfinity, 0, 0, 1, kept, starts);
         return kept.Take(n).ToArray();
     }
+
+    /// <summary>
+    /// The decimation before #1016, kept here as the reference: the x of each sample, the runs, and
+    /// a floor of each x to find its column.
+    /// </summary>
+    public static (int Index, bool Start)[] Reference(double[] values, double[] times, int count,
+        double maxGap, double tMin, double plotLeft, double scale)
+    {
+        var xs = new double[count];
+        for (var i = 0; i < count; i++) { xs[i] = plotLeft + (times[i] - tMin) * scale; }
+        var runs = new List<(int Start, int End)>();
+        var start = -1;
+        for (var i = 0; i < count; i++)
+        {
+            if (!double.IsFinite(values[i]))
+            {
+                if (start >= 0) { runs.Add((start, i)); }
+                start = -1;
+            }
+            else if (start < 0) { start = i; }
+            else if (times[i] - times[i - 1] > maxGap)
+            {
+                runs.Add((start, i));
+                start = i;
+            }
+        }
+        if (start >= 0) { runs.Add((start, count)); }
+
+        var result = new List<(int, bool)>();
+        foreach (var (runStart, end) in runs)
+        {
+            var first = true;
+            var i = runStart;
+            while (i < end)
+            {
+                var column = Math.Floor(xs[i] / 2);
+                int low = i, high = i;
+                for (i++; i < end && Math.Floor(xs[i] / 2) == column; i++)
+                {
+                    if (values[i] < values[low]) { low = i; }
+                    if (values[i] > values[high]) { high = i; }
+                }
+                result.Add((Math.Min(low, high), first));
+                first = false;
+                if (low != high) { result.Add((Math.Max(low, high), false)); }
+            }
+        }
+        return [.. result];
+    }
 }

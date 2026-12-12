@@ -23,6 +23,8 @@ public sealed class ChannelSeries
     /// infinity when there is none), and <see cref="MinAt"/> and <see cref="MaxAt"/> are where in the
     /// block they first occur. <see cref="MaxStep"/> is the longest time from one sample to the next,
     /// including from the sample before the block to the block's first sample.
+    /// <see cref="HasBackwardStep"/> is true when one of those steps goes back in time: a frame
+    /// that arrived out of order can carry an older timestamp (#1029 review).
     /// </remarks>
     public struct Block
     {
@@ -32,6 +34,7 @@ public sealed class ChannelSeries
         public int MaxAt;
         public double MaxStep;
         public bool HasNonFinite;
+        public bool HasBackwardStep;
     }
 
     private readonly double[] _buffer;
@@ -100,6 +103,7 @@ public sealed class ChannelSeries
             {
                 block.MaxStep = step;
             }
+            if (step < 0) { block.HasBackwardStep = true; }
             if (!double.IsFinite(value))
             {
                 block.HasNonFinite = true;

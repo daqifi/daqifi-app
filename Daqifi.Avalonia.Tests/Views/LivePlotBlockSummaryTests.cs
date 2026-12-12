@@ -13,8 +13,9 @@ public class LivePlotBlockSummaryTests
 {
     /// <summary>
     /// 300 random series: some that have not filled their buffer, some that wrapped it many times
-    /// (so the oldest block is cut), with non-finite samples, pauses in time, spikes, ties and flat
-    /// stretches, drawn at many widths.
+    /// (so the oldest block is cut), with non-finite samples, pauses in time, steps back in time,
+    /// spikes, ties and flat stretches, drawn at many widths. Both paths must keep what the
+    /// decimation before #1016 kept.
     /// </summary>
     [Fact]
     public void The_block_summaries_give_the_same_trace_and_range_as_every_sample()
@@ -28,7 +29,7 @@ public class LivePlotBlockSummaryTests
             var t = 0.0;
             for (var i = 0; i < appended; i++)
             {
-                t += rng.Next(60) == 0 ? 0.001 * rng.Next(2, 30) : 0.001;
+                t += rng.Next(60) switch { 0 => 0.001 * rng.Next(2, 30), 1 => -0.001 * rng.Next(1, 4), _ => 0.001 };
                 series.Append(rng.Next(50) switch
                 {
                     0 => double.NaN,
@@ -58,11 +59,12 @@ public class LivePlotBlockSummaryTests
             Assert.Equal(expectedMax, max);
 
             var width = 20 + rng.Next(800);
-            var scale = n > 1 && times[n - 1] > times[0] ? width / (times[n - 1] - times[0]) : 1;
+            var span = values.Length > 0 ? times.Take(n).Max() - times[0] : 0;
+            var scale = span > 0 ? width / span : 1;
             var maxGap = 5 * 0.001;
-            var expected = Decimate(values, times, n, maxGap, scale, null, 0);
-            var actual = Decimate(values, times, n, maxGap, scale, blocks, firstBlockStart);
-            Assert.Equal(expected, actual);
+            var expected = LivePlotRuns.Reference(values, times, n, maxGap, times[0], 3.25, scale);
+            Assert.Equal(expected, Decimate(values, times, n, maxGap, scale, null, 0));
+            Assert.Equal(expected, Decimate(values, times, n, maxGap, scale, blocks, firstBlockStart));
         }
     }
 
@@ -86,6 +88,71 @@ public class LivePlotBlockSummaryTests
         Assert.Equal((-7.0, 47.0), (blocks[2].Min, blocks[2].Max));
         Assert.Equal(45 - 32, blocks[2].MinAt);
         Assert.Equal((48.0, 49.0), (blocks[3].Min, blocks[3].Max));
+    }
+
+    /// <summary>
+    /// Codex's case (#1029 review): an out-of-order frame at 100 Hz gives the times 0, 30, 10, 20 and
+    /// 40 ms. The 4 V sample at 30 ms is in a later column than the samples at 10 and 20 ms, and
+    /// must stay: the decimation before #1016 kept x = 40, 49, 43, 46 and 52.
+    /// </summary>
+    [Fact]
+    public void A_sample_that_goes_back_in_time_ends_the_column()
+    {
+        var series = new ChannelSeries("AI0", 0xFF000000, 3000);
+        double[] firstTimes = [0, 0.03, 0.01, 0.02, 0.04];
+        double[] firstValues = [0, 4, 1, 5, 0];
+        for (var i = 0; i < 5; i++) { series.Append(firstValues[i], firstTimes[i]); }
+        for (var i = 5; i <= 100; i++) { series.Append(0, i * 0.01); }
+
+        var (expected, withBlocks, withoutBlocks) = BothPaths(series, maxGap: 0.05, plotLeft: 40, width: 300);
+
+        Assert.Equal(new[] { 0, 1, 2, 3, 4 }, expected.Take(5).Select(k => k.Item1));
+        Assert.Equal(expected, withoutBlocks);
+        Assert.Equal(expected, withBlocks);
+    }
+
+    /// <summary>
+    /// Many samples to a column, so the plot would take whole blocks from their summaries: one step
+    /// back in time inside a block (sample 21) and one into a block's first sample (sample 32).
+    /// Those blocks are read sample by sample, and the trace is the one the samples give.
+    /// </summary>
+    [Fact]
+    public void A_block_with_a_step_back_in_time_is_read_sample_by_sample()
+    {
+        var series = new ChannelSeries("AI0", 0xFF000000, 4000);
+        var rng = new Random(1029);
+        var t = 0.0;
+        for (var i = 0; i < 4000; i++)
+        {
+            t += i is 21 or 32 ? -0.4 : 0.001;
+            series.Append(i is 20 or 31 ? 9 : rng.NextDouble(), t);
+        }
+
+        var (expected, withBlocks, withoutBlocks) = BothPaths(series, maxGap: 0.005, plotLeft: 0, width: 60);
+
+        Assert.Equal(expected, withoutBlocks);
+        Assert.Equal(expected, withBlocks);
+        Assert.Contains(expected, k => k.Item1 == 20);
+        Assert.Contains(expected, k => k.Item1 == 31);
+    }
+
+    private static ((int, bool)[] Expected, (int, bool)[] WithBlocks, (int, bool)[] WithoutBlocks) BothPaths(
+        ChannelSeries series, double maxGap, double plotLeft, double width)
+    {
+        var values = new double[series.Capacity];
+        var times = new double[series.Capacity];
+        var blocks = new ChannelSeries.Block[series.BlockCapacity];
+        var n = series.CopyTo(values, times, blocks, out var firstBlockStart);
+        var scale = width / (times.Take(n).Max() - times[0]);
+        var kept = new int[2 * n + 2];
+        var starts = new bool[2 * n + 2];
+        (int, bool)[] Run(ChannelSeries.Block[]? b)
+        {
+            var count = LivePlot.DecimateRuns(values, times, times, n, maxGap, times[0], plotLeft, scale, kept, starts,
+                b, firstBlockStart);
+            return Enumerable.Range(0, count).Select(k => (kept[k], starts[k])).ToArray();
+        }
+        return (LivePlotRuns.Reference(values, times, n, maxGap, times[0], plotLeft, scale), Run(blocks), Run(null));
     }
 
     private static (int, bool)[] Decimate(double[] values, double[] times, int n, double maxGap, double scale,

@@ -650,8 +650,9 @@ public sealed class LivePlot : Control
     /// <paramref name="figureStarts"/> each one that starts a run, and returns how many it kept.
     /// </summary>
     /// <param name="keys">What sets each sample's x: x = <paramref name="xOrigin"/> +
-    /// (key - <paramref name="keyOrigin"/>) x <paramref name="scale"/>. The keys must not go down.
-    /// The plot passes the times, or the indices when every sample has the same time.</param>
+    /// (key - <paramref name="keyOrigin"/>) x <paramref name="scale"/>.
+    /// The plot passes the times, or the indices when every sample has the same time. A key that
+    /// goes down (an out-of-order frame) ends the column, as any sample outside it does.</param>
     /// <param name="blocks">The block summaries of the samples (see
     /// <see cref="ChannelSeries.CopyTo(double[], double[], ChannelSeries.Block[], out int)"/>), or
     /// null to read every sample. The result is the same either way.</param>
@@ -669,12 +670,12 @@ public sealed class LivePlot : Control
     /// This runs for 240,000 samples on each redraw at 16 channels x 1 kHz. As three passes over
     /// every sample (the x of each sample, an iterator over the runs, and the decimation of each
     /// run) it cost 16 ms of a 22 ms redraw in the iOS simulator, the iterator alone about 9 ms
-    /// (#1016). Now it is one pass, and a column ends at the first x at or past its right edge: one
-    /// compare a sample, not a divide and a floor.
+    /// (#1016). Now it is one pass, and a sample is in the column when its x is between the column's
+    /// edges: two compares a sample, not a divide and a floor.
     /// </para>
     /// <para>
-    /// With <paramref name="blocks"/>, a block of samples that has no non-finite sample and no
-    /// pause, and that lies inside the column, is taken from its summary: its lowest and its highest
+    /// With <paramref name="blocks"/>, a block of samples that has no non-finite sample, no pause
+    /// and no step back in time, and that lies inside the column, is taken from its summary: its lowest and its highest
     /// sample, which are the ones the samples would give. Only the samples near the edges of the
     /// columns are read one by one. At 1 kHz a 2 px column on a phone holds about 90 samples. In the
     /// iOS simulator this pass went from 7.6 ms to 2.5 ms a redraw.
@@ -695,7 +696,11 @@ public sealed class LivePlot : Control
             var figureStart = true;
             while (true)
             {
-                var right = (Math.Floor((xOrigin + (keys[i] - keyOrigin) * scale) / w) + 1) * w;
+                // The column holds x from left (inclusive) to right (exclusive). Both edges are
+                // checked: a sample with an older time than the one before it (an out-of-order
+                // frame) can go back into an earlier column (#1029 review).
+                var left = Math.Floor((xOrigin + (keys[i] - keyOrigin) * scale) / w) * w;
+                var right = left + w;
                 int low = i, high = i;
                 double lowest = values[i], highest = lowest;
                 i++;
@@ -708,7 +713,10 @@ public sealed class LivePlot : Control
                         boundary += b;
                         ref readonly var block = ref blocks[(i - firstBlockStart) / b];
                         var end = Math.Min(i + b, count);
-                        if (!block.HasNonFinite && block.MaxStep <= maxGap
+                        // In time order, a block whose first and last samples are in the column
+                        // has every sample in it.
+                        if (!block.HasNonFinite && !block.HasBackwardStep && block.MaxStep <= maxGap
+                            && xOrigin + (keys[i] - keyOrigin) * scale >= left
                             && xOrigin + (keys[end - 1] - keyOrigin) * scale < right)
                         {
                             if (block.Min < lowest) { low = i + block.MinAt; lowest = block.Min; }
@@ -718,8 +726,8 @@ public sealed class LivePlot : Control
                         }
                     }
                     var v = values[i];
-                    if (!double.IsFinite(v) || times[i] - times[i - 1] > maxGap
-                        || xOrigin + (keys[i] - keyOrigin) * scale >= right)
+                    var x = xOrigin + (keys[i] - keyOrigin) * scale;
+                    if (!double.IsFinite(v) || times[i] - times[i - 1] > maxGap || x >= right || x < left)
                     {
                         break;
                     }

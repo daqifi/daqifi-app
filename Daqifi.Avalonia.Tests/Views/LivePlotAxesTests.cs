@@ -209,7 +209,7 @@ public class LivePlotAxesTests
     /// The one-pass <see cref="LivePlot.DecimateRuns"/> keeps the same samples, and starts the same
     /// figures, as the three passes it replaced (#1016): the x of each sample, the runs, and the
     /// decimation of each run. 200 random traces of 16 channels' worth of points, with non-finite
-    /// samples, pauses in time, spikes and flat stretches.
+    /// samples, pauses in time, steps back in time, spikes and flat stretches.
     /// </summary>
     [Fact]
     public void The_one_pass_decimation_keeps_what_the_three_passes_kept()
@@ -223,7 +223,8 @@ public class LivePlotAxesTests
             var t = 0.0;
             for (var i = 0; i < n; i++)
             {
-                t += rng.Next(50) == 0 ? 0.01 * rng.Next(2, 20) : 0.01;
+                // Now and then a pause, and now and then a step back in time (an out-of-order frame).
+                t += rng.Next(50) switch { 0 => 0.01 * rng.Next(2, 20), 1 => -0.01 * rng.Next(1, 4), _ => 0.01 };
                 times[i] = t;
                 values[i] = rng.Next(40) switch
                 {
@@ -235,10 +236,10 @@ public class LivePlotAxesTests
                 };
             }
             var width = 20 + rng.Next(600);
-            var scale = width / (times[^1] - times[0]);
+            var scale = width / Math.Max(0.01, times.Max() - times[0]);
             var maxGap = 5 * 0.01;
 
-            var expected = ThreePasses(values, times, n, maxGap, times[0], 7.5, scale);
+            var expected = LivePlotRuns.Reference(values, times, n, maxGap, times[0], 7.5, scale);
             var kept = new int[2 * n];
             var starts = new bool[2 * n];
             var count = LivePlot.DecimateRuns(values, times, times, n, maxGap, times[0], 7.5, scale, kept, starts);
@@ -247,51 +248,6 @@ public class LivePlotAxesTests
         }
     }
 
-    /// <summary>The decimation before #1016, kept here as the reference.</summary>
-    private static (int Index, bool Start)[] ThreePasses(double[] values, double[] times, int count,
-        double maxGap, double tMin, double plotLeft, double scale)
-    {
-        var xs = new double[count];
-        for (var i = 0; i < count; i++) { xs[i] = plotLeft + (times[i] - tMin) * scale; }
-        var runs = new List<(int Start, int End)>();
-        var start = -1;
-        for (var i = 0; i < count; i++)
-        {
-            if (!double.IsFinite(values[i]))
-            {
-                if (start >= 0) { runs.Add((start, i)); }
-                start = -1;
-            }
-            else if (start < 0) { start = i; }
-            else if (times[i] - times[i - 1] > maxGap)
-            {
-                runs.Add((start, i));
-                start = i;
-            }
-        }
-        if (start >= 0) { runs.Add((start, count)); }
-
-        var result = new List<(int, bool)>();
-        foreach (var (runStart, end) in runs)
-        {
-            var first = true;
-            var i = runStart;
-            while (i < end)
-            {
-                var column = Math.Floor(xs[i] / 2);
-                int low = i, high = i;
-                for (i++; i < end && Math.Floor(xs[i] / 2) == column; i++)
-                {
-                    if (values[i] < values[low]) { low = i; }
-                    if (values[i] > values[high]) { high = i; }
-                }
-                result.Add((Math.Min(low, high), first));
-                first = false;
-                if (low != high) { result.Add((Math.Max(low, high), false)); }
-            }
-        }
-        return [.. result];
-    }
 
     /// <summary>The gap the plot allows at 100 Hz: five sample periods.</summary>
     private const double MaxGapAt100Hz = 5 * 0.01;
