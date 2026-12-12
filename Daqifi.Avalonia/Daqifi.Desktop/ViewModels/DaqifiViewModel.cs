@@ -1659,6 +1659,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                     // The grid lines, precision, time window and time labels the user chose last
                     // run; the defaults (10 s, "Time ago", minor grid lines off) on a new install (#499).
                     Plotter = new PlotLogger(LiveGraphSettingsStore.CreateDefault());
+                    Plotter.PropertyChanged += OnPlotChanged;
                     LoggingManager.Instance.AddLogger(Plotter);
 
                     // Database logging
@@ -3848,8 +3849,22 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         foreach (var row in LegendChannelViewModel.CreateRows(
             ActiveInputChannels, ConnectionManager.Instance.ConnectedDevices))
         {
+            if (Plotter != null) { row.RefreshTraceStyle(Plotter); }
             LegendChannels.Add(row);
         }
+    }
+
+    private void OnPlotChanged(object? sender, PropertyChangedEventArgs args)
+    {
+        if (args.PropertyName != nameof(PlotLogger.PlotModel)) { return; }
+        // The render tick runs on the UI thread, but a new acquisition can clear its
+        // predecessor's plot on a worker. The bound collection belongs to the UI.
+        void Refresh()
+        {
+            foreach (var row in LegendChannels) { row.RefreshTraceStyle(Plotter); }
+        }
+        if (App.IsStarted && !Dispatcher.UIThread.CheckAccess()) { Dispatcher.UIThread.Post(Refresh); }
+        else { Refresh(); }
     }
 
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.UpdateUi
@@ -4994,6 +5009,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         // e.g. in non-window-init construction paths.)
         ConnectionManager.Instance.PropertyChanged -= UpdateUi;
         LoggingManager.Instance.PropertyChanged -= UpdateUi;
+        if (Plotter != null) { Plotter.PropertyChanged -= OnPlotChanged; }
         UnwatchChannelDirections();
         AbstractChannel.ScaleResultsRejected -= OnScaleResultsRejected;
         AbstractStreamingDevice.StreamGapDetected -= OnStreamGapDetected;

@@ -277,7 +277,7 @@
 
         <!-- Legend items dim/strike when their series is hidden
              (upstream DataTriggers on the legend item's IsVisible). -->
-        <Style Selector="Rectangle.seriesHidden">
+        <Style Selector="Line.seriesHidden">
             <Setter Property="Opacity" Value="0.3"/>
         </Style>
         <Style Selector="TextBlock.seriesHidden">
@@ -743,11 +743,10 @@
                                                             <ColumnDefinition Width="*"/>
                                                         </Grid.ColumnDefinitions>
                                                         <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                                                            <Rectangle Width="8" Height="8"
-                                                                       RadiusX="2" RadiusY="2"
-                                                                       Margin="0,0,6,0"
-                                                                       VerticalAlignment="Center"
-                                                                       Fill="{Binding SeriesColor, Converter={StaticResource OxyColorToBrushConverter}}"/>
+                                                            <Line Width="26" Height="2" StartPoint="0,1" EndPoint="26,1"
+                                                                  Margin="0,0,5,0" VerticalAlignment="Center"
+                                                                  StrokeThickness="2" StrokeDashArray="{Binding TraceDashes}"
+                                                                  Stroke="{Binding SeriesColor, Converter={StaticResource OxyColorToBrushConverter}}"/>
                                                             <TextBlock Text="{Binding ChannelName}"
                                                                        FontSize="11"
                                                                        Foreground="{DynamicResource TextSecondary}"
@@ -828,11 +827,11 @@
                                                                 Theme="{StaticResource PlotIconButton}"
                                                                 ToolTip.Tip="{Binding ToolTipText}">
                                                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                                <Rectangle Width="10" Height="10"
-                                                                           Margin="0,0,5,0"
-                                                                           VerticalAlignment="Center"
-                                                                           Fill="{Binding SeriesColor, Converter={StaticResource OxyColorToBrushConverter}}"
-                                                                           Classes.seriesHidden="{Binding !IsVisible}"/>
+                                                                <Line Width="26" Height="2" StartPoint="0,1" EndPoint="26,1"
+                                                                      Margin="0,0,5,0" VerticalAlignment="Center"
+                                                                      StrokeThickness="2" StrokeDashArray="{Binding TraceDashes}"
+                                                                      Stroke="{Binding SeriesColor, Converter={StaticResource OxyColorToBrushConverter}}"
+                                                                      Classes.seriesHidden="{Binding !IsVisible}"/>
                                                                 <!-- The legend column sizes to its chips, so the name has no
                                                                      width limit of its own: a long name made the legend wide,
                                                                      and in a narrow window cut it at the edge with no "…".
