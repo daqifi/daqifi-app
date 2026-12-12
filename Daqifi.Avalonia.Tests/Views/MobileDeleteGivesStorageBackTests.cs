@@ -78,6 +78,40 @@ public sealed class MobileDeleteGivesStorageBackTests : IDisposable
         Assert.Equal(2L, StorageTestData.AutoVacuum(DatabasePath));
     }
 
+    /// <summary>
+    /// A single delete switches an older database too, which gives back the space of the deleted
+    /// session; but not while a stopped session is still saved, because the switch rewrites the file
+    /// beside that writer. The delete itself goes through in both cases.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Delete_SwitchesAnOlderDatabase_ButNotWhileAStoppedSessionIsSaved(bool saving)
+    {
+        StorageTestData.StoreSession(DatabasePath, id: 1, samples: 1_000);
+        StorageTestData.StoreSession(DatabasePath, id: 2, samples: 100_000);
+        var appLogs = await OpenAsync();
+        var target = await _ui.Get(() => appLogs.Sessions.Single(s => s.ID == 2));
+        var counter = typeof(LoggingManager).GetField("_sessionsBeingSaved", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var before = (int)counter.GetValue(LoggingManager.Instance)!;
+        try
+        {
+            counter.SetValue(LoggingManager.Instance, before + (saving ? 1 : 0));
+            var delete = await _ui.Get(() => appLogs.DeleteSessionCommand.ExecuteAsync(target));
+            await WaitUntilAsync(() => appLogs.ConfirmOverlay.IsOpen, "the confirm never opened");
+            await _ui.Run(() => appLogs.ConfirmOverlay.AffirmativeCommand.Execute(null));
+            await delete.WaitAsync(Timeout);
+        }
+        finally
+        {
+            counter.SetValue(LoggingManager.Instance, before);
+        }
+
+        Assert.Equal("Session deleted.", await _ui.Get(() => appLogs.StatusMessage));
+        Assert.Equal(1L, StorageTestData.Scalar(DatabasePath, "SELECT COUNT(*) FROM Sessions"));
+        Assert.Equal(saving ? 0L : 2L, StorageTestData.AutoVacuum(DatabasePath));
+    }
+
     /// <summary>The real APP LOGS view model over the test's SQLite file, with its first load finished.</summary>
     private async Task<LoggedSessionsMobileViewModel> OpenAsync()
     {
