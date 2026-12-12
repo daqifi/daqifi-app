@@ -5,6 +5,7 @@ using Daqifi.Core.Device;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.DialogService;
 using Daqifi.Desktop.Logger;
+using Daqifi.Desktop.Models;
 using Daqifi.Desktop.ViewModels;
 using DeviceMode = Daqifi.Desktop.Device.DeviceMode;
 using Xunit;
@@ -33,12 +34,15 @@ public sealed class LoggingElapsedTimerTests : IDisposable
     public LoggingElapsedTimerTests()
     {
         Daqifi.Desktop.App.InitializeMobile();
+        // The logger is shared with tests that switch it to SD recording.
+        LoggingManager.Instance.CurrentMode = LoggingMode.Stream;
         _viewModel = new DaqifiViewModel(new NullDialogService()) { LoggingClock = _clock };
     }
 
     public void Dispose()
     {
         try { LoggingManager.Instance.Active = false; } catch { /* best-effort cleanup */ }
+        LoggingManager.Instance.CurrentMode = LoggingMode.Stream;
         _viewModel.Dispose();
     }
 
