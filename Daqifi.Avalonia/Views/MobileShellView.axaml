@@ -55,6 +55,11 @@
 		<Style Selector="Button.scanToggle.scanning">
 			<Setter Property="(AutomationProperties.Name)" Value="Stop scanning"/>
 		</Style>
+		<!-- The device card sets its own accent brushes, so Fluent's disabled foreground
+		     alone still makes the action look tappable while another connection opens. -->
+		<Style Selector="Button:disabled StackPanel.connectAction">
+			<Setter Property="Opacity" Value="0.4"/>
+		</Style>
 		<!-- The stream button has four labels now (#597), so it names itself from the same
 		     StreamButtonText its TextBlock shows, and no class pair is needed for its name. Its
 		     colour comes from these two styles rather than a local value, which a style cannot
@@ -635,7 +640,7 @@
 											           FontSize="{DynamicResource FontSizeCaption}"
 											           Foreground="{DynamicResource TextTertiary}" />
 										</StackPanel>
-										<StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2"
+										<StackPanel Grid.Column="1" Classes="connectAction" Orientation="Horizontal" Spacing="2"
 										            VerticalAlignment="Center">
 											<TextBlock Text="Connect" VerticalAlignment="Center"
 											           FontSize="{DynamicResource FontSizeCaption}" FontWeight="SemiBold"

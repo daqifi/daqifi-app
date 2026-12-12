@@ -137,7 +137,7 @@ public sealed class MobileShellConnectFailureTests : IDisposable
         Assert.Equal("no connection was made", MobileShellViewModel.DescribeConnectFailure(null));
     }
 
-    private static int ClosedLoopbackPort()
+    internal static int ClosedLoopbackPort()
     {
         var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();

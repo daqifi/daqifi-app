@@ -1,9 +1,11 @@
+using System.Net;
 using CommunityToolkit.Mvvm.Input;
 using Daqifi.Avalonia.Services;
 using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Avalonia.Views;
 using Daqifi.Core.Communication.Messages;
 using Daqifi.Core.Device;
+using Daqifi.Core.Device.Discovery;
 using Daqifi.Desktop;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
@@ -431,6 +433,93 @@ public sealed class MobileShellDisconnectTests : IDisposable
             MobileUsbConnector.Current = registeredBefore;
             ConnectionManager.Instance.UnregisterConnectedDevice(usb);
         }
+    }
+
+    // #1088. Park the first attempt before its socket opens. Check the buttons and
+    // direct command execution, including a row which arrived during the wait.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_pending_wifi_connect_blocks_every_other_route_until_it_fails(bool manualFirst)
+    {
+        var port = MobileShellConnectFailureTests.ClosedLoopbackPort();
+        var ip = IPAddress.Loopback.ToString();
+        _shell.ManualIp = ip;
+        _shell.ManualPort = port.ToString();
+        var row = new MobileDeviceItem(_shell, new DeviceInfo { IpAddress = IPAddress.Loopback, Port = port }, ip);
+        _shell.Devices.Add(row);
+        var first = manualFirst ? _shell.ManualConnectCommand : row.ConnectCommand;
+        var second = manualFirst ? row.ConnectCommand : _shell.ManualConnectCommand;
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        PendingDeviceReleases.Process.Add(ip, release.Task);
+        var pending = first.ExecuteAsync(null);
+        try
+        {
+            var progress = _shell.Status;
+            Assert.StartsWith("Connecting to", progress, StringComparison.Ordinal);
+            Assert.False(second.CanExecute(null));
+            Assert.False(_shell.ConnectUsbCommand.CanExecute(null));
+            var late = new MobileDeviceItem(_shell, new DeviceInfo { IpAddress = IPAddress.IPv6Loopback, Port = port }, "::1");
+            _shell.Devices.Add(late);
+            Assert.False(late.ConnectCommand.CanExecute(null));
+            await second.ExecuteAsync(null).WaitAsync(ReleaseTimeout);
+            await late.ConnectCommand.ExecuteAsync(null).WaitAsync(ReleaseTimeout);
+            await _shell.ConnectUsbCommand.ExecuteAsync(null).WaitAsync(ReleaseTimeout);
+            Assert.Equal(progress, _shell.Status);
+        }
+        finally
+        {
+            release.TrySetResult();
+            await pending.WaitAsync(ReleaseTimeout);
+        }
+        Assert.Contains("connection refused", _shell.Status, StringComparison.Ordinal);
+        Assert.True(_shell.ConnectUsbCommand.CanExecute(null));
+        Assert.True(_shell.ManualConnectCommand.CanExecute(null));
+        Assert.All(_shell.Devices, item => Assert.True(item.ConnectCommand.CanExecute(null)));
+        await second.ExecuteAsync(null);
+        Assert.Contains("connection refused", _shell.Status, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_pending_USB_connect_blocks_manual_entry_and_cancellation_allows_retry()
+    {
+        var previous = MobileUsbConnector.Current;
+        var connector = new DelayedUsbConnector();
+        MobileUsbConnector.Current = connector;
+        try
+        {
+            var pending = _shell.ConnectUsbCommand.ExecuteAsync(null);
+            await connector.Called.Task.WaitAsync(ReleaseTimeout);
+            Assert.False(_shell.ManualConnectCommand.CanExecute(null));
+            _shell.ManualIp = "bad address";
+            await _shell.ManualConnectCommand.ExecuteAsync(null);
+            Assert.Equal("Connecting via USB…", _shell.Status);
+            connector.Result.SetCanceled();
+            await pending.WaitAsync(ReleaseTimeout);
+            Assert.True(_shell.ManualConnectCommand.CanExecute(null));
+            Assert.True(_shell.ConnectUsbCommand.CanExecute(null));
+            await _shell.ManualConnectCommand.ExecuteAsync(null);
+            Assert.StartsWith("Enter an IP address", _shell.Status, StringComparison.Ordinal);
+        }
+        finally
+        {
+            connector.Result.TrySetCanceled();
+            MobileUsbConnector.Current = previous;
+        }
+    }
+
+    [Fact]
+    public async Task A_stale_connect_command_cannot_displace_the_active_device()
+    {
+        _device.AdoptInto(_shell);
+        var connected = _shell.Status;
+        Assert.False(_shell.ManualConnectCommand.CanExecute(null));
+        Assert.False(_shell.ConnectUsbCommand.CanExecute(null));
+        await _shell.ManualConnectCommand.ExecuteAsync(null);
+        Assert.Equal(connected, _shell.Status);
+        Assert.Equal(0, _device.DisconnectCalls);
+        _shell.DisconnectCommand.Execute(null);
+        Assert.True(_shell.ManualConnectCommand.CanExecute(null));
     }
 
     private sealed class UsbShellDevice : Daqifi.Desktop.Device.AbstractStreamingDevice
