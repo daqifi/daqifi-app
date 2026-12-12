@@ -84,11 +84,22 @@ public partial class MobileShellView : UserControl
         _renderTimer.Tick += (_, _) =>
         {
             var viewModel = ViewModel;
-            if (!viewModel.IsStreaming) { PulseRecDot(recording: false); return; }
+            if (!viewModel.IsStreaming)
+            {
+                if (viewModel.ShowChannelSelectionHint) { viewModel.RefreshChannelSelectionHint(); }
+                PulseRecDot(recording: false);
+                return;
+            }
+            var waiting = viewModel.IsWaitingForFirstSample;
             viewModel.PollActiveSamples();
             _trace?.Tick(Stopwatch.GetTimestamp(), Plot.RenderCount, Plot.LastRenderMs);
             var now = Environment.TickCount64;
-            if (!IsRedrawDue(now, _lastRedrawMs, Plot.LastRenderMs)) { _trace?.Skipped(); return; }
+            // Reveal REC with the first count and trace, never over the previous run's plot.
+            if (waiting == viewModel.IsWaitingForFirstSample && !IsRedrawDue(now, _lastRedrawMs, Plot.LastRenderMs))
+            {
+                _trace?.Skipped();
+                return;
+            }
             _lastRedrawMs = now;
             _trace?.Requested();
             Plot.SampleCount = viewModel.TotalSamples;
@@ -96,7 +107,7 @@ public partial class MobileShellView : UserControl
             Plot.PointPeriod = viewModel.PlotPointPeriod;
             Plot.InvalidateVisual();
             // In the same tick as the plot, so the dot changes only in frames the plot draws anyway.
-            PulseRecDot(viewModel.IsRecording);
+            PulseRecDot(viewModel.ShowRecordingIndicator);
         };
 
         // Back on Android's main screen destroys the activity but not the process, and Avalonia

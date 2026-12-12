@@ -600,6 +600,10 @@ internal static partial class AvaloniaCapture
         }
 
         static bool Cut(TextBlock? block) => block is null || block.TextLayout.TextLines.Any(l => l.HasCollapsed);
+        // #1066: at 360 dp and 1.3x the All button covered the rate dropdown and the record
+        // switch title was clipped without an ellipsis. Measure the displayed controls together.
+        Rect Bounds(Control control) => new(control.TranslatePoint(default, host) ?? default, control.Bounds.Size);
+
         const string firmware = "FW 3.9.1";
         vm.ConnectedDeviceName = "Nyquist 1 E898";
         vm.ConnectedDeviceDetail = firmware + "  •  192.168.1.30";
@@ -620,10 +624,16 @@ internal static partial class AvaloniaCapture
                     var detail = shown.FirstOrDefault(b => b.Text == vm.ConnectedDeviceDetail);
                     var detailCut = Cut(detail);
                     var firmwareWhole = detail is not null && ShownText(detail).StartsWith(firmware, StringComparison.Ordinal);
-                    ok &= !nameCut && firmwareWhole && (scale > 1.0 || width < 384 || !detailCut);
+                    var title = shown.FirstOrDefault(b => b.Text == "Record on this phone");
+                    var rate = shell.GetVisualDescendants().OfType<ComboBox>().FirstOrDefault(b => b.IsEffectivelyVisible);
+                    var actions = shell.GetVisualDescendants().OfType<Button>()
+                        .Where(b => b.IsEffectivelyVisible && b.Content is "All" or "None").ToList();
+                    var pickerFits = title is not null && title.TextLayout.TextLines.All(l => l.Width <= title.Bounds.Width + 1)
+                        && rate is not null && actions.Count == 2 && actions.All(b => !Bounds(b).Intersects(Bounds(rate)));
+                    ok &= !nameCut && firmwareWhole && (scale > 1.0 || width < 384 || !detailCut) && pickerFits;
                     seen.Add(string.Create(CultureInfo.InvariantCulture,
                         $"{width}x{height} {scale:0.0}x name {(nameCut ? "cut" : "whole")}, " +
-                        $"detail {(detailCut ? "cut" : "whole")}, firmware {(firmwareWhole ? "whole" : "cut")}"));
+                        $"detail {(detailCut ? "cut" : "whole")}, firmware {(firmwareWhole ? "whole" : "cut")}, picker {(pickerFits ? "fits" : "clipped or overlaps")}"));
                 }
             }
         }

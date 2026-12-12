@@ -51,6 +51,9 @@ public sealed record BackgroundActivity(
         or BackgroundActivityKind.Recording
         or BackgroundActivityKind.LoggingToDevice;
 
+    // A wait and its recording share the same RunId, so Stop remains valid across the first sample.
+    public bool WaitingForFirstSample { get; init; }
+
     private string Device => string.IsNullOrWhiteSpace(DeviceName) ? "the device" : DeviceName;
 
     /// <summary>The first line: what the phone does, and with which device.</summary>
@@ -58,6 +61,7 @@ public sealed record BackgroundActivity(
     {
         BackgroundActivityKind.Connected => $"Connected to {Device}",
         BackgroundActivityKind.Streaming => $"Streaming from {Device}",
+        BackgroundActivityKind.Recording when WaitingForFirstSample => "Waiting for the first sample…",
         BackgroundActivityKind.Recording => $"Recording from {Device}",
         BackgroundActivityKind.LoggingToDevice => $"Logging to the SD card on {Device}",
         _ => "DAQiFi",
@@ -67,6 +71,7 @@ public sealed record BackgroundActivity(
     public string Text => Kind switch
     {
         BackgroundActivityKind.Connected => "Not streaming. Tap to open DAQiFi.",
+        BackgroundActivityKind.Recording when WaitingForFirstSample => $"{Device} · {Run}",
         BackgroundActivityKind.Recording => $"{Run} · saved on this phone",
         BackgroundActivityKind.Streaming or BackgroundActivityKind.LoggingToDevice => Run,
         _ => "",

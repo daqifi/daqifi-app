@@ -171,10 +171,15 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
         Assert.Equal([0, 3], ActiveAnalogIndexes());
     }
 
-    [Fact]
-    public void Start_with_no_channel_active_enables_nothing_and_says_so()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Empty_start_explains_the_missing_input_until_a_channel_is_selected(bool record)
     {
+        Assert.Equal("Connect a device and start streaming to see live data.", _shell.PlotPlaceholderDetail);
         Connect();
+        _shell.RecordStream = record;
+        Assert.DoesNotContain("Connect a device", _shell.PlotPlaceholderDetail, StringComparison.Ordinal);
         _shell.SelectNoChannelsCommand.Execute(null);
 
         _shell.StreamToggleCommand.Execute(null);
@@ -182,6 +187,30 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
         Assert.False(_shell.IsStreaming);
         Assert.Equal("Select at least one channel to stream.", _shell.Status);
         Assert.Empty(ActiveAnalogIndexes());
+        Assert.True(_shell.ShowChannelSelectionHint);
+
+        // A render tick during Core's Clear + AddRange can see a null channel on ARM.
+        _device.DataChannels.Insert(0, null!);
+        try
+        {
+            _shell.RefreshChannelSelectionHint();
+            Assert.True(_shell.ShowChannelSelectionHint);
+        }
+        finally
+        {
+            _device.DataChannels.RemoveAt(0);
+        }
+
+        _shell.Channels[1].IsSelected = true;
+        Assert.False(_shell.ShowChannelSelectionHint);
+        Assert.DoesNotContain("Select at least", _shell.Status, StringComparison.Ordinal);
+
+        _shell.SelectNoChannelsCommand.Execute(null);
+        _shell.StreamToggleCommand.Execute(null);
+        Assert.True(_shell.ShowChannelSelectionHint);
+        ChannelsTab.ToggleChannelCommand.Execute(DigitalTile(0));
+        _shell.RefreshChannelSelectionHint();
+        Assert.False(_shell.ShowChannelSelectionHint);
     }
 
     /// <summary>

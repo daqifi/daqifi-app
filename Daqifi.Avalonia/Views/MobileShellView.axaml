@@ -439,6 +439,12 @@
 				</Grid>
 				</Grid>
 
+				<!-- An empty selection must explain the failed Start above the channel list (#1061). -->
+				<TextBlock IsVisible="{Binding ShowChannelSelectionHint}"
+				           Text="Select at least one input below or on the Channels tab."
+				           FontSize="{DynamicResource FontSizeLabel}" TextWrapping="Wrap"
+				           Foreground="{DynamicResource StatusAmber}" Margin="0,0,0,10" />
+
 				<!-- What the last recording produced (#597): the saved session and where to find it,
 				     or why nothing was kept. Stays until the next stream starts, and through a
 				     disconnect, because that is exactly when a user wonders where the data went. The
@@ -496,7 +502,7 @@
 								         HorizontalAlignment="Center" VerticalAlignment="Center" />
 							</Border>
 							<StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
-								<TextBlock Text="Record on this phone"
+								<TextBlock Text="Record on this phone" TextWrapping="Wrap"
 								           FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold"
 								           Foreground="{DynamicResource TextPrimary}" />
 								<TextBlock Text="Keep every sample as a session to plot and export."
@@ -511,22 +517,26 @@
 						<Border Height="1" Background="{DynamicResource BorderDim}"
 						        IsVisible="{Binding !IsLogToDeviceMode}" />
 
-						<Grid ColumnDefinitions="Auto,*,Auto,Auto" VerticalAlignment="Center">
+						<Grid ColumnDefinitions="Auto,*" VerticalAlignment="Center">
 							<TextBlock Grid.Column="0" Text="Rate (Hz):"
 							           VerticalAlignment="Center" FontSize="{DynamicResource FontSizeBody}"
 							           Foreground="{DynamicResource TextSecondary}" Margin="0,0,10,0" />
 							<ComboBox Grid.Column="1" MinWidth="90" HorizontalAlignment="Left"
 							          ItemsSource="{Binding AvailableRates}"
 							          SelectedItem="{Binding SampleRate}" />
+						</Grid>
+						<!-- At larger text sizes the rate and both buttons cannot share a line (#1066). -->
+						<Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+							<TextBlock Text="Channels to stream:" FontSize="{DynamicResource FontSizeCaption}"
+							           VerticalAlignment="Center" TextWrapping="Wrap"
+							           Foreground="{DynamicResource TextTertiary}" />
 							<!-- Neutral, like None: an accent All looked selected when only some of the
 							     channels were (#1020). -->
-							<Button Grid.Column="2" Content="All" Theme="{StaticResource PillButton}"
-							        Command="{Binding SelectAllChannelsCommand}" Margin="0,0,6,0" />
-							<Button Grid.Column="3" Content="None" Theme="{StaticResource PillButton}"
+							<Button Grid.Column="1" Content="All" Theme="{StaticResource PillButton}"
+							        Command="{Binding SelectAllChannelsCommand}" />
+							<Button Grid.Column="2" Content="None" Theme="{StaticResource PillButton}"
 							        Command="{Binding SelectNoChannelsCommand}" />
 						</Grid>
-						<TextBlock Text="Channels to stream:" FontSize="{DynamicResource FontSizeCaption}"
-						           Foreground="{DynamicResource TextTertiary}" />
 						<ScrollViewer MaxHeight="360">
 							<ItemsControl ItemsSource="{Binding Channels}">
 								<ItemsControl.ItemsPanel>
@@ -559,7 +569,7 @@
 				                AxisFontSize="{DynamicResource FontSizeFootnote}" />
 				<!-- REC badge (#597), at the right of the plot's bottom strip, beside the sample
 				     count. The legend strip is along the top, and nothing covers the traces (#796). -->
-				<Border IsVisible="{Binding IsRecording}"
+				<Border IsVisible="{Binding ShowRecordingIndicator}"
 				        HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,4,1"
 				        Background="{DynamicResource Surface}"
 				        BorderBrush="{DynamicResource StatusRed}" BorderThickness="1"
@@ -574,6 +584,13 @@
 						           FontSize="{DynamicResource FontSizeSmall}" FontWeight="Bold"
 						           Foreground="{DynamicResource StatusRed}" />
 					</StackPanel>
+				</Border>
+				<!-- The footer is hidden in landscape. Keep the wait visible over the empty plot. -->
+				<Border IsVisible="{Binding IsWaitingForFirstSample}"
+				        Background="{DynamicResource SurfaceRaised}" CornerRadius="12">
+					<TextBlock Text="Waiting for the first sample…" TextWrapping="Wrap" TextAlignment="Center"
+					           Foreground="{DynamicResource TextPrimary}" FontSize="{DynamicResource FontSizeBody}"
+					           HorizontalAlignment="Center" VerticalAlignment="Center" />
 				</Border>
 				<Border IsVisible="{Binding !IsStreaming}"
 				        Background="{DynamicResource SurfaceRaised}"
@@ -675,6 +692,7 @@
 				           Classes="status" Classes.noDevice="{Binding !IsConnected}"
 				           TextWrapping="Wrap" LineHeight="{DynamicResource LineHeightLabel}"
 				           FontSize="{DynamicResource FontSizeLabel}"
+				           IsVisible="{Binding !IsWaitingForFirstSample}"
 				           Foreground="{DynamicResource TextSecondary}" />
 
 				<!-- Experimental USB (OTG) connect — shown only on Android (a
