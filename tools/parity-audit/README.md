@@ -692,6 +692,18 @@ runs of the branch (merged with `main` at `895bc088`) agreed on all forty, and t
 run 1. The mobile phase also runs `ip-row-holds-still`, which saves no screen: it fails the run
 when the IP box moves between the idle, scanning, no-device and connect-error status texts.
 
+Before it, `rate-notice-while-streaming` (#980) also saves no screen. It runs after
+`rate-row-follows-text-size`, and puts the Stream screen in a recording stream with the
+lowered-rate notice set, 10000 Hz on the picker and 16 plotted series, at 640x330, 642x334,
+820x360, 874x402 and 384x800 with 1.0x text, and at 640x368, 820x360, 874x402 and 384x800 with
+1.3x text (the largest `FontScale`). It fails the run unless the notice, Stop and DISCONNECT are
+all on screen and the plot keeps a trace area (`LivePlot.TracesHeight`) of at least 1 px. In
+landscape it also fails when the notice takes more than one line, or when the ellipsis trims
+"Limited to 3518 Hz". A landscape stream hides the status line, so the notice is in the rate row,
+in the place of the "Stop recording" hint. Before the side legend (#982), a notice on a line of its
+own took all the trace height at 640x330, and a notice that wrapped took it at 640x368 with 1.3x
+text.
+
 The mobile phase ends with `devicelogs-no-device-connect` (#819), which also saves no screen. It
 opens Logged Data → DEVICE LOGS with no device, and fails the run when the device picker shows or
 the "Connect a device" button does not, or when that button does not show Live Graph. It runs

@@ -145,6 +145,17 @@
 			<Setter Property="Margin" Value="0,6,0,6"/>
 			<Setter Property="MinWidth" Value="180"/>
 		</Style>
+		<!-- The lowered-rate notice beside the rate picker (#980) wraps in portrait, where there is
+		     height to spare, and is one line in landscape at any text size: a second line there takes
+		     the height of the traces (review of PR #1010). In styles, not on the TextBlock: a local
+		     TextWrapping would beat the landscape setter. -->
+		<Style Selector="TextBlock.rateNotice">
+			<Setter Property="TextWrapping" Value="Wrap"/>
+		</Style>
+		<Style Selector="views|MobileShellView.wide TextBlock.rateNotice">
+			<Setter Property="TextWrapping" Value="NoWrap"/>
+			<Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+		</Style>
 		<Style Selector="views|MobileShellView.wide Border.shellRoot.streaming Panel.plotArea">
 			<Setter Property="MinHeight" Value="120"/>
 			<Setter Property="Margin" Value="0"/>
@@ -375,9 +386,18 @@
 					          SelectedItem="{Binding SampleRate}"
 					          IsEnabled="{Binding !IsRecording}" />
 					<TextBlock Classes="rateHint" Text="Stop recording to change the rate."
-					           IsVisible="{Binding IsRecording}"
+					           IsVisible="{Binding ShowStopToChangeRateHint}"
 					           VerticalAlignment="Center" TextWrapping="Wrap"
 					           Foreground="{DynamicResource TextTertiary}" />
+					<!-- The rate the device runs at when the start lowered the one picked (#980), in the
+					     place of the hint above, so the row does not grow. Not in the status, because a
+					     landscape stream hides the status. One line in landscape (see the "rateNotice"
+					     styles): a second line there took the height of the traces (review of PR #1010). -->
+					<TextBlock x:Name="RateNoticeText" Classes="rateHint rateNotice"
+					           Text="{Binding RateNotice}"
+					           IsVisible="{Binding RateNotice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+					           VerticalAlignment="Center"
+					           Foreground="{DynamicResource StatusAmber}" />
 				</Grid>
 				</Grid>
 
