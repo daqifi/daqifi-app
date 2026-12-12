@@ -517,6 +517,9 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
                 tempLegendItemsList.Add(legendItem);
             }
 
+            TraceStyles.Apply(tempLegendItemsList.Select(item =>
+                (item.DeviceSerialNo, item.ChannelName, item.ActualSeries)));
+
             // Snapshot channel keys before the swap — after the swap, localPoints
             // becomes UI-owned and must not be accessed from this background thread.
             var channelKeys = localPoints.Keys.ToList();
@@ -715,6 +718,14 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             var minimapLine = _plotModelFactory.CreateMinimapSeries(color, downsampled);
             MinimapPlotModel.Series.Add(minimapLine);
             _minimapSeries[(deviceSerial, channelName)] = minimapLine;
+        }
+
+        foreach (var item in LegendItems)
+        {
+            if (_minimapSeries.TryGetValue((item.DeviceSerialNo, item.ChannelName), out var line))
+            {
+                line.Dashes = item.ActualSeries.Dashes;
+            }
         }
 
         // Set minimap axes from source data bounds (not auto-range, which

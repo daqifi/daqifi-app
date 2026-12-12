@@ -184,7 +184,7 @@
 
         <!-- Legend item dimming when the channel is hidden on the plot
              (upstream DataTriggers on the item VM's IsVisible). -->
-        <Style Selector="Border.legendStripe.channelHidden">
+        <Style Selector="Line.legendStripe.channelHidden">
             <Setter Property="Opacity" Value="0.25"/>
         </Style>
         <Style Selector="TextBlock.legendName.channelHidden">
@@ -883,15 +883,13 @@
 
                                             <!-- Color stripe (dims via channelHidden class
                                                  when the channel is hidden on the plot) -->
-                                            <Border Grid.Column="0"
-                                                    Width="3"
-                                                    Height="34"
-                                                    CornerRadius="1.5"
-                                                    Background="{Binding Channel.ChannelColorBrush}"
-                                                    Margin="0,0,10,0"
-                                                    VerticalAlignment="Center"
-                                                    Classes="legendStripe"
-                                                    Classes.channelHidden="{Binding !Channel.IsVisible}"/>
+                                            <Line Grid.Column="0" StartPoint="1.5,0" EndPoint="1.5,34"
+                                                  Width="3" Height="34" StrokeThickness="3"
+                                                  Stroke="{Binding Channel.ChannelColorBrush}"
+                                                  StrokeDashArray="{Binding TraceDashes}"
+                                                  Margin="0,0,10,0" VerticalAlignment="Center"
+                                                  Classes="legendStripe"
+                                                  Classes.channelHidden="{Binding !Channel.IsVisible}"/>
 
                                             <!-- Channel name, and the short device name only when
                                                  more than one device streams (issue #776). Both end

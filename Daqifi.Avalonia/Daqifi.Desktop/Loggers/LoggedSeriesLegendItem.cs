@@ -3,6 +3,7 @@
 // DO NOT manually delete the `// @port:` markers — they link symbols back to
 // the correspondence map.
 
+using Avalonia.Collections;
 using CommunityToolkit.Mvvm.ComponentModel;
 using OxyPlot;
 using OxyPlot.Series;
@@ -102,6 +103,8 @@ public partial class LoggedSeriesLegendItem : ObservableObject
 
     // @port: Daqifi.Desktop.Logger.LoggedSeriesLegendItem.ActualSeries
     public LineSeries ActualSeries { get; }
+
+    public AvaloniaList<double>? TraceDashes => TraceStyles.LegendDashes(ActualSeries);
     private readonly PlotModel _plotModel;
     private readonly DatabaseLogger? _databaseLogger;
 
