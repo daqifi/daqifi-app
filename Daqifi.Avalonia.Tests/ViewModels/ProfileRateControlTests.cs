@@ -360,6 +360,128 @@ public sealed class ProfileRateControlTests : IDisposable
     }
     #endregion
 
+    #region The edit drawer
+    /// <summary>
+    /// The real-phone report: a profile captured from a 22000 Hz board at 1000 Hz held its FREQ to
+    /// 1000 Hz in the editor, so a typed 22000 was saved as 1000. The new-profile form offers the
+    /// board maximum; the editor of a saved profile must offer it too while the board is connected.
+    /// </summary>
+    [Fact]
+    public void A_captured_profile_takes_the_board_maximum_in_the_editor()
+    {
+        var device = Connect("PROFILE-RATE-CAPTURE", maxHz: 22000, active: true);
+        device.StreamingFrequency = 1000;
+        var pane = Pane();
+        pane.NewProfileName = "Captured 22k";
+        pane.SaveCurrentSettingsCommand.Execute(null);
+
+        try
+        {
+            var entry = Assert.Single(Assert.Single(LoggingManager.Instance.SubscribedProfiles, p => p.Name == "Captured 22k").Devices);
+            pane.OpenEditDrawerCommand.Execute(LoggingManager.Instance.SubscribedProfiles.Single(p => p.Name == "Captured 22k"));
+
+            entry.SamplingFrequencyInput = 22000;
+
+            Assert.Equal(22000, entry.SamplingFrequency);
+            Assert.Equal(22000, entry.MaxSamplingFrequency);
+            Assert.Equal(13, entry.SamplingFrequencySliderMaximum);
+        }
+        finally
+        {
+            Unsubscribe("Captured 22k");
+        }
+    }
+
+    /// <summary>
+    /// The same limit for a profile made in the new-profile form at a low rate: on main it was
+    /// only the saved rate that raised the editor range, so a 100 Hz profile stopped at 1000 Hz.
+    /// </summary>
+    [Fact]
+    public void A_new_profile_saved_at_a_low_rate_takes_the_board_maximum_in_the_editor()
+    {
+        Connect("PROFILE-RATE-NEW-LOW", maxHz: 22000);
+        var pane = Pane();
+        pane.OpenNewDrawerCommand.Execute(null);
+        pane.NewProfileName = "New 100 Hz";
+        Item(pane, "PROFILE-RATE-NEW-LOW").IsSelected = true;
+        Item(pane, "PROFILE-RATE-NEW-LOW").ChannelItems[0].IsSelected = true;
+        pane.SaveNewProfileCommand.Execute(null);
+
+        try
+        {
+            var profile = Assert.Single(LoggingManager.Instance.SubscribedProfiles, p => p.Name == "New 100 Hz");
+            pane.OpenEditDrawerCommand.Execute(profile);
+
+            Assert.Single(profile.Devices).SamplingFrequencyInput = 22000;
+
+            Assert.Equal(22000, profile.Devices[0].SamplingFrequency);
+        }
+        finally
+        {
+            Unsubscribe("New 100 Hz");
+        }
+    }
+
+    /// <summary>
+    /// A board that connects while the editor is open raises the range too, as it widens the
+    /// new-profile form.
+    /// </summary>
+    [Fact]
+    public void A_board_that_connects_while_the_editor_is_open_raises_the_range()
+    {
+        var profile = new Profile
+        {
+            Name = "Board comes later",
+            ProfileId = Guid.NewGuid(),
+            Devices =
+            [
+                new ProfileDevice
+                {
+                    DeviceName = "PROFILE-RATE-LATE",
+                    DeviceSerialNo = "PROFILE-RATE-LATE",
+                    SamplingFrequency = 100,
+                    Channels = [new ProfileChannel { Name = "AI0", Type = "Analog", IsChannelActive = true }],
+                },
+            ],
+        };
+        var pane = Pane();
+        pane.MarshalToUiThread = static action => action();
+        pane.OpenEditDrawerCommand.Execute(profile);
+        var entry = profile.Devices[0];
+        Assert.Equal(ProfileDevice.DefaultMaxSamplingFrequency, entry.MaxSamplingFrequency);
+
+        Connect("PROFILE-RATE-LATE", maxHz: 22000);
+
+        Assert.Equal(22000, entry.MaxSamplingFrequency);
+    }
+
+    /// <summary>
+    /// The editor never lowers the range below the default or the saved rate: a slow board only
+    /// limits the stream when the profile is applied, as before.
+    /// </summary>
+    [Fact]
+    public void A_slow_board_does_not_lower_the_editor_range()
+    {
+        var device = Connect("PROFILE-RATE-SLOW-EDIT", maxHz: 50, active: true);
+        device.StreamingFrequency = 50;
+        var pane = Pane();
+        pane.NewProfileName = "Slow board";
+        pane.SaveCurrentSettingsCommand.Execute(null);
+
+        try
+        {
+            var profile = Assert.Single(LoggingManager.Instance.SubscribedProfiles, p => p.Name == "Slow board");
+            pane.OpenEditDrawerCommand.Execute(profile);
+
+            Assert.Equal(ProfileDevice.DefaultMaxSamplingFrequency, Assert.Single(profile.Devices).MaxSamplingFrequency);
+        }
+        finally
+        {
+            Unsubscribe("Slow board");
+        }
+    }
+    #endregion
+
     #region The views
     [Theory]
     [InlineData(DesktopProfilesView)]
@@ -404,14 +526,30 @@ public sealed class ProfileRateControlTests : IDisposable
         protected override void SendMessage(IOutboundMessage<string> message) { }
     }
 
-    private void Connect(string serial, int maxHz)
+    private BenchDevice Connect(string serial, int maxHz, bool active = false)
     {
         var device = new BenchDevice { Name = serial, DeviceSerialNo = serial };
         device.Metadata = device.Metadata with { Capabilities = new DeviceCapabilities { MaximumSampleRateHz = maxHz } };
-        // A profile needs a channel to be saved (#1002).
-        device.DataChannels.Add(new AnalogChannel(device, new CoreAnalogChannel(0)) { Name = "AI0" });
+        // A profile needs a channel to be saved (#1002); a capture needs one switched on.
+        device.DataChannels.Add(new SwitchedAnalogChannel(device, active) { Name = "AI0" });
         ConnectionManager.Instance.RegisterConnectedDevice(device);
         _registered.Add(device);
+        return device;
+    }
+
+    /// <summary>An analog input switched on or off as a test asks: Core 2.0 makes the real one read-only.</summary>
+    private sealed class SwitchedAnalogChannel(IStreamingDevice device, bool active)
+        : AnalogChannel(device, new CoreAnalogChannel(0))
+    {
+        public override bool IsActive => active;
+    }
+
+    private static void Unsubscribe(string name)
+    {
+        foreach (var profile in LoggingManager.Instance.SubscribedProfiles.Where(p => p.Name == name).ToList())
+        {
+            LoggingManager.Instance.UnsubscribeProfile(profile);
+        }
     }
     #endregion
 }
