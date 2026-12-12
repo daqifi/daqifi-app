@@ -59,6 +59,34 @@ public partial class LoggedDataPanePrototype : UserControl
         SessionList.AddHandler(KeyDownEvent, OnSessionListKeyDown, RoutingStrategies.Tunnel);
         SessionSearchBox.AddHandler(KeyDownEvent, OnSessionSearchKeyDown, RoutingStrategies.Tunnel);
 
+        SessionDrawer.AddHandler(KeyDownEvent, OnDrawerKeyDown, RoutingStrategies.Tunnel);
+        SessionDrawer.PropertyChanged += (_, e) =>
+        {
+            if (e.Property == IsVisibleProperty && IsLoaded)
+            {
+                // The row may have been filtered out by a rename by the time layout settles.
+                var opening = SessionDrawer.IsVisible;
+                var session = _nameBoxHost?.SelectedLoggingSession;
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (!IsEffectivelyVisible || opening != SessionDrawer.IsVisible || ConfirmOverlayHost.IsVisible)
+                    {
+                        return;
+                    }
+
+                    if (opening)
+                    {
+                        SessionNameTextBox.Focus();
+                        SessionNameTextBox.SelectAll();
+                    }
+                    else if (session is null || SessionList.ContainerFromItem(session)?.Focus(NavigationMethod.Tab) != true)
+                    {
+                        SessionSearchBox.Focus(NavigationMethod.Tab);
+                    }
+                }, DispatcherPriority.Loaded);
+            }
+        };
+
         // #771: a short plot area starts with the VISIBLE RANGE card closed. Not while no session
         // is open: the plot area is then only the empty state's height (#806), which says nothing
         // about the room a plot will get.
@@ -171,15 +199,15 @@ public partial class LoggedDataPanePrototype : UserControl
         }
 
         command.Execute(session);
+    }
 
-        if (e.Key == Key.F2)
+    private void OnDrawerKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape && _nameBoxHost is { IsLoggingSessionSettingsOpen: true } host
+            && SessionNameTextBox.ContextFlyout?.IsOpen != true && SessionNameTextBox.ContextMenu?.IsOpen != true)
         {
-            // After the drawer is shown: a hidden TextBox cannot take focus.
-            Dispatcher.UIThread.Post(() =>
-            {
-                SessionNameTextBox.Focus();
-                SessionNameTextBox.SelectAll();
-            }, DispatcherPriority.Loaded);
+            e.Handled = true;
+            host.CloseLoggedSessionSettingsCommand.Execute(null);
         }
     }
 
@@ -315,6 +343,11 @@ public partial class LoggedDataPanePrototype : UserControl
         // from the box when the drawer hides, so LostFocus ends that edit (measured, #681).
         if (e.PropertyName == nameof(DaqifiViewModel.SelectedLoggingSession))
         {
+            if (_nameBoxHost is { IsLoggingSessionSettingsOpen: true, SelectedLoggingSession: null } host)
+            {
+                host.CloseLoggedSessionSettingsCommand.Execute(null);
+            }
+
             ShowSessionName();
         }
     }
