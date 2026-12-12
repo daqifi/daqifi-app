@@ -11,19 +11,22 @@
         Topmost="True"
         Background="Transparent"
         TransparencyLevelHint="Transparent">
-    <!-- The upstream WPF SplashScreen("Images/DAQiFi.png") shows the logo alone, at the image's
-         own size, straight over the desktop. Its lettering is near-black, so on a dark wallpaper
-         it could not be read (#854). The logo now sits on a solid Surface panel, the same look
-         as MigrationStatusWindow, with the light-lettered variant: it reads the same on any
-         wallpaper. The window is still 824 x 498; it is transparent only at the rounded corners. -->
-    <Border Background="{StaticResource Surface}"
-            BorderBrush="{StaticResource BorderDim}"
-            BorderThickness="1"
-            CornerRadius="12"
-            Padding="23">
-        <Image Source="avares://Daqifi.Avalonia/Daqifi.Desktop/Images/DAQiFi-light.png"
-               Width="776"
-               Height="450"
-               RenderOptions.BitmapInterpolationMode="HighQuality" />
-    </Border>
+    <!-- The upstream WPF SplashScreen("Images/DAQiFi.png"): the logo alone, at the image's own
+         size, straight over the desktop. Keep it floating: 4.0.2 put it on a solid Surface panel
+         (#854), and the owner had that reverted.
+         The near-black lettering gets a tight light rim, which outlines it on a dark wallpaper and
+         disappears on a light one; the margin keeps the rim from clipping. Before showing,
+         MatchBackdrop measures the desktop under the window: on a dark one it swaps in the
+         light-lettered logo with a dark rim. This markup is the light-desktop look, and the look
+         whenever the desktop cannot be measured. -->
+    <Image x:Name="Logo"
+           Source="avares://Daqifi.Avalonia/Daqifi.Desktop/Images/DAQiFi.png"
+           Width="776"
+           Height="450"
+           Margin="24"
+           RenderOptions.BitmapInterpolationMode="HighQuality">
+        <Image.Effect>
+            <DropShadowEffect OffsetX="0" OffsetY="0" BlurRadius="4" Color="#C9D1DA" Opacity="0.85" />
+        </Image.Effect>
+    </Image>
 </Window>

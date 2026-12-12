@@ -573,6 +573,7 @@ public static class App
         try
         {
             SplashScreen = new SplashWindow();
+            MatchSplashToBackdrop(SplashScreen);
             SplashScreen.ShowAndWaitForPaint();
         }
         catch (Exception ex)
@@ -584,6 +585,30 @@ public static class App
         finally
         {
             desktop.ShutdownMode = shutdownMode;
+        }
+    }
+
+    /// <summary>
+    /// Lets the splash pick its logo for the desktop under it. A failure keeps the default logo:
+    /// it never costs the splash.
+    /// </summary>
+    private static void MatchSplashToBackdrop(SplashWindow splash)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        try
+        {
+            var luminance = splash.MatchBackdrop();
+            AppLogger.Instance.AddBreadcrumb("app", luminance is { } value
+                ? FormattableString.Invariant($"Splash backdrop luminance {value:0.000}")
+                : "Splash backdrop could not be measured");
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Instance.Warning(ex, "Could not measure the splash backdrop");
         }
     }
 

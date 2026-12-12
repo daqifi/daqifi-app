@@ -5,13 +5,16 @@ using Xunit;
 namespace Daqifi.Avalonia.Tests.Views;
 
 /// <summary>
-/// The desktop logo windows show the light-lettered logo (#854).
+/// Each desktop logo window shows a logo that reads on what is behind it (#854).
 ///
 /// <para>
-/// <c>Images/DAQiFi.png</c> has near-black "DAQIFI" lettering. The splash and the migration window
-/// draw on the dark <c>Surface</c>, where that lettering cannot be read. Neither window is in the
-/// capture sweep, so a dark logo put back on either would show in no baseline; these tests name it.
-/// <c>Images/DAQiFi-light.png</c> is made from <c>DAQiFi.png</c> by <c>tools/logo/make_light_logo.py</c>.
+/// <c>Images/DAQiFi.png</c> has near-black "DAQIFI" lettering. The migration window draws on the dark
+/// <c>Surface</c>, where that lettering cannot be read, so it shows <c>Images/DAQiFi-light.png</c>
+/// (made from <c>DAQiFi.png</c> by <c>tools/logo/make_light_logo.py</c>). The splash is transparent
+/// and draws over the user's desktop: its markup shows the original logo with a tight light rim,
+/// and on a dark desktop <c>SplashWindow.MatchBackdrop</c> swaps in the light-lettered logo with a
+/// dark rim. Neither window is in the capture sweep, so a change
+/// to either would show in no baseline; these tests name it.
 /// </para>
 ///
 /// <para>
@@ -24,23 +27,55 @@ public class LogoOnDarkSurfaceTests
     private const string AvaloniaNamespace = "https://github.com/avaloniaui";
     private const string ImagesDirectory = "Daqifi.Avalonia/Daqifi.Desktop/Images";
     private const string LightLogo = "avares://Daqifi.Avalonia/Daqifi.Desktop/Images/DAQiFi-light.png";
+    private const string DarkLogo = "avares://Daqifi.Avalonia/Daqifi.Desktop/Images/DAQiFi.png";
+    private const string SplashView = "Daqifi.Avalonia/Daqifi.Desktop/View/SplashWindow.axaml";
 
-    [Theory]
-    [InlineData("Daqifi.Avalonia/Daqifi.Desktop/View/SplashWindow.axaml")]
-    [InlineData("Daqifi.Avalonia/Daqifi.Desktop/View/MigrationStatusWindow.axaml")]
-    public void The_logo_window_shows_the_light_lettered_logo(string view)
+    [Fact]
+    public void The_migration_window_shows_the_light_lettered_logo()
     {
-        var sources = ImageSources(Path.Combine(BindingFacts.RepoRoot(), view));
+        var sources = ImageSources(Path.Combine(BindingFacts.RepoRoot(), "Daqifi.Avalonia/Daqifi.Desktop/View/MigrationStatusWindow.axaml"));
 
         Assert.Equal([LightLogo], sources);
     }
 
     /// <summary>
-    /// The app's visual system is dark-only (see <c>Resources/DesignTokens.axaml</c>), so no view has
-    /// a light surface for the near-black lettering.
+    /// The splash is the logo alone over the desktop, as upstream's WPF splash: a transparent
+    /// window, no panel, and a tight light rim that outlines the near-black lettering. The image is
+    /// named, because <c>MatchBackdrop</c> swaps its source and rim on a dark desktop.
     /// </summary>
     [Fact]
-    public void No_view_shows_the_dark_lettered_logo()
+    public void The_splash_floats_the_outlined_logo_over_the_desktop()
+    {
+        var document = XDocument.Load(Path.Combine(BindingFacts.RepoRoot(), SplashView));
+        var window = document.Root!;
+        var image = Assert.Single(window.Elements());
+
+        Assert.Equal("Transparent", window.Attribute("Background")?.Value);
+        Assert.Equal(XName.Get("Image", AvaloniaNamespace), image.Name);
+        Assert.Equal(DarkLogo, image.Attribute("Source")?.Value);
+        Assert.Equal("Logo", image.Attribute(XName.Get("Name", "http://schemas.microsoft.com/winfx/2006/xaml"))?.Value);
+
+        var rim = Assert.Single(image.Descendants(XName.Get("DropShadowEffect", AvaloniaNamespace)));
+        Assert.Equal("#C9D1DA", rim.Attribute("Color")?.Value);
+        Assert.Equal("4", rim.Attribute("BlurRadius")?.Value);
+        Assert.Equal("0.85", rim.Attribute("Opacity")?.Value);
+    }
+
+    /// <summary>On a dark desktop the splash swaps in the light-lettered logo, so it must exist.</summary>
+    [Fact]
+    public void The_splash_swaps_in_the_light_lettered_logo()
+    {
+        Assert.Equal(LightLogo, Daqifi.Desktop.View.SplashWindow.LIGHT_LETTERED_LOGO);
+        Assert.True(File.Exists(Path.Combine(BindingFacts.RepoRoot(), ImagesDirectory, "DAQiFi-light.png")));
+    }
+
+    /// <summary>
+    /// The app's visual system is dark-only (see <c>Resources/DesignTokens.axaml</c>), so no view has
+    /// a light surface for the near-black lettering. Only the splash, which draws over the wallpaper
+    /// with its own outline, shows it.
+    /// </summary>
+    [Fact]
+    public void Only_the_splash_shows_the_dark_lettered_logo()
     {
         var root = BindingFacts.RepoRoot();
         var offenders = new List<string>();
@@ -55,7 +90,7 @@ public class LogoOnDarkSurfaceTests
             }
 
             fileCount++;
-            if (ImageSources(path).Any(s => s.EndsWith("/Images/DAQiFi.png", StringComparison.OrdinalIgnoreCase)))
+            if (relative != SplashView && ImageSources(path).Any(s => s.EndsWith("/Images/DAQiFi.png", StringComparison.OrdinalIgnoreCase)))
             {
                 offenders.Add(relative);
             }
