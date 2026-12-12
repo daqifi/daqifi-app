@@ -146,10 +146,24 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     /// <summary>Runs the bound-collection mutation on the UI thread; completes once it has run.</summary>
     private readonly Func<Action, Task> _invokeOnUiAsync;
 
+    /// <summary>
+    /// The phone's one gate (<see cref="SessionStoreGate.Phone"/>), which the recording start and the
+    /// DEVICE LOGS imports claim too. A delete holds it for the one-time rewrite (#1039).
+    /// </summary>
+    private readonly SessionStoreGate _sessionStore;
+
+    /// <summary>
+    /// The one-time rewrite of <see cref="GiveBackStorage"/>. A seam only so that a test can make a
+    /// request while the rewrite runs; the app always uses the repository's own switch.
+    /// </summary>
+    internal Func<SessionDataRepository, bool> SwitchToIncrementalVacuum { get; set; } =
+        static repo => repo.EnableIncrementalVacuum();
+
     public LoggedSessionsMobileViewModel()
         : this(
             static () => LoggingManager.Instance.GetLoggingSessionsSnapshot(),
-            static action => Dispatcher.UIThread.InvokeAsync(action).GetTask())
+            static action => Dispatcher.UIThread.InvokeAsync(action).GetTask(),
+            SessionStoreGate.Phone)
     {
     }
 
@@ -161,10 +175,12 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     /// </summary>
     internal LoggedSessionsMobileViewModel(
         Func<IReadOnlyList<LoggingSession>> loadSnapshot,
-        Func<Action, Task> invokeOnUiAsync)
+        Func<Action, Task> invokeOnUiAsync,
+        SessionStoreGate? sessionStore = null)
     {
         _loadSnapshot = loadSnapshot;
         _invokeOnUiAsync = invokeOnUiAsync;
+        _sessionStore = sessionStore ?? new SessionStoreGate();
         // Fire-and-forget: Reload hydrates off the UI thread and handles its own
         // errors, so there is nothing to await at construction.
         _ = Reload();
@@ -634,14 +650,10 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         BusyMessage = "Deleting…";
         try
         {
-            // The delete gives its space back to the phone when the database uses incremental
-            // auto-vacuum (#1039). An older database switches here, once: that rewrites the file, so
-            // not while logging writes or a stopped session is saved. A later delete tries again.
-            var maySwitch = WhyLoggingBlocksDeleteAll() is null;
             await Task.Run(() =>
             {
                 repo.DeleteSession(session);
-                if (maySwitch) { repo.EnableIncrementalVacuum(); }
+                GiveBackStorage(repo);
             });
             RemoveListed(session.ID);
             StatusMessage = "Session deleted.";
@@ -665,6 +677,29 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         {
             IsBusy = false;
         }
+    }
+
+    /// <summary>
+    /// After a committed delete: switches a database from before #1039 to incremental auto-vacuum,
+    /// so that this delete and every later one give their space back to the phone. Once the database
+    /// uses it, each delete gives back its own pages, and this does nothing. Off the UI thread.
+    /// </summary>
+    /// <remarks>
+    /// The switch rewrites the whole file, so no writer may run beside it. The store is claimed
+    /// first, so no recording can start and no import can begin until the rewrite ends; then the
+    /// state is read again, because a recording or the save after a stop can have begun while the
+    /// delete ran. When something writes, this does nothing, and a later delete tries again. The
+    /// delete itself is already committed, so this never makes it fail.
+    /// </remarks>
+    private void GiveBackStorage(SessionDataRepository repo)
+    {
+        using var store = _sessionStore.TryBeginPurge();
+        if (store is null || WhyLoggingBlocksDeleteAll() is not null)
+        {
+            return;
+        }
+
+        SwitchToIncrementalVacuum(repo);
     }
 
     /// <summary>Refuses a one-session delete while logging is active, saying why on the status line.</summary>
@@ -747,10 +782,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
                     }
                     catch (Exception ex) { _appLogger.Error(ex, $"Mobile: delete-all failed for session {session.ID}"); }
                 }
-
-                // Gives the space back to the phone (#1039); see DeleteSession. Logging and a save
-                // were refused above, so nothing writes beside the rewrite.
-                repo.EnableIncrementalVacuum();
+                GiveBackStorage(repo);
                 return succeeded;
             });
 

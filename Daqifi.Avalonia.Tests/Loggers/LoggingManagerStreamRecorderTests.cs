@@ -71,6 +71,31 @@ public sealed class LoggingManagerStreamRecorderTests : IDisposable
             Type = ChannelType.Analog,
         });
 
+    /// <summary>
+    /// #1039, Codex review of #1042: while a delete rewrites the database, a start must not open a
+    /// session, because the session row would wait for that SQLite writer on the UI thread. It
+    /// refuses and says why. When the delete ends, a start works, and its session holds the store
+    /// only while it opens, so a later delete sees the recording instead.
+    /// </summary>
+    [Fact]
+    public async Task A_start_during_a_delete_rewrite_is_refused_and_a_later_start_works()
+    {
+        var gate = new SessionStoreGate();
+        var recorder = new LoggingManagerStreamRecorder(() => _manager, () => _contexts, _ => _writer, TimeSpan.FromSeconds(5), gate);
+
+        using (var rewrite = gate.TryBeginPurge())
+        {
+            Assert.NotNull(rewrite);
+            Assert.Equal(LoggingManagerStreamRecorder.WaitsForDeleteMessage, recorder.Start([_channel]));
+            Assert.False(_manager.Active);
+        }
+
+        Assert.Null(recorder.Start([_channel]));
+        Assert.True(_manager.Active);
+        Assert.False(gate.IsImportRunning, "The open recording must not keep the store claimed.");
+        await recorder.StopAsync().WaitAsync(TimeSpan.FromSeconds(20));
+    }
+
     [Fact]
     public async Task Stop_is_not_confirmed_until_the_paused_writer_commits_the_samples()
     {

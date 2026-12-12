@@ -1,7 +1,9 @@
 using System.Reflection;
 using Daqifi.Avalonia.Tests.Loggers;
+using Daqifi.Avalonia.Views;
 using Daqifi.Avalonia.Views.Mobile;
 using Daqifi.Desktop.Logger;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
 
@@ -112,10 +114,98 @@ public sealed class MobileDeleteGivesStorageBackTests : IDisposable
         Assert.Equal(saving ? 0L : 2L, StorageTestData.AutoVacuum(DatabasePath));
     }
 
-    /// <summary>The real APP LOGS view model over the test's SQLite file, with its first load finished.</summary>
-    private async Task<LoggedSessionsMobileViewModel> OpenAsync()
+    /// <summary>
+    /// Codex review of #1042: a save that begins while the delete runs (the user stops a recording on
+    /// Live Graph while "Deleting…" is up) must stop the rewrite. The gate was read before the delete,
+    /// so the rewrite ran beside the save. Another connection holds the write lock, so the delete waits
+    /// until the save has begun. The delete still counts as done.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ASaveThatBeginsDuringTheDelete_StopsTheRewrite(bool deleteAll)
     {
-        var appLogs = await _ui.Get(() => new LoggedSessionsMobileViewModel(ReadStored, _ui.Run));
+        StorageTestData.StoreSession(DatabasePath, id: 1, samples: 1_000);
+        StorageTestData.StoreSession(DatabasePath, id: 2, samples: 1_000);
+        var appLogs = await OpenAsync();
+        var target = await _ui.Get(() => appLogs.Sessions.Single(s => s.ID == 2));
+        var counter = typeof(LoggingManager).GetField("_sessionsBeingSaved", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var before = (int)counter.GetValue(LoggingManager.Instance)!;
+        try
+        {
+            var writer = new SqliteConnection(TestDatabase.ConnectionString(DatabasePath));
+            writer.Open();
+            using (var begin = writer.CreateCommand())
+            {
+                begin.CommandText = "BEGIN IMMEDIATE;";
+                begin.ExecuteNonQuery();
+            }
+
+            var delete = await _ui.Get(() => deleteAll
+                ? appLogs.DeleteAllCommand.ExecuteAsync(null)
+                : appLogs.DeleteSessionCommand.ExecuteAsync(target));
+            await WaitUntilAsync(() => appLogs.ConfirmOverlay.IsOpen, "the confirm never opened");
+            await _ui.Run(() => appLogs.ConfirmOverlay.AffirmativeCommand.Execute(null));
+            await WaitUntilAsync(() => appLogs.IsBusy, "the delete never started");
+
+            // The save of a stopped recording begins now, while the delete waits for the lock.
+            counter.SetValue(LoggingManager.Instance, before + 1);
+            writer.Dispose();
+            await delete.WaitAsync(Timeout);
+        }
+        finally
+        {
+            counter.SetValue(LoggingManager.Instance, before);
+        }
+
+        Assert.Equal(deleteAll ? "Deleted 2 sessions." : "Session deleted.", await _ui.Get(() => appLogs.StatusMessage));
+        Assert.Equal(deleteAll ? 0L : 1L, StorageTestData.Scalar(DatabasePath, "SELECT COUNT(*) FROM Sessions"));
+        Assert.Equal(0L, StorageTestData.AutoVacuum(DatabasePath));
+    }
+
+    /// <summary>
+    /// Codex review of #1042: while the rewrite runs, a recording request must not start a writer. The
+    /// phone's recorder claims the same gate, and it refuses with a sentence that says why. After the
+    /// rewrite, the gate is free again.
+    /// </summary>
+    [Fact]
+    public async Task ARecordingRequestDuringTheRewrite_IsRefusedAndSaysWhy()
+    {
+        StorageTestData.StoreSession(DatabasePath, id: 1, samples: 1_000);
+        StorageTestData.StoreSession(DatabasePath, id: 2, samples: 1_000);
+        var gate = new SessionStoreGate();
+        var appLogs = await OpenAsync(gate);
+        var target = await _ui.Get(() => appLogs.Sessions.Single(s => s.ID == 2));
+
+        // The recorder refuses before it touches the manager or the database, so these never run.
+        var recorder = new LoggingManagerStreamRecorder(
+            () => throw new InvalidOperationException("the refused start reached the manager"),
+            () => throw new InvalidOperationException("the refused start reached the database"),
+            _ => throw new InvalidOperationException("the refused start made a writer"),
+            TimeSpan.Zero,
+            gate);
+        string? duringRewrite = "the rewrite never ran";
+        appLogs.SwitchToIncrementalVacuum = repo =>
+        {
+            duringRewrite = recorder.Start([]);
+            return repo.EnableIncrementalVacuum();
+        };
+
+        var delete = await _ui.Get(() => appLogs.DeleteSessionCommand.ExecuteAsync(target));
+        await WaitUntilAsync(() => appLogs.ConfirmOverlay.IsOpen, "the confirm never opened");
+        await _ui.Run(() => appLogs.ConfirmOverlay.AffirmativeCommand.Execute(null));
+        await delete.WaitAsync(Timeout);
+
+        Assert.Equal(LoggingManagerStreamRecorder.WaitsForDeleteMessage, duringRewrite);
+        Assert.Equal(2L, StorageTestData.AutoVacuum(DatabasePath));
+        using var afterwards = gate.TryBeginImport();
+        Assert.NotNull(afterwards);
+    }
+
+    /// <summary>The real APP LOGS view model over the test's SQLite file, with its first load finished.</summary>
+    private async Task<LoggedSessionsMobileViewModel> OpenAsync(SessionStoreGate? gate = null)
+    {
+        var appLogs = await _ui.Get(() => new LoggedSessionsMobileViewModel(ReadStored, _ui.Run, gate));
         typeof(LoggedSessionsMobileViewModel)
             .GetField("_repository", BindingFlags.Instance | BindingFlags.NonPublic)!
             .SetValue(appLogs, new SessionDataRepository(TestDatabase.Contexts(DatabasePath), new RecordingAppLogger()));

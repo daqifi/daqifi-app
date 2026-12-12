@@ -10,6 +10,8 @@ namespace Daqifi.Desktop.Logger;
 /// ends is deleted with it (#682 review).
 /// </summary>
 /// <remarks>
+/// <para>The rewrite that switches the database to incremental auto-vacuum after a delete claims
+/// the store as the purge does (#1039): it rewrites the file, so no writer may start during it.</para>
 /// <para>A recording start claims an import too, while it saves its session row on another thread
 /// (review of #914): a purge in that time would delete the row the recording then records into.</para>
 /// <para>Every import entry point claims an import before it writes, and the purge claims the store
@@ -22,8 +24,18 @@ namespace Daqifi.Desktop.Logger;
 /// </remarks>
 public sealed class SessionStoreGate
 {
-    /// <summary>What an import that DELETE ALL holds back tells the user.</summary>
-    public const string WaitForDeleteAll = "Wait for DELETE ALL to finish, then import again.";
+    /// <summary>
+    /// What an import that a delete holds back tells the user: DELETE ALL, or the one-time rewrite
+    /// that gives back the storage after a delete (#1039).
+    /// </summary>
+    public const string WaitForDeleteAll = "Wait for the delete to finish, then import again.";
+
+    /// <summary>
+    /// The phone's one gate (#1039). The phone has no shell view model that lives as long as the
+    /// process, so the APP LOGS delete, the DEVICE LOGS imports and the recording start all use this
+    /// instance. The desktop uses the gate of its <c>DaqifiViewModel</c>.
+    /// </summary>
+    public static SessionStoreGate Phone { get; } = new();
 
     private readonly Lock _sync = new();
     private int _imports;

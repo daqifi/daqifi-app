@@ -85,6 +85,14 @@ internal sealed class LoggingManagerStreamRecorder : IMobileStreamRecorder
     private readonly Func<IDbContextFactory<LoggingContext>> _contexts;
     private readonly Func<IDbContextFactory<LoggingContext>, DatabaseLogger> _createLogger;
     private readonly TimeSpan _commitWait;
+    private readonly SessionStoreGate _sessionStore;
+
+    /// <summary>
+    /// What a start says while a delete rewrites the database to give back its storage (#1039).
+    /// </summary>
+    internal const string WaitsForDeleteMessage =
+        "Recording could not start: the phone is still freeing the storage of a delete. Nothing was "
+        + "streamed. Wait for the delete to finish, then try again.";
 
     /// <summary>The app's recorder, over the process-wide manager and database.</summary>
     public LoggingManagerStreamRecorder()
@@ -92,7 +100,8 @@ internal sealed class LoggingManagerStreamRecorder : IMobileStreamRecorder
             static () => LoggingManager.Instance,
             static () => Daqifi.Desktop.App.ServiceProvider.GetRequiredService<IDbContextFactory<LoggingContext>>(),
             static contexts => new DatabaseLogger(contexts),
-            TimeSpan.FromSeconds(15))
+            TimeSpan.FromSeconds(15),
+            SessionStoreGate.Phone)
     {
     }
 
@@ -103,16 +112,28 @@ internal sealed class LoggingManagerStreamRecorder : IMobileStreamRecorder
         Func<LoggingManager> manager,
         Func<IDbContextFactory<LoggingContext>> contexts,
         Func<IDbContextFactory<LoggingContext>, DatabaseLogger> createLogger,
-        TimeSpan commitWait)
+        TimeSpan commitWait,
+        SessionStoreGate? sessionStore = null)
     {
         _manager = manager;
         _contexts = contexts;
         _createLogger = createLogger;
         _commitWait = commitWait;
+        _sessionStore = sessionStore ?? new SessionStoreGate();
     }
 
     public string? Start(IReadOnlyList<IChannel> channels)
     {
+        // The session row is saved below, on this thread. A delete that rewrites the database holds
+        // the store (#1039); waiting for that SQLite writer here would stall the UI, so the start
+        // refuses instead. The claim ends when the session is open: from then on Active is true, and
+        // a delete sees the recording and does not rewrite.
+        using var store = _sessionStore.TryBeginImport();
+        if (store is null)
+        {
+            return WaitsForDeleteMessage;
+        }
+
         try
         {
             var manager = _manager();
