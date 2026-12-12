@@ -48,12 +48,16 @@ internal sealed class AndroidFileSharer(Context context) : IFileSharer
         var uri = FileProvider.GetUriForFile(_context, Authority, new Java.IO.File(path))
                   ?? throw new IOException($"no content URI for {path}");
 
-        var send = new Intent(Intent.ActionSend);
-        send.SetType(mimeType);
+        var spec = AndroidShareIntentSpec.For(path, mimeType);
+        var send = new Intent(spec.Action);
+        send.SetType(spec.MimeType);
         send.PutExtra(Intent.ExtraStream, uri);
-        send.PutExtra(Intent.ExtraSubject, Path.GetFileNameWithoutExtension(path));
-        send.ClipData = ClipData.NewRawUri(Path.GetFileName(path), uri);
-        send.AddFlags(ActivityFlags.GrantReadUriPermission);
+        send.PutExtra(Intent.ExtraSubject, spec.Subject);
+        // The file's own type, not ClipData.NewRawUri's text/uri-list: see AndroidShareIntentSpec.
+        send.ClipData = new ClipData(
+            new ClipDescription(spec.ClipLabel, spec.ClipMimeTypes.ToArray()),
+            new ClipData.Item(uri));
+        send.AddFlags((ActivityFlags)spec.Flags);
 
         var chooser = Intent.CreateChooser(send, (string?)null)
                       ?? throw new InvalidOperationException("Android made no share chooser");
