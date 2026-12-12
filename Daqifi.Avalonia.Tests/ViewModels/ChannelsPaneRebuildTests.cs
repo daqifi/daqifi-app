@@ -430,9 +430,11 @@ internal sealed class PaneTestChannel : AbstractChannel
 
     public override bool IsPwmCapable => IsDigital;
 
+    internal int PwmWrites { get; private set; }
+
     public override bool IsPwmEnabled
     {
         get => PwmOn;
-        set { }
+        set => PwmWrites++;
     }
 }

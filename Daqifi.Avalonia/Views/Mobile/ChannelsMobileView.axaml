@@ -526,7 +526,8 @@
                                HorizontalAlignment="Stretch"
                                HorizontalContentAlignment="Center"
                                AutomationProperties.AutomationId="DirectionInputRadio"
-                               IsChecked="{Binding !SelectedChannel.IsOutput}" />
+                               IsEnabled="{Binding !IsInputModeLocked}"
+                               IsChecked="{Binding !SelectedPinIsOutput}" />
                   <RadioButton Grid.Column="1"
                                GroupName="direction"
                                Content="OUTPUT"
@@ -534,9 +535,14 @@
                                HorizontalAlignment="Stretch"
                                HorizontalContentAlignment="Center"
                                AutomationProperties.AutomationId="DirectionOutputRadio"
-                               IsChecked="{Binding SelectedChannel.IsOutput}" />
+                               IsEnabled="{Binding !IsInputModeLocked}"
+                               IsChecked="{Binding SelectedPinIsOutput}" />
                 </Grid>
               </Border>
+              <TextBlock Classes="caption" TextWrapping="Wrap"
+                         IsVisible="{Binding IsInputModeLocked}"
+                         Foreground="{DynamicResource StatusAmber}"
+                         Text="{Binding InputModeHint}" />
               <TextBlock Classes="caption"
                          Text="Pin numbers are firmware DIO indices — the numbering SCPI and streamed data use. Board terminal labels may differ." />
             </StackPanel>
@@ -580,7 +586,8 @@
               <TextBlock Grid.Column="0" Text="PWM OUTPUT" Classes="sectionLabel" />
               <ToggleButton Grid.Column="1"
                             AutomationProperties.AutomationId="PwmModeToggle"
-                            IsChecked="{Binding SelectedChannel.IsPwmEnabled}"
+                            IsEnabled="{Binding !IsInputModeLocked}"
+                            IsChecked="{Binding SelectedPinUsesPwm}"
                             VerticalAlignment="Center" />
             </Grid>
             <Grid ColumnDefinitions="*,Auto">
