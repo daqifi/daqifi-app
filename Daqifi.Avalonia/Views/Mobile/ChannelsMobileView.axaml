@@ -65,6 +65,11 @@
       <Setter Property="BorderThickness" Value="2" />
       <Setter Property="Padding" Value="0" />
     </Style>
+    <!-- The button stays disabled while recording. Fluent otherwise puts a translucent
+         white rectangle over the tile, making the label and swatch outline hard to read. -->
+    <Style Selector="Button.tileSelection:disabled /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
   </UserControl.Styles>
 
   <UserControl.Resources>
@@ -95,7 +100,7 @@
                   CornerRadius="2,0,0,2" />
 
           <!-- Tap anywhere on the tile body to activate/deactivate the channel. -->
-          <Button Grid.Column="1"
+          <Button Grid.Column="1" Classes="tileSelection"
                   Background="Transparent"
                   BorderThickness="0"
                   Padding="14,10"
@@ -149,11 +154,11 @@
                 <TextBlock Text="{Binding FooterLabel}"
                            FontSize="{DynamicResource FontSizeSmall}"
                            FontWeight="SemiBold"
-                           Foreground="{DynamicResource TextSecondary}" />
+                           Foreground="{DynamicResource TextPrimary}" />
                 <TextBlock Text="{Binding DeviceName}"
                            IsVisible="{Binding ShowDeviceLabel}"
                            FontSize="{DynamicResource FontSizeSmall}"
-                           Foreground="{DynamicResource TextSecondary}" />
+                           Foreground="{DynamicResource TextPrimary}" />
               </StackPanel>
             </StackPanel>
           </Button>
