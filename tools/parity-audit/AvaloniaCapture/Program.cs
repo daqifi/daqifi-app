@@ -34,7 +34,7 @@ using Daqifi.Desktop.ViewModels;
 // Usage:  AvaloniaCapture <output-dir>
 // The output dir receives desktop-*.png, mobile-*.png and dialog-*.png. See ../README.md.
 
-internal static class AvaloniaCapture
+internal static partial class AvaloniaCapture
 {
     private static string _outDir = "";
     private static bool _failed;   // any [FAIL] → non-zero exit so run.sh aborts the pipeline
@@ -920,6 +920,8 @@ internal static class AvaloniaCapture
         // Last in the mobile phase: it leaves the Storage pane on DEVICE LOGS, and no mobile
         // screen is captured after it.
         CheckDeviceLogsConnectGoesToLiveGraph(mobile);
+        // In its own window, with its own view-model: see ChannelSettingsInView.cs (#1022).
+        CheckChannelSettingsInView();
     }
 
     // ---- Mobile: DEVICE LOGS with no device shows one way to connect, and it works (#819) ----
