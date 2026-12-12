@@ -778,15 +778,21 @@
                                         <RadioButton Grid.Column="0"
                                                      Content="INPUT"
                                                      AutomationProperties.AutomationId="DirectionInputRadio"
-                                                     IsChecked="{Binding !SelectedChannel.IsOutput}"
+                                                     IsEnabled="{Binding !IsInputModeLocked}"
+                                                     IsChecked="{Binding !SelectedPinIsOutput}"
                                                      Theme="{StaticResource SegmentedToggle}"/>
                                         <RadioButton Grid.Column="1"
                                                      Content="OUTPUT"
                                                      AutomationProperties.AutomationId="DirectionOutputRadio"
-                                                     IsChecked="{Binding SelectedChannel.IsOutput}"
+                                                     IsEnabled="{Binding !IsInputModeLocked}"
+                                                     IsChecked="{Binding SelectedPinIsOutput}"
                                                      Theme="{StaticResource SegmentedToggle}"/>
                                     </Grid>
                                 </Border>
+                                <TextBlock IsVisible="{Binding IsInputModeLocked}"
+                                           FontSize="11" TextWrapping="Wrap" Margin="0,8,0,0"
+                                           Foreground="{DynamicResource StatusAmber}"
+                                           Text="{Binding InputModeHint}"/>
                                 <TextBlock FontSize="10"
                                            Foreground="{DynamicResource TextTertiary}"
                                            TextWrapping="Wrap"
@@ -834,7 +840,8 @@
                                                Classes="sectionLabel"
                                                VerticalAlignment="Center"/>
                                     <ToggleButton AutomationProperties.Name="PWM output" AutomationProperties.AutomationId="PwmModeToggle"
-                                                  IsChecked="{Binding SelectedChannel.IsPwmEnabled}"
+                                                  IsEnabled="{Binding !IsInputModeLocked}"
+                                                  IsChecked="{Binding SelectedPinUsesPwm}"
                                                   Theme="{StaticResource DarkToggleSwitch}"
                                                   HorizontalAlignment="Right"
                                                   VerticalAlignment="Center"
