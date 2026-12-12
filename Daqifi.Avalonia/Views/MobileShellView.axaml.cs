@@ -59,6 +59,14 @@ public partial class MobileShellView : UserControl
     public MobileShellView()
     {
         InitializeComponent();
+        if (OperatingSystem.IsIOS())
+        {
+            // The decimal pad follows the active keyboard, which can use a comma even
+            // when the app language is English. Translate the key before TextBox inserts
+            // it so the caret and the bound address both see the period (#1096).
+            ManualIpBox.AddHandler(TextInputEvent, OnAddressTextInput, RoutingStrategies.Tunnel);
+        }
+
         // Resolved by AppVersion, which is also what the Sentry release is now built from (#126),
         // so the version a user reads off this screen and the version a crash report is tagged
         // with cannot disagree.
@@ -277,6 +285,12 @@ public partial class MobileShellView : UserControl
         // No text box has the focus after this, so the phone closes its keyboard.
         TopLevel.GetTopLevel(this)?.FocusManager?.Focus(null);
         if (ViewModel.ManualConnectCommand.CanExecute(null)) { ViewModel.ManualConnectCommand.Execute(null); }
+    }
+
+    internal static void OnAddressTextInput(object? sender, TextInputEventArgs e)
+    {
+        // Only a single separator key. Never rewrite an address pasted as a whole (#1051).
+        if (e.Text == ",") { e.Text = "."; }
     }
 
     /// <summary>

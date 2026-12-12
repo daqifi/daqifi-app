@@ -673,7 +673,7 @@
 							<ColumnDefinition Width="*" MaxWidth="380" />
 							<ColumnDefinition Width="Auto" />
 						</Grid.ColumnDefinitions>
-						<!-- Number pad for the address and the port (#589): Number is the pad that has the dot.
+						<!-- Number pad for the address and the port (#589): iOS can send a comma for the dot (#1096).
 						     Enter (the keyboard's Go key, where it has one) connects and closes the keyboard. -->
 						<TextBox x:Name="ManualIpBox" Grid.Column="0" Text="{Binding ManualIp}"
 						         TextInputOptions.ContentType="Number"
