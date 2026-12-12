@@ -4,6 +4,8 @@ using Avalonia.Automation;
 using Avalonia.Automation.Peers;
 using Avalonia.Automation.Provider;
 using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Input;
 using Avalonia.VisualTree;
 using Daqifi.Avalonia.Services;
 using Daqifi.Avalonia.Views.Mobile;
@@ -25,7 +27,10 @@ internal static partial class AvaloniaCapture
     // tapped tile into view as a user does, taps its settings button, and requires the Back button
     // and the channel name of the card to be inside the window. Then it scrolls the card to its
     // end, taps Back and requires the list at the scroll position it had; the next channel's card
-    // must open at its top again. It runs in portrait and in landscape, at font scale 1.0
+    // must open at its top again. The gear has the keyboard focus before the tap, as for a user
+    // who tabbed to it: the focus must go to Back on open, stay out of the list for three Tabs
+    // (the list was covered, not hidden, and Tab then Enter opened a channel nobody could see),
+    // and come back to the gear on close. It runs in portrait and in landscape, at font scale 1.0
     // and 1.3 (FontScale.Max). It uses its own window and its own view-model, registers no device
     // and saves no screen, so the captures are unchanged.
     private static void CheckChannelSettingsInView()
@@ -97,6 +102,7 @@ internal static partial class AvaloniaCapture
         gear.BringIntoView();
         Pump();
         var listOffset = list.Offset;
+        gear.Focus();
 
         Press(gear);
 
@@ -106,7 +112,21 @@ internal static partial class AvaloniaCapture
             !vm.IsSettingsOpen ? "the tap did not open the settings"
             : back is null || title is null ? "the card has no BackToChannelsButton or no ChannelSettingsName"
             : title.Text != channel ? $"the card shows '{title.Text}'"
-            : OutsideWindow(back, host) ?? OutsideWindow(title, host);
+            : OutsideWindow(back, host) ?? OutsideWindow(title, host)
+              ?? (Focused(host) == back ? null : $"the focus is on {Describe(Focused(host))}, not on Back");
+        for (var tab = 1; problem is null && tab <= 3; tab++)
+        {
+            host.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, null);
+            Pump();
+            if (Focused(host) is Visual focused && list.IsVisualAncestorOf(focused))
+            {
+                problem = $"Tab {tab} put the focus on {Describe(focused)} in the hidden list";
+            }
+            else if (vm.SelectedChannel?.Name != channel)
+            {
+                problem = $"after Tab {tab} the page shows {vm.SelectedChannel?.Name ?? "nothing"}";
+            }
+        }
 
         // The user scrolls down to SCALING before Back, so the next open must start at the top again.
         if (view.FindControl<ScrollViewer>("SettingsPage") is { } page)
@@ -122,12 +142,16 @@ internal static partial class AvaloniaCapture
         {
             problem = $"Back moved the list from {listOffset.Y:0} to {list.Offset.Y:0}";
         }
+        if (problem is null && Focused(host) != gear)
+        {
+            problem = $"after Back the focus is on {Describe(Focused(host))}, not on the {channel} gear";
+        }
         vm.CloseSettingsCommand.Execute(null);
         Pump();
 
         if (problem is not null) { _failed = true; }
         Console.WriteLine(problem is null
-            ? $"[OK]   {name} {label}: the card is on screen, and Back keeps the list position"
+            ? $"[OK]   {name} {label}: the card is on screen with the focus on Back, Tab stays out of the list, and Back keeps the list position and gives the gear the focus"
             : $"[FAIL] {name} {label}: {problem}");
     }
 
@@ -142,6 +166,15 @@ internal static partial class AvaloniaCapture
         invoke.Invoke();
         Pump();
     }
+
+    private static IInputElement? Focused(Window host) => host.FocusManager?.GetFocusedElement();
+
+    private static string Describe(object? element) => element switch
+    {
+        null => "nothing",
+        Control c => $"{c.GetType().Name} '{AutomationProperties.GetAutomationId(c) ?? c.Name}'",
+        _ => element.GetType().Name,
+    };
 
     private static T? Find<T>(Control root, string automationId) where T : Control =>
         root.GetVisualDescendants().OfType<T>()

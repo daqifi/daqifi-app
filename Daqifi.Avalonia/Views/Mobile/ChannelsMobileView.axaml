@@ -14,7 +14,7 @@
 
        Dialect notes:
        - The desktop 380 px slide-in settings drawer (gated by IsSettingsOpen)
-         becomes a FULL-PANE page over the channel list, gated by the SAME
+         becomes a FULL-PANE page in place of the channel list, gated by the SAME
          IsSettingsOpen binding (#1022). No fixed-width side drawer / scrim.
        - The scrim tap-to-close (InvokeCommandAction.Command) and the header "x"
          (Button.Command) both survive as two Buttons wired to CloseSettingsCommand.
@@ -182,7 +182,11 @@
   </UserControl.Resources>
 
   <Grid Background="{DynamicResource Surface}">
-    <ScrollViewer x:Name="ChannelListScroller">
+    <!-- Hidden while the settings page is open (#1022 review): a covered list still took keyboard
+         focus, so Tab and Enter could open a channel the user could not see. A hidden
+         ScrollViewer keeps its Offset, so Back shows the list at the position it had. -->
+    <ScrollViewer x:Name="ChannelListScroller"
+                  IsVisible="{Binding !IsSettingsOpen}">
       <StackPanel Spacing="12" Margin="16">
 
         <!-- ============================================================
@@ -390,9 +394,10 @@
          CHANNEL SETTINGS  (desktop: 380 px drawer -> full-pane page)
          A page over the list, gated by the same IsSettingsOpen binding, with its own scroll
          viewer. It was an inline card after the last tile, and nothing scrolled to it, so with
-         16 analog and 16 digital channels the gear seemed to do nothing (#1022). Over the list,
-         it is on screen at once, and Back shows the list at the position it had. The code-behind
-         scrolls the page to the top on each open.
+         16 analog and 16 digital channels the gear seemed to do nothing (#1022). In place of the
+         list, it is on screen at once, and Back shows the list at the position it had. The
+         code-behind scrolls the page to the top and moves the focus to Back on each open, and
+         gives the focus back to the gear on close.
          ============================================================ -->
     <ScrollViewer x:Name="SettingsPage"
                   IsVisible="{Binding IsSettingsOpen}"
@@ -406,7 +411,8 @@
         <StackPanel Spacing="14">
 
           <!-- Back to channel list (desktop scrim tap-to-close). -->
-          <Button Theme="{StaticResource PillButton}"
+          <Button x:Name="BackToChannelsButton"
+                  Theme="{StaticResource PillButton}"
                   Content="&#x2039;  Back to channels"
                   HorizontalAlignment="Left"
                   MinHeight="44"

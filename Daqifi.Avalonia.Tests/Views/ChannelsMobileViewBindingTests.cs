@@ -51,5 +51,9 @@ public class ChannelsMobileViewBindingTests
         var list = grid.Elements(Avalonia + "ScrollViewer").First();
         Assert.NotSame(gated, list);
         Assert.True(gated.IsAfter(list), "the settings page must come after the list, so it draws on top of it");
+
+        // Hidden, not only covered: a covered list still takes the keyboard focus, so Tab and Enter
+        // opened a channel the user could not see (#1032 review).
+        Assert.Equal("{Binding !IsSettingsOpen}", (string?)list.Attribute("IsVisible"));
     }
 }
