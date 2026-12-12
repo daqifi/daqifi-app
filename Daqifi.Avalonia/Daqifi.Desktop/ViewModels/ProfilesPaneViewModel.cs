@@ -602,7 +602,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
         DrawerError = ProfileRecoveryNotice();
         SelectedProfile = null;
         IsNewProfile = true;
-        NewProfileName = $"DAQiFi Profile {DateTime.Now:M/d/yyyy h:mm tt}";
+        NewProfileName = NextDefaultProfileName();
 
         foreach (var item in NewDeviceItems)
             item.PropertyChanged -= OnNewDeviceItemPropertyChanged;
@@ -1305,7 +1305,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
 
         var now = DateTime.Now;
         var name = string.IsNullOrWhiteSpace(NewProfileName)
-            ? $"DAQiFi Profile {now:M/d/yyyy h:mm tt}"
+            ? NextDefaultProfileName()
             : NewProfileName.Trim();
         if (ProfileNameProblem(name) is { } nameProblem)
         {
@@ -1435,6 +1435,19 @@ public partial class ProfilesPaneViewModel : ObservableObject
     #endregion
 
     #region Helpers
+    /// <summary>
+    /// The name a new profile gets when the user does not type one: "Profile N", with the lowest N
+    /// that no profile has. The old default, "DAQiFi Profile" and the date and time, did not fit a
+    /// phone row, and the row already shows the date on the line below (#1034).
+    /// </summary>
+    internal string NextDefaultProfileName()
+    {
+        var taken = Profiles.Select(p => p.Name?.Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var number = 1;
+        while (taken.Contains($"Profile {number}")) number++;
+        return $"Profile {number}";
+    }
+
     // @port: Daqifi.Desktop.ViewModels.ProfilesPaneViewModel.RefreshActiveProfileName
     private void RefreshActiveProfileName() =>
         ActiveProfileName = Profiles.FirstOrDefault(p => p.IsProfileActive)?.Name;

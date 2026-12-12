@@ -56,24 +56,23 @@ public sealed partial class MobileDeviceSheetViewModel : ObservableObject, IDisp
     #region Device information
 
     /// <summary>
-    /// The WiFi module (WINC1500) row shows only on a device that has the module. The ESP32 boards
-    /// have WiFi inside the processor and no separate version.
+    /// The WiFi module (WINC1500) row shows only on a device that has the module, and only when the
+    /// app knows its version. The ESP32 boards have WiFi inside the processor and no separate
+    /// version. The version comes from the desktop's USB probe (<c>WifiFirmwareProbe</c>), which
+    /// powers the module on to ask it; the phone does not run that probe, so on the phone the row
+    /// is normally hidden rather than showing a value the phone never reads (#1034).
     /// </summary>
-    public bool ShowsWifiModule => Device.HasWincWifiModule;
+    public bool ShowsWifiModule => Device.HasWincWifiModule && WifiModuleVersionText is not null;
 
     /// <summary>
-    /// The WiFi module version, or "Not read" when the app has not read it. The version comes from
-    /// the desktop's USB probe (<c>WifiFirmwareProbe</c>), which powers the module on to ask it.
-    /// The phone does not run that probe, so on the phone the version is normally not read. The
-    /// device holds "Unknown" until a probe reads it.
+    /// The WiFi module version, or null when the app has not read it. The device holds "Unknown"
+    /// until a probe reads it.
     /// </summary>
-    public string WifiModuleVersionText =>
+    public string? WifiModuleVersionText =>
         string.IsNullOrWhiteSpace(Device.WifiFirmwareVersion)
         || string.Equals(Device.WifiFirmwareVersion, "Unknown", StringComparison.OrdinalIgnoreCase)
-            ? NotReadText
+            ? null
             : Device.WifiFirmwareVersion;
-
-    internal const string NotReadText = "Not read";
 
     /// <summary>What the device's WiFi does now, as the desktop drawer says it (#775).</summary>
     public string? WifiStatusText => DevicesPaneViewModel.DescribeWifiStatus(Device);
@@ -84,6 +83,7 @@ public sealed partial class MobileDeviceSheetViewModel : ObservableObject, IDisp
         {
             case nameof(DeviceTileViewModel.WifiVersion):
                 OnPropertyChanged(nameof(WifiModuleVersionText));
+                OnPropertyChanged(nameof(ShowsWifiModule));
                 break;
             case nameof(DeviceTileViewModel.ShowWifiVersion):
                 OnPropertyChanged(nameof(ShowsWifiModule));

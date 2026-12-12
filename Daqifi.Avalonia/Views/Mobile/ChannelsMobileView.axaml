@@ -664,8 +664,8 @@
             </Border>
             <TextBlock Classes="caption"
                        Text="e.g. x * 2 + 1   (x = raw value)" />
-            <!-- INVALID EXPRESSION: desktop MultiBinding (IsScalingActive AND
-                 !HasValidExpression) -> nested IsVisible containers. -->
+            <!-- INVALID EXPRESSION: shown only for typed text that is refused, never for an
+                 empty box (#1034). -->
             <StackPanel IsVisible="{Binding SelectedChannel.IsScalingActive}">
               <!-- Text is bound, not literal: a refusal for length or nesting depth says
                    which, instead of the generic wording (#311). -->
@@ -674,7 +674,7 @@
                          FontWeight="SemiBold"
                          Foreground="{DynamicResource StatusRed}"
                          TextWrapping="Wrap"
-                         IsVisible="{Binding !SelectedChannel.HasValidExpression}" />
+                         IsVisible="{Binding SelectedChannel.ShowsScaleExpressionError}" />
               <!-- Valid expression, no result for some samples, which the app dropped (#540).
                    Inside this unspaced panel rather than the Spacing="8" one above, so a
                    collapsed label adds no gap. -->

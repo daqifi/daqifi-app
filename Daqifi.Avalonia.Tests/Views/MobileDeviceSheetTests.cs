@@ -144,10 +144,42 @@ public sealed class MobileDeviceSheetTests : IDisposable
         Assert.Equal("3.9.1", sheet.Tile.Version);
         Assert.Equal("WIFI", sheet.Tile.ConnectionLabel);
         Assert.Equal(_device.DisplayIdentifier, sheet.Tile.Identifier);
-        Assert.Equal(MobileDeviceSheetViewModel.NotReadText, sheet.WifiModuleVersionText);
+    }
+
+    /// <summary>
+    /// #1034: the phone does not read the WiFi module version, so the row said "Not read" on every
+    /// connection. The row now shows only when a version is known, and follows the device.
+    /// </summary>
+    [Fact]
+    public void The_WiFi_module_row_shows_only_a_known_version()
+    {
+        _device.Metadata = _device.Metadata with
+        {
+            Capabilities = _device.Metadata.Capabilities with { HasWincWifiModule = true }
+        };
+        var sheet = OpenSheet();
+        var raised = new List<string?>();
+        sheet.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+
+        Assert.False(sheet.ShowsWifiModule);
+        Assert.Null(sheet.WifiModuleVersionText);
 
         _device.WifiFirmwareVersion = "19.7.7";
+        Assert.True(sheet.ShowsWifiModule);
         Assert.Equal("19.7.7", sheet.WifiModuleVersionText);
+        Assert.Contains(nameof(MobileDeviceSheetViewModel.ShowsWifiModule), raised);
+
+        _device.WifiFirmwareVersion = "Unknown";
+        Assert.False(sheet.ShowsWifiModule);
+        Assert.Null(sheet.WifiModuleVersionText);
+
+        // A board with no WINC module (an ESP32 board) shows no row, whatever the version says.
+        _device.WifiFirmwareVersion = "19.7.7";
+        _device.Metadata = _device.Metadata with
+        {
+            Capabilities = _device.Metadata.Capabilities with { HasWincWifiModule = false }
+        };
+        Assert.False(sheet.ShowsWifiModule);
     }
 
     /// <summary>Item 1 on WiFi: the device refuses Log to Device there, so the phone does not offer it.</summary>
