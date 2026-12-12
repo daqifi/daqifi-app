@@ -37,7 +37,6 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Daqifi.Core.Device.Network;
 using Daqifi.Core.Device.SdCard;
-using Daqifi.Core.Export;
 using ChannelType = Daqifi.Core.Channel.ChannelType;
 
 namespace Daqifi.Desktop.ViewModels;
@@ -3804,9 +3803,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                 }
                 LegendChannels.Clear();
 
-                // Sort channels naturally by name before adding to collections
-                var sortedChannels = LoggingManager.Instance.SubscribedChannels
-                    .OrderBy(channel => channel.Name, ChannelNameComparer.Default);
+                // By hardware place, not by name, as the Channels pane and the phone (#1038).
+                var sortedChannels = ChannelOrder.ByHardwarePlace(LoggingManager.Instance.SubscribedChannels.ToList());
 
                 foreach (var channel in sortedChannels)
                 {
