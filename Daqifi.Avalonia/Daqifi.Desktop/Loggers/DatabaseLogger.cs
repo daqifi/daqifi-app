@@ -509,11 +509,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
                     storedLabels.TryGetValue(chInfo.DeviceSerialNo, out var stored)
                         ? stored
                         : DeviceLabels.ForStored(chInfo.DeviceName, chInfo.DeviceSerialNo));
-                legendItem.Unit = RecordedChannel.UnitOf(
-                    chInfo.Type,
-                    recordedChannels.GetValueOrDefault((chInfo.DeviceSerialNo, chInfo.ChannelName)),
-                    analogUnit,
-                    deviceListsChannels: recordedChannels.Keys.Any(key => key.DeviceSerialNo == chInfo.DeviceSerialNo));
+                legendItem.Unit = chInfo.RecordedUnit(recordedChannels, analogUnit);
                 // Use the same unit decision as the per-channel statistics and CSV header.
                 unknownAnalogUnit |= series.YAxisKey == PlotModelFactory.ANALOG_AXIS_KEY && legendItem.Unit is null;
                 tempSeriesList.Add(series);

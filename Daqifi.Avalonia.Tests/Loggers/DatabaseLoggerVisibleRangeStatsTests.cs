@@ -187,6 +187,33 @@ public sealed class DatabaseLoggerVisibleRangeStatsTests : IDisposable
         Assert.Equal("Analog (V)", AnalogTitle(logger));
     }
 
+    [Theory]
+    [InlineData(false, false, false, "Analog (V)")]
+    [InlineData(false, true, false, "Analog")]
+    [InlineData(false, true, true, "Analog")]
+    [InlineData(true, false, false, "Analog (raw counts)")]
+    public void Mobile_replay_uses_the_session_and_recorded_channel_units(
+        bool rawCounts, bool scaled, bool mixed, string title)
+    {
+        SeedSession();
+        SeedSamples("Probe", count: 10, value: i => i + 1);
+        if (mixed) { SeedSamples("AI1", count: 10, value: i => i / 10.0); }
+        if (!rawCounts)
+        {
+            SeedRecordedChannels(new RecordedChannel("Probe", "AI0", scaled), new RecordedChannel("AI1", "AI1", false));
+        }
+
+        var repo = new SessionDataRepository(TestDatabase.Contexts(DatabasePath), new RecordingAppLogger());
+        var viewer = new Daqifi.Avalonia.Views.Mobile.LoggedSessionsMobileViewModel(
+            () => [], action => { action(); return Task.CompletedTask; });
+        var session = new LoggingSession(SessionId, "Session") { AnalogValuesAreRawCounts = rawCounts };
+        var plot = viewer.BuildSessionPlot(repo, session, CancellationToken.None);
+
+        Assert.NotNull(plot);
+        Assert.Equal(mixed ? 2 : 1, plot.Value.channels.Count);
+        Assert.Equal(title, plot.Value.model.Axes.Single(a => a.Key == PlotModelFactory.ANALOG_AXIS_KEY).Title);
+    }
+
     private static string AnalogTitle(DatabaseLogger logger) =>
         logger.PlotModel.Axes.Single(a => a.Key == PlotModelFactory.ANALOG_AXIS_KEY).Title;
 

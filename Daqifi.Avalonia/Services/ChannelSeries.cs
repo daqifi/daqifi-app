@@ -47,6 +47,10 @@ public sealed class ChannelSeries
     private long _taken;
     private double _lastTime;
 
+    // The shared axis describes the run so far. The legend describes just the latest value.
+    internal readonly record struct Units(bool HasScaledData, bool LatestIsScaled);
+    private Units _units;
+
     public ChannelSeries(string name, uint colorArgb, int capacity)
     {
         Name = name;
@@ -78,7 +82,7 @@ public sealed class ChannelSeries
     /// The time is the sample's device time, so the live plot can show a time axis (#796) and can
     /// tell a real pause in the data from WiFi delivering the samples in bursts (#799).
     /// </remarks>
-    public void Append(double value, double seconds)
+    public void Append(double value, double seconds, bool isScaled = false)
     {
         lock (_gate)
         {
@@ -87,6 +91,7 @@ public sealed class ChannelSeries
             _head = (_head + 1) % _buffer.Length;
             if (_count < _buffer.Length) { _count++; }
             Latest = value;
+            _units = new Units(_units.HasScaledData || isScaled, isScaled);
 
             ref var block = ref _blocks[(int)(_taken / BlockSize % _blocks.Length)];
             var at = (int)(_taken % BlockSize);
@@ -155,7 +160,12 @@ public sealed class ChannelSeries
     /// 0, or less than 0 when the oldest samples of that block have left the buffer. Block k holds
     /// the samples from firstBlockStart + k x <see cref="BlockSize"/>.</param>
     /// <returns>How many samples were written.</returns>
-    public int CopyTo(double[] destination, double[] times, Block[] blocks, out int firstBlockStart)
+    public int CopyTo(double[] destination, double[] times, Block[] blocks, out int firstBlockStart) =>
+        CopyForPlot(destination, times, blocks, out firstBlockStart, out _);
+
+    // Sample values and their unit flags must come from the same snapshot. A preview can
+    // switch scaling between the render thread copying the trace and drawing its legend.
+    internal int CopyForPlot(double[] destination, double[] times, Block[] blocks, out int firstBlockStart, out Units units)
     {
         ArgumentNullException.ThrowIfNull(blocks);
         if (blocks.Length < BlockCapacity)
@@ -164,6 +174,7 @@ public sealed class ChannelSeries
         }
         lock (_gate)
         {
+            units = _units;
             var count = CopyTo(destination, times);
             var first = _taken - count;
             firstBlockStart = -(int)(first % BlockSize);

@@ -28,7 +28,15 @@ namespace Daqifi.Desktop.Logger;
 /// </param>
 // @port: Daqifi.Desktop.Logger.SessionChannelInfo
 internal sealed record SessionChannelInfo(
-    string ChannelName, string DeviceSerialNo, ChannelType Type, string Color, string? DeviceName = null);
+    string ChannelName, string DeviceSerialNo, ChannelType Type, string Color, string? DeviceName = null)
+{
+    // Both viewers need the same fallback for missing metadata, including a renamed
+    // channel on a device whose recording lists other channels (#1003).
+    internal string? RecordedUnit(
+        IReadOnlyDictionary<(string DeviceSerialNo, string Name), RecordedChannel> recorded, string? analogUnit) =>
+        RecordedChannel.UnitOf(Type, recorded.GetValueOrDefault((DeviceSerialNo, ChannelName)), analogUnit,
+            deviceListsChannels: recorded.Keys.Any(key => key.DeviceSerialNo == DeviceSerialNo));
+}
 
 /// <summary>
 /// Result of the fast Phase-1 session load: the channels of the session, an

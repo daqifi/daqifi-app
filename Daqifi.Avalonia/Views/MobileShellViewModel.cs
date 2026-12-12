@@ -2198,7 +2198,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
                 var ticks = sample.TimestampTicks;
                 var start = Interlocked.CompareExchange(ref origin, ticks, long.MinValue);
                 if (start == long.MinValue) { start = ticks; }
-                series.Append(sample.Value, TimeSpan.FromTicks(ticks - start).TotalSeconds);
+                series.Append(sample.Value, TimeSpan.FromTicks(ticks - start).TotalSeconds, sample.IsScaled);
             };
             _sampleHandler = (_, _) =>
             {

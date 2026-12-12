@@ -12,13 +12,13 @@ namespace Daqifi.Avalonia.Views;
 
 /// <summary>
 /// Minimal live strip-chart: overlays each channel's rolling buffer as an auto-scaled polyline, with
-/// a value axis in volts, a time axis in seconds since the stream started, and a legend strip that
+/// a shared value axis, a time axis in seconds since the stream started, and a legend strip that
 /// shows each channel's latest value. Driven by a render timer (see <c>MobileShellView</c>) so the
 /// redraw rate is decoupled from the sample rate.
 /// </summary>
 public sealed class LivePlot : Control
 {
-    /// <summary>The unit of every value on the plot: the mobile shell streams analog inputs only.</summary>
+    /// <summary>The unit of an unscaled analog input.</summary>
     private const string VoltsUnit = "V";
 
     /// <summary>The share of the data's span added above and below it (#796).</summary>
@@ -124,6 +124,7 @@ public sealed class LivePlot : Control
     private double[][] _samples = [];
     private double[][] _times = [];
     private int[] _sampleCounts = [];
+    private bool[] _latestIsScaled = [];
     // The block summaries of each series' samples, and where its first block starts (see
     // ChannelSeries.CopyTo).
     private ChannelSeries.Block[][] _blocks = [];
@@ -252,6 +253,9 @@ public sealed class LivePlot : Control
         RenderCount++;
     }
 
+    internal static string FormatReading(double value, bool scaled, CultureInfo culture) =>
+        scaled ? $" {value.ToString("F3", culture)}" : $" {value.ToString("F3", culture)} {VoltsUnit}";
+
     private void RenderPlot(DrawingContext ctx)
     {
         var w = Bounds.Width;
@@ -275,6 +279,7 @@ public sealed class LivePlot : Control
             Array.Resize(ref _samples, series.Count);
             Array.Resize(ref _times, series.Count);
             Array.Resize(ref _sampleCounts, series.Count);
+            Array.Resize(ref _latestIsScaled, series.Count);
             Array.Resize(ref _blocks, series.Count);
             Array.Resize(ref _firstBlockStarts, series.Count);
         }
@@ -282,6 +287,8 @@ public sealed class LivePlot : Control
         var max = double.MinValue;
         var tMin = double.MaxValue;
         var tMax = double.MinValue;
+        var showVolts = true;
+        var unitsChanged = false;
         for (var si = 0; si < series.Count; si++)
         {
             var s = series[si];
@@ -297,7 +304,10 @@ public sealed class LivePlot : Control
                 _times[si] = t;
                 _blocks[si] = blocks;
             }
-            var n = s.CopyTo(d, t, blocks, out var firstBlockStart);
+            var n = s.CopyForPlot(d, t, blocks, out var firstBlockStart, out var units);
+            showVolts &= !units.HasScaledData;
+            unitsChanged |= _latestIsScaled[si] != units.LatestIsScaled;
+            _latestIsScaled[si] = units.LatestIsScaled;
             _sampleCounts[si] = n;
             _firstBlockStarts[si] = firstBlockStart;
             if (n == 0) { continue; }
@@ -319,11 +329,11 @@ public sealed class LivePlot : Control
         // shaped anew at most every ReadoutIntervalMs, not on every redraw (#1016).
         var now = Stopwatch.GetTimestamp();
         // A new stream (the count went down) shows its own numbers at once.
-        var refreshReadouts = _captionText == null || SampleCount < _captionSamples
+        var refreshReadouts = unitsChanged || _captionText == null || SampleCount < _captionSamples
             || Stopwatch.GetElapsedTime(_readoutsAt, now).TotalMilliseconds >= ReadoutIntervalMs;
         if (refreshReadouts) { _readoutsAt = now; }
         var (legendBottom, plotRight) = DrawLegend(ctx, series, w, h - captionHeight, refreshReadouts);
-        var plotTop = legendBottom + unitRowHeight;
+        var plotTop = legendBottom + (showVolts ? unitRowHeight : 0);
         var plotBottom = Math.Max(plotTop, h - captionHeight - timeLabelHeight);
         var plotHeight = plotBottom - plotTop;
         TracesHeight = plotHeight;
@@ -358,14 +368,17 @@ public sealed class LivePlot : Control
             gutter = Math.Max(gutter, label.Width + 2 * Inset);
             valueTicks.Add((plotTop + plotHeight * (1 - (value - min) / (max - min)), label));
         }
-        var unit = Text(VoltsUnit, axisSize, AxisText);
 
         var plotLeft = gutter;
         var plotWidth = Math.Max(1, plotRight - plotLeft);
         var plotArea = new Rect(plotLeft, plotTop, plotWidth, plotHeight);
         ctx.FillRectangle(PlotAreaFill, plotArea);
 
-        DrawText(ctx, unit, new Point(plotLeft - Inset - unit.Width, legendBottom + (unitRowHeight - unit.Height) / 2));
+        if (showVolts)
+        {
+            var unit = Text(VoltsUnit, axisSize, AxisText);
+            DrawText(ctx, unit, new Point(plotLeft - Inset - unit.Width, legendBottom + (unitRowHeight - unit.Height) / 2));
+        }
         foreach (var (y, label) in valueTicks)
         {
             ctx.DrawLine(GridPen, new Point(plotLeft, y), new Point(plotLeft + plotWidth, y));
@@ -478,9 +491,9 @@ public sealed class LivePlot : Control
             if (s.Name.Length <= ShortLegendNameLength) { shortNameWidth = Math.Max(shortNameWidth, name.Width); }
             if (refreshValues)
             {
-                _legendValueTexts[si] = s.HasData
-                    ? $" {s.Latest.ToString("F3", CultureInfo.CurrentCulture)} {VoltsUnit}"
-                    : " waiting…";
+                var count = _sampleCounts[si];
+                _legendValueTexts[si] = count == 0 ? " waiting…"
+                    : FormatReading(_samples[si][count - 1], _latestIsScaled[si], CultureInfo.CurrentCulture);
             }
             var value = Text(_legendValueTexts[si], size, brush);
             _legendColumnWidth = Math.Max(_legendColumnWidth, name.Width + value.Width + LegendColumnGap);
