@@ -242,6 +242,7 @@ public sealed class DeviceLogsSelectionTests : IDisposable
         Register(a);
         Register(b);
         var vm = OpenPane();
+        await Settle();
         Assert.Same(a, vm.SelectedDevice);
 
         vm.SelectedDevice = b;
@@ -288,9 +289,8 @@ public sealed class DeviceLogsSelectionTests : IDisposable
     }
 
     /// <summary>
-    /// Records every SD refresh the view-model starts. <c>OnSelectedDeviceChanged</c> starts it and
-    /// sets <c>InitialRefreshTask</c> before the property notification is raised, so the handler
-    /// sees the task belonging to that selection.
+    /// Records each selection's visible refresh. These tests let one selection settle before
+    /// changing it, so no listing has to wait for a previous operation to end.
     /// </summary>
     private void CollectRefreshes(DeviceLogsViewModel vm)
     {
