@@ -578,6 +578,68 @@ internal static class AvaloniaCapture
         Resize(host, 384, 800);
     }
 
+    // ---- Mobile: the landscape rate row follows an in-place text-size change (#982 review) ----
+    //
+    // While streaming in landscape, the rate picker sits in the device row only when the row is
+    // wide enough for the text size ("rateInRow"). Android changes the system font size in place
+    // (ConfigChanges.FontScale), with no resize, so the view must re-check it when the text size
+    // changes, not only on a resize. A unit test can call the width rule, but not see the view
+    // react, so this check poses a stream on the real shell at 820 x 360 (the A16 in landscape),
+    // applies 1.0x, 1.3x and 1.0x text with no resize, and reads where the picker is. It saves no
+    // screen, and it puts the view model and the text size back as it found them.
+    private static void CheckRateRowFollowsTextSize(MobileMainView mobile, Window host)
+    {
+        const string name = "rate-row-follows-text-size";
+        var shell = mobile.FindControl<MobileShellView>("StreamView");
+        if (shell?.DataContext is not MobileShellViewModel vm)
+        {
+            _failed = true;
+            Console.WriteLine($"[FAIL] {name}: no StreamView view model");
+            return;
+        }
+
+        Resize(host, 820, 360);
+        vm.IsConnected = true;
+        vm.IsStreaming = true;
+        Pump();
+        var bar = shell.GetVisualDescendants().OfType<Border>().Single(b => b.Classes.Contains("deviceBar"));
+        var rate = shell.GetVisualDescendants().OfType<Grid>().Single(g => g.Classes.Contains("rateRow"));
+        // Below the bar means the picker's top is at or under the bar's bottom; in the row means
+        // it starts to the right of the bar.
+        string Where()
+        {
+            var barAt = bar.TranslatePoint(default, shell) ?? default;
+            var rateAt = rate.TranslatePoint(default, shell) ?? default;
+            return rateAt.Y >= barAt.Y + bar.Bounds.Height ? "below"
+                : rateAt.X >= barAt.X + bar.Bounds.Width ? "in-row"
+                : "overlapping";
+        }
+
+        var seen = new List<string>();
+        try
+        {
+            foreach (var scale in new[] { 1.0, 1.3, 1.0 })
+            {
+                Daqifi.Avalonia.Services.FontScale.ApplyToApplication(scale);
+                Pump();
+                seen.Add(Where());
+            }
+        }
+        finally
+        {
+            Daqifi.Avalonia.Services.FontScale.ApplyToApplication(1.0);
+            vm.IsStreaming = false;
+            vm.IsConnected = false;
+            Pump();
+        }
+
+        var ok = seen.SequenceEqual(["in-row", "below", "in-row"]);
+        if (!ok) { _failed = true; }
+        Console.WriteLine($"[{(ok ? "OK" : "FAIL")}]{(ok ? "  " : "")} {name} 820x360: rate picker at " +
+                          $"1.0x, 1.3x, 1.0x text with no resize = {string.Join(", ", seen)} " +
+                          "(expected in-row, below, in-row)");
+    }
+
     // ---- Mobile: MobileMainView hosted at phone portrait + landscape sizes ----
     private static void CaptureMobile()
     {
@@ -653,7 +715,7 @@ internal static class AvaloniaCapture
         if (NavClick(mobile, "RailChannels")) { Capture("mobile-landscape-2-channels", host); }
         if (NavClick(mobile, "RailStorage"))  { Capture("mobile-landscape-3-storage", host, StorageLoaded(mobile)); }
         if (NavClick(mobile, "RailProfiles")) { Capture("mobile-landscape-4-profiles", host); }
-        NavClick(mobile, "RailStream");
+        if (NavClick(mobile, "RailStream")) { CheckRateRowFollowsTextSize(mobile, host); }
 
         // Last in the mobile phase: it leaves the Storage pane on DEVICE LOGS, and no mobile
         // screen is captured after it.

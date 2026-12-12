@@ -3,6 +3,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Threading;
+using Daqifi.Avalonia.Services;
 using Daqifi.Desktop.Common;
 
 namespace Daqifi.Avalonia.Views;
@@ -86,7 +87,49 @@ public partial class MobileShellView : UserControl
     {
         base.OnSizeChanged(e);
         Classes.Set("wide", e.NewSize.Width > e.NewSize.Height);
+        UpdateRateInRow(e.NewSize);
     }
+
+    /// <summary>
+    /// The body text size. The view binds it to the FontSizeBody token, so it follows the system
+    /// font size, which Android changes in place with no resize (#865, #982 review).
+    /// </summary>
+    public static readonly StyledProperty<double> BodyFontSizeProperty =
+        AvaloniaProperty.Register<MobileShellView, double>(nameof(BodyFontSize), FontScale.DesignedSizes["FontSizeBody"]);
+
+    public double BodyFontSize
+    {
+        get => GetValue(BodyFontSizeProperty);
+        set => SetValue(BodyFontSizeProperty, value);
+    }
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+        if (change.Property == BodyFontSizeProperty) { UpdateRateInRow(Bounds.Size); }
+    }
+
+    /// <summary>Sets "rateInRow" for the view's size and the current text size.</summary>
+    private void UpdateRateInRow(Size size) =>
+        Classes.Set("rateInRow", PutsRateInDeviceRow(size, TextScale(BodyFontSize)));
+
+    /// <summary>The system text scale that a body text size means: 1.0 at the designed size.</summary>
+    internal static double TextScale(double bodyFontSize) => bodyFontSize / FontScale.DesignedSizes["FontSizeBody"];
+
+    /// <summary>
+    /// The least width of this view, at the designed text size, that holds the device bar (with
+    /// DISCONNECT and part of the device name), the rate picker and its hint, and the stream button
+    /// in one row: 40 px of padding, about 270 px of device bar, 181 px of picker, 180 px of button
+    /// and the gaps (#982 review).
+    /// </summary>
+    internal const double RateInDeviceRowWidth = 720;
+
+    /// <summary>
+    /// Whether the rate picker goes in the device row while streaming (#982): in landscape, and
+    /// only when the row is wide enough for the text size, so that it never covers DISCONNECT.
+    /// </summary>
+    internal static bool PutsRateInDeviceRow(Size size, double textScale) =>
+        size.Width > size.Height && size.Width >= RateInDeviceRowWidth * Math.Max(1, textScale);
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
