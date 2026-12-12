@@ -33,7 +33,7 @@ internal static partial class AvaloniaCapture
 
         try
         {
-            foreach (var (width, height) in new[] { (360, 740), (384, 800), (820, 360), (832, 384) })
+            foreach (var (width, height) in new[] { (360, 740), (384, 800), (740, 360), (820, 360), (832, 384) })
             {
                 Resize(host, width, height);
                 foreach (var scale in new[] { 1.0, FontScale.Max })
@@ -65,17 +65,26 @@ internal static partial class AvaloniaCapture
                     var found = Visible(shell.GetVisualDescendants().OfType<Button>()
                         .FirstOrDefault(b => b.Command == result.ConnectCommand));
                     var complete = StatusVisible();
-                    var pass = fits && found && progress && noResults && complete;
+                    // A failure must not move the IP box out from under a second tap (#783).
+                    vm.Status = "Connecting to 192.168.1.234:9760…";
+                    Pump();
+                    var connecting = address.TranslatePoint(default, shell)?.Y;
+                    vm.Status = "Could not connect to 192.168.1.234:9760 — the device returned an error during setup. " +
+                                "Make sure that the phone and the device are on the same WiFi network.";
+                    Pump();
+                    var failed = address.TranslatePoint(default, shell)?.Y;
+                    var stable = connecting != null && connecting == failed;
+                    var pass = fits && found && progress && noResults && complete && stable;
                     ok &= pass;
                     Console.WriteLine($"[{(pass ? "OK" : "FAIL")}] connection-layout {width}x{height} {scale}x " +
                         $"IP {presenter.TextLayout.Width:0.#}/{viewport.Viewport.Width:0.#}, scan {progress}, " +
-                        $"empty {noResults}, result {found}, finished {complete}");
+                        $"empty {noResults}, result {found}, finished {complete}, IP Y {connecting}->{failed}");
                     vm.Devices.Clear();
                 }
             }
             FontScale.ApplyToApplication(1.0);
             Resize(host, 384, 800);
-            ok &= CheckFocusedAddress(mobile, host, address);
+            ok &= CheckFocusedAddress(mobile, host, address, vm, result);
         }
         finally
         {
@@ -90,7 +99,8 @@ internal static partial class AvaloniaCapture
 
     // This host has no IME. Apply the keyboard rectangles the Galaxy A16 reports (#589)
     // and leave the old margin in place across each resize, as on phone rotation (#1052).
-    private static bool CheckFocusedAddress(MobileMainView mobile, Window host, TextBox address)
+    private static bool CheckFocusedAddress(MobileMainView mobile, Window host, TextBox address,
+                                            MobileShellViewModel vm, MobileDeviceItem result)
     {
         var apply = typeof(MobileMainView).GetMethod("ApplyKeyboardInset",
             BindingFlags.Instance | BindingFlags.NonPublic)!;
@@ -104,12 +114,24 @@ internal static partial class AvaloniaCapture
                 Resize(host, width, height);
                 apply.Invoke(mobile, [new Rect(0, keyboardTop, width, height - keyboardTop)]);
                 Pump();
-                var top = address.TranslatePoint(default, host)?.Y ?? double.NaN;
-                var visible = address.IsFocused && top >= area.TranslatePoint(default, host)?.Y &&
-                              top + address.Bounds.Height <= keyboardTop;
-                ok &= visible;
-                Console.WriteLine($"[{(visible ? "OK" : "FAIL")}] focused-address {width}x{height} " +
-                    $"box {top}..{top + address.Bounds.Height}, keyboard starts at {keyboardTop}");
+                CheckVisible("rotated");
+                // The scan can still be running while the user types. A result appearing
+                // above the focused box must not push it into the unchanged keyboard.
+                vm.Devices.Add(result);
+                Pump();
+                CheckVisible("discovered");
+                vm.Devices.Clear();
+                Pump();
+
+                void CheckVisible(string step)
+                {
+                    var top = address.TranslatePoint(default, host)?.Y ?? double.NaN;
+                    var visible = address.IsFocused && top >= area.TranslatePoint(default, host)?.Y &&
+                                  top + address.Bounds.Height <= keyboardTop;
+                    ok &= visible;
+                    Console.WriteLine($"[{(visible ? "OK" : "FAIL")}] focused-address {step} {width}x{height} " +
+                        $"box {top}..{top + address.Bounds.Height}, keyboard starts at {keyboardTop}");
+                }
             }
         }
         finally

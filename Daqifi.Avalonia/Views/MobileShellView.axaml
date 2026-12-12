@@ -198,10 +198,10 @@
 		<Style Selector="Panel.plotArea.noDevice">
 			<Setter Property="MinHeight" Value="0"/>
 		</Style>
-		<!-- With no device, the status keeps the height of three lines (3 x LineHeight). The plot
+		<!-- With no device, the status keeps the height of four lines (4 x LineHeight). The plot
 		     card above takes the height that is left, so a status of one, two or three lines
 		     moved the IP row up and down, and a tap aimed at the IP box hit the label or the
-		     status (#783, seen on the Galaxy A16). Three lines hold the longest scan and connect
+		     status (#783, seen on the Galaxy A16). Four lines hold the longest scan and connect
 		     messages on a 360 dp phone. A larger system font needs more lines, which
 		     Services/FontScale.cs writes into MinHeightStatus (#865). -->
 		<Style Selector="TextBlock.status.noDevice">
@@ -238,10 +238,10 @@
 		<Style Selector="views|MobileShellView.short TextBlock.status.noDevice">
 			<Setter Property="Grid.Row" Value="0"/>
 		</Style>
-		<!-- On a wide phone the longest standard message fits on two lines even at
-		     1.3x. Reserving five left a large gap before the Connect action. -->
+		<!-- In landscape reserve three full lines at the current scale, including
+		     space for a failed connection while a result is already visible. -->
 		<Style Selector="views|MobileShellView.short:not(.stackAddress) TextBlock.status.noDevice">
-			<Setter Property="MinHeight" Value="46"/>
+			<Setter Property="MinHeight" Value="{DynamicResource MinHeightStatusShort}"/>
 		</Style>
 		<Style Selector="views|MobileShellView.short ScrollViewer.results">
 			<Setter Property="Grid.Row" Value="1"/>

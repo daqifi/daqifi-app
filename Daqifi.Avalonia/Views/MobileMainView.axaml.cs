@@ -68,6 +68,15 @@ public partial class MobileMainView : UserControl
         ShowStream();
         SizeChanged += (_, _) => UpdateOrientation();
         ContentSlot.SizeChanged += (_, _) => RefreshKeyboardInset();
+        // Discovery can insert a result above a focused IP or port after the keyboard
+        // has settled. Only watch this row, not every layout pass of the live graph.
+        StreamView.ManualConnectRow.PropertyChanged += (_, change) =>
+        {
+            if (change.Property == BoundsProperty && StreamView.ManualConnectRow.IsKeyboardFocusWithin)
+            {
+                RevealKeyboardFocus();
+            }
+        };
         UpdateOrientation();
         // Handled taps too: a tap on a button or a list row must close the keyboard as well.
         AddHandler(TappedEvent, OnTapped, RoutingStrategies.Bubble, handledEventsToo: true);
@@ -205,14 +214,18 @@ public partial class MobileMainView : UserControl
 
         var overlap = KeyboardInset.Overlap(slotBottom.Value.Y, keyboard);
         ContentArea.Margin = new Thickness(0, 0, 0, overlap);
-        if (overlap <= 0) { return; }
+        RevealKeyboardFocus();
+    }
 
-        // After the layout pass that the new margin starts, so the scroll viewer has its new height.
+    private void RevealKeyboardFocus()
+    {
+        if (ContentArea.Margin.Bottom <= 0) { return; }
+        // Wait for the scroll viewer to have the new viewport and content extent.
         Dispatcher.UIThread.Post(
             () =>
             {
                 if (ContentArea.Margin.Bottom > 0 &&
-                    top.FocusManager?.GetFocusedElement() is Control focused &&
+                    TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() is Control focused &&
                     ContentArea.IsVisualAncestorOf(focused))
                 {
                     focused.BringIntoView();

@@ -163,13 +163,13 @@ public sealed class KeyboardInsetTests
     }
 
     /// <summary>
-    /// With no device, the status must keep the height of three lines. The plot card takes the
+    /// With no device, the status must keep the height of four lines. The plot card takes the
     /// height that is left, so a status that changed between one and three lines moved the IP row,
     /// and a tap aimed at the box missed it. The capture harness measures the row itself
     /// (<c>ip-row-holds-still</c>); this guards the markup that makes it hold.
     /// </summary>
     [Fact]
-    public void Without_a_device_the_status_keeps_a_three_line_height()
+    public void Without_a_device_the_status_keeps_a_four_line_height()
     {
         var status = Assert.Single(ShellElements(), e => (string?)e.Attribute("Text") == "{Binding Status}");
         Assert.Contains("status", ((string?)status.Attribute("Classes"))?.Split(' ') ?? []);
@@ -187,7 +187,7 @@ public sealed class KeyboardInsetTests
             .Descendants().Where(e => e.Name.LocalName == "Double")
             .ToDictionary(e => e.Attributes().Single(a => a.Name.LocalName == "Key").Value,
                           e => double.Parse(e.Value, CultureInfo.InvariantCulture));
-        Assert.Equal(3 * tokens["LineHeightLabel"], tokens["MinHeightStatus"]);
+        Assert.Equal(4 * tokens["LineHeightLabel"], tokens["MinHeightStatus"]);
     }
 
     /// <summary>

@@ -79,8 +79,9 @@ public static class FontScale
 
         // The phone's connection status keeps the height of its longest message, so the IP row
         // above it does not move when the message changes (#783). Larger text wraps into more
-        // lines: measured headless, the longest connect error takes 3 lines at 1.0 and 5 at 1.3.
-        resources["MinHeightStatus"] = (scale > Min ? 5 : 3) * lineHeight;
+        // lines: measured headless, the longest connect error takes 4 lines at 1.0 and 5 at 1.3.
+        resources["MinHeightStatus"] = (scale > Min ? 5 : 4) * lineHeight;
+        resources["MinHeightStatusShort"] = 3 * lineHeight;
     }
 
     /// <summary>
