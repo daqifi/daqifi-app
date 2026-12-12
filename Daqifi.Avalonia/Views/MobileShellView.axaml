@@ -37,6 +37,11 @@
 	    bindings resolve, so the file needs no escape hatch.
 	-->
 	<UserControl.Styles>
+		<!-- The body text size, for the code-behind's "rateInRow" test (#982 review). A dynamic
+		     resource, because Android changes the system font size in place, with no resize. -->
+		<Style Selector="views|MobileShellView">
+			<Setter Property="BodyFontSize" Value="{DynamicResource FontSizeBody}"/>
+		</Style>
 		<!-- The scan button below puts a Panel in its Content and swaps which of
 		     two TextBlocks is visible, so its automation peer has no string to fall back
 		     on and announces "Avalonia.Controls.Panel" instead of the label (#356). The
@@ -55,7 +60,7 @@
 		     override: accent to stream, record-red when the tap records and while it records. -->
 		<Style Selector="Button.streamToggle">
 			<Setter Property="Grid.Row" Value="1"/>
-			<Setter Property="Grid.ColumnSpan" Value="2"/>
+			<Setter Property="Grid.ColumnSpan" Value="3"/>
 			<Setter Property="Margin" Value="0,0,0,10"/>
 			<Setter Property="Background" Value="{DynamicResource Accent}"/>
 			<Setter Property="Transitions">
@@ -79,8 +84,20 @@
 			<Setter Property="Padding" Value="0,0,0,24"/>
 		</Style>
 		<Style Selector="Border.deviceBar">
-			<Setter Property="Grid.ColumnSpan" Value="2"/>
+			<Setter Property="Grid.ColumnSpan" Value="3"/>
 			<Setter Property="Margin" Value="0,20,0,10"/>
+			<Setter Property="Padding" Value="16,10,10,10"/>
+		</Style>
+		<!-- The rate picker during a stream (#876): under the stream button in portrait. -->
+		<Style Selector="Grid.rateRow">
+			<Setter Property="Grid.Row" Value="2"/>
+			<Setter Property="Grid.ColumnSpan" Value="3"/>
+			<Setter Property="Margin" Value="0,0,0,10"/>
+		</Style>
+		<Style Selector="TextBlock.rateHint">
+			<Setter Property="Grid.Column" Value="2"/>
+			<Setter Property="Margin" Value="10,0,0,0"/>
+			<Setter Property="FontSize" Value="{DynamicResource FontSizeCaption}"/>
 		</Style>
 		<!-- On a wide screen (phone landscape) the stream button sits beside the device bar, so
 		     the plot starts one row higher. In landscape the screen is short, and the two stacked
@@ -91,7 +108,7 @@
 		</Style>
 		<Style Selector="views|MobileShellView.wide Button.streamToggle">
 			<Setter Property="Grid.Row" Value="0"/>
-			<Setter Property="Grid.Column" Value="1"/>
+			<Setter Property="Grid.Column" Value="2"/>
 			<Setter Property="Grid.ColumnSpan" Value="1"/>
 			<Setter Property="Margin" Value="0,20,0,10"/>
 			<Setter Property="MinWidth" Value="240"/>
@@ -103,6 +120,7 @@
 		     rows leave, so the scan button, the IP row and the status always fit first. -->
 		<Style Selector="Panel.plotArea">
 			<Setter Property="MinHeight" Value="360"/>
+			<Setter Property="Margin" Value="0,0,0,10"/>
 		</Style>
 		<!-- Streaming in landscape, the plot fills the screen under the device row (#797 review).
 		     A phone in landscape is about 320 px high under the top bar, so the 360 px floor put
@@ -116,13 +134,45 @@
 			<Setter Property="IsVisible" Value="False"/>
 		</Style>
 		<Style Selector="views|MobileShellView.wide Border.shellRoot.streaming Border.deviceBar">
-			<Setter Property="Margin" Value="0,8,10,8"/>
+			<Setter Property="Margin" Value="0,6,10,6"/>
+		</Style>
+		<!-- The lower device bar (#982). Selected by the bar's own "streaming" class, not through
+		     Border.shellRoot, because no style that names the shell may set a Padding (#984). -->
+		<Style Selector="views|MobileShellView.wide Border.deviceBar.streaming">
+			<Setter Property="Padding" Value="16,4,10,4"/>
 		</Style>
 		<Style Selector="views|MobileShellView.wide Border.shellRoot.streaming Button.streamToggle">
-			<Setter Property="Margin" Value="0,8,0,8"/>
+			<Setter Property="Margin" Value="0,6,0,6"/>
+			<Setter Property="MinWidth" Value="180"/>
 		</Style>
 		<Style Selector="views|MobileShellView.wide Border.shellRoot.streaming Panel.plotArea">
 			<Setter Property="MinHeight" Value="120"/>
+			<Setter Property="Margin" Value="0"/>
+		</Style>
+		<!-- The plot still had only about a fifth of the height of a phone in landscape (#982): the
+		     rate row and a legend of three rows took the rest. The device row is lower and its
+		     stream button narrower (above), and the legend is in columns at the right of the traces.
+		     When the screen is wide enough ("rateInRow", set by the code-behind), the rate picker
+		     also sits in that row, between the device bar and the stream button. On a narrower
+		     screen, or with large text, it stays under the row, so that DISCONNECT and the device
+		     name keep their width (#982 review). -->
+		<Style Selector="views|MobileShellView.wide.rateInRow Border.shellRoot.streaming Grid.rateRow">
+			<Setter Property="Grid.Row" Value="0"/>
+			<Setter Property="Grid.Column" Value="1"/>
+			<Setter Property="Grid.ColumnSpan" Value="1"/>
+			<Setter Property="Margin" Value="0,6,10,6"/>
+		</Style>
+		<!-- In the device row the hint goes under the picker, in smaller text, so that the row does
+		     not get wider and the device name keeps its width. -->
+		<Style Selector="views|MobileShellView.wide.rateInRow Border.shellRoot.streaming TextBlock.rateHint">
+			<Setter Property="Grid.Row" Value="1"/>
+			<Setter Property="Grid.Column" Value="0"/>
+			<Setter Property="Grid.ColumnSpan" Value="2"/>
+			<Setter Property="Margin" Value="0,2,0,0"/>
+			<Setter Property="FontSize" Value="{DynamicResource FontSizeFootnote}"/>
+		</Style>
+		<Style Selector="views|MobileShellView.wide Border.shellRoot.streaming views|LivePlot">
+			<Setter Property="LegendAtSide" Value="True"/>
 		</Style>
 		<Style Selector="Panel.plotArea.noDevice">
 			<Setter Property="MinHeight" Value="0"/>
@@ -218,9 +268,8 @@
 				     slot and top margin as the scan button it replaces, so the screen does not jump, and
 				     shown while streaming too: DISCONNECT stops the stream first. The red pill is the
 				     DISCONNECT the desktop device drawer shows (DangerPillButton). -->
-				<Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto">
-				<Border Classes="deviceBar" IsVisible="{Binding IsConnected}"
-				        Padding="16,10,10,10"
+				<Grid ColumnDefinitions="*,Auto,Auto" RowDefinitions="Auto,Auto,Auto">
+				<Border Classes="deviceBar" Classes.streaming="{Binding IsStreaming}" IsVisible="{Binding IsConnected}"
 				        Background="{DynamicResource SurfaceRaised}"
 				        BorderBrush="{DynamicResource BorderDim}" BorderThickness="1"
 				        CornerRadius="12">
@@ -278,6 +327,27 @@
 						<TextBlock Text="{Binding StreamButtonText}" VerticalAlignment="Center" />
 					</StackPanel>
 				</Button>
+
+				<!-- The rate during a stream (#876). A pick restarts a stream that does not record, at
+				     the new rate. A recording keeps one rate, so the picker is disabled and says why.
+				     Under the stream button, or between the device bar and the stream button on a wide
+				     screen (#982). The "rateRow" and "rateHint" styles place it. -->
+				<Grid Classes="rateRow" IsVisible="{Binding IsStreaming}"
+				      ColumnDefinitions="Auto,Auto,*" RowDefinitions="Auto,Auto"
+				      VerticalAlignment="Center">
+					<TextBlock Grid.Column="0" Text="Rate (Hz):"
+					           VerticalAlignment="Center" FontSize="{DynamicResource FontSizeBody}"
+					           Foreground="{DynamicResource TextSecondary}" Margin="0,0,10,0" />
+					<ComboBox Grid.Column="1" MinWidth="90"
+					          AutomationProperties.Name="Rate (Hz)"
+					          ItemsSource="{Binding AvailableRates}"
+					          SelectedItem="{Binding SampleRate}"
+					          IsEnabled="{Binding !IsRecording}" />
+					<TextBlock Classes="rateHint" Text="Stop recording to change the rate."
+					           IsVisible="{Binding IsRecording}"
+					           VerticalAlignment="Center" TextWrapping="Wrap"
+					           Foreground="{DynamicResource TextTertiary}" />
+				</Grid>
 				</Grid>
 
 				<!-- What the last recording produced (#597): the saved session and where to find it,
@@ -314,25 +384,6 @@
 						</Button>
 					</Grid>
 				</Border>
-
-				<!-- The rate during a stream (#876). A pick restarts a stream that does not record, at
-				     the new rate. A recording keeps one rate, so the picker is disabled and says why. -->
-				<Grid IsVisible="{Binding IsStreaming}" ColumnDefinitions="Auto,Auto,*"
-				      VerticalAlignment="Center" Margin="0,0,0,10">
-					<TextBlock Grid.Column="0" Text="Rate (Hz):"
-					           VerticalAlignment="Center" FontSize="{DynamicResource FontSizeBody}"
-					           Foreground="{DynamicResource TextSecondary}" Margin="0,0,10,0" />
-					<ComboBox Grid.Column="1" MinWidth="90"
-					          AutomationProperties.Name="Rate (Hz)"
-					          ItemsSource="{Binding AvailableRates}"
-					          SelectedItem="{Binding SampleRate}"
-					          IsEnabled="{Binding !IsRecording}" />
-					<TextBlock Grid.Column="2" Text="Stop recording to change the rate."
-					           IsVisible="{Binding IsRecording}"
-					           VerticalAlignment="Center" TextWrapping="Wrap" Margin="10,0,0,0"
-					           FontSize="{DynamicResource FontSizeCaption}"
-					           Foreground="{DynamicResource TextTertiary}" />
-				</Grid>
 
 				<!-- Channel + sample-rate picker: shown once connected, before streaming. Disabled
 				     while the device starts (#887): a change then would race the start. -->
@@ -414,8 +465,7 @@
 			     skeleton (like the desktop "No channels streaming" card). The connect actions
 			     below coexist with it — connect never replaces the plot, and the plot never
 			     hides connect. -->
-			<Panel Grid.Row="1" Classes="plotArea" Classes.noDevice="{Binding !IsConnected}"
-			       Margin="0,0,0,10">
+			<Panel Grid.Row="1" Classes="plotArea" Classes.noDevice="{Binding !IsConnected}">
 				<!-- The plot draws its own text, so it takes the sizes from the tokens that follow the
 				     Android font size (#865). -->
 				<views:LivePlot x:Name="Plot" IsVisible="{Binding IsStreaming}"
