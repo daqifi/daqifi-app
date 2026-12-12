@@ -69,7 +69,7 @@ public class FontScaleTests
     }
 
     [Theory]
-    [InlineData(1.0, 18.0, 54.0)]   // The designed tokens: three lines of 18.
+    [InlineData(1.0, 18.0, 72.0)]   // The designed tokens: four lines of 18.
     [InlineData(1.15, 21.0, 105.0)] // Round(20.7), five lines.
     [InlineData(1.3, 23.0, 115.0)]  // Round(23.4), five lines.
     public void Apply_ScalesTheStatusLinePitchAndItsReservedHeight(double scale, double lineHeight, double minHeight)
@@ -80,6 +80,7 @@ public class FontScaleTests
 
         Assert.Equal(lineHeight, (double)resources["LineHeightLabel"]!);
         Assert.Equal(minHeight, (double)resources["MinHeightStatus"]!);
+        Assert.Equal(3 * lineHeight, (double)resources["MinHeightStatusShort"]!);
     }
 
     [Fact]
@@ -98,7 +99,8 @@ public class FontScaleTests
         }
 
         Assert.Equal(FontScale.LineHeightLabel, tokens["LineHeightLabel"]);
-        Assert.Equal(3 * FontScale.LineHeightLabel, tokens["MinHeightStatus"]);
+        Assert.Equal(4 * FontScale.LineHeightLabel, tokens["MinHeightStatus"]);
+        Assert.Equal(3 * FontScale.LineHeightLabel, tokens["MinHeightStatusShort"]);
 
         // A new step in the type ramp that is not scaled would stay small.
         Assert.All(tokens.Keys.Where(k => k.StartsWith("FontSize", StringComparison.Ordinal)),

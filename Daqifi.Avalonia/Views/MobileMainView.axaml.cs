@@ -42,6 +42,8 @@ public partial class MobileMainView : UserControl
     private Button[] _railButtons = Array.Empty<Button>();
     private IActivatableLifetime? _activatable;
     private IInputPane? _inputPane;
+    private IInsetsManager? _insets;
+    private bool _keyboardRefreshPending;
 
     // Standalone, WPF-free notifications VM (like the mobile SettingsViewModel). Shared between the
     // top-bar bell badge and the Notifications overlay list (#11).
@@ -65,6 +67,16 @@ public partial class MobileMainView : UserControl
         _railButtons = [RailStream, RailStorage, RailChannels, RailProfiles];
         ShowStream();
         SizeChanged += (_, _) => UpdateOrientation();
+        ContentSlot.SizeChanged += (_, _) => RefreshKeyboardInset();
+        // Discovery can insert a result above a focused IP or port after the keyboard
+        // has settled. Only watch this row, not every layout pass of the live graph.
+        StreamView.ManualConnectRow.PropertyChanged += (_, change) =>
+        {
+            if (change.Property == BoundsProperty && StreamView.ManualConnectRow.IsKeyboardFocusWithin)
+            {
+                RevealKeyboardFocus();
+            }
+        };
         UpdateOrientation();
         // Handled taps too: a tap on a button or a list row must close the keyboard as well.
         AddHandler(TappedEvent, OnTapped, RoutingStrategies.Bubble, handledEventsToo: true);
@@ -132,6 +144,9 @@ public partial class MobileMainView : UserControl
         // The on-screen keyboard (#589). Only a phone top level has an input pane.
         _inputPane = TopLevel.GetTopLevel(this)?.InputPane;
         if (_inputPane is not null) { _inputPane.StateChanged += OnInputPaneStateChanged; }
+        // Android can deliver the new IME insets after the window has already rotated.
+        _insets = OperatingSystem.IsAndroid() ? _backSource?.InsetsManager : null;
+        if (_insets is not null) { _insets.SafeAreaChanged += OnSafeAreaChanged; }
         _activatable = Application.Current?.TryGetFeature<IActivatableLifetime>();
         if (_activatable is not null) { _activatable.Deactivated += OnAppDeactivated; }
         if (_activatable is not null) { _activatable.Activated += OnAppActivated; }
@@ -145,6 +160,9 @@ public partial class MobileMainView : UserControl
         AbstractStreamingDevice.StreamGapDetected -= OnStreamGapDetected;
         if (_inputPane is not null) { _inputPane.StateChanged -= OnInputPaneStateChanged; }
         _inputPane = null;
+        if (_insets is not null) { _insets.SafeAreaChanged -= OnSafeAreaChanged; }
+        _insets = null;
+        ContentArea.Margin = default;
         if (_activatable is not null) { _activatable.Deactivated -= OnAppDeactivated; }
         if (_activatable is not null) { _activatable.Activated -= OnAppActivated; }
         _activatable = null;
@@ -166,24 +184,53 @@ public partial class MobileMainView : UserControl
     /// was still on screen, so the scroll viewer had nothing to do at that time. The bottom nav stays
     /// under the keyboard, as in a native app.
     /// </remarks>
-    private void OnInputPaneStateChanged(object? sender, InputPaneStateEventArgs e)
+    private void OnInputPaneStateChanged(object? sender, InputPaneStateEventArgs e) =>
+        ApplyKeyboardInset(e.NewState == InputPaneState.Open ? e.EndRect : default);
+
+    private void OnSafeAreaChanged(object? sender, SafeAreaChangedArgs e) => RefreshKeyboardInset();
+
+    // The IME can remain open across rotation without a StateChanged event (#1052).
+    // Wait for the new layout, including the switch between bottom tabs and side rail,
+    // then ask for the current keyboard bounds in the new top-level coordinates.
+    private void RefreshKeyboardInset()
+    {
+        if (_inputPane is null || _keyboardRefreshPending) { return; }
+        _keyboardRefreshPending = true;
+        Dispatcher.UIThread.Post(() =>
+        {
+            _keyboardRefreshPending = false;
+            if (_inputPane is not { } pane) { return; }
+            ApplyKeyboardInset(pane.State == InputPaneState.Open ? pane.OccludedRect : default);
+        }, DispatcherPriority.Background);
+    }
+
+    private void ApplyKeyboardInset(Rect keyboard)
     {
         var top = TopLevel.GetTopLevel(this);
         if (top is null) { return; }
 
-        // The slot's bottom edge, not the area's: the margin below moves the area's own bottom edge.
-        var slotBottom = ContentArea.TranslatePoint(
-            new Point(0, ContentArea.Bounds.Height + ContentArea.Margin.Bottom), top);
+        var slotBottom = ContentSlot.TranslatePoint(new Point(0, ContentSlot.Bounds.Height), top);
         if (slotBottom is null) { return; }
 
-        var keyboard = e.NewState == InputPaneState.Open ? e.EndRect : default;
         var overlap = KeyboardInset.Overlap(slotBottom.Value.Y, keyboard);
         ContentArea.Margin = new Thickness(0, 0, 0, overlap);
-        if (overlap <= 0) { return; }
+        RevealKeyboardFocus();
+    }
 
-        // After the layout pass that the new margin starts, so the scroll viewer has its new height.
+    private void RevealKeyboardFocus()
+    {
+        if (ContentArea.Margin.Bottom <= 0) { return; }
+        // Wait for the scroll viewer to have the new viewport and content extent.
         Dispatcher.UIThread.Post(
-            () => (top.FocusManager?.GetFocusedElement() as Control)?.BringIntoView(),
+            () =>
+            {
+                if (ContentArea.Margin.Bottom > 0 &&
+                    TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() is Control focused &&
+                    ContentArea.IsVisualAncestorOf(focused))
+                {
+                    focused.BringIntoView();
+                }
+            },
             DispatcherPriority.Background);
     }
 

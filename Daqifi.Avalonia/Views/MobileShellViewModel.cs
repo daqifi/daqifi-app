@@ -998,9 +998,13 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     [RelayCommand]
     private Task ManualConnect()
     {
-        if (!IPAddress.TryParse(ManualIp.Trim(), out var ip))
+        // TryParse also accepts shorthand and octal IPv4 (#1051). Require the dotted
+        // decimal form for IPv4, while allowing equivalent spellings of IPv6.
+        var address = ManualIp.Trim();
+        if (!IPAddress.TryParse(address, out var ip) ||
+            (ip.AddressFamily == AddressFamily.InterNetwork && ip.ToString() != address))
         {
-            Status = $"'{ManualIp}' is not a valid IP address.";
+            Status = "Enter an IP address such as 192.168.1.234, without leading zeros.";
             return Task.CompletedTask;
         }
         if (!int.TryParse(ManualPort.Trim(), out var port) || port < 1 || port > 65535)

@@ -563,6 +563,15 @@ captures once and verifies against the one for the current host, failing on a ch
 screen, a missing one, and one the baseline does not list (`shasum -c` only checks the
 names it was given, so the extra-file direction is checked separately).
 
+The two mobile Live Graph screens and `mobile-portrait-5-settings` were re-recorded
+2026-12-12 (macOS 26.5, Apple silicon, .NET SDK 10.0.303) for #1049 and #1050.
+Short screens show the scan status and first result before manual entry. Narrow screens
+give the address its own row, also visible behind the Settings drawer. The status
+reserves enough lines at the current scale to keep the IP row still during a failed
+connection, including the longer device-setup error in the review of #1064. Five runs of
+`--determinism` agreed on all forty screens, and the other thirty-seven hashes were
+unchanged from `d0e7e813`. The hashes are from run 1.
+
 `mobile-portrait-5-settings` was re-recorded 2026-12-11 (macOS 26.5, Apple silicon, .NET SDK
 10.0.303) for the phone ABOUT section (#1004). The Settings drawer has a new ABOUT section below
 EXPORT: VERSION, which reads `4.0.2 (capture)`, then the Privacy policy, Open-source licenses and

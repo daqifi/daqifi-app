@@ -266,11 +266,13 @@
       </ScrollViewer>
     </Border>
 
-    <!-- Shared content area. The code-behind lifts its bottom edge above the on-screen
-         keyboard (#589), so it carries a name. -->
-    <Panel x:Name="ContentArea" Grid.Column="1" Grid.Row="1">
-      <v:MobileShellView x:Name="StreamView" />
-      <ContentControl x:Name="SecondaryHost" IsVisible="False" />
+    <!-- Measure the whole slot after the nav moves on rotation. Only the child gets the
+         keyboard margin, so a stale portrait inset cannot change the measurement (#1052). -->
+    <Panel x:Name="ContentSlot" Grid.Column="1" Grid.Row="1">
+      <Panel x:Name="ContentArea">
+        <v:MobileShellView x:Name="StreamView" />
+        <ContentControl x:Name="SecondaryHost" IsVisible="False" />
+      </Panel>
     </Panel>
 
     <!-- Bottom nav — PORTRAIT only -->

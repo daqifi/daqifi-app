@@ -533,7 +533,7 @@ internal static partial class AvaloniaCapture
     // under the IP row. When the status went from one line (scanning) to two (idle) to three (scan
     // ended, connect error), the card grew or shrank and the IP row moved by a line, so a tap aimed
     // at the box hit the label or the status (seen on a Galaxy A16). The status now keeps a
-    // three-line height with no device. This check measures the box in each state, at the A16 size
+    // four-line height with no device. This check measures the box in each state, at the A16 size
     // and at a 360 dp phone, and fails the run when it moves. It saves no screen, and it puts the
     // status and the size back so the captures after it are unchanged.
     private static void CheckIpRowHoldsStill(MobileMainView mobile, Window host)
@@ -907,7 +907,7 @@ internal static partial class AvaloniaCapture
         // FontScale writes its tokens over the application's resources. Keep what was there, so
         // the screens captured after this check see the text scale they would have seen without it.
         var resources = Application.Current!.Resources;
-        var savedTokens = FontScale.DesignedSizes.Keys.Concat(["LineHeightLabel", "MinHeightStatus"])
+        var savedTokens = FontScale.DesignedSizes.Keys.Concat(["LineHeightLabel", "MinHeightStatus", "MinHeightStatusShort"])
             .ToDictionary(key => key, key => resources.TryGetValue(key, out var value) ? value : null);
         try
         {
@@ -1030,6 +1030,7 @@ internal static partial class AvaloniaCapture
         Resize(host, 384, 800);
         Capture("mobile-portrait-1-stream", host);
         CheckIpRowHoldsStill(mobile, host);
+        CheckConnectionLayout(mobile, host);
         CheckDeviceBarNamesFit(mobile, host);
         CheckLegendKeepsTraces(mobile, host);
         if (NavClick(mobile, "NavChannels")) { Capture("mobile-portrait-2-channels", host); }

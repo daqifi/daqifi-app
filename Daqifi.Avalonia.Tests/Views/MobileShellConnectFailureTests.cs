@@ -22,6 +22,48 @@ public sealed class MobileShellConnectFailureTests : IDisposable
 
     public void Dispose() => _shell.Dispose();
 
+    // #1051: IPAddress.TryParse accepts octal and partial IPv4 addresses. A connection
+    // attempt changes Status to "Connecting to ..." before it touches the transport.
+    [Theory]
+    [InlineData("127.0.0.010")]
+    [InlineData("127.1")]
+    [InlineData("127.0.1")]
+    [InlineData("2130706433")]
+    [InlineData("0x7F.0.0.1")]
+    [InlineData("127.0.0.256")]
+    [InlineData("127..0.1")]
+    [InlineData("")]
+    public async Task Invalid_addresses_never_start_a_connection(string address)
+    {
+        var messages = new List<string>();
+        _shell.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(_shell.Status)) { messages.Add(_shell.Status); }
+        };
+        _shell.ManualIp = address;
+        _shell.ManualPort = ClosedLoopbackPort().ToString();
+
+        await _shell.ManualConnectCommand.ExecuteAsync(null);
+
+        Assert.Equal("Enter an IP address such as 192.168.1.234, without leading zeros.", Assert.Single(messages));
+    }
+
+    [Theory]
+    [InlineData("0.0.0.0")]
+    [InlineData("255.255.255.255")]
+    [InlineData(" 127.0.0.1 ")]
+    [InlineData("::1")]
+    [InlineData("0:0:0:0:0:0:0:1")]
+    public async Task Valid_addresses_proceed_to_port_validation(string address)
+    {
+        _shell.ManualIp = address;
+        _shell.ManualPort = "65536";
+
+        await _shell.ManualConnectCommand.ExecuteAsync(null);
+
+        Assert.Equal("'65536' is not a valid TCP port.", _shell.Status);
+    }
+
     [Fact]
     public async Task A_refused_manual_connect_says_refused_and_not_see_device_log()
     {
