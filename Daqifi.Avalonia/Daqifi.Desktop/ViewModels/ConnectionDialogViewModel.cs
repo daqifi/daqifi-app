@@ -1015,7 +1015,8 @@ public partial class ConnectionDialogViewModel : ObservableObject
         }
         catch (ArgumentException ex)
         {
-            ManualWifiError = $"'{endpointInput}' is not a valid IP address or host name.";
+            ManualWifiError = "Enter a valid host name or IP address. For IPv4, use four numbers " +
+                "from 0 to 255 with no leading zeros.";
             Common.Loggers.AppLogger.Instance.Warning(ex,
                 $"Manual WiFi connection requires a valid IP address or host name. " +
                 $"Received '{ManualIpAddress}'");
