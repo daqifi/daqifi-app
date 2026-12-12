@@ -45,6 +45,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     private CancellationTokenSource? _cts;
     private Task? _scanTask;
     private bool _scanOwnsStatus;
+    private readonly HashSet<(string Address, ulong Serial)> _staleTargets = [];
     private bool _connecting;
     // Base type, not the concrete WiFi device: the Stream tab drives whichever
     // transport connected — a WiFi DaqifiStreamingDevice OR a USB UsbStreamingDevice
@@ -859,6 +860,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             return;
         }
         Devices.Clear();
+        _staleTargets.Clear();
         _scanOwnsStatus = !_connecting;
         ReportScanStatus(ScanningStatus);
         IsScanning = true;
@@ -886,7 +888,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
                 // before and an mDNS browse, so a board on a network that drops broadcast is still
                 // listed (#837, #333). The multicast lock above lets the mDNS replies through too.
                 using var finder = new RecentWifiDeviceFinder(createFinder(), recentDevices, createMdnsFinder());
-                finder.DeviceDiscovered += (_, e) => OnDeviceFound(e.DeviceInfo, cts);
+                finder.ReplyReceived += (_, e) => OnDeviceFound(e.DeviceInfo, cts);
                 // A sweep has a time limit (#591). It used to run until the user tapped Stop, so
                 // a scan on a network with no device never gave a result, and it kept the
                 // multicast lock (and kept broadcasting) for as long as nobody came back to stop
@@ -1021,11 +1023,40 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         PostToUiThread(() =>
         {
             if (!ReferenceEquals(_cts, sweep)) { return; }
-            var key = device.IpAddress.ToString();
-            if (Devices.Any(d => d.Key == key)) { return; }
-            Devices.Add(new MobileDeviceItem(this, device, key));
-            ReportScanStatus($"{CountOf(Devices.Count, "device")} found — tap one to connect.");
+            RefreshDiscoveryRow(device);
         });
+    }
+
+    // One board can change addresses between passes, or another board can take its
+    // address. Resolve both before updating the list, on the UI thread (#1097, #1098).
+    internal void RefreshDiscoveryRow(IDeviceInfo reply)
+    {
+        if (reply.IpAddress is not { } ip) { return; }
+        var key = ip.ToString();
+        if (WifiIdentity.Serial(reply.SerialNumber) is { } serial && _staleTargets.Contains((key, serial))) { return; }
+
+        var atAddress = Devices.FirstOrDefault(d => d.Key == key);
+        var same = Devices.FirstOrDefault(d => WifiIdentity.SameBoard(d.Device, reply) == true);
+        if (same != null && atAddress != null && !ReferenceEquals(same, atAddress))
+        {
+            Devices.Remove(atAddress);
+        }
+
+        var row = same ?? atAddress;
+        if (row == null)
+        {
+            Devices.Add(new MobileDeviceItem(this, reply, key));
+        }
+        else
+        {
+            // A different serial at a reused IP gets a clean row. Do not inherit the
+            // previous board's name, serial, capabilities or MAC.
+            var next = WifiIdentity.SameBoard(row.Device, reply) == false
+                ? reply : WifiIdentity.Refresh(row.Device, reply);
+            if (Equals(next, row.Device)) { return; }
+            Devices[Devices.IndexOf(row)] = new MobileDeviceItem(this, next, key);
+        }
+        ReportScanStatus($"{CountOf(Devices.Count, "device")} found — tap one to connect.");
     }
 
     // Discovery keeps updating the list after a failed connect (#359). Only a fresh scan
@@ -1148,6 +1179,17 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             () => new DaqifiStreamingDevice(item.Device),
             ScanToReconnect));
 
+    internal void RejectStaleTarget(string endpoint, WifiIdentityException mismatch)
+    {
+        // A newer reply may already have replaced the stale row during the
+        // connect. Keep that row and ignore old announcements until a new scan.
+        _staleTargets.Add((endpoint, mismatch.Expected));
+        var stale = Devices.FirstOrDefault(d => d.Key == endpoint
+            && WifiIdentity.Serial(d.Device.SerialNumber) == mismatch.Expected);
+        if (stale != null) { Devices.Remove(stale); }
+        Status = $"{mismatch.Message} Scan again and select your device.";
+    }
+
     private async Task ConnectCoreAsync(
         string label, string endpoint, Func<DaqifiStreamingDevice> factory, string reconnectHint)
     {
@@ -1170,6 +1212,10 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             {
                 AdoptConnectedDevice(device);
                 _reconnectHint = reconnectHint;
+            }
+            else if (device.LastConnectError is WifiIdentityException mismatch)
+            {
+                RejectStaleTarget(endpoint, mismatch);
             }
             else
             {
