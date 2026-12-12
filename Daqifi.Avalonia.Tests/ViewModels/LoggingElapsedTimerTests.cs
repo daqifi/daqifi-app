@@ -84,6 +84,34 @@ public sealed class LoggingElapsedTimerTests : IDisposable
     }
 
     [Fact]
+    public void LastStreamStopTime_UsesLocalTime_AndIsNotRewrittenByReconnectingWithAnSdRun()
+    {
+        var announced = AnnouncementsOf(nameof(DaqifiViewModel.LastStreamStopTime));
+        var streaming = new RecordingStreamingDevice("Nq1-STREAM");
+        _viewModel.ConnectedDevices.Add(streaming);
+        _viewModel.IsLogging = true;
+        _clock.Advance(TimeSpan.FromSeconds(65));
+        Assert.Empty(announced);
+
+        _viewModel.IsLogging = false;
+        Assert.Equal("03:01:05", _viewModel.LastStreamStopTime);
+        Assert.Single(announced);
+
+        _viewModel.ConnectedDevices.Remove(streaming);
+        _clock.Advance(TimeSpan.FromHours(1));
+        var device = new RecordingStreamingDevice("Nq1-SD") { AnnouncesSdCardLogging = true };
+        device.SwitchMode(DeviceMode.LogToDevice);
+        device.StartSdCardLogging();
+        _viewModel.ConnectedDevices.Add(device);
+        Assert.True(_viewModel.IsLogging);
+        device.StopSdCardLogging();
+
+        Assert.False(_viewModel.IsLogging);
+        Assert.Equal("03:01:05", _viewModel.LastStreamStopTime);
+        Assert.Single(announced);
+    }
+
+    [Fact]
     public void TheHoursKeepCountingPastADay()
     {
         _viewModel.IsLogging = true;
@@ -264,6 +292,11 @@ public sealed class LoggingElapsedTimerTests : IDisposable
         public override long TimestampFrequency => TimeSpan.TicksPerSecond;
 
         public override long GetTimestamp() => _ticks;
+
+        public override DateTimeOffset GetUtcNow() => DateTimeOffset.UnixEpoch.AddTicks(_ticks);
+
+        public override TimeZoneInfo LocalTimeZone { get; } =
+            TimeZoneInfo.CreateCustomTimeZone("Test", TimeSpan.FromHours(2), "Test", "Test");
 
         public void Advance(TimeSpan by) => _ticks += by.Ticks;
     }

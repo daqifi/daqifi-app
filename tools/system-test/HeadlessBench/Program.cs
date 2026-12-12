@@ -2164,6 +2164,8 @@ internal static partial class HeadlessBench
                  $"LoggingManager.Active={LoggingManager.Instance.Active})",
                  shot, sw.Elapsed.TotalSeconds);
 
+            CheckTraceHeader(main, shell, "CONN-LOST", "dropped", stopped: true, disconnected: true);
+
             // Once, not repeatedly. TWO mechanisms hold this up and the check cannot tell them
             // apart, which is worth saying rather than leaving to be rediscovered: Disconnect's
             // UnsubscribeDeviceEvents detaches this very handler, so a later report reaches nobody,
@@ -2272,6 +2274,10 @@ internal static partial class HeadlessBench
 
             shell.SelectedIndex = LiveGraphTabIndex;
             PumpFor(TimeSpan.FromMilliseconds(300));
+            if (onAtConnectExpected)
+            {
+                CheckTraceHeader(main, shell, "CONN-DISC", "reconnected", stopped: true);
+            }
             shell.IsLogging = true;
             PumpUntil(() => LoggingManager.Instance.Active, TimeSpan.FromSeconds(15));
 
@@ -2283,6 +2289,10 @@ internal static partial class HeadlessBench
             }
             PumpFor(TimeSpan.FromMilliseconds(500));
 
+            if (onAtConnectExpected)
+            {
+                CheckTraceHeader(main, shell, "CONN-DISC", "restarted");
+            }
             var plottedBefore = shell.Plotter?.LoggedPoints?.Values.Sum(l => l.Count) ?? -1;
             var subscribedBefore = LoggingManager.Instance.SubscribedChannels.Count;
             var activeBefore = LoggingManager.Instance.Active;
@@ -2303,6 +2313,10 @@ internal static partial class HeadlessBench
 
             // The state the report was about: the toggle reads ON and cannot be clicked.
             var onButDisabled = shell.IsLogging && !shell.CanToggleLogging;
+            if (!onAtConnectExpected)
+            {
+                CheckTraceHeader(main, shell, "CONN-DISC", "disconnected", stopped: true, disconnected: true);
+            }
             var shot = Capture(main, capturePrefix + "-removed");
 
             return (onAtConnect == onAtConnectExpected && midStream && removed && sessionClosed && !onButDisabled,
