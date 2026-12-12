@@ -41,6 +41,39 @@ public partial class AnalogAxisLabelTests
         Assert.IsType<AnalogAxis>(live);
     }
 
+    [Theory]
+    [InlineData("AI0")]
+    [InlineData("AI1")]
+    public void A_scaled_input_removes_volts_from_the_shared_live_axis_until_clear(string scaledChannel)
+    {
+        var plotter = new PlotLogger();
+        void Add(int i, string name, bool scaled)
+        {
+            plotter.Log(new DataSample
+            {
+                ChannelName = name, DeviceName = "Nyquist", DeviceSerialNo = "SN-1",
+                Type = ChannelType.Analog, Color = "#FFD32F2F", IsScaled = scaled,
+                Value = scaled ? 100 : 1, TimestampTicks = T0 + i * 100_000L
+            });
+            plotter.DrainPendingSamples();
+        }
+        string Title() => plotter.PlotModel.Axes.Single(a => a.Key == PlotModelFactory.ANALOG_AXIS_KEY).Title;
+
+        Add(0, "AI0", false);
+        Assert.Equal("Analog (V)", Title());
+        Add(1, scaledChannel, true); // Changed during preview or a second, scaled input.
+        Assert.Equal("Analog", Title());
+        Add(2, "AI0", false);
+        Assert.Equal("Analog", Title());
+        var svg = SvgExporter.ExportToString(plotter.PlotModel, 1200, 500, isDocument: false);
+        Assert.Contains(">Analog<", svg);
+        Assert.DoesNotContain("Analog (V)", svg);
+
+        plotter.ClearPlot();
+        Add(3, "AI0", false);
+        Assert.Equal("Analog (V)", Title());
+    }
+
     /// <summary>The issue's verification step 2: a logged session with a 2.5 mV range.</summary>
     [Fact]
     public void A_logged_session_with_a_2_5_mV_range_draws_distinct_labels()

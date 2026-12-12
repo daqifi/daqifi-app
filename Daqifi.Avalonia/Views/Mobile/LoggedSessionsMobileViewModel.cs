@@ -624,7 +624,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
                 return;
             }
 
-            var built = await Task.Run(() => BuildSessionPlot(repo, session.ID, cts.Token), cts.Token);
+            var built = await Task.Run(() => BuildSessionPlot(repo, session, cts.Token), cts.Token);
             // Marshal the plot-model + legend assignment onto the UI thread: SessionPlotModel is
             // bound to the PlotView and ViewerChannels to the legend, and the await may not resume
             // on the UI thread.
@@ -696,8 +696,10 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     /// series per channel from a session's samples, plus the matching legend chips. Runs entirely on
     /// a background thread — the OxyPlot objects are unattached POCOs until assigned to the bound
     /// property. Returns null for a session that yields no plottable channel. </summary>
-    private (PlotModel model, List<ViewerChannel> channels)? BuildSessionPlot(SessionDataRepository repo, int sessionId, CancellationToken ct)
+    internal (PlotModel model, List<ViewerChannel> channels)? BuildSessionPlot(
+        SessionDataRepository repo, LoggingSession session, CancellationToken ct)
     {
+        var sessionId = session.ID;
         var initial = repo.LoadInitialSession(sessionId);
         ct.ThrowIfCancellationRequested();
         if (initial.IsEmpty) { return null; }
@@ -741,6 +743,9 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         var factory = new PlotModelFactory();
         var model = factory.CreateMainPlotModel();
         var legend = new List<ViewerChannel>();
+        var recorded = repo.LoadRecordedChannels(sessionId);
+        var analogUnit = session.AnalogValuesAreRawCounts ? DatabaseLogger.RAW_COUNTS_STATS_UNIT : null;
+        var unknownAnalogUnit = false;
         foreach (var channel in initial.Channels)
         {
             if (!points.TryGetValue((channel.DeviceSerialNo, channel.ChannelName), out var channelPoints)
@@ -754,10 +759,13 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             var (series, _) = factory.CreateChannelSeries(
                 channel.ChannelName, channel.DeviceSerialNo, channel.Type, channel.Color, model, null);
             series.ItemsSource = gaps.Apply((channel.DeviceSerialNo, channel.ChannelName), channelPoints);
+            unknownAnalogUnit |= series.YAxisKey == PlotModelFactory.ANALOG_AXIS_KEY
+                && channel.RecordedUnit(recorded, analogUnit) is null;
             model.Series.Add(series);
             legend.Add(new ViewerChannel(channel.ChannelName, channel.Color));
         }
 
+        PlotModelFactory.LabelAnalogAxis(model, session.AnalogValuesAreRawCounts, unknownAnalogUnit);
         PlotModelFactory.ShowDigitalAxisOnlyWhenUsed(model);
         return model.Series.Count == 0 ? null : (model, legend);
     }
