@@ -1097,12 +1097,59 @@ internal static partial class AvaloniaCapture
 
         // Last in the mobile phase: it leaves the Storage pane on DEVICE LOGS, and no mobile
         // screen is captured after it.
+        CheckOffscreenPlot(mobile);
         CheckDeviceLogsConnectGoesToLiveGraph(mobile);
         CheckRecordingStoppedByCloseShowsOnReopen(mobile, host);
         // In its own window, with its own view-model: see ChannelSettingsInView.cs (#1022).
         CheckChannelSettingsInView();
         // In its own window, with its own sheet view-model: see DeviceSheetFits.cs.
         CheckDeviceSheetFits(mobile);
+    }
+
+    // #1106: exercise the actual tab commands and app lifecycle callbacks. Use a sentinel count
+    // and dot opacity so the check can observe a redraw request even when no frame is presented.
+    private static void CheckOffscreenPlot(MobileMainView mobile)
+    {
+        var shell = mobile.FindControl<MobileShellView>("StreamView")!;
+        var vm = (MobileShellViewModel)shell.DataContext!;
+        var plot = shell.FindControl<LivePlot>("Plot")!;
+        var dot = shell.FindControl<Control>("RecDot")!;
+        const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance;
+        void Background() => typeof(MobileMainView).GetMethod("OnAppDeactivated", flags)!.Invoke(mobile, [null, null]);
+        void Resume() => typeof(MobileMainView).GetMethod("OnAppActivated", flags)!.Invoke(mobile, [null, null]);
+        bool Skipped()
+        {
+            plot.SampleCount = -1;
+            dot.Opacity = 0;
+            // Make the render budget due. A skip must be due to visibility alone.
+            typeof(MobileShellView).GetField("_lastRedrawMs", flags)!.SetValue(shell, Environment.TickCount64 - 500);
+            typeof(MobileShellView).GetMethod("PollAndRedraw", flags)!.Invoke(shell, null);
+            return plot.SampleCount == -1 && dot.Opacity == 0;
+        }
+        bool CaughtUp() => plot.SampleCount == vm.TotalSamples && dot.Opacity > 0;
+
+        vm.IsConnected = true;
+        vm.IsStreaming = true;
+        vm.IsRecording = true;
+        try
+        {
+            var ok = NavClick(mobile, "NavProfiles") && Skipped();
+            Background();
+            Resume();
+            ok &= Skipped() && NavClick(mobile, "NavStream") && CaughtUp();
+            Background();
+            ok &= Skipped();
+            Resume();
+            ok &= CaughtUp();
+            if (!ok) { _failed = true; }
+            Console.WriteLine($"[{(ok ? "OK" : "FAIL")}] offscreen-plot: count and REC pause offscreen and catch up on return");
+        }
+        finally
+        {
+            vm.IsRecording = false;
+            vm.IsStreaming = false;
+            vm.IsConnected = false;
+        }
     }
 
     // ---- Mobile: DEVICE LOGS with no device shows one way to connect, and it works (#819) ----

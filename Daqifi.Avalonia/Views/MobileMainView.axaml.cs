@@ -271,6 +271,7 @@ public partial class MobileMainView : UserControl
     /// </remarks>
     private void OnAppActivated(object? sender, ActivatedEventArgs e)
     {
+        StreamView.OnAppActivated();
         if (TopLevel.GetTopLevel(this) is { } top) { ResumeRelayout.ScheduleAfterResume(top, this); }
     }
 
@@ -320,6 +321,7 @@ public partial class MobileMainView : UserControl
     {
         SaveProfileEdit();
         StreamView.IsVisible = true;
+        StreamView.RedrawPlot(force: true);
         SecondaryHost.IsVisible = false;
         SetActive(0);
     }
