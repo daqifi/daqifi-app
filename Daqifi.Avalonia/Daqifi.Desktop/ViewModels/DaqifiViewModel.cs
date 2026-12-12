@@ -1061,8 +1061,12 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         {
             _canToggleLogging = value;
             OnPropertyChanged();
+            OnPropertyChanged(nameof(CanToggleRecording));
         }
     }
+
+    // A preview whose last input changed direction must still offer STOP, but cannot start REC.
+    public bool CanToggleRecording => CanToggleLogging && (!IsPreviewing || ActiveInputChannels.Count > 0);
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(NotificationsButtonName))]
@@ -1507,6 +1511,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             {
                 _isLogToDeviceMode = value;
                 OnPropertyChanged();
+                RefreshCanToggleLogging();
             }
         }
     }
@@ -1985,7 +1990,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
     private bool _toggleLoggingKeyHeld;
 
-    private bool CanToggleLoggingFromShortcut() => CanUseShortcut() && CanToggleLogging && !_toggleLoggingKeyHeld;
+    private bool CanToggleLoggingFromShortcut() => CanUseShortcut() && CanToggleRecording && !_toggleLoggingKeyHeld;
 
     /// <summary>
     /// MainWindow runs this on every key-up, tunnelling, so a focused control cannot hide it. Any
@@ -2067,7 +2072,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// device can still stream and ignore the change, and the pane would then show a selection the
     /// board does not have (review of #870). When the change leaves no input selected, the run
     /// stays stopped, because a preview with no input shows nothing: the Live Graph plots inputs
-    /// only, the same <c>!IsOutput</c> test as <see cref="ActiveInputChannels"/> (review of #870).
+    /// only, the same set as <see cref="ActiveInputChannels"/> (review of #870).
     /// A selected output stays selected.
     /// </remarks>
     public void RestartPreview(Action applyChange)
@@ -2086,7 +2091,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         }
 
         applyChange();
-        if (LoggingManager.Instance.SubscribedChannels.Any(channel => !channel.IsOutput))
+        if (LoggingManager.Instance.SubscribedChannels.Any(StreamedInputs.IsStreamedInput))
         {
             StartPreview();
         }
@@ -3602,8 +3607,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
     /// <summary>
     /// A running session can always be stopped from the toggle that started it, and with no
-    /// session running the toggle needs an active channel to start one. While a start waits for
-    /// the devices, neither (#871).
+    /// session running the app needs a measurement input. Device logging keeps its own active
+    /// channel rule. While a start waits for the devices, neither (#871).
     /// </summary>
     /// <remarks>
     /// Without the <see cref="IsLogging"/> term the toggle could read ON and be disabled at once: a
@@ -3614,7 +3619,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// end of an SD-only run left the toggle enabled with no active channel.
     /// </remarks>
     private void RefreshCanToggleLogging()
-        => CanToggleLogging = !IsStartingRun && (IsLogging || ActiveChannels.Count > 0);
+        => CanToggleLogging = !IsStartingRun &&
+            (IsLogging || (IsLogToDeviceMode ? ActiveChannels.Count : ActiveInputChannels.Count) > 0);
 
     /// <summary>
     /// How long the current logging session has run, as HH:mm:ss, in either logging mode. The
@@ -3717,6 +3723,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         }
         else if (e.PropertyName == nameof(IsRecording))
         {
+            OnPropertyChanged(nameof(CanToggleRecording));
             UpdateLoggingElapsedTimer();
         }
     }
@@ -3774,6 +3781,65 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         OnPropertyChanged(nameof(IsFirstSampleOverdue));
     }
 
+    private void UnwatchChannelDirections()
+    {
+        foreach (var source in ActiveChannels.OfType<INotifyPropertyChanged>())
+        {
+            source.PropertyChanged -= OnChannelDirectionChanged;
+        }
+    }
+
+    // Changing a selected pin in the drawer does not change the subscription list (#1075).
+    private void OnChannelDirectionChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is not (nameof(IChannel.IsOutput) or nameof(IChannel.IsPwmEnabled)))
+        {
+            return;
+        }
+
+        void Refresh()
+        {
+            // Core can also announce a parked change from a worker. Recheck the current set
+            // when it lands, and skip duplicate announcements during a device state refresh.
+            if (!_disposed && sender is IChannel channel && ActiveChannels.Contains(channel)
+                && ActiveInputChannels.Contains(channel) != StreamedInputs.IsStreamedInput(channel))
+            {
+                RefreshInputChannels();
+                RefreshCanToggleLogging();
+            }
+        }
+
+        if (App.IsStarted && !Dispatcher.UIThread.CheckAccess())
+        {
+            Dispatcher.UIThread.Post(Refresh);
+        }
+        else
+        {
+            Refresh();
+        }
+    }
+
+    private void RefreshInputChannels()
+    {
+        ActiveInputChannels.Clear();
+        foreach (var channel in ActiveChannels.Where(StreamedInputs.IsStreamedInput))
+        {
+            ActiveInputChannels.Add(channel);
+        }
+
+        // A legend row that names its device follows the device's name. Stop that before dropping it.
+        foreach (var row in LegendChannels)
+        {
+            row.Dispose();
+        }
+        LegendChannels.Clear();
+        foreach (var row in LegendChannelViewModel.CreateRows(
+            ActiveInputChannels, ConnectionManager.Instance.ConnectedDevices))
+        {
+            LegendChannels.Add(row);
+        }
+    }
+
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.UpdateUi
     public async void UpdateUi(object? sender, PropertyChangedEventArgs args)
     {
@@ -3824,34 +3890,18 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                 // TriggerWifiFirmwareProbe so the task is tracked for the pre-flash quiesce.
                 TriggerWifiFirmwareProbe();
                 break;
-            case "SubscribedChannels":
+            case nameof(LoggingManager.SubscribedChannels):
+                UnwatchChannelDirections();
                 ActiveChannels.Clear();
-                ActiveInputChannels.Clear();
-                // A row that names its device follows the device's name; stop that before dropping it.
-                foreach (var row in LegendChannels)
+                foreach (var channel in ChannelOrder.ByHardwarePlace(LoggingManager.Instance.SubscribedChannels))
                 {
-                    row.Dispose();
-                }
-                LegendChannels.Clear();
-
-                // By hardware place, not by name, as the Channels pane and the phone (#1038).
-                var sortedChannels = ChannelOrder.ByHardwarePlace(LoggingManager.Instance.SubscribedChannels.ToList());
-
-                foreach (var channel in sortedChannels)
-                {
-                    if (!channel.IsOutput) // Condition changed to remove IsVisible filter
-                    {
-                        ActiveInputChannels.Add(channel);
-                    }
                     ActiveChannels.Add(channel);
+                    if (channel is INotifyPropertyChanged source)
+                    {
+                        source.PropertyChanged += OnChannelDirectionChanged;
+                    }
                 }
-
-                // A legend row names its device only when more than one device streams (#776).
-                foreach (var row in LegendChannelViewModel.CreateRows(
-                    ActiveInputChannels, ConnectionManager.Instance.ConnectedDevices))
-                {
-                    LegendChannels.Add(row);
-                }
+                RefreshInputChannels();
                 break;
             case nameof(LoggingManager.Active):
                 UpdateLegendValueTimer(LoggingManager.Instance.Active);
@@ -4932,6 +4982,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         // e.g. in non-window-init construction paths.)
         ConnectionManager.Instance.PropertyChanged -= UpdateUi;
         LoggingManager.Instance.PropertyChanged -= UpdateUi;
+        UnwatchChannelDirections();
         AbstractChannel.ScaleResultsRejected -= OnScaleResultsRejected;
         AbstractStreamingDevice.StreamGapDetected -= OnStreamGapDetected;
         ConnectedDevices.CollectionChanged -= OnConnectedDevicesCollectionChanged;

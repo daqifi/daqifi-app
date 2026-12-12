@@ -335,7 +335,8 @@
                 <TextBlock FontSize="{DynamicResource FontSizeSmall}"
                            FontWeight="SemiBold"
                            Foreground="{DynamicResource TextSecondary}"
-                           VerticalAlignment="Center"><Run Text="{Binding TotalActive}" /><Run Text=" CHANNELS ACTIVE" /></TextBlock>
+                           VerticalAlignment="Center"
+                           Text="{Binding ActiveChannelSummary}" />
               </StackPanel>
               <Border Background="{DynamicResource SurfaceActive}"
                       BorderBrush="{DynamicResource StatusAmber}"

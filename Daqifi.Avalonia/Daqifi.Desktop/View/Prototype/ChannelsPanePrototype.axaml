@@ -611,7 +611,8 @@
                         <TextBlock FontSize="10"
                                    FontWeight="SemiBold"
                                    Foreground="{DynamicResource TextSecondary}"
-                                   VerticalAlignment="Center"><Run Text="{Binding TotalActive, Mode=OneWay}"/><Run Text=" CHANNELS ACTIVE"/></TextBlock>
+                                   VerticalAlignment="Center"
+                                   Text="{Binding ActiveChannelSummary}"/>
                         <Border Background="#2A1A0A"
                                 BorderBrush="#F59E0B"
                                 BorderThickness="1"

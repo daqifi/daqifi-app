@@ -503,7 +503,7 @@
                                Classes.on="{Binding IsRecording}"/>
                     <ToggleButton IsChecked="{Binding IsRecording, Mode=TwoWay}"
                                   AutomationProperties.AutomationId="StartLoggingToggle"
-                                  IsEnabled="{Binding CanToggleLogging, Mode=OneWay}"
+                                  IsEnabled="{Binding CanToggleRecording, Mode=OneWay}"
                                   Theme="{StaticResource LoggingToggle}"
                                   AutomationProperties.Name="Record"
                                   ToolTip.Tip="{OnPlatform 'Record a session (Ctrl+L)', macOS='Record a session (⌘L)'}"/>
@@ -601,7 +601,7 @@
                                 <TextBlock Text="NO CHANNELS STREAMING"
                                            Classes="emptyTitle"
                                            Margin="0,0,0,10"/>
-                                <TextBlock Text="Choose the channels to stream, or start now with AI0."
+                                <TextBlock Text="Choose an analog or digital input, or start now with AI0."
                                            Classes="emptyBody"
                                            Margin="0,0,0,20"/>
                                 <StackPanel Orientation="Horizontal"
@@ -801,17 +801,32 @@
                                    Foreground="{DynamicResource TextTertiary}"
                                    TextWrapping="Wrap"
                                    IsVisible="{Binding !ConnectedDevices.Count}"/>
-                        <TextBlock Text="No channels active yet."
+                        <TextBlock Text="No inputs selected."
                                    FontSize="11"
                                    Foreground="{DynamicResource TextTertiary}"
                                    TextWrapping="Wrap"
                                    IsVisible="{Binding !!ConnectedDevices.Count}"/>
+                        <!-- The plot's empty-state actions are hidden when it retains a trace. -->
+                        <Button Theme="{StaticResource PillButton}"
+                                AutomationProperties.AutomationId="ChooseRetainedTraceInput"
+                                Content="CHOOSE INPUTS"
+                                HorizontalAlignment="Left" Margin="0,12,0,0"
+                                Command="{Binding ChooseChannelsCommand}">
+                            <Button.IsVisible>
+                                <MultiBinding Converter="{StaticResource BoolAndToVis}">
+                                    <Binding Path="!!ConnectedDevices.Count"/>
+                                    <Binding Path="Plotter.HasPlotData"/>
+                                    <Binding Path="!IsLogging"/>
+                                </MultiBinding>
+                            </Button.IsVisible>
+                        </Button>
                     </StackPanel>
 
                     <!-- Channel list (divergence: upstream ListView with selection suppressed
                          via a bare-ContentPresenter item template → ScrollViewer + ItemsControl,
                          whose containers are already plain presenters with no selection). -->
                     <ScrollViewer Grid.Row="1"
+                                  IsVisible="{Binding !!ActiveInputChannels.Count}"
                                   HorizontalScrollBarVisibility="Disabled">
                         <ItemsControl ItemsSource="{Binding LegendChannels}"
                                       Background="Transparent"

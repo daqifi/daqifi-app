@@ -154,18 +154,33 @@ public class LiveGraphPaneBindingTests
 
     /// <summary>
     /// Issue #888: with no input channel on, the CHANNELS legend says "No device connected." when
-    /// no device is connected (after a USB drop, "No channels active yet." was wrong), and the old
+    /// no device is connected (after a USB drop, "No inputs selected." was wrong), and the old
     /// line only with a device. Both sit under the no-channel gate, so neither shows over the list.
     /// </summary>
     [Theory]
     [InlineData("No device connected.", "{Binding !ConnectedDevices.Count}")]
-    [InlineData("No channels active yet.", "{Binding !!ConnectedDevices.Count}")]
+    [InlineData("No inputs selected.", "{Binding !!ConnectedDevices.Count}")]
     public void The_legend_empty_line_says_whether_a_device_is_connected(string text, string deviceGate)
     {
         var line = EmptyStateText(text);
         Assert.Equal(deviceGate, (string?)line.Attribute("IsVisible"));
         Assert.Equal("{Binding !ActiveInputChannels.Count}", (string?)line.Parent!.Attribute("IsVisible"));
         Assert.Equal(2, Gates(line).Count);
+    }
+
+    [Fact]
+    public void A_retained_trace_offers_an_input_picker_uncovered_by_the_empty_legend()
+    {
+        var button = EmptyStateButton("ChooseRetainedTraceInput");
+        Assert.Equal("{Binding ChooseChannelsCommand}", (string?)button.Attribute("Command"));
+        Assert.Contains("{Binding !ActiveInputChannels.Count}", Gates(button));
+        var gates = button.Descendants().Select(e => (string?)e.Attribute("Path")).OfType<string>();
+        Assert.Equal(["!!ConnectedDevices.Count", "Plotter.HasPlotData", "!IsLogging"], gates);
+
+        // A transparent scroll viewer in front of the empty state would swallow the click.
+        var list = button.Document!.Descendants()
+            .Single(e => (string?)e.Attribute("ItemsSource") == "{Binding LegendChannels}");
+        Assert.Contains("{Binding !!ActiveInputChannels.Count}", Gates(list));
     }
 
     private static List<string> Gates(XElement element) =>

@@ -269,6 +269,99 @@ public sealed class MainWindowKeyBindingTests : IDisposable
         Assert.False(LoggingManager.Instance.Active);
     }
 
+    [Fact]
+    public void Output_only_blocks_the_record_shortcut_until_an_input_is_selected()
+    {
+        using var vm = NewViewModel();
+        var device = new RecordingStreamingDevice("Nq1-DIO");
+        ConnectionManager.Instance.RegisterConnectedDevice(device);
+        _registered.Add(device);
+        vm.ConnectedDevices.Add(device);
+        var pin = new PaneTestChannel("DIO0", Core.Channel.ChannelType.Digital,
+            Core.Channel.ChannelDirection.Output, isActive: true)
+        {
+            DeviceSerialNo = device.DeviceSerialNo,
+            IsOutput = true
+        };
+        device.DataChannels.Add(pin);
+        var logger = LoggingManager.Instance;
+        try
+        {
+            logger.Subscribe(pin);
+            vm.UpdateUi(logger, new(nameof(logger.SubscribedChannels)));
+            Assert.Same(pin, Assert.Single(vm.ActiveChannels));
+            Assert.Empty(vm.ActiveInputChannels);
+            Assert.False(vm.CanToggleLogging);
+            Assert.False(Press(vm, "Ctrl+L"));
+            Assert.False(vm.IsLogging);
+            Assert.False(logger.Active);
+
+            pin.IsOutput = false;
+            Assert.Same(pin, Assert.Single(vm.ActiveInputChannels));
+            Assert.Single(vm.LegendChannels);
+            Assert.True(vm.CanToggleLogging);
+            Assert.True(Press(vm, "Ctrl+L"));
+            Release(vm);
+            Assert.True(vm.IsRecording);
+
+            pin.IsOutput = true;
+            Assert.Empty(vm.ActiveInputChannels);
+            Assert.Empty(vm.LegendChannels);
+            Assert.True(Press(vm, "Ctrl+L")); // Stop must stay available.
+            Release(vm);
+            Assert.False(vm.IsLogging);
+            Assert.False(vm.CanToggleLogging);
+            Assert.False(Press(vm, "Ctrl+L"));
+            Assert.True(pin.IsActive);
+        }
+        finally
+        {
+            if (vm.IsLogging) { vm.IsLogging = false; }
+            logger.Unsubscribe(pin);
+        }
+    }
+
+    [Fact]
+    public void Losing_the_last_input_during_preview_keeps_stop_but_disables_record()
+    {
+        using var vm = NewViewModel();
+        var device = new RecordingStreamingDevice("Nq1-PREVIEW-OUTPUT");
+        ConnectionManager.Instance.RegisterConnectedDevice(device);
+        _registered.Add(device);
+        vm.ConnectedDevices.Add(device);
+        var pin = new PaneTestChannel("DIO0", Core.Channel.ChannelType.Digital,
+            Core.Channel.ChannelDirection.Input, isActive: true) { DeviceSerialNo = device.DeviceSerialNo };
+        device.DataChannels.Add(pin);
+        var logger = LoggingManager.Instance;
+        try
+        {
+            logger.Subscribe(pin);
+            vm.UpdateUi(logger, new(nameof(logger.SubscribedChannels)));
+            vm.ToggleStreamCommand.Execute(null);
+            Assert.True(vm.IsPreviewing);
+            Assert.True(vm.CanToggleRecording);
+            pin.IsOutput = true;
+            Assert.False(vm.CanToggleRecording);
+            Assert.False(Press(vm, "Ctrl+L"));
+            Assert.False(vm.IsRecording);
+            Assert.True(vm.CanToggleLogging);
+            vm.ToggleStreamCommand.Execute(null);
+            Assert.False(vm.IsLogging);
+            Assert.False(vm.CanToggleLogging);
+
+            vm.SelectedLoggingMode = "Log to Device";
+            Assert.True(vm.CanToggleRecording);
+            vm.SelectedLoggingMode = "Stream to App";
+            Assert.False(vm.CanToggleRecording);
+        }
+        finally
+        {
+            if (vm.IsLogging) { vm.IsLogging = false; }
+            vm.SelectedLoggingMode = "Stream to App";
+            logger.Unsubscribe(pin);
+        }
+    }
+
     /// <summary>A running session: the toggle is enabled, and the shortcut stops the run as a click does.</summary>
     [Fact]
     public void The_logging_shortcut_stops_a_running_session()
@@ -333,7 +426,9 @@ public sealed class MainWindowKeyBindingTests : IDisposable
         ConnectionManager.Instance.RegisterConnectedDevice(device);
         _registered.Add(device);
         vm.ConnectedDevices.Add(device);
-        vm.ActiveChannels.Add(new AnalogChannel(device, new CoreAnalogChannel(0)) { Name = "AI0" });
+        var input = new AnalogChannel(device, new CoreAnalogChannel(0)) { Name = "AI0" };
+        vm.ActiveChannels.Add(input);
+        vm.ActiveInputChannels.Add(input);
 
         // The reviewer's case: a key-down starts the run, and the key repeat must not stop it.
         vm.IsLogging = true;

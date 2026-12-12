@@ -221,6 +221,32 @@ public sealed class ChannelsPanePreviewRestartTests : IDisposable
         Assert.Equal(1, Starts);
     }
 
+    [Fact]
+    public void Pwm_alone_cannot_start_but_selecting_an_input_alongside_it_can()
+    {
+        var shell = Shell();
+        var pin = new PaneTestChannel("DIO0", ChannelType.Digital, ChannelDirection.Input, isActive: true)
+        {
+            DeviceSerialNo = _device.DeviceSerialNo,
+            PwmOn = true
+        };
+        _device.DataChannels.Add(pin);
+        var logger = LoggingManager.Instance;
+        logger.Subscribe(pin);
+        shell.UpdateUi(logger, new(nameof(logger.SubscribedChannels)));
+        Assert.Empty(shell.ActiveInputChannels);
+        Assert.False(shell.CanToggleLogging);
+        Assert.False(shell.CanToggleRecording);
+
+        logger.Subscribe(_ai0);
+        shell.UpdateUi(logger, new(nameof(logger.SubscribedChannels)));
+        Assert.Equal(2, shell.ActiveChannels.Count);
+        Assert.Same(_ai0, Assert.Single(shell.ActiveInputChannels));
+        Assert.True(shell.CanToggleLogging);
+        Assert.True(shell.CanToggleRecording);
+        Assert.True(pin.IsPwmEnabled);
+    }
+
     /// <summary>
     /// Review of #870: a selected output feeds no point to the Live Graph, so turning off the last
     /// input must not start a preview that plots nothing. The output stays selected.

@@ -184,6 +184,25 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
         Assert.Empty(ActiveAnalogIndexes());
     }
 
+    [Fact]
+    public void An_output_alone_cannot_record_and_leaves_the_pin_selected()
+    {
+        Connect();
+        _shell.SelectNoChannelsCommand.Execute(null);
+        ChannelsTab.ToggleChannelCommand.Execute(DigitalTile(0));
+        var pin = Digital(0);
+        pin.IsOutput = true;
+        Assert.True(pin.IsActive);
+        Assert.True(pin.IsOutput);
+        _shell.RecordStream = true;
+        _shell.StreamToggleCommand.Execute(null);
+        Assert.False(_shell.IsStreaming);
+        Assert.False(_shell.IsRecording);
+        Assert.Equal("Select at least one channel to stream.", _shell.Status);
+        Assert.True(pin.IsActive);
+        Assert.True(pin.IsOutput);
+    }
+
     /// <summary>
     /// Review of PR #841: a digital input the Channels tab turned on is part of the active set. With
     /// every analog input off, Start said "Select at least one channel" over an ACTIVE DIO0. It
