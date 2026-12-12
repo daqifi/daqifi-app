@@ -1,6 +1,7 @@
 using System.Data.Common;
 using System.Reflection;
 using Daqifi.Desktop.Channel;
+using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Models;
 using Microsoft.Data.Sqlite;
@@ -117,18 +118,24 @@ public sealed class LoggedDataChannelDiscoveryTests : IDisposable
                 Ticks: Start + c.Spec.FirstFrameOffsetTicks + k * FramePeriodTicks)))
             .OrderBy(f => f.Ticks)
             .ToList();
-        foreach (var f in frames)
+        foreach (var frame in frames.GroupBy(f => f.Ticks))
         {
-            f.Channel.ActiveSample = new DataSample
+            foreach (var f in frame)
             {
-                DeviceName = "Nq1",
-                DeviceSerialNo = f.Spec.Serial,
-                ChannelName = f.Spec.Name,
-                Type = ChannelType.Analog,
-                Color = "#FFFF0000",
-                Value = f.Frame == 0 ? f.Spec.FirstRaw : f.Spec.LaterRaw,
-                TimestampTicks = f.Ticks,
-            };
+                f.Channel.ActiveSample = new DataSample
+                {
+                    DeviceName = "Nq1",
+                    DeviceSerialNo = f.Spec.Serial,
+                    ChannelName = f.Spec.Name,
+                    Type = ChannelType.Analog,
+                    Color = "#FFFF0000",
+                    Value = f.Frame == 0 ? f.Spec.FirstRaw : f.Spec.LaterRaw,
+                    TimestampTicks = f.Ticks,
+                };
+            }
+
+            // The device message that ends the frame (#1037).
+            manager.HandleDeviceMessage(this, new DeviceMessage { DeviceName = "Nq1" });
         }
 
         logger.WaitForIdle(TimeSpan.FromSeconds(20));

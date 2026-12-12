@@ -205,20 +205,30 @@ public sealed class LoggingSessionSampleSource : ISampleSource
     }
 
     /// <summary>
-    /// Whether every timestamp of the session holds exactly <paramref name="count"/> samples. The
-    /// averaged export uses it to tell whether a window counted in samples lands on row boundaries
-    /// (see <c>OptimizedLoggingSessionExporter.CoreAverageWindow</c>, a workaround for
+    /// Whether every timestamp of the session holds exactly <paramref name="count"/> samples, the
+    /// last one excepted, which can hold fewer. The averaged export uses it to tell whether a window
+    /// counted in samples lands on row boundaries (see
+    /// <c>OptimizedLoggingSessionExporter.CoreAverageWindow</c>, a workaround for
     /// daqifi/daqifi-core#1183; delete this method with it).
     /// </summary>
     /// <remarks>
+    /// <para>
+    /// A short LAST timestamp moves no window boundary: it only makes the last window shorter, as a
+    /// row count that N does not divide does. A recording made before #1037 can end so: a stop
+    /// between two channels of a frame saved the frame's first channels only.
+    /// </para>
+    /// <para>
     /// One grouped pass over the session's rows in <c>IX_Samples_SessionTime</c>, the index the export
-    /// itself reads, and only for an averaged export.
+    /// itself reads, and only for an averaged export. The last timestamp is one seek on that index.
+    /// </para>
     /// </remarks>
     internal bool EveryTimestampHoldsSamples(int count)
     {
         if (_inMemorySamples != null)
         {
-            return _inMemorySamples.GroupBy(s => s.TimestampTicks).All(g => g.Count() == count);
+            var frames = _inMemorySamples.GroupBy(s => s.TimestampTicks).ToList();
+            var last = frames.Count == 0 ? 0 : frames.Max(g => g.Key);
+            return frames.All(g => g.Count() == count || (g.Key == last && g.Count() < count));
         }
 
         using var context = _contextFactory.CreateDbContext();
@@ -227,7 +237,8 @@ public sealed class LoggingSessionSampleSource : ISampleSource
         using var command = connection.CreateCommand();
         command.CommandText =
             "SELECT EXISTS (SELECT 1 FROM Samples WHERE LoggingSessionID = $session " +
-            "GROUP BY TimestampTicks HAVING COUNT(*) <> $count)";
+            "GROUP BY TimestampTicks HAVING COUNT(*) > $count OR (COUNT(*) < $count AND TimestampTicks < " +
+            "(SELECT MAX(TimestampTicks) FROM Samples WHERE LoggingSessionID = $session)))";
         var session = command.CreateParameter();
         session.ParameterName = "$session";
         session.Value = _session.ID;

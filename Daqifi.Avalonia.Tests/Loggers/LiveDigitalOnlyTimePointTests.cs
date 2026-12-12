@@ -67,6 +67,8 @@ public sealed class LiveDigitalOnlyTimePointTests : IDisposable
         _manager.AddLogger(_plot);
 
         _harness = CoreDecodingHarness.Create(analogPorts: 3, digitalPorts: 8);
+        // Where the app sends each frame's device message, which ends the frame (#1037).
+        _harness.Device.DeviceMessageDispatched = message => _manager.HandleDeviceMessage(_harness.Device, message);
     }
 
     public void Dispose()

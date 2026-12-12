@@ -257,6 +257,9 @@ public sealed class ChannelRenameDuringLoggingTests : IDisposable
                 {
                     channel.ActiveSample = new DataSample(_device, channel, timestamp, Ai0Reading);
                 }
+
+                // The frame's device message ends the frame, as the device sends it (#1037).
+                _manager.HandleDeviceMessage(_device, new DeviceMessage { DeviceName = DeviceName });
             }
 
             var result = await recorder.StopAsync().WaitAsync(TimeSpan.FromSeconds(60));
@@ -488,6 +491,7 @@ public sealed class ChannelRenameDuringLoggingTests : IDisposable
             Assert.Null(recorder.Start([ai0]));
             session = _manager.Session;
             ai0.ActiveSample = new DataSample(blank, ai0, new DateTime(_ticks, DateTimeKind.Utc), Ai0Reading);
+            _manager.HandleDeviceMessage(blank, new DeviceMessage { DeviceName = DeviceName });
             var result = await recorder.StopAsync().WaitAsync(TimeSpan.FromSeconds(60));
             Assert.True(result.IsSaved, result.Problem);
         }
@@ -553,6 +557,8 @@ public sealed class ChannelRenameDuringLoggingTests : IDisposable
             var timestamp = new DateTime(_ticks, DateTimeKind.Utc);
             _ai0.ActiveSample = new DataSample(_device, _ai0, timestamp, Ai0Reading);
             _ai1.ActiveSample = new DataSample(_device, _ai1, timestamp, Ai1Reading);
+            // The frame's device message ends the frame, as the device sends it (#1037).
+            _manager.HandleDeviceMessage(_device, new DeviceMessage { DeviceName = DeviceName });
         }
     }
 
