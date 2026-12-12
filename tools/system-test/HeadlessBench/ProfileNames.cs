@@ -84,15 +84,14 @@ internal static partial class HeadlessBench
         PumpFor(TimeSpan.FromMilliseconds(250));
         var cancel = main.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "ProfileCancel");
         var safe = vm.ConfirmOverlay.IsOpen && cancel.IsFocused;
-        if (safe) { PressKey(main, Key.Enter, PhysicalKey.Enter); }
+        if (safe) { PressKey(main, Key.Escape, PhysicalKey.Escape); }
         PumpFor(TimeSpan.FromMilliseconds(250));
         var returned = !vm.ConfirmOverlay.IsOpen && delete.IsFocused && vm.Profiles.Contains(settings);
         PressKey(main, Key.Tab, PhysicalKey.Tab);
         var inside = main.GetVisualDescendants().OfType<Grid>().Single(g => g.Name == "ProfileDrawer").IsKeyboardFocusWithin;
-        vm.CloseDrawerCommand.Execute(null);
+        PressKey(main, Key.Escape, PhysicalKey.Escape);
         PumpFor(TimeSpan.FromMilliseconds(250));
-        Step(1, "PROFILE-NAMES", "focus", safe && returned && inside && button.IsFocused,
-            $"Cancel focused={safe}, returned to drawer={returned}, Tab inside={inside}, gear restored={button.IsFocused}", null);
+        var gearRestored = !vm.IsDrawerOpen && button.IsFocused;
 
         vm.OpenEditDrawerCommand.Execute(settings);
         var mobile = new ProfilesMobileView { DataContext = vm };
@@ -106,5 +105,21 @@ internal static partial class HeadlessBench
         Step(1, "PROFILE-NAMES", "mobile", wrapped, "The scrollable phone editor shows the full profile name",
             Capture(host, "profile-mobile"));
         host.Close();
+
+        // Confirm deletion of the synthetic profile. Its gear no longer exists.
+        main.Activate();
+        Pump();
+        delete.Focus(NavigationMethod.Tab);
+        PressKey(main, Key.Enter, PhysicalKey.Enter);
+        PumpFor(TimeSpan.FromMilliseconds(250));
+        if (vm.ConfirmOverlay.IsOpen && ReferenceEquals(vm.SelectedProfile, settings))
+        {
+            vm.ConfirmOverlay.AffirmativeCommand.Execute(null);
+        }
+        var fallback = PumpUntil(() => !vm.IsDrawerOpen && !vm.Profiles.Contains(settings)
+            && ByAutomationId(main, "AddProfileButton")?.IsFocused == true, TimeSpan.FromSeconds(5));
+        Step(1, "PROFILE-NAMES", "focus", safe && returned && inside && gearRestored && fallback,
+            $"Cancel focused={safe}, Escape returns to drawer={returned}, Tab inside={inside}, " +
+            $"Escape restores gear={gearRestored}, delete focuses Add={fallback}", null);
     }
 }

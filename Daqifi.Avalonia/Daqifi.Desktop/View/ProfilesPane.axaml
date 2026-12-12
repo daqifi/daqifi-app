@@ -385,7 +385,7 @@
                                    VerticalAlignment="Center"
                                    Margin="12,0,0,0"/>
                     </StackPanel>
-                    <Button Grid.Column="1"
+                    <Button x:Name="AddProfileButton" Grid.Column="1"
                             Theme="{StaticResource PillButton}"
                             Content="+ ADD PROFILE"
                             AutomationProperties.AutomationId="AddProfileButton"
@@ -414,7 +414,7 @@
                 <TextBlock Text="Profiles capture your device and channel configuration so you can restore it later."
                            Classes="emptyBody"
                            Margin="0,0,0,28"/>
-                <Button Content="+ ADD PROFILE"
+                <Button x:Name="AddProfileButtonEmpty" Content="+ ADD PROFILE"
                         Theme="{StaticResource AccentPillButton}"
                         HorizontalAlignment="Center"
                         AutomationProperties.AutomationId="AddProfileButtonEmpty"
