@@ -11,68 +11,63 @@ namespace Daqifi.Avalonia.Tests.Device;
 /// </summary>
 public sealed class SdOperationStreamStartTests
 {
-    [Fact]
-    public void A_pending_listing_refuses_a_start_and_releases_it_on_failure()
+    [Theory]
+    [InlineData(DeviceMode.StreamToApp)]
+    [InlineData(DeviceMode.LogToDevice)]
+    public void A_pending_listing_refuses_a_start_and_releases_it_on_failure(DeviceMode mode)
     {
         var device = new Probe();
-        device.EnteringSd = () =>
+        device.SwitchMode(mode);
+        Action start = mode == DeviceMode.StreamToApp ? device.InitializeStreaming : device.StartSdCardLogging;
+        device.OnFirstRequest = () =>
         {
-            var refusal = Assert.Throws<InvalidOperationException>(device.InitializeStreaming);
+            var refusal = Assert.Throws<InvalidOperationException>(start);
             Assert.Contains("SD card", refusal.Message);
         };
 
         Assert.Throws<DeviceNotConnectedException>(device.RefreshSdCardFiles);
-        Assert.True(device.ListAttempted);
-        Assert.False(device.StartAttempted);
+        Assert.Equal(1, device.CoreRequests);
 
-        Assert.Throws<DeviceNotConnectedException>(device.InitializeStreaming);
-        Assert.True(device.StartAttempted);
+        Assert.Throws<DeviceNotConnectedException>(start);
+        Assert.Equal(2, device.CoreRequests);
     }
 
-    [Fact]
-    public void Starting_refuses_a_listing_even_before_IsStreaming_is_set_and_releases_it_on_failure()
+    [Theory]
+    [InlineData(DeviceMode.StreamToApp, SdOperationBlockedReason.Streaming)]
+    [InlineData(DeviceMode.LogToDevice, SdOperationBlockedReason.SdCardLogging)]
+    public void Starting_refuses_a_listing_until_the_start_completes(DeviceMode mode, SdOperationBlockedReason reason)
     {
         var device = new Probe();
-        device.EnteringStart = () =>
+        device.SwitchMode(mode);
+        Action start = mode == DeviceMode.StreamToApp ? device.InitializeStreaming : device.StartSdCardLogging;
+        device.OnFirstRequest = () =>
         {
             var refusal = Assert.Throws<SdOperationBlockedException>(device.RefreshSdCardFiles);
-            Assert.Equal(SdOperationBlockedReason.Streaming, refusal.Reason);
+            Assert.Equal(reason, refusal.Reason);
         };
 
-        Assert.Throws<DeviceNotConnectedException>(device.InitializeStreaming);
-        Assert.True(device.StartAttempted);
-        Assert.False(device.ListAttempted);
+        Assert.Throws<DeviceNotConnectedException>(start);
+        Assert.Equal(1, device.CoreRequests);
 
         Assert.Throws<DeviceNotConnectedException>(device.RefreshSdCardFiles);
-        Assert.True(device.ListAttempted);
+        Assert.Equal(2, device.CoreRequests);
     }
 
     private sealed class Probe : AbstractStreamingDevice
     {
         public override ConnectionType ConnectionType => ConnectionType.Usb;
-        public Action? EnteringSd { get; set; }
-        public Action? EnteringStart { get; set; }
-        public bool ListAttempted { get; private set; }
-        public bool StartAttempted { get; private set; }
+        public Action? OnFirstRequest { get; set; }
+        public int CoreRequests { get; private set; }
 
-        protected override CoreDevice? CoreDeviceForSd
-        {
-            get
-            {
-                ListAttempted = true;
-                EnteringSd?.Invoke();
-                return null;
-            }
-        }
+        // A listing and an SD log both reach CoreDeviceForSd. Count calls through either
+        // property so no second operation can silently get through.
+        protected override CoreDevice? CoreDeviceForSd => Request();
+        protected override CoreDevice? CoreDeviceForStreaming => Request();
 
-        protected override CoreDevice? CoreDeviceForStreaming
+        private CoreDevice? Request()
         {
-            get
-            {
-                StartAttempted = true;
-                EnteringStart?.Invoke();
-                return null;
-            }
+            if (++CoreRequests == 1) { OnFirstRequest?.Invoke(); }
+            return null;
         }
     }
 }

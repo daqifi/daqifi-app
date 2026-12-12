@@ -69,6 +69,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasWifiRefreshPrompt))]
+    [NotifyCanExecuteChangedFor(nameof(RefreshFilesCommand))]
     private bool _isBusy;
 
     // A refresh, an import and an import-all can overlap (on different devices, say), so busy is a
@@ -398,7 +399,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         DeviceFiles = new ObservableCollection<SdCardFile>();
         DeviceFiles.CollectionChanged += OnDeviceFilesCollectionChanged;
 
-        RefreshFilesCommand = new AsyncRelayCommand(RefreshFilesAsync, () => CanAccessSdCard);
+        RefreshFilesCommand = new AsyncRelayCommand(RefreshFilesAsync, () => CanAccessSdCard && !IsBusy);
 
         ConnectionManager.Instance.PropertyChanged += OnConnectionManagerPropertyChanged;
         try
@@ -794,8 +795,10 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.RefreshFilesAsync
     internal async Task RefreshFilesAsync()
     {
+        // An automatic listing runs outside the button command. Also guard direct
+        // ExecuteAsync calls: two lists clearing first and then both appending duplicate rows.
         var device = SelectedDevice;
-        if (!CanAccessSdCardOf(device))
+        if (_disposed || IsBusy || !CanAccessSdCardOf(device))
         {
             return;
         }

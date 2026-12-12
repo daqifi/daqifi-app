@@ -28,7 +28,7 @@ public abstract partial class AbstractStreamingDevice
     // Protect only admission, never an I/O wait. Core can switch to text mode several
     // times during a listing, including after the stream start would otherwise return.
     private readonly Lock _sdAndStreamGate = new();
-    private bool _startingStream;
+    private DeviceMode? _startingCapture;
     private int _sdOperationsInFlight;
     private int _silentReconnectPending;
 

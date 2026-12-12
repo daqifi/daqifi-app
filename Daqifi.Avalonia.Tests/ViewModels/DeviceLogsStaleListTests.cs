@@ -108,6 +108,30 @@ public sealed class DeviceLogsStaleListTests : IDisposable
         Assert.Equal(1, next.SdCardListings);
     }
 
+    [Fact]
+    public async Task Refresh_cannot_start_a_second_listing_while_the_pane_is_busy()
+    {
+        var (vm, device) = await PaneOnDevice();
+        var changes = 0;
+        vm.RefreshFilesCommand.CanExecuteChanged += (_, _) => changes++;
+        vm.BeginBusy();
+        Assert.False(vm.RefreshFilesCommand.CanExecute(null));
+        Assert.True(changes > 0);
+
+        // AsyncRelayCommand.ExecuteAsync itself need not check CanExecute.
+        await vm.RefreshFilesCommand.ExecuteAsync(null);
+        Assert.Equal(1, device.SdCardListings);
+        Assert.Same(Old, Assert.Single(vm.DeviceFiles));
+
+        changes = 0;
+        vm.EndBusy();
+        Assert.True(changes > 0);
+        Assert.True(vm.RefreshFilesCommand.CanExecute(null));
+        await vm.RefreshFilesCommand.ExecuteAsync(null);
+        Assert.Equal(2, device.SdCardListings);
+        Assert.Same(Old, Assert.Single(vm.DeviceFiles));
+    }
+
     #region A stopped SD session refreshes the list
     /// <summary>The issue's repro with the list on screen: logging stops, the new file appears.</summary>
     [Fact]
