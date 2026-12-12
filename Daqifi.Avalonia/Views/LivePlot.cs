@@ -45,7 +45,7 @@ public sealed class LivePlot : Control
     /// <summary>The widest a channel name is drawn in the legend before it ends in an ellipsis.</summary>
     private const double MaximumLegendNameWidth = 90;
     /// <summary>The largest part of the width that a legend at the side can take (#982).</summary>
-    private const double MaximumSideLegendShare = 0.4;
+    internal const double MaximumSideLegendShare = 0.4;
     /// <summary>
     /// The least name width a legend at the side keeps, at the designed text size: room for "AI15"
     /// (#982 review). Narrower columns put the legend back in the strip.

@@ -1,4 +1,5 @@
 using System.Threading.Tasks;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Platform.Storage;
 using Daqifi.Desktop.Exporter;
@@ -25,6 +26,25 @@ public partial class LoggedSessionsMobileView : UserControl
             }
         };
     }
+
+    /// <summary>
+    /// Sets the "wide" class in landscape, the same test <see cref="MobileMainView"/> uses for its
+    /// side rail. The styles in the markup then give the session plot the full height (#1021).
+    /// </summary>
+    protected override void OnSizeChanged(SizeChangedEventArgs e)
+    {
+        base.OnSizeChanged(e);
+        var wide = IsWide(e.NewSize);
+        Classes.Set("wide", wide);
+        // The title and the chips can take as much of the width as the Live Graph's side legend
+        // (#982), and the plot keeps the rest; chips that need more scroll sideways. An Auto grid
+        // column measures its cells with no width limit, so the limit goes on the cells.
+        var sideColumn = wide ? e.NewSize.Width * LivePlot.MaximumSideLegendShare : double.PositiveInfinity;
+        ViewerHeader.MaxWidth = sideColumn;
+        ViewerLegend.MaxWidth = sideColumn;
+    }
+
+    internal static bool IsWide(Size size) => size.Width > size.Height;
 
     // The VM owns the export logic but not the platform picker; the view (which has
     // the TopLevel) supplies the resolvers via StorageProvider — the same
