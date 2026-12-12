@@ -582,10 +582,12 @@ internal static partial class AvaloniaCapture
     //
     // On a Galaxy A16 (384 dp wide) the bar cut "Nyquist 1 E898" and the firmware at the normal
     // text size, and kept six letters of the name at 1.3x. A unit test cannot measure text, so this
-    // check poses a connected device on the real shell at 384 x 800 and reads the two lines at 1.0x
-    // and 1.3x text. The name must never be cut (at 1.3x it can take two lines), and the detail line
-    // must not be cut at 1.0x. At 1.3x the detail line can lose the end of the address: the firmware
-    // is first. It saves no screen, and it puts the view model and the text size back.
+    // check poses a connected device on the real shell at 384 x 800, 360 x 740 and 820 x 360 and
+    // reads the two lines at 1.0x and 1.3x text. The name must never be cut (it can take two lines),
+    // and the firmware must never be cut. The detail line must be whole at 384 x 800 and 1.0x.
+    // Elsewhere it can lose the end of the address, because the firmware is first and the Device
+    // sheet, which the bar opens, shows the whole address (device-sheet-fits checks that). It saves
+    // no screen, and it puts the view model, the text size and the window size back.
     private static void CheckDeviceBarNamesFit(MobileMainView mobile, Window host)
     {
         const string name = "device-bar-names-fit";
@@ -598,24 +600,31 @@ internal static partial class AvaloniaCapture
         }
 
         static bool Cut(TextBlock? block) => block is null || block.TextLayout.TextLines.Any(l => l.HasCollapsed);
-        Resize(host, 384, 800);
+        const string firmware = "FW 3.9.1";
         vm.ConnectedDeviceName = "Nyquist 1 E898";
-        vm.ConnectedDeviceDetail = "FW 3.9.1  •  192.168.1.30";
+        vm.ConnectedDeviceDetail = firmware + "  •  192.168.1.30";
         vm.IsConnected = true;
         var ok = true;
         var seen = new List<string>();
         try
         {
-            foreach (var scale in new[] { 1.0, 1.3 })
+            foreach (var (width, height) in new[] { (384, 800), (360, 740), (820, 360) })
             {
-                Daqifi.Avalonia.Services.FontScale.ApplyToApplication(scale);
-                Pump();
-                var shown = shell.GetVisualDescendants().OfType<TextBlock>().Where(b => b.IsEffectivelyVisible).ToList();
-                var nameCut = Cut(shown.FirstOrDefault(b => b.Text == vm.ConnectedDeviceName));
-                var detailCut = Cut(shown.FirstOrDefault(b => b.Text == vm.ConnectedDeviceDetail));
-                ok &= !nameCut && (scale > 1.0 || !detailCut);
-                seen.Add(string.Create(CultureInfo.InvariantCulture,
-                    $"{scale:0.0}x name {(nameCut ? "cut" : "whole")}, detail {(detailCut ? "cut" : "whole")}"));
+                Resize(host, width, height);
+                foreach (var scale in new[] { 1.0, 1.3 })
+                {
+                    Daqifi.Avalonia.Services.FontScale.ApplyToApplication(scale);
+                    Pump();
+                    var shown = shell.GetVisualDescendants().OfType<TextBlock>().Where(b => b.IsEffectivelyVisible).ToList();
+                    var nameCut = Cut(shown.FirstOrDefault(b => b.Text == vm.ConnectedDeviceName));
+                    var detail = shown.FirstOrDefault(b => b.Text == vm.ConnectedDeviceDetail);
+                    var detailCut = Cut(detail);
+                    var firmwareWhole = detail is not null && ShownText(detail).StartsWith(firmware, StringComparison.Ordinal);
+                    ok &= !nameCut && firmwareWhole && (scale > 1.0 || width < 384 || !detailCut);
+                    seen.Add(string.Create(CultureInfo.InvariantCulture,
+                        $"{width}x{height} {scale:0.0}x name {(nameCut ? "cut" : "whole")}, " +
+                        $"detail {(detailCut ? "cut" : "whole")}, firmware {(firmwareWhole ? "whole" : "cut")}"));
+                }
             }
         }
         finally
@@ -624,13 +633,18 @@ internal static partial class AvaloniaCapture
             vm.IsConnected = false;
             vm.ConnectedDeviceName = "";
             vm.ConnectedDeviceDetail = "";
-            Pump();
+            Resize(host, 384, 800);
         }
 
         if (!ok) { _failed = true; }
-        Console.WriteLine($"[{(ok ? "OK" : "FAIL")}]{(ok ? "  " : "")} {name} 384x800: {string.Join("; ", seen)} " +
-                          "(the name must be whole; the detail must be whole at 1.0x)");
+        Console.WriteLine($"[{(ok ? "OK" : "FAIL")}]{(ok ? "  " : "")} {name}: {string.Join("; ", seen)} " +
+                          "(the name and the firmware must be whole; the detail must be whole at 384x800 1.0x; " +
+                          "elsewhere the address can be cut, because the Device sheet shows it whole, see device-sheet-fits)");
     }
+
+    // The text a TextBlock shows: after an ellipsis, only the part before it.
+    private static string ShownText(TextBlock block) =>
+        string.Concat(block.TextLayout.TextLines.SelectMany(l => l.TextRuns).Select(r => r.Text.ToString()));
 
     // ---- Mobile: a 16-channel legend at 1.3x text leaves room for the traces (#1020 review) ----
     //
@@ -1076,6 +1090,8 @@ internal static partial class AvaloniaCapture
         CheckRecordingStoppedByCloseShowsOnReopen(mobile, host);
         // In its own window, with its own view-model: see ChannelSettingsInView.cs (#1022).
         CheckChannelSettingsInView();
+        // In its own window, with its own sheet view-model: see DeviceSheetFits.cs.
+        CheckDeviceSheetFits(mobile);
     }
 
     // ---- Mobile: DEVICE LOGS with no device shows one way to connect, and it works (#819) ----
