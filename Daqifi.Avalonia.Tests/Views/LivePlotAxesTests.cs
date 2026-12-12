@@ -230,6 +230,33 @@ public class LivePlotAxesTests
     public void Short_labels_keep_their_own_width() =>
         Assert.Equal(110, LivePlot.LegendColumnWidth(widest: 110, widestValue: 60, available: 340, count: 16));
 
+    /// <summary>
+    /// Issue #1020: at 1.3x text on a 384 dp phone (a 332 px strip), "AI10 0.000 V" is wider than
+    /// one third of the strip, and the legend showed "AI…" for AI10 to AI15. A short name is never
+    /// cut: the column holds the whole label, so 16 channels take two columns, not three.
+    /// </summary>
+    [Fact]
+    public void A_short_channel_name_is_never_cut_the_legend_takes_fewer_columns()
+    {
+        // Measured headless at 16.9 px: "AI10" is 34.8 px and " 0.000 V" is 63 px; the gap is 16 px.
+        const double label = 34.8 + 63 + 16;
+        var width = LivePlot.LegendColumnWidth(widest: label, widestValue: 63, available: 332, count: 16,
+            maximumNameWidth: 117, shortNameWidth: 34.8);
+
+        Assert.Equal(label, width);
+        Assert.Equal(2, (int)(332 / width));
+    }
+
+    /// <summary>A long custom name beside short ones still ends in an ellipsis in three columns (#797).</summary>
+    [Fact]
+    public void A_long_channel_name_beside_short_ones_still_keeps_three_legend_columns()
+    {
+        var width = LivePlot.LegendColumnWidth(widest: 300, widestValue: 60, available: 340, count: 16,
+            shortNameWidth: 30);
+
+        Assert.True((int)(340 / width) >= 3, $"column width {width}");
+    }
+
     [Fact]
     public void Two_channels_may_take_half_the_strip_each() =>
         Assert.Equal(170, LivePlot.LegendColumnWidth(widest: 300, widestValue: 160, available: 340, count: 2));

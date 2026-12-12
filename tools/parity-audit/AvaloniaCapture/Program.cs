@@ -578,6 +578,60 @@ internal static class AvaloniaCapture
         Resize(host, 384, 800);
     }
 
+    // ---- Mobile: the device bar shows the whole device name and the firmware (#1020) ----
+    //
+    // On a Galaxy A16 (384 dp wide) the bar cut "Nyquist 1 E898" and the firmware at the normal
+    // text size, and kept six letters of the name at 1.3x. A unit test cannot measure text, so this
+    // check poses a connected device on the real shell at 384 x 800 and reads the two lines at 1.0x
+    // and 1.3x text. The name must never be cut (at 1.3x it can take two lines), and the detail line
+    // must not be cut at 1.0x. At 1.3x the detail line can lose the end of the address: the firmware
+    // is first. It saves no screen, and it puts the view model and the text size back.
+    private static void CheckDeviceBarNamesFit(MobileMainView mobile, Window host)
+    {
+        const string name = "device-bar-names-fit";
+        var shell = mobile.FindControl<MobileShellView>("StreamView");
+        if (shell?.DataContext is not MobileShellViewModel vm)
+        {
+            _failed = true;
+            Console.WriteLine($"[FAIL] {name}: no StreamView view model");
+            return;
+        }
+
+        static bool Cut(TextBlock? block) => block is null || block.TextLayout.TextLines.Any(l => l.HasCollapsed);
+        Resize(host, 384, 800);
+        vm.ConnectedDeviceName = "Nyquist 1 E898";
+        vm.ConnectedDeviceDetail = "FW 3.9.1  •  192.168.1.30";
+        vm.IsConnected = true;
+        var ok = true;
+        var seen = new List<string>();
+        try
+        {
+            foreach (var scale in new[] { 1.0, 1.3 })
+            {
+                Daqifi.Avalonia.Services.FontScale.ApplyToApplication(scale);
+                Pump();
+                var shown = shell.GetVisualDescendants().OfType<TextBlock>().Where(b => b.IsEffectivelyVisible).ToList();
+                var nameCut = Cut(shown.FirstOrDefault(b => b.Text == vm.ConnectedDeviceName));
+                var detailCut = Cut(shown.FirstOrDefault(b => b.Text == vm.ConnectedDeviceDetail));
+                ok &= !nameCut && (scale > 1.0 || !detailCut);
+                seen.Add(string.Create(CultureInfo.InvariantCulture,
+                    $"{scale:0.0}x name {(nameCut ? "cut" : "whole")}, detail {(detailCut ? "cut" : "whole")}"));
+            }
+        }
+        finally
+        {
+            Daqifi.Avalonia.Services.FontScale.ApplyToApplication(1.0);
+            vm.IsConnected = false;
+            vm.ConnectedDeviceName = "";
+            vm.ConnectedDeviceDetail = "";
+            Pump();
+        }
+
+        if (!ok) { _failed = true; }
+        Console.WriteLine($"[{(ok ? "OK" : "FAIL")}]{(ok ? "  " : "")} {name} 384x800: {string.Join("; ", seen)} " +
+                          "(the name must be whole; the detail must be whole at 1.0x)");
+    }
+
     // ---- Mobile: the landscape rate row follows an in-place text-size change (#982 review) ----
     //
     // While streaming in landscape, the rate picker sits in the device row only when the row is
@@ -673,6 +727,7 @@ internal static class AvaloniaCapture
         Resize(host, 384, 800);
         Capture("mobile-portrait-1-stream", host);
         CheckIpRowHoldsStill(mobile, host);
+        CheckDeviceBarNamesFit(mobile, host);
         if (NavClick(mobile, "NavChannels")) { Capture("mobile-portrait-2-channels", host); }
         if (NavClick(mobile, "NavStorage"))  { Capture("mobile-portrait-3-storage", host, StorageLoaded(mobile)); }
         if (NavClick(mobile, "NavProfiles")) { Capture("mobile-portrait-4-profiles", host); }

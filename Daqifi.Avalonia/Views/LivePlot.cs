@@ -44,6 +44,11 @@ public sealed class LivePlot : Control
     private const int MinimumLegendColumns = 3;
     /// <summary>The widest a channel name is drawn in the legend before it ends in an ellipsis.</summary>
     private const double MaximumLegendNameWidth = 90;
+    /// <summary>
+    /// The longest channel name that the legend never cuts (#1020): "AI15", or a short custom
+    /// name. Fewer columns are used before such a name ends in an ellipsis.
+    /// </summary>
+    private const int ShortLegendNameLength = 6;
     /// <summary>The largest part of the width that a legend at the side can take (#982).</summary>
     private const double MaximumSideLegendShare = 0.4;
     /// <summary>
@@ -373,10 +378,12 @@ public sealed class LivePlot : Control
         var (lineHeight, maximumNameWidth) = LegendMetrics(size);
         var names = new List<FormattedText>(series.Count);
         var values = new List<FormattedText>(series.Count);
+        var shortNameWidth = 0.0;
         foreach (var s in series)
         {
             var brush = BrushFor(s.ColorArgb);
             var name = Text(s.Name, size, brush);
+            if (s.Name.Length <= ShortLegendNameLength) { shortNameWidth = Math.Max(shortNameWidth, name.Width); }
             var value = Text(
                 s.HasData ? $" {s.Latest.ToString("F3", CultureInfo.CurrentCulture)} {VoltsUnit}" : " waiting…",
                 size, brush);
@@ -406,7 +413,7 @@ public sealed class LivePlot : Control
         if (!atSide)
         {
             columnWidth = LegendColumnWidth(_legendColumnWidth, _legendValueWidth, available, series.Count,
-                maximumNameWidth);
+                maximumNameWidth, shortNameWidth);
             columns = Math.Max(1, (int)(available / columnWidth));
             rows = (names.Count + columns - 1) / columns;
             left = Inset;
@@ -479,18 +486,27 @@ public sealed class LivePlot : Control
     /// <see cref="MinimumLegendColumns"/> columns fit (or fewer than <paramref name="count"/>, when
     /// there are fewer channels than that). One long channel name used to widen every column, so 16
     /// channels took 16 rows and left the traces almost no height (#797 review). A longer name now
-    /// ends in an ellipsis.
+    /// ends in an ellipsis. A short name (<see cref="ShortLegendNameLength"/> characters or fewer)
+    /// never does: when it does not fit beside the value in that width, the column is wider and
+    /// fewer columns are used (#1020). At 1.3x text on a 384 dp phone, "AI10 0.000 V" was wider
+    /// than one third of the strip, and the legend showed "AI…" for AI10 to AI15.
     /// </summary>
     /// <param name="widest">The widest label, with the gap after it.</param>
     /// <param name="widestValue">The widest value text (" 1.234 V").</param>
     /// <param name="available">The width of the strip.</param>
     /// <param name="count">The number of channels.</param>
     /// <param name="maximumNameWidth">The widest name before the ellipsis; larger with larger text.</param>
+    /// <param name="shortNameWidth">The widest short name, which is never cut.</param>
     public static double LegendColumnWidth(double widest, double widestValue, double available, int count,
-        double maximumNameWidth = MaximumLegendNameWidth) =>
-        Math.Min(
+        double maximumNameWidth = MaximumLegendNameWidth, double shortNameWidth = 0)
+    {
+        var width = Math.Min(
             Math.Min(widest, widestValue + maximumNameWidth + LegendColumnGap),
             available / Math.Clamp(count, 1, MinimumLegendColumns));
+        if (shortNameWidth <= 0) { return width; }
+        var shortLabel = Math.Min(widest, widestValue + shortNameWidth + LegendColumnGap);
+        return Math.Max(width, Math.Min(shortLabel, available));
+    }
 
     /// <summary>
     /// The runs of finite values in the first <paramref name="count"/> items of
