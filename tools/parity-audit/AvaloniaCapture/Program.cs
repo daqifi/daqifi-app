@@ -834,6 +834,155 @@ internal static partial class AvaloniaCapture
                           $"pivot strip after Close {(strip.IsVisible ? "shown" : "hidden")}");
     }
 
+    // ---- Mobile: the lowered-rate notice shows while streaming, in landscape too (#980) ----
+    //
+    // A start can lower the rate the user picked to what the enabled channels can sustain. The
+    // phone says so in the rate row, in the place of the "Stop recording" hint. The status line
+    // would not do: a landscape stream hides it (the wide streaming style hides
+    // StackPanel.belowPlot, review of PR #1010). This check puts the shell in a recording stream
+    // with the notice set, at landscape phone sizes and the A16 portrait size, at 1.0 and 1.3x text
+    // (the largest FontScale), and fails the run unless the notice, Stop and DISCONNECT are all on
+    // screen. It also fails the run when the plot has no height left for the traces: before the
+    // side legend (#982), a notice that added a line took it all at 640x330 and 642x334, and a
+    // notice that wrapped took it at 640x368 with 1.3x text (reviews of PR #1010). So in landscape
+    // the notice must be one line, and it must still show the rate the device runs at. The plot is
+    // fed 16 series of 200 points, as a 16-input recording. It saves no screen, and it puts the
+    // shell and the text scale back as it found them.
+    private const double MinimumTraceHeight = 1;
+
+    private static void CheckRateNoticeShowsWhileStreaming(MobileMainView mobile, Window host)
+    {
+        var shell = mobile.FindControl<MobileShellView>("StreamView");
+        var notice = shell?.FindControl<TextBlock>("RateNoticeText");
+        var plot = shell?.FindControl<LivePlot>("Plot");
+        if (shell?.DataContext is not MobileShellViewModel vm || notice is null || plot is null)
+        {
+            _failed = true;
+            Console.WriteLine("[FAIL] rate-notice-while-streaming: no StreamView view model, RateNoticeText or Plot");
+            return;
+        }
+
+        var showRateOnPicker = typeof(MobileShellViewModel).GetMethod(
+            "ShowRateOnPicker", BindingFlags.Instance | BindingFlags.NonPublic);
+        if (showRateOnPicker is null)
+        {
+            _failed = true;
+            Console.WriteLine("[FAIL] rate-notice-while-streaming: MobileShellViewModel.ShowRateOnPicker not found");
+            return;
+        }
+
+        vm.IsConnected = true;
+        vm.IsStreaming = true;
+        vm.IsRecording = true;
+        // The text StartDeviceAsync writes for a 16-input recording lowered from 10000 Hz, with
+        // 10000 on the picker: a wider picker leaves the notice less room. Shown as the shell shows
+        // a rate (ShowRateOnPicker), not picked, so nothing restarts and no rate is remembered.
+        const string ratePart = "Limited to 3518 Hz";
+        var pickedRate = vm.SampleRate;
+        showRateOnPicker.Invoke(vm, [10000]);
+        vm.RateNotice = $"{ratePart} by these channels.";
+        for (var channel = 0; channel < 16; channel++)
+        {
+            var series = new Daqifi.Avalonia.Services.ChannelSeries($"AI{channel}", 0xFF3B82F6u, 600);
+            for (var i = 0; i < 200; i++)
+            {
+                series.Append(Math.Sin(i / 10.0 + channel), i / 3518.0);
+            }
+            vm.Series.Add(series);
+        }
+        // FontScale writes its tokens over the application's resources. Keep what was there, so
+        // the screens captured after this check see the text scale they would have seen without it.
+        var resources = Application.Current!.Resources;
+        var savedTokens = FontScale.DesignedSizes.Keys.Concat(["LineHeightLabel", "MinHeightStatus"])
+            .ToDictionary(key => key, key => resources.TryGetValue(key, out var value) ? value : null);
+        try
+        {
+            var buttons = shell.GetVisualDescendants().OfType<Button>().ToList();
+            var stop = buttons.FirstOrDefault(b => b.Classes.Contains("streamToggle"));
+            var disconnect = buttons.FirstOrDefault(b => AutomationProperties.GetName(b) == "Disconnect");
+            foreach (var (width, height, textScale) in new[]
+                     {
+                         (640, 330, 1.0), (642, 334, 1.0), (820, 360, 1.0), (874, 402, 1.0), (384, 800, 1.0),
+                         (640, 368, 1.3), (820, 360, 1.3), (874, 402, 1.3), (384, 800, 1.3),
+                     })
+            {
+                FontScale.Apply(resources, textScale);
+                Resize(host, width, height);
+                Pump();
+                // Rendering the plot is what measures its trace area (LivePlot.TracesHeight).
+                if (plot.Bounds.Width >= 1 && plot.Bounds.Height >= 1)
+                {
+                    using var frame = new RenderTargetBitmap(
+                        new PixelSize((int)plot.Bounds.Width, (int)plot.Bounds.Height));
+                    frame.Render(plot);
+                }
+                var report = new List<string>();
+                var allOnScreen = true;
+                foreach (var (name, control) in new (string, Control?)[] { ("notice", notice), ("Stop", stop), ("DISCONNECT", disconnect) })
+                {
+                    var top = control?.TranslatePoint(default, host)?.Y ?? double.NaN;
+                    var onScreen = control is { IsEffectivelyVisible: true } && control.Bounds.Height > 0
+                                   && top >= 0 && top + control.Bounds.Height <= height;
+                    allOnScreen &= onScreen;
+                    report.Add($"{name} {(onScreen ? "on screen" : "NOT on screen")} " +
+                               $"(visible={control?.IsEffectivelyVisible}, top={top.ToString("0.#", CultureInfo.InvariantCulture)})");
+                }
+                // LivePlot draws no trace below 1 px; MinimumTraceHeight asks for a visible band.
+                var traces = plot.Bounds.Height >= 1 && plot.TracesHeight >= MinimumTraceHeight;
+                allOnScreen &= traces;
+                report.Add($"trace area {plot.TracesHeight.ToString("0.#", CultureInfo.InvariantCulture)} px " +
+                           $"({(traces ? "OK" : $"under {MinimumTraceHeight} px")})");
+                // In landscape: one line, which still shows the rate. Measured with a probe in the
+                // notice's font, as the ellipsis trims from the end.
+                if (width > height)
+                {
+                    var line = Measure(notice, "X").Height;
+                    var oneLine = notice.Bounds.Height <= line + 0.5;
+                    var rateShown = notice.Bounds.Width >= Measure(notice, ratePart).Width;
+                    allOnScreen &= oneLine && rateShown;
+                    report.Add($"notice {(oneLine ? "one line" : "MORE THAN ONE LINE")} " +
+                               $"({notice.Bounds.Height.ToString("0.#", CultureInfo.InvariantCulture)} px), " +
+                               $"\"{ratePart}\" {(rateShown ? "shown" : "TRIMMED")}");
+                }
+                if (!allOnScreen) { _failed = true; }
+                Console.WriteLine($"[{(allOnScreen ? "OK" : "FAIL")}]{(allOnScreen ? "  " : "")} rate-notice-while-streaming " +
+                                  $"{width}x{height} @{textScale.ToString("0.0", CultureInfo.InvariantCulture)}x: " +
+                                  string.Join(", ", report));
+            }
+        }
+        finally
+        {
+            foreach (var (key, value) in savedTokens)
+            {
+                if (value is null) { resources.Remove(key); } else { resources[key] = value; }
+            }
+            // Recording off first, so the stream's end does not close a recording that never opened.
+            vm.Series.Clear();
+            vm.RateNotice = "";
+            showRateOnPicker.Invoke(vm, [pickedRate]);
+            vm.IsRecording = false;
+            vm.IsStreaming = false;
+            vm.IsConnected = false;
+            Resize(host, 820, 360);
+            Pump();
+        }
+    }
+
+    // The unconstrained size of text in the font of the given TextBlock.
+    private static Size Measure(TextBlock like, string text)
+    {
+        var probe = new TextBlock
+        {
+            Text = text,
+            FontFamily = like.FontFamily,
+            FontSize = like.FontSize,
+            FontWeight = like.FontWeight,
+            FontStyle = like.FontStyle,
+        };
+        probe.Measure(Size.Infinity);
+        return probe.DesiredSize;
+    }
+
     // ---- Mobile: MobileMainView hosted at phone portrait + landscape sizes ----
     private static void CaptureMobile()
     {
@@ -915,7 +1064,11 @@ internal static partial class AvaloniaCapture
             CheckSessionPlotHeightInLandscape(mobile, host);
         }
         if (NavClick(mobile, "RailProfiles")) { Capture("mobile-landscape-4-profiles", host); }
-        if (NavClick(mobile, "RailStream")) { CheckRateRowFollowsTextSize(mobile, host); }
+        if (NavClick(mobile, "RailStream"))
+        {
+            CheckRateRowFollowsTextSize(mobile, host);
+            CheckRateNoticeShowsWhileStreaming(mobile, host);
+        }
 
         // Last in the mobile phase: it leaves the Storage pane on DEVICE LOGS, and no mobile
         // screen is captured after it.
