@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
@@ -70,13 +71,20 @@ public sealed class LivePlot : Control
     /// </summary>
     private const double GapPeriods = 5;
 
+    /// <summary>
+    /// How often the legend values and the sample count are shaped anew, in milliseconds (#1016).
+    /// Four times a second is as fast as a person reads a changing number, and the trace itself
+    /// still moves on every redraw.
+    /// </summary>
+    private const double ReadoutIntervalMs = 250;
+
     /// <summary>The width, in pixels, of one column of <see cref="Decimate"/>.</summary>
     private const double DecimationColumnWidth = 2;
 
     private static readonly double[] ClockSteps = [10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600];
 
     // Render runs off the view's render timer while streaming, so anything constructed inside it
-    // is allocated ~10x/second — and with 16 channels the per-series brush and pen made that
+    // is allocated ~30x/second — and with 16 channels the per-series brush and pen made that
     // hundreds of allocations/second of pure churn. These are immutable and shared instead.
     //
     // The per-colour caches are plain Dictionaries with no lock: Render is only ever invoked on
@@ -116,9 +124,29 @@ public sealed class LivePlot : Control
     private double[][] _samples = [];
     private double[][] _times = [];
     private int[] _sampleCounts = [];
-    // The x of each point, and the points one run keeps after decimation, for the series being drawn.
-    private double[] _xs = [];
+    // The block summaries of each series' samples, and where its first block starts (see
+    // ChannelSeries.CopyTo).
+    private ChannelSeries.Block[][] _blocks = [];
+    private int[] _firstBlockStarts = [];
+    // The points the series being drawn keeps after decimation, and which of them start a figure.
     private int[] _kept = [];
+    private bool[] _figureStarts = [];
+    // 0, 1, 2, ...: the x keys when every sample has the same time (see DecimateRuns).
+    private double[] _indices = [];
+
+    // The texts the last render drew, and the ones this render draws (see Text). UI thread only.
+    private Dictionary<(string Text, double Size, IBrush Brush, double MaxWidth), FormattedText> _texts = [];
+    private Dictionary<(string Text, double Size, IBrush Brush, double MaxWidth), FormattedText> _usedTexts = [];
+
+    // The glyphs of each of those texts, recorded once (see DrawText).
+    private Dictionary<FormattedText, DrawingGroup> _drawings = new(ReferenceEqualityComparer.Instance);
+    private Dictionary<FormattedText, DrawingGroup> _usedDrawings = new(ReferenceEqualityComparer.Instance);
+
+    // The legend values and the sample count, as text: renewed at most every ReadoutIntervalMs.
+    private string[] _legendValueTexts = [];
+    private string? _captionText;
+    private long _captionSamples;
+    private long _readoutsAt;
 
     // The legend's column width, which only grows while one series list is shown (see DrawLegend).
     private IReadOnlyList<ChannelSeries>? _legendSeries;
@@ -127,6 +155,15 @@ public sealed class LivePlot : Control
     private double _legendValueWidth;
 
     public IReadOnlyList<ChannelSeries>? Series { get; set; }
+
+    /// <summary>
+    /// What the last <see cref="Render"/> cost the UI thread, in milliseconds. The view spaces its
+    /// redraws by it, so an expensive plot on a slow phone gets fewer redraws (#1016).
+    /// </summary>
+    internal double LastRenderMs { get; private set; }
+
+    /// <summary>How many times <see cref="Render"/> has run. Read by the opt-in cadence trace.</summary>
+    internal int RenderCount { get; private set; }
 
     /// <summary>The size of the legend text. The view binds it to a token that follows the Android font size (#865).</summary>
     public static readonly StyledProperty<double> LegendFontSizeProperty =
@@ -204,6 +241,19 @@ public sealed class LivePlot : Control
 
     public override void Render(DrawingContext ctx)
     {
+        var start = Stopwatch.GetTimestamp();
+        RenderPlot(ctx);
+        // Keep the texts this render used for the next one, and let the others go.
+        (_texts, _usedTexts) = (_usedTexts, _texts);
+        _usedTexts.Clear();
+        (_drawings, _usedDrawings) = (_usedDrawings, _drawings);
+        _usedDrawings.Clear();
+        LastRenderMs = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        RenderCount++;
+    }
+
+    private void RenderPlot(DrawingContext ctx)
+    {
         var w = Bounds.Width;
         var h = Bounds.Height;
         ctx.FillRectangle(PlotFill, new Rect(0, 0, w, h), 8);
@@ -225,6 +275,8 @@ public sealed class LivePlot : Control
             Array.Resize(ref _samples, series.Count);
             Array.Resize(ref _times, series.Count);
             Array.Resize(ref _sampleCounts, series.Count);
+            Array.Resize(ref _blocks, series.Count);
+            Array.Resize(ref _firstBlockStarts, series.Count);
         }
         var min = double.MaxValue;
         var max = double.MinValue;
@@ -235,27 +287,23 @@ public sealed class LivePlot : Control
             var s = series[si];
             var d = _samples[si];
             var t = _times[si];
-            if (d == null || t == null || d.Length < s.Capacity)
+            var blocks = _blocks[si];
+            if (d == null || t == null || blocks == null || d.Length < s.Capacity || blocks.Length < s.BlockCapacity)
             {
                 d = new double[s.Capacity];
                 t = new double[s.Capacity];
+                blocks = new ChannelSeries.Block[s.BlockCapacity];
                 _samples[si] = d;
                 _times[si] = t;
+                _blocks[si] = blocks;
             }
-            var n = s.CopyTo(d, t);
+            var n = s.CopyTo(d, t, blocks, out var firstBlockStart);
             _sampleCounts[si] = n;
+            _firstBlockStarts[si] = firstBlockStart;
             if (n == 0) { continue; }
             tMin = Math.Min(tMin, t[0]);
             tMax = Math.Max(tMax, t[n - 1]);
-            for (var i = 0; i < n; i++)
-            {
-                // A non-finite sample would make the range infinite, and the tick loops below
-                // would never end. It is left out of the range and the trace.
-                var v = d[i];
-                if (!double.IsFinite(v)) { continue; }
-                if (v < min) { min = v; }
-                if (v > max) { max = v; }
-            }
+            WidenToFiniteRange(d, n, blocks, firstBlockStart, ref min, ref max);
         }
 
         // Nothing is drawn over the traces (#796). The legend is a strip along the top (or columns
@@ -267,7 +315,14 @@ public sealed class LivePlot : Control
         // into the traces (#865). The tick spacing does not: 32 px still holds a 1.3x label.
         var axisSize = AxisFontSize;
         var (unitRowHeight, timeLabelHeight, captionHeight, minimumGutter) = AxisMetrics(axisSize);
-        var (legendBottom, plotRight) = DrawLegend(ctx, series, w, h - captionHeight);
+        // The numbers that change on every redraw (the legend values and the sample count) are
+        // shaped anew at most every ReadoutIntervalMs, not on every redraw (#1016).
+        var now = Stopwatch.GetTimestamp();
+        // A new stream (the count went down) shows its own numbers at once.
+        var refreshReadouts = _captionText == null || SampleCount < _captionSamples
+            || Stopwatch.GetElapsedTime(_readoutsAt, now).TotalMilliseconds >= ReadoutIntervalMs;
+        if (refreshReadouts) { _readoutsAt = now; }
+        var (legendBottom, plotRight) = DrawLegend(ctx, series, w, h - captionHeight, refreshReadouts);
         var plotTop = legendBottom + unitRowHeight;
         var plotBottom = Math.Max(plotTop, h - captionHeight - timeLabelHeight);
         var plotHeight = plotBottom - plotTop;
@@ -277,8 +332,13 @@ public sealed class LivePlot : Control
         // drew (see the SampleCount remarks, and #120). "acquired" is spelled out because the trace
         // is still decimated, and a bare "samples" over a decimated plot is what made the old
         // figure so easy to misread.
-        var caption = Text($"{SampleCount:N0} samples acquired", axisSize, AxisText);
-        ctx.DrawText(caption, new Point(Inset, h - captionHeight + (captionHeight - caption.Height) / 2));
+        if (refreshReadouts)
+        {
+            _captionText = $"{SampleCount:N0} samples acquired";
+            _captionSamples = SampleCount;
+        }
+        var caption = Text(_captionText!, axisSize, AxisText);
+        DrawText(ctx, caption, new Point(Inset, h - captionHeight + (captionHeight - caption.Height) / 2));
 
         if (min > max || plotHeight < 1)
         {
@@ -305,11 +365,11 @@ public sealed class LivePlot : Control
         var plotArea = new Rect(plotLeft, plotTop, plotWidth, plotHeight);
         ctx.FillRectangle(PlotAreaFill, plotArea);
 
-        ctx.DrawText(unit, new Point(plotLeft - Inset - unit.Width, legendBottom + (unitRowHeight - unit.Height) / 2));
+        DrawText(ctx, unit, new Point(plotLeft - Inset - unit.Width, legendBottom + (unitRowHeight - unit.Height) / 2));
         foreach (var (y, label) in valueTicks)
         {
             ctx.DrawLine(GridPen, new Point(plotLeft, y), new Point(plotLeft + plotWidth, y));
-            ctx.DrawText(label, new Point(plotLeft - Inset - label.Width, y - label.Height / 2));
+            DrawText(ctx, label, new Point(plotLeft - Inset - label.Width, y - label.Height / 2));
         }
 
         // Time axis: seconds since the stream started, ticks about every 64 px.
@@ -323,7 +383,7 @@ public sealed class LivePlot : Control
                 ctx.DrawLine(GridPen, new Point(x, plotTop), new Point(x, plotBottom));
                 var label = Text(FormatElapsed(t, timeStep, tMax, culture), axisSize, AxisText);
                 var labelX = Math.Clamp(x - label.Width / 2, plotLeft, Math.Max(plotLeft, plotRight - label.Width));
-                ctx.DrawText(label, new Point(labelX, plotBottom + 2));
+                DrawText(ctx, label, new Point(labelX, plotBottom + 2));
             }
         }
 
@@ -337,33 +397,45 @@ public sealed class LivePlot : Control
                 var n = _sampleCounts[si];
                 if (n < 2) { continue; }
                 var pen = PenFor(series[si].ColorArgb);
-                if (_xs.Length < n)
+                if (_kept.Length < n)
                 {
-                    _xs = new double[d.Length];
                     _kept = new int[d.Length];
+                    _figureStarts = new bool[d.Length];
                 }
-                for (var i = 0; i < n; i++)
+                // x = plotLeft + (key - keyOrigin) * scale, where the key is the sample's time. When
+                // every sample has the same time, the samples are spread evenly across the plot.
+                var keys = times;
+                double keyOrigin = tMin, scale;
+                if (span > 0)
                 {
-                    _xs[i] = span > 0
-                        ? plotLeft + plotWidth * (times[i] - tMin) / span
-                        : plotLeft + plotWidth * i / (n - 1);
+                    scale = plotWidth / span;
                 }
+                else
+                {
+                    if (_indices.Length < n)
+                    {
+                        _indices = new double[d.Length];
+                        for (var i = 0; i < _indices.Length; i++) { _indices[i] = i; }
+                    }
+                    keys = _indices;
+                    keyOrigin = 0;
+                    scale = plotWidth / (n - 1);
+                }
+                var kept = DecimateRuns(d, times, keys, n, maxGap, keyOrigin, plotLeft, scale, _kept, _figureStarts,
+                    _blocks[si], _firstBlockStarts[si]);
+                // One figure per run of finite samples with no pause between them: a gap of
+                // non-finite samples (#797 review) or of device time (#799) stays a gap, and no line
+                // is drawn across a time that has no valid reading.
                 var geo = new StreamGeometry();
                 using (var g = geo.Open())
                 {
-                    // One figure per run of finite samples with no pause between them: a gap of
-                    // non-finite samples (#797 review) or of device time (#799) stays a gap, and no
-                    // line is drawn across a time that has no valid reading.
-                    foreach (var (start, end) in Runs(d, times, n, maxGap))
+                    for (var k = 0; k < kept; k++)
                     {
-                        var kept = Decimate(d, _xs, start, end, _kept);
-                        for (var k = 0; k < kept; k++)
-                        {
-                            var i = _kept[k];
-                            var pt = new Point(_xs[i], plotTop + plotHeight * (1 - (d[i] - min) / (max - min)));
-                            if (k == 0) { g.BeginFigure(pt, false); }
-                            else { g.LineTo(pt); }
-                        }
+                        var i = _kept[k];
+                        var pt = new Point(plotLeft + (keys[i] - keyOrigin) * scale,
+                            plotTop + plotHeight * (1 - (d[i] - min) / (max - min)));
+                        if (_figureStarts[k]) { g.BeginFigure(pt, false); }
+                        else { g.LineTo(pt); }
                     }
                 }
                 ctx.DrawGeometry(null, pen, geo);
@@ -385,7 +457,7 @@ public sealed class LivePlot : Control
     /// long channel name cannot take the plot's height.
     /// </remarks>
     private (double Bottom, double PlotRight) DrawLegend(DrawingContext ctx, IReadOnlyList<ChannelSeries> series,
-        double width, double height)
+        double width, double height, bool refreshValues)
     {
         var available = Math.Max(1, width - 2 * Inset);
         var size = LegendFontSize;
@@ -393,14 +465,24 @@ public sealed class LivePlot : Control
         var names = new List<FormattedText>(series.Count);
         var values = new List<FormattedText>(series.Count);
         var shortNameWidth = 0.0;
-        foreach (var s in series)
+        if (_legendValueTexts.Length != series.Count)
         {
+            _legendValueTexts = new string[series.Count];
+            refreshValues = true;
+        }
+        for (var si = 0; si < series.Count; si++)
+        {
+            var s = series[si];
             var brush = BrushFor(s.ColorArgb);
             var name = Text(s.Name, size, brush);
             if (s.Name.Length <= ShortLegendNameLength) { shortNameWidth = Math.Max(shortNameWidth, name.Width); }
-            var value = Text(
-                s.HasData ? $" {s.Latest.ToString("F3", CultureInfo.CurrentCulture)} {VoltsUnit}" : " waiting…",
-                size, brush);
+            if (refreshValues)
+            {
+                _legendValueTexts[si] = s.HasData
+                    ? $" {s.Latest.ToString("F3", CultureInfo.CurrentCulture)} {VoltsUnit}"
+                    : " waiting…";
+            }
+            var value = Text(_legendValueTexts[si], size, brush);
             _legendColumnWidth = Math.Max(_legendColumnWidth, name.Width + value.Width + LegendColumnGap);
             _legendValueWidth = Math.Max(_legendValueWidth, value.Width);
             names.Add(name);
@@ -440,11 +522,14 @@ public sealed class LivePlot : Control
             var y = LegendTop + row * lineHeight;
             // A name too long for its column ends in an ellipsis; the value and the unit always show.
             var name = names[i];
-            name.MaxTextWidth = Math.Max(1, columnWidth - LegendColumnGap - values[i].Width);
-            name.MaxLineCount = 1;
-            name.Trimming = TextTrimming.CharacterEllipsis;
-            ctx.DrawText(name, new Point(x, y));
-            ctx.DrawText(values[i], new Point(x + name.Width, y));
+            var nameWidth = Math.Max(1, columnWidth - LegendColumnGap - values[i].Width);
+            if (name.Width > nameWidth)
+            {
+                // Whole pixels, so a value that is a little wider or narrower reuses the text.
+                name = Text(series[i].Name, size, BrushFor(series[i].ColorArgb), Math.Max(1, Math.Floor(nameWidth)));
+            }
+            DrawText(ctx, name, new Point(x, y));
+            DrawText(ctx, values[i], new Point(x + name.Width, y));
         }
 
         return atSide ? (LegendTop, left - LegendColumnGap) : (LegendTop + rows * lineHeight, width - Inset);
@@ -525,69 +610,192 @@ public sealed class LivePlot : Control
     }
 
     /// <summary>
-    /// The runs of finite values in the first <paramref name="count"/> items of
-    /// <paramref name="values"/>, as a start index (inclusive) and an end index (exclusive). A run
-    /// also ends where the next point's time is more than <paramref name="maxGap"/> seconds after
-    /// the point before it.
+    /// Widens <paramref name="min"/> and <paramref name="max"/> to take in every finite value of the
+    /// first <paramref name="count"/> samples. A non-finite sample would make the range infinite,
+    /// and the tick loops would never end, so it is left out of the range (and of the trace).
     /// </summary>
-    public static IEnumerable<(int Start, int End)> Runs(double[] values, double[] times, int count, double maxGap)
+    /// <remarks>
+    /// Whole blocks are read from their summaries. Only the oldest block, when some of its samples
+    /// have left the buffer, is read sample by sample. In the iOS simulator, reading all 240,000
+    /// samples of 16 channels at 1 kHz cost 3.3 ms a redraw (#1016).
+    /// </remarks>
+    public static void WidenToFiniteRange(double[] values, int count, ChannelSeries.Block[] blocks,
+        int firstBlockStart, ref double min, ref double max)
     {
-        var start = -1;
-        for (var i = 0; i < count; i++)
+        var k = 0;
+        if (firstBlockStart < 0)
         {
-            if (!double.IsFinite(values[i]))
+            for (var i = 0; i < Math.Min(count, firstBlockStart + ChannelSeries.BlockSize); i++)
             {
-                if (start >= 0) { yield return (start, i); }
-                start = -1;
+                var v = values[i];
+                if (!double.IsFinite(v)) { continue; }
+                if (v < min) { min = v; }
+                if (v > max) { max = v; }
             }
-            else if (start < 0)
-            {
-                start = i;
-            }
-            else if (times[i] - times[i - 1] > maxGap)
-            {
-                yield return (start, i);
-                start = i;
-            }
+            k = 1;
         }
-        if (start >= 0) { yield return (start, count); }
+        for (; firstBlockStart + k * ChannelSeries.BlockSize < count; k++)
+        {
+            if (blocks[k].Min < min) { min = blocks[k].Min; }
+            if (blocks[k].Max > max) { max = blocks[k].Max; }
+        }
     }
 
     /// <summary>
-    /// Min/max decimation of the run from <paramref name="start"/> (inclusive) to
-    /// <paramref name="end"/> (exclusive): for each column of <see cref="DecimationColumnWidth"/>
-    /// pixels, the lowest and the highest point, in time order. Writes their indices to
-    /// <paramref name="kept"/> and returns how many it wrote.
+    /// Splits the first <paramref name="count"/> samples into runs and decimates each run, in one
+    /// pass. A run is a stretch of finite values; it also ends where a sample's time is more than
+    /// <paramref name="maxGap"/> seconds after the sample before it. In a run, each column of
+    /// <see cref="DecimationColumnWidth"/> pixels keeps its lowest and its highest sample, in time
+    /// order. Writes the indices of the kept samples to <paramref name="kept"/>, marks in
+    /// <paramref name="figureStarts"/> each one that starts a run, and returns how many it kept.
     /// </summary>
+    /// <param name="keys">What sets each sample's x: x = <paramref name="xOrigin"/> +
+    /// (key - <paramref name="keyOrigin"/>) x <paramref name="scale"/>.
+    /// The plot passes the times, or the indices when every sample has the same time. A key that
+    /// goes down (an out-of-order frame) ends the column, as any sample outside it does.</param>
+    /// <param name="blocks">The block summaries of the samples (see
+    /// <see cref="ChannelSeries.CopyTo(double[], double[], ChannelSeries.Block[], out int)"/>), or
+    /// null to read every sample. The result is the same either way.</param>
+    /// <param name="firstBlockStart">Where the first block starts in <paramref name="values"/>.</param>
     /// <remarks>
+    /// <para>
     /// No peak is lost: inside one column the line only goes between its lowest and its highest
     /// point, so the trace covers the same height as with every point. A run with fewer points than
     /// columns keeps every point. Measured with 16 channels and 3,000 points each (100 Hz, 30 s):
     /// one column per pixel and four points per column (first, lowest, highest, last) made a redraw
     /// 1.5 to 2.6 times slower than the 600-point trace before #799; two points per 2 px column cost
     /// the same as that trace.
+    /// </para>
+    /// <para>
+    /// This runs for 240,000 samples on each redraw at 16 channels x 1 kHz. As three passes over
+    /// every sample (the x of each sample, an iterator over the runs, and the decimation of each
+    /// run) it cost 16 ms of a 22 ms redraw in the iOS simulator, the iterator alone about 9 ms
+    /// (#1016). Now it is one pass, and a sample is in the column when its x is between the column's
+    /// edges: two compares a sample, not a divide and a floor.
+    /// </para>
+    /// <para>
+    /// With <paramref name="blocks"/>, a block of samples that has no non-finite sample, no pause
+    /// and no step back in time, and that lies inside the column, is taken from its summary: its lowest and its highest
+    /// sample, which are the ones the samples would give. Only the samples near the edges of the
+    /// columns are read one by one. At 1 kHz a 2 px column on a phone holds about 90 samples. In the
+    /// iOS simulator this pass went from 7.6 ms to 2.5 ms a redraw.
+    /// </para>
     /// </remarks>
-    public static int Decimate(double[] values, double[] xs, int start, int end, int[] kept)
+    public static int DecimateRuns(double[] values, double[] times, double[] keys, int count, double maxGap,
+        double keyOrigin, double xOrigin, double scale, int[] kept, bool[] figureStarts,
+        ChannelSeries.Block[]? blocks = null, int firstBlockStart = 0)
     {
-        var count = 0;
-        var i = start;
-        while (i < end)
+        const double w = DecimationColumnWidth;
+        const int b = ChannelSeries.BlockSize;
+        var n = 0;
+        var i = 0;
+        while (i < count)
         {
-            var column = Math.Floor(xs[i] / DecimationColumnWidth);
-            int low = i, high = i;
-            for (i++; i < end && Math.Floor(xs[i] / DecimationColumnWidth) == column; i++)
+            if (!double.IsFinite(values[i])) { i++; continue; }
+            // A run starts at i. Each turn of this loop is one column.
+            var figureStart = true;
+            while (true)
             {
-                if (values[i] < values[low]) { low = i; }
-                if (values[i] > values[high]) { high = i; }
+                // The column holds x from left (inclusive) to right (exclusive). Both edges are
+                // checked: a sample with an older time than the one before it (an out-of-order
+                // frame) can go back into an earlier column (#1029 review).
+                var left = Math.Floor((xOrigin + (keys[i] - keyOrigin) * scale) / w) * w;
+                var right = left + w;
+                int low = i, high = i;
+                double lowest = values[i], highest = lowest;
+                i++;
+                // The first block that starts at or after i.
+                var boundary = i + (b - (i - firstBlockStart) % b) % b;
+                for (; i < count; i++)
+                {
+                    if (blocks != null && i == boundary)
+                    {
+                        boundary += b;
+                        ref readonly var block = ref blocks[(i - firstBlockStart) / b];
+                        var end = Math.Min(i + b, count);
+                        // In time order, a block whose first and last samples are in the column
+                        // has every sample in it.
+                        if (!block.HasNonFinite && !block.HasBackwardStep && block.MaxStep <= maxGap
+                            && xOrigin + (keys[i] - keyOrigin) * scale >= left
+                            && xOrigin + (keys[end - 1] - keyOrigin) * scale < right)
+                        {
+                            if (block.Min < lowest) { low = i + block.MinAt; lowest = block.Min; }
+                            if (block.Max > highest) { high = i + block.MaxAt; highest = block.Max; }
+                            i = end - 1;
+                            continue;
+                        }
+                    }
+                    var v = values[i];
+                    var x = xOrigin + (keys[i] - keyOrigin) * scale;
+                    if (!double.IsFinite(v) || times[i] - times[i - 1] > maxGap || x >= right || x < left)
+                    {
+                        break;
+                    }
+                    if (v < lowest) { low = i; lowest = v; }
+                    if (v > highest) { high = i; highest = v; }
+                }
+                kept[n] = Math.Min(low, high);
+                figureStarts[n++] = figureStart;
+                figureStart = false;
+                if (low != high)
+                {
+                    kept[n] = Math.Max(low, high);
+                    figureStarts[n++] = false;
+                }
+                // The column ended. The run goes on only if the next sample is finite and on time.
+                if (i >= count || !double.IsFinite(values[i]) || times[i] - times[i - 1] > maxGap) { break; }
             }
-            kept[count++] = Math.Min(low, high);
-            if (low != high) { kept[count++] = Math.Max(low, high); }
         }
-        return count;
+        return n;
     }
 
-    private static FormattedText Text(string text, double size, IBrush brush) =>
-        new(text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, Typeface.Default, size, brush);
+    /// <summary>
+    /// Draws <paramref name="text"/> at <paramref name="origin"/> from its recorded glyphs. Drawing a
+    /// <see cref="FormattedText"/> lays out its lines again on every call, so a cached text still
+    /// cost the legend 7 to 8 ms a redraw on a Galaxy A16 (#1016). The glyphs are recorded the first
+    /// time and drawn as they are after that.
+    /// </summary>
+    private void DrawText(DrawingContext ctx, FormattedText text, Point origin)
+    {
+        if (!_usedDrawings.TryGetValue(text, out var drawing))
+        {
+            if (!_drawings.TryGetValue(text, out drawing))
+            {
+                drawing = new DrawingGroup();
+                using (var record = drawing.Open()) { record.DrawText(text, default); }
+            }
+            _usedDrawings[text] = drawing;
+        }
+        using (ctx.PushTransform(Matrix.CreateTranslation(origin.X, origin.Y))) { drawing.Draw(ctx); }
+    }
+
+    /// <summary>
+    /// The text, from the last render when it drew the same string at the same size and brush.
+    /// Shaping a text is the most expensive step of a redraw on a phone: on a Galaxy A16 the legend
+    /// alone cost 11 to 14 ms of a 19 to 25 ms render at 16 channels (#1016). The labels that do not
+    /// change (names, units, most ticks) are shaped once.
+    /// </summary>
+    /// <param name="maxWidth">0 for the whole text; otherwise one line that ends in an ellipsis past this width.</param>
+    private FormattedText Text(string text, double size, IBrush brush, double maxWidth = 0)
+    {
+        var key = (text, size, brush, maxWidth);
+        if (!_usedTexts.TryGetValue(key, out var formatted))
+        {
+            if (!_texts.TryGetValue(key, out formatted))
+            {
+                formatted = new FormattedText(text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
+                    Typeface.Default, size, brush);
+                if (maxWidth > 0)
+                {
+                    formatted.MaxTextWidth = maxWidth;
+                    formatted.MaxLineCount = 1;
+                    formatted.Trimming = TextTrimming.CharacterEllipsis;
+                }
+            }
+            _usedTexts[key] = formatted;
+        }
+        return formatted;
+    }
 
     /// <summary>
     /// The value range the plot shows for data from <paramref name="min"/> to <paramref name="max"/>:

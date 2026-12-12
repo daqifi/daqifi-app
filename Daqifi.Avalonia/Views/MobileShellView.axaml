@@ -642,10 +642,11 @@
 				     or a connect fails, and above the row it pushed Connect under the tab bar, or
 				     under the keyboard while the address was being typed. Here it moves nothing the
 				     user is about to tap, and a connect error shows next to the button that caused it. -->
-				<TextBlock Text="{Binding Status}" IsVisible="{Binding !IsWaitingForFirstSample}"
+				<TextBlock Text="{Binding Status}"
 				           Classes="status" Classes.noDevice="{Binding !IsConnected}"
 				           TextWrapping="Wrap" LineHeight="{DynamicResource LineHeightLabel}"
 				           FontSize="{DynamicResource FontSizeLabel}"
+				           IsVisible="{Binding !IsWaitingForFirstSample}"
 				           Foreground="{DynamicResource TextSecondary}" />
 
 				<!-- Experimental USB (OTG) connect — shown only on Android (a
