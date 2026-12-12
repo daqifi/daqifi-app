@@ -76,7 +76,9 @@ public partial class MobileShellView : UserControl
             create: static () => new MobileShellViewModel(),
             bind: Bind,
             startPolling: _renderTimer.Start,
-            stopPolling: _renderTimer.Stop);
+            stopPolling: _renderTimer.Stop,
+            // A recording that the detach stopped says so on the next open (#1015).
+            replaced: static (previous, next) => _ = next.ShowWhyTheRecordingStoppedAsync(previous));
     }
 
     /// <summary>

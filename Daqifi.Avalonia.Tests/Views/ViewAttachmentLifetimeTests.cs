@@ -37,7 +37,8 @@ public sealed class ViewAttachmentLifetimeTests
             },
             bind: viewModel => _events.Add($"bind {viewModel.Id}"),
             startPolling: () => _events.Add("start"),
-            stopPolling: () => _events.Add("stop"));
+            stopPolling: () => _events.Add("stop"),
+            replaced: (previous, next) => _events.Add($"replaced {previous.Id} by {next.Id}"));
 
     [Fact]
     public void Construction_binds_one_view_model_and_does_not_poll()
@@ -93,10 +94,29 @@ public sealed class ViewAttachmentLifetimeTests
 
         lifetime.Attached();
 
-        Assert.Equal(["create 2", "bind 2", "start"], _events);
+        Assert.Equal(["create 2", "bind 2", "replaced 1 by 2", "start"], _events);
         Assert.Same(_built[1], lifetime.Current);
         Assert.False(lifetime.Current.IsDisposed);
         Assert.True(_built[0].IsDisposed);
+    }
+
+    /// <summary>
+    /// #1015: the new view model gets the disposed one, after its bind, so it can show what the
+    /// detach ended (a recording). The first attach replaces nothing.
+    /// </summary>
+    [Fact]
+    public void Only_an_attach_after_a_detach_reports_the_replaced_view_model()
+    {
+        var lifetime = Create();
+        lifetime.Attached();
+        Assert.DoesNotContain(_events, e => e.StartsWith("replaced", StringComparison.Ordinal));
+        lifetime.Detached();
+        _events.Clear();
+
+        lifetime.Attached();
+
+        Assert.Equal(["create 2", "bind 2", "replaced 1 by 2", "start"], _events);
+        Assert.True(_built[0].IsDisposed, "The replaced view model must be the disposed one.");
     }
 
     /// <summary>Back and reopen can occur many times in one process.</summary>
