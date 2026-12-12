@@ -3,6 +3,7 @@ using Daqifi.Desktop.Logger;
 using Microsoft.Data.Sqlite;
 using OxyPlot;
 using OxyPlot.Axes;
+using OxyPlot.Series;
 using Xunit;
 using ChannelType = Daqifi.Core.Channel.ChannelType;
 
@@ -198,6 +199,81 @@ public sealed class DatabaseLoggerVisibleRangeStatsTests : IDisposable
         Assert.EndsWith(" counts", Item(logger, "AI0").VisibleStats.MaxText);
     }
 
+    [Fact]
+    public void Recording_gaps_break_the_detail_overview_and_zoom_but_not_the_statistics()
+    {
+        SeedSession();
+        SeedRecordedChannels();
+        // The four 1 kHz bursts recorded on a Nyquist 1 in #1065, rounded to ms.
+        SeedSamples("AI0", 505, i => i, atMs: i => i switch
+        {
+            < 198 => i,
+            < 300 => i + 5_052,
+            < 403 => i + 20_104,
+            _ => i + 25_155
+        });
+        using var logger = Logger();
+        logger.DisplayLoggingSession(new LoggingSession(SessionId, "Session"));
+
+        static DataPoint[] Displayed(PlotModel model) =>
+            Assert.IsAssignableFrom<IEnumerable<DataPoint>>(Assert.IsType<LineSeries>(Assert.Single(model.Series)).ItemsSource).ToArray();
+        var detail = Displayed(logger.PlotModel);
+        Assert.Equal(505 + 3, detail.Length);
+        Assert.Equal(detail, Displayed(logger.MinimapPlotModel));
+        Assert.Equal([197, 5_351, 20_506], Edges(-1));
+        Assert.Equal([5_250, 20_404, 25_558], Edges(1));
+        double[] Edges(int offset) => Enumerable.Range(0, detail.Length)
+            .Where(i => double.IsNaN(detail[i].X)).Select(i => detail[i + offset].X).ToArray();
+
+        ZoomTime(logger, 0, 25_659);
+        logger.RefreshVisibleRangeStats();
+        var stats = Item(logger, "AI0").VisibleStats;
+        Assert.Equal(505, logger.CurrentSessionSampleCount);
+        Assert.Equal(505, stats.Count);
+        Assert.Equal(0, stats.NonFiniteCount);
+        Assert.Equal(252, stats.Mean);
+
+        // Range lookup pads the viewport with a point on either side for continuity. Those
+        // two real points must never form a line across a viewport wholly inside the hole.
+        ZoomTime(logger, 6_000, 18_000);
+        logger.OnMinimapViewportChanged();
+        var zoom = Displayed(logger.PlotModel);
+        Assert.Equal(3, zoom.Length);
+        Assert.True(double.IsNaN(zoom[1].X));
+        logger.RefreshVisibleRangeStats();
+        Assert.Equal(0, Item(logger, "AI0").VisibleStats.Count);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(15_000)]
+    public void Min_max_reduction_preserves_real_breaks_without_inventing_them(int holeMs)
+    {
+        SeedSession();
+        SeedRecordedChannels();
+        const int count = SessionDataRepository.INITIAL_LOAD_POINTS + 10;
+        SeedSamples("AI0", count, i => i % 7, atMs: i => i < count / 2 ? i : i + holeMs);
+        using var logger = Logger();
+        logger.DisplayLoggingSession(new LoggingSession(SessionId, "Session"));
+
+        foreach (var plot in new[] { logger.PlotModel, logger.MinimapPlotModel })
+        {
+            var points = Assert.IsAssignableFrom<IEnumerable<DataPoint>>(Assert.IsType<LineSeries>(Assert.Single(plot.Series)).ItemsSource).ToList();
+            Assert.InRange(points.Count, 2, 4001);
+            Assert.Equal(holeMs == 0 ? 0 : 1, points.Count(p => double.IsNaN(p.X)));
+            if (holeMs > 0)
+            {
+                var i = points.FindIndex(p => double.IsNaN(p.X));
+                Assert.True(points[i - 1].X < count / 2 && points[i + 1].X >= count / 2 + holeMs);
+            }
+        }
+        ZoomTime(logger, 0, count + holeMs);
+        logger.RefreshVisibleRangeStats();
+        var stats = Item(logger, "AI0").VisibleStats;
+        Assert.False(stats.IsExact);
+        Assert.Equal(0, stats.NonFiniteCount);
+    }
+
     #region Helpers
 
     private void SeedRecordedChannels(params RecordedChannel[] channels)
@@ -254,8 +330,9 @@ public sealed class DatabaseLoggerVisibleRangeStatsTests : IDisposable
         insert.ExecuteNonQuery();
     }
 
-    /// <summary>One sample per millisecond for <paramref name="count"/> ms, starting at the session origin.</summary>
-    private void SeedSamples(string channel, int count, Func<int, double> value, ChannelType type = ChannelType.Analog)
+    /// <summary>One sample per millisecond from the session origin unless explicit times are supplied.</summary>
+    private void SeedSamples(string channel, int count, Func<int, double> value, ChannelType type = ChannelType.Analog,
+        Func<int, int>? atMs = null)
     {
         using var connection = new SqliteConnection(TestDatabase.ConnectionString(DatabasePath));
         connection.Open();
@@ -273,7 +350,7 @@ public sealed class DatabaseLoggerVisibleRangeStatsTests : IDisposable
         for (var i = 0; i < count; i++)
         {
             valueParam.Value = value(i);
-            ticksParam.Value = T0 + i * TimeSpan.TicksPerMillisecond;
+            ticksParam.Value = T0 + (atMs?.Invoke(i) ?? i) * TimeSpan.TicksPerMillisecond;
             insert.ExecuteNonQuery();
         }
 

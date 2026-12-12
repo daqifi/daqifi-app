@@ -703,6 +703,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         if (initial.IsEmpty) { return null; }
 
         var points = initial.Points;
+        SessionDataRepository.SeekCoverage? coverage = null;
         // The Phase-1 initial batch is capped and only covers the START of a large session, so for
         // sessions past the cap pull a uniformly-sampled full-range view instead (same two-phase
         // strategy the desktop uses). Keep the initial batch if the full-range load found nothing.
@@ -716,7 +717,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
                 seeded[(channel.DeviceSerialNo, channel.ChannelName)] = new List<DataPoint>();
             }
 
-            var firstTime = repo.LoadSampledData(sessionId, initial.Channels.Count, seeded);
+            var firstTime = repo.LoadSampledData(sessionId, initial.Channels.Count, seeded, out coverage);
             if (firstTime is not null && seeded.Values.Any(p => p.Count > 0))
             {
                 points = seeded;
@@ -736,6 +737,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         }
 
         ct.ThrowIfCancellationRequested();
+        var gaps = LoggedPlotGaps.Find(points, repo.LoadSessionDeviceFrequency(sessionId), coverage);
         var factory = new PlotModelFactory();
         var model = factory.CreateMainPlotModel();
         var legend = new List<ViewerChannel>();
@@ -751,7 +753,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             // still gets the correct Analog/Digital Y axis + colour from the channel.
             var (series, _) = factory.CreateChannelSeries(
                 channel.ChannelName, channel.DeviceSerialNo, channel.Type, channel.Color, model, null);
-            series.ItemsSource = channelPoints;
+            series.ItemsSource = gaps.Apply((channel.DeviceSerialNo, channel.ChannelName), channelPoints);
             model.Series.Add(series);
             legend.Add(new ViewerChannel(channel.ChannelName, channel.Color));
         }
