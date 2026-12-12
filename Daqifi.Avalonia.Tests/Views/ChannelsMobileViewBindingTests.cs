@@ -1,3 +1,4 @@
+using System.Xml.Linq;
 using Xunit;
 
 namespace Daqifi.Avalonia.Tests.Views;
@@ -25,4 +26,30 @@ public class ChannelsMobileViewBindingTests
 
     [Fact]
     public void The_view_opens_no_escape_hatch() => BindingFacts.AssertNoEscapeHatch(View);
+
+    private static readonly XNamespace Avalonia = "https://github.com/avaloniaui";
+
+    /// <summary>
+    /// The channel settings must open on screen (#1022). The card was the last item of the channel
+    /// list's scroll flow, after up to 32 tiles, and nothing scrolled to it, so on a phone the gear
+    /// seemed to do nothing. It is now a page of its own over the list: a scroll viewer that is a
+    /// direct child of the root grid, after the list (so it draws on top) and not inside it. Parsed,
+    /// not searched: the comments in the view name the binding. The capture harness check
+    /// <c>channel-settings-in-view</c> measures the same thing in pixels.
+    /// </summary>
+    [Fact]
+    public void The_settings_open_as_a_page_over_the_channel_list_not_at_its_end()
+    {
+        var root = XDocument.Parse(BindingFacts.Source(View)).Root!;
+        var gated = Assert.Single(
+            root.Descendants(),
+            e => (string?)e.Attribute("IsVisible") == "{Binding IsSettingsOpen}");
+
+        Assert.Equal(Avalonia + "ScrollViewer", gated.Name);
+        var grid = Assert.Single(root.Elements(Avalonia + "Grid"));
+        Assert.Same(grid, gated.Parent);
+        var list = grid.Elements(Avalonia + "ScrollViewer").First();
+        Assert.NotSame(gated, list);
+        Assert.True(gated.IsAfter(list), "the settings page must come after the list, so it draws on top of it");
+    }
 }
