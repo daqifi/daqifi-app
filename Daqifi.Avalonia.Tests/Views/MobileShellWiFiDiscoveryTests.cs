@@ -190,6 +190,31 @@ public sealed class MobileShellWiFiDiscoveryTests : IDisposable
     }
 
     [Fact]
+    public void Alternating_mDNS_and_UDP_replies_keep_the_same_card_and_host_detail()
+    {
+        var udp = (DeviceInfo)Board with { FriendlyName = "Lab A", HostName = "DAQiFi-95AC" };
+        var mdns = udp with
+        {
+            Name = "Lab A", HostName = "daqifi-95ac", MacAddress = null,
+            LocalInterfaceAddress = IPAddress.Loopback, IsPowerOn = true
+        };
+        _shell.RefreshDiscoveryRow(mdns);
+        _shell.RefreshDiscoveryRow(udp);
+        var card = Assert.Single(_shell.Devices);
+        Assert.Equal("Lab A", card.Name);
+        Assert.Equal("DAQiFi-95AC · 192.168.1.30:9761", card.Detail);
+
+        for (var pass = 0; pass < 4; pass++)
+        {
+            _shell.RefreshDiscoveryRow(mdns);
+            Assert.Same(card, Assert.Single(_shell.Devices));
+            _shell.RefreshDiscoveryRow(udp);
+            Assert.Same(card, Assert.Single(_shell.Devices));
+            Assert.Equal("DAQiFi-95AC · 192.168.1.30:9761", card.Detail);
+        }
+    }
+
+    [Fact]
     public void A_partial_reply_at_the_new_address_matches_by_MAC_and_keeps_the_known_serial()
     {
         _shell.RefreshDiscoveryRow(Board);
@@ -227,13 +252,14 @@ public sealed class MobileShellWiFiDiscoveryTests : IDisposable
         _shell.RefreshDiscoveryRow(first);
         if (replacementArrived) { _shell.RefreshDiscoveryRow(replacement); }
 
-        _shell.RejectStaleTarget(first.IpAddress!.ToString(), new WifiIdentityException(123, 456));
+        _shell.RejectStaleTarget(first.IpAddress!.ToString(), first.Port!.Value, new WifiIdentityException(123, 456));
         _shell.RefreshDiscoveryRow(first);
 
         Assert.Contains("Scan again", _shell.Status);
         Assert.False(_shell.IsConnected);
         if (!replacementArrived)
         {
+            _shell.RefreshDiscoveryRow(first with { SerialNumber = "" });
             Assert.Empty(_shell.Devices);
             _shell.RefreshDiscoveryRow(replacement);
         }
@@ -241,6 +267,22 @@ public sealed class MobileShellWiFiDiscoveryTests : IDisposable
         _shell.CreateWifiFinder = () => new ScriptedFinder(_ => first);
         _shell.ScanCommand.Execute(null);
         Assert.True(WaitUntil(() => { lock (_uiGate) { return _shell.Devices.FirstOrDefault()?.Device.SerialNumber == "123"; } }));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_refused_endpoint_does_not_block_the_same_board_on_a_new_port(bool alreadyMoved)
+    {
+        var first = (DeviceInfo)Board with { SerialNumber = "123" };
+        var moved = first with { Port = 9800 };
+        _shell.RefreshDiscoveryRow(first);
+        if (alreadyMoved) { _shell.RefreshDiscoveryRow(moved); }
+
+        _shell.RejectStaleTarget(first.IpAddress!.ToString(), first.Port!.Value, new WifiIdentityException(123, 456));
+        if (!alreadyMoved) { _shell.RefreshDiscoveryRow(moved); }
+        _shell.RefreshDiscoveryRow(first);
+        Assert.Equal(moved.Port, Assert.Single(_shell.Devices).Device.Port);
     }
 
     [Theory]

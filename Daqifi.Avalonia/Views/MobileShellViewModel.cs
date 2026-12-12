@@ -45,7 +45,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     private CancellationTokenSource? _cts;
     private Task? _scanTask;
     private bool _scanOwnsStatus;
-    private readonly HashSet<(string Address, ulong Serial)> _staleTargets = [];
+    private readonly HashSet<(string Address, int Port, ulong Serial)> _staleTargets = [];
     private bool _connecting;
     // Base type, not the concrete WiFi device: the Stream tab drives whichever
     // transport connected — a WiFi DaqifiStreamingDevice OR a USB UsbStreamingDevice
@@ -1033,7 +1033,11 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     {
         if (reply.IpAddress is not { } ip) { return; }
         var key = ip.ToString();
-        if (WifiIdentity.Serial(reply.SerialNumber) is { } serial && _staleTargets.Contains((key, serial))) { return; }
+        // Do not let a sparse repeat of a refused target silently bypass its serial check.
+        // Another serial or a new TCP port can still be selected and verified normally.
+        var serial = WifiIdentity.Serial(reply.SerialNumber);
+        if (_staleTargets.Any(t => t.Address == key && t.Port == reply.Port
+            && (serial == null || t.Serial == serial))) { return; }
 
         var atAddress = Devices.FirstOrDefault(d => d.Key == key);
         var same = Devices.FirstOrDefault(d => WifiIdentity.SameBoard(d.Device, reply) == true);
@@ -1053,7 +1057,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             // previous board's name, serial, capabilities or MAC.
             var next = WifiIdentity.SameBoard(row.Device, reply) == false
                 ? reply : WifiIdentity.Refresh(row.Device, reply);
-            if (Equals(next, row.Device)) { return; }
+            if (WifiIdentity.SameTarget(next, row.Device)) { return; }
             Devices[Devices.IndexOf(row)] = new MobileDeviceItem(this, next, key);
         }
         ReportScanStatus($"{CountOf(Devices.Count, "device")} found — tap one to connect.");
@@ -1179,12 +1183,12 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             () => new DaqifiStreamingDevice(item.Device),
             ScanToReconnect));
 
-    internal void RejectStaleTarget(string endpoint, WifiIdentityException mismatch)
+    internal void RejectStaleTarget(string endpoint, int port, WifiIdentityException mismatch)
     {
         // A newer reply may already have replaced the stale row during the
         // connect. Keep that row and ignore old announcements until a new scan.
-        _staleTargets.Add((endpoint, mismatch.Expected));
-        var stale = Devices.FirstOrDefault(d => d.Key == endpoint
+        _staleTargets.Add((endpoint, port, mismatch.Expected));
+        var stale = Devices.FirstOrDefault(d => d.Key == endpoint && d.Device.Port == port
             && WifiIdentity.Serial(d.Device.SerialNumber) == mismatch.Expected);
         if (stale != null) { Devices.Remove(stale); }
         Status = $"{mismatch.Message} Scan again and select your device.";
@@ -1215,7 +1219,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             }
             else if (device.LastConnectError is WifiIdentityException mismatch)
             {
-                RejectStaleTarget(endpoint, mismatch);
+                RejectStaleTarget(endpoint, device.Port, mismatch);
             }
             else
             {

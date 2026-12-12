@@ -31,18 +31,27 @@ internal static class WifiIdentity
         return null;
     }
 
+    // Compare only connect and identity fields. UDP and mDNS can report different names,
+    // host casing, local interfaces and power state on every pass. Do not replace the
+    // control under a user's finger when none of the connection details changed.
+    internal static bool SameTarget(IDeviceInfo a, IDeviceInfo b) =>
+        Equals(a.IpAddress, b.IpAddress) && a.Port == b.Port
+        && Serial(a.SerialNumber) == Serial(b.SerialNumber)
+        && string.Equals(Mac(a.MacAddress), Mac(b.MacAddress), StringComparison.OrdinalIgnoreCase);
+
     // A partial mDNS reply can supply a new endpoint without all the UDP identity fields.
     // Only fill blanks after ruling out an identity conflict.
     internal static DeviceInfo Refresh(IDeviceInfo previous, IDeviceInfo reply) => new()
     {
-        Name = string.IsNullOrWhiteSpace(reply.Name) ? previous.Name : reply.Name,
-        FriendlyName = string.IsNullOrWhiteSpace(reply.FriendlyName) ? previous.FriendlyName : reply.FriendlyName,
-        HostName = reply.HostName ?? previous.HostName,
-        PartNumber = reply.PartNumber ?? previous.PartNumber,
+        Name = !string.IsNullOrWhiteSpace(reply.Name) && (Mac(reply.MacAddress) != null || string.IsNullOrWhiteSpace(previous.Name))
+            ? reply.Name : previous.Name,
+        FriendlyName = string.IsNullOrWhiteSpace(previous.FriendlyName) ? reply.FriendlyName : previous.FriendlyName,
+        HostName = previous.HostName ?? reply.HostName,
+        PartNumber = previous.PartNumber ?? reply.PartNumber,
         SerialNumber = Serial(reply.SerialNumber) != null ? reply.SerialNumber : previous.SerialNumber,
         MacAddress = Mac(reply.MacAddress) != null ? reply.MacAddress : previous.MacAddress,
         Type = reply.Type == DeviceType.Unknown ? previous.Type : reply.Type,
-        FirmwareVersion = string.IsNullOrWhiteSpace(reply.FirmwareVersion) ? previous.FirmwareVersion : reply.FirmwareVersion,
+        FirmwareVersion = string.IsNullOrWhiteSpace(previous.FirmwareVersion) ? reply.FirmwareVersion : previous.FirmwareVersion,
         IpAddress = reply.IpAddress,
         Port = reply.Port,
         LocalInterfaceAddress = reply.LocalInterfaceAddress,
