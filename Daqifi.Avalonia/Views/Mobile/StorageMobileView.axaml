@@ -10,8 +10,9 @@
        "log" is their recording. The desktop says ON THIS COMPUTER / ON THE DEVICE (#986). -->
   <Grid Background="{DynamicResource Surface}" RowDefinitions="Auto,*">
 
-    <!-- Pivot strip -->
-    <Border Grid.Row="0" Background="{DynamicResource Surface}"
+    <!-- Pivot strip. Hidden while a session is open in the viewer on a wide (landscape) view, so the
+         plot gets that height too (#1021); see UpdatePivotStrip. -->
+    <Border x:Name="PivotStrip" Grid.Row="0" Background="{DynamicResource Surface}"
             BorderBrush="{DynamicResource BorderDim}" BorderThickness="0,0,0,1"
             Padding="16,10">
       <Border Background="{DynamicResource SurfaceRaised}"
