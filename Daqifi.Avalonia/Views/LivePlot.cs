@@ -379,11 +379,16 @@ public sealed class LivePlot : Control
                     _xs = new double[d.Length];
                     _kept = new int[d.Length];
                 }
-                for (var i = 0; i < n; i++)
+                // A multiply, not a divide, a point: this loop and Decimate run over every
+                // buffered point on each redraw (240,000 at 16 channels x 1 kHz).
+                if (span > 0)
                 {
-                    _xs[i] = span > 0
-                        ? plotLeft + plotWidth * (times[i] - tMin) / span
-                        : plotLeft + plotWidth * i / (n - 1);
+                    var scale = plotWidth / span;
+                    for (var i = 0; i < n; i++) { _xs[i] = plotLeft + (times[i] - tMin) * scale; }
+                }
+                else
+                {
+                    for (var i = 0; i < n; i++) { _xs[i] = plotLeft + plotWidth * i / (n - 1); }
                 }
                 var geo = new StreamGeometry();
                 using (var g = geo.Open())
@@ -610,9 +615,11 @@ public sealed class LivePlot : Control
         var i = start;
         while (i < end)
         {
-            var column = Math.Floor(xs[i] / DecimationColumnWidth);
+            // The xs go up in time order, so the column ends at the first x at or past its right
+            // edge: one compare a point, not a divide and a floor.
+            var right = (Math.Floor(xs[i] / DecimationColumnWidth) + 1) * DecimationColumnWidth;
             int low = i, high = i;
-            for (i++; i < end && Math.Floor(xs[i] / DecimationColumnWidth) == column; i++)
+            for (i++; i < end && xs[i] < right; i++)
             {
                 if (values[i] < values[low]) { low = i; }
                 if (values[i] > values[high]) { high = i; }

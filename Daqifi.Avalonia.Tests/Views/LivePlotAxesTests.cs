@@ -199,6 +199,21 @@ public class LivePlotAxesTests
         Assert.Equal(new[] { 0, 1, 2, 3 }, kept);
     }
 
+    /// <summary>
+    /// A point on a column's right edge starts the next column (#1016: the column now ends at the
+    /// first x at or past its edge, where it was a floor of each x).
+    /// </summary>
+    [Fact]
+    public void Decimation_starts_a_new_column_at_the_column_edge()
+    {
+        double[] values = [5, 1, 9, 3, 4, 8];
+        double[] xs = [0, 1, 1.999, 2, 3.5, 3.999];
+        var kept = new int[6];
+
+        Assert.Equal(4, LivePlot.Decimate(values, xs, 0, 6, kept));
+        Assert.Equal(new[] { 1, 2, 3, 5 }, kept.Take(4));
+    }
+
     /// <summary>The gap the plot allows at 100 Hz: five sample periods.</summary>
     private const double MaxGapAt100Hz = 5 * 0.01;
 
