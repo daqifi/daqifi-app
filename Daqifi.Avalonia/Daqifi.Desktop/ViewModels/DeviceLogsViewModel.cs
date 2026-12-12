@@ -1264,6 +1264,12 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             }
 
             // Nothing went wrong, the log held nothing to write, so it is not red (see DescribeImport).
+            if (result is { TruncatedFinalRow: true })
+            {
+                return new ImportOutcome("Incomplete Recording",
+                    $"{fileName} ended before any complete readings could be recovered. No CSV was written. Keep the original file.",
+                    IsFailure: false, IsExport: true);
+            }
             var why = result is { ReadingsDropped: > 0 }
                 ? $"Every reading in {fileName} was NaN (it had no numeric value)"
                 : $"{fileName} holds no samples";
@@ -1306,7 +1312,8 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             message += $"\n\nWarning: {timestampWarning}";
         }
 
-        return new ImportOutcome("Export Complete", message, IsFailure: false, IsExport: true);
+        return new ImportOutcome(result.TruncatedFinalRow ? "Partial Export" : "Export Complete",
+            message, IsFailure: false, IsExport: true);
     }
 
     /// <summary>
@@ -1540,7 +1547,8 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             // the user with no way to tell a full log from one truncated to a handful of samples,
             // and on mobile this sentence is the ONLY confirmation an import ever produced
             // (issue #521) — the desktop head at least writes a row to its session list in view.
-            message = $"Imported {fileName} — {result.SamplesImported:N0} " +
+            var action = result.TruncatedFinalRow ? "Partially imported" : "Imported";
+            message = $"{action} {fileName} — {result.SamplesImported:N0} " +
                       $"{(result.SamplesImported == 1 ? "sample" : "samples")}";
 
             // Says what the count counts: one sample per channel per time point (#777).
@@ -1573,7 +1581,10 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         // Not IsFailure even when no session was persisted: nothing went wrong with the device or
         // the app, the log simply had nothing in it. Painting it red would have a card of empty
         // logs — what an interrupted recording leaves behind — read as a card of errors.
-        return new ImportOutcome("Import Complete", message, IsFailure: false);
+        var title = result.TruncatedFinalRow
+            ? result.SessionPersisted ? "Partial Import" : "Incomplete Recording"
+            : "Import Complete";
+        return new ImportOutcome(title, message, IsFailure: false);
     }
 
     /// <summary>

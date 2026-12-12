@@ -3,6 +3,7 @@ using System.Text;
 using Daqifi.Core.Device.SdCard;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Loggers;
+using Daqifi.Desktop.ViewModels;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
 
@@ -216,6 +217,51 @@ public sealed class SdCardImportNaNTests : IDisposable
         var stored = StoredValues(result.Session.ID);
         Assert.Contains(double.PositiveInfinity, stored);
         Assert.Contains(double.NegativeInfinity, stored);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Csv_reports_a_cut_tail_and_preserves_every_complete_reading(bool cut)
+    {
+        const string name = "log_20261212_120000.csv";
+        var path = WriteCsv(name, "420000,8,420000,12", "840000,10,840000,13",
+            cut ? "1260000,9,1260000" : "1260000,9,1260000,14");
+        var result = await Importer().ImportFromFileAsync(path);
+
+        Assert.Equal(cut, result.TruncatedFinalRow);
+        Assert.True(result.SessionPersisted);
+        Assert.Equal(cut ? 4 : 6, result.SamplesImported);
+        var saved = Assert.Single(AllSessions());
+        Assert.Equal(cut ? new double[] { 8, 10, 12, 13 } : new double[] { 8, 9, 10, 12, 13, 14 },
+            StoredValues(saved.ID).Order().ToArray());
+
+        var import = DeviceLogsViewModel.DescribeImport(name, result);
+        var export = DeviceLogsViewModel.DescribeCsvExport(name, "out.csv", true, result);
+        Assert.Equal(cut ? "Partial Import" : "Import Complete", import.Title);
+        Assert.Equal(cut ? "Partial Export" : "Export Complete", export.Title);
+        foreach (var outcome in new[] { import, export })
+        {
+            Assert.False(outcome.IsFailure);
+            Assert.Equal(cut, outcome.Message.Contains("Keep the original file.", StringComparison.Ordinal));
+            Assert.Contains(SdCardSessionImporter.CalibrationUnknownRawCounts, outcome.Message);
+        }
+    }
+
+    [Fact]
+    public async Task A_cut_first_row_leaves_no_session_and_reports_the_reason()
+    {
+        const string name = "log_20261212_120001.csv";
+        var result = await Importer().ImportFromFileAsync(WriteCsv(name, "420000,8,420000"));
+        Assert.True(result.TruncatedFinalRow);
+        Assert.False(result.SessionPersisted);
+        Assert.Empty(AllSessions());
+        var import = DeviceLogsViewModel.DescribeImport(name, result);
+        Assert.Equal("Incomplete Recording", import.Title);
+        Assert.Contains("no session was created", import.Message);
+        Assert.Contains("Keep the original file.", import.Message);
+        var export = DeviceLogsViewModel.DescribeCsvExport(name, "out.csv", false, result);
+        Assert.Contains("No CSV was written", export.Message);
     }
 
     #region Fixtures
