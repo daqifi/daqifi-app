@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- The one folder ShareFileProvider may hand to other apps: <cache>/share, where a Share of a
-     logged session writes its CSV (#1019). It must match AndroidFileSharer.ShareDirectory. -->
+     logged session writes its CSV, in a folder of its own (#1019). It must match AndroidFileSharer.ShareDirectory. -->
 <paths>
 	<cache-path name="share" path="share/" />
 </paths>

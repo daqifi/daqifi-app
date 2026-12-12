@@ -18,8 +18,9 @@ namespace Daqifi.Avalonia.Services;
 public interface IFileSharer
 {
     /// <summary>
-    /// The folder a file to share must be in. The platform can give other apps read access to the
-    /// files in it (the Android <c>FileProvider</c> paths name it), and the OS can clear it.
+    /// The folder that the files to share go under, one folder per share. The platform can give
+    /// other apps read access to the files under it (the Android <c>FileProvider</c> paths name
+    /// it), and the OS can clear it.
     /// </summary>
     string ShareDirectory { get; }
 
@@ -27,7 +28,7 @@ public interface IFileSharer
     /// Opens the share sheet for <paramref name="path"/> and returns when the sheet is on screen,
     /// not when the user has picked a target.
     /// </summary>
-    /// <param name="path">A file in <see cref="ShareDirectory"/>.</param>
+    /// <param name="path">A file under <see cref="ShareDirectory"/>.</param>
     /// <param name="mimeType">The file's MIME type, for example <c>text/csv</c>.</param>
     /// <param name="anchor">Where the user tapped, in the coordinates of the app's top-level view,
     /// or null. An iPad shows the sheet as a popover, which must point at something; with no
@@ -44,27 +45,51 @@ public static class FileSharer
     public static IFileSharer? Current { get; private set; }
 
     /// <summary>
-    /// Sets <see cref="Current"/> and deletes the files that earlier runs left to share, off the
-    /// calling thread. A share also deletes them before it writes its own file
-    /// (<see cref="DeleteEarlierFiles"/>), so this only stops a file staying until the next share.
+    /// How long a shared file stays. The share sheet returns before the receiving app reads the
+    /// file, and an app can read it late (an upload that waits for the network). An hour is long
+    /// for that, and short enough that large CSVs do not fill the cache.
+    /// </summary>
+    public static readonly TimeSpan ShareLifetime = TimeSpan.FromHours(1);
+
+    /// <summary>
+    /// Sets <see cref="Current"/> and deletes the expired shares that earlier runs left, off the
+    /// calling thread. Every share also does this before it writes its own file.
     /// </summary>
     public static void Register(IFileSharer sharer)
     {
         Current = sharer;
-        _ = Task.Run(() => DeleteEarlierFiles(sharer.ShareDirectory));
+        _ = Task.Run(() => DeleteExpiredShares(sharer.ShareDirectory, DateTime.UtcNow));
     }
 
     /// <summary>
-    /// Deletes <paramref name="directory"/> and every file in it. A file that cannot be deleted is
-    /// left; it costs cache space only, and the OS can clear the cache.
+    /// Deletes each share in <paramref name="shareRoot"/> (a folder per share) that was last written
+    /// more than <see cref="ShareLifetime"/> before <paramref name="nowUtc"/>. A newer share stays,
+    /// because its receiver can still be reading it. A share that cannot be deleted is left; it
+    /// costs cache space only, and the OS can clear the cache.
     /// </summary>
-    /// <returns>True when the folder is gone.</returns>
-    public static bool DeleteEarlierFiles(string directory)
+    /// <returns>True when every expired share is gone.</returns>
+    public static bool DeleteExpiredShares(string shareRoot, DateTime nowUtc)
     {
         try
         {
-            if (Directory.Exists(directory)) { Directory.Delete(directory, recursive: true); }
-            return true;
+            if (!Directory.Exists(shareRoot)) { return true; }
+
+            var allGone = true;
+            foreach (var entry in new DirectoryInfo(shareRoot).EnumerateFileSystemInfos())
+            {
+                if (nowUtc - entry.LastWriteTimeUtc <= ShareLifetime) { continue; }
+                try
+                {
+                    if (entry is DirectoryInfo folder) { folder.Delete(recursive: true); }
+                    else { entry.Delete(); }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    allGone = false;
+                }
+            }
+
+            return allGone;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
