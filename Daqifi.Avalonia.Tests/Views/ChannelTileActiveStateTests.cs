@@ -114,7 +114,9 @@ public class ChannelTileActiveStateTests
         var reading = Assert.Single(tile.Descendants(Avalonia + "TextBlock"),
             text => (string?)text.Attribute("Text") == "{Binding Value}");
         Assert.Equal("{DynamicResource TextPrimary}", (string?)reading.Attribute("Foreground"));
-        Assert.Contains(tile.Descendants(), e =>
-            (string?)e.Attribute("Background") == "{Binding Channel.ChannelColorBrush}");
+        var swatch = Assert.Single(tile.Descendants(Avalonia + "Border"),
+            border => (string?)border.Attribute("Background") == "{Binding Channel.ChannelColorBrush}");
+        Assert.Equal("{DynamicResource TextSecondary}", (string?)swatch.Attribute("BorderBrush"));
+        Assert.Equal("1", (string?)swatch.Attribute("BorderThickness"));
     }
 }
