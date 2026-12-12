@@ -152,7 +152,8 @@ public class DaqifiStreamingDevice : AbstractStreamingDevice
         // one exception type rather than whatever Dns happens to do with whitespace.
         ArgumentException.ThrowIfNullOrWhiteSpace(endpointInput);
 
-        if (!IPAddress.TryParse(endpointInput, out var ipAddress))
+        var ipAddress = ParseManualAddress(endpointInput);
+        if (ipAddress is null)
         {
             try
             {
@@ -178,6 +179,32 @@ public class DaqifiStreamingDevice : AbstractStreamingDevice
         }
 
         return new DaqifiStreamingDevice(ipAddress, DaqifiDeviceFactory.DefaultTcpDataPort, name);
+    }
+
+    /// <summary>Returns null only for a name to resolve. Numeric input must not fall through
+    /// to DNS, which can reinterpret shorthand or zero-padded IPv4 just like IPAddress.Parse.</summary>
+    private static IPAddress? ParseManualAddress(string input)
+    {
+        if (input.All(c => char.IsAsciiDigit(c) || c == '.'))
+        {
+            var octets = input.Split('.');
+            if (octets.Length == 4 && octets.All(octet =>
+                    (octet.Length == 1 || !octet.StartsWith('0')) && byte.TryParse(octet, out _)))
+            {
+                return IPAddress.Parse(input);
+            }
+        }
+        else if (!IPAddress.TryParse(input, out var address))
+        {
+            return null;
+        }
+        else if (address.AddressFamily == AddressFamily.InterNetworkV6)
+        {
+            return address;
+        }
+
+        // Also reject hexadecimal IPv4 literals accepted by TryParse (e.g. 0x7f000001).
+        throw new ArgumentException("Expected four decimal IPv4 octets without leading zeros.", nameof(input));
     }
 
     #endregion
