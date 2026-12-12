@@ -234,6 +234,24 @@ sessions, not a diagnostic log. It will not show you any of the above.
 These are the parts that only a real phone can prove. All verified working on
 2026-09-12.
 
+**Notification choice on Android 13 and later ([#1079](https://github.com/daqifi/daqifi-app/issues/1079))**
+
+Use a fresh test install. Force-stop the app between cold launches. Check the
+screen and the permission state after each choice.
+
+```bash
+adb shell dumpsys package com.daqifi.app | grep 'POST_NOTIFICATIONS: granted='
+```
+
+1. Dismiss the first prompt with Back. The next cold launch should ask again.
+2. Tap **Don’t allow** once. Confirm `granted=false` and `USER_SET`. Cold-launch
+   twice and resume from Home. No prompt should appear. A second denial can
+   make Android suppress prompts independently, hiding a regression.
+3. With notifications still denied, record in the background and check the
+   foreground service as described below. Stop and reopen the saved session.
+4. Enable notifications in Android Settings. Cold-launch and verify
+   `granted=true` without another prompt. Also test **Allow** on a fresh install.
+
 **Discovery holds a MulticastLock** — without it Android power-save-filters the
 UDP broadcast replies and discovery silently finds nothing.
 
