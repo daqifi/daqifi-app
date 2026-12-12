@@ -583,12 +583,14 @@ internal static class AvaloniaCapture
     // A start can lower the rate the user picked to what the enabled channels can sustain. The
     // phone says so beside the rate picker. The status line would not do: a landscape stream hides
     // it (the wide streaming style hides StackPanel.belowPlot, review of PR #1010). This check puts
-    // the shell in a recording stream with the notice set, at two landscape phone sizes and the A16
-    // portrait size, and fails the run unless the notice, Stop and DISCONNECT are all on screen.
-    // It also fails the run when the plot has no height left for the traces: a notice that added a
-    // line to the rate row took it all at 640x330 and 642x334, where 16 legend rows already fill
-    // most of the plot (review of PR #1010). The plot is fed 16 series of 200 points, as a 16-input
-    // recording. It saves no screen, and it puts the shell back as it found it.
+    // the shell in a recording stream with the notice set, at landscape phone sizes and the A16
+    // portrait size, at 1.0 and 1.3x text (the largest FontScale), and fails the run unless the
+    // notice, Stop and DISCONNECT are all on screen. It also fails the run when the plot has no
+    // height left for the traces: a notice that added a line to the rate row took it all at 640x330
+    // and 642x334, where 16 legend rows already fill most of the plot, and at 640x368 with 1.3x text
+    // (reviews of PR #1010). So in landscape the notice must be one line, and it must still show the
+    // rate the device runs at. The plot is fed 16 series of 200 points, as a 16-input recording. It
+    // saves no screen, and it puts the shell and the text scale back as it found them.
     private const double MinimumTraceHeight = 1;
 
     private static void CheckRateNoticeShowsWhileStreaming(MobileMainView mobile, Window host)
@@ -603,12 +605,25 @@ internal static class AvaloniaCapture
             return;
         }
 
+        var showRateOnPicker = typeof(MobileShellViewModel).GetMethod(
+            "ShowRateOnPicker", BindingFlags.Instance | BindingFlags.NonPublic);
+        if (showRateOnPicker is null)
+        {
+            _failed = true;
+            Console.WriteLine("[FAIL] rate-notice-while-streaming: MobileShellViewModel.ShowRateOnPicker not found");
+            return;
+        }
+
         vm.IsConnected = true;
         vm.IsStreaming = true;
         vm.IsRecording = true;
-        // Longer than the real "Limited to 3518 Hz by these channels.", so the check also covers
-        // a notice too long for one line. This is the text that, under the hint, cost the traces.
-        vm.RateNotice = "Runs at 3518 Hz: 22000 Hz is too fast for these channels.";
+        // The text StartDeviceAsync writes for a 16-input recording lowered from 10000 Hz, with
+        // 10000 on the picker: a wider picker leaves the notice less room. Shown as the shell shows
+        // a rate (ShowRateOnPicker), not picked, so nothing restarts and no rate is remembered.
+        const string ratePart = "Limited to 3518 Hz";
+        var pickedRate = vm.SampleRate;
+        showRateOnPicker.Invoke(vm, [10000]);
+        vm.RateNotice = $"{ratePart} by these channels.";
         for (var channel = 0; channel < 16; channel++)
         {
             var series = new Daqifi.Avalonia.Services.ChannelSeries($"AI{channel}", 0xFF3B82F6u, 600);
@@ -618,13 +633,25 @@ internal static class AvaloniaCapture
             }
             vm.Series.Add(series);
         }
+        // FontScale writes its tokens over the application's resources. Keep what was there, so
+        // the screens captured after this check see the text scale they would have seen without it.
+        var resources = Application.Current!.Resources;
+        var savedTokens = FontScale.DesignedSizes.Keys.Concat(["LineHeightLabel", "MinHeightStatus"])
+            .ToDictionary(key => key, key => resources.TryGetValue(key, out var value) ? value : null);
         try
         {
             var buttons = shell.GetVisualDescendants().OfType<Button>().ToList();
             var stop = buttons.FirstOrDefault(b => b.Classes.Contains("streamToggle"));
             var disconnect = buttons.FirstOrDefault(b => AutomationProperties.GetName(b) == "Disconnect");
-            foreach (var (width, height) in new[] { (640, 330), (642, 334), (820, 360), (874, 402), (384, 800) })
+            // Not 820x360 at 1.3x: there the 16 larger legend rows fill the plot with no notice
+            // at all (measured 0 px with and without it), so it would not test the notice.
+            foreach (var (width, height, textScale) in new[]
+                     {
+                         (640, 330, 1.0), (642, 334, 1.0), (820, 360, 1.0), (874, 402, 1.0), (384, 800, 1.0),
+                         (640, 368, 1.3), (874, 402, 1.3), (384, 800, 1.3),
+                     })
             {
+                FontScale.Apply(resources, textScale);
                 Resize(host, width, height);
                 Pump();
                 // Rendering the plot is what measures its trace area (LivePlot.TraceAreaHeight).
@@ -650,22 +677,55 @@ internal static class AvaloniaCapture
                 allOnScreen &= traces;
                 report.Add($"trace area {plot.TraceAreaHeight.ToString("0.#", CultureInfo.InvariantCulture)} px " +
                            $"({(traces ? "OK" : $"under {MinimumTraceHeight} px")})");
+                // In landscape: one line, which still shows the rate. Measured with a probe in the
+                // notice's font, as the ellipsis trims from the end.
+                if (width > height)
+                {
+                    var line = Measure(notice, "X").Height;
+                    var oneLine = notice.Bounds.Height <= line + 0.5;
+                    var rateShown = notice.Bounds.Width >= Measure(notice, ratePart).Width;
+                    allOnScreen &= oneLine && rateShown;
+                    report.Add($"notice {(oneLine ? "one line" : "MORE THAN ONE LINE")} " +
+                               $"({notice.Bounds.Height.ToString("0.#", CultureInfo.InvariantCulture)} px), " +
+                               $"\"{ratePart}\" {(rateShown ? "shown" : "TRIMMED")}");
+                }
                 if (!allOnScreen) { _failed = true; }
                 Console.WriteLine($"[{(allOnScreen ? "OK" : "FAIL")}]{(allOnScreen ? "  " : "")} rate-notice-while-streaming " +
-                                  $"{width}x{height}: {string.Join(", ", report)}");
+                                  $"{width}x{height} @{textScale.ToString("0.0", CultureInfo.InvariantCulture)}x: " +
+                                  string.Join(", ", report));
             }
         }
         finally
         {
+            foreach (var (key, value) in savedTokens)
+            {
+                if (value is null) { resources.Remove(key); } else { resources[key] = value; }
+            }
             // Recording off first, so the stream's end does not close a recording that never opened.
             vm.Series.Clear();
             vm.RateNotice = "";
+            showRateOnPicker.Invoke(vm, [pickedRate]);
             vm.IsRecording = false;
             vm.IsStreaming = false;
             vm.IsConnected = false;
             Resize(host, 820, 360);
             Pump();
         }
+    }
+
+    // The unconstrained size of text in the font of the given TextBlock.
+    private static Size Measure(TextBlock like, string text)
+    {
+        var probe = new TextBlock
+        {
+            Text = text,
+            FontFamily = like.FontFamily,
+            FontSize = like.FontSize,
+            FontWeight = like.FontWeight,
+            FontStyle = like.FontStyle,
+        };
+        probe.Measure(Size.Infinity);
+        return probe.DesiredSize;
     }
 
     // ---- Mobile: MobileMainView hosted at phone portrait + landscape sizes ----

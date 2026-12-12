@@ -121,6 +121,13 @@
 		<Style Selector="views|MobileShellView.wide Border.shellRoot.streaming Button.streamToggle">
 			<Setter Property="Margin" Value="0,8,0,8"/>
 		</Style>
+		<!-- The lowered-rate notice beside the rate picker (#980) wraps in portrait, where there is
+		     height to spare, and is one line in landscape at any text size: a second line there takes
+		     the height of the traces (review of PR #1010). In styles, not on the TextBlock: a local
+		     TextWrapping would beat the landscape setter. -->
+		<Style Selector="TextBlock.rateNotice">
+			<Setter Property="TextWrapping" Value="Wrap"/>
+		</Style>
 		<Style Selector="views|MobileShellView.wide TextBlock.rateNotice">
 			<Setter Property="TextWrapping" Value="NoWrap"/>
 			<Setter Property="TextTrimming" Value="CharacterEllipsis"/>
@@ -358,7 +365,7 @@
 					<TextBlock Grid.Column="2" x:Name="RateNoticeText" Classes="rateNotice"
 					           Text="{Binding RateNotice}"
 					           IsVisible="{Binding RateNotice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
-					           VerticalAlignment="Center" TextWrapping="Wrap" Margin="10,0,0,0"
+					           VerticalAlignment="Center" Margin="10,0,0,0"
 					           FontSize="{DynamicResource FontSizeCaption}"
 					           Foreground="{DynamicResource StatusAmber}" />
 				</Grid>
