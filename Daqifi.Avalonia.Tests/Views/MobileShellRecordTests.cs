@@ -226,7 +226,7 @@ public sealed class MobileShellRecordTests : IDisposable
         Assert.False(_shell.IsSavingRecording);
         Assert.True(_shell.RecordingSaved);
         Assert.Equal(
-            $"Session_7 saved: {1_600:N0} samples. To see it, open Logged Data, ON THIS PHONE.",
+            $"Session_7 saved: {1_600:N0} samples. To see it, open Logged Data, IN THIS APP.",
             _shell.RecordingOutcome);
     }
 
@@ -275,7 +275,7 @@ public sealed class MobileShellRecordTests : IDisposable
         Assert.False(next.IsSavingRecording);
         Assert.True(next.RecordingSaved);
         Assert.Equal(
-            $"{MobileShellViewModel.AppClosedRecordingPrefix} Session_32 saved: {364_000:N0} samples. To see it, open Logged Data, ON THIS PHONE.",
+            $"{MobileShellViewModel.AppClosedRecordingPrefix} Session_32 saved: {364_000:N0} samples. To see it, open Logged Data, IN THIS APP.",
             next.RecordingOutcome);
     }
 
@@ -706,7 +706,10 @@ public sealed class MobileShellRecordTests : IDisposable
         var view = BindingFacts.Source("Daqifi.Avalonia/Views/Mobile/LoggedSessionsMobileView.axaml");
 
         Assert.DoesNotContain("Streamed sessions you log on this device appear here.", view, StringComparison.Ordinal);
-        Assert.Contains("turn on Record on this phone", view, StringComparison.Ordinal);
+        const string label = "Record in this app";
+        Assert.Contains($"turn on “{label}” and tap “Start recording”", view, StringComparison.Ordinal);
+        BindingFacts.AssertBinds("Daqifi.Avalonia/Views/MobileShellView.axaml", $"Text=\"{label}\"");
+        BindingFacts.AssertBinds("Daqifi.Avalonia/Views/MobileShellView.axaml", $"AutomationProperties.Name=\"{label}\"");
     }
 
     /// <summary>

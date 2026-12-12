@@ -568,8 +568,8 @@ public partial class MobileMainView : UserControl
         });
         panel.Children.Add(new TextBlock
         {
-            Text = "This pane is temporarily unavailable — the on-device data layer "
-                 + "didn't initialize. Streaming and Device Storage are unaffected.",
+            Text = "This pane is temporarily unavailable. The app database "
+                 + "didn't open. Streaming and the DAQiFi SD card are unaffected.",
             TextWrapping = TextWrapping.Wrap,
             TextAlignment = TextAlignment.Center,
             HorizontalAlignment = HorizontalAlignment.Center,

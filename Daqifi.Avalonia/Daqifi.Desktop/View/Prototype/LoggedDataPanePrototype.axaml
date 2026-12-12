@@ -353,9 +353,8 @@
                             Margin="0,8,0,8">
                         <StackPanel Orientation="Horizontal">
                             <!-- Plain words, not APP LOGS / DEVICE LOGS: a new user reads "app logs" as
-                                 the app's diagnostic log (#986). The phone says ON THIS PHONE and
-                                 ON THE DEVICE (#984). The names and AutomationIds keep "AppLogs" /
-                                 "DeviceLogs". -->
+                                 the app's diagnostic log (#986). Both desktop and mobile name the card
+                                 explicitly (#1100). The names and AutomationIds stay unchanged. -->
                             <RadioButton x:Name="AppLogsTab"
                                          AutomationProperties.AutomationId="AppLogsTab"
                                          GroupName="LoggedDataTab"
@@ -365,7 +364,7 @@
                             <RadioButton x:Name="DeviceLogsTab"
                                          AutomationProperties.AutomationId="DeviceLogsTab"
                                          GroupName="LoggedDataTab"
-                                         Content="ON THE DEVICE"
+                                         Content="DAQiFi SD CARD"
                                          Theme="{StaticResource SegmentedToggle}"/>
                         </StackPanel>
                     </Border>

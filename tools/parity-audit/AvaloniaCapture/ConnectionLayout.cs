@@ -55,8 +55,8 @@ internal static partial class AvaloniaCapture
                         .Single(b => b.Classes.Contains("status")));
                     var progress = StatusVisible();
                     vm.IsScanning = false;
-                    vm.Status = "No DAQiFi device found on this WiFi network. Make sure that the phone " +
-                                "and the device are on the same network, or connect by IP.";
+                    vm.Status = "No DAQiFi device found on this WiFi network. Make sure that both devices " +
+                                "are on the same network, or connect by IP.";
                     Pump();
                     var noResults = StatusVisible();
                     vm.Devices.Add(result);
@@ -70,7 +70,7 @@ internal static partial class AvaloniaCapture
                     Pump();
                     var connecting = address.TranslatePoint(default, shell)?.Y;
                     vm.Status = "Could not connect to 192.168.1.234:9760 — the device returned an error during setup. " +
-                                "Make sure that the phone and the device are on the same WiFi network.";
+                                "Make sure that both devices are on the same WiFi network.";
                     Pump();
                     var failed = address.TranslatePoint(default, shell)?.Y;
                     var stable = connecting != null && connecting == failed;
