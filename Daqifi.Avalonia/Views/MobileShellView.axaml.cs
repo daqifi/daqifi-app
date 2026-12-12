@@ -65,7 +65,7 @@ public partial class MobileShellView : UserControl
             _pollsSinceRedraw = 0;
             Plot.SampleCount = viewModel.TotalSamples;
             // Every sample is plotted at its device time (#799), so points are one sample apart.
-            Plot.PointPeriod = 1.0 / Math.Max(1, viewModel.SampleRate);
+            Plot.PointPeriod = viewModel.PlotPointPeriod;
             Plot.InvalidateVisual();
         };
 
