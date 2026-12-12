@@ -45,7 +45,10 @@ public sealed class LoggingSessionSampleSource : ISampleSource
     /// Creates a sample source backed by a pre-populated in-memory sample collection.
     /// Used by tests that don't have a real database available.
     /// </summary>
-    /// <param name="session">The session the samples belong to (only <see cref="LoggingSession.ID"/> is read).</param>
+    /// <param name="session">
+    /// The session the samples belong to. Its <see cref="LoggingSession.ID"/> and its
+    /// <see cref="LoggingSession.DeviceMetadata"/> (the device names, inputs and units) are read.
+    /// </param>
     /// <param name="inMemorySamples">Sample rows to enumerate.</param>
     public LoggingSessionSampleSource(LoggingSession session, ICollection<DataSample> inMemorySamples)
     {
