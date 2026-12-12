@@ -110,6 +110,12 @@ public sealed class LivePlot : Control
 
     public IReadOnlyList<ChannelSeries>? Series { get; set; }
 
+    /// <summary>
+    /// What the last <see cref="Render"/> cost the UI thread, in milliseconds. The view spaces its
+    /// redraws by it, so an expensive plot on a slow phone gets fewer redraws (#1016).
+    /// </summary>
+    internal double LastRenderMs { get; private set; }
+
     /// <summary>The size of the legend text. The view binds it to a token that follows the Android font size (#865).</summary>
     public static readonly StyledProperty<double> LegendFontSizeProperty =
         AvaloniaProperty.Register<LivePlot, double>(nameof(LegendFontSize), DefaultLegendFontSize);
@@ -164,17 +170,11 @@ public sealed class LivePlot : Control
     /// </summary>
     public double PointPeriod { get; set; }
 
-    /// <summary>
-    /// What the last <see cref="Render"/> cost the UI thread, in milliseconds. The view spaces its
-    /// redraws by it, so an expensive plot on a slow phone gets fewer redraws (#1016).
-    /// </summary>
-    internal double LastRenderMs { get; private set; }
-
     public override void Render(DrawingContext ctx)
     {
         var start = Stopwatch.GetTimestamp();
-        try { RenderPlot(ctx); }
-        finally { LastRenderMs = Stopwatch.GetElapsedTime(start).TotalMilliseconds; }
+        RenderPlot(ctx);
+        LastRenderMs = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
     }
 
     private void RenderPlot(DrawingContext ctx)
