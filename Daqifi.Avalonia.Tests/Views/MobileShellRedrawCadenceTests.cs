@@ -1,17 +1,17 @@
 using Daqifi.Avalonia.Views;
-using Daqifi.Desktop.Logger;
 using Xunit;
 
 namespace Daqifi.Avalonia.Tests.Views;
 
 /// <summary>
-/// Pins the phone live graph's redraw cadence (#1016): about 30 redraws a second while a redraw is
-/// cheap, and fewer when it is expensive.
+/// Pins the phone live graph's redraw cadence (#1016): about 30 redraws a second while a redraw
+/// costs up to about 16 ms, and fewer when it costs more.
 /// </summary>
 /// <remarks>
 /// The phone polled every 50 ms and redrew on every second poll, so the trace moved in steps of
-/// 100 ms (9.8 fps measured on a Galaxy A16). The view now redraws on every 33 ms tick, under the
-/// desktop graph's redraw budget (#595).
+/// 100 ms (9.8 fps measured on a Galaxy A16). The view now redraws on every 33 ms tick, under a
+/// redraw budget of twice the last redraw's cost. With the desktop's factor of 3 (#595), a 16 channel
+/// redraw of 15 to 18 ms on the A16 got only every second tick, 15 fps.
 /// </remarks>
 public class MobileShellRedrawCadenceTests
 {
@@ -23,30 +23,40 @@ public class MobileShellRedrawCadenceTests
 
     /// <summary>
     /// Avalonia restarts the timer after its handler returns, so a tick comes a little late. Each
-    /// tick must still redraw while the last redraw cost the UI thread 11 ms or less.
+    /// tick must still redraw while the last redraw cost the UI thread 16 ms or less (the A16 at
+    /// 16 channels x 1 kHz measured 8.5 to 10.4 ms median, 13.5 ms p95).
     /// </summary>
     [Theory]
     [InlineData(0.0, 0)]
     [InlineData(0.0, 1)]
     [InlineData(0.0, 3)]
     [InlineData(5.0, 0)]
-    [InlineData(11.0, 0)]
+    [InlineData(13.5, 0)]
+    [InlineData(16.0, 0)]
     public void A_cheap_redraw_is_due_on_every_tick(double lastRenderMs, long lateMs) =>
-        Assert.True(PlotLogger.IsRedrawDue(1000 + Interval + lateMs, 1000, lastRenderMs));
+        Assert.True(MobileShellView.IsRedrawDue(1000 + Interval + lateMs, 1000, lastRenderMs));
 
     /// <summary>
-    /// A 20 ms redraw waits at least 60 ms, so it skips one tick and draws on the next: 15 fps,
-    /// with the plot on at most about a third of the UI thread. A slow phone keeps its UI.
+    /// A 25 ms redraw waits at least 50 ms, so it skips one tick and draws on the next: 15 fps, with
+    /// the plot on at most about half of the UI thread. A slow phone keeps its UI.
     /// </summary>
     [Fact]
     public void An_expensive_redraw_skips_ticks()
     {
-        Assert.False(PlotLogger.IsRedrawDue(1000 + Interval, 1000, 20));
-        Assert.True(PlotLogger.IsRedrawDue(1000 + 2 * Interval, 1000, 20));
+        Assert.False(MobileShellView.IsRedrawDue(1000 + Interval, 1000, 25));
+        Assert.True(MobileShellView.IsRedrawDue(1000 + 2 * Interval, 1000, 25));
     }
 
     /// <summary>A very expensive redraw still leaves the plot moving at 4 fps.</summary>
     [Fact]
-    public void A_very_expensive_redraw_still_redraws_four_times_a_second() =>
-        Assert.True(PlotLogger.IsRedrawDue(1000 + 250, 1000, 5000));
+    public void A_very_expensive_redraw_still_redraws_four_times_a_second()
+    {
+        Assert.False(MobileShellView.IsRedrawDue(1000 + 249, 1000, 5000));
+        Assert.True(MobileShellView.IsRedrawDue(1000 + 250, 1000, 5000));
+    }
+
+    /// <summary>Two redraws are never closer than the desktop floor, however cheap.</summary>
+    [Fact]
+    public void Redraws_are_never_closer_than_24_ms() =>
+        Assert.False(MobileShellView.IsRedrawDue(1000 + 23, 1000, 0));
 }

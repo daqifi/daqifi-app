@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -22,10 +23,31 @@ public partial class MobileShellView : UserControl
     /// </summary>
     internal const int RenderTimerIntervalMs = 33;
 
+    /// <summary>
+    /// How many times its own cost a redraw waits before the next one: the phone's version of the
+    /// desktop graph's redraw budget (#595, factor 3). A redraw that cost the UI thread C ms waits at
+    /// least 2C, so the plot takes at most about half of the UI thread, and a redraw that costs up to
+    /// about 16 ms is due on every tick. On a Galaxy A16 a redraw of 16 channels at 1 kHz costs 15 to
+    /// 18 ms (#1016), so the desktop's factor of 3 held it to every second tick, 15 fps. The live
+    /// graph is the only pane on the phone's screen, and touch input still gets the other half.
+    /// </summary>
+    internal const double RedrawCostFactor = 2;
+
+    /// <summary>
+    /// Whether enough time has passed since the last redraw for another one: at least
+    /// <see cref="PlotLogger.REDRAW_INTERVAL_MS"/>, at least <see cref="RedrawCostFactor"/> times
+    /// what the last redraw cost, and never more than <see cref="PlotLogger.MAX_REDRAW_INTERVAL_MS"/>.
+    /// </summary>
+    internal static bool IsRedrawDue(long nowMs, long lastRedrawMs, double lastRenderMs) =>
+        nowMs - lastRedrawMs >= Math.Clamp((long)Math.Ceiling(lastRenderMs * RedrawCostFactor),
+            PlotLogger.REDRAW_INTERVAL_MS, PlotLogger.MAX_REDRAW_INTERVAL_MS);
+
     private readonly DispatcherTimer _renderTimer;
     private readonly ViewAttachmentLifetime<MobileShellViewModel> _lifetime;
     /// <summary>When the plot last redrew, in <see cref="Environment.TickCount64"/> milliseconds.</summary>
     private long _lastRedrawMs;
+    /// <summary>The opt-in cadence trace (<c>DAQIFI_RENDER_TRACE=1</c>); null, and free, otherwise.</summary>
+    private readonly RenderCadenceTrace? _trace = RenderCadenceTrace.FromEnvironment();
 
     /// <summary>
     /// The current view model. Not a fixed field: Android can detach this view and attach it to a
@@ -63,12 +85,11 @@ public partial class MobileShellView : UserControl
             var viewModel = ViewModel;
             if (!viewModel.IsStreaming) { return; }
             viewModel.PollActiveSamples();
-            // The desktop graph's redraw budget (#595): a redraw that cost the UI thread C ms waits
-            // at least 3C, so the plot takes at most about a third of the UI thread on a slow phone.
-            // A redraw that costs up to about 11 ms is due on every 33 ms tick.
+            _trace?.Tick(Stopwatch.GetTimestamp(), Plot.RenderCount, Plot.LastRenderMs);
             var now = Environment.TickCount64;
-            if (!PlotLogger.IsRedrawDue(now, _lastRedrawMs, Plot.LastRenderMs)) { return; }
+            if (!IsRedrawDue(now, _lastRedrawMs, Plot.LastRenderMs)) { _trace?.Skipped(); return; }
             _lastRedrawMs = now;
+            _trace?.Requested();
             Plot.SampleCount = viewModel.TotalSamples;
             // Every sample is plotted at its device time (#799), so points are one sample apart.
             Plot.PointPeriod = 1.0 / Math.Max(1, viewModel.SampleRate);

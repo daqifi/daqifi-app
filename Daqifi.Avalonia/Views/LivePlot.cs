@@ -59,6 +59,13 @@ public sealed class LivePlot : Control
     /// </summary>
     private const double GapPeriods = 5;
 
+    /// <summary>
+    /// How often the legend values and the sample count are shaped anew, in milliseconds (#1016).
+    /// Four times a second is as fast as a person reads a changing number, and the trace itself
+    /// still moves on every redraw.
+    /// </summary>
+    private const double ReadoutIntervalMs = 250;
+
     /// <summary>The width, in pixels, of one column of <see cref="Decimate"/>.</summary>
     private const double DecimationColumnWidth = 2;
 
@@ -109,6 +116,20 @@ public sealed class LivePlot : Control
     private double[] _xs = [];
     private int[] _kept = [];
 
+    // The texts the last render drew, and the ones this render draws (see Text). UI thread only.
+    private Dictionary<(string Text, double Size, IBrush Brush, double MaxWidth), FormattedText> _texts = [];
+    private Dictionary<(string Text, double Size, IBrush Brush, double MaxWidth), FormattedText> _usedTexts = [];
+
+    // The glyphs of each of those texts, recorded once (see DrawText).
+    private Dictionary<FormattedText, DrawingGroup> _drawings = new(ReferenceEqualityComparer.Instance);
+    private Dictionary<FormattedText, DrawingGroup> _usedDrawings = new(ReferenceEqualityComparer.Instance);
+
+    // The legend values and the sample count, as text: renewed at most every ReadoutIntervalMs.
+    private string[] _legendValueTexts = [];
+    private string? _captionText;
+    private long _captionSamples;
+    private long _readoutsAt;
+
     // The legend's column width, which only grows while one series list is shown (see DrawLegend).
     private IReadOnlyList<ChannelSeries>? _legendSeries;
     private int _legendSeriesCount;
@@ -122,6 +143,9 @@ public sealed class LivePlot : Control
     /// redraws by it, so an expensive plot on a slow phone gets fewer redraws (#1016).
     /// </summary>
     internal double LastRenderMs { get; private set; }
+
+    /// <summary>How many times <see cref="Render"/> has run. Read by the opt-in cadence trace.</summary>
+    internal int RenderCount { get; private set; }
 
     /// <summary>The size of the legend text. The view binds it to a token that follows the Android font size (#865).</summary>
     public static readonly StyledProperty<double> LegendFontSizeProperty =
@@ -195,7 +219,13 @@ public sealed class LivePlot : Control
     {
         var start = Stopwatch.GetTimestamp();
         RenderPlot(ctx);
+        // Keep the texts this render used for the next one, and let the others go.
+        (_texts, _usedTexts) = (_usedTexts, _texts);
+        _usedTexts.Clear();
+        (_drawings, _usedDrawings) = (_usedDrawings, _drawings);
+        _usedDrawings.Clear();
         LastRenderMs = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        RenderCount++;
     }
 
     private void RenderPlot(DrawingContext ctx)
@@ -263,7 +293,14 @@ public sealed class LivePlot : Control
         // into the traces (#865). The tick spacing does not: 32 px still holds a 1.3x label.
         var axisSize = AxisFontSize;
         var (unitRowHeight, timeLabelHeight, captionHeight, minimumGutter) = AxisMetrics(axisSize);
-        var (legendBottom, plotRight) = DrawLegend(ctx, series, w, h - captionHeight);
+        // The numbers that change on every redraw (the legend values and the sample count) are
+        // shaped anew at most every ReadoutIntervalMs, not on every redraw (#1016).
+        var now = Stopwatch.GetTimestamp();
+        // A new stream (the count went down) shows its own numbers at once.
+        var refreshReadouts = _captionText == null || SampleCount < _captionSamples
+            || Stopwatch.GetElapsedTime(_readoutsAt, now).TotalMilliseconds >= ReadoutIntervalMs;
+        if (refreshReadouts) { _readoutsAt = now; }
+        var (legendBottom, plotRight) = DrawLegend(ctx, series, w, h - captionHeight, refreshReadouts);
         var plotTop = legendBottom + unitRowHeight;
         var plotBottom = Math.Max(plotTop, h - captionHeight - timeLabelHeight);
         var plotHeight = plotBottom - plotTop;
@@ -272,8 +309,13 @@ public sealed class LivePlot : Control
         // drew (see the SampleCount remarks, and #120). "acquired" is spelled out because the trace
         // is still decimated, and a bare "samples" over a decimated plot is what made the old
         // figure so easy to misread.
-        var caption = Text($"{SampleCount:N0} samples acquired", axisSize, AxisText);
-        ctx.DrawText(caption, new Point(Inset, h - captionHeight + (captionHeight - caption.Height) / 2));
+        if (refreshReadouts)
+        {
+            _captionText = $"{SampleCount:N0} samples acquired";
+            _captionSamples = SampleCount;
+        }
+        var caption = Text(_captionText!, axisSize, AxisText);
+        DrawText(ctx, caption, new Point(Inset, h - captionHeight + (captionHeight - caption.Height) / 2));
 
         if (min > max || plotHeight < 1)
         {
@@ -300,11 +342,11 @@ public sealed class LivePlot : Control
         var plotArea = new Rect(plotLeft, plotTop, plotWidth, plotHeight);
         ctx.FillRectangle(PlotAreaFill, plotArea);
 
-        ctx.DrawText(unit, new Point(plotLeft - Inset - unit.Width, legendBottom + (unitRowHeight - unit.Height) / 2));
+        DrawText(ctx, unit, new Point(plotLeft - Inset - unit.Width, legendBottom + (unitRowHeight - unit.Height) / 2));
         foreach (var (y, label) in valueTicks)
         {
             ctx.DrawLine(GridPen, new Point(plotLeft, y), new Point(plotLeft + plotWidth, y));
-            ctx.DrawText(label, new Point(plotLeft - Inset - label.Width, y - label.Height / 2));
+            DrawText(ctx, label, new Point(plotLeft - Inset - label.Width, y - label.Height / 2));
         }
 
         // Time axis: seconds since the stream started, ticks about every 64 px.
@@ -318,7 +360,7 @@ public sealed class LivePlot : Control
                 ctx.DrawLine(GridPen, new Point(x, plotTop), new Point(x, plotBottom));
                 var label = Text(FormatElapsed(t, timeStep, tMax, culture), axisSize, AxisText);
                 var labelX = Math.Clamp(x - label.Width / 2, plotLeft, Math.Max(plotLeft, plotRight - label.Width));
-                ctx.DrawText(label, new Point(labelX, plotBottom + 2));
+                DrawText(ctx, label, new Point(labelX, plotBottom + 2));
             }
         }
 
@@ -380,20 +422,30 @@ public sealed class LivePlot : Control
     /// long channel name cannot take the plot's height.
     /// </remarks>
     private (double Bottom, double PlotRight) DrawLegend(DrawingContext ctx, IReadOnlyList<ChannelSeries> series,
-        double width, double height)
+        double width, double height, bool refreshValues)
     {
         var available = Math.Max(1, width - 2 * Inset);
         var size = LegendFontSize;
         var (lineHeight, maximumNameWidth) = LegendMetrics(size);
         var names = new List<FormattedText>(series.Count);
         var values = new List<FormattedText>(series.Count);
-        foreach (var s in series)
+        if (_legendValueTexts.Length != series.Count)
         {
+            _legendValueTexts = new string[series.Count];
+            refreshValues = true;
+        }
+        for (var si = 0; si < series.Count; si++)
+        {
+            var s = series[si];
             var brush = BrushFor(s.ColorArgb);
             var name = Text(s.Name, size, brush);
-            var value = Text(
-                s.HasData ? $" {s.Latest.ToString("F3", CultureInfo.CurrentCulture)} {VoltsUnit}" : " waiting…",
-                size, brush);
+            if (refreshValues)
+            {
+                _legendValueTexts[si] = s.HasData
+                    ? $" {s.Latest.ToString("F3", CultureInfo.CurrentCulture)} {VoltsUnit}"
+                    : " waiting…";
+            }
+            var value = Text(_legendValueTexts[si], size, brush);
             _legendColumnWidth = Math.Max(_legendColumnWidth, name.Width + value.Width + LegendColumnGap);
             _legendValueWidth = Math.Max(_legendValueWidth, value.Width);
             names.Add(name);
@@ -433,11 +485,14 @@ public sealed class LivePlot : Control
             var y = LegendTop + row * lineHeight;
             // A name too long for its column ends in an ellipsis; the value and the unit always show.
             var name = names[i];
-            name.MaxTextWidth = Math.Max(1, columnWidth - LegendColumnGap - values[i].Width);
-            name.MaxLineCount = 1;
-            name.Trimming = TextTrimming.CharacterEllipsis;
-            ctx.DrawText(name, new Point(x, y));
-            ctx.DrawText(values[i], new Point(x + name.Width, y));
+            var nameWidth = Math.Max(1, columnWidth - LegendColumnGap - values[i].Width);
+            if (name.Width > nameWidth)
+            {
+                // Whole pixels, so a value that is a little wider or narrower reuses the text.
+                name = Text(series[i].Name, size, BrushFor(series[i].ColorArgb), Math.Max(1, Math.Floor(nameWidth)));
+            }
+            DrawText(ctx, name, new Point(x, y));
+            DrawText(ctx, values[i], new Point(x + name.Width, y));
         }
 
         return atSide ? (LegendTop, left - LegendColumnGap) : (LegendTop + rows * lineHeight, width - Inset);
@@ -568,8 +623,53 @@ public sealed class LivePlot : Control
         return count;
     }
 
-    private static FormattedText Text(string text, double size, IBrush brush) =>
-        new(text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, Typeface.Default, size, brush);
+    /// <summary>
+    /// Draws <paramref name="text"/> at <paramref name="origin"/> from its recorded glyphs. Drawing a
+    /// <see cref="FormattedText"/> lays out its lines again on every call, so a cached text still
+    /// cost the legend 7 to 8 ms a redraw on a Galaxy A16 (#1016). The glyphs are recorded the first
+    /// time and drawn as they are after that.
+    /// </summary>
+    private void DrawText(DrawingContext ctx, FormattedText text, Point origin)
+    {
+        if (!_usedDrawings.TryGetValue(text, out var drawing))
+        {
+            if (!_drawings.TryGetValue(text, out drawing))
+            {
+                drawing = new DrawingGroup();
+                using (var record = drawing.Open()) { record.DrawText(text, default); }
+            }
+            _usedDrawings[text] = drawing;
+        }
+        using (ctx.PushTransform(Matrix.CreateTranslation(origin.X, origin.Y))) { drawing.Draw(ctx); }
+    }
+
+    /// <summary>
+    /// The text, from the last render when it drew the same string at the same size and brush.
+    /// Shaping a text is the most expensive step of a redraw on a phone: on a Galaxy A16 the legend
+    /// alone cost 11 to 14 ms of a 19 to 25 ms render at 16 channels (#1016). The labels that do not
+    /// change (names, units, most ticks) are shaped once.
+    /// </summary>
+    /// <param name="maxWidth">0 for the whole text; otherwise one line that ends in an ellipsis past this width.</param>
+    private FormattedText Text(string text, double size, IBrush brush, double maxWidth = 0)
+    {
+        var key = (text, size, brush, maxWidth);
+        if (!_usedTexts.TryGetValue(key, out var formatted))
+        {
+            if (!_texts.TryGetValue(key, out formatted))
+            {
+                formatted = new FormattedText(text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
+                    Typeface.Default, size, brush);
+                if (maxWidth > 0)
+                {
+                    formatted.MaxTextWidth = maxWidth;
+                    formatted.MaxLineCount = 1;
+                    formatted.Trimming = TextTrimming.CharacterEllipsis;
+                }
+            }
+            _usedTexts[key] = formatted;
+        }
+        return formatted;
+    }
 
     /// <summary>
     /// The value range the plot shows for data from <paramref name="min"/> to <paramref name="max"/>:
