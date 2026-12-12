@@ -107,14 +107,23 @@ public class ChannelTileActiveStateTests
         Assert.Equal("{Binding IsActive}", (string?)pill.Parent?.Attribute("IsVisible"));
     }
 
-    [Fact]
-    public void Mobile_uses_primary_text_for_the_reading_and_the_channel_colour_as_an_accent()
+    [Theory]
+    [InlineData("Name")]
+    [InlineData("Value")]
+    [InlineData("FooterLabel")]
+    [InlineData("DeviceName")]
+    public void Mobile_keeps_tile_text_readable_on_tinted_active_channels(string property)
     {
         var tile = Tile(MobileView);
         var reading = Assert.Single(tile.Descendants(Avalonia + "TextBlock"),
-            text => (string?)text.Attribute("Text") == "{Binding Value}");
+            text => (string?)text.Attribute("Text") == $"{{Binding {property}}}");
         Assert.Equal("{DynamicResource TextPrimary}", (string?)reading.Attribute("Foreground"));
-        var swatch = Assert.Single(tile.Descendants(Avalonia + "Border"),
+    }
+
+    [Fact]
+    public void Mobile_outlines_the_channel_colour_even_on_dark_tiles()
+    {
+        var swatch = Assert.Single(Tile(MobileView).Descendants(Avalonia + "Border"),
             border => (string?)border.Attribute("Background") == "{Binding Channel.ChannelColorBrush}");
         Assert.Equal("{DynamicResource TextSecondary}", (string?)swatch.Attribute("BorderBrush"));
         Assert.Equal("1", (string?)swatch.Attribute("BorderThickness"));
