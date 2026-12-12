@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Xml.Linq;
 using Avalonia;
+using Avalonia.Input;
+using Daqifi.Avalonia.Views;
 using Daqifi.Avalonia.Views.Mobile;
 using Xunit;
 
@@ -91,6 +93,30 @@ public sealed class KeyboardInsetTests
         var view = BindingFacts.Source(ShellView);
         Assert.Matches(@"Text=""\{Binding ManualIp\}""\s+TextInputOptions\.ContentType=""Number""", view);
         Assert.Matches(@"Text=""\{Binding ManualPort\}""\s+TextInputOptions\.ContentType=""Digits""", view);
+    }
+
+    // #1096. The iOS number pad can send a comma. Only the address box translates
+    // a single keystroke, before the text box edits the selection and moves the caret.
+    [Theory]
+    [InlineData(",", ".")]
+    [InlineData(".", ".")]
+    [InlineData("7", "7")]
+    [InlineData("127,0,0,1", "127,0,0,1")]
+    [InlineData("127.0.0.010", "127.0.0.010")]
+    [InlineData("::1", "::1")]
+    public void Only_a_single_decimal_comma_is_translated(string input, string expected)
+    {
+        var key = new TextInputEventArgs { Text = input };
+        MobileShellView.OnAddressTextInput(null, key);
+        Assert.Equal(expected, key.Text);
+        Assert.False(key.Handled);
+    }
+
+    [Fact]
+    public void Only_the_iOS_address_box_intercepts_the_decimal_key_before_insertion()
+    {
+        var code = BindingFacts.Source(ShellCode);
+        Assert.Matches(@"if \(OperatingSystem\.IsIOS\(\)\)\s*\{[^}]*ManualIpBox\.AddHandler\(TextInputEvent, OnAddressTextInput, RoutingStrategies\.Tunnel\);", code);
     }
 
     // ---- #783: the IP row stays in reach, and the keyboard can be closed ----------------------

@@ -26,6 +26,7 @@ public sealed class MobileShellConnectFailureTests : IDisposable
     // attempt changes Status to "Connecting to ..." before it touches the transport.
     [Theory]
     [InlineData("127.0.0.010")]
+    [InlineData("127,0,0,1")]
     [InlineData("127.1")]
     [InlineData("127.0.1")]
     [InlineData("2130706433")]
