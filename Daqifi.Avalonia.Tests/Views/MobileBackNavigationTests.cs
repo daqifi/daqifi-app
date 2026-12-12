@@ -146,6 +146,38 @@ public sealed class MobileBackNavigationTests : IDisposable
         Assert.False(MobileBackNavigation.Close(pane));
     }
 
+    // ---- Nothing left to close on Live Graph (#1015) ----
+
+    /// <summary>
+    /// Issue #1015: Back with a device connected finished the activity, which stopped the recording
+    /// and disconnected the device. Now the app goes to the background, as Home does.
+    /// </summary>
+    [Fact]
+    public void Back_with_a_device_connected_sends_the_app_to_the_background()
+    {
+        var calls = 0;
+
+        Assert.True(MobileBackNavigation.LeaveLikeHome(deviceConnected: true, () => { calls++; return true; }));
+
+        Assert.Equal(1, calls);
+    }
+
+    /// <summary>With no device there is nothing to lose: the app does not ask to go to the background.</summary>
+    [Fact]
+    public void Back_with_no_device_leaves_the_event_to_android()
+    {
+        var calls = 0;
+
+        Assert.False(MobileBackNavigation.LeaveLikeHome(deviceConnected: false, () => { calls++; return true; }));
+
+        Assert.Equal(0, calls);
+    }
+
+    /// <summary>A platform that cannot go to the background leaves Back unhandled, as before.</summary>
+    [Fact]
+    public void Back_stays_unhandled_when_the_platform_cannot_go_to_the_background() =>
+        Assert.False(MobileBackNavigation.LeaveLikeHome(deviceConnected: true, () => false));
+
     // ---- The shell ----
 
     /// <summary>
@@ -161,9 +193,26 @@ public sealed class MobileBackNavigationTests : IDisposable
     }
 
     /// <summary>
+    /// Issue #1015: only when nothing closes does the shell go to the background, and only for the
+    /// stream view's connected device, through the platform's own background call.
+    /// </summary>
+    [Fact]
+    public void The_shell_goes_to_the_background_only_after_nothing_closes()
+    {
+        var body = BodyOf("OnBackRequested");
+        var close = body.IndexOf("CloseTopmost()", StringComparison.Ordinal);
+        var leave = body.IndexOf("MobileBackNavigation.LeaveLikeHome(", StringComparison.Ordinal);
+
+        Assert.True(close >= 0 && leave > close, "OnBackRequested: CloseTopmost must run before LeaveLikeHome.");
+        Assert.Contains("||", body[close..leave], StringComparison.Ordinal);
+        Assert.Contains("StreamView.DataContext is MobileShellViewModel { IsConnected: true }", body, StringComparison.Ordinal);
+        Assert.Contains("TryEnterBackground()", body, StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// The order of the steps: the shell's own overlays, then the visible pane, then Live Graph.
     /// On Live Graph the Device sheet closes (#628). With nothing open there, CloseTopmost returns
-    /// false before it reaches ShowStream, so Android moves the app to the background.
+    /// false before it reaches ShowStream, and OnBackRequested decides what Back does (#1015).
     /// </summary>
     [Fact]
     public void The_shell_closes_the_top_most_item_first()

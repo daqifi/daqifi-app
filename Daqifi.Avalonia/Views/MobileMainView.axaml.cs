@@ -336,12 +336,23 @@ public partial class MobileMainView : UserControl
 
     /// <summary>
     /// The Android Back gesture or key (#588). Closes the top-most open item and marks the event
-    /// handled. With nothing open on Live Graph the event stays unhandled, and Android moves the app
-    /// to the background, as before.
+    /// handled. With nothing open on Live Graph and a device connected, the app goes to the
+    /// background as Home does (#1015). Otherwise the event stays unhandled and Android decides.
     /// </summary>
+    /// <remarks>
+    /// An unhandled Back can FINISH the activity (measured on a Galaxy A16, Android 16), not only
+    /// move it to the background. A finished activity detaches the stream view, and the detach
+    /// stops the stream and the recording and disconnects the device (#763), with no warning.
+    /// </remarks>
     private void OnBackRequested(object? sender, RoutedEventArgs e)
     {
-        if (CloseTopmost()) { e.Handled = true; }
+        if (CloseTopmost()
+            || MobileBackNavigation.LeaveLikeHome(
+                StreamView.DataContext is MobileShellViewModel { IsConnected: true },
+                () => _activatable?.TryEnterBackground() == true))
+        {
+            e.Handled = true;
+        }
     }
 
     /// <summary>

@@ -11,7 +11,8 @@ namespace Daqifi.Avalonia.Views.Mobile;
 /// moved the whole app to the background, also when a panel was open. The shell
 /// (<c>MobileMainView.OnBackRequested</c>) now closes the top-most open item first. It closes its
 /// own overlays, then asks the visible pane through these methods, then goes back to Live Graph.
-/// Only on Live Graph with nothing open does it leave the event to Android.
+/// On Live Graph with nothing open, it sends the app to the background while a device is connected
+/// (<see cref="LeaveLikeHome"/>, #1015). Only with no device does it leave the event to Android.
 /// </para>
 /// <para>
 /// Each method closes ONE item through the same path as the item's own close control, and returns
@@ -21,6 +22,23 @@ namespace Daqifi.Avalonia.Views.Mobile;
 // Downstream-only: upstream has no phone shell.
 internal static class MobileBackNavigation
 {
+    /// <summary>
+    /// Back on Live Graph with nothing open (#1015). While a device is connected, the app goes to
+    /// the background, as Home does, and returns <c>true</c> when it did. The foreground service
+    /// then keeps the stream and the recording alive, and the device stays connected.
+    /// </summary>
+    /// <remarks>
+    /// Without this, Android could finish the activity, and the finish stopped the recording and
+    /// disconnected the device with no warning. A question ("Stop the recording?") was not used:
+    /// Home and the app switcher already keep the session, iOS has only that behaviour, and the
+    /// desktop never stops a stream as a result of navigation. Live Graph has its own Stop and
+    /// Disconnect controls for an intentional stop. With no device connected there is nothing to
+    /// lose, so <paramref name="enterBackground"/> is not called and Android decides as before.
+    /// When the platform cannot go to the background, Back stays unhandled, as before.
+    /// </remarks>
+    internal static bool LeaveLikeHome(bool deviceConnected, Func<bool> enterBackground) =>
+        deviceConnected && enterBackground();
+
     /// <summary>Cancels an open confirm overlay, as its CANCEL button and its scrim do.</summary>
     internal static bool Close(ConfirmOverlayViewModel overlay)
     {
