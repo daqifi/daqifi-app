@@ -523,8 +523,16 @@ public sealed class SessionDataRepository
     public DateTime? LoadSampledData(
         int sessionId,
         int channelCount,
-        Dictionary<(string deviceSerial, string channelName), List<DataPoint>> localPoints)
+        Dictionary<(string deviceSerial, string channelName), List<DataPoint>> localPoints) =>
+        LoadSampledData(sessionId, channelCount, localPoints, out _);
+
+    internal DateTime? LoadSampledData(
+        int sessionId,
+        int channelCount,
+        Dictionary<(string deviceSerial, string channelName), List<DataPoint>> localPoints,
+        out SeekCoverage? coverage)
     {
+        coverage = null;
         using var context = _loggingContext.CreateDbContext();
         var connection = context.Database.GetDbConnection();
         connection.Open();
@@ -595,7 +603,7 @@ public sealed class SessionDataRepository
         long SeekAt(int i) => i < SAMPLED_POINTS_PER_CHANNEL ? minTicks + i * tickStep
             : i == SAMPLED_POINTS_PER_CHANNEL ? maxTicks
             : maxTicks + 1;
-        var coverage = new SeekCoverage(batchSize);
+        coverage = new SeekCoverage(batchSize, minTicks);
         for (var i = 0; i <= SAMPLED_POINTS_PER_CHANNEL; i++)
         {
             var seekTimestamp = SeekAt(i);
@@ -826,10 +834,36 @@ public sealed class SessionDataRepository
     /// position. A point count cannot tell this: a long gap with no rows lowers every count.
     /// </summary>
     /// <param name="limit">The row limit of each seek.</param>
-    internal sealed class SeekCoverage(int limit)
+    /// <param name="originTicks">Session time origin for recording unread ranges in plot milliseconds.</param>
+    internal sealed class SeekCoverage(int limit, long originTicks = 0)
     {
+        private readonly List<(double Start, double End)> _unread = [];
+
+        /// <summary>Whether a pair can establish a sample period. Advance in timestamp order.</summary>
+        internal bool ReadThrough(double left, double right, ref int index)
+        {
+            while (index < _unread.Count && _unread[index].End <= left) { index++; }
+            return index == _unread.Count || _unread[index].Start >= right;
+        }
+
+        /// <summary>True if any uninterrupted stretch between consecutive channel timestamps
+        /// was read in full and exceeds the expected gap tolerance. Scan forward once per channel.
+        /// An interval left unread by a capped seek is never evidence of missing samples.</summary>
+        internal bool ObservedGap(double left, double right, double threshold, ref int index)
+        {
+            while (index < _unread.Count && _unread[index].Start < right)
+            {
+                var (start, end) = _unread[index];
+                if (start - left > threshold) { return true; }
+                if (end >= right) { return false; }
+                left = Math.Max(left, end);
+                index++;
+            }
+            return right - left > threshold;
+        }
+
         /// <summary>True until a seek leaves rows unread.</summary>
-        public bool ReadEveryRow { get; private set; } = true;
+        public bool ReadEveryRow => _unread.Count == 0;
 
         /// <summary>Records one seek.</summary>
         /// <param name="rowsRead">The number of rows that the seek returned.</param>
@@ -839,7 +873,8 @@ public sealed class SessionDataRepository
         {
             if (rowsRead >= limit && lastTicks < nextSeekTicks)
             {
-                ReadEveryRow = false;
+                _unread.Add(((lastTicks - originTicks) / (double)TimeSpan.TicksPerMillisecond,
+                    (nextSeekTicks - originTicks) / (double)TimeSpan.TicksPerMillisecond));
             }
         }
     }
