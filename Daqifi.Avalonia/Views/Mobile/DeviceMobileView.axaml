@@ -57,6 +57,14 @@
       <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
       <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
     </Style>
+    <!-- Each mode button has half the row. At 1.3x text on a 384 dp phone the pill clipped
+         "STREAM TO APP" to "STREAM TO APF". The labels are now sentence case, as the device bar's
+         Disconnect is (#1020), and a label that is still too wide goes on to a second line.
+         AvaloniaCapture's device-sheet-fits check measures each label against its button. -->
+    <Style Selector="Button.modeChoice TextBlock">
+      <Setter Property="TextWrapping" Value="Wrap" />
+      <Setter Property="TextAlignment" Value="Center" />
+    </Style>
   </UserControl.Styles>
 
   <Grid Background="{DynamicResource Surface}" RowDefinitions="Auto,*">
@@ -127,14 +135,16 @@
             <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
               <Button Grid.Column="0" Classes="modeChoice" Classes.selected="{Binding !IsLogToDeviceMode}"
                       Theme="{StaticResource PillButton}"
-                      Content="STREAM TO APP"
                       AutomationProperties.Name="Stream to app"
-                      Command="{Binding SelectStreamToAppCommand}" />
+                      Command="{Binding SelectStreamToAppCommand}">
+                <TextBlock Text="Stream to app" />
+              </Button>
               <Button Grid.Column="1" Classes="modeChoice" Classes.selected="{Binding IsLogToDeviceMode}"
                       Theme="{StaticResource PillButton}"
-                      Content="LOG TO DEVICE"
                       AutomationProperties.Name="Log to device"
-                      Command="{Binding SelectLogToDeviceCommand}" />
+                      Command="{Binding SelectLogToDeviceCommand}">
+                <TextBlock Text="Log to device" />
+              </Button>
             </Grid>
             <TextBlock Classes="hint" IsVisible="{Binding CanLogToDevice}"
                        Text="Log to device: the device writes the samples to its SD card. To get the log, open Logged Data, ON THE DEVICE." />
@@ -197,7 +207,7 @@
             <TextBlock Classes="hint" IsVisible="{Binding !Tile.IsUsb}" Margin="0,4,0,0"
                        Text="The device restarts its WiFi with the new settings, so the phone loses this connection." />
             <Button Theme="{StaticResource AccentPillButton}"
-                    Content="APPLY NETWORK SETTINGS"
+                    Content="Apply network settings"
                     HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
                     MinHeight="44" Margin="0,6,0,0"
                     FontSize="{DynamicResource FontSizeSmall}"
@@ -218,7 +228,7 @@
         <Border Classes="card">
           <StackPanel Spacing="10">
             <TextBlock Text="ACTIONS" Classes="sectionLabel" />
-            <Button Theme="{StaticResource PillButton}" Content="REBOOT"
+            <Button Theme="{StaticResource PillButton}" Content="Reboot"
                     HorizontalAlignment="Left" MinHeight="44" Padding="24,0"
                     FontSize="{DynamicResource FontSizeSmall}"
                     AutomationProperties.Name="Reboot"
@@ -229,10 +239,10 @@
                          TextWrapping="Wrap"
                          Text="Reboot the device? The phone disconnects from it. Connect again when it has restarted." />
               <StackPanel Orientation="Horizontal" Spacing="10">
-                <Button Theme="{StaticResource PillButton}" Content="CANCEL"
+                <Button Theme="{StaticResource PillButton}" Content="Cancel"
                         MinHeight="44" Padding="24,0" FontSize="{DynamicResource FontSizeSmall}"
                         Command="{Binding CancelRebootCommand}" />
-                <Button Theme="{StaticResource DangerPillButton}" Content="REBOOT"
+                <Button Theme="{StaticResource DangerPillButton}" Content="Reboot"
                         MinHeight="44" Padding="24,0" FontSize="{DynamicResource FontSizeSmall}"
                         AutomationProperties.Name="Confirm reboot"
                         Command="{Binding ConfirmRebootCommand}" />
