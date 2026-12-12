@@ -2223,6 +2223,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     private int _runChannelCount;
     private BackgroundActivityKind _activityKind;
     private DateTimeOffset _activitySince;
+    private long _activityRunId;
 
     /// <summary>
     /// What the phone does now, for the notification outside the app (#1018). The same flags the
@@ -2231,8 +2232,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     internal BackgroundActivity BackgroundActivity => _activityKind switch
     {
         BackgroundActivityKind.None => BackgroundActivity.None,
-        BackgroundActivityKind.Connected => new(_activityKind, ConnectedDeviceName, 0, 0, _activitySince),
-        _ => new(_activityKind, ConnectedDeviceName, _runChannelCount, _connected?.StreamingFrequency ?? 0, _activitySince),
+        BackgroundActivityKind.Connected => new(_activityKind, ConnectedDeviceName, 0, 0, _activitySince, _activityRunId),
+        _ => new(_activityKind, ConnectedDeviceName, _runChannelCount, _connected?.StreamingFrequency ?? 0, _activitySince, _activityRunId),
     };
 
     private BackgroundActivityKind ActivityKindNow =>
@@ -2257,6 +2258,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
                 {
                     _activityKind = kind;
                     _activitySince = DateTimeOffset.Now;
+                    _activityRunId = BackgroundActivity.NextRunId();
                 }
                 BackgroundActivityStatus.Publish(BackgroundActivity);
                 break;
@@ -2265,12 +2267,16 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
 
     /// <summary>
     /// Stop in the notification (#1018): the same path as the Stop button, so a recording is saved.
-    /// Only a run is stopped. A late tap after the run ended must not start a new one, which a
-    /// plain toggle would do.
+    /// Only the run the notification showed is stopped (<paramref name="runId"/>). A late tap after
+    /// that run ended must not start a new run, which a plain toggle would do, and must not end a
+    /// later run either (review of PR #1025). Checked in the posted callback, so a callback still
+    /// queued while the user stops and starts again is checked against the new run.
     /// </summary>
-    internal void StopRunFromNotification() => PostToUiThread(() =>
+    internal void StopRunFromNotification(long runId) => PostToUiThread(() =>
     {
-        if (_disposed || IsStartingStream || !(IsStreaming || IsLoggingToDevice)) { return; }
+        if (_disposed || IsStartingStream) { return; }
+        var shown = BackgroundActivity;
+        if (!shown.IsRunning || shown.RunId != runId) { return; }
         AppLogger.Instance.AddBreadcrumb("ui", "Tapped Stop in the notification");
         StreamToggle();
     });

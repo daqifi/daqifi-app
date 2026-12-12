@@ -787,7 +787,7 @@ public sealed class MobileShellRecordTests : IDisposable
         _shell.RecordStream = true;
         StartStream();
 
-        _shell.StopRunFromNotification();
+        _shell.StopRunFromNotification(_shell.BackgroundActivity.RunId);
 
         Assert.False(_shell.IsStreaming);
         Assert.False(_shell.IsRecording);
@@ -804,12 +804,55 @@ public sealed class MobileShellRecordTests : IDisposable
     {
         _shell.RecordStream = true;
 
-        _shell.StopRunFromNotification();
+        _shell.StopRunFromNotification(_shell.BackgroundActivity.RunId);
 
         Assert.False(_shell.IsStreaming);
         Assert.False(_shell.IsStartingStream);
         Assert.Equal(0, _recorder.Starts);
         Assert.False(_transport.WaitForSentText("SYSTem:StartStreamData", TimeSpan.FromMilliseconds(200)));
+    }
+
+    /// <summary>
+    /// Review of PR #1025: a Stop from the notification of an earlier stream, delivered late, must
+    /// not end the recording the user started after it.
+    /// </summary>
+    [Fact]
+    public void A_late_stop_from_an_earlier_run_does_not_end_the_next_recording()
+    {
+        StartStream();
+        var previewRun = _shell.BackgroundActivity.RunId;
+        _shell.StreamToggleCommand.Execute(null);
+        _shell.RecordStream = true;
+        StartStream();
+
+        _shell.StopRunFromNotification(previewRun);
+
+        Assert.True(_shell.IsStreaming);
+        Assert.True(_shell.IsRecording);
+        Assert.Equal(0, _recorder.Stops);
+    }
+
+    /// <summary>
+    /// Review of PR #1025: a Stop for the run on screen whose callback is still queued while the
+    /// user stops and starts a recording must not end that recording.
+    /// </summary>
+    [Fact]
+    public void A_queued_stop_that_crosses_a_restart_does_not_end_the_new_recording()
+    {
+        StartStream();
+        var queued = new List<Action>();
+        _shell.PostToUiThread = queued.Add;
+        _shell.StopRunFromNotification(_shell.BackgroundActivity.RunId);
+        _shell.PostToUiThread = action => action();
+        _shell.StreamToggleCommand.Execute(null);
+        _shell.RecordStream = true;
+        StartStream();
+
+        Assert.Single(queued)();
+
+        Assert.True(_shell.IsStreaming);
+        Assert.True(_shell.IsRecording);
+        Assert.Equal(0, _recorder.Stops);
     }
 
     private void StartStream()

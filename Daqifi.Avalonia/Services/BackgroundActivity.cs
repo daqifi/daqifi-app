@@ -26,15 +26,25 @@ public enum BackgroundActivityKind
 /// <param name="ChannelCount">The channels of the run; 0 when nothing runs.</param>
 /// <param name="RateHz">The rate of the run; 0 when nothing runs.</param>
 /// <param name="Since">When <paramref name="Kind"/> started. The notification counts from it.</param>
+/// <param name="RunId">
+/// Unique in the process for each change of <paramref name="Kind"/>. A Stop from the notification
+/// carries it, so a late Stop from an earlier run cannot end a later one (review of PR #1025).
+/// </param>
 public sealed record BackgroundActivity(
     BackgroundActivityKind Kind,
     string DeviceName,
     int ChannelCount,
     int RateHz,
-    DateTimeOffset Since)
+    DateTimeOffset Since,
+    long RunId)
 {
     public static readonly BackgroundActivity None =
-        new(BackgroundActivityKind.None, "", 0, 0, DateTimeOffset.MinValue);
+        new(BackgroundActivityKind.None, "", 0, 0, DateTimeOffset.MinValue, 0);
+
+    private static long _lastRunId;
+
+    /// <summary>A new <see cref="RunId"/>, never used before in this process.</summary>
+    public static long NextRunId() => Interlocked.Increment(ref _lastRunId);
 
     /// <summary>True while a run is on: the notification shows a timer and a Stop action then.</summary>
     public bool IsRunning => Kind is BackgroundActivityKind.Streaming
@@ -95,10 +105,11 @@ public static class BackgroundActivityStatus
     public static event Action? Changed;
 
     /// <summary>
-    /// Raised when the user taps Stop in the notification. The shell stops the run through the same
-    /// path as its own Stop button, so a recording is saved.
+    /// Raised when the user taps Stop in the notification, with the <see cref="BackgroundActivity.RunId"/>
+    /// the notification showed. The shell stops that run, and only that run, through the same path
+    /// as its own Stop button, so a recording is saved.
     /// </summary>
-    public static event Action? StopRequested;
+    public static event Action<long>? StopRequested;
 
     public static void Publish(BackgroundActivity activity)
     {
@@ -111,7 +122,7 @@ public static class BackgroundActivityStatus
         Changed?.Invoke();
     }
 
-    public static void RequestStop() => StopRequested?.Invoke();
+    public static void RequestStop(long runId) => StopRequested?.Invoke(runId);
 }
 
 /// <summary>

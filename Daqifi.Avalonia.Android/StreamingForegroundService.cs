@@ -43,6 +43,7 @@ internal sealed class StreamingForegroundService : Service
 {
     /// <summary>The intent action of the notification's Stop button (#1018).</summary>
     private const string ActionStop = "com.daqifi.action.STOP_RUN";
+    private const string ExtraRunId = "run_id";
 
     private const string LogTag = "DaqifiFgs";
     // Unchanged since the first release: a new id would drop the user's settings for this channel.
@@ -63,7 +64,7 @@ internal sealed class StreamingForegroundService : Service
             // recording is saved; the notification then follows the shell's new state. A plain
             // start (not a foreground start) brings this intent, so a service that is not in the
             // foreground must not stay up for it.
-            BackgroundActivityStatus.RequestStop();
+            BackgroundActivityStatus.RequestStop(intent.GetLongExtra(ExtraRunId, 0));
             if (!_foreground) { StopSelf(startId); }
             return StartCommandResult.NotSticky;
         }
@@ -256,6 +257,11 @@ internal sealed class StreamingForegroundService : Service
             builder.SetUsesChronometer(true);
             var stop = new Intent(context, typeof(StreamingForegroundService));
             stop.SetAction(ActionStop);
+            // The run id is in the data URI too, not only in the extra: the URI is part of the
+            // PendingIntent identity, so UpdateCurrent cannot re-point an older run's Stop at
+            // this run (review of PR #1025).
+            stop.SetData(global::Android.Net.Uri.Parse($"daqifi://run/{activity.RunId}"));
+            stop.PutExtra(ExtraRunId, activity.RunId);
             var stopIntent = PendingIntent.GetService(
                 context, 1, stop, PendingIntentFlags.UpdateCurrent | PendingIntentFlags.Immutable);
             builder.AddAction(new Notification.Action.Builder(

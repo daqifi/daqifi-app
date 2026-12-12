@@ -14,7 +14,7 @@ public class BackgroundActivityTests
     [Fact]
     public void A_recording_says_recording_with_the_device_channels_and_rate()
     {
-        var activity = new BackgroundActivity(BackgroundActivityKind.Recording, "Nyquist 1", 8, 100, Start);
+        var activity = new BackgroundActivity(BackgroundActivityKind.Recording, "Nyquist 1", 8, 100, Start, 1);
 
         Assert.Equal("Recording from Nyquist 1", activity.Title);
         Assert.Equal("8 channels at 100 Hz · saved on this phone", activity.Text);
@@ -25,7 +25,7 @@ public class BackgroundActivityTests
     [Fact]
     public void A_stream_says_streaming()
     {
-        var activity = new BackgroundActivity(BackgroundActivityKind.Streaming, "Nyquist 1", 1, 1000, Start);
+        var activity = new BackgroundActivity(BackgroundActivityKind.Streaming, "Nyquist 1", 1, 1000, Start, 1);
 
         Assert.Equal("Streaming from Nyquist 1", activity.Title);
         Assert.Equal("1 channel at 1000 Hz", activity.Text);
@@ -36,7 +36,7 @@ public class BackgroundActivityTests
     [Fact]
     public void A_log_to_the_sd_card_says_where_the_data_goes()
     {
-        var activity = new BackgroundActivity(BackgroundActivityKind.LoggingToDevice, "Nyquist 1", 4, 10, Start);
+        var activity = new BackgroundActivity(BackgroundActivityKind.LoggingToDevice, "Nyquist 1", 4, 10, Start, 1);
 
         Assert.Equal("Logging to the SD card on Nyquist 1", activity.Title);
         Assert.Equal("4 channels at 10 Hz", activity.Text);
@@ -47,7 +47,7 @@ public class BackgroundActivityTests
     [Fact]
     public void A_connection_names_the_device_and_has_no_stop()
     {
-        var activity = new BackgroundActivity(BackgroundActivityKind.Connected, "Nyquist 1", 0, 0, Start);
+        var activity = new BackgroundActivity(BackgroundActivityKind.Connected, "Nyquist 1", 0, 0, Start, 1);
 
         Assert.Equal("Connected to Nyquist 1", activity.Title);
         Assert.Equal("Not streaming. Tap to open DAQiFi.", activity.Text);
@@ -58,7 +58,7 @@ public class BackgroundActivityTests
     [Fact]
     public void A_device_with_no_name_yet_is_the_device()
     {
-        var activity = new BackgroundActivity(BackgroundActivityKind.Streaming, " ", 2, 100, Start);
+        var activity = new BackgroundActivity(BackgroundActivityKind.Streaming, " ", 2, 100, Start, 1);
 
         Assert.Equal("Streaming from the device", activity.Title);
     }
