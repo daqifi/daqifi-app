@@ -26,6 +26,7 @@ public sealed class MobileShellConnectFailureTests : IDisposable
     // attempt changes Status to "Connecting to ..." before it touches the transport.
     [Theory]
     [InlineData("127.0.0.010")]
+    [InlineData("127,0,0,1")]
     [InlineData("127.1")]
     [InlineData("127.0.1")]
     [InlineData("2130706433")]
@@ -76,7 +77,7 @@ public sealed class MobileShellConnectFailureTests : IDisposable
         Assert.False(_shell.IsConnected);
         Assert.Equal(
             $"Could not connect to 127.0.0.1:{port} — connection refused. " +
-            "Make sure that the phone and the device are on the same WiFi network.",
+            "Make sure that both devices are on the same WiFi network.",
             _shell.Status);
         Assert.DoesNotContain("log", _shell.Status, StringComparison.OrdinalIgnoreCase);
     }
@@ -137,7 +138,7 @@ public sealed class MobileShellConnectFailureTests : IDisposable
         Assert.Equal("no connection was made", MobileShellViewModel.DescribeConnectFailure(null));
     }
 
-    private static int ClosedLoopbackPort()
+    internal static int ClosedLoopbackPort()
     {
         var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();

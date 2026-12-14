@@ -75,6 +75,9 @@ public partial class ProfilesPaneViewModel : ObservableObject
     /// <summary>The profile currently being edited in the drawer, if any.</summary>
     [ObservableProperty] private Profile? _selectedProfile;
 
+    // Downstream-only: no upstream counterpart.
+    partial void OnSelectedProfileChanged(Profile? value) => RaiseEditCeilings();
+
     /// <summary>Mirrors <see cref="LoggingManager.Active"/> to drive the locked-out UI state.</summary>
     [ObservableProperty] private bool _isLoggingActive;
 
@@ -474,7 +477,27 @@ public partial class ProfilesPaneViewModel : ObservableObject
     private void OnConnectionManagerPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(ConnectionManager.ConnectedDevices))
-            MarshalToUiThread(ReconcileNewDeviceItems);
+            MarshalToUiThread(() =>
+            {
+                ReconcileNewDeviceItems();
+                RaiseEditCeilings();
+            });
+    }
+
+    /// <summary>
+    /// Raises each entry of the profile in the edit drawer to the advertised maximum of the
+    /// connected board it matches, as the new-profile form offers that board's maximum. Without it
+    /// the editor held a profile to 1000 Hz or its saved rate, so a profile captured at 1000 Hz
+    /// from a 22000 Hz board kept 1000 when 22000 was typed. The ceiling only rises; a rate above
+    /// what a board can run is clamped when the profile is applied. Runs when the drawer gets a
+    /// profile (EDIT, DUPLICATE, an activation refusal) and when a board connects.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    private void RaiseEditCeilings()
+    {
+        if (SelectedProfile is not { } profile) return;
+        foreach (var (entry, device) in MatchProfileToConnected(profile))
+            entry.RaiseMaxSamplingFrequency(device.MaxStreamingFrequency);
     }
 
     /// <summary>

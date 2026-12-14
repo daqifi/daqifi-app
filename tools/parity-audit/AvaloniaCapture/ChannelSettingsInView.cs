@@ -101,6 +101,34 @@ internal static partial class AvaloniaCapture
         // The user scrolls the tile on screen before the tap.
         gear.BringIntoView();
         Pump();
+        // #1089: selection can lock while the user is already at the end of the list.
+        // The reason stays on screen, the settings gear works and Stop restores selection.
+        foreach (var locked in new[] { true, false })
+        {
+            vm.IsSelectionLocked = locked;
+            Pump();
+            var notice = Find<TextBlock>(view, "SelectionLockNotice");
+            var toggle = Find<Button>(tile, "ChannelTile");
+            // #1105: Fluent paints a disabled background on the presenter even when the
+            // Button itself is transparent. Check the applied template, not just the XAML.
+            var background = toggle?.Presenter?.Background;
+            if (toggle?.Presenter is null || background is not (null or Avalonia.Media.ISolidColorBrush { Color.A: 0 }))
+            {
+                _failed = true;
+                Console.WriteLine($"[FAIL] {name} {label}: tile presenter background {background} with lock at {locked}");
+            }
+            var noticeMatches = locked
+                ? notice is not null && notice.Text == vm.SelectionLockedText && OutsideWindow(notice, host) is null
+                : notice is null;
+            if (!noticeMatches || tile.Opacity != 1 || toggle is null
+                || toggle.IsEffectivelyEnabled == locked || !gear.IsEffectivelyEnabled)
+            {
+                _failed = true;
+                Console.WriteLine($"[FAIL] {name} {label}: tile opacity, selection controls or notice with lock at {locked}");
+            }
+        }
+        gear.BringIntoView();
+        Pump();
         var listOffset = list.Offset;
         gear.Focus();
 

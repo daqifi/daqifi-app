@@ -118,7 +118,7 @@
           <TextBlock Text="NO LOGGED SESSIONS" Classes="emptyTitle" />
           <!-- Names the control that records (#597). The old line promised logging the phone
                could not do; now Live Graph has a Record switch, and SD imports land here too. -->
-          <TextBlock Text="In Live Graph, turn on Record on this phone, then stream. Recorded and imported sessions appear here."
+          <TextBlock Text="In Live Graph, turn on “Record in this app” and tap “Start recording”. Imported sessions also appear here."
                      Classes="emptyBody" />
         </StackPanel>
 

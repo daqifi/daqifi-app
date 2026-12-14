@@ -59,7 +59,7 @@ internal static partial class HeadlessBench
     }
 
     /// <summary>
-    /// LOGGED-KEYS: the session list's search box and keys. Five checks:
+    /// LOGGED-KEYS: the session list's search box and keys. Seven checks:
     /// <list type="bullet">
     /// <item><c>search</c> — typing filters the list by name and by the date the row shows, ignoring
     /// case; text that matches nothing says so; Escape and the × each empty the box and give the
@@ -76,6 +76,8 @@ internal static partial class HeadlessBench
     /// matches.</item>
     /// <item><c>dates</c> — in de-DE, the rows, the open session's header and the drawer show the
     /// date and time as de-DE writes them.</item>
+    /// <item><c>drawer</c> — Tab and Shift+Tab stay in the drawer and Escape returns to the row.</item>
+    /// <item><c>layout</c> — long names and the voltage axis remain legible at small sizes.</item>
     /// </list>
     /// </summary>
     private static void RunSessionListKeysRow(Window main, DaqifiViewModel shell)
@@ -92,7 +94,7 @@ internal static partial class HeadlessBench
         {
             var lost = $"setup: the four seeded sessions did not all reach the list ({ListedSessions(shell)}), " +
                        $"or the pane has no SessionList ({list is not null}) or SessionSearchBox ({search is not null})";
-            foreach (var check in new[] { "search", "enter", "delete", "f2", "dates" })
+            foreach (var check in new[] { "search", "enter", "delete", "f2", "dates", "drawer", "layout" })
             {
                 Step(1, "LOGGED-KEYS", check, false, lost, null);
             }
@@ -104,8 +106,10 @@ internal static partial class HeadlessBench
         RunSessionSearchCheck(main, shell, list, search, kiln);
         RunSessionEnterCheck(main, shell, list, search);
         RunSessionDeleteCheck(main, shell, list, tank);
+        RunSessionDrawerCheck(main, shell, list, search, pump);
         RunSessionF2Check(main, shell, list, search, pump);
         RunSessionDatesCheck(main, shell, list, oven);
+        RunSessionLayoutCheck(main, shell, list, oven);
     }
 
     private static void RunSessionSearchCheck(Window main, DaqifiViewModel shell, ListBox list, TextBox search, LoggingSession kiln)
@@ -279,9 +283,10 @@ internal static partial class HeadlessBench
         PumpUntil(() => !shell.ConfirmOverlay.IsOpen && !shell.IsLoggedDataBusy, KeysStepTimeout);
         PumpFor(TimeSpan.FromMilliseconds(200));
         var kept = shell.LoggingSessions.Contains(tank) && StoredSessionIds().Contains(tank.ID);
-        var cancelOk = asked && question == $"Are you sure you want to delete {tank.Name}?" && storedWhileAsking && kept;
+        var rowFocused = ReferenceEquals(FocusedRow(list), tank);
+        var cancelOk = rowFocused && asked && question == $"Are you sure you want to delete {tank.Name}?" && storedWhileAsking && kept;
         evidence.Add($"Delete on '{tank.Name}': asked={asked} '{question}', still stored while asking={storedWhileAsking}; " +
-                     $"cancel: in the list and the database={kept}");
+                     $"cancel: row focused={rowFocused}, in the list and the database={kept}");
 
         // Backspace (the Mac "delete" key), then accept: only that session goes.
         var othersBefore = StoredSessionIds().Where(id => id != tank.ID).ToList();
@@ -298,6 +303,62 @@ internal static partial class HeadlessBench
                      $"database IDs now [{string.Join(", ", StoredSessionIds())}] (the others kept={othersKept}), list {ListedSessions(shell)}");
 
         Step(1, "LOGGED-KEYS", "delete", cancelOk && acceptOk, string.Join("; ", evidence), null);
+    }
+
+    private static void RunSessionDrawerCheck(Window main, DaqifiViewModel shell, ListBox list, TextBox search, LoggingSession pump)
+    {
+        search.Focus();
+        main.KeyTextInput("Pump");
+        Pump();
+        PressKey(main, Key.Down, PhysicalKey.ArrowDown);
+        PressKey(main, Key.F2, PhysicalKey.F2);
+        PumpFor(TimeSpan.FromMilliseconds(300));
+
+        var drawer = main.GetVisualDescendants().OfType<Grid>().Single(g => g.Name == "SessionDrawer");
+        var inside = drawer.IsKeyboardFocusWithin;
+        foreach (var modifier in new[] { RawInputModifiers.None, RawInputModifiers.Shift })
+        {
+            for (var i = 0; i < 8; i++)
+            {
+                main.KeyPress(Key.Tab, modifier, PhysicalKey.Tab, null);
+                main.KeyRelease(Key.Tab, modifier, PhysicalKey.Tab, null);
+                Pump();
+                inside &= drawer.IsKeyboardFocusWithin;
+            }
+        }
+        // A nested confirmation must return focus to the drawer on cancel.
+        var delete = drawer.GetVisualDescendants().OfType<Button>().Single(b => b.Command == shell.DeleteLoggingSessionCommand);
+        for (var i = 0; i < 8 && !delete.IsFocused; i++)
+        {
+            PressKey(main, Key.Tab, PhysicalKey.Tab);
+        }
+        var cancel = main.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "ConfirmCancelButton");
+        if (delete.IsFocused)
+        {
+            PressKey(main, Key.Enter, PhysicalKey.Enter);
+        }
+        var asked = PumpUntil(() => shell.ConfirmOverlay.IsOpen && cancel.IsFocused, KeysStepTimeout);
+        if (asked)
+        {
+            PressKey(main, Key.Enter, PhysicalKey.Enter);
+        }
+        var returned = PumpUntil(() => !shell.ConfirmOverlay.IsOpen && delete.IsFocused, KeysStepTimeout);
+        PressKey(main, Key.Tab, PhysicalKey.Tab);
+        var cancelOk = asked && returned && drawer.IsKeyboardFocusWithin;
+        PressKey(main, Key.Escape, PhysicalKey.Escape);
+        PumpFor(TimeSpan.FromMilliseconds(200));
+        var restored = !drawer.IsVisible && ReferenceEquals(FocusedRow(list), pump) && search.Text == "Pump";
+
+        // A real filter change from outside the drawer must not leave actions without a target.
+        shell.OpenLoggingSessionSettingsCommand.Execute(pump);
+        Pump();
+        shell.SessionSearchText = "missing";
+        PumpFor(TimeSpan.FromMilliseconds(200));
+        var cleared = !drawer.IsVisible && shell.SelectedLoggingSession is null;
+        shell.ClearSessionSearchCommand.Execute(null);
+        Pump();
+        Step(1, "LOGGED-KEYS", "drawer", inside && cancelOk && restored && cleared,
+            $"Tab always inside={inside}, cancel stays inside={cancelOk}, Escape restores row and keeps search={restored}, lost selection closes drawer={cleared}", null);
     }
 
     private static void RunSessionF2Check(Window main, DaqifiViewModel shell, ListBox list, TextBox search, LoggingSession pump)
@@ -380,6 +441,42 @@ internal static partial class HeadlessBench
              $"(not the old fixed format={differs}); row shows [{string.Join(" | ", row)}] (has it={rowOk}); " +
              $"row + header show it={headerOk}; drawer shows '{date}' and '{time}'={drawerOk}",
              shot);
+    }
+
+    private static void RunSessionLayoutCheck(Window main, DaqifiViewModel shell, ListBox list, LoggingSession session)
+    {
+        const string longName = "Bench capture 01 - Nyquist input ripple test with grounded 1V reference at 100 Hz - second capture from the afternoon";
+        session.Name = longName;
+        main.Width = 800;
+        main.Height = 600;
+        shell.OpenLoggingSessionSettingsCommand.Execute(session);
+        PumpFor(TimeSpan.FromMilliseconds(400));
+        var drawer = main.GetVisualDescendants().OfType<Grid>().Single(g => g.Name == "SessionDrawer");
+        var row = list.ContainerFromItem(session);
+        bool Trimmed(Control? scope) => scope?.GetVisualDescendants().OfType<TextBlock>().Any(t =>
+            t.Text == longName && t.TextLayout.TextLines.Any(line => line.HasCollapsed)
+            && ToolTip.GetTip(t) as string == longName && AutomationProperties.GetName(t) == longName) == true;
+        var names = Trimmed(row) && Trimmed(drawer);
+        shell.CloseLoggedSessionSettingsCommand.Execute(null);
+        Pump();
+
+        var heights = new List<double>();
+        foreach (var (width, height) in new[] { (800, 600), (720, 480) })
+        {
+            main.Width = width;
+            main.Height = height;
+            foreach (var stats in new[] { false, true })
+            {
+                shell.DbLogger.IsStatsPanelVisible = stats;
+                PumpFor(TimeSpan.FromMilliseconds(400));
+                Capture(main, $"t1-keys-plot-{width}-{stats}");
+                heights.Add(shell.DbLogger.PlotModel.PlotArea.Height);
+            }
+        }
+        // The vertical "Analog (V)" title needs about 60 logical pixels.
+        Step(1, "LOGGED-KEYS", "layout", names && heights.All(h => h >= 65),
+             $"Both labels ellipsized with full tooltip and accessible name={names}, trace heights " +
+             $"at 800x600 and 720x480, stats closed then open: {string.Join(", ", heights)}", null);
     }
 
     /// <summary>The sessions the list is showing now, in its order.</summary>

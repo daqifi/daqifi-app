@@ -32,7 +32,7 @@
        - the root, ChannelsPaneViewModel;
        - ChannelTileTemplate, declared ChannelTileViewModel: a resource-dictionary template
          infers nothing, and all three lists that use it (AnalogInputs, DigitalInputs,
-         DigitalOutputs) are ObservableCollection<ChannelTileViewModel>. Its three hops back to
+         DigitalOutputs) are ObservableCollection<ChannelTileViewModel>. Its two hops back to
          the pane cast DataContext, because from a resource the compiler cannot see which
          ItemsControl the template will land in and types DataContext as System.Object;
        - the device-name ItemTemplate, left undeclared: it infers string from
@@ -65,9 +65,10 @@
       <Setter Property="BorderThickness" Value="2" />
       <Setter Property="Padding" Value="0" />
     </Style>
-    <!-- Desktop tile DataTrigger: dim + lock the tile while a recording locks the selection. -->
-    <Style Selector="Border.loggingLocked">
-      <Setter Property="Opacity" Value="0.55" />
+    <!-- The button stays disabled while recording. Fluent otherwise puts a translucent
+         white rectangle over the tile, making the label and swatch outline hard to read. -->
+    <Style Selector="Button.tileSelection:disabled /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="Transparent" />
     </Style>
   </UserControl.Styles>
 
@@ -83,7 +84,6 @@
            multiple in landscape. -->
       <Border Classes="channelTile"
               Classes.active="{Binding IsActive}"
-              Classes.loggingLocked="{Binding $parent[ItemsControl].((vm:ChannelsPaneViewModel)DataContext).IsSelectionLocked}"
               CornerRadius="10"
               Margin="0,0,8,8"
               AutomationProperties.AutomationId="{Binding Name}">
@@ -100,7 +100,7 @@
                   CornerRadius="2,0,0,2" />
 
           <!-- Tap anywhere on the tile body to activate/deactivate the channel. -->
-          <Button Grid.Column="1"
+          <Button Grid.Column="1" Classes="tileSelection"
                   Background="Transparent"
                   BorderThickness="0"
                   Padding="14,10"
@@ -137,22 +137,28 @@
                            TextTrimming="CharacterEllipsis"
                            VerticalAlignment="Center" />
               </DockPanel>
-              <TextBlock Text="{Binding Value}"
-                         IsVisible="{Binding ShowValue}"
-                         Classes="mono"
-                         FontSize="{DynamicResource FontSizeLabel}"
-                         Foreground="{Binding Channel.ChannelColorBrush}" />
+              <!-- #1089: selection can be locked while the measurements still update.
+                   Keep the live text readable even for dark custom channel colours. -->
+              <Grid ColumnDefinitions="Auto,*" IsVisible="{Binding ShowValue}">
+                <Border Width="10" Height="10" CornerRadius="3" Margin="0,0,6,0"
+                        Background="{Binding Channel.ChannelColorBrush}"
+                        BorderBrush="{DynamicResource TextSecondary}" BorderThickness="1"
+                        VerticalAlignment="Center" />
+                <TextBlock Grid.Column="1" Text="{Binding Value}"
+                           Classes="mono"
+                           FontSize="{DynamicResource FontSizeLabel}"
+                           Foreground="{DynamicResource TextPrimary}" />
+              </Grid>
               <StackPanel Orientation="Horizontal" Spacing="8">
                 <!-- "AI5 · ANALOG IN" once the name no longer shows the pin (issue #779). -->
                 <TextBlock Text="{Binding FooterLabel}"
                            FontSize="{DynamicResource FontSizeSmall}"
                            FontWeight="SemiBold"
-                           Foreground="{DynamicResource TextTertiary}" />
+                           Foreground="{DynamicResource TextPrimary}" />
                 <TextBlock Text="{Binding DeviceName}"
                            IsVisible="{Binding ShowDeviceLabel}"
                            FontSize="{DynamicResource FontSizeSmall}"
-                           Opacity="0.7"
-                           Foreground="{DynamicResource TextTertiary}" />
+                           Foreground="{DynamicResource TextPrimary}" />
               </StackPanel>
             </StackPanel>
           </Button>
@@ -181,11 +187,27 @@
     </DataTemplate>
   </UserControl.Resources>
 
-  <Grid Background="{DynamicResource Surface}">
+  <Grid Background="{DynamicResource Surface}" RowDefinitions="Auto,*">
+    <!-- Keep the reason for disabled commands in view when the list restores an offset. -->
+    <Panel IsVisible="{Binding !IsSettingsOpen}">
+      <Border IsVisible="{Binding IsSelectionLocked}"
+              Background="{DynamicResource SurfaceActive}"
+              BorderBrush="{DynamicResource StatusAmber}"
+              BorderThickness="1" CornerRadius="6"
+              Padding="10,5" Margin="16,8,16,0">
+        <TextBlock AutomationProperties.AutomationId="SelectionLockNotice"
+                   Text="{Binding SelectionLockedText}"
+                   TextWrapping="Wrap"
+                   FontSize="{DynamicResource FontSizeSmall}"
+                   FontWeight="SemiBold"
+                   Foreground="{DynamicResource StatusAmber}" />
+      </Border>
+    </Panel>
+
     <!-- Hidden while the settings page is open (#1022 review): a covered list still took keyboard
          focus, so Tab and Enter could open a channel the user could not see. A hidden
          ScrollViewer keeps its Offset, so Back shows the list at the position it had. -->
-    <ScrollViewer x:Name="ChannelListScroller"
+    <ScrollViewer x:Name="ChannelListScroller" Grid.Row="1"
                   IsVisible="{Binding !IsSettingsOpen}">
       <StackPanel Spacing="12" Margin="16">
 
@@ -338,18 +360,6 @@
                            VerticalAlignment="Center"
                            Text="{Binding ActiveChannelSummary}" />
               </StackPanel>
-              <Border Background="{DynamicResource SurfaceActive}"
-                      BorderBrush="{DynamicResource StatusAmber}"
-                      BorderThickness="1"
-                      CornerRadius="6"
-                      Padding="10,5"
-                      HorizontalAlignment="Left"
-                      IsVisible="{Binding IsSelectionLocked}">
-                <TextBlock Text="{Binding SelectionLockedText}"
-                           FontSize="{DynamicResource FontSizeSmall}"
-                           FontWeight="SemiBold"
-                           Foreground="{DynamicResource StatusAmber}" />
-              </Border>
               <Button Theme="{StaticResource DangerPillButton}"
                       Content="Clear all"
                       HorizontalAlignment="Stretch"
@@ -400,7 +410,7 @@
          code-behind scrolls the page to the top and moves the focus to Back on each open, and
          gives the focus back to the gear on close.
          ============================================================ -->
-    <ScrollViewer x:Name="SettingsPage"
+    <ScrollViewer x:Name="SettingsPage" Grid.RowSpan="2"
                   IsVisible="{Binding IsSettingsOpen}"
                   Background="{DynamicResource Surface}">
       <Border Margin="16"

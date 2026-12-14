@@ -271,6 +271,7 @@ public partial class MobileMainView : UserControl
     /// </remarks>
     private void OnAppActivated(object? sender, ActivatedEventArgs e)
     {
+        StreamView.OnAppActivated();
         if (TopLevel.GetTopLevel(this) is { } top) { ResumeRelayout.ScheduleAfterResume(top, this); }
     }
 
@@ -320,6 +321,7 @@ public partial class MobileMainView : UserControl
     {
         SaveProfileEdit();
         StreamView.IsVisible = true;
+        StreamView.RedrawPlot(force: true);
         SecondaryHost.IsVisible = false;
         SetActive(0);
     }
@@ -568,8 +570,8 @@ public partial class MobileMainView : UserControl
         });
         panel.Children.Add(new TextBlock
         {
-            Text = "This pane is temporarily unavailable — the on-device data layer "
-                 + "didn't initialize. Streaming and Device Storage are unaffected.",
+            Text = "This pane is temporarily unavailable. The app database "
+                 + "didn't open. Streaming and the DAQiFi SD card are unaffected.",
             TextWrapping = TextWrapping.Wrap,
             TextAlignment = TextAlignment.Center,
             HorizontalAlignment = HorizontalAlignment.Center,

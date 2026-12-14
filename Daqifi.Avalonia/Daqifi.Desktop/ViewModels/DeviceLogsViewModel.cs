@@ -1060,6 +1060,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                     var result = await Task.Run(() =>
                         importer.ImportFromDeviceAsync(device, file.FileName, progress, CancellationToken.None));
 
+                    outcome.RecordIncompleteData(file.FileName, result);
                     if (!result.SessionPersisted)
                     {
                         // Nothing threw, but no finished session came of it — usually an empty log,
@@ -1111,7 +1112,9 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             }
 
             await ReportImportOutcome(new ImportOutcome(
-                "Import Complete", BuildImportAllSummary(outcome), IsFailure: false));
+                outcome.PartialFiles.Count == 0 ? "Import Complete"
+                    : outcome.ImportedCount > 0 ? "Partial Import" : "Incomplete Recordings",
+                BuildImportAllSummary(outcome), IsFailure: false));
         }
         catch (Exception ex)
         {
@@ -1264,6 +1267,12 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             }
 
             // Nothing went wrong, the log held nothing to write, so it is not red (see DescribeImport).
+            if (result is { HasIncompleteData: true })
+            {
+                return new ImportOutcome("Incomplete Recording",
+                    $"{fileName} has no usable readings. No CSV was written.{DescribeIncompleteData(result)}",
+                    IsFailure: false, IsExport: true);
+            }
             var why = result is { ReadingsDropped: > 0 }
                 ? $"Every reading in {fileName} was NaN (it had no numeric value)"
                 : $"{fileName} holds no samples";
@@ -1300,13 +1309,15 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             message += $"\n\n{result.OutcomeGuidance}";
         }
 
+        message += DescribeIncompleteData(result);
         var timestampWarning = result.TimestampQuality.BuildUserWarning();
         if (timestampWarning != null)
         {
             message += $"\n\nWarning: {timestampWarning}";
         }
 
-        return new ImportOutcome("Export Complete", message, IsFailure: false, IsExport: true);
+        return new ImportOutcome(result.HasIncompleteData ? "Partial Export" : "Export Complete",
+            message, IsFailure: false, IsExport: true);
     }
 
     /// <summary>
@@ -1377,6 +1388,36 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
         var message = new StringBuilder();
         message.Append(CultureInfo.CurrentCulture, $"Imported {outcome.ImportedCount} of {outcome.TotalCount} files.");
+
+        if (outcome.PartialFiles.Count > 0)
+        {
+            message.Append("\n\nSome readings were left out. Keep these original files.");
+            foreach (var file in outcome.PartialFiles.Take(MAX_LISTED_SKIPPED_FILES))
+            {
+                message.Append(CultureInfo.CurrentCulture, $"\n  • {file.Name} — ");
+                if (file.Truncated)
+                {
+                    message.Append("incomplete final record");
+                }
+
+                if (file.Skipped > 0)
+                {
+                    if (file.Truncated)
+                    {
+                        message.Append(", ");
+                    }
+
+                    message.Append(CultureInfo.CurrentCulture,
+                        $"{file.Skipped:N0} unreadable {(file.Skipped == 1 ? "row" : "rows")}");
+                }
+            }
+
+            var remaining = outcome.PartialFiles.Count - MAX_LISTED_SKIPPED_FILES;
+            if (remaining > 0)
+            {
+                message.Append(CultureInfo.CurrentCulture, $"\n  • ...and {remaining} more. See the app log for all affected files.");
+            }
+        }
 
         if (outcome.SkippedFiles.Count > 0)
         {
@@ -1540,7 +1581,8 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             // the user with no way to tell a full log from one truncated to a handful of samples,
             // and on mobile this sentence is the ONLY confirmation an import ever produced
             // (issue #521) — the desktop head at least writes a row to its session list in view.
-            message = $"Imported {fileName} — {result.SamplesImported:N0} " +
+            var action = result.HasIncompleteData ? "Partially imported" : "Imported";
+            message = $"{action} {fileName} — {result.SamplesImported:N0} " +
                       $"{(result.SamplesImported == 1 ? "sample" : "samples")}";
 
             // Says what the count counts: one sample per channel per time point (#777).
@@ -1564,6 +1606,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             message = $"{fileName}: {result.OutcomeGuidance}";
         }
 
+        message += DescribeIncompleteData(result);
         var timestampWarning = result.TimestampQuality.BuildUserWarning();
         if (timestampWarning != null)
         {
@@ -1573,7 +1616,30 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         // Not IsFailure even when no session was persisted: nothing went wrong with the device or
         // the app, the log simply had nothing in it. Painting it red would have a card of empty
         // logs — what an interrupted recording leaves behind — read as a card of errors.
-        return new ImportOutcome("Import Complete", message, IsFailure: false);
+        var title = result.HasIncompleteData
+            ? result.SessionPersisted ? "Partial Import" : "Incomplete Recording"
+            : "Import Complete";
+        return new ImportOutcome(title, message, IsFailure: false);
+    }
+
+    private static string DescribeIncompleteData(SdCardImportResult result)
+    {
+        if (!result.HasIncompleteData)
+        {
+            return string.Empty;
+        }
+
+        var warning = result.TruncatedFinalRow
+            ? "The recording ends partway through its final set of readings. That incomplete set was left out. "
+            : string.Empty;
+        if (result.RowsSkipped > 0)
+        {
+            warning += result.RowsSkipped == 1
+                ? "1 row could not be read and was left out. "
+                : $"{result.RowsSkipped:N0} rows could not be read and were left out. ";
+        }
+
+        return $"\n\n{warning}Keep the original file.";
     }
 
     /// <summary>
@@ -1645,6 +1711,18 @@ internal sealed class ImportAllOutcome
     private readonly List<string> _skippedFiles = [];
     private readonly List<string> _skipGuidance = [];
     private readonly List<string> _notices = [];
+    private readonly List<(string Name, bool Truncated, int Skipped)> _partialFiles = [];
+
+    // Independent of whether any samples were recovered. A cut first row is also a skipped file.
+    public IReadOnlyList<(string Name, bool Truncated, int Skipped)> PartialFiles => _partialFiles;
+
+    public void RecordIncompleteData(string fileName, SdCardImportResult result)
+    {
+        if (result.HasIncompleteData)
+        {
+            _partialFiles.Add((fileName, result.TruncatedFinalRow, result.RowsSkipped));
+        }
+    }
 
     /// <summary>How many files the batch started with.</summary>
     // @port: Daqifi.Desktop.ViewModels.ImportAllOutcome.TotalCount

@@ -44,6 +44,9 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
 {
     private CancellationTokenSource? _cts;
     private Task? _scanTask;
+    private bool _scanOwnsStatus;
+    private readonly HashSet<(string Address, int Port, ulong Serial)> _staleTargets = [];
+    private bool _connecting;
     // Base type, not the concrete WiFi device: the Stream tab drives whichever
     // transport connected — a WiFi DaqifiStreamingDevice OR a USB UsbStreamingDevice
     // (both extend AbstractStreamingDevice, which carries the whole streaming API).
@@ -387,7 +390,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
 
     /// <summary>What the plot card says while the device logs to its SD card (#628).</summary>
     internal const string LoggingToDeviceDetail =
-        "The device writes every sample to its SD card. Stop the log, then download it from Logged Data, ON THE DEVICE.";
+        "The device writes every sample to its SD card. Stop the log, then download it from Logged Data, DAQiFi SD CARD.";
 
     /// <summary>
     /// The stream button turns record-red when the tap starts a recording, and while one runs.
@@ -857,7 +860,9 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             return;
         }
         Devices.Clear();
-        Status = ScanningStatus;
+        _staleTargets.Clear();
+        _scanOwnsStatus = !_connecting;
+        ReportScanStatus(ScanningStatus);
         IsScanning = true;
         AppLogger.Instance.AddBreadcrumb("ui", "Tapped Scan — discovery started (UDP 30303)");
 
@@ -883,7 +888,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
                 // before and an mDNS browse, so a board on a network that drops broadcast is still
                 // listed (#837, #333). The multicast lock above lets the mDNS replies through too.
                 using var finder = new RecentWifiDeviceFinder(createFinder(), recentDevices, createMdnsFinder());
-                finder.DeviceDiscovered += (_, e) => OnDeviceFound(e.DeviceInfo, cts);
+                finder.ReplyReceived += (_, e) => OnDeviceFound(e.DeviceInfo, cts);
                 // A sweep has a time limit (#591). It used to run until the user tapped Stop, so
                 // a scan on a network with no device never gave a result, and it kept the
                 // multicast lock (and kept broadcasting) for as long as nobody came back to stop
@@ -900,10 +905,10 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
                 {
                     if (!ReferenceEquals(_cts, cts)) { return; }
                     EndScanSweep();
-                    Status = Devices.Count == 0
-                        ? "No DAQiFi device found on this WiFi network. Make sure that the phone " +
-                          "and the device are on the same network, or connect by IP."
-                        : $"Scan finished — {CountOf(Devices.Count, "device")} found — tap one to connect.";
+                    ReportScanStatus(Devices.Count == 0
+                        ? "No DAQiFi device found on this WiFi network. Make sure that both devices " +
+                          "are on the same network, or connect by IP."
+                        : $"Scan finished — {CountOf(Devices.Count, "device")} found — tap one to connect.");
                     AppLogger.Instance.AddBreadcrumb(
                         "discovery", $"Discovery reached its time limit — {Devices.Count} device(s) found");
                 });
@@ -919,7 +924,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
                     // connect or the app going to the background) has said why, and its fault
                     // must not overwrite that (#591 review).
                     if (!ReferenceEquals(_cts, cts)) { return; }
-                    Status = $"Scan failed: {ex.Message}";
+                    ReportScanStatus($"Scan failed: {ex.Message}");
                     // The sweep is over and the scope already released by the time this runs,
                     // so the button must stop offering to stop it — otherwise the next tap
                     // lands on the stop branch above and the user has to tap Scan twice to
@@ -956,9 +961,9 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     {
         if (!IsScanning) { return; }
         EndScanSweep();
-        Status = Devices.Count == 0
+        ReportScanStatus(Devices.Count == 0
             ? "Scan stopped — the app went to the background. Tap Scan to search again."
-            : $"Scan stopped — the app went to the background. {CountOf(Devices.Count, "device")} found — tap one to connect.";
+            : $"Scan stopped — the app went to the background. {CountOf(Devices.Count, "device")} found — tap one to connect.");
         AppLogger.Instance.AddBreadcrumb(
             "discovery", $"Discovery stopped — app in background, {Devices.Count} device(s) found");
     }
@@ -966,9 +971,9 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     private void StopScan()
     {
         EndScanSweep();
-        Status = Devices.Count == 0
+        ReportScanStatus(Devices.Count == 0
             ? "Scan stopped — no devices found."
-            : $"Scan stopped — {CountOf(Devices.Count, "device")}.";
+            : $"Scan stopped — {CountOf(Devices.Count, "device")}.");
         AppLogger.Instance.AddBreadcrumb("discovery", $"Discovery stopped — {Devices.Count} device(s) found");
     }
 
@@ -1018,15 +1023,92 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         PostToUiThread(() =>
         {
             if (!ReferenceEquals(_cts, sweep)) { return; }
-            var key = device.IpAddress.ToString();
-            if (Devices.Any(d => d.Key == key)) { return; }
-            Devices.Add(new MobileDeviceItem(this, device, key));
-            Status = $"{CountOf(Devices.Count, "device")} found — tap one to connect.";
+            RefreshDiscoveryRow(device);
         });
     }
 
-    [RelayCommand]
-    private Task ManualConnect()
+    // One board can change addresses between passes, or another board can take its
+    // address. Resolve both before updating the list, on the UI thread (#1097, #1098).
+    internal void RefreshDiscoveryRow(IDeviceInfo reply)
+    {
+        if (reply.IpAddress is not { } ip) { return; }
+        var key = ip.ToString();
+        // Do not let a sparse repeat of a refused target silently bypass its serial check.
+        // Another serial or a new TCP port can still be selected and verified normally.
+        var serial = WifiIdentity.Serial(reply.SerialNumber);
+        if (_staleTargets.Any(t => t.Address == key && t.Port == reply.Port
+            && (serial == null || t.Serial == serial))) { return; }
+
+        var atAddress = Devices.FirstOrDefault(d => d.Key == key);
+        var same = Devices.FirstOrDefault(d => WifiIdentity.SameBoard(d.Device, reply) == true);
+        if (same != null && atAddress != null && !ReferenceEquals(same, atAddress))
+        {
+            Devices.Remove(atAddress);
+        }
+
+        var row = same ?? atAddress;
+        if (row == null)
+        {
+            Devices.Add(new MobileDeviceItem(this, reply, key));
+        }
+        else
+        {
+            // A different serial at a reused IP gets a clean row. Do not inherit the
+            // previous board's name, serial, capabilities or MAC.
+            var next = WifiIdentity.SameBoard(row.Device, reply) == false
+                ? reply : WifiIdentity.Refresh(row.Device, reply);
+            if (WifiIdentity.SameTarget(next, row.Device)) { return; }
+            Devices[Devices.IndexOf(row)] = new MobileDeviceItem(this, next, key);
+        }
+        ReportScanStatus($"{CountOf(Devices.Count, "device")} found — tap one to connect.");
+    }
+
+    // Discovery keeps updating the list after a failed connect (#359). Only a fresh scan
+    // can take the status line back from the connection attempt or its result (#1087).
+    private void ReportScanStatus(string message)
+    {
+        if (_scanOwnsStatus) { Status = message; }
+    }
+
+    internal bool CanConnect => !_disposed && !_connecting && !IsConnected;
+
+    partial void OnIsConnectedChanged(bool value) => NotifyConnectCommands();
+
+    private void NotifyConnectCommands()
+    {
+        ManualConnectCommand.NotifyCanExecuteChanged();
+        ConnectUsbCommand.NotifyCanExecuteChanged();
+        foreach (var item in Devices) { item.ConnectCommand.NotifyCanExecuteChanged(); }
+    }
+
+    // The UI thread enters here before the first await, including the wait for a previous
+    // close. AsyncRelayCommand only gates its own button and ExecuteAsync can bypass
+    // CanExecute. Starting two opens lets a slow result replace a recording device (#1088).
+    private async Task RunConnectAsync(Func<Task> connect)
+    {
+        if (!CanConnect) { return; }
+        _connecting = true;
+        _scanOwnsStatus = false;
+        try
+        {
+            NotifyConnectCommands();
+            await connect();
+        }
+        catch (OperationCanceledException)
+        {
+            Status = "Connection cancelled.";
+        }
+        finally
+        {
+            _connecting = false;
+            NotifyConnectCommands();
+        }
+    }
+
+    [RelayCommand(CanExecute = nameof(CanConnect))]
+    private Task ManualConnect() => RunConnectAsync(ConnectByIpAsync);
+
+    private Task ConnectByIpAsync()
     {
         // TryParse also accepts shorthand and octal IPv4 (#1051). Require the dotted
         // decimal form for IPv4, while allowing equivalent spellings of IPv6.
@@ -1069,8 +1151,10 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     private void OnUsbAvailabilityChanged(object? sender, EventArgs e) =>
         OnPropertyChanged(nameof(IsUsbAvailable));
 
-    [RelayCommand]
-    private async Task ConnectUsb()
+    [RelayCommand(CanExecute = nameof(CanConnect))]
+    private Task ConnectUsb() => RunConnectAsync(ConnectUsbAsync);
+
+    private async Task ConnectUsbAsync()
     {
         Status = "Connecting via USB…";
         AppLogger.Instance.AddBreadcrumb("ui", "Tapped Connect via USB");
@@ -1093,11 +1177,22 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     }
 
     internal Task ConnectAsync(MobileDeviceItem item) =>
-        ConnectCoreAsync(
+        RunConnectAsync(() => ConnectCoreAsync(
             $"{item.Name} ({item.Ip})",
             item.Ip,
             () => new DaqifiStreamingDevice(item.Device),
-            ScanToReconnect);
+            ScanToReconnect));
+
+    internal void RejectStaleTarget(string endpoint, int port, WifiIdentityException mismatch)
+    {
+        // A newer reply may already have replaced the stale row during the
+        // connect. Keep that row and ignore old announcements until a new scan.
+        _staleTargets.Add((endpoint, port, mismatch.Expected));
+        var stale = Devices.FirstOrDefault(d => d.Key == endpoint && d.Device.Port == port
+            && WifiIdentity.Serial(d.Device.SerialNumber) == mismatch.Expected);
+        if (stale != null) { Devices.Remove(stale); }
+        Status = $"{mismatch.Message} Scan again and select your device.";
+    }
 
     private async Task ConnectCoreAsync(
         string label, string endpoint, Func<DaqifiStreamingDevice> factory, string reconnectHint)
@@ -1122,6 +1217,10 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
                 AdoptConnectedDevice(device);
                 _reconnectHint = reconnectHint;
             }
+            else if (device.LastConnectError is WifiIdentityException mismatch)
+            {
+                RejectStaleTarget(endpoint, device.Port, mismatch);
+            }
             else
             {
                 // The reason, not "see device log": the phone has no log screen, and DEVICE LOGS
@@ -1130,7 +1229,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
                 AppLogger.Instance.AddBreadcrumb(
                     "device", $"Connect refused by {label}: {reason}", BreadcrumbLevel.Warning);
                 Status = $"Could not connect to {label} — {reason}. " +
-                         "Make sure that the phone and the device are on the same WiFi network.";
+                         "Make sure that both devices are on the same WiFi network.";
             }
         }
         catch (Exception ex)
@@ -1783,7 +1882,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         // DEVICE LOGS lists the card again, so the new log shows (#780).
         StreamingStopped?.Invoke();
         Status = failure == null
-            ? "Logging stopped. To get the log, open Logged Data, ON THE DEVICE."
+            ? "Logging stopped. To get the log, open Logged Data, DAQiFi SD CARD."
             : $"Logging stopped, with an error: {failure}";
     }
 
@@ -2049,7 +2148,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         RecordingOutcome = result switch
         {
             { IsSaved: true } =>
-                $"{result.SessionName} saved: {result.CommittedSamples:N0} samples. To see it, open Logged Data, ON THIS PHONE.",
+                $"{result.SessionName} saved: {result.CommittedSamples:N0} samples. To see it, open Logged Data, IN THIS APP.",
             { Problem: { } problem } =>
                 $"The recording could not be confirmed as saved: {problem}.",
             _ => "No samples arrived, so no session was saved.",
@@ -2149,7 +2248,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
                 var ticks = sample.TimestampTicks;
                 var start = Interlocked.CompareExchange(ref origin, ticks, long.MinValue);
                 if (start == long.MinValue) { start = ticks; }
-                series.Append(sample.Value, TimeSpan.FromTicks(ticks - start).TotalSeconds);
+                series.Append(sample.Value, TimeSpan.FromTicks(ticks - start).TotalSeconds, sample.IsScaled);
             };
             _sampleHandler = (_, _) =>
             {
@@ -2770,7 +2869,9 @@ public partial class MobileDeviceItem : ObservableObject
     /// <summary>The host name from the discovery reply, or a placeholder when it sent none.</summary>
     private string HostName => string.IsNullOrWhiteSpace(Device.Name) ? "DAQiFi Device" : Device.Name;
 
-    [RelayCommand]
+    private bool CanConnect => _owner.CanConnect;
+
+    [RelayCommand(CanExecute = nameof(CanConnect))]
     private Task Connect() => _owner.ConnectAsync(this);
 }
 
