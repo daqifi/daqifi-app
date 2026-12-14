@@ -16,6 +16,6 @@
              Pinning it false keeps the vendored source a minimal diff from upstream master,
              matching what the app library itself does (Daqifi.Avalonia.csproj). -->
         <AvaloniaUseCompiledBindingsByDefault>false</AvaloniaUseCompiledBindingsByDefault>
-        <OxyPlotCoreVersion>2.2.0</OxyPlotCoreVersion>
+        <OxyPlotCoreVersion>2.2.1</OxyPlotCoreVersion>
     </PropertyGroup>
 </Project>
