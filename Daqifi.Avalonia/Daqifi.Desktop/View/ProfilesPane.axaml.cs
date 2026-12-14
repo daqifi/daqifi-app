@@ -5,6 +5,10 @@
 
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Daqifi.Desktop.ViewModels;
 
 namespace Daqifi.Desktop.View;
@@ -22,6 +26,67 @@ public partial class ProfilesPane : UserControl
     public ProfilesPane()
     {
         InitializeComponent();
+        AddHandler(KeyDownEvent, OnOverlayKeyDown, RoutingStrategies.Tunnel);
+        TrackOverlayFocus(ProfileDrawer, () => DrawerName);
+        TrackOverlayFocus(ProfileConfirmation, () => ProfileCancel);
+    }
+
+    private TextBox DrawerName => EditProfileName.IsEffectivelyVisible ? EditProfileName : CreateProfileName;
+
+    private void OnOverlayKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Escape || DataContext is not ProfilesPaneViewModel vm) { return; }
+
+        if (vm.ConfirmOverlay.IsOpen) { vm.ConfirmOverlay.NegativeCommand.Execute(null); }
+        else if (vm.IsDrawerOpen) { vm.CloseDrawerCommand.Execute(null); }
+        else { return; }
+        e.Handled = true;
+    }
+
+    // Enter on the gear must not leave keyboard focus (and its focus ring) on the tile
+    // underneath the drawer. A nested confirmation returns to the drawer on Cancel.
+    private void TrackOverlayFocus(Grid overlay, Func<Control> initialFocus)
+    {
+        Control? previous = null;
+        overlay.PropertyChanged += (_, e) =>
+        {
+            if (e.Property != IsVisibleProperty || !IsLoaded) { return; }
+            var opening = overlay.IsVisible;
+            var restore = previous;
+            previous = opening ? TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() as Control : null;
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (!IsEffectivelyVisible || opening != overlay.IsVisible
+                    || (overlay == ProfileDrawer && ProfileConfirmation.IsVisible)) { return; }
+                if (opening)
+                {
+                    var target = initialFocus();
+                    target.Focus();
+                    // Show the distinguishing suffix of a long name without changing the edit.
+                    if (target is TextBox box) { box.CaretIndex = box.Text?.Length ?? 0; }
+                }
+                else
+                {
+                    RestoreFocus(restore);
+                }
+            }, DispatcherPriority.Loaded);
+        };
+    }
+
+    private void RestoreFocus(Control? previous)
+    {
+        if (previous is { IsEffectivelyVisible: true, IsEffectivelyEnabled: true }
+            && previous.IsAttachedToVisualTree()
+            && (!ProfileDrawer.IsVisible || ProfileDrawer.IsVisualAncestorOf(previous))
+            && previous.Focus(NavigationMethod.Tab))
+        {
+            return;
+        }
+
+        // A confirmed delete removes the original gear. Creating the first profile or
+        // deleting the last swaps which Add button is present.
+        if (ProfileDrawer.IsVisible) { DrawerName.Focus(NavigationMethod.Tab); }
+        else { (AddProfileButton.IsEffectivelyVisible ? AddProfileButton : AddProfileButtonEmpty).Focus(NavigationMethod.Tab); }
     }
 
     // On attach, not on Loaded as upstream does: Loaded runs below Render, so the pane was

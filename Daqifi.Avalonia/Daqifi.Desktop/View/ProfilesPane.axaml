@@ -267,6 +267,7 @@
                                  in a transparent command Button -->
                             <Button Theme="{StaticResource TransparentButtonStyle}"
                                     Margin="0,0,0,8"
+                                    AutomationProperties.Name="{Binding Name}"
                                     Command="{Binding $parent[UserControl].DataContext.ActivateProfileCommand}"
                                     CommandParameter="{Binding}">
                                 <Border Classes="profileTile"
@@ -288,18 +289,21 @@
 
                                             <StackPanel Grid.Column="0" VerticalAlignment="Center">
                                                 <!-- Status dot + name -->
-                                                <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                                <Grid ColumnDefinitions="Auto,*" Margin="0,0,8,4">
                                                     <Ellipse Width="6" Height="6"
                                                              Classes="statusDot"
                                                              Classes.active="{Binding IsProfileActive}"
                                                              VerticalAlignment="Center"
                                                              Margin="0,0,8,0"/>
-                                                    <TextBlock Text="{Binding Name}"
+                                                    <TextBlock Grid.Column="1" Text="{Binding Name}"
+                                                               TextWrapping="Wrap" MaxLines="2"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               ToolTip.Tip="{Binding Name}"
                                                                Foreground="{DynamicResource TextPrimary}"
                                                                FontFamily="Consolas"
                                                                FontSize="16" FontWeight="Medium"
                                                                VerticalAlignment="Center"/>
-                                                </StackPanel>
+                                                </Grid>
 
                                                 <!-- Date: short date and time, no seconds (#827) -->
                                                 <TextBlock Text="{Binding CreatedOn, Converter={x:Static conv:ProfileRowConverters.CreatedOn}}"
@@ -315,11 +319,11 @@
                                             </StackPanel>
 
                                             <!-- Gear button (opens drawer in edit mode) -->
-                                            <Button AutomationProperties.Name="Profile settings" Grid.Column="1"
+                                            <Button AutomationProperties.Name="{Binding Name, StringFormat='Profile settings for {0}'}" Grid.Column="1"
                                                     Width="28" Height="28"
                                                     Theme="{StaticResource RoundIconButton}"
                                                     Cursor="Hand"
-                                                    ToolTip.Tip="Profile settings"
+                                                    ToolTip.Tip="{Binding Name, StringFormat='Profile settings for {0}'}"
                                                     AutomationProperties.AutomationId="ProfileSettingsButton"
                                                     VerticalAlignment="Center"
                                                     Command="{Binding $parent[UserControl].DataContext.OpenEditDrawerCommand}"
@@ -381,7 +385,7 @@
                                    VerticalAlignment="Center"
                                    Margin="12,0,0,0"/>
                     </StackPanel>
-                    <Button Grid.Column="1"
+                    <Button x:Name="AddProfileButton" Grid.Column="1"
                             Theme="{StaticResource PillButton}"
                             Content="+ ADD PROFILE"
                             AutomationProperties.AutomationId="AddProfileButton"
@@ -410,7 +414,7 @@
                 <TextBlock Text="Profiles capture your device and channel configuration so you can restore it later."
                            Classes="emptyBody"
                            Margin="0,0,0,28"/>
-                <Button Content="+ ADD PROFILE"
+                <Button x:Name="AddProfileButtonEmpty" Content="+ ADD PROFILE"
                         Theme="{StaticResource AccentPillButton}"
                         HorizontalAlignment="Center"
                         AutomationProperties.AutomationId="AddProfileButtonEmpty"
@@ -448,12 +452,13 @@
         </Grid>
 
         <!-- ========== SETTINGS DRAWER (over both states) ========== -->
-        <Grid IsVisible="{Binding IsDrawerOpen, FallbackValue=False}"
+        <Grid x:Name="ProfileDrawer" KeyboardNavigation.TabNavigation="Cycle"
+              IsVisible="{Binding IsDrawerOpen, FallbackValue=False}"
               ZIndex="10"
               ColumnDefinitions="*,380">
 
             <!-- Scrim -->
-            <Button AutomationProperties.AccessibilityView="Raw" Grid.Column="0"
+            <Button Focusable="False" AutomationProperties.AccessibilityView="Raw" Grid.Column="0"
                     Theme="{StaticResource TransparentButtonStyle}"
                     Command="{Binding CloseDrawerCommand}">
                 <Rectangle Fill="#A0000000"/>
@@ -488,6 +493,10 @@
                             </Panel>
                             <Panel>
                                 <TextBlock Text="{Binding SelectedProfile.Name}"
+                                           TextWrapping="Wrap" MaxLines="2"
+                                           TextTrimming="CharacterEllipsis"
+                                           ToolTip.Tip="{Binding SelectedProfile.Name}"
+                                           AutomationProperties.Name="{Binding SelectedProfile.Name}"
                                            FontFamily="Consolas"
                                            FontSize="18" FontWeight="Medium"
                                            Foreground="{DynamicResource TextPrimary}"
@@ -539,7 +548,7 @@
                                 <TextBlock Text="NAME"
                                            Classes="sectionLabel"
                                            Margin="0,8,0,8"/>
-                                <TextBox Theme="{StaticResource DrawerTextBox}"
+                                <TextBox x:Name="EditProfileName" Theme="{StaticResource DrawerTextBox}"
                                          AutomationProperties.Name="Profile name"
                                          Text="{Binding SelectedProfile.Name}"/>
 
@@ -695,7 +704,7 @@
                                 <TextBlock Text="NAME"
                                            Classes="sectionLabel"
                                            Margin="0,8,0,8"/>
-                                <TextBox Theme="{StaticResource DrawerTextBox}"
+                                <TextBox x:Name="CreateProfileName" Theme="{StaticResource DrawerTextBox}"
                                          AutomationProperties.AutomationId="NewProfileNameInput"
                                          AutomationProperties.Name="Profile name"
                                          Text="{Binding NewProfileName}"/>
@@ -847,10 +856,11 @@
         </Grid>
 
         <!-- ========== CONFIRM DIALOG (over everything) ========== -->
-        <Grid IsVisible="{Binding ConfirmOverlay.IsOpen, FallbackValue=False}"
+        <Grid x:Name="ProfileConfirmation" KeyboardNavigation.TabNavigation="Cycle"
+              IsVisible="{Binding ConfirmOverlay.IsOpen, FallbackValue=False}"
               ZIndex="20">
             <!-- Scrim. Click = cancel (same pattern as the drawer). -->
-            <Button AutomationProperties.AccessibilityView="Raw" Theme="{StaticResource TransparentButtonStyle}"
+            <Button Focusable="False" AutomationProperties.AccessibilityView="Raw" Theme="{StaticResource TransparentButtonStyle}"
                     Command="{Binding ConfirmOverlay.NegativeCommand}">
                 <Rectangle Fill="#A0000000"/>
             </Button>
@@ -876,7 +886,7 @@
                                Margin="0,10,0,20"/>
                     <StackPanel Orientation="Horizontal"
                                 HorizontalAlignment="Right">
-                        <Button Content="CANCEL"
+                        <Button x:Name="ProfileCancel" Content="CANCEL"
                                 Theme="{StaticResource PillButton}"
                                 Command="{Binding ConfirmOverlay.NegativeCommand}"/>
                         <!-- Affirmative is one of two styles depending on whether the
