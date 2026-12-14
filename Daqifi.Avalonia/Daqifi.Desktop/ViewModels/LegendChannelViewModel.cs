@@ -1,4 +1,6 @@
 using System.ComponentModel;
+using Avalonia.Collections;
+using Daqifi.Desktop.Logger;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Device;
@@ -52,6 +54,20 @@ public sealed class LegendChannelViewModel : ObservableObject, IDisposable
 
     /// <summary>The channel this row shows.</summary>
     public IChannel Channel { get; }
+
+    private AvaloniaList<double>? _traceDashes;
+    public AvaloniaList<double>? TraceDashes => _traceDashes;
+
+    internal void RefreshTraceStyle(PlotLogger plotter)
+    {
+        AvaloniaList<double>? dashes;
+        lock (plotter.PlotModel.SyncRoot)
+        {
+            plotter.LoggedChannels.TryGetValue((Channel.DeviceSerialNo, Channel.RecordedName), out var line);
+            dashes = TraceStyles.LegendDashes(line);
+        }
+        SetProperty(ref _traceDashes, dashes, nameof(TraceDashes));
+    }
 
     /// <summary>
     /// The short name of the channel's device (<see cref="IStreamingDevice.ShortLabel"/>), or null

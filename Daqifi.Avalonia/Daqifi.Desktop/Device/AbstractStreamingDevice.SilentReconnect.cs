@@ -25,6 +25,10 @@ namespace Daqifi.Desktop.Device;
 // Downstream-only: no upstream counterpart.
 public abstract partial class AbstractStreamingDevice
 {
+    // Protect only admission, never an I/O wait. Core can switch to text mode several
+    // times during a listing, including after the stream start would otherwise return.
+    private readonly Lock _sdAndStreamGate = new();
+    private DeviceMode? _startingCapture;
     private int _sdOperationsInFlight;
     private int _silentReconnectPending;
 
@@ -49,6 +53,9 @@ public abstract partial class AbstractStreamingDevice
         {
             Enabled = true,
             MaximumAttempts = 1,
+            // Different APs can use the same address. Core checks identity before
+            // reinitializing, even on this path that never re-enters Connect (#1097).
+            RequireSameIdentity = true,
             ResumeStreaming = false
         };
     }
@@ -62,8 +69,12 @@ public abstract partial class AbstractStreamingDevice
     /// </summary>
     private SdOperationScope TrackSdOperation()
     {
-        Interlocked.Increment(ref _sdOperationsInFlight);
-        return new SdOperationScope(this);
+        lock (_sdAndStreamGate)
+        {
+            EnsureSdOperationsQuiesced();
+            Interlocked.Increment(ref _sdOperationsInFlight);
+            return new SdOperationScope(this);
+        }
     }
 
     private sealed class SdOperationScope(AbstractStreamingDevice device) : IDisposable

@@ -69,7 +69,37 @@ public class WifiSilentReconnectTests
             var options = device.Core.ReconnectOptions;
             Assert.True(options.Enabled);
             Assert.Equal(1, options.MaximumAttempts);
+            Assert.True(options.RequireSameIdentity);
             Assert.False(options.ResumeStreaming);
+        }
+        finally
+        {
+            device.Disconnect();
+        }
+    }
+
+    [Theory]
+    [InlineData(456)]
+    [InlineData(0)]
+    public async Task A_quiet_reconnect_that_cannot_confirm_the_board_only_queries_and_reports_the_loss(int serial)
+    {
+        var status = BoardStatus();
+        var transport = ScriptedReplyTransport.Board(status);
+        var device = new ScriptedWifiDevice(transport);
+        var lost = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        device.ConnectionLost += (_, _) => lost.TrySetResult();
+        try
+        {
+            Assert.True(device.Connect(), device.LastConnectError?.ToString());
+            var initialCommands = transport.Commands.Count;
+            // The transport serializes this status afresh on each query. The next
+            // connection to this endpoint will reach a different or unidentified board.
+            status.DeviceSn = (ulong)serial;
+            transport.Disconnect();
+            await lost.Task.WaitAsync(HangCeiling);
+            var replacementCommands = transport.Commands.Skip(initialCommands).ToArray();
+            Assert.NotEmpty(replacementCommands);
+            Assert.All(replacementCommands, command => Assert.Equal(StatusQuery, command));
         }
         finally
         {
@@ -205,6 +235,7 @@ public class WifiSilentReconnectTests
     private static DaqifiOutMessage BoardStatus() => new()
     {
         DevicePn = "Nq1",
+        DeviceSn = 123,
         DeviceFwRev = "3.4.0",
         AnalogInPortNum = 16,
         AnalogInRes = 4095,

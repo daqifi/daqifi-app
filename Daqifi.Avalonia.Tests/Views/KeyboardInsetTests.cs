@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Xml.Linq;
 using Avalonia;
+using Avalonia.Input;
+using Daqifi.Avalonia.Views;
 using Daqifi.Avalonia.Views.Mobile;
 using Xunit;
 
@@ -67,6 +69,20 @@ public sealed class KeyboardInsetTests
         Assert.Contains("BringIntoView()", code, StringComparison.Ordinal);
     }
 
+    // #1052: rotating with the keyboard already open need not raise another StateChanged.
+    // Watch the slot independent of the child that has the previous keyboard margin.
+    [Fact]
+    public void Rotation_reads_the_current_keyboard_bounds_after_the_navigation_moves()
+    {
+        var code = BindingFacts.CodeOnly(BindingFacts.Source(MainView));
+        Assert.Contains("ContentSlot.SizeChanged += (_, _) => RefreshKeyboardInset()", code, StringComparison.Ordinal);
+        Assert.Contains("ContentSlot.TranslatePoint(", code, StringComparison.Ordinal);
+        Assert.Contains("SafeAreaChanged += OnSafeAreaChanged", code, StringComparison.Ordinal);
+        Assert.Contains("SafeAreaChanged -= OnSafeAreaChanged", code, StringComparison.Ordinal);
+        Assert.Contains("pane.OccludedRect", code, StringComparison.Ordinal);
+        Assert.Contains("ContentArea.Margin = default", code, StringComparison.Ordinal);
+    }
+
     /// <summary>
     /// The address box must open the number pad that has the dot, and the port box a digit pad.
     /// The default letter keyboard made the user change pages for every digit.
@@ -77,6 +93,30 @@ public sealed class KeyboardInsetTests
         var view = BindingFacts.Source(ShellView);
         Assert.Matches(@"Text=""\{Binding ManualIp\}""\s+TextInputOptions\.ContentType=""Number""", view);
         Assert.Matches(@"Text=""\{Binding ManualPort\}""\s+TextInputOptions\.ContentType=""Digits""", view);
+    }
+
+    // #1096. The iOS number pad can send a comma. Only the address box translates
+    // a single keystroke, before the text box edits the selection and moves the caret.
+    [Theory]
+    [InlineData(",", ".")]
+    [InlineData(".", ".")]
+    [InlineData("7", "7")]
+    [InlineData("127,0,0,1", "127,0,0,1")]
+    [InlineData("127.0.0.010", "127.0.0.010")]
+    [InlineData("::1", "::1")]
+    public void Only_a_single_decimal_comma_is_translated(string input, string expected)
+    {
+        var key = new TextInputEventArgs { Text = input };
+        MobileShellView.OnAddressTextInput(null, key);
+        Assert.Equal(expected, key.Text);
+        Assert.False(key.Handled);
+    }
+
+    [Fact]
+    public void Only_the_iOS_address_box_intercepts_the_decimal_key_before_insertion()
+    {
+        var code = BindingFacts.Source(ShellCode);
+        Assert.Matches(@"if \(OperatingSystem\.IsIOS\(\)\)\s*\{[^}]*ManualIpBox\.AddHandler\(TextInputEvent, OnAddressTextInput, RoutingStrategies\.Tunnel\);", code);
     }
 
     // ---- #783: the IP row stays in reach, and the keyboard can be closed ----------------------
@@ -149,13 +189,13 @@ public sealed class KeyboardInsetTests
     }
 
     /// <summary>
-    /// With no device, the status must keep the height of three lines. The plot card takes the
+    /// With no device, the status must keep the height of four lines. The plot card takes the
     /// height that is left, so a status that changed between one and three lines moved the IP row,
     /// and a tap aimed at the box missed it. The capture harness measures the row itself
     /// (<c>ip-row-holds-still</c>); this guards the markup that makes it hold.
     /// </summary>
     [Fact]
-    public void Without_a_device_the_status_keeps_a_three_line_height()
+    public void Without_a_device_the_status_keeps_a_four_line_height()
     {
         var status = Assert.Single(ShellElements(), e => (string?)e.Attribute("Text") == "{Binding Status}");
         Assert.Contains("status", ((string?)status.Attribute("Classes"))?.Split(' ') ?? []);
@@ -173,7 +213,7 @@ public sealed class KeyboardInsetTests
             .Descendants().Where(e => e.Name.LocalName == "Double")
             .ToDictionary(e => e.Attributes().Single(a => a.Name.LocalName == "Key").Value,
                           e => double.Parse(e.Value, CultureInfo.InvariantCulture));
-        Assert.Equal(3 * tokens["LineHeightLabel"], tokens["MinHeightStatus"]);
+        Assert.Equal(4 * tokens["LineHeightLabel"], tokens["MinHeightStatus"]);
     }
 
     /// <summary>

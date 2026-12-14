@@ -88,6 +88,14 @@ public sealed class RecentWifiDeviceFinder : IDeviceFinder
     /// <inheritdoc />
     public event EventHandler<DeviceDiscoveredEventArgs>? DeviceDiscovered;
 
+    /// <summary>
+    /// Every usable reply in arrival order. The mobile list reconciles identities across
+    /// passes and needs later replies even within one pass, e.g. a sparse mDNS record
+    /// followed by the same board's UDP serial and MAC (#1098). Other callers still get
+    /// one DeviceDiscovered announcement per board.
+    /// </summary>
+    internal event EventHandler<DeviceDiscoveredEventArgs>? ReplyReceived;
+
     /// <inheritdoc />
     public event EventHandler? DiscoveryCompleted;
 
@@ -231,6 +239,7 @@ public sealed class RecentWifiDeviceFinder : IDeviceFinder
 
         lock (_announced)
         {
+            ReplyReceived?.Invoke(this, new DeviceDiscoveredEventArgs(device));
             if (_announced.Any(earlier => SameDevice(earlier, device)))
             {
                 return;

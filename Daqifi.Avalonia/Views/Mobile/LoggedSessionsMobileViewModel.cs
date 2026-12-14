@@ -620,11 +620,11 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             var repo = Repo();
             if (repo is null)
             {
-                ViewerStatus = "Logged data isn't available on this device.";
+                ViewerStatus = "Logged data isn't available in this app.";
                 return;
             }
 
-            var built = await Task.Run(() => BuildSessionPlot(repo, session.ID, cts.Token), cts.Token);
+            var built = await Task.Run(() => BuildSessionPlot(repo, session, cts.Token), cts.Token);
             // Marshal the plot-model + legend assignment onto the UI thread: SessionPlotModel is
             // bound to the PlotView and ViewerChannels to the legend, and the await may not resume
             // on the UI thread.
@@ -696,13 +696,16 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     /// series per channel from a session's samples, plus the matching legend chips. Runs entirely on
     /// a background thread — the OxyPlot objects are unattached POCOs until assigned to the bound
     /// property. Returns null for a session that yields no plottable channel. </summary>
-    private (PlotModel model, List<ViewerChannel> channels)? BuildSessionPlot(SessionDataRepository repo, int sessionId, CancellationToken ct)
+    internal (PlotModel model, List<ViewerChannel> channels)? BuildSessionPlot(
+        SessionDataRepository repo, LoggingSession session, CancellationToken ct)
     {
+        var sessionId = session.ID;
         var initial = repo.LoadInitialSession(sessionId);
         ct.ThrowIfCancellationRequested();
         if (initial.IsEmpty) { return null; }
 
         var points = initial.Points;
+        SessionDataRepository.SeekCoverage? coverage = null;
         // The Phase-1 initial batch is capped and only covers the START of a large session, so for
         // sessions past the cap pull a uniformly-sampled full-range view instead (same two-phase
         // strategy the desktop uses). Keep the initial batch if the full-range load found nothing.
@@ -716,7 +719,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
                 seeded[(channel.DeviceSerialNo, channel.ChannelName)] = new List<DataPoint>();
             }
 
-            var firstTime = repo.LoadSampledData(sessionId, initial.Channels.Count, seeded);
+            var firstTime = repo.LoadSampledData(sessionId, initial.Channels.Count, seeded, out coverage);
             if (firstTime is not null && seeded.Values.Any(p => p.Count > 0))
             {
                 points = seeded;
@@ -736,9 +739,13 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         }
 
         ct.ThrowIfCancellationRequested();
+        var gaps = LoggedPlotGaps.Find(points, repo.LoadSessionDeviceFrequency(sessionId), coverage);
         var factory = new PlotModelFactory();
         var model = factory.CreateMainPlotModel();
         var legend = new List<ViewerChannel>();
+        var recorded = repo.LoadRecordedChannels(sessionId);
+        var analogUnit = session.AnalogValuesAreRawCounts ? DatabaseLogger.RAW_COUNTS_STATS_UNIT : null;
+        var unknownAnalogUnit = false;
         foreach (var channel in initial.Channels)
         {
             if (!points.TryGetValue((channel.DeviceSerialNo, channel.ChannelName), out var channelPoints)
@@ -751,11 +758,14 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             // still gets the correct Analog/Digital Y axis + colour from the channel.
             var (series, _) = factory.CreateChannelSeries(
                 channel.ChannelName, channel.DeviceSerialNo, channel.Type, channel.Color, model, null);
-            series.ItemsSource = channelPoints;
+            series.ItemsSource = gaps.Apply((channel.DeviceSerialNo, channel.ChannelName), channelPoints);
+            unknownAnalogUnit |= series.YAxisKey == PlotModelFactory.ANALOG_AXIS_KEY
+                && channel.RecordedUnit(recorded, analogUnit) is null;
             model.Series.Add(series);
             legend.Add(new ViewerChannel(channel.ChannelName, channel.Color));
         }
 
+        PlotModelFactory.LabelAnalogAxis(model, session.AnalogValuesAreRawCounts, unknownAnalogUnit);
         PlotModelFactory.ShowDigitalAxisOnlyWhenUsed(model);
         return model.Series.Count == 0 ? null : (model, legend);
     }
@@ -787,7 +797,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         if (RefusedWhileLogging()) { return; }
 
         var repo = Repo();
-        if (repo is null) { StatusMessage = "Delete isn't available on this device."; return; }
+        if (repo is null) { StatusMessage = "Delete isn't available in this app."; return; }
 
         IsBusy = true;
         BusyMessage = "Deleting…";
@@ -877,7 +887,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         }
 
         var repo = Repo();
-        if (repo is null) { StatusMessage = "Delete isn't available on this device."; return; }
+        if (repo is null) { StatusMessage = "Delete isn't available in this app."; return; }
 
         IsBusy = true;
         BusyMessage = "Deleting…";

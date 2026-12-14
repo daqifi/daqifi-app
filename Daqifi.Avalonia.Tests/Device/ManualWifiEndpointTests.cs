@@ -58,8 +58,27 @@ public class ManualWifiEndpointTests
         Assert.Equal("::1", device.IpAddress);
     }
 
+    [Theory]
+    [InlineData("0.0.0.0")]
+    [InlineData("255.255.255.255")]
+    [InlineData("127.0.0.10")]
+    public async Task Dotted_decimal_addresses_keep_their_entered_value(string input)
+    {
+        var device = await DaqifiStreamingDevice.CreateForManualEndpointAsync(input, "Manual IP Device");
+        Assert.NotNull(device);
+        Assert.Equal(input, device.IpAddress);
+    }
+
+    [Fact]
+    public async Task A_host_name_still_resolves()
+    {
+        var device = await DaqifiStreamingDevice.CreateForManualEndpointAsync("localhost", "Manual IP Device");
+        Assert.NotNull(device);
+        Assert.True(System.Net.IPAddress.IsLoopback(System.Net.IPAddress.Parse(device.IpAddress)));
+    }
+
     /// <summary>
-    /// The dialog still shows "is not a valid IP address or host name" for a syntactically invalid
+    /// The dialog shows inline guidance for a syntactically invalid
     /// endpoint, so the factory has to keep throwing <see cref="ArgumentException"/> rather than
     /// returning null — the two produce different messages.
     /// </summary>

@@ -713,8 +713,8 @@ internal static partial class HeadlessBench
         // instance that pane binds (LoggedDataPanePrototype.axaml) and RefreshFilesCommand is its
         // REFRESH button. It runs here, after the stream has stopped, because the app refuses SD
         // file access while the device is streaming or logging to its card
-        // (SdOperationBlockedException -> SdCardState.Busy). Selecting a device fires a refresh of
-        // its own, so wait for the command to come free rather than racing it: a second
+        // (SdOperationBlockedException -> SdCardState.Busy). The visible pane can refresh on
+        // selection, so wait for the command to come free rather than racing it: a second
         // ExecuteAsync while the first is in flight is dropped, and this row would then be
         // asserting on the earlier listing without saying so.
         var logs = shell.DeviceLogsViewModel;
@@ -1829,16 +1829,13 @@ internal static partial class HeadlessBench
         // is the false green #305's first Qodo round found on LOGGED-LIST.
         shell.SelectedIndex = LoggedDataTabIndex;
         PumpFor(TimeSpan.FromMilliseconds(500));
+        // #1077: connecting and opening the local sessions must not touch the card.
+        var logs = shell.DeviceLogsViewModel;
+        var beforeVisit = device.SdListingRequests;
         var deviceLogsTab = ByAutomationId(main, "DeviceLogsTab") as RadioButton;
         if (deviceLogsTab is not null) { deviceLogsTab.IsChecked = true; }
-        PumpFor(TimeSpan.FromMilliseconds(500));
-
-        var logs = shell.DeviceLogsViewModel;
-        // Selecting a device fires a refresh of its own, and a second RefreshFilesCommand while the
-        // first is still in flight is DROPPED — the trap the board SD-LIST row records. Wait for
-        // the button to be pressable instead of pressing it into a running command.
-        PumpUntil(() => logs.SelectedDevice is not null && logs.RefreshFilesCommand.CanExecute(null),
-                  TimeSpan.FromSeconds(15));
+        PumpUntil(() => device.SdListingRequests > 0 && !logs.IsBusy, TimeSpan.FromSeconds(15));
+        var onVisit = device.SdListingRequests;
 
         // REFRESH, on the instance the pane binds.
         var sw = Stopwatch.StartNew();
@@ -1881,7 +1878,7 @@ internal static partial class HeadlessBench
         var gridShownWithFile = FileGridVisible(main);
 
         Step(1, "SD-LIST", "limits",
-             device.SdListingRequests > 1
+             beforeVisit == 0 && onVisit == 1 && device.SdListingRequests == 3
                  && emptyCount == 0 && emptyState == SdCardState.Ok
                  && emptyHasNoFiles && !emptyHasFiles && !emptyNotPresent && !emptyError
                  && emptyStatusLine == " · SD card OK · 0 files"
@@ -1890,8 +1887,8 @@ internal static partial class HeadlessBench
                  && !logs.HasNoFiles && logs.HasFiles
                  && logs.SdCardStatusLine == " · SD card OK · 1 file"
                  && emptyPanelHidden && gridShownWithFile,
-             $"empty card: the app asked the device for a listing {device.SdListingRequests} time(s) " +
-             $"and got {emptyCount} file(s) back in {sw.Elapsed.TotalSeconds:F1} s; " +
+             $"listings before DEVICE LOGS={beforeVisit}, on opening={onVisit}, after two manual refreshes={device.SdListingRequests}; " +
+             $"first manual refresh got {emptyCount} file(s) back in {sw.Elapsed.TotalSeconds:F1} s; " +
              $"SdCardState={emptyState} (an empty card has to read Ok — NotPresent and Error are the " +
              $"two other panels this one is told apart from); HasNoFiles={emptyHasNoFiles} " +
              $"HasFiles={emptyHasFiles} HasSdCardNotPresent={emptyNotPresent} " +
@@ -2165,6 +2162,8 @@ internal static partial class HeadlessBench
                  $"LoggingManager.Active={LoggingManager.Instance.Active})",
                  shot, sw.Elapsed.TotalSeconds);
 
+            CheckTraceHeader(main, shell, "CONN-LOST", "dropped", stopped: true, disconnected: true);
+
             // Once, not repeatedly. TWO mechanisms hold this up and the check cannot tell them
             // apart, which is worth saying rather than leaving to be rediscovered: Disconnect's
             // UnsubscribeDeviceEvents detaches this very handler, so a later report reaches nobody,
@@ -2273,6 +2272,10 @@ internal static partial class HeadlessBench
 
             shell.SelectedIndex = LiveGraphTabIndex;
             PumpFor(TimeSpan.FromMilliseconds(300));
+            if (onAtConnectExpected)
+            {
+                CheckTraceHeader(main, shell, "CONN-DISC", "reconnected", stopped: true);
+            }
             shell.IsLogging = true;
             PumpUntil(() => LoggingManager.Instance.Active, TimeSpan.FromSeconds(15));
 
@@ -2284,6 +2287,10 @@ internal static partial class HeadlessBench
             }
             PumpFor(TimeSpan.FromMilliseconds(500));
 
+            if (onAtConnectExpected)
+            {
+                CheckTraceHeader(main, shell, "CONN-DISC", "restarted");
+            }
             var plottedBefore = shell.Plotter?.LoggedPoints?.Values.Sum(l => l.Count) ?? -1;
             var subscribedBefore = LoggingManager.Instance.SubscribedChannels.Count;
             var activeBefore = LoggingManager.Instance.Active;
@@ -2304,6 +2311,10 @@ internal static partial class HeadlessBench
 
             // The state the report was about: the toggle reads ON and cannot be clicked.
             var onButDisabled = shell.IsLogging && !shell.CanToggleLogging;
+            if (!onAtConnectExpected)
+            {
+                CheckTraceHeader(main, shell, "CONN-DISC", "disconnected", stopped: true, disconnected: true);
+            }
             var shot = Capture(main, capturePrefix + "-removed");
 
             return (onAtConnect == onAtConnectExpected && midStream && removed && sessionClosed && !onButDisabled,

@@ -184,6 +184,14 @@ public sealed class ChannelsPaneRebuildTests : IDisposable
         Assert.Equal(1, pane.TotalDigitalOutCount);
         Assert.Equal(0, pane.ActiveDigitalOutCount);
         Assert.Equal(2, pane.TotalActive);
+        Assert.Equal("2 CHANNELS ACTIVE", pane.ActiveChannelSummary);
+    }
+
+    [Fact]
+    public void One_selected_output_uses_the_singular_in_the_shared_footer()
+    {
+        Connect("AAAA0001", Digital("DIO0", ChannelDirection.Output, isActive: true));
+        Assert.Equal("1 CHANNEL ACTIVE", OpenPane().ActiveChannelSummary);
     }
 
     #endregion
@@ -430,9 +438,11 @@ internal sealed class PaneTestChannel : AbstractChannel
 
     public override bool IsPwmCapable => IsDigital;
 
+    internal int PwmWrites { get; private set; }
+
     public override bool IsPwmEnabled
     {
         get => PwmOn;
-        set { }
+        set => PwmWrites++;
     }
 }

@@ -101,6 +101,34 @@ internal static partial class AvaloniaCapture
         // The user scrolls the tile on screen before the tap.
         gear.BringIntoView();
         Pump();
+        // #1089: selection can lock while the user is already at the end of the list.
+        // The reason stays on screen, the settings gear works and Stop restores selection.
+        foreach (var locked in new[] { true, false })
+        {
+            vm.IsSelectionLocked = locked;
+            Pump();
+            var notice = Find<TextBlock>(view, "SelectionLockNotice");
+            var toggle = Find<Button>(tile, "ChannelTile");
+            // #1105: Fluent paints a disabled background on the presenter even when the
+            // Button itself is transparent. Check the applied template, not just the XAML.
+            var background = toggle?.Presenter?.Background;
+            if (toggle?.Presenter is null || background is not (null or Avalonia.Media.ISolidColorBrush { Color.A: 0 }))
+            {
+                _failed = true;
+                Console.WriteLine($"[FAIL] {name} {label}: tile presenter background {background} with lock at {locked}");
+            }
+            var noticeMatches = locked
+                ? notice is not null && notice.Text == vm.SelectionLockedText && OutsideWindow(notice, host) is null
+                : notice is null;
+            if (!noticeMatches || tile.Opacity != 1 || toggle is null
+                || toggle.IsEffectivelyEnabled == locked || !gear.IsEffectivelyEnabled)
+            {
+                _failed = true;
+                Console.WriteLine($"[FAIL] {name} {label}: tile opacity, selection controls or notice with lock at {locked}");
+            }
+        }
+        gear.BringIntoView();
+        Pump();
         var listOffset = list.Offset;
         gear.Focus();
 
@@ -114,6 +142,24 @@ internal static partial class AvaloniaCapture
             : title.Text != channel ? $"the card shows '{title.Text}'"
             : OutsideWindow(back, host) ?? OutsideWindow(title, host)
               ?? (Focused(host) == back ? null : $"the focus is on {Describe(Focused(host))}, not on Back");
+        if (problem == null && channel == "DIO15")
+        {
+            // #1082: starting a recording while the drawer is already open must disable
+            // both ways to turn a measured input into an output. Stop restores both.
+            var output = Find<RadioButton>(view, "DirectionOutputRadio");
+            var pwm = Find<Control>(view, "PwmModeToggle");
+            foreach (var locked in new[] { true, false })
+            {
+                vm.IsSelectionLocked = locked;
+                Pump();
+                if (output?.IsEffectivelyVisible != true || pwm?.IsEffectivelyVisible != true
+                    || output.IsEffectivelyEnabled == locked || pwm.IsEffectivelyEnabled == locked)
+                {
+                    problem = $"output or PWM has the wrong state with the selection lock at {locked}";
+                    break;
+                }
+            }
+        }
         for (var tab = 1; problem is null && tab <= 3; tab++)
         {
             host.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, null);
@@ -219,13 +265,15 @@ internal static partial class AvaloniaCapture
         {
             _name = name;
             Type = type;
+            IsBidirectional = IsDigital;
             DeviceName = "";
             DeviceSerialNo = "";
         }
 
         public override string Name { get => _name; set => _name = value; }
         public override ChannelDirection Direction { get => ChannelDirection.Input; set { } }
-        public override bool IsActive => false;
+        public override bool IsActive => IsDigital;
+        public override bool IsPwmCapable => IsDigital;
         public override int Index => 0;
         public override string PhysicalName => _name;
         public override ChannelType Type { get; }

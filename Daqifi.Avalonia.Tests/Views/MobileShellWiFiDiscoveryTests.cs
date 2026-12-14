@@ -3,6 +3,7 @@ using Daqifi.Avalonia.Services;
 using Daqifi.Avalonia.Views;
 using Daqifi.Core.Device;
 using Daqifi.Core.Device.Discovery;
+using Daqifi.Desktop.Device.WiFiDevice;
 using Xunit;
 
 namespace Daqifi.Avalonia.Tests.Views;
@@ -151,6 +152,162 @@ public sealed class MobileShellWiFiDiscoveryTests : IDisposable
 
         Assert.True(WaitUntil(() => finder.Passes >= 3), $"Only {finder.Passes} pass(es) ran.");
         lock (_uiGate) { Assert.Single(_shell.Devices); }
+    }
+
+    [Fact]
+    public void A_board_that_moves_from_AP_to_STA_between_passes_updates_its_one_connect_target()
+    {
+        var moved = (DeviceInfo)Board with { IpAddress = IPAddress.Parse("192.168.2.23"), Port = 9762 };
+        var finder = new ScriptedFinder(pass => pass == 0 ? Board : moved);
+        _shell.CreateWifiFinder = () => finder;
+
+        _shell.ScanCommand.Execute(null);
+
+        Assert.True(WaitUntil(() => finder.Passes >= 3));
+        lock (_uiGate)
+        {
+            var item = Assert.Single(_shell.Devices);
+            Assert.Equal("192.168.2.23", item.Ip);
+            Assert.Equal(9762, item.Device.Port);
+            Assert.Equal("DAQiFi-95AC · 192.168.2.23:9762", item.Detail);
+        }
+    }
+
+    [Fact]
+    public void A_same_pass_UDP_reply_enriches_an_mDNS_row_without_adding_another_row()
+    {
+        var sparse = (DeviceInfo)Board with { SerialNumber = "", MacAddress = null };
+        _shell.CreateMdnsFinder = () => new ScriptedFinder(_ => sparse);
+        _shell.CreateWifiFinder = () => new ScriptedFinder(_ => Board);
+
+        _shell.ScanCommand.Execute(null);
+
+        Assert.True(WaitUntil(() =>
+        {
+            lock (_uiGate) { return _shell.Devices.FirstOrDefault()?.Device.SerialNumber == Board.SerialNumber; }
+        }));
+        lock (_uiGate) { Assert.Equal(Board.MacAddress, Assert.Single(_shell.Devices).Device.MacAddress); }
+    }
+
+    [Fact]
+    public void Alternating_mDNS_and_UDP_replies_keep_the_same_card_and_host_detail()
+    {
+        var udp = (DeviceInfo)Board with { FriendlyName = "Lab A", HostName = "DAQiFi-95AC" };
+        var mdns = udp with
+        {
+            Name = "Lab A", HostName = "daqifi-95ac", MacAddress = null,
+            LocalInterfaceAddress = IPAddress.Loopback, IsPowerOn = true
+        };
+        _shell.RefreshDiscoveryRow(mdns);
+        _shell.RefreshDiscoveryRow(udp);
+        var card = Assert.Single(_shell.Devices);
+        Assert.Equal("Lab A", card.Name);
+        Assert.Equal("DAQiFi-95AC · 192.168.1.30:9761", card.Detail);
+
+        for (var pass = 0; pass < 4; pass++)
+        {
+            _shell.RefreshDiscoveryRow(mdns);
+            Assert.Same(card, Assert.Single(_shell.Devices));
+            _shell.RefreshDiscoveryRow(udp);
+            Assert.Same(card, Assert.Single(_shell.Devices));
+            Assert.Equal("DAQiFi-95AC · 192.168.1.30:9761", card.Detail);
+        }
+    }
+
+    [Fact]
+    public void A_partial_reply_at_the_new_address_matches_by_MAC_and_keeps_the_known_serial()
+    {
+        _shell.RefreshDiscoveryRow(Board);
+        _shell.RefreshDiscoveryRow((DeviceInfo)Board with
+        {
+            IpAddress = IPAddress.Loopback, SerialNumber = "", MacAddress = "f8:f0:05:a4:95:ac",
+            FirmwareVersion = "", Type = DeviceType.Unknown, Port = 9762
+        });
+
+        var item = Assert.Single(_shell.Devices);
+        Assert.Equal(Board.SerialNumber, item.Device.SerialNumber);
+        Assert.Equal(Board.FirmwareVersion, item.Device.FirmwareVersion);
+        Assert.Equal("Nyquist 1 E898", item.Name);
+        Assert.Equal("127.0.0.1", item.Ip);
+        Assert.Equal(9762, item.Device.Port);
+    }
+
+    [Fact]
+    public void A_new_serial_at_a_reused_address_replaces_the_row_without_inheriting_the_old_board()
+    {
+        _shell.RefreshDiscoveryRow(Board);
+        var replacement = (DeviceInfo)Board with { SerialNumber = "456", FirmwareVersion = "", Port = 9800 };
+        _shell.RefreshDiscoveryRow(replacement);
+
+        Assert.Same(replacement, Assert.Single(_shell.Devices).Device);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_late_mismatch_rejects_only_the_stale_target_until_the_next_sweep(bool replacementArrived)
+    {
+        var first = (DeviceInfo)Board with { SerialNumber = "123" };
+        var replacement = first with { SerialNumber = "456" };
+        _shell.RefreshDiscoveryRow(first);
+        if (replacementArrived) { _shell.RefreshDiscoveryRow(replacement); }
+
+        _shell.RejectStaleTarget(first.IpAddress!.ToString(), first.Port!.Value, new WifiIdentityException(123, 456));
+        _shell.RefreshDiscoveryRow(first);
+
+        Assert.Contains("Scan again", _shell.Status);
+        Assert.False(_shell.IsConnected);
+        if (!replacementArrived)
+        {
+            _shell.RefreshDiscoveryRow(first with { SerialNumber = "" });
+            Assert.Empty(_shell.Devices);
+            _shell.RefreshDiscoveryRow(replacement);
+        }
+        Assert.Equal("456", Assert.Single(_shell.Devices).Device.SerialNumber);
+        _shell.CreateWifiFinder = () => new ScriptedFinder(_ => first);
+        _shell.ScanCommand.Execute(null);
+        Assert.True(WaitUntil(() => { lock (_uiGate) { return _shell.Devices.FirstOrDefault()?.Device.SerialNumber == "123"; } }));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_refused_endpoint_does_not_block_the_same_board_on_a_new_port(bool alreadyMoved)
+    {
+        var first = (DeviceInfo)Board with { SerialNumber = "123" };
+        var moved = first with { Port = 9800 };
+        _shell.RefreshDiscoveryRow(first);
+        if (alreadyMoved) { _shell.RefreshDiscoveryRow(moved); }
+
+        _shell.RejectStaleTarget(first.IpAddress!.ToString(), first.Port!.Value, new WifiIdentityException(123, 456));
+        if (!alreadyMoved) { _shell.RefreshDiscoveryRow(moved); }
+        _shell.RefreshDiscoveryRow(first);
+        Assert.Equal(moved.Port, Assert.Single(_shell.Devices).Device.Port);
+    }
+
+    [Theory]
+    [InlineData("", "")]
+    [InlineData("0", "00-00-00-00-00-00")]
+    [InlineData("0", "FF-FF-FF-FF-FF-FF")]
+    public void Two_devices_with_the_same_name_and_no_reliable_identity_remain_separate(string serial, string mac)
+    {
+        var first = (DeviceInfo)Board with { SerialNumber = serial, MacAddress = mac };
+        _shell.RefreshDiscoveryRow(first);
+        _shell.RefreshDiscoveryRow(first with { IpAddress = IPAddress.Loopback });
+        Assert.Equal(2, _shell.Devices.Count);
+    }
+
+    [Fact]
+    public void A_known_board_moving_onto_another_boards_old_address_leaves_one_current_target()
+    {
+        var second = (DeviceInfo)Board with { IpAddress = IPAddress.Loopback, SerialNumber = "456" };
+        _shell.RefreshDiscoveryRow(Board);
+        _shell.RefreshDiscoveryRow(second);
+        Assert.Equal(2, _shell.Devices.Count);
+        _shell.RefreshDiscoveryRow(second with { IpAddress = Board.IpAddress });
+        var item = Assert.Single(_shell.Devices);
+        Assert.Equal(second.SerialNumber, item.Device.SerialNumber);
+        Assert.Equal(Board.IpAddress, item.Device.IpAddress);
     }
 
     /// <summary>
@@ -378,6 +535,71 @@ public sealed class MobileShellWiFiDiscoveryTests : IDisposable
 
         Assert.False(_shell.IsScanning);
         Assert.Equal("Scan stopped — no devices found.", _shell.Status);
+    }
+
+    // #1087. Hold the UI posting until the connection has failed, just as a late
+    // device or the 30 s timeout can arrive immediately after a refused tap.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_late_reply_or_empty_timeout_preserves_the_refusal_until_a_new_scan(bool reply)
+    {
+        var posted = new Queue<Action>();
+        _shell.PostToUiThread = action => { lock (posted) { posted.Enqueue(action); } };
+        _shell.CreateWifiFinder = () => new ScriptedFinder(_ => reply ? Board : null);
+        if (!reply) { _shell.WifiSweepLimit = TimeSpan.FromMilliseconds(200); }
+        _shell.ScanCommand.Execute(null);
+        Assert.True(WaitUntil(() => { lock (posted) { return posted.Count > 0; } }));
+
+        var port = MobileShellConnectFailureTests.ClosedLoopbackPort();
+        _shell.ManualIp = IPAddress.Loopback.ToString();
+        _shell.ManualPort = port.ToString();
+        await _shell.ManualConnectCommand.ExecuteAsync(null);
+        var refusal = _shell.Status;
+        Assert.Contains("connection refused", refusal, StringComparison.Ordinal);
+        Assert.True(_shell.IsScanning);
+
+        RunPosted(posted);
+        Assert.Equal(refusal, _shell.Status);
+        Assert.Equal(reply, _shell.IsScanning);
+        if (reply)
+        {
+            Assert.Single(_shell.Devices);
+            _shell.ScanCommand.Execute(null);
+        }
+        _shell.ScanCommand.Execute(null);
+        Assert.Equal(MobileShellViewModel.ScanningStatus, _shell.Status);
+    }
+
+    [Fact]
+    public async Task Stopping_and_restarting_discovery_during_a_connect_keeps_its_progress()
+    {
+        _shell.CreateWifiFinder = () => new ScriptedFinder(_ => null);
+        _shell.ManualIp = IPAddress.Loopback.ToString();
+        _shell.ManualPort = MobileShellConnectFailureTests.ClosedLoopbackPort().ToString();
+        _shell.ScanCommand.Execute(null);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        PendingDeviceReleases.Process.Add(_shell.ManualIp, release.Task);
+        var pending = _shell.ManualConnectCommand.ExecuteAsync(null);
+        try
+        {
+            var progress = _shell.Status;
+            Assert.StartsWith("Connecting to", progress, StringComparison.Ordinal);
+            _shell.ScanCommand.Execute(null);
+            Assert.False(_shell.IsScanning);
+            Assert.Equal(progress, _shell.Status);
+            _shell.ScanCommand.Execute(null);
+            Assert.True(_shell.IsScanning);
+            Assert.Equal(progress, _shell.Status);
+            _shell.StopScanForBackground();
+            Assert.Equal(progress, _shell.Status);
+        }
+        finally
+        {
+            release.TrySetResult();
+            await pending.WaitAsync(Wait);
+        }
+        Assert.Contains("connection refused", _shell.Status, StringComparison.Ordinal);
     }
 
     private static void RunPosted(Queue<Action> posted)

@@ -277,7 +277,7 @@
 
         <!-- Legend items dim/strike when their series is hidden
              (upstream DataTriggers on the legend item's IsVisible). -->
-        <Style Selector="Rectangle.seriesHidden">
+        <Style Selector="Line.seriesHidden">
             <Setter Property="Opacity" Value="0.3"/>
         </Style>
         <Style Selector="TextBlock.seriesHidden">
@@ -309,6 +309,12 @@
              card starts closed (the code-behind tells DatabaseLogger) with its toggle still there.
              The thresholds sit between those sizes and the 1280x800 the window opens at, where
              nothing changes. PlotAreaShortHeight in the code-behind must match max-height:300. -->
+        <Style Selector="Border#SessionHeader">
+            <Setter Property="Padding" Value="20,10,20,8"/>
+        </Style>
+        <Style Selector="Border#RangeCard">
+            <Setter Property="Margin" Value="16,0,16,10"/>
+        </Style>
         <Style Selector="ScrollViewer#StatsScroll">
             <Setter Property="MaxHeight" Value="110"/>
         </Style>
@@ -324,6 +330,22 @@
             </Style>
         </ContainerQuery>
         <ContainerQuery Name="loggedPlotArea" Query="max-height:300">
+            <!-- At the desktop minimum the wrapped metadata and an open statistics panel
+                 left just 22 px of trace, clipping the voltage unit (#1055). The same metadata
+                 is on the session row and in the drawer. Keep the toolbar and one scrollable
+                 row of statistics, even when several channels are visible. -->
+            <Style Selector="WrapPanel#SessionMetadata">
+                <Setter Property="IsVisible" Value="False"/>
+            </Style>
+            <Style Selector="Border#SessionHeader">
+                <Setter Property="Padding" Value="20,3"/>
+            </Style>
+            <Style Selector="Border#RangeCard">
+                <Setter Property="Margin" Value="16,0,16,3"/>
+            </Style>
+            <Style Selector="ScrollViewer#StatsScroll">
+                <Setter Property="MaxHeight" Value="20"/>
+            </Style>
             <Style Selector="oxy|PlotView#OverviewPlot">
                 <Setter Property="MaxHeight" Value="0"/>
                 <Setter Property="Margin" Value="0"/>
@@ -353,9 +375,8 @@
                             Margin="0,8,0,8">
                         <StackPanel Orientation="Horizontal">
                             <!-- Plain words, not APP LOGS / DEVICE LOGS: a new user reads "app logs" as
-                                 the app's diagnostic log (#986). The phone says ON THIS PHONE and
-                                 ON THE DEVICE (#984). The names and AutomationIds keep "AppLogs" /
-                                 "DeviceLogs". -->
+                                 the app's diagnostic log (#986). Both desktop and mobile name the card
+                                 explicitly (#1100). The names and AutomationIds stay unchanged. -->
                             <RadioButton x:Name="AppLogsTab"
                                          AutomationProperties.AutomationId="AppLogsTab"
                                          GroupName="LoggedDataTab"
@@ -365,7 +386,7 @@
                             <RadioButton x:Name="DeviceLogsTab"
                                          AutomationProperties.AutomationId="DeviceLogsTab"
                                          GroupName="LoggedDataTab"
-                                         Content="ON THE DEVICE"
+                                         Content="DAQiFi SD CARD"
                                          Theme="{StaticResource SegmentedToggle}"/>
                         </StackPanel>
                     </Border>
@@ -406,7 +427,7 @@
                              only place the pane names the session the user just clicked — and the
                              plot toolbar, which zooms and saves the frame either way. -->
                         <Border Grid.Row="0"
-                                Padding="20,10,20,8"
+                                x:Name="SessionHeader"
                                 BorderBrush="{DynamicResource BorderDim}"
                                 BorderThickness="0,0,0,1"
                                 IsVisible="{Binding DbLogger.IsSessionOpen}">
@@ -422,7 +443,7 @@
                                 <!-- A WrapPanel, not a horizontal StackPanel (#771): on a narrow pane the
                                      groups move to a new line instead of running under the plot toolbar.
                                      Each label stays in one group with its value. -->
-                                <WrapPanel Margin="0,3,0,0">
+                                <WrapPanel x:Name="SessionMetadata" Margin="0,3,0,0">
                                     <!-- Started -->
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                         <TextBlock Text="STARTED"
@@ -670,8 +691,7 @@
                              written: a logged value is post-scaling and the session does not record
                              the unit. "≈" marks values estimated from the plotted points of a session
                              too long to hold in full; the row tooltip says which. -->
-                        <Border Grid.Row="4"
-                                Margin="16,0,16,10"
+                        <Border Grid.Row="4" x:Name="RangeCard"
                                 Padding="10,4,10,6"
                                 Background="{DynamicResource SurfaceRaised}"
                                 BorderBrush="{DynamicResource BorderDim}"
@@ -743,11 +763,10 @@
                                                             <ColumnDefinition Width="*"/>
                                                         </Grid.ColumnDefinitions>
                                                         <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                                                            <Rectangle Width="8" Height="8"
-                                                                       RadiusX="2" RadiusY="2"
-                                                                       Margin="0,0,6,0"
-                                                                       VerticalAlignment="Center"
-                                                                       Fill="{Binding SeriesColor, Converter={StaticResource OxyColorToBrushConverter}}"/>
+                                                            <Line Width="26" Height="2" StartPoint="0,1" EndPoint="26,1"
+                                                                  Margin="0,0,5,0" VerticalAlignment="Center"
+                                                                  StrokeThickness="2" StrokeDashArray="{Binding TraceDashes}"
+                                                                  Stroke="{Binding SeriesColor, Converter={StaticResource OxyColorToBrushConverter}}"/>
                                                             <TextBlock Text="{Binding ChannelName}"
                                                                        FontSize="11"
                                                                        Foreground="{DynamicResource TextSecondary}"
@@ -828,11 +847,11 @@
                                                                 Theme="{StaticResource PlotIconButton}"
                                                                 ToolTip.Tip="{Binding ToolTipText}">
                                                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                                <Rectangle Width="10" Height="10"
-                                                                           Margin="0,0,5,0"
-                                                                           VerticalAlignment="Center"
-                                                                           Fill="{Binding SeriesColor, Converter={StaticResource OxyColorToBrushConverter}}"
-                                                                           Classes.seriesHidden="{Binding !IsVisible}"/>
+                                                                <Line Width="26" Height="2" StartPoint="0,1" EndPoint="26,1"
+                                                                      Margin="0,0,5,0" VerticalAlignment="Center"
+                                                                      StrokeThickness="2" StrokeDashArray="{Binding TraceDashes}"
+                                                                      Stroke="{Binding SeriesColor, Converter={StaticResource OxyColorToBrushConverter}}"
+                                                                      Classes.seriesHidden="{Binding !IsVisible}"/>
                                                                 <!-- The legend column sizes to its chips, so the name has no
                                                                      width limit of its own: a long name made the legend wide,
                                                                      and in a narrow window cut it at the edge with no "…".
@@ -961,6 +980,9 @@
                                                     <StackPanel Margin="14,10,12,10"
                                                                 VerticalAlignment="Center">
                                                         <TextBlock x:Name="SessionNameText"
+                                                                   TextTrimming="CharacterEllipsis"
+                                                                   ToolTip.Tip="{Binding Name}"
+                                                                   AutomationProperties.Name="{Binding Name}"
                                                                    Text="{Binding Name}"
                                                                    FontFamily="Consolas"
                                                                    FontSize="14"
@@ -1158,7 +1180,9 @@
         </Grid>
 
         <!-- ========== SESSION SETTINGS DRAWER ========== -->
-        <Grid IsVisible="{Binding IsLoggingSessionSettingsOpen}"
+        <Grid x:Name="SessionDrawer"
+              KeyboardNavigation.TabNavigation="Cycle"
+              IsVisible="{Binding IsLoggingSessionSettingsOpen}"
               ZIndex="10"
               ColumnDefinitions="*,380">
 
@@ -1189,6 +1213,9 @@
                                        FontWeight="Bold"
                                        Foreground="{DynamicResource TextTertiary}"/>
                             <TextBlock Text="{Binding SelectedLoggingSession.Name}"
+                                       TextTrimming="CharacterEllipsis"
+                                       ToolTip.Tip="{Binding SelectedLoggingSession.Name}"
+                                       AutomationProperties.Name="{Binding SelectedLoggingSession.Name}"
                                        FontFamily="Consolas"
                                        FontSize="20"
                                        FontWeight="Medium"
@@ -1307,11 +1334,9 @@
             divergence: WPF's IsVisibleChanged event has no Avalonia XAML analog. This
             zero-size, non-hit-testable sentinel mirrors the confirm overlay's IsOpen
             state and forwards AvaloniaObject.PropertyChanged to the code-behind handler,
-            which reacts only to a true NewValue (this element's IsVisible flip when the
-            overlay opens) and moves focus to ConfirmCancelButton. Attaching
-            PropertyChanged to the overlay grid itself would also fire on its
-            IsPointerOver transitions and steal focus on hover. The PropertyChanged
-            attribute is last so construction-time property sets don't invoke the handler.
+            which moves focus to Cancel on open and restores it on close. The
+            PropertyChanged attribute is last so construction-time property sets
+            don't invoke the handler.
         -->
         <Control Width="0" Height="0"
                  IsHitTestVisible="False"

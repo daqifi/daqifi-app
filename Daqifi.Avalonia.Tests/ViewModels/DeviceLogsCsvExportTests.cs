@@ -359,6 +359,7 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
                 new SdCardLogChannelStore(Path.Combine(_directory, SdCardLogChannelStore.FILE_NAME)),
                 workRoot: _directory));
         _panes.Add(vm);
+        vm.SetViewVisible(true);
 
         if (vm.InitialRefreshTask != null)
         {

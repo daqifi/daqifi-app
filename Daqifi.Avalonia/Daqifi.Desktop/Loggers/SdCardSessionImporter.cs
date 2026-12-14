@@ -107,7 +107,9 @@ public class SdCardSessionImporter : ISdCardSessionImporter
         CancellationToken ct = default)
     {
         _logger.Information($"Starting file import from '{Path.GetFileName(filePath)}'");
-        var logSession = await SdCardLogFile.ParseFileAsync(filePath, null, ct);
+        var feedback = new ParseFeedback();
+        var options = new SdCardParseOptions { Progress = feedback };
+        var logSession = await SdCardLogFile.ParseFileAsync(filePath, options, ct);
 
         // No device here, so the only source of the channel numbers is the record this app kept
         // when it started the log (#777). Two boards can give two logs the same name, so the
@@ -125,7 +127,7 @@ public class SdCardSessionImporter : ISdCardSessionImporter
             if (RecordFits(width, analog))
             {
                 logSession = await SdCardLogFile.ParseFileAsync(
-                    filePath, new SdCardParseOptions { AnalogChannelNumbers = analog }, ct);
+                    filePath, options with { AnalogChannelNumbers = analog }, ct);
             }
             else
             {
@@ -135,7 +137,7 @@ public class SdCardSessionImporter : ISdCardSessionImporter
 
         return await ImportSessionAsync(
             logSession, progress, ct,
-            new ImportChannelHints(recordedChannels?.Digital, DeviceAnalogPortCount: 0));
+            new ImportChannelHints(recordedChannels?.Digital, DeviceAnalogPortCount: 0), feedback);
     }
 
     /// <inheritdoc />
@@ -228,8 +230,10 @@ public class SdCardSessionImporter : ISdCardSessionImporter
             // The channels enabled on the device now are NOT used: they can have changed since
             // the log, and a wrong guess would rename a channel and change its calibration.
             var recordedChannels = _channelStore.Find(device.DeviceSerialNo, fileName);
+            var feedback = new ParseFeedback();
             var parseOptions = new SdCardParseOptions
             {
+                Progress = feedback,
                 ConfigurationOverride = deviceConfig,
                 AnalogChannelNumbers = RecordedAnalog(recordedChannels),
             };
@@ -270,7 +274,7 @@ public class SdCardSessionImporter : ISdCardSessionImporter
 
             var result = await ImportSessionAsync(
                 logSession, progress, ct,
-                new ImportChannelHints(recordedChannels?.Digital, deviceConfig.AnalogPortCount));
+                new ImportChannelHints(recordedChannels?.Digital, deviceConfig.AnalogPortCount), feedback);
 
             _logger.Information(
                 $"Imported '{fileName}' from device {device.DeviceSerialNo}: " +
@@ -504,6 +508,15 @@ public class SdCardSessionImporter : ISdCardSessionImporter
         public void Report(T value) => handler(value);
     }
 
+    // Progress<T> posts asynchronously and could deliver the last report after the dialog.
+    // Core reads the file while Samples is enumerated. Capture each report inline and use
+    // the final one, including when a channel-width check causes a second parse.
+    internal sealed class ParseFeedback : IProgress<SdCardParseProgress>
+    {
+        public SdCardParseProgress? Latest { get; private set; }
+        public void Report(SdCardParseProgress value) => Latest = value;
+    }
+
     /// <summary>
     /// Core import logic: maps parsed SD card data to desktop entities and bulk-inserts into SQLite.
     /// Internal so tests can drive it with a synthetic <see cref="SdCardLogSession"/>;
@@ -513,12 +526,14 @@ public class SdCardSessionImporter : ISdCardSessionImporter
     /// <param name="progress">Receives the running count of samples written.</param>
     /// <param name="ct">Cancels the import.</param>
     /// <param name="hints">What is known about the log's channels (#777), or <c>null</c> for nothing.</param>
+    /// <param name="feedback">Core's progress reports for this import, when parsing a file.</param>
     // @port: Daqifi.Desktop.Loggers.SdCardSessionImporter.ImportSessionAsync
     internal async Task<SdCardImportResult> ImportSessionAsync(
         SdCardLogSession logSession,
         IProgress<ImportProgress>? progress,
         CancellationToken ct,
-        ImportChannelHints? hints = null)
+        ImportChannelHints? hints = null,
+        ParseFeedback? feedback = null)
     {
         hints ??= new ImportChannelHints();
         var timestampQuality = new ImportTimestampQuality();
@@ -589,6 +604,14 @@ public class SdCardSessionImporter : ISdCardSessionImporter
                 "entries arrived without a device timestamp and were placed at the session start time.");
         }
 
+        var truncated = feedback?.Latest?.TruncatedFinalRow == true;
+        var skipped = feedback?.Latest?.RowsSkipped ?? 0;
+        if (truncated || skipped > 0)
+        {
+            _logger.Warning($"Incomplete SD card file '{logSession.FileName}'. " +
+                $"Skipped rows: {skipped}. Incomplete last record: {truncated}.");
+        }
+
         bool sessionPersisted;
         string outcomeGuidance;
 
@@ -608,7 +631,7 @@ public class SdCardSessionImporter : ISdCardSessionImporter
             // A log whose every reading was NaN held samples, so "no samples" would be untrue.
             var whyEmpty = readingsDropped > 0
                 ? "Every reading in the log was NaN (it had no numeric value), so nothing could be stored"
-                : "The log contained no samples";
+                : truncated || skipped > 0 ? "No complete readings could be recovered" : "The log contained no samples";
 
             sessionPersisted = false;
             outcomeGuidance = RemoveSessions([session.ID])
@@ -674,6 +697,8 @@ public class SdCardSessionImporter : ISdCardSessionImporter
         return new SdCardImportResult
         {
             Session = session,
+            TruncatedFinalRow = truncated,
+            RowsSkipped = skipped,
             TimestampQuality = timestampQuality,
             SamplesImported = samplesProcessed,
             ChannelCount = channelCount,
@@ -1392,6 +1417,14 @@ public sealed class SdCardImportResult
     /// the SD card CSV export can tell a log of NaN readings from an empty one (#334).
     /// </summary>
     public long ReadingsDropped { get; init; }
+
+    /// <summary>Core discarded an incomplete final record. Keep all preceding complete samples.</summary>
+    public bool TruncatedFinalRow { get; init; }
+
+    /// <summary>Unreadable rows reported by Core, excluding a truncated final record.</summary>
+    public int RowsSkipped { get; init; }
+
+    internal bool HasIncompleteData => TruncatedFinalRow || RowsSkipped > 0;
 
     /// <summary>
     /// Whether <see cref="Session"/> is a finished row in the database. Downstream addition.

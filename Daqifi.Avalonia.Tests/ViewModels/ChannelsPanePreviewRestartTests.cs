@@ -171,6 +171,80 @@ public sealed class ChannelsPanePreviewRestartTests : IDisposable
 
     #endregion
 
+    [Fact]
+    public void An_open_input_drawer_blocks_both_writes_while_recording_and_unlocks_after_stop()
+    {
+        var pin = new PaneTestChannel("DIO0", ChannelType.Digital, ChannelDirection.Input, isActive: true);
+        _device.DataChannels.Add(pin);
+        var pane = Pane(new FakeHost(() => 0));
+        pane.OpenSettingsCommand.Execute(Assert.Single(pane.DigitalInputs));
+        var locks = new List<bool>();
+        pane.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(pane.IsInputModeLocked)) locks.Add(pane.IsInputModeLocked);
+        };
+
+        StartRun(preview: true);
+        Assert.False(pane.IsInputModeLocked);
+        LoggingManager.Instance.IsPreview = false;
+        Assert.True(pane.IsInputModeLocked);
+        Assert.Contains(true, locks);
+        Assert.StartsWith("Stop recording", pane.InputModeHint, StringComparison.Ordinal);
+        pane.SelectedPinIsOutput = true;
+        pane.SelectedPinUsesPwm = true;
+        Assert.False(pin.IsOutput);
+        Assert.Equal(0, pin.PwmWrites);
+
+        LoggingManager.Instance.Active = false;
+        Assert.False(pane.IsInputModeLocked);
+        Assert.False(locks.Last());
+        pane.SelectedPinIsOutput = true;
+        Assert.True(pin.IsOutput);
+        pane.SelectedPinUsesPwm = true;
+        Assert.Equal(1, pin.PwmWrites);
+    }
+
+    [Fact]
+    public void Recording_does_not_freeze_other_pins_or_existing_outputs()
+    {
+        var pin = new PaneTestChannel("DIO0", ChannelType.Digital, ChannelDirection.Input, isActive: false);
+        var output = new PaneTestChannel("DIO1", ChannelType.Digital, ChannelDirection.Output, isActive: true)
+        {
+            IsOutput = true
+        };
+        _device.DataChannels.AddRange([pin, output]);
+        var pane = Pane(new FakeHost(() => 0));
+        StartRun(preview: false);
+        pane.OpenSettingsCommand.Execute(Assert.Single(pane.DigitalInputs));
+        Assert.False(pane.IsInputModeLocked);
+        pane.SelectedPinIsOutput = true;
+        Assert.True(pin.IsOutput);
+
+        pane.OpenSettingsCommand.Execute(Assert.Single(pane.DigitalOutputs));
+        Assert.False(pane.IsInputModeLocked);
+        pane.SelectedPinUsesPwm = true;
+        Assert.Equal(1, output.PwmWrites);
+    }
+
+    [Fact]
+    public void A_phone_start_blocks_converting_the_selected_input_even_before_recording_begins()
+    {
+        var pin = new PaneTestChannel("DIO0", ChannelType.Digital, ChannelDirection.Input, isActive: true);
+        _device.DataChannels.Add(pin);
+        var pane = Pane(null);
+        pane.OpenSettingsCommand.Execute(Assert.Single(pane.DigitalInputs));
+        using (Daqifi.Desktop.Device.StreamStartInProgress.Begin())
+        {
+            Assert.True(pane.IsInputModeLocked);
+            Assert.StartsWith("Wait for startup", pane.InputModeHint, StringComparison.Ordinal);
+            pane.SelectedPinIsOutput = true;
+            pane.SelectedPinUsesPwm = true;
+            Assert.False(pin.IsOutput);
+            Assert.Equal(0, pin.PwmWrites);
+        }
+        Assert.False(pane.IsInputModeLocked);
+    }
+
     #region With the real shell
 
     /// <summary>
@@ -219,6 +293,32 @@ public sealed class ChannelsPanePreviewRestartTests : IDisposable
         Assert.False(LoggingManager.Instance.Active);
         Assert.Equal(1, Stops);
         Assert.Equal(1, Starts);
+    }
+
+    [Fact]
+    public void Pwm_alone_cannot_start_but_selecting_an_input_alongside_it_can()
+    {
+        var shell = Shell();
+        var pin = new PaneTestChannel("DIO0", ChannelType.Digital, ChannelDirection.Input, isActive: true)
+        {
+            DeviceSerialNo = _device.DeviceSerialNo,
+            PwmOn = true
+        };
+        _device.DataChannels.Add(pin);
+        var logger = LoggingManager.Instance;
+        logger.Subscribe(pin);
+        shell.UpdateUi(logger, new(nameof(logger.SubscribedChannels)));
+        Assert.Empty(shell.ActiveInputChannels);
+        Assert.False(shell.CanToggleLogging);
+        Assert.False(shell.CanToggleRecording);
+
+        logger.Subscribe(_ai0);
+        shell.UpdateUi(logger, new(nameof(logger.SubscribedChannels)));
+        Assert.Equal(2, shell.ActiveChannels.Count);
+        Assert.Same(_ai0, Assert.Single(shell.ActiveInputChannels));
+        Assert.True(shell.CanToggleLogging);
+        Assert.True(shell.CanToggleRecording);
+        Assert.True(pin.IsPwmEnabled);
     }
 
     /// <summary>
