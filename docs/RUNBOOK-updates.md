@@ -22,7 +22,7 @@ flowchart LR
   B -->|a row fails| F[Fix, then build N again]
   C --> D[New N-1 install<br/>no DAQIFI_UPDATE_FEED]
   D --> E[After publication: GitHub<br/>rows 2 and 10]
-  E -->|a row fails| G[Withdraw N:<br/>make it a draft again]
+  E -->|a row fails| G[Withdraw N:<br/>delete the release]
   G --> H[Check: an N-1 copy<br/>says Up to date]
 ```
 
@@ -287,7 +287,7 @@ with `DAQIFI_UPDATE_FEED` removed, after beta.2 was published.
 
 #### Withdrawal after a download (local feed, 2026-11-30)
 
-Per-user install only. This simulates a withdrawal: the GitHub step (back to a draft) was not done.
+Per-user install only. This simulates a withdrawal: the GitHub step was not done.
 
 1. beta.1 downloaded beta.2 from the local feed: "DAQiFi 4.0.0-beta.2 is ready." + Restart to
    update.
@@ -471,11 +471,24 @@ Do this if a row after publication fails, or if users report that N breaks the u
   version is a pre-release (`VelopackAppUpdateService`, `prerelease: IsPrerelease()`). A beta
   release is a pre-release already, so the flag changes nothing for beta users. On a stable
   release, the flag hides N only from stable copies; beta copies still find it.
-- **To withdraw N for all users,** the release owner turns it back into a draft:
-  `gh release edit <tag> --draft=true`. The app reads releases from the GitHub API with no token,
-  and that API does not list drafts, so no copy finds N. The release files stay, so you can
-  publish N again later. After the edit, read the tag back
-  (`gh release view <tag> --json tagName,isDraft`): an edit to a draft can move its tag.
+- **Do not make the release a draft again.** Releases in this repository are immutable after
+  publication, and GitHub refuses `gh release edit <tag> --draft=true` with "state cannot be
+  changed when release is immutable" (tested on 2026-12-13 on `daqifi/homebrew-tap` with the same
+  setting).
+- **To withdraw N for all users,** the release owner deletes the release:
+  `gh release delete <tag> --yes`. The app reads releases from the GitHub API with no token, so
+  after the delete no copy finds N. **You cannot undo this.** The release files are gone, and
+  GitHub never accepts the tag name again ("tag_name was used by an immutable release"), so N
+  can never be published again. Ship the correction as N+1. Before you delete, keep a copy of the
+  files if you want to examine them (`gh release download <tag>`). Leave the tag in place (do not
+  add `--cleanup-tag`): it records which commit was shipped.
+- **The other channels do not follow GitHub.** Tell the operator of `downloads.daqifi.com` about
+  each withdrawal: the host keeps its copy of the MSI, and its operator recalls a version and
+  changes `MIN_VERSION` and the downloads monitor. The Microsoft Store and WinGet install from
+  that host: the Store keeps the version of its last submission, and a WinGet manifest stays until
+  a pull request removes it. The Homebrew tap's daily `Bump cask` workflow moves the cask back to
+  GitHub's latest release, because it compares the versions for equality; start it by hand to do
+  it at once.
 - **Check the result** from an affected N-1 copy, set up as in "After publication" (no
   `DAQIFI_UPDATE_FEED`). Press Check now in Settings → UPDATES. It must say "Up to date", not
   offer N.

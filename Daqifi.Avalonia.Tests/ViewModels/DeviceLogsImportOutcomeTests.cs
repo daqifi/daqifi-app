@@ -420,6 +420,7 @@ public sealed class DeviceLogsImportOutcomeTests : IDisposable
         var importer = new RecordingSessionImporter();
         var vm = new DeviceLogsViewModel(new RecordingAppLogger(), importer, update => update(), _dialogs);
         _panes.Add(vm);
+        vm.SetViewVisible(true);
 
         if (vm.InitialRefreshTask != null)
         {

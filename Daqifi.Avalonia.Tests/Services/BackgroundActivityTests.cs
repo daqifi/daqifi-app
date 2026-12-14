@@ -17,7 +17,7 @@ public class BackgroundActivityTests
         var activity = new BackgroundActivity(BackgroundActivityKind.Recording, "Nyquist 1", 8, 100, Start, 1);
 
         Assert.Equal("Recording from Nyquist 1", activity.Title);
-        Assert.Equal("8 channels at 100 Hz · saved on this phone", activity.Text);
+        Assert.Equal("8 channels at 100 Hz · saved in this app", activity.Text);
         Assert.Equal("Stop recording", activity.StopLabel);
         Assert.True(activity.IsRunning);
     }

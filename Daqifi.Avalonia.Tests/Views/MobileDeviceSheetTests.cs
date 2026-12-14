@@ -259,6 +259,7 @@ public sealed class MobileDeviceSheetTests : IDisposable
         Assert.False(_shell.ShowChannelSelector);
         Assert.Equal("Stop logging to device", _shell.StreamButtonText);
         Assert.Equal(MobileShellViewModel.LoggingToDeviceDetail, _shell.PlotPlaceholderDetail);
+        Assert.Contains("Logged Data, DAQiFi SD CARD", _shell.PlotPlaceholderDetail, StringComparison.Ordinal);
         Assert.Contains("SD card", _shell.Status, StringComparison.Ordinal);
         Assert.False(_transport.WaitForSentText("SYSTem:StartStreamData", TimeSpan.FromMilliseconds(200)));
     }

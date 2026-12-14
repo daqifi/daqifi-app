@@ -15,6 +15,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 
 namespace Daqifi.Desktop;
 
@@ -125,6 +126,7 @@ public partial class MainWindow : Window
             viewModel.PropertyChanged += (_, e) =>
             {
                 if (e.PropertyName == nameof(DaqifiViewModel.SelectedIndex)) { SchedulePlacementSave(); }
+                if (e.PropertyName == nameof(DaqifiViewModel.IsAnyDrawerOpen)) { UpdateDrawerFocus(viewModel); }
             };
             _isTrackingPlacement = true;
         }
@@ -200,6 +202,47 @@ public partial class MainWindow : Window
             .Save(_placementPath);
     }
 
+    private Control? _drawerOpener;
+    private NavigationMethod _drawerNavigation;
+
+    // The SplitView scrim stops clicks but leaves covered commands keyboard-accessible (#1086).
+    // The pane cycles Tab after focus enters it. IsAnyDrawerOpen also notifies on a panel
+    // switch, when SplitView stays open and its PaneOpened event does not fire again.
+    private void UpdateDrawerFocus(DaqifiViewModel shell)
+    {
+        if (shell.IsAnyDrawerOpen)
+        {
+            if (!DrawerPane.IsKeyboardFocusWithin && FocusManager?.GetFocusedElement() is Control source)
+            {
+                _drawerOpener = source;
+                // Preserve the keyboard focus ring without inventing one on a pointer or programmatic open.
+                _drawerNavigation = source.Classes.Contains(":focus-visible") ? NavigationMethod.Tab : NavigationMethod.Unspecified;
+            }
+            // Let visibility bindings and the newly visible header's template settle first.
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (shell.IsAnyDrawerOpen && !DrawerPane.IsKeyboardFocusWithin)
+                {
+                    FocusDrawer(_drawerNavigation);
+                }
+            }, DispatcherPriority.Loaded);
+            return;
+        }
+
+        var opener = _drawerOpener;
+        _drawerOpener = null;
+        if (opener is not { IsEffectivelyVisible: true, IsEffectivelyEnabled: true } ||
+            TopLevel.GetTopLevel(opener) != this || !opener.Focus(_drawerNavigation))
+        {
+            SettingsButton.Focus(_drawerNavigation);
+        }
+    }
+
+    private void FocusDrawer(NavigationMethod method) =>
+        DrawerPane.GetVisualDescendants().OfType<Button>()
+            .FirstOrDefault(b => b.IsEffectivelyVisible && b.IsEffectivelyEnabled && b.Focusable)?
+            .Focus(method);
+
     /// <summary>
     /// The drawer pane closes itself on a click outside it and on Escape (#615). It does that with
     /// SetCurrentValue, which leaves the view-model flags true: the pane would close on screen while
@@ -218,6 +261,13 @@ public partial class MainWindow : Window
     // Downstream-only: upstream's MahApps flyouts closed on their own.
     protected override void OnKeyDown(KeyEventArgs e)
     {
+        // The top bar is outside the scrim. A pointer click there (e.g. Debug mode)
+        // must not let the next Tab take a shortcut back into the covered page.
+        if (!e.Handled && e.Key == Key.Tab && DrawerHost.IsPaneOpen && !DrawerPane.IsKeyboardFocusWithin)
+        {
+            FocusDrawer(NavigationMethod.Tab);
+            e.Handled = true;
+        }
         if (!e.Handled && e.Key == Key.Escape && DataContext is DaqifiViewModel viewModel
             && viewModel.DismissDrawer())
         {

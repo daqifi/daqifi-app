@@ -147,7 +147,7 @@
               </Button>
             </Grid>
             <TextBlock Classes="hint" IsVisible="{Binding CanLogToDevice}"
-                       Text="Log to device: the device writes the samples to its SD card. To get the log, open Logged Data, ON THE DEVICE." />
+                       Text="Log to device: the device writes the samples to its SD card. To get the log, open Logged Data, DAQiFi SD CARD." />
             <TextBlock Classes="hint" IsVisible="{Binding !CanLogToDevice}"
                        Text="{Binding LogToDeviceUnavailableText}" />
             <TextBlock Classes="hint" IsVisible="{Binding IsLockedByRun}"
@@ -205,7 +205,7 @@
             <TextBlock Classes="error" Text="{Binding NetworkPasswordError}"
                        IsVisible="{Binding NetworkPasswordError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
             <TextBlock Classes="hint" IsVisible="{Binding !Tile.IsUsb}" Margin="0,4,0,0"
-                       Text="The device restarts its WiFi with the new settings, so the phone loses this connection." />
+                       Text="The device restarts its WiFi with the new settings, so the app loses this connection." />
             <Button Theme="{StaticResource AccentPillButton}"
                     Content="Apply network settings"
                     HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
@@ -237,7 +237,7 @@
             <StackPanel Spacing="10" IsVisible="{Binding IsRebootConfirmationShown}">
               <TextBlock FontSize="{DynamicResource FontSizeBody}" Foreground="{DynamicResource TextPrimary}"
                          TextWrapping="Wrap"
-                         Text="Reboot the device? The phone disconnects from it. Connect again when it has restarted." />
+                         Text="Reboot the device? The app disconnects from it. Connect again when it has restarted." />
               <StackPanel Orientation="Horizontal" Spacing="10">
                 <Button Theme="{StaticResource PillButton}" Content="Cancel"
                         MinHeight="44" Padding="24,0" FontSize="{DynamicResource FontSizeSmall}"

@@ -533,7 +533,7 @@ internal static partial class AvaloniaCapture
     // under the IP row. When the status went from one line (scanning) to two (idle) to three (scan
     // ended, connect error), the card grew or shrank and the IP row moved by a line, so a tap aimed
     // at the box hit the label or the status (seen on a Galaxy A16). The status now keeps a
-    // three-line height with no device. This check measures the box in each state, at the A16 size
+    // four-line height with no device. This check measures the box in each state, at the A16 size
     // and at a 360 dp phone, and fails the run when it moves. It saves no screen, and it puts the
     // status and the size back so the captures after it are unchanged.
     private static void CheckIpRowHoldsStill(MobileMainView mobile, Window host)
@@ -552,10 +552,10 @@ internal static partial class AvaloniaCapture
         [
             idle,
             "Looking for DAQiFi devices on this WiFi network\u2026",
-            "No DAQiFi device found on this WiFi network. Make sure that the phone and the device " +
+            "No DAQiFi device found on this WiFi network. Make sure that both devices " +
             "are on the same network, or connect by IP.",
             "Could not connect to 192.168.123.234:9760 \u2014 no reply (timeout). Make sure that " +
-            "the phone and the device are on the same WiFi network.",
+            "both devices are on the same WiFi network.",
         ];
         foreach (var (width, height) in new[] { (384, 800), (360, 592) })
         {
@@ -600,6 +600,10 @@ internal static partial class AvaloniaCapture
         }
 
         static bool Cut(TextBlock? block) => block is null || block.TextLayout.TextLines.Any(l => l.HasCollapsed);
+        // #1066: at 360 dp and 1.3x the All button covered the rate dropdown and the record
+        // switch title was clipped without an ellipsis. Measure the displayed controls together.
+        Rect Bounds(Control control) => new(control.TranslatePoint(default, host) ?? default, control.Bounds.Size);
+
         const string firmware = "FW 3.9.1";
         vm.ConnectedDeviceName = "Nyquist 1 E898";
         vm.ConnectedDeviceDetail = firmware + "  •  192.168.1.30";
@@ -608,7 +612,7 @@ internal static partial class AvaloniaCapture
         var seen = new List<string>();
         try
         {
-            foreach (var (width, height) in new[] { (384, 800), (360, 740), (820, 360) })
+            foreach (var (width, height) in new[] { (384, 800), (360, 740), (820, 360), (744, 1133), (1133, 744) })
             {
                 Resize(host, width, height);
                 foreach (var scale in new[] { 1.0, 1.3 })
@@ -620,10 +624,16 @@ internal static partial class AvaloniaCapture
                     var detail = shown.FirstOrDefault(b => b.Text == vm.ConnectedDeviceDetail);
                     var detailCut = Cut(detail);
                     var firmwareWhole = detail is not null && ShownText(detail).StartsWith(firmware, StringComparison.Ordinal);
-                    ok &= !nameCut && firmwareWhole && (scale > 1.0 || width < 384 || !detailCut);
+                    var title = shown.FirstOrDefault(b => b.Text == "Record in this app");
+                    var rate = shell.GetVisualDescendants().OfType<ComboBox>().FirstOrDefault(b => b.IsEffectivelyVisible);
+                    var actions = shell.GetVisualDescendants().OfType<Button>()
+                        .Where(b => b.IsEffectivelyVisible && b.Content is "All" or "None").ToList();
+                    var pickerFits = title is not null && title.TextLayout.TextLines.All(l => l.Width <= title.Bounds.Width + 1)
+                        && rate is not null && actions.Count == 2 && actions.All(b => !Bounds(b).Intersects(Bounds(rate)));
+                    ok &= !nameCut && firmwareWhole && (scale > 1.0 || width < 384 || !detailCut) && pickerFits;
                     seen.Add(string.Create(CultureInfo.InvariantCulture,
                         $"{width}x{height} {scale:0.0}x name {(nameCut ? "cut" : "whole")}, " +
-                        $"detail {(detailCut ? "cut" : "whole")}, firmware {(firmwareWhole ? "whole" : "cut")}"));
+                        $"detail {(detailCut ? "cut" : "whole")}, firmware {(firmwareWhole ? "whole" : "cut")}, picker {(pickerFits ? "fits" : "clipped or overlaps")}"));
                 }
             }
         }
@@ -772,9 +782,32 @@ internal static partial class AvaloniaCapture
                           "(expected in-row, below, in-row)");
     }
 
+    // #1100: both locations must fit in the strip. Its StackPanel lays the buttons out at
+    // their desired width, so even a complete text run can fall off a narrow screen.
+    private static void CheckStorageSources(Border strip, Window host)
+    {
+        foreach (var (width, height) in new[] { (320, 640), (360, 740), (384, 800), (820, 360), (744, 1133), (1133, 744) })
+        {
+            Resize(host, width, height);
+            foreach (var scale in new[] { 1.0, 1.3 })
+            {
+                FontScale.ApplyToApplication(scale);
+                Pump();
+                var tabs = strip.GetVisualDescendants().OfType<RadioButton>().Where(b => b.IsEffectivelyVisible).ToList();
+                var fits = tabs.Select(t => t.Content).SequenceEqual(["IN THIS APP", "DAQiFi SD CARD"]) &&
+                           tabs.All(t => t.TranslatePoint(default, strip) is { X: >= 0 } origin &&
+                                         t.Bounds.Width > 0 && origin.X + t.Bounds.Width <= strip.Bounds.Width);
+                if (!fits) { _failed = true; }
+                Console.WriteLine($"[{(fits ? "OK" : "FAIL")}] mobile-storage-sources {width}x{height} font {scale}");
+            }
+        }
+        FontScale.ApplyToApplication(1.0);
+        Resize(host, 820, 360);
+    }
+
     // ---- Mobile: the Logged Data session plot gets most of a landscape screen (#1021) ----
     //
-    // On a phone in landscape the ON THIS PHONE / ON THE DEVICE strip, the session title and two
+    // In landscape the storage strip, the session title and two
     // rows of channel chips left the plot about 11% of the screen. The viewer now puts the title
     // and the chips in a column at the right of the plot and hides the strip. Nothing in the
     // sweep opens a session, and a unit test builds no controls, so this check opens the viewer
@@ -797,6 +830,8 @@ internal static partial class AvaloniaCapture
             Console.WriteLine($"[FAIL] {name}: no Storage pane, no APP LOGS view model or no PivotStrip");
             return;
         }
+
+        CheckStorageSources(strip, host);
 
         string[] colors = ["#FFD32F2F", "#FF1976D2", "#FF388E3C", "#FFF57C00", "#FF607D8B", "#FF00796B",
                            "#FFE64A19", "#FF2196F3", "#FFE91E63", "#FF689F38", "#FF0097A7", "#FFFF9800",
@@ -840,7 +875,7 @@ internal static partial class AvaloniaCapture
             Pump();
         }
 
-        // Close must bring the strip back, or the user cannot reach ON THE DEVICE.
+        // Close must bring the strip back, or the user cannot reach the SD card.
         ok &= strip.IsVisible;
         if (!ok) { _failed = true; }
         Console.WriteLine($"[{(ok ? "OK" : "FAIL")}]{(ok ? "  " : "")} {name}: {string.Join(", ", results)} " +
@@ -907,7 +942,7 @@ internal static partial class AvaloniaCapture
         // FontScale writes its tokens over the application's resources. Keep what was there, so
         // the screens captured after this check see the text scale they would have seen without it.
         var resources = Application.Current!.Resources;
-        var savedTokens = FontScale.DesignedSizes.Keys.Concat(["LineHeightLabel", "MinHeightStatus"])
+        var savedTokens = FontScale.DesignedSizes.Keys.Concat(["LineHeightLabel", "MinHeightStatus", "MinHeightStatusShort"])
             .ToDictionary(key => key, key => resources.TryGetValue(key, out var value) ? value : null);
         try
         {
@@ -1030,6 +1065,7 @@ internal static partial class AvaloniaCapture
         Resize(host, 384, 800);
         Capture("mobile-portrait-1-stream", host);
         CheckIpRowHoldsStill(mobile, host);
+        CheckConnectionLayout(mobile, host);
         CheckDeviceBarNamesFit(mobile, host);
         CheckLegendKeepsTraces(mobile, host);
         if (NavClick(mobile, "NavChannels")) { Capture("mobile-portrait-2-channels", host); }
@@ -1086,12 +1122,59 @@ internal static partial class AvaloniaCapture
 
         // Last in the mobile phase: it leaves the Storage pane on DEVICE LOGS, and no mobile
         // screen is captured after it.
+        CheckOffscreenPlot(mobile);
         CheckDeviceLogsConnectGoesToLiveGraph(mobile);
         CheckRecordingStoppedByCloseShowsOnReopen(mobile, host);
         // In its own window, with its own view-model: see ChannelSettingsInView.cs (#1022).
         CheckChannelSettingsInView();
         // In its own window, with its own sheet view-model: see DeviceSheetFits.cs.
         CheckDeviceSheetFits(mobile);
+    }
+
+    // #1106: exercise the actual tab commands and app lifecycle callbacks. Use a sentinel count
+    // and dot opacity so the check can observe a redraw request even when no frame is presented.
+    private static void CheckOffscreenPlot(MobileMainView mobile)
+    {
+        var shell = mobile.FindControl<MobileShellView>("StreamView")!;
+        var vm = (MobileShellViewModel)shell.DataContext!;
+        var plot = shell.FindControl<LivePlot>("Plot")!;
+        var dot = shell.FindControl<Control>("RecDot")!;
+        const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance;
+        void Background() => typeof(MobileMainView).GetMethod("OnAppDeactivated", flags)!.Invoke(mobile, [null, null]);
+        void Resume() => typeof(MobileMainView).GetMethod("OnAppActivated", flags)!.Invoke(mobile, [null, null]);
+        bool Skipped()
+        {
+            plot.SampleCount = -1;
+            dot.Opacity = 0;
+            // Make the render budget due. A skip must be due to visibility alone.
+            typeof(MobileShellView).GetField("_lastRedrawMs", flags)!.SetValue(shell, Environment.TickCount64 - 500);
+            typeof(MobileShellView).GetMethod("PollAndRedraw", flags)!.Invoke(shell, null);
+            return plot.SampleCount == -1 && dot.Opacity == 0;
+        }
+        bool CaughtUp() => plot.SampleCount == vm.TotalSamples && dot.Opacity > 0;
+
+        vm.IsConnected = true;
+        vm.IsStreaming = true;
+        vm.IsRecording = true;
+        try
+        {
+            var ok = NavClick(mobile, "NavProfiles") && Skipped();
+            Background();
+            Resume();
+            ok &= Skipped() && NavClick(mobile, "NavStream") && CaughtUp();
+            Background();
+            ok &= Skipped();
+            Resume();
+            ok &= CaughtUp();
+            if (!ok) { _failed = true; }
+            Console.WriteLine($"[{(ok ? "OK" : "FAIL")}] offscreen-plot: count and REC pause offscreen and catch up on return");
+        }
+        finally
+        {
+            vm.IsRecording = false;
+            vm.IsStreaming = false;
+            vm.IsConnected = false;
+        }
     }
 
     // ---- Mobile: DEVICE LOGS with no device shows one way to connect, and it works (#819) ----

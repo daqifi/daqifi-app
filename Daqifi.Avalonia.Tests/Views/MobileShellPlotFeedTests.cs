@@ -79,7 +79,7 @@ public sealed class MobileShellPlotFeedTests : IDisposable
 
         var (values, times, count) = Snapshot();
         Assert.Equal(100, count);
-        Assert.Equal(new[] { (0, 100) }, LivePlot.Runs(values, times, count, MaxGap));
+        Assert.Equal(new[] { (0, 100) }, LivePlotRuns.Of(values, times, count, MaxGap));
         Assert.Equal(0.99, times[count - 1], 9);
     }
 
@@ -92,7 +92,7 @@ public sealed class MobileShellPlotFeedTests : IDisposable
         _shell.PollActiveSamples();
 
         var (values, times, count) = Snapshot();
-        Assert.Equal(new[] { (0, 50), (50, 100) }, LivePlot.Runs(values, times, count, MaxGap));
+        Assert.Equal(new[] { (0, 50), (50, 100) }, LivePlotRuns.Of(values, times, count, MaxGap));
     }
 
     /// <summary>
@@ -109,7 +109,7 @@ public sealed class MobileShellPlotFeedTests : IDisposable
 
         var (values, times, count) = Snapshot();
         Assert.Equal(120, count);
-        Assert.Equal(new[] { (0, 120) }, LivePlot.Runs(values, times, count, MaxGap));
+        Assert.Equal(new[] { (0, 120) }, LivePlotRuns.Of(values, times, count, MaxGap));
     }
 
     /// <summary>The series hold 30 s at the stream's rate, as the 20 Hz poll's 600 points did.</summary>

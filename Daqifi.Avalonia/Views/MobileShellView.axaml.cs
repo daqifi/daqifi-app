@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -6,24 +7,49 @@ using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Daqifi.Avalonia.Services;
 using Daqifi.Desktop.Common;
+using Daqifi.Desktop.Logger;
 
 namespace Daqifi.Avalonia.Views;
 
 public partial class MobileShellView : UserControl
 {
     /// <summary>
-    /// Polls per plot redraw. The poll runs at 50 ms and must stay there: the stream watchdog runs
-    /// inside it (its 8 s deadline is elapsed time, #601), and it re-arms the sample subscriptions
-    /// after a channel re-sync. It no longer adds the plot's points: each sample goes into its
-    /// series as it arrives (#799). Redrawing is the expensive half — the picture, not the data —
-    /// and it is what was costing ~1.7 cores on a phone (#122), so the plot is drawn on every
-    /// second poll, 10 times a second.
+    /// The render timer's interval, in milliseconds: about 30 polls a second (#1016). The poll runs
+    /// the stream watchdog (its 8 s deadline is elapsed time, so the rate does not change it, #601),
+    /// and it re-arms the sample subscriptions after a channel re-sync. It no longer adds the plot's
+    /// points: each sample goes into its series as it arrives (#799), so the poll rate loses no data.
+    /// The visible plot redraws on every poll, about 30 fps, as the desktop graph does (#944). It was every
+    /// second poll of 50 ms, 10 fps, from when a redraw cost ~1.7 cores on a phone (#122); the trace
+    /// moved in visible steps. The redraw budget below still spaces the redraws on a slow phone.
     /// </summary>
-    private const int PollsPerRedraw = 2;
+    internal const int RenderTimerIntervalMs = 33;
+
+    /// <summary>
+    /// How many times its own cost a redraw waits before the next one: the phone's version of the
+    /// desktop graph's redraw budget (#595, factor 3). A redraw that cost the UI thread C ms waits at
+    /// least 2C, so the plot takes at most about half of the UI thread, and a redraw that costs up to
+    /// about 16 ms is due on every tick. On a Galaxy A16 a redraw of 16 channels at 1 kHz costs 15 to
+    /// 18 ms (#1016), so the desktop's factor of 3 held it to every second tick, 15 fps. The live
+    /// graph is the only pane on the phone's screen, and touch input still gets the other half.
+    /// </summary>
+    internal const double RedrawCostFactor = 2;
+
+    /// <summary>
+    /// Whether enough time has passed since the last redraw for another one: at least
+    /// <see cref="PlotLogger.REDRAW_INTERVAL_MS"/>, at least <see cref="RedrawCostFactor"/> times
+    /// what the last redraw cost, and never more than <see cref="PlotLogger.MAX_REDRAW_INTERVAL_MS"/>.
+    /// </summary>
+    internal static bool IsRedrawDue(long nowMs, long lastRedrawMs, double lastRenderMs) =>
+        nowMs - lastRedrawMs >= Math.Clamp((long)Math.Ceiling(lastRenderMs * RedrawCostFactor),
+            PlotLogger.REDRAW_INTERVAL_MS, PlotLogger.MAX_REDRAW_INTERVAL_MS);
 
     private readonly DispatcherTimer _renderTimer;
     private readonly ViewAttachmentLifetime<MobileShellViewModel> _lifetime;
-    private int _pollsSinceRedraw;
+    /// <summary>When the plot last redrew, in <see cref="Environment.TickCount64"/> milliseconds.</summary>
+    private long _lastRedrawMs;
+    private bool _inBackground;
+    /// <summary>The opt-in cadence trace (<c>DAQIFI_RENDER_TRACE=1</c>); null, and free, otherwise.</summary>
+    private readonly RenderCadenceTrace? _trace = RenderCadenceTrace.FromEnvironment();
 
     /// <summary>
     /// The current view model. Not a fixed field: Android can detach this view and attach it to a
@@ -34,6 +60,14 @@ public partial class MobileShellView : UserControl
     public MobileShellView()
     {
         InitializeComponent();
+        if (OperatingSystem.IsIOS())
+        {
+            // The decimal pad follows the active keyboard, which can use a comma even
+            // when the app language is English. Translate the key before TextBox inserts
+            // it so the caret and the bound address both see the period (#1096).
+            ManualIpBox.AddHandler(TextInputEvent, OnAddressTextInput, RoutingStrategies.Tunnel);
+        }
+
         // Resolved by AppVersion, which is also what the Sentry release is now built from (#126),
         // so the version a user reads off this screen and the version a crash report is tagged
         // with cannot disagree.
@@ -49,28 +83,14 @@ public partial class MobileShellView : UserControl
 #endif
         VersionText.Text = $"v{semver}{sha}";
 
-        // Poll the device at ~20 Hz while streaming — decoupled from the 100 Hz sample rate so
-        // the UI thread isn't flooded — and redraw the strip-chart on every second poll (~10 fps).
-        _renderTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50) };
+        // Poll the device about 30 times a second while streaming — decoupled from the sample rate so
+        // the UI thread isn't flooded — and redraw the strip-chart on each poll the budget allows.
+        _renderTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(RenderTimerIntervalMs) };
         // NOTE (#113): this timer keeps firing at its full rate while the Android activity is
         // stopped — measured on a Galaxy A16 / Android 16, ticks exactly 1.000 s apart with no gap
         // across a 45 s background window. It is NOT suspended with the activity. The stream
         // watchdog in MobileShellViewModel depends on knowing this.
-        _renderTimer.Tick += (_, _) =>
-        {
-            var viewModel = ViewModel;
-            if (!viewModel.IsStreaming) { PulseRecDot(recording: false); return; }
-            viewModel.PollActiveSamples();
-            _pollsSinceRedraw++;
-            if (_pollsSinceRedraw < PollsPerRedraw) { return; }
-            _pollsSinceRedraw = 0;
-            Plot.SampleCount = viewModel.TotalSamples;
-            // Every sample is plotted at its device time (#799), so points are one sample apart.
-            Plot.PointPeriod = viewModel.PlotPointPeriod;
-            Plot.InvalidateVisual();
-            // In the same tick as the plot, so the dot changes only in frames the plot draws anyway.
-            PulseRecDot(viewModel.IsRecording);
-        };
+        _renderTimer.Tick += (_, _) => PollAndRedraw();
 
         // Back on Android's main screen destroys the activity but not the process, and Avalonia
         // attaches this same view to the next activity (#763). The timer runs only while the view is
@@ -82,6 +102,46 @@ public partial class MobileShellView : UserControl
             stopPolling: _renderTimer.Stop,
             // A recording that the detach stopped says so on the next open (#1015).
             replaced: OnViewModelReplaced);
+    }
+
+    private void PollAndRedraw()
+    {
+        var viewModel = ViewModel;
+        if (!viewModel.IsStreaming)
+        {
+            if (viewModel.ShowChannelSelectionHint) { viewModel.RefreshChannelSelectionHint(); }
+            if (_recPulseStartMs != null) { PulseRecDot(recording: false); }
+            return;
+        }
+
+        // Poll even on another tab or at Home. First-sample detection, channel re-sync and the
+        // silence watchdog must not depend on whether someone is looking at the plot (#1106).
+        var waiting = viewModel.IsWaitingForFirstSample;
+        viewModel.PollActiveSamples();
+        RedrawPlot(force: waiting != viewModel.IsWaitingForFirstSample);
+    }
+
+    /// <summary>Catch up immediately on a return to Live Graph, even inside the redraw budget.</summary>
+    internal void RedrawPlot(bool force)
+    {
+        var viewModel = ViewModel;
+        if (_inBackground || !IsVisible || !viewModel.IsStreaming) { return; }
+
+        _trace?.Tick(Stopwatch.GetTimestamp(), Plot.RenderCount, Plot.LastRenderMs);
+        var now = Environment.TickCount64;
+        if (!force && !IsRedrawDue(now, _lastRedrawMs, Plot.LastRenderMs))
+        {
+            _trace?.Skipped();
+            return;
+        }
+        _lastRedrawMs = now;
+        _trace?.Requested();
+        Plot.SampleCount = viewModel.TotalSamples;
+        // Every sample is plotted at its device time (#799), so points are one sample apart.
+        Plot.PointPeriod = viewModel.PlotPointPeriod;
+        Plot.InvalidateVisual();
+        // In the same tick as the plot, so the dot changes only in frames the plot draws anyway.
+        PulseRecDot(viewModel.ShowRecordingIndicator);
     }
 
     /// <summary>
@@ -147,7 +207,7 @@ public partial class MobileShellView : UserControl
     {
         base.OnSizeChanged(e);
         Classes.Set("wide", e.NewSize.Width > e.NewSize.Height);
-        UpdateRateInRow(e.NewSize);
+        UpdateLayoutClasses(e.NewSize);
     }
 
     /// <summary>
@@ -166,12 +226,19 @@ public partial class MobileShellView : UserControl
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
-        if (change.Property == BodyFontSizeProperty) { UpdateRateInRow(Bounds.Size); }
+        if (change.Property == BodyFontSizeProperty) { UpdateLayoutClasses(Bounds.Size); }
     }
 
-    /// <summary>Sets "rateInRow" for the view's size and the current text size.</summary>
-    private void UpdateRateInRow(Size size) =>
-        Classes.Set("rateInRow", PutsRateInDeviceRow(size, TextScale(BodyFontSize)));
+    private void UpdateLayoutClasses(Size size)
+    {
+        var scale = Math.Max(1, TextScale(BodyFontSize));
+        Classes.Set("rateInRow", PutsRateInDeviceRow(size, scale));
+        // Reserve the space for a full IPv4 address, the port, Connect and margins
+        // before the user types. Changing the text must never move a button (#1050).
+        Classes.Set("stackAddress", size.Width < 400 * scale);
+        // Use the actual viewport: the keyboard can make even a portrait phone short.
+        Classes.Set("short", size.Height < 460 * scale);
+    }
 
     /// <summary>The system text scale that a body text size means: 1.0 at the designed size.</summary>
     internal static double TextScale(double bodyFontSize) => bodyFontSize / FontScale.DesignedSizes["FontSizeBody"];
@@ -194,6 +261,8 @@ public partial class MobileShellView : UserControl
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
+        // Android may reuse this view after its old activity was deactivated (#763).
+        _inBackground = false;
         _lifetime.Attached();
     }
 
@@ -218,7 +287,6 @@ public partial class MobileShellView : UserControl
         DataContext = viewModel;
         Plot.Series = viewModel.Series;
         Plot.SampleCount = viewModel.TotalSamples;
-        _pollsSinceRedraw = 0;
         Plot.InvalidateVisual();
     }
 
@@ -235,11 +303,27 @@ public partial class MobileShellView : UserControl
         if (ViewModel.ManualConnectCommand.CanExecute(null)) { ViewModel.ManualConnectCommand.Execute(null); }
     }
 
+    internal static void OnAddressTextInput(object? sender, TextInputEventArgs e)
+    {
+        // Only a single separator key. Never rewrite an address pasted as a whole (#1051).
+        if (e.Text == ",") { e.Text = "."; }
+    }
+
     /// <summary>
     /// The app went to the background. Called by <see cref="MobileMainView"/>, which already
     /// listens for it; ends a running discovery sweep (#591).
     /// </summary>
-    internal void OnAppDeactivated() => ViewModel.StopScanForBackground();
+    internal void OnAppDeactivated()
+    {
+        _inBackground = true;
+        ViewModel.StopScanForBackground();
+    }
+
+    internal void OnAppActivated()
+    {
+        _inBackground = false;
+        RedrawPlot(force: true);
+    }
 
     /// <summary>The Android Back gesture on Live Graph: closes the Device sheet if it is open (#628).</summary>
     internal bool CloseDeviceSheet() => ViewModel.CloseDeviceSheet();

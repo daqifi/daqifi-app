@@ -103,6 +103,11 @@ public class MainActivity : AvaloniaMainActivity
         const string permission = global::Android.Manifest.Permission.PostNotifications;
         if (CheckSelfPermission(permission) == Permission.Granted) { return; }
 
+        // Android offers a rationale after an explicit denial, but not after dismissal.
+        // Notifications are optional, so respect the refusal on subsequent launches (#1079).
+        // The user can still enable them in Android Settings.
+        if (ShouldShowRequestPermissionRationale(permission)) { return; }
+
         RequestPermissions([permission], 0);
     }
 }

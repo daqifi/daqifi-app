@@ -76,7 +76,7 @@ public sealed class MobileShellCappedRatePlotTests : IDisposable
 
         var (values, times, count) = Snapshot();
         Assert.Equal(200, count);
-        Assert.Equal(new[] { (0, 200) }, LivePlot.Runs(values, times, count, 5 * _shell.PlotPointPeriod));
+        Assert.Equal(new[] { (0, 200) }, LivePlotRuns.Of(values, times, count, 5 * _shell.PlotPointPeriod));
         Assert.Equal(1.0 / CappedHz, _shell.PlotPointPeriod, 12);
     }
 
@@ -90,7 +90,7 @@ public sealed class MobileShellCappedRatePlotTests : IDisposable
         for (var i = 200; i < 300; i++) { Publish(i, CappedHz); }
 
         var (values, times, count) = Snapshot();
-        Assert.Equal(new[] { (0, 100), (100, 200) }, LivePlot.Runs(values, times, count, 5 * _shell.PlotPointPeriod));
+        Assert.Equal(new[] { (0, 100), (100, 200) }, LivePlotRuns.Of(values, times, count, 5 * _shell.PlotPointPeriod));
     }
 
     /// <summary>A rate under the cap is not lowered, and the plot period is that rate.</summary>

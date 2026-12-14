@@ -129,10 +129,12 @@ public partial class ProfileDevice : ObservableObject
     /// whatever that file now holds.
     /// </para>
     /// <para>
-    /// This does not consult hardware. Raising a profile <em>above</em> what it already holds
-    /// still needs a device to read a ceiling from, which the profile editor has not got; a rate
-    /// higher than a matched device supports is clamped when the profile is applied, by
-    /// <c>AbstractStreamingDevice.StreamingFrequency</c>.
+    /// The entry does not consult hardware itself. While the editor is open, the pane raises it
+    /// to the advertised maximum of the connected board the entry matches
+    /// (<see cref="RaiseMaxSamplingFrequency"/>), so a saved profile gets the range the
+    /// new-profile form offers (a captured 1000 Hz profile was held to 1000 Hz on a 22000 Hz
+    /// board). A rate higher than a matched device supports is clamped when the profile is
+    /// applied, by <c>AbstractStreamingDevice.StreamingFrequency</c>.
     /// </para>
     /// </remarks>
     // Downstream-only: no upstream counterpart.
@@ -143,7 +145,10 @@ public partial class ProfileDevice : ObservableObject
         {
             if (SetProperty(ref _maxSamplingFrequency, value))
             {
+                // The maximum first: a slider coerces a new position to its old maximum. The
+                // position moves with the stops when a board raises the ceiling.
                 OnPropertyChanged(nameof(SamplingFrequencySliderMaximum));
+                OnPropertyChanged(nameof(SamplingFrequencySliderPosition));
             }
         }
     }
@@ -153,8 +158,8 @@ public partial class ProfileDevice : ObservableObject
     /// 1 Hz .. <see cref="MaxSamplingFrequency"/>, so it takes any exact rate the slider range holds.
     /// </summary>
     /// <remarks>
-    /// The box does not raise the ceiling. The editor has no device to read a higher ceiling from;
-    /// see <see cref="MaxSamplingFrequency"/>. A held value is announced, so the box shows the rate
+    /// The box does not raise the ceiling; a matched connected board does, see
+    /// <see cref="MaxSamplingFrequency"/>. A held value is announced, so the box shows the rate
     /// the profile keeps, not the number that was typed.
     /// </remarks>
     // Downstream-only: no upstream counterpart.
@@ -203,11 +208,19 @@ public partial class ProfileDevice : ObservableObject
     /// Lifts <see cref="MaxSamplingFrequency"/> to cover a rate the profile has taken on — from
     /// the XML on load, from a capture, or from the editor itself.
     /// </summary>
-    partial void OnSamplingFrequencyChanged(int value)
+    partial void OnSamplingFrequencyChanged(int value) => RaiseMaxSamplingFrequency(value);
+
+    /// <summary>
+    /// Lifts <see cref="MaxSamplingFrequency"/> to <paramref name="rate"/> when that is higher. The
+    /// profile editor calls it with the advertised maximum of the connected board this entry
+    /// matches. It never lowers the ceiling.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    public void RaiseMaxSamplingFrequency(int rate)
     {
-        if (value > MaxSamplingFrequency)
+        if (rate > MaxSamplingFrequency)
         {
-            MaxSamplingFrequency = value;
+            MaxSamplingFrequency = rate;
         }
     }
 }

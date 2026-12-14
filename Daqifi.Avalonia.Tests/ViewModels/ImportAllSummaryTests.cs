@@ -1,3 +1,5 @@
+using Daqifi.Desktop.Logger;
+using Daqifi.Desktop.Loggers;
 using Daqifi.Desktop.ViewModels;
 using Xunit;
 
@@ -46,6 +48,37 @@ public class ImportAllSummaryTests
         Assert.Equal(
             "Imported 2 of 2 files.\n\nsome readings were left out",
             summary);
+    }
+
+    [Fact]
+    public void Partial_files_are_identified_individually_without_repeating_the_warning()
+    {
+        var outcome = new ImportAllOutcome { TotalCount = 4, ImportedCount = 4 };
+        void Add(string name, bool cut, int skipped) =>
+            outcome.RecordIncompleteData(name, new SdCardImportResult
+            {
+                Session = new LoggingSession(),
+                SessionPersisted = true,
+                SamplesImported = 12,
+                TimestampQuality = new ImportTimestampQuality(),
+                TruncatedFinalRow = cut,
+                RowsSkipped = skipped,
+                OutcomeGuidance = string.Empty,
+            });
+        Add("clean.csv", false, 0);
+        Add("short.csv", true, 0);
+        Add("interrupted.csv", true, 1);
+        Add("bad.csv", false, 5);
+
+        var summary = DeviceLogsViewModel.BuildImportAllSummary(outcome);
+
+        Assert.Contains("Imported 4 of 4 files.", summary);
+        Assert.DoesNotContain("clean.csv", summary);
+        Assert.Equal(1, CountOccurrences(summary, "Keep these original files"));
+        Assert.Contains("short.csv — incomplete final record", summary);
+        Assert.Contains("interrupted.csv — incomplete final record, 1 unreadable row", summary);
+        Assert.Contains("bad.csv — 5 unreadable rows", summary);
+        Assert.DoesNotContain("Skipped", summary);
     }
 
     [Fact]

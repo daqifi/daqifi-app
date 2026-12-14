@@ -37,6 +37,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
     // @port: Daqifi.Desktop.Logger.DatabaseLogger.DeviceLegendGroups
     public ObservableCollection<DeviceLegendGroup> DeviceLegendGroups { get; } = new();
     private Dictionary<string, int> _sessionDeviceFrequencyHz = new();
+    private LoggedPlotGaps _plotGaps = new();
     private Dictionary<(string deviceSerial, string channelName), List<DataPoint>> _allSessionPoints = new();
     private readonly Dictionary<(string deviceSerial, string channelName), List<DataPoint>> _downsampledCache = new();
     private readonly Dictionary<(string deviceSerial, string channelName), LineSeries> _minimapSeries = new();
@@ -429,6 +430,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             _statsTimer.Stop();
             _sessionPointsComplete = false;
             _allSessionPoints.Clear();
+            _plotGaps = new();
             _downsampledCache.Clear();
             _minimapSeries.Clear();
             _sessionDeviceFrequencyHz = new Dictionary<string, int>();
@@ -519,6 +521,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
                 return;
             }
 
+            var unknownAnalogUnit = false;
             foreach (var chInfo in initial.Channels)
             {
                 var (series, legendItem) = _plotModelFactory.CreateChannelSeries(
@@ -526,24 +529,27 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
                     storedLabels.TryGetValue(chInfo.DeviceSerialNo, out var stored)
                         ? stored
                         : DeviceLabels.ForStored(chInfo.DeviceName, chInfo.DeviceSerialNo));
-                legendItem.Unit = RecordedChannel.UnitOf(
-                    chInfo.Type,
-                    recordedChannels.GetValueOrDefault((chInfo.DeviceSerialNo, chInfo.ChannelName)),
-                    analogUnit,
-                    deviceListsChannels: recordedChannels.Keys.Any(key => key.DeviceSerialNo == chInfo.DeviceSerialNo));
+                legendItem.Unit = chInfo.RecordedUnit(recordedChannels, analogUnit);
+                // Use the same unit decision as the per-channel statistics and CSV header.
+                unknownAnalogUnit |= series.YAxisKey == PlotModelFactory.ANALOG_AXIS_KEY && legendItem.Unit is null;
                 tempSeriesList.Add(series);
                 tempLegendItemsList.Add(legendItem);
             }
+
+            TraceStyles.Apply(tempLegendItemsList.Select(item =>
+                (item.DeviceSerialNo, item.ChannelName, item.ActualSeries)));
 
             // Snapshot channel keys before the swap — after the swap, localPoints
             // becomes UI-owned and must not be accessed from this background thread.
             var channelKeys = localPoints.Keys.ToList();
 
             // Show the initial data immediately — swap local data to shared state on UI thread
-            var initialMinimapData = PrepareMinimapData(tempSeriesList, localPoints);
+            var initialGaps = LoggedPlotGaps.Find(localPoints, localDeviceFrequency);
+            var initialMinimapData = PrepareMinimapData(tempSeriesList, localPoints, initialGaps);
             _marshalToUiThread(() =>
             {
                 _allSessionPoints = localPoints;
+                _plotGaps = initialGaps;
                 _sessionPointsComplete = totalSamplesCount <= SessionDataRepository.INITIAL_LOAD_POINTS;
                 _firstTime = localFirstTime;
                 _sessionDeviceFrequencyHz = localDeviceFrequency;
@@ -553,7 +559,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
                 PlotModel.Title = string.Empty;
                 // The load finished, so the header strip has a session to name.
                 CurrentSession = session;
-                PlotModelFactory.LabelAnalogAxis(PlotModel, session.AnalogValuesAreRawCounts);
+                PlotModelFactory.LabelAnalogAxis(PlotModel, session.AnalogValuesAreRawCounts, unknownAnalogUnit);
                 PlotModel.Subtitle = totalSamplesCount > SessionDataRepository.INITIAL_LOAD_POINTS
                     ? "\nLoading full dataset..."
                     : string.Empty;
@@ -583,7 +589,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
                     phase2Points.Add(key, []);
                 }
 
-                var phase2FirstTime = _sessionDataRepository.LoadSampledData(session.ID, tempSeriesList.Count, phase2Points);
+                var phase2FirstTime = _sessionDataRepository.LoadSampledData(session.ID, tempSeriesList.Count, phase2Points, out var coverage);
 
                 // LoadSampledData returns null when the session has no usable time
                 // range (every sample shares one timestamp). Phase 1 capped its
@@ -593,7 +599,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
                 if (phase2FirstTime == null)
                 {
                     var spreadPoints = SessionDataRepository.LoadSingleTickValueSpread(_loggingContext, session.ID, channelKeys);
-                    var spreadMinimapData = PrepareMinimapData(tempSeriesList, spreadPoints);
+                    var spreadMinimapData = PrepareMinimapData(tempSeriesList, spreadPoints, new LoggedPlotGaps());
                     _marshalToUiThread(() =>
                     {
                         _allSessionPoints = spreadPoints;
@@ -615,10 +621,12 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
                 }
 
                 // Refresh UI with sampled full-range data — swap on UI thread
-                var fullMinimapData = PrepareMinimapData(tempSeriesList, phase2Points);
+                var fullGaps = LoggedPlotGaps.Find(phase2Points, localDeviceFrequency, coverage);
+                var fullMinimapData = PrepareMinimapData(tempSeriesList, phase2Points, fullGaps);
                 _marshalToUiThread(() =>
                 {
                     _allSessionPoints = phase2Points;
+                    _plotGaps = fullGaps;
                     _firstTime = phase2FirstTime;
 
                     PlotModel.Subtitle = string.Empty;
@@ -629,24 +637,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
                         if (series.Tag is (string deviceSerial, string channelName)
                             && _allSessionPoints.TryGetValue((deviceSerial, channelName), out var points))
                         {
-                            var key = (deviceSerial, channelName);
-                            if (!_downsampledCache.TryGetValue(key, out var cached))
-                            {
-                                cached = new List<DataPoint>(MAIN_PLOT_BUCKET_COUNT * 2);
-                                _downsampledCache[key] = cached;
-                            }
-
-                            cached.Clear();
-                            if (points.Count > MAIN_PLOT_BUCKET_COUNT * 2)
-                            {
-                                cached.AddRange(MinMaxDownsampler.Downsample(points, MAIN_PLOT_BUCKET_COUNT));
-                            }
-                            else
-                            {
-                                cached.AddRange(points);
-                            }
-
-                            series.ItemsSource = cached;
+                            SetDisplayPoints(series, (deviceSerial, channelName), points, 0, points.Count, _plotGaps);
                         }
                     }
 
@@ -671,7 +662,8 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
     private List<(string channelName, string deviceSerial, OxyColor color, List<DataPoint> downsampled)>
         PrepareMinimapData(
             List<LineSeries> seriesList,
-            Dictionary<(string deviceSerial, string channelName), List<DataPoint>> pointData)
+            Dictionary<(string deviceSerial, string channelName), List<DataPoint>> pointData,
+            LoggedPlotGaps gaps)
     {
         var result = new List<(string channelName, string deviceSerial, OxyColor color, List<DataPoint> downsampled)>();
         foreach (var kvp in pointData)
@@ -681,7 +673,8 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
                 var downsampled = MinMaxDownsampler.Downsample(kvp.Value, MINIMAP_BUCKET_COUNT);
                 var matchingSeries = seriesList.FirstOrDefault(s =>
                     s.Tag is (string ds, string cn) && ds == kvp.Key.deviceSerial && cn == kvp.Key.channelName);
-                result.Add((kvp.Key.channelName, kvp.Key.deviceSerial, matchingSeries?.Color ?? OxyColors.Gray, downsampled));
+                result.Add((kvp.Key.channelName, kvp.Key.deviceSerial, matchingSeries?.Color ?? OxyColors.Gray,
+                    gaps.Apply(kvp.Key, downsampled)));
             }
         }
         return result;
@@ -721,24 +714,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             if (series.Tag is (string deviceSerial, string channelName)
                 && _allSessionPoints.TryGetValue((deviceSerial, channelName), out var points))
             {
-                var key = (deviceSerial, channelName);
-                if (!_downsampledCache.TryGetValue(key, out var cached))
-                {
-                    cached = new List<DataPoint>(MAIN_PLOT_BUCKET_COUNT * 2);
-                    _downsampledCache[key] = cached;
-                }
-
-                cached.Clear();
-                if (points.Count > MAIN_PLOT_BUCKET_COUNT * 2)
-                {
-                    cached.AddRange(MinMaxDownsampler.Downsample(points, MAIN_PLOT_BUCKET_COUNT));
-                }
-                else
-                {
-                    cached.AddRange(points);
-                }
-
-                series.ItemsSource = cached;
+                SetDisplayPoints(series, (deviceSerial, channelName), points, 0, points.Count, _plotGaps);
             }
         }
 
@@ -761,6 +737,14 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             var minimapLine = _plotModelFactory.CreateMinimapSeries(color, downsampled);
             MinimapPlotModel.Series.Add(minimapLine);
             _minimapSeries[(deviceSerial, channelName)] = minimapLine;
+        }
+
+        foreach (var item in LegendItems)
+        {
+            if (_minimapSeries.TryGetValue((item.DeviceSerialNo, item.ChannelName), out var line))
+            {
+                line.Dashes = item.ActualSeries.Dashes;
+            }
         }
 
         // Set minimap axes from source data bounds (not auto-range, which
@@ -999,33 +983,36 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             }
 
             var (startIdx, endIdx) = MinMaxDownsampler.FindVisibleRange(allPoints, visibleMin, visibleMax);
-            var visibleCount = endIdx - startIdx;
+            SetDisplayPoints(series, key, allPoints, startIdx, endIdx, _plotGaps);
+        }
+    }
 
-            if (!_downsampledCache.TryGetValue(key, out var cached))
-            {
-                cached = new List<DataPoint>(MAIN_PLOT_BUCKET_COUNT * 2);
-                _downsampledCache[key] = cached;
-            }
+    private void SetDisplayPoints(LineSeries series, (string, string) key, List<DataPoint> points,
+        int start, int end, LoggedPlotGaps gaps)
+    {
+        if (!_downsampledCache.TryGetValue(key, out var cached))
+        {
+            cached = new List<DataPoint>(MAIN_PLOT_BUCKET_COUNT * 2);
+            _downsampledCache[key] = cached;
+        }
 
-            if (visibleCount <= MAIN_PLOT_BUCKET_COUNT * 2)
+        cached.Clear();
+        if (end - start <= MAIN_PLOT_BUCKET_COUNT * 2)
+        {
+            for (var i = start; i < end; i++)
             {
-                cached.Clear();
-                for (var i = startIdx; i < endIdx; i++)
-                {
-                    cached.Add(allPoints[i]);
-                }
+                cached.Add(points[i]);
             }
-            else
-            {
-                var downsampled = MinMaxDownsampler.Downsample(allPoints, startIdx, endIdx, MAIN_PLOT_BUCKET_COUNT);
-                cached.Clear();
-                cached.AddRange(downsampled);
-            }
+        }
+        else
+        {
+            cached.AddRange(MinMaxDownsampler.Downsample(points, start, end, MAIN_PLOT_BUCKET_COUNT));
+        }
 
-            if (series.ItemsSource != cached)
-            {
-                series.ItemsSource = cached;
-            }
+        var displayed = gaps.Apply(key, cached);
+        if (series.ItemsSource != displayed)
+        {
+            series.ItemsSource = displayed;
         }
     }
 
@@ -1052,6 +1039,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
         var sessionId = _currentSessionId.Value;
         var firstTimeTicks = _firstTime.Value.Ticks;
         var channelKeys = _allSessionPoints.Keys.ToList();
+        var rates = _sessionDeviceFrequencyHz;
 
         // Convert plot X (ms) back to DB ticks with padding
         var minTicks = firstTimeTicks + (long)(visibleMin * 10000.0);
@@ -1066,6 +1054,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
         Task.Run(() =>
         {
             var dbPoints = new Dictionary<(string, string), List<DataPoint>>();
+            LoggedPlotGaps viewportGaps;
             foreach (var key in channelKeys)
             {
                 dbPoints[key] = new List<DataPoint>();
@@ -1120,7 +1109,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
                 seekCmd.Prepare();
 
                 var lastAddedTimestamp = new Dictionary<(string, string), long>();
-                var coverage = new SessionDataRepository.SeekCoverage(batchSize);
+                var coverage = new SessionDataRepository.SeekCoverage(batchSize, firstTimeTicks);
 
                 for (var i = 0; i < seekCount; i++)
                 {
@@ -1168,6 +1157,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
                         SessionDataRepository.TOP_UP_BUDGET, ct);
                     ct.ThrowIfCancellationRequested();
                 }
+                viewportGaps = LoggedPlotGaps.Find(dbPoints, rates, coverage);
             }
             catch (OperationCanceledException)
             {
@@ -1206,26 +1196,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
                         continue;
                     }
 
-                    if (!_downsampledCache.TryGetValue(key, out var cached))
-                    {
-                        cached = new List<DataPoint>(MAIN_PLOT_BUCKET_COUNT * 2);
-                        _downsampledCache[key] = cached;
-                    }
-
-                    cached.Clear();
-                    if (fetchedPoints.Count <= MAIN_PLOT_BUCKET_COUNT * 2)
-                    {
-                        cached.AddRange(fetchedPoints);
-                    }
-                    else
-                    {
-                        cached.AddRange(MinMaxDownsampler.Downsample(fetchedPoints, MAIN_PLOT_BUCKET_COUNT));
-                    }
-
-                    if (series.ItemsSource != cached)
-                    {
-                        series.ItemsSource = cached;
-                    }
+                    SetDisplayPoints(series, key, fetchedPoints, 0, fetchedPoints.Count, viewportGaps);
                 }
 
                 IsRefiningData = false;

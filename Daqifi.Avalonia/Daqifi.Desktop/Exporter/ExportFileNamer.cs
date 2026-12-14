@@ -250,6 +250,35 @@ internal sealed class ExportFileNamer
     private static bool IsNoncharacter(int codePoint) =>
         (codePoint & 0xFFFE) == 0xFFFE || codePoint is >= 0xFDD0 and <= 0xFDEF;
 
+    /// <summary>
+    /// For a user-typed path, follow the current file system rather than sanitizing a name for
+    /// every OS. Skip the root (including a drive colon or UNC prefix) and the separators.
+    /// </summary>
+    internal static string? DestinationNameError(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) { return null; }
+
+        var relative = path[Path.GetPathRoot(path.AsSpan()).Length..];
+        var invalid = Path.GetInvalidFileNameChars();
+        foreach (var name in relative.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar],
+                     StringSplitOptions.RemoveEmptyEntries))
+        {
+            var index = name.IndexOfAny(invalid);
+            if (index >= 0)
+            {
+                return char.IsControl(name[index])
+                    ? "Remove control characters from the file or folder name."
+                    : $"Remove ‘{name[index]}’ from the file or folder name.";
+            }
+
+            if (OperatingSystem.IsWindows() && IsWindowsDeviceName(name))
+            {
+                return "Choose a different name. Windows reserves this name for a device.";
+            }
+        }
+        return null;
+    }
+
     /// <summary>The names Windows keeps for devices, with or without an extension.</summary>
     private static readonly HashSet<string> WindowsDeviceNames = new(
         ["CON", "PRN", "AUX", "NUL", .. "0123456789\u00B9\u00B2\u00B3".SelectMany(d => new[] { $"COM{d}", $"LPT{d}" })],

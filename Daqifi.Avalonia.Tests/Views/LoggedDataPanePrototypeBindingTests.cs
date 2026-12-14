@@ -143,7 +143,7 @@ public class LoggedDataPanePrototypeBindingTests
             .Attribute("Content")?.Value;
 
         Assert.Equal("ON THIS COMPUTER", Segment("AppLogsTab"));
-        Assert.Equal("ON THE DEVICE", Segment("DeviceLogsTab"));
+        Assert.Equal("DAQiFi SD CARD", Segment("DeviceLogsTab"));
 
         var empty = root.Descendants()
             .Single(element => element.Attribute("Text")?.Value == "NO SESSIONS")
