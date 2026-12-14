@@ -556,6 +556,11 @@ jobs:
           }
           # The shell drawer shares this populated session list with the pane's own checks.
           required["session-list-keys"].append(("LOGGED-KEYS", "drawer-focus"))
+          # Graph sharing uses both a recorded session and a live preview.
+          required["legend-chip-trim"].extend([
+              ("LOGGED-LEGEND", "visibility"), ("GRAPH-IMAGE", "logged"), ("GRAPH-IMAGE", "filtered")
+          ])
+          required["first-live-trace"].append(("GRAPH-IMAGE", "live"))
           root = pathlib.Path(sys.argv[1])
           failed = False
           for state, wanted in required.items():

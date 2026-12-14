@@ -91,6 +91,35 @@ internal static partial class HeadlessBench
              $"'{LegendLongName}' ({LegendLongName.Length} chars) at 1440x900: {wide.Evidence}; " +
              $"at 720x480: {narrow.Evidence}; {shell.DbLogger.LegendItems.Count} legend item(s)",
              wide.Shot);
+
+        var logger = shell.DbLogger;
+        var channels = logger.LegendItems.ToArray();
+        if (channels.Length != 2)
+        {
+            Step(1, "LOGGED-LEGEND", "visibility", false, $"expected two channels, found {channels.Length}", null);
+            return;
+        }
+        var two = logger.SaveGraphCommand.CanExecute(null);
+        CheckGraphExport(logger.PlotModel, session.Name, "logged");
+        channels[0].IsVisible = false;
+        var one = logger.HasVisibleChannels && logger.SaveGraphCommand.CanExecute(null);
+        CheckGraphExport(logger.PlotModel, session.Name, "filtered");
+        channels[1].IsVisible = false;
+        PumpFor(TimeSpan.FromMilliseconds(300));
+        var restore = main.GetVisualDescendants().OfType<Button>()
+            .FirstOrDefault(b => b.Command == logger.ShowAllChannelsCommand && b.IsEffectivelyVisible);
+        var hidden = logger.HasSessionData && !logger.HasVisibleChannels
+                     && !logger.SaveGraphCommand.CanExecute(null) && restore != null;
+        var shot = Capture(main, "t1-logged-legend-hidden");
+        restore?.Command?.Execute(null);
+        Pump();
+        var restored = channels.All(c => c.IsVisible) && logger.SaveGraphCommand.CanExecute(null);
+        channels[0].IsVisible = channels[1].IsVisible = false;
+        logger.ClearPlot();
+        var cleared = !logger.AllChannelsHidden && !logger.SaveGraphCommand.CanExecute(null);
+        Step(1, "LOGGED-LEGEND", "visibility", two && one && hidden && restored && cleared,
+             $"two visible={two}, one visible={one}, hidden with restore and no export={hidden}, " +
+             $"restored={restored}, cleared={cleared}", shot);
     }
 
     private static (bool Pass, string Evidence, string? Shot) ReadLegendChip(Window main, string shotName)

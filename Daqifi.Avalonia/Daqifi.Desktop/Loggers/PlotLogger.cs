@@ -939,6 +939,7 @@ public partial class PlotLogger : ObservableObject, ILogger
         var newLineSeries = new LiveLineSeries
         {
             Title = channelName,
+            Tag = key,
             // While paused the other series draw a copy taken when the pause began, so a series that
             // starts during the pause has nothing to show until Follow live.
             ItemsSource = _isPaused ? new List<DataPoint>() : newDataPoints,

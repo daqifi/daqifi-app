@@ -516,7 +516,7 @@
                                 </StackPanel>
 
                                 <!-- Plot toolbar: zoom + save image -->
-                                <StackPanel Grid.Column="1"
+                                <StackPanel Grid.Column="1" IsVisible="{Binding DbLogger.HasVisibleChannels}"
                                             Orientation="Horizontal"
                                             VerticalAlignment="Center">
                                     <Button AutomationProperties.Name="Zoom out (time)" Theme="{StaticResource PlotIconButton}"
@@ -574,7 +574,7 @@
                                       Model="{Binding DbLogger.PlotModel}"
                                       Background="{DynamicResource Surface}"
                                       Margin="16,8,16,0"
-                                      IsVisible="{Binding DbLogger.HasSessionData}">
+                                      IsVisible="{Binding DbLogger.HasVisibleChannels}">
                             <oxy:PlotView.DefaultTrackerTemplate>
                                 <ControlTemplate x:DataType="oxycore:TrackerHitResult">
                                     <oxy:TrackerControl Position="{Binding Position}"
@@ -614,6 +614,15 @@
                                    VerticalAlignment="Top"
                                    Opacity="0"
                                    IsHitTestVisible="False"/>
+
+                        <!-- Keep the legend clickable, even when none of its channels are shown. -->
+                        <StackPanel Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                    IsVisible="{Binding DbLogger.AllChannelsHidden}" Spacing="12">
+                            <TextBlock Text="All channels are hidden." Classes="emptyBody"/>
+                            <Button Theme="{StaticResource AccentPillButton}"
+                                    Content="SHOW ALL CHANNELS" HorizontalAlignment="Center"
+                                    Command="{Binding DbLogger.ShowAllChannelsCommand}"/>
+                        </StackPanel>
 
                         <!-- Empty state: nothing is plotted, and there are sessions in the list (with
                              none, this whole plot area is hidden and the pane-wide state below
@@ -682,7 +691,7 @@
                                       Model="{Binding DbLogger.MinimapPlotModel}"
                                       Background="{DynamicResource Surface}"
                                       Height="80"
-                                      IsVisible="{Binding DbLogger.HasSessionData}"/>
+                                      IsVisible="{Binding DbLogger.HasVisibleChannels}"/>
 
                         <!-- Visible-range statistics: min / max / mean / peak-to-peak of each shown
                              channel over the time range on screen, recomputed by DatabaseLogger after
@@ -697,7 +706,7 @@
                                 BorderBrush="{DynamicResource BorderDim}"
                                 BorderThickness="1"
                                 CornerRadius="6"
-                                IsVisible="{Binding DbLogger.HasSessionData}">
+                                IsVisible="{Binding DbLogger.HasVisibleChannels}">
                             <StackPanel Grid.IsSharedSizeScope="True">
                                 <Button Theme="{StaticResource TransparentHitButton}"
                                         Command="{Binding DbLogger.ToggleStatsPanelCommand}"
