@@ -324,7 +324,7 @@
                 BorderBrush="{DynamicResource BorderDim}"
                 BorderThickness="0,0,0,1">
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                <ToggleButton Classes="windowCommand"
+                <ToggleButton x:Name="SettingsButton" Classes="windowCommand"
                               IsChecked="{Binding IsAppSettingsOpen}"
                               AutomationProperties.Name="Settings"
                               ToolTip.Tip="{OnPlatform 'Settings (Ctrl+,)', macOS='Settings (⌘,)'}">
@@ -420,7 +420,8 @@
             </SplitView.IsPaneOpen>
 
             <SplitView.Pane>
-                <Border BorderBrush="{DynamicResource BorderDim}" BorderThickness="1,0,0,0">
+                <Border x:Name="DrawerPane" KeyboardNavigation.TabNavigation="Cycle"
+                        BorderBrush="{DynamicResource BorderDim}" BorderThickness="1,0,0,0">
                 <Panel>
                     <!-- ========== APP SETTINGS DRAWER ========== -->
                     <Grid IsVisible="{Binding IsAppSettingsOpen}" RowDefinitions="Auto,*">

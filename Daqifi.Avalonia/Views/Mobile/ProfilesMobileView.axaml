@@ -158,6 +158,7 @@
                                    Foreground="{DynamicResource TextPrimary}"
                                    FontSize="{DynamicResource FontSizeBody}" FontWeight="Medium"
                                    TextTrimming="CharacterEllipsis"
+                                   AutomationProperties.Name="{Binding Name}"
                                    VerticalAlignment="Center"/>
                       </Grid>
                       <!-- "12/5/2026 1:40 PM", "1 DEVICE" / "2 DEVICES" (#820). -->
@@ -177,7 +178,8 @@
                             FontSize="{DynamicResource FontSizeSmall}"
                             FontWeight="SemiBold"
                             Content="EDIT ›"
-                            ToolTip.Tip="Profile settings"
+                            ToolTip.Tip="{Binding Name, StringFormat='Profile settings for {0}'}"
+                            AutomationProperties.Name="{Binding Name, StringFormat='Edit profile {0}'}"
                             AutomationProperties.AutomationId="ProfileSettingsButton"
                             Command="{Binding $parent[UserControl].DataContext.OpenEditDrawerCommand}"
                             CommandParameter="{Binding}">
@@ -222,13 +224,15 @@
                 <!-- desktop: TextBlock.Text (SelectedProfile.Name) — mono like desktop -->
                 <TextBlock Classes="mono"
                            Text="{Binding SelectedProfile.Name}"
+                           TextWrapping="Wrap"
+                           AutomationProperties.Name="{Binding SelectedProfile.Name}"
                            FontSize="{DynamicResource FontSizeSubtitle}" FontWeight="Medium"
                            Foreground="{DynamicResource TextPrimary}"/>
               </StackPanel>
               <!-- desktop: Button.Command (CloseDrawerCommand) — ghost pill -->
               <Button Grid.Column="2"
                       Theme="{StaticResource PillButton}"
-                      HorizontalAlignment="Right"
+                      HorizontalAlignment="Right" VerticalAlignment="Top"
                       MinWidth="44" MinHeight="44"
                       Content="✕"
                       Command="{Binding CloseDrawerCommand}"/>
@@ -254,7 +258,8 @@
 
               <TextBlock Classes="sectionLabel" Text="NAME"/>
               <!-- desktop: TextBox.Text (SelectedProfile.Name) -->
-              <TextBox Classes="touch" Text="{Binding SelectedProfile.Name}"/>
+              <TextBox Classes="touch" AutomationProperties.Name="Profile name"
+                       Text="{Binding SelectedProfile.Name}"/>
 
               <TextBlock Classes="sectionLabel" Text="DEVICES" Margin="0,6,0,0"/>
               <!-- desktop: ItemsControl.ItemsSource (SelectedProfile.Devices) -->

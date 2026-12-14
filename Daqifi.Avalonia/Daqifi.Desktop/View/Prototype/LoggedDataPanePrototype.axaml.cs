@@ -24,6 +24,7 @@ public partial class LoggedDataPanePrototype : UserControl
 {
     private readonly AppLogger _logger = AppLogger.Instance;
     private CancellationTokenSource? _renameSessionCts;
+    private Control? _focusBeforeConfirm;
 
     /// <summary>The view model whose selected session the NAME box shows. Null while the pane is
     /// not loaded, so an unloaded pane holds no subscription on it.</summary>
@@ -58,6 +59,34 @@ public partial class LoggedDataPanePrototype : UserControl
         // The search box tunnels too: the TextBox uses Escape and Down itself.
         SessionList.AddHandler(KeyDownEvent, OnSessionListKeyDown, RoutingStrategies.Tunnel);
         SessionSearchBox.AddHandler(KeyDownEvent, OnSessionSearchKeyDown, RoutingStrategies.Tunnel);
+
+        SessionDrawer.AddHandler(KeyDownEvent, OnDrawerKeyDown, RoutingStrategies.Tunnel);
+        SessionDrawer.PropertyChanged += (_, e) =>
+        {
+            if (e.Property == IsVisibleProperty && IsLoaded)
+            {
+                // The row may have been filtered out by a rename by the time layout settles.
+                var opening = SessionDrawer.IsVisible;
+                var session = _nameBoxHost?.SelectedLoggingSession;
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (!IsEffectivelyVisible || opening != SessionDrawer.IsVisible || ConfirmOverlayHost.IsVisible)
+                    {
+                        return;
+                    }
+
+                    if (opening)
+                    {
+                        SessionNameTextBox.Focus();
+                        SessionNameTextBox.SelectAll();
+                    }
+                    else
+                    {
+                        FocusSessionOrSearch(session);
+                    }
+                }, DispatcherPriority.Loaded);
+            }
+        };
 
         // #771: a short plot area starts with the VISIBLE RANGE card closed. Not while no session
         // is open: the plot area is then only the empty state's height (#806), which says nothing
@@ -109,14 +138,52 @@ public partial class LoggedDataPanePrototype : UserControl
     // @port: Daqifi.Desktop.View.Prototype.LoggedDataPanePrototype.OnConfirmOverlayIsVisibleChanged
     private void OnConfirmOverlayIsVisibleChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
     {
-        if (e.NewValue is true)
+        if (e.Property != IsVisibleProperty || !IsLoaded)
         {
-            // Defer until the visual tree has finished switching states; calling Focus
-            // directly inside the change handler can race the visibility transition.
-            // FindControl: null-tolerant until the pane's axaml port names the button.
-            Dispatcher.UIThread.Post(
-                () => this.FindControl<Button>("ConfirmCancelButton")?.Focus(),
-                DispatcherPriority.Input);
+            return;
+        }
+
+        var opening = e.NewValue is true;
+        var previous = _focusBeforeConfirm;
+        _focusBeforeConfirm = opening ? TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() as Control : null;
+
+        // Wait for the overlay and its underlying controls to finish switching states.
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!IsEffectivelyVisible || opening != ConfirmOverlayHost.IsVisible)
+            {
+                return;
+            }
+
+            if (opening)
+            {
+                ConfirmCancelButton.Focus();
+                return;
+            }
+
+            if (previous is { IsEffectivelyVisible: true, IsEffectivelyEnabled: true }
+                && (!SessionDrawer.IsVisible || SessionDrawer.IsVisualAncestorOf(previous))
+                && previous.Focus(NavigationMethod.Tab))
+            {
+                return;
+            }
+
+            if (SessionDrawer.IsVisible)
+            {
+                SessionNameTextBox.Focus(NavigationMethod.Tab);
+            }
+            else
+            {
+                FocusSessionOrSearch(_nameBoxHost?.SelectedLoggingSession);
+            }
+        }, DispatcherPriority.Input);
+    }
+
+    private void FocusSessionOrSearch(LoggingSession? session)
+    {
+        if (session is null || SessionList.ContainerFromItem(session)?.Focus(NavigationMethod.Tab) != true)
+        {
+            SessionSearchBox.Focus(NavigationMethod.Tab);
         }
     }
 
@@ -171,15 +238,15 @@ public partial class LoggedDataPanePrototype : UserControl
         }
 
         command.Execute(session);
+    }
 
-        if (e.Key == Key.F2)
+    private void OnDrawerKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape && _nameBoxHost is { IsLoggingSessionSettingsOpen: true } host
+            && SessionNameTextBox.ContextFlyout?.IsOpen != true && SessionNameTextBox.ContextMenu?.IsOpen != true)
         {
-            // After the drawer is shown: a hidden TextBox cannot take focus.
-            Dispatcher.UIThread.Post(() =>
-            {
-                SessionNameTextBox.Focus();
-                SessionNameTextBox.SelectAll();
-            }, DispatcherPriority.Loaded);
+            e.Handled = true;
+            host.CloseLoggedSessionSettingsCommand.Execute(null);
         }
     }
 
@@ -315,6 +382,11 @@ public partial class LoggedDataPanePrototype : UserControl
         // from the box when the drawer hides, so LostFocus ends that edit (measured, #681).
         if (e.PropertyName == nameof(DaqifiViewModel.SelectedLoggingSession))
         {
+            if (_nameBoxHost is { IsLoggingSessionSettingsOpen: true, SelectedLoggingSession: null } host)
+            {
+                host.CloseLoggedSessionSettingsCommand.Execute(null);
+            }
+
             ShowSessionName();
         }
     }
