@@ -38,6 +38,7 @@ None of this is in the repository, so it is invisible until it fails.
 | `release` environment secret | `APPLE_DEVELOPER_ID_P12_BASE64`, `APPLE_DEVELOPER_ID_P12_PASSWORD` | the Developer ID Application certificate and its private key, as a base64 `.p12`, and its password. Made by the Account Holder; expires 2027-12-31 | yes |
 | `release` environment secret | `APPLE_SIGNING_IDENTITY`, `APPLE_TEAM_ID` | the certificate's name (or SHA-1) for `codesign`, and the team the signature must name | yes |
 | `release` environment secret | `APPLE_API_KEY_P8_BASE64`, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER_ID` | the App Store Connect API key (role Developer) that `notarytool` uses | yes |
+| repository setting | Immutable releases (`gh api repos/daqifi/daqifi-app/immutable-releases`) | after publication, GitHub refuses any change to a release's files or tag, and the release cannot become a draft again | yes, since 2026-12-13 |
 | repository secret | `WINGET_TOKEN` | classic PAT, `public_repo`, owned by an account that can push to `daqifi/winget-pkgs` | **no** |
 
 For Windows there is no key, no `.pfx` and no password anywhere in that list, and nothing to
@@ -225,6 +226,11 @@ from having nothing to offer.
 The draft's notes say "Notes to follow" — replace them. Publishing a **stable** release fires
 the WinGet workflow; publishing a prerelease does not.
 
+**Publishing makes the release immutable.** After you publish, GitHub refuses to add, replace or
+delete a file, to move or delete the tag, and to make the release a draft again. You can still
+edit the notes and the pre-release flag. So, before you publish, make sure that the draft has all
+the files of every job (Windows, macOS, Linux).
+
 Publishing a stable release is final for the Windows MSI. About 10 to 17 minutes later, the
 download host copies it to `https://downloads.daqifi.com/windows/<version>/DAQiFi-<version>-win-x64.msi`,
 and that file never changes, even if the release's MSI is replaced later. So publish only when the
@@ -258,7 +264,9 @@ fails the run instead:
 
 This is deliberate. A half-finished upload over a live release leaves users' update feed pointing
 at files that do not exist. **The correction for a bad published release is a new version**, not a
-re-run — and withdrawing the bad one is in `RUNBOOK-updates.md`.
+re-run — and withdrawing the bad one is in `RUNBOOK-updates.md`. Immutable releases make this a
+GitHub rule too: GitHub refuses to change the files of a published release, and a tag name that
+an immutable release used can never be used again, even after the release is deleted.
 
 Two related refusals, both recoverable:
 
