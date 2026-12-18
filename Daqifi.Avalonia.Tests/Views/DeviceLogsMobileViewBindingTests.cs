@@ -150,6 +150,8 @@ public class DeviceLogsMobileViewBindingTests
         Assert.Equal("chip", chip.Attribute("Classes")?.Value);
         Assert.Equal("{Binding Folder, Converter={x:Static ObjectConverters.IsNotNull}}", chip.Attribute("IsVisible")?.Value);
         Assert.Same(chip, row.Elements().First());
+        // The chips wrap inside the first column; a horizontal StackPanel ran them under the buttons.
+        Assert.Equal("WrapPanel", row.Name.LocalName);
         Assert.Equal("{Binding FileName}", row.ElementsBeforeSelf().Single().Attribute("Text")?.Value);
     }
 }

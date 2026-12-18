@@ -1416,10 +1416,11 @@ internal static partial class AvaloniaCapture
     //
     // Two bucket folders can hold a log of one name. The folder is the only text that tells the
     // two rows apart, and at 360 dp the end of the name was trimmed, so "(P001)" and "(P002)" were
-    // lost (review of PR #1189). The folder is now the first chip of the row. A unit test cannot
-    // measure text, so this check poses a connected device with the two logs on the real shell,
-    // at 384 x 800 and 360 x 740 and at 1.0x and 1.3x text, and reads each folder chip: it must
-    // show its whole text, and it must end before the Import button starts. It saves no screen,
+    // lost (review of PR #1189). The folder is now the first chip of the row, and the chips wrap.
+    // A unit test cannot measure text, so this check poses a connected device with the two logs on
+    // the real shell, at 384 x 800 and 360 x 740 and at 1.0x and 1.3x text. Each folder chip must
+    // show its whole text, and every chip of its row must end before the Import button starts and
+    // on the screen. It saves no screen,
     // and it puts the view model, the text size and the window size back.
     private static void CheckDeviceLogsFolderShows(MobileMainView mobile, Window host)
     {
@@ -1479,10 +1480,16 @@ internal static partial class AvaloniaCapture
                             && chip.TextLayout.TextLines.All(l => !l.HasCollapsed && l.Width <= chip.Bounds.Width + 1);
                         // The Import button of the same row: the nearest one by height.
                         var import = chip is null ? null : buttons.MinBy(b => Math.Abs(Bounds(b).Center.Y - Bounds(chip).Center.Y));
-                        var clear = chip is not null && import is not null && Bounds(chip).Right <= Bounds(import).Left;
+                        // Every chip of the row (folder, date, format, size) must end before the
+                        // buttons start and stay on the screen: a horizontal StackPanel ran the size
+                        // under the Import button and off the right edge (review of PR #1189).
+                        var row = (chip?.Parent as Control)?.Parent as Panel; // TextBlock, its chip, the row
+                        var chips = row?.Children.OfType<Border>().Where(b => b.IsEffectivelyVisible).ToList() ?? [];
+                        var clear = chip is not null && import is not null && chips.Count == 4
+                                    && chips.All(c => Bounds(c).Right <= Bounds(import).Left && Bounds(c).Right <= width);
                         ok &= whole && clear;
                         parts.Add($"{folder} {(chip is null ? "missing" : whole ? "whole" : "cut")}" +
-                                  $"{(clear ? "" : " under Import")}");
+                                  $"{(clear ? $", {chips.Count} chips clear" : $", {chips.Count} chips, one under Import or off screen")}");
                     }
                     seen.Add(string.Create(CultureInfo.InvariantCulture, $"{width}x{height} {scale:0.0}x {string.Join(", ", parts)}"));
                 }
@@ -1501,7 +1508,7 @@ internal static partial class AvaloniaCapture
 
         if (!ok) { _failed = true; }
         Console.WriteLine($"[{(ok ? "OK" : "FAIL")}]{(ok ? "  " : "")} {name}: {string.Join("; ", seen)} " +
-                          "(each folder chip must be whole and end before its row's Import button)");
+                          "(each folder chip must be whole, and every chip of its row must end before the Import button and on the screen)");
     }
 
     // ---- Mobile: closing the app while it records says so on the next open, on any tab (#1015) ----

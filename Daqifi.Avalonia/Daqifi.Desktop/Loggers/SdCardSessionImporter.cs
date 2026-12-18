@@ -300,9 +300,32 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                 _channelStore.Bind(device.DeviceSerialNo, fileName, recordedChannels);
             }
 
+            // Two folders hold this name and neither record can be tied to this log (#1085, review
+            // of PR #1189). The values would be named AI0, AI1, ... and converted with the
+            // calibration of those channels, which can be another channel's, so the volts would be
+            // wrong and nothing would show it. Keep the raw counts instead, labelled as counts, and
+            // say why. Not when the log names its channels, and not when it holds every channel:
+            // then the position is the channel number.
+            var sameNameElsewhere = false;
+            if (recordedChannels is null
+                && !nameIsUnique
+                && logSession.AnalogChannelNumbers is null
+                && await AnalogWidthAsync(logSession, ct) is var observed and > 0
+                && observed != deviceConfig.AnalogPortCount)
+            {
+                _logger.Warning(
+                    $"SD card file '{fileName}' has the same name as a log in another folder, and the app " +
+                    "cannot tell which channels it recorded, so its analog values are kept as raw counts.");
+                sameNameElsewhere = true;
+                fileStream.Position = 0;
+                logSession = await SdCardLogFile.ParseAsync(
+                    fileStream, downloadResult.FileName,
+                    parseOptions with { ConfigurationOverride = deviceConfig with { FullScaleCount = 0 } }, ct);
+            }
+
             var result = await ImportSessionAsync(
                 logSession, progress, ct,
-                new ImportChannelHints(recordedChannels?.Digital, deviceConfig.AnalogPortCount), feedback);
+                new ImportChannelHints(recordedChannels?.Digital, deviceConfig.AnalogPortCount, sameNameElsewhere), feedback);
 
             _logger.Information(
                 $"Imported '{fileName}' from device {device.DeviceSerialNo}: " +
@@ -716,9 +739,10 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                 _logger.Warning(
                     $"SD card file '{logSession.FileName}' states no calibration and no connected device " +
                     "supplied one, so its analog values were stored as raw ADC counts, not volts.");
+                var countsReason = hints.SameNameInAnotherFolder ? SameNameRawCounts : CalibrationUnknownRawCounts;
                 outcomeGuidance = outcomeGuidance.Length > 0
-                    ? $"{CalibrationUnknownRawCounts} {outcomeGuidance}"
-                    : CalibrationUnknownRawCounts;
+                    ? $"{countsReason} {outcomeGuidance}"
+                    : countsReason;
             }
         }
 
@@ -735,6 +759,15 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             OutcomeGuidance = outcomeGuidance
         };
     }
+
+    /// <summary>
+    /// What the user is told when a log's values were kept as raw counts because another folder
+    /// holds a log of the same name (#1085). Not <see cref="CalibrationUnknownRawCounts"/>: this log
+    /// was read through the device that recorded it, and the reason is the name.
+    /// </summary>
+    internal const string SameNameRawCounts =
+        "Another folder on the SD card holds a log with the same name, so the app cannot tell which "
+        + "channels this log recorded. Its values are raw counts, not volts.";
 
     /// <summary>What the user is told when an import left out NaN readings but kept the rest.</summary>
     private const string NaNReadingsLeftOut =
@@ -775,9 +808,14 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
     /// <param name="DeviceAnalogPortCount">
     /// How many analog channels the connected device has, or <c>0</c> without a device.
     /// </param>
+    /// <param name="SameNameInAnotherFolder">
+    /// Another folder on the card holds a log of the same name, and the app could not tell which
+    /// channels this one recorded, so its analog values were kept as raw counts (#1085).
+    /// </param>
     internal sealed record ImportChannelHints(
         IReadOnlyList<int>? Digital = null,
-        int DeviceAnalogPortCount = 0);
+        int DeviceAnalogPortCount = 0,
+        bool SameNameInAnotherFolder = false);
 
     /// <summary>
     /// The analog channels of <paramref name="recorded"/> to give the parse, or <c>null</c> when
