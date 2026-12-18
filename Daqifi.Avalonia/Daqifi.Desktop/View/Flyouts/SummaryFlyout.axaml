@@ -91,8 +91,10 @@
                       ColumnSpacing="8" RowSpacing="10">
                     <!-- Refresh cadence, not a window size: the measurement window itself runs until
                          Reset. Core's AcquisitionStatistics accumulates continuously, so this only
-                         decides how often the figures below are re-read. -->
-                    <TextBlock Grid.Row="0" Grid.Column="0" Classes="cellHeader" Text="Refresh Every (msgs)"/>
+                         decides how often the figures below are re-read. The figures also refresh
+                         at least once a second (#1182). -->
+                    <TextBlock Grid.Row="0" Grid.Column="0" Classes="cellHeader" Text="Refresh Every (msgs)"
+                               ToolTip.Tip="The figures refresh after this number of device messages, or after 1 second, whichever comes first."/>
                     <!-- Spinners hidden, matching the export dialog's "Average Every N Samples"
                          box, which is the app's other type-a-number field. They were the only
                          square-cornered chrome in the pane, and stepping a four-digit message
@@ -182,8 +184,9 @@
                                  against both clocks, which is the number worth reading. -->
                             <TextBlock Grid.Row="2" Grid.Column="0" Classes="cellHeader" Text="Total Samples/s"
                                        ToolTip.Tip="Every channel of this device combined, measured against the host clock. Per-channel rates are in the CHANNELS section."/>
+                            <!-- "Measuring…" for the first second (#1182): one frame gave 0. -->
                             <TextBlock Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="3" Classes="cell"
-                                       Text="{Binding SampleRate}" TextAlignment="Right"/>
+                                       Text="{Binding SampleRateText}" TextAlignment="Right"/>
 
                             <TextBlock Grid.Row="3" Grid.Column="0" Classes="cellHeader" Text="Statuses"/>
                             <TextBlock Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="3" Classes="cell"
@@ -212,18 +215,21 @@
                             <TextBlock Grid.Row="7" Grid.Column="3" Classes="cellHeader" Text="Max" TextAlignment="Right"/>
 
                             <TextBlock Grid.Row="8" Grid.Column="0" Classes="cellHeader" Text="Latency (ms)"
-                                       ToolTip.Tip="How far behind the device's own account of when a sample was taken the host was when it saw it. Negative means the device clock is running ahead of the host's."/>
+                                       ToolTip.Tip="How far behind the device's own account of when a sample was taken the host was when it saw it. &lt; 0 means that the device clock is ahead of the host clock. — means that the device has streamed for less than 1 second."/>
+                            <!-- "—" for the first second, and "< 0" for a latency below zero (#1182). -->
                             <TextBlock Grid.Row="8" Grid.Column="1" Classes="cell"
-                                       Text="{Binding Snapshot.MinimumLatency.TotalMilliseconds}" TextAlignment="Right"/>
+                                       Text="{Binding MinimumLatencyText}" TextAlignment="Right"/>
                             <TextBlock Grid.Row="8" Grid.Column="2" Classes="cell"
-                                       Text="{Binding Snapshot.MeanLatency.TotalMilliseconds}" TextAlignment="Right"/>
+                                       Text="{Binding MeanLatencyText}" TextAlignment="Right"/>
                             <TextBlock Grid.Row="8" Grid.Column="3" Classes="cell"
-                                       Text="{Binding Snapshot.MaximumLatency.TotalMilliseconds}" TextAlignment="Right"/>
+                                       Text="{Binding MaximumLatencyText}" TextAlignment="Right"/>
                         </Grid>
                     </StackPanel>
                 </Border>
 
-                <Border Grid.Row="1" Classes="drawerSection">
+                <!-- Hidden for the first second (#1182): one frame gave each channel a rate of 0
+                     and an interval of 0. -->
+                <Border Grid.Row="1" Classes="drawerSection" IsVisible="{Binding !IsMeasuring}">
                     <StackPanel>
                         <TextBlock Text="CHANNELS" Classes="drawerSectionLabel"/>
                         <ItemsControl ItemsSource="{Binding Snapshot.Channels}">
