@@ -1235,7 +1235,9 @@ public sealed class MobileShellRecordTests : IDisposable
         Assert.False(_shell.IsStreaming);
         Assert.False(_shell.IsRecording);
         Assert.Equal(1, _recorder.Stops);
-        Assert.Contains("SYSTem:StopStreamData", _transport.SentText, StringComparison.Ordinal);
+        Assert.True(
+            _transport.WaitForSentText("SYSTem:StopStreamData", SendTimeout),
+            "The notification Stop did not tell the device to stop streaming.");
     }
 
     /// <summary>A recording that started with the stream keeps "Stop recording" in the notification.</summary>

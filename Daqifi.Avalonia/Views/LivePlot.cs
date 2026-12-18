@@ -92,6 +92,8 @@ public sealed class LivePlot : Control
     private static readonly IBrush PlotFill = new SolidColorBrush(Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF));
     private static readonly IBrush PlotAreaFill = new SolidColorBrush(Color.FromArgb(0x55, 0x0E, 0x16, 0x1C));
     private static readonly IBrush AxisText = new SolidColorBrush(Color.FromArgb(0xCC, 0xC9, 0xDA, 0xE8));
+    /// <summary>The StatusAmber token, for <see cref="Notice"/>.</summary>
+    private static readonly IBrush NoticeText = new SolidColorBrush(Color.FromRgb(0xF5, 0x9E, 0x0B));
     private static readonly Pen GridPen = new(new SolidColorBrush(Color.FromArgb(0x1F, 0xFF, 0xFF, 0xFF)), 1);
     private static readonly Dictionary<uint, IBrush> SeriesBrushes = [];
     private static readonly Dictionary<uint, Pen> SeriesPens = [];
@@ -234,6 +236,23 @@ public sealed class LivePlot : Control
     public long SampleCount { get; set; }
 
     /// <summary>
+    /// A warning drawn in amber in the bottom strip in place of the sample count while it is not
+    /// empty, for example the no-data warning (#1152). It is one line, and it ends in an ellipsis
+    /// before <see cref="CaptionEndInset"/>. The sample count and a notice share the strip, so they
+    /// are never drawn over each other (review of PR #1162).
+    /// </summary>
+    public string? Notice { get; set; }
+
+    /// <summary>The width at the right of the bottom strip that the view covers (REC and the recording result).</summary>
+    public double CaptionEndInset { get; set; }
+
+    /// <summary>The <see cref="Notice"/> the last render drew; null when it drew the sample count.</summary>
+    public string? DrawnNotice { get; private set; }
+
+    /// <summary>The width of the bottom strip's text in the last render.</summary>
+    public double DrawnCaptionWidth { get; private set; }
+
+    /// <summary>
     /// The time between two samples, in seconds (one sample period); 0 (the default) turns the
     /// time-gap rule off. Two points more than 5 of these apart in device time are not joined by a
     /// line (#799), so a real pause in the data shows as a gap, not as a straight line across it.
@@ -347,7 +366,11 @@ public sealed class LivePlot : Control
             _captionText = $"{SampleCount:N0} samples acquired";
             _captionSamples = SampleCount;
         }
-        var caption = Text(_captionText!, axisSize, AxisText);
+        DrawnNotice = string.IsNullOrEmpty(Notice) ? null : Notice;
+        var caption = DrawnNotice is null
+            ? Text(_captionText!, axisSize, AxisText)
+            : Text(DrawnNotice, axisSize, NoticeText, Math.Max(1, w - 2 * Inset - CaptionEndInset));
+        DrawnCaptionWidth = caption.WidthIncludingTrailingWhitespace;
         DrawText(ctx, caption, new Point(Inset, h - captionHeight + (captionHeight - caption.Height) / 2));
 
         if (min > max || plotHeight < 1)

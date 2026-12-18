@@ -641,7 +641,9 @@
 				     it is a button (#1144): a tap records the running stream from that moment, and a tap
 				     during the recording ends it and keeps the stream. Red with the elapsed time while it
 				     records. -->
-				<StackPanel Orientation="Horizontal" Spacing="6"
+				<!-- RecRow: MobileShellView.RedrawPlot measures the whole row, so that the no-data warning
+				     in the strip ends before the result pill and REC (#1152, review of PR #1156). -->
+				<StackPanel x:Name="RecRow" Orientation="Horizontal" Spacing="6"
 				            HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,4,0">
 				<Panel Classes="compactOutcome">
 					<Button Classes="plotPill outcomePill"
