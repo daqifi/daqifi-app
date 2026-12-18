@@ -241,7 +241,8 @@
 
     <!-- Session plot viewer (#7 phase-2): full-screen OxyPlot of a tapped session's logged data.
          The OxyPlot theme StyleInclude is wired app-wide in App.axaml, so PlotView renders on
-         mobile too; pan/zoom work by touch. -->
+         mobile too. TouchPlotController makes a drag pan and a pinch zoom (the stock controller
+         does neither, #1129); a double tap shows all of the data again. -->
     <Grid IsVisible="{Binding IsViewerOpen}" ZIndex="30" Background="{DynamicResource Surface}">
       <Grid Classes="viewerBody" RowDefinitions="Auto,Auto,*" ColumnDefinitions="*,Auto">
         <!-- Header: session name + Share (#1019) + Close -->
@@ -294,8 +295,12 @@
                        FontSize="{DynamicResource FontSizeCaption}"
                        Foreground="{DynamicResource TextPrimary}" />
           </Border>
-          <oxy:PlotView Model="{Binding SessionPlotModel}" Background="Transparent"
-                        IsVisible="{Binding !ViewerHasStatus}" />
+          <oxy:PlotView x:Name="SessionPlot" Model="{Binding SessionPlotModel}" Background="Transparent"
+                        IsVisible="{Binding !ViewerHasStatus}" DoubleTapped="OnSessionPlotDoubleTapped">
+            <oxy:PlotView.Controller>
+              <mobile:TouchPlotController />
+            </oxy:PlotView.Controller>
+          </oxy:PlotView>
           <StackPanel IsVisible="{Binding ViewerHasStatus}" Spacing="12"
                       VerticalAlignment="Center" HorizontalAlignment="Center">
             <ProgressBar IsIndeterminate="{Binding IsViewerLoading}"
