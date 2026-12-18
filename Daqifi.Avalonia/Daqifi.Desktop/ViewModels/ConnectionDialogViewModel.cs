@@ -896,7 +896,13 @@ public partial class ConnectionDialogViewModel : ObservableObject
         {
             connecting.Show(DeviceLabels.ForDiscovery(device));
             var result = await _connectDevice(device);
-            if (result.IsConnected) { continue; }
+            if (result.IsConnected)
+            {
+                // Out of the selection, so a retry after a later device fails does not connect this
+                // one again and meet the duplicate-device prompt (PR #1139 review).
+                if (device is DaqifiStreamingDevice wifiDevice) { SelectedWiFiDevices.Remove(wifiDevice); }
+                continue;
+            }
 
             if (!result.WasCancelledByUser)
             {
@@ -1504,8 +1510,21 @@ public partial class ConnectionDialogViewModel : ObservableObject
             // pass, so a device listed by the previous scan is still here when the next one finds it
             // again. (issue #621)
             var key = WifiDeviceKey(wifiDevice);
-            if (AvailableWiFiDevices.Any(d => WifiDeviceKey(d) == key)) return;
-            AvailableWiFiDevices.Add(wifiDevice);
+            var listed = AvailableWiFiDevices.FirstOrDefault(d => WifiDeviceKey(d) == key);
+            if (listed == null)
+            {
+                AvailableWiFiDevices.Add(wifiDevice);
+                AfterDeviceListsChanged();
+                return;
+            }
+
+            // The same board at another address or port, found by a scan that kept the list (the
+            // retry after a failed connect, #1131). The row must take the new endpoint, or the
+            // retry connects to the old one (PR #1139 review). The selection moves with it.
+            if (listed.IpAddress == wifiDevice.IpAddress && listed.Port == wifiDevice.Port) return;
+            var wasSelected = SelectedWiFiDevices.Remove(listed);
+            AvailableWiFiDevices[AvailableWiFiDevices.IndexOf(listed)] = wifiDevice;
+            if (wasSelected) { SelectedWiFiDevices.Add(wifiDevice); }
             AfterDeviceListsChanged();
         });
     }

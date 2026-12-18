@@ -124,6 +124,88 @@ public sealed class ConnectionDialogConnectFeedbackTests : IDisposable
     }
 
     /// <summary>
+    /// PR #1139 review: with A and B picked, A connects and B fails. A second click must try only B,
+    /// because A is already connected and a second try meets the duplicate-device prompt.
+    /// </summary>
+    [Fact]
+    public async Task A_retry_after_a_partial_failure_does_not_connect_the_device_that_worked_again()
+    {
+        using var viewModel = CreateViewModel();
+        var a = WiFiDevice("Board A");
+        var b = WiFiDevice("Board B");
+        var attempted = new List<string>();
+        SetPrivateField(
+            viewModel.Value,
+            "_connectDevice",
+            (Func<IStreamingDevice, Task<ConnectionAttemptResult>>)(device =>
+            {
+                attempted.Add(device.Name);
+                var status = ReferenceEquals(device, a) ? DAQiFiConnectionStatus.Connected : DAQiFiConnectionStatus.Error;
+                return Task.FromResult(new ConnectionAttemptResult(device, status));
+            }));
+        viewModel.Value.AvailableWiFiDevices.Add(a);
+        viewModel.Value.AvailableWiFiDevices.Add(b);
+        viewModel.Value.SelectedWiFiDevices.Add(a);
+        viewModel.Value.SelectedWiFiDevices.Add(b);
+
+        await viewModel.Value.ConnectCommand.ExecuteAsync(viewModel.Value.SelectedWiFiDevices);
+        await viewModel.Value.ConnectCommand.ExecuteAsync(viewModel.Value.SelectedWiFiDevices);
+
+        Assert.Equal(["Board A", "Board B", "Board B"], attempted);
+        Assert.Equal([b], viewModel.Value.SelectedWiFiDevices);
+    }
+
+    /// <summary>
+    /// PR #1139 review: the list is kept across the restart after a failure, so when the restarted
+    /// scan finds the same board at a new address, the row (and the retry) must use the new address.
+    /// </summary>
+    [Fact]
+    public async Task A_kept_row_takes_the_new_address_when_the_restarted_scan_finds_the_board_there()
+    {
+        using var viewModel = CreateViewModel();
+        var targets = new List<string>();
+        SetPrivateField(
+            viewModel.Value,
+            "_connectDevice",
+            (Func<IStreamingDevice, Task<ConnectionAttemptResult>>)(device =>
+            {
+                targets.Add(device.IpAddress);
+                return Task.FromResult(new ConnectionAttemptResult(device, DAQiFiConnectionStatus.Error));
+            }));
+        var old = new DaqifiStreamingDevice(BoardAt("192.0.2.10"));
+        viewModel.Value.AvailableWiFiDevices.Add(old);
+        viewModel.Value.SelectedWiFiDevices.Add(old);
+
+        await viewModel.Value.ConnectCommand.ExecuteAsync(viewModel.Value.SelectedWiFiDevices);
+        viewModel.Value.HandleCoreWifiDeviceDiscovered(
+            GetPrivateField(viewModel.Value, "_wifiFinder"), new DeviceDiscoveredEventArgs(BoardAt("192.0.2.11")));
+        await viewModel.Value.ConnectCommand.ExecuteAsync(viewModel.Value.SelectedWiFiDevices);
+
+        Assert.Equal(["192.0.2.10", "192.0.2.11"], targets);
+        var row = Assert.Single(viewModel.Value.AvailableWiFiDevices);
+        Assert.Equal("192.0.2.11", row.IpAddress);
+        Assert.Same(row, Assert.Single(viewModel.Value.SelectedWiFiDevices));
+    }
+
+    /// <summary>The same board at the same address keeps its row (and its selection) as it is.</summary>
+    [Fact]
+    public async Task A_kept_row_found_again_at_the_same_address_is_left_alone()
+    {
+        using var viewModel = CreateViewModel();
+        ReplaceConnect(viewModel.Value, DAQiFiConnectionStatus.Error);
+        var row = new DaqifiStreamingDevice(BoardAt("192.0.2.10"));
+        viewModel.Value.AvailableWiFiDevices.Add(row);
+        viewModel.Value.SelectedWiFiDevices.Add(row);
+
+        await viewModel.Value.ConnectCommand.ExecuteAsync(viewModel.Value.SelectedWiFiDevices);
+        viewModel.Value.HandleCoreWifiDeviceDiscovered(
+            GetPrivateField(viewModel.Value, "_wifiFinder"), new DeviceDiscoveredEventArgs(BoardAt("192.0.2.10")));
+
+        Assert.Same(row, Assert.Single(viewModel.Value.AvailableWiFiDevices));
+        Assert.Same(row, Assert.Single(viewModel.Value.SelectedWiFiDevices));
+    }
+
+    /// <summary>
     /// End to end through <c>ConnectionManager</c>: a closed loopback port refuses at once, as a
     /// board with no listener does.
     /// </summary>
@@ -306,6 +388,15 @@ public sealed class ConnectionDialogConnectFeedbackTests : IDisposable
 
     private static DaqifiStreamingDevice WiFiDevice(string name) =>
         new(IPAddress.Parse("192.0.2.10"), 9760, name);
+
+    private static DeviceInfo BoardAt(string address) => new()
+    {
+        Name = "Nq1",
+        SerialNumber = "SN-TEST-1",
+        MacAddress = "02:00:00:00:00:01",
+        IpAddress = IPAddress.Parse(address),
+        Port = 9760,
+    };
 
     private static void ReplaceConnect(ConnectionDialogViewModel viewModel, DAQiFiConnectionStatus outcome) =>
         SetPrivateField(
