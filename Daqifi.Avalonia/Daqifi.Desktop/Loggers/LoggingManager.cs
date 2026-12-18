@@ -1488,7 +1488,7 @@ public partial class LoggingManager : ObservableObject
     /// <remarks>
     /// <para>
     /// A frame is the samples with one timestamp, the unit the export's averaging counts in
-    /// (<c>LoggingSessionSampleSource.EveryTimestampHoldsSamples</c>). Core raises the samples of a
+    /// (<c>CsvExportOptions.AverageWindow</c>, daqifi-core#1184). Core raises the samples of a
     /// frame one channel at a time and then <c>StreamFrameDecoded</c>, which the device sends here
     /// as its <see cref="DeviceMessage"/>, all on the device's consumer thread. So one object for
     /// each thread follows the frames of the device on that thread, and no device identity has to

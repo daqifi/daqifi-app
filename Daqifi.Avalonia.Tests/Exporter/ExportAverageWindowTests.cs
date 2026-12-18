@@ -13,17 +13,11 @@ namespace Daqifi.Avalonia.Tests.Exporter;
 /// of the <b>All Samples</b> export, whatever the channel count (issue #997).
 ///
 /// <para>
-/// The regression: Daqifi.Core 2.1.0 counts its window in samples of ALL channels together, and the
+/// The regression: Daqifi.Core 2.1.0 counted its window in samples of ALL channels together, and the
 /// app passed it N unchanged. A 6-channel session with N = 5 gave 354 rows of RAW values, one empty
 /// cell in each row, and some timestamps two times — more rows than the 295 of the All Samples
-/// export. <c>OptimizedLoggingSessionExporter.CoreAverageWindow</c> works around it until the app
-/// takes up daqifi/daqifi-core#1184.
-/// </para>
-///
-/// <para>
-/// When that Core release counts timestamps itself, the workaround makes every window six times
-/// too long and <see cref="One_device_six_channels"/> fails. That failure is the signal to delete
-/// the workaround, not to change these expectations.
+/// export. The app multiplied N by the channel count until Core 2.2.0 counted timestamps itself
+/// (daqifi-core#1184); these cases now pin Core's own rule through the app's exporter.
 /// </para>
 ///
 /// <para>
@@ -177,13 +171,6 @@ public sealed class ExportAverageWindowTests : IDisposable
 
         Assert.Equal(all, averaged);
     }
-
-    /// <summary>The window in samples never overflows <c>int</c>: the box takes any whole number up to it.</summary>
-    [Theory]
-    [InlineData(5, 6, 30)]
-    [InlineData(int.MaxValue, 6, int.MaxValue)]
-    public void The_window_in_samples_is_clamped(int rows, int channels, int expected) =>
-        Assert.Equal(expected, OptimizedLoggingSessionExporter.SamplesInRows(rows, channels));
 
     /// <summary>
     /// The averaged rows that N = <paramref name="window"/> must give, computed from the All Samples

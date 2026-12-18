@@ -2644,6 +2644,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         // The user's edit was to the other device's settings (#985).
         _isNetworkConfigurationEdited = false;
         RaiseNetworkConfigurationChanged();
+
+        // A failed update belongs to the device it ran on (#1180).
+        OnPropertyChanged(nameof(SelectedDeviceFirmwareUpdateFailed));
     }
 
     /// <summary>
@@ -4443,6 +4446,38 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         IsLiveGraphSettingsOpen = false;
         IsLogSummaryOpen = false;
         IsNotificationsOpen = false;
+    }
+
+    /// <summary>
+    /// The serial number of the device whose last firmware update failed, or null (#1180).
+    /// </summary>
+    private string? _failedFirmwareUpdateSerial;
+
+    /// <summary>
+    /// True when the last firmware update (UPDATE or FLASH WIFI) of the selected device failed. The
+    /// drawer then shows a line that says so under the UPDATE button (#1180). Before, only the
+    /// failure dialog said it, and the drawer looked as it did before the update.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="HasErrorOccured"/> is set only on a genuine failure and is cleared when the next
+    /// update starts, so the line goes away with the next attempt. A cancel and a post-flash
+    /// reconnect timeout do not set it. The flag is for the whole app, so the device it belongs to
+    /// is kept too: another device's drawer must not say that its update failed.
+    /// </remarks>
+    // Downstream-only: no upstream counterpart.
+    public bool SelectedDeviceFirmwareUpdateFailed =>
+        HasErrorOccured
+        && _failedFirmwareUpdateSerial is not null
+        && DeviceSerials.SameDevice(SelectedDevice?.DeviceSerialNo, _failedFirmwareUpdateSerial);
+
+    partial void OnHasErrorOccuredChanged(bool value)
+    {
+        // Both update paths set the flag while DeviceBeingUpdated still holds the device. The
+        // selected device is the fallback, for a failure before that is set.
+        _failedFirmwareUpdateSerial = value
+            ? (ConnectionManager.Instance.DeviceBeingUpdated ?? SelectedDevice)?.DeviceSerialNo
+            : null;
+        OnPropertyChanged(nameof(SelectedDeviceFirmwareUpdateFailed));
     }
 
     #region IFirmwareUpdateHost implementation

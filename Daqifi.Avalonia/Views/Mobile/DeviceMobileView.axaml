@@ -20,7 +20,11 @@
       <Setter Property="FontWeight" Value="SemiBold" />
       <Setter Property="Foreground" Value="{DynamicResource TextTertiary}" />
     </Style>
-    <Style Selector="SelectableTextBlock.infoValue">
+    <!-- The values are TextBlocks, not SelectableTextBlocks (#1175): on touch a SelectableTextBlock
+         starts a selection on each drag, so a swipe that started on a value selected text in place
+         of scrolling the sheet. A TextBlock also takes the shared TextBlock.mono style, which a
+         SelectableTextBlock does not match. -->
+    <Style Selector="TextBlock.infoValue">
       <Setter Property="FontSize" Value="{DynamicResource FontSizeBody}" />
       <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
       <Setter Property="TextWrapping" Value="Wrap" />
@@ -96,28 +100,28 @@
             <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto,Auto" RowSpacing="12" ColumnSpacing="12">
               <StackPanel Grid.Row="0" Grid.Column="0">
                 <TextBlock Text="TYPE" Classes="infoLabel" />
-                <SelectableTextBlock Text="{Binding Tile.DeviceTypeDisplay}" Classes="infoValue" />
+                <TextBlock Text="{Binding Tile.DeviceTypeDisplay}" Classes="infoValue" />
               </StackPanel>
               <StackPanel Grid.Row="0" Grid.Column="1">
                 <TextBlock Text="SERIAL" Classes="infoLabel" />
-                <SelectableTextBlock Text="{Binding Tile.SerialNumber, Converter={StaticResource SerialDisplay}}"
-                                     Classes="infoValue mono" />
+                <TextBlock Text="{Binding Tile.SerialNumber, Converter={StaticResource SerialDisplay}}"
+                           Classes="infoValue mono" />
               </StackPanel>
               <StackPanel Grid.Row="1" Grid.Column="0">
                 <TextBlock Text="FIRMWARE" Classes="infoLabel" />
-                <SelectableTextBlock Text="{Binding Tile.Version}" Classes="infoValue mono" />
+                <TextBlock Text="{Binding Tile.Version}" Classes="infoValue mono" />
               </StackPanel>
               <StackPanel Grid.Row="1" Grid.Column="1">
                 <TextBlock Text="CONNECTION" Classes="infoLabel" />
-                <SelectableTextBlock Text="{Binding Tile.ConnectionLabel}" Classes="infoValue" />
+                <TextBlock Text="{Binding Tile.ConnectionLabel}" Classes="infoValue" />
               </StackPanel>
               <StackPanel Grid.Row="2" Grid.Column="0">
                 <TextBlock Text="{Binding Tile.IdentifierLabel}" Classes="infoLabel" />
-                <SelectableTextBlock Text="{Binding Tile.Identifier}" Classes="infoValue mono" />
+                <TextBlock Text="{Binding Tile.Identifier}" Classes="infoValue mono" />
               </StackPanel>
               <StackPanel Grid.Row="2" Grid.Column="1" IsVisible="{Binding ShowsWifiModule}">
                 <TextBlock Text="WIFI MODULE" Classes="infoLabel" />
-                <SelectableTextBlock Text="{Binding WifiModuleVersionText}" Classes="infoValue mono" />
+                <TextBlock Text="{Binding WifiModuleVersionText}" Classes="infoValue mono" />
               </StackPanel>
             </Grid>
             <TextBlock Text="{Binding WifiStatusText}" Classes="hint"

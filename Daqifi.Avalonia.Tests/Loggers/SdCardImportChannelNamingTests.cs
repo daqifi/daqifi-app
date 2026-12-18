@@ -8,6 +8,7 @@ using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Exporter;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Loggers;
+using Daqifi.Desktop.Models;
 using Daqifi.Desktop.ViewModels;
 using Google.Protobuf;
 using Microsoft.EntityFrameworkCore;
@@ -391,6 +392,171 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
 
         Assert.Equal(["AI5"], ChannelsOf(result.Session.ID));
         Assert.All(ValuesOf(result.Session.ID, "AI5"), v => Assert.Equal(2.6, v, precision: 9));
+    }
+
+    /// <summary>
+    /// Review of PR #1189 (#1085): two bucket folders hold a log of one name, each with one channel
+    /// of a different number. The app records a log start by its file name only, so the second
+    /// recording replaced the first record. The P001 log then took AI0 and its 5 V calibration in
+    /// place of AI5 and 2.6 V. A record found while the name was unique is now bound to the path, so
+    /// the P001 log keeps AI5; the P002 log, whose bare record can belong to either folder, is named
+    /// by position and the user is told.
+    /// </summary>
+    [Fact]
+    public async Task Two_folders_with_one_log_name_keep_their_own_channels()
+    {
+        var p001 = "P001/" + FileName;
+        var p002 = "P002/" + FileName;
+        _store.Record(Serial, FileName, new SdCardLogChannels([5], []));
+        var device = Nyquist(enabledAnalog: [5], configure: DifferentAi0AndAi5);
+        device.SdCardFiles = [new SdCardFile { FileName = FileName, RelativePath = p001 }];
+
+        var first = await Importer().ImportFromDeviceAsync(device, p001);
+        Assert.Equal(["AI5"], ChannelsOf(first.Session.ID));
+        Assert.All(ValuesOf(first.Session.ID, "AI5"), v => Assert.Equal(2.6, v, precision: 9));
+
+        // A second log of the same name, with AI0, lands in P002.
+        _store.Record(Serial, FileName, new SdCardLogChannels([0], []));
+        device.SdCardFiles =
+        [
+            new SdCardFile { FileName = FileName, RelativePath = p001 },
+            new SdCardFile { FileName = FileName, RelativePath = p002 },
+        ];
+
+        var again = await Importer().ImportFromDeviceAsync(device, p001);
+        Assert.Equal(["AI5"], ChannelsOf(again.Session.ID));
+        Assert.All(ValuesOf(again.Session.ID, "AI5"), v => Assert.Equal(2.6, v, precision: 9));
+
+        var other = await Importer().ImportFromDeviceAsync(device, p002);
+        AssertKeptAsCountsBecauseOfTheName(other);
+    }
+
+    /// <summary>
+    /// The same two folders, never imported before the second recording: neither log can tell
+    /// which bare record is its own, so neither takes one.
+    /// </summary>
+    [Fact]
+    public async Task A_bare_record_is_not_used_while_two_folders_hold_the_name()
+    {
+        _store.Record(Serial, FileName, new SdCardLogChannels([5], []));
+        var device = Nyquist(enabledAnalog: [5], configure: DifferentAi0AndAi5);
+        device.SdCardFiles =
+        [
+            new SdCardFile { FileName = FileName, RelativePath = "P001/" + FileName },
+            new SdCardFile { FileName = FileName, RelativePath = "P002/" + FileName },
+        ];
+
+        var result = await Importer().ImportFromDeviceAsync(device, "P001/" + FileName);
+
+        AssertKeptAsCountsBecauseOfTheName(result);
+    }
+
+    /// <summary>
+    /// The guard of review 2 on PR #1189: a log whose channels cannot be told is not converted with
+    /// AI0's calibration (5 V for the 2048 count). It keeps its raw count, the session says counts,
+    /// and the user is told why before reading a value.
+    /// </summary>
+    private void AssertKeptAsCountsBecauseOfTheName(SdCardImportResult result)
+    {
+        Assert.True(result.SessionPersisted);
+        Assert.Equal(["AI0"], ChannelsOf(result.Session.ID));
+        Assert.All(ValuesOf(result.Session.ID, "AI0"), v => Assert.Equal(2048.0, v, precision: 9));
+        using (var context = Factory().CreateDbContext())
+        {
+            Assert.True(context.Sessions.Single(s => s.ID == result.Session.ID).AnalogValuesAreRawCounts);
+        }
+        Assert.Equal(
+            $"{SdCardSessionImporter.SameNameRawCounts} {SdCardSessionImporter.AnalogNamesByPosition}",
+            result.OutcomeGuidance);
+    }
+
+    /// <summary>
+    /// Review 3 on PR #1189: the import stops after the samples are committed and before the last
+    /// update of the session (a SQLite trigger refuses it, as a crash would leave it). The row must
+    /// already say raw counts, so that after the startup recovery (Importing to ImportFailed) the
+    /// session still exports counts and not "2048 V".
+    /// </summary>
+    [Fact]
+    public async Task An_import_that_stops_before_its_last_update_already_says_counts()
+    {
+        _store.Record(Serial, FileName, new SdCardLogChannels([5], []));
+        var device = Nyquist(enabledAnalog: [5], configure: DifferentAi0AndAi5);
+        device.SdCardFiles =
+        [
+            new SdCardFile { FileName = FileName, RelativePath = "P001/" + FileName },
+            new SdCardFile { FileName = FileName, RelativePath = "P002/" + FileName },
+        ];
+        using (var context = Factory().CreateDbContext())
+        {
+            // NEW.Status = 0 is SessionStatus.Complete.
+            Assert.Equal(0, (int)SessionStatus.Complete);
+            context.Database.ExecuteSqlRaw(
+                "CREATE TRIGGER stop_the_last_update BEFORE UPDATE OF Status ON Sessions " +
+                "WHEN NEW.Status = 0 BEGIN SELECT RAISE(ABORT, 'stopped by the test'); END;");
+        }
+
+        var result = await Importer().ImportFromDeviceAsync(device, "P001/" + FileName);
+
+        Assert.False(result.SessionPersisted);
+        using (var context = Factory().CreateDbContext())
+        {
+            context.Database.ExecuteSqlRaw("DROP TRIGGER stop_the_last_update;");
+            // The startup recovery: a row left Importing becomes ImportFailed, and nothing else.
+            context.Sessions.Where(s => s.Status == SessionStatus.Importing)
+                .ExecuteUpdate(set => set.SetProperty(s => s.Status, SessionStatus.ImportFailed));
+        }
+
+        var saved = StoredSession(result.Session.ID);
+        Assert.NotEqual(SessionStatus.Complete, saved.Status);
+        Assert.True(saved.AnalogValuesAreRawCounts);
+        var csv = await ExportThroughTheDialog(saved.ID);
+        Assert.Contains($"AI0 ({LoggingSessionSampleSource.RAW_COUNTS_UNIT})", csv[0], StringComparison.Ordinal);
+        Assert.DoesNotContain("(V)", csv[0], StringComparison.Ordinal);
+        Assert.Equal("2048", csv[1].Split(',')[^1]);
+    }
+
+    /// <summary>
+    /// A float log is in volts. A batch never marks it as counts, so an import of it that stops
+    /// early leaves it in volts too.
+    /// </summary>
+    [Fact]
+    public async Task A_float_log_is_never_marked_as_counts_by_a_batch()
+    {
+        var device = Nyquist(enabledAnalog: [5], configure: DifferentAi0AndAi5);
+        device.OnDownload = (name, _) => Task.FromResult(WriteOneChannelLog(name, floatVolts: 2.0f));
+        device.SdCardFiles =
+        [
+            new SdCardFile { FileName = FileName, RelativePath = "P001/" + FileName },
+            new SdCardFile { FileName = FileName, RelativePath = "P002/" + FileName },
+        ];
+
+        var result = await Importer().ImportFromDeviceAsync(device, "P001/" + FileName);
+
+        Assert.False(StoredSession(result.Session.ID).AnalogValuesAreRawCounts);
+        Assert.All(ValuesOf(result.Session.ID, "AI0"), v => Assert.Equal(2.0, v, precision: 6));
+    }
+
+    /// <summary>
+    /// The guard is for an unknown channel set only. A log of every channel the device has needs
+    /// no record (the position is the channel number), so it keeps its volts with two folders too.
+    /// </summary>
+    [Fact]
+    public async Task A_log_of_every_channel_keeps_its_volts_while_two_folders_hold_the_name()
+    {
+        var device = Nyquist(enabledAnalog: [0]);
+        device.OnDownload = (name, _) => Task.FromResult(WriteSixteenChannelLog(name));
+        device.SdCardFiles =
+        [
+            new SdCardFile { FileName = FileName, RelativePath = "P001/" + FileName },
+            new SdCardFile { FileName = FileName, RelativePath = "P002/" + FileName },
+        ];
+
+        var result = await Importer().ImportFromDeviceAsync(device, "P001/" + FileName);
+
+        Assert.Equal(16, result.ChannelCount);
+        Assert.DoesNotContain(SdCardSessionImporter.SameNameRawCounts, result.OutcomeGuidance);
+        using var context = Factory().CreateDbContext();
+        Assert.False(context.Sessions.Single(s => s.ID == result.Session.ID).AnalogValuesAreRawCounts);
     }
 
     /// <summary>
@@ -785,7 +951,7 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
     /// </summary>
     private static string WriteLog(
         string path, ulong? headerSerial, float? floatVolts = null, bool calibrated = false, int firstRaw = 2048,
-        int digitalOnlyFirst = 0)
+        int digitalOnlyFirst = 0, int width = 1)
     {
         using (var stream = File.Create(path))
         {
@@ -831,6 +997,7 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
                 else
                 {
                     message.AnalogInData.Add(i == 0 ? firstRaw : 2048);
+                    message.AnalogInData.Add(Enumerable.Repeat(2048, width - 1));
                 }
 
                 message.WriteDelimitedTo(stream);
@@ -860,6 +1027,14 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
     /// A downloaded protobuf log in the temp directory: by default as firmware 3.9.1 writes it for
     /// AI5 alone on this test's board — the sd_metadata frame, then one raw value per entry.
     /// </summary>
+    /// <summary>A protobuf log with a value for each of the sixteen analog channels in every entry.</summary>
+    private static SdCardDownloadResult WriteSixteenChannelLog(string name)
+    {
+        var path = WriteLog(
+            Path.Combine(Path.GetTempPath(), "daqifi-777-" + Guid.NewGuid().ToString("N") + ".bin"), SerialNumber, width: 16);
+        return new SdCardDownloadResult { FileName = name, SizeInBytes = new FileInfo(path).Length, Duration = TimeSpan.Zero, FilePath = path };
+    }
+
     private static SdCardDownloadResult WriteOneChannelLog(
         string name, float? floatVolts = null, ulong? headerSerial = SerialNumber, int digitalOnlyFirst = 0)
     {

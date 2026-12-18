@@ -8,11 +8,42 @@ namespace Daqifi.Desktop.Models;
 // @port: Daqifi.Desktop.Models.SdCardFile
 public class SdCardFile
 {
+    private readonly string? _relativePath;
+
     /// <summary>
-    /// The name of the file on the SD card
+    /// The name of the file on the SD card, without the folder it is in. For display, for the
+    /// format, and for a suggested local file name. Never the name to send to the device: two
+    /// bucket folders can hold the same name. Use <see cref="RelativePath"/> for that.
     /// </summary>
     // @port: Daqifi.Desktop.Models.SdCardFile.FileName
     public string FileName { get; init; }
+
+    /// <summary>
+    /// The device's identifier for the file: its path inside the log folder, as Core lists it
+    /// (<c>Daqifi.Core.Device.SdCard.SdCardFileInfo.RelativePath</c>). That is the name for a file
+    /// at the top of the folder, and <c>P001/log_….bin</c> for a file in a bucket folder, which the
+    /// firmware uses once the folder holds about 65 logs. The device finds a bucket file only by
+    /// this path (#1085, daqifi-core#1174). Import, CSV export and delete must pass this value, not
+    /// <see cref="FileName"/>. Equal to <see cref="FileName"/> when not set.
+    /// </summary>
+    public string RelativePath
+    {
+        get => _relativePath ?? FileName;
+        init => _relativePath = value;
+    }
+
+    /// <summary>
+    /// The bucket folder the file is in, such as <c>P001</c>, or <c>null</c> for a file at the top
+    /// of the log folder.
+    /// </summary>
+    public string? Folder => RelativePath.LastIndexOf('/') is > 0 and var slash ? RelativePath[..slash] : null;
+
+    /// <summary>
+    /// The user-facing label of the file: its name, and its bucket folder when it has one, so two
+    /// files with the same name in two folders read differently (#1085). Display only: never sent to
+    /// the device and never used as a local file name.
+    /// </summary>
+    public string DisplayName => Folder is { } folder ? $"{FileName} ({folder})" : FileName;
 
     /// <summary>
     /// The created date of the file

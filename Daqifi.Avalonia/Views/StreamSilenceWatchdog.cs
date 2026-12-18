@@ -1,3 +1,5 @@
+using Daqifi.Desktop.Device;
+
 namespace Daqifi.Avalonia.Views;
 
 /// <summary>
@@ -16,16 +18,17 @@ namespace Daqifi.Avalonia.Views;
 /// A stream is dead when either holds on a poll:
 /// </para>
 /// <list type="bullet">
-/// <item>no sample for <see cref="Window"/> in the current window. The window starts at
+/// <item>no sample for the window (<see cref="WindowFor"/> the stream rate; <see cref="Window"/> at
+/// 4 Hz or more) in the current window. The window starts at
 /// <see cref="Start"/>, moves up to every sample, and restarts at the previous poll when an
 /// active channel comes back after a stretch with none — silence banked while nothing was enabled
 /// is explained silence;</item>
-/// <item>no sample for twice <see cref="Window"/>, whatever the channels did. Without this
+/// <item>no sample for twice the window, whatever the channels did. Without this
 /// ceiling, a channel set that changes at least once per window holds the stream open forever.</item>
 /// </list>
 /// <para>
-/// So it never trips while the last sample is younger than <see cref="Window"/>, and with channels
-/// active throughout it trips on the first poll at or after <see cref="Window"/> of silence.
+/// So it never trips while the last sample is younger than the window, and with channels active
+/// throughout it trips on the first poll at or after the window of silence.
 /// </para>
 /// <para>
 /// Only silence while the app ran counts (#981). iOS suspends an app soon after it goes to the
@@ -44,12 +47,32 @@ namespace Daqifi.Avalonia.Views;
 internal sealed class StreamSilenceWatchdog(TimeProvider clock) : IDisposable
 {
     /// <summary>
-    /// How long a stream may go without a sample. The device streams continuously once started,
-    /// and the lowest selectable rate still delivers far more often than this, so eight seconds is
-    /// comfortably longer than any legitimate gap (a Wi-Fi hiccup, a GC pause, a brief deschedule)
-    /// and short enough that a user is not left staring at a dead plot.
+    /// How long a stream may go without a sample, at 4 Hz or more (see <see cref="WindowFor"/>).
+    /// The device streams continuously once started, and the picker's lowest rate (10 Hz) delivers
+    /// far more often than this, so eight seconds is comfortably longer than any legitimate gap (a
+    /// Wi-Fi hiccup, a GC pause, a brief deschedule) and short enough that a user is not left
+    /// staring at a dead plot.
     /// </summary>
     public static readonly TimeSpan Window = TimeSpan.FromSeconds(8);
+
+    /// <summary>
+    /// How long the no-data warning shows, at the least, before the watchdog trips (#1183).
+    /// </summary>
+    public static readonly TimeSpan WarningLead = TimeSpan.FromSeconds(3);
+
+    /// <summary>
+    /// How long a stream at <paramref name="rateHz"/> may go without a sample: <see cref="Window"/>,
+    /// or the no-data warning time plus <see cref="WarningLead"/> when that is longer (#1183). A
+    /// profile can set a rate below the picker's, and at 1 or 2 Hz the warning time
+    /// (<see cref="StreamStallWatch.WarnAfter"/>, 20 or 10 s) is longer than <see cref="Window"/>:
+    /// the stream was dropped before the user was warned.
+    /// </summary>
+    /// <param name="rateHz">The stream rate; 0 or less when it is not known.</param>
+    public static TimeSpan WindowFor(int rateHz)
+    {
+        var warnedFor = StreamStallWatch.WarnAfter(rateHz) + WarningLead;
+        return warnedFor > Window ? warnedFor : Window;
+    }
 
     /// <summary>
     /// How often the backstop timer checks that somebody is still polling. See <see cref="Start"/>.
@@ -148,11 +171,12 @@ internal sealed class StreamSilenceWatchdog(TimeProvider clock) : IDisposable
     /// Judges the stream at this poll.
     /// </summary>
     /// <param name="channelsActive">Whether any channel that should be producing samples is active.</param>
+    /// <param name="rateHz">The stream rate, which sets the window (<see cref="WindowFor"/>).</param>
     /// <param name="silentFor">
     /// How long since the last sample arrived, or since the last pause ended when that is later.
     /// </param>
     /// <returns><see langword="true"/> when the stream is to be declared dead.</returns>
-    public bool Poll(bool channelsActive, out TimeSpan silentFor)
+    public bool Poll(bool channelsActive, int rateHz, out TimeSpan silentFor)
     {
         var (now, pauseEndedAt) = NoteRunning();
         if (channelsActive && !_channelsActiveAtLastPoll)
@@ -167,7 +191,8 @@ internal sealed class StreamSilenceWatchdog(TimeProvider clock) : IDisposable
         _windowStart = Math.Max(_windowStart, heardFrom);
         silentFor = Clock.GetElapsedTime(heardFrom, now);
         SilenceInWindow = Clock.GetElapsedTime(_windowStart, now);
-        return SilenceInWindow >= Window || silentFor >= Window * 2;
+        var window = WindowFor(rateHz);
+        return SilenceInWindow >= window || silentFor >= window * 2;
     }
 
     /// <summary>
