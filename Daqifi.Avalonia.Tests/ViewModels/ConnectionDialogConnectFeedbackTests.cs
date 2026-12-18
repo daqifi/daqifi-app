@@ -1,0 +1,432 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Reflection;
+using Daqifi.Core.Device.Discovery;
+using Daqifi.Desktop;
+using Daqifi.Desktop.Device;
+using Daqifi.Desktop.Device.SerialDevice;
+using Daqifi.Desktop.Device.WiFiDevice;
+using Daqifi.Desktop.Models;
+using Daqifi.Desktop.ViewModels;
+using Xunit;
+
+namespace Daqifi.Avalonia.Tests.ViewModels;
+
+/// <summary>
+/// Pins what the connect dialog shows while a connect runs and after one fails.
+///
+/// <para>
+/// #1131: the WiFi list's Connect closed the dialog whatever the result, so a board that refused
+/// (it takes one TCP client, and a phone already held it) looked exactly like a connect that did
+/// nothing. The dialog must stay open, say why in plain words, and keep the device listed for a retry.
+/// </para>
+///
+/// <para>
+/// #1134: a connect takes 2 to 12 s, and the only change on screen was a dimmed button. Every tab
+/// must show "Connecting to …" with the device, address or port until the connect ends.
+/// </para>
+///
+/// <para>
+/// No test here reaches a device. The connect is replaced through the <c>_connectDevice</c> seam,
+/// except in the two loopback tests, which connect through the real <c>ConnectionManager</c> to a
+/// local port that refuses or that accepts and closes at once. The finders that a failed attempt
+/// restarts are silent stand-ins.
+/// </para>
+/// </summary>
+[Collection(ConnectionManagerSingletonCollection.Name)]
+public sealed class ConnectionDialogConnectFeedbackTests : IDisposable
+{
+    private readonly string _directory =
+        Path.Combine(Path.GetTempPath(), "daqifi-connect-feedback-tests", Guid.NewGuid().ToString("N"));
+
+    public void Dispose()
+    {
+        ConnectionManager.Instance.ConnectionStatus = DAQiFiConnectionStatus.Disconnected;
+        try { Directory.Delete(_directory, recursive: true); } catch { /* best effort */ }
+    }
+
+    [Fact]
+    public async Task A_failed_wifi_list_connect_keeps_the_dialog_open_and_says_why()
+    {
+        using var viewModel = CreateViewModel();
+        var closeRequested = false;
+        viewModel.Value.CloseRequested += (_, _) => closeRequested = true;
+        ReplaceConnect(viewModel.Value, DAQiFiConnectionStatus.Error);
+        var device = WiFiDevice("Bench board");
+        viewModel.Value.AvailableWiFiDevices.Add(device);
+
+        await viewModel.Value.ConnectCommand.ExecuteAsync(new[] { device });
+
+        Assert.False(closeRequested, "A failed connect must leave the dialog open (#1131).");
+        Assert.Equal(ConnectionDialogViewModel.WiFiConnectErrorFor(device), viewModel.Value.WiFiConnectError);
+        Assert.StartsWith("Could not connect to 'Bench board'.", viewModel.Value.WiFiConnectError);
+        Assert.Contains("one connection at a time", viewModel.Value.WiFiConnectError);
+        Assert.Contains(device, viewModel.Value.AvailableWiFiDevices);
+        Assert.NotNull(GetPrivateField(viewModel.Value, "_wifiFinder"));
+        Assert.Null(viewModel.Value.ConnectingText);
+    }
+
+    /// <summary>Declining the duplicate-device prompt is the user's choice, not a failure.</summary>
+    [Fact]
+    public async Task A_declined_duplicate_prompt_says_nothing_and_does_not_close()
+    {
+        using var viewModel = CreateViewModel();
+        var closeRequested = false;
+        viewModel.Value.CloseRequested += (_, _) => closeRequested = true;
+        ReplaceConnect(viewModel.Value, DAQiFiConnectionStatus.Disconnected);
+
+        await viewModel.Value.ConnectCommand.ExecuteAsync(new[] { WiFiDevice("Bench board") });
+
+        Assert.False(closeRequested);
+        Assert.Null(viewModel.Value.WiFiConnectError);
+        Assert.NotNull(GetPrivateField(viewModel.Value, "_wifiFinder"));
+    }
+
+    [Fact]
+    public async Task A_connect_that_works_closes_the_dialog_and_clears_the_last_error()
+    {
+        using var viewModel = CreateViewModel();
+        var closeRequested = false;
+        viewModel.Value.CloseRequested += (_, _) => closeRequested = true;
+        var device = WiFiDevice("Bench board");
+
+        ReplaceConnect(viewModel.Value, DAQiFiConnectionStatus.Error);
+        await viewModel.Value.ConnectCommand.ExecuteAsync(new[] { device });
+        Assert.NotNull(viewModel.Value.WiFiConnectError);
+
+        ReplaceConnect(viewModel.Value, DAQiFiConnectionStatus.Connected);
+        await viewModel.Value.ConnectCommand.ExecuteAsync(new[] { device });
+
+        Assert.True(closeRequested);
+        Assert.Null(viewModel.Value.WiFiConnectError);
+    }
+
+    /// <summary>The first failure ends the run, so a later device cannot hide it.</summary>
+    [Fact]
+    public async Task A_failure_on_the_first_of_several_devices_stops_the_run()
+    {
+        using var viewModel = CreateViewModel();
+        var attempted = new List<IStreamingDevice>();
+        SetPrivateField(
+            viewModel.Value,
+            "_connectDevice",
+            (Func<IStreamingDevice, Task<ConnectionAttemptResult>>)(device =>
+            {
+                attempted.Add(device);
+                return Task.FromResult(new ConnectionAttemptResult(device, DAQiFiConnectionStatus.Error));
+            }));
+        var first = WiFiDevice("First board");
+
+        await viewModel.Value.ConnectCommand.ExecuteAsync(new[] { first, WiFiDevice("Second board") });
+
+        Assert.Equal([first], attempted);
+        Assert.StartsWith("Could not connect to 'First board'.", viewModel.Value.WiFiConnectError);
+    }
+
+    /// <summary>
+    /// End to end through <c>ConnectionManager</c>: a closed loopback port refuses at once, as a
+    /// board with no listener does.
+    /// </summary>
+    [Fact]
+    public async Task A_refused_wifi_connect_through_the_real_connection_manager_shows_the_message()
+    {
+        using var viewModel = CreateViewModel(realConnect: true);
+        var closeRequested = false;
+        viewModel.Value.CloseRequested += (_, _) => closeRequested = true;
+        var device = new DaqifiStreamingDevice(IPAddress.Loopback, ClosedLoopbackPort(), "Refusing board");
+
+        await viewModel.Value.ConnectCommand.ExecuteAsync(new[] { device });
+
+        Assert.False(closeRequested);
+        Assert.StartsWith("Could not connect to 'Refusing board'.", viewModel.Value.WiFiConnectError);
+        Assert.Null(viewModel.Value.ConnectingText);
+    }
+
+    /// <summary>
+    /// The case #1131 was found with: the board accepts the TCP connection and closes it at once,
+    /// because another client already holds its one slot.
+    /// </summary>
+    [Fact]
+    public async Task A_board_that_accepts_and_closes_at_once_shows_the_message()
+    {
+        using var board = new AcceptAndCloseListener();
+        using var viewModel = CreateViewModel(realConnect: true);
+        var closeRequested = false;
+        viewModel.Value.CloseRequested += (_, _) => closeRequested = true;
+        var device = new DaqifiStreamingDevice(IPAddress.Loopback, board.Port, "Busy board");
+
+        await viewModel.Value.ConnectCommand.ExecuteAsync(new[] { device });
+
+        Assert.False(closeRequested);
+        Assert.StartsWith("Could not connect to 'Busy board'.", viewModel.Value.WiFiConnectError);
+    }
+
+    [Fact]
+    public async Task The_wifi_list_shows_which_device_it_is_connecting_to_until_the_connect_ends()
+    {
+        using var viewModel = CreateViewModel();
+        var release = HoldConnects(viewModel.Value);
+        var changes = RecordConnectingText(viewModel.Value);
+
+        var running = viewModel.Value.ConnectCommand.ExecuteAsync(new[] { WiFiDevice("Bench board") });
+
+        Assert.False(running.IsCompleted);
+        Assert.Equal("Connecting to Bench board…", viewModel.Value.ConnectingText);
+        Assert.True(viewModel.Value.IsCommandRunning);
+
+        release.SetResult(DAQiFiConnectionStatus.Error);
+        await running;
+
+        Assert.Null(viewModel.Value.ConnectingText);
+        Assert.Equal(["Connecting to Bench board…", null], changes);
+    }
+
+    /// <summary>A multi-select list connects one device after the other, and the text follows.</summary>
+    [Fact]
+    public async Task The_text_names_each_device_of_a_multi_select_in_turn()
+    {
+        using var viewModel = CreateViewModel();
+        var seen = new List<string?>();
+        SetPrivateField(
+            viewModel.Value,
+            "_connectDevice",
+            (Func<IStreamingDevice, Task<ConnectionAttemptResult>>)(device =>
+            {
+                seen.Add(viewModel.Value.ConnectingText);
+                return Task.FromResult(new ConnectionAttemptResult(device, DAQiFiConnectionStatus.Connected));
+            }));
+
+        await viewModel.Value.ConnectCommand.ExecuteAsync(new[] { WiFiDevice("First board"), WiFiDevice("Second board") });
+
+        Assert.Equal(["Connecting to First board…", "Connecting to Second board…"], seen);
+        Assert.Null(viewModel.Value.ConnectingText);
+    }
+
+    [Fact]
+    public async Task The_usb_list_shows_the_device_it_is_connecting_to()
+    {
+        using var viewModel = CreateViewModel();
+        var release = HoldConnects(viewModel.Value);
+
+        var running = viewModel.Value.ConnectSerialCommand.ExecuteAsync(
+            new[] { new SerialStreamingDevice("COM-TEST-A", "USB board", "", "") });
+
+        Assert.Equal("Connecting to USB board…", viewModel.Value.ConnectingText);
+        release.SetResult(DAQiFiConnectionStatus.Connected);
+        await running;
+        Assert.Null(viewModel.Value.ConnectingText);
+    }
+
+    [Fact]
+    public async Task Manual_wifi_shows_the_address_it_is_connecting_to()
+    {
+        using var viewModel = CreateViewModel();
+        var release = HoldConnects(viewModel.Value);
+        viewModel.Value.ManualIpAddress = " 127.0.0.1 ";
+
+        var running = viewModel.Value.ConnectManualWifiCommand.ExecuteAsync(null);
+
+        // The address is parsed off the calling thread, so wait for the connect to be reached.
+        await WaitUntil(() => viewModel.Value.ConnectingText != null);
+        Assert.Equal("Connecting to 127.0.0.1…", viewModel.Value.ConnectingText);
+        release.SetResult(DAQiFiConnectionStatus.Error);
+        await running;
+        Assert.Null(viewModel.Value.ConnectingText);
+        Assert.NotNull(viewModel.Value.ManualWifiError);
+    }
+
+    [Fact]
+    public async Task Manual_usb_shows_the_port_it_is_connecting_to()
+    {
+        using var viewModel = CreateViewModel();
+        var release = HoldConnects(viewModel.Value);
+        viewModel.Value.ManualPortName = "COM-TEST-MANUAL";
+
+        var running = viewModel.Value.ConnectManualSerialCommand.ExecuteAsync(null);
+
+        Assert.Equal("Connecting to COM-TEST-MANUAL…", viewModel.Value.ConnectingText);
+        release.SetResult(DAQiFiConnectionStatus.Error);
+        await running;
+        Assert.Null(viewModel.Value.ConnectingText);
+    }
+
+    /// <summary>
+    /// Two tabs can each run a connect. The end of one must not blank the text while the other
+    /// still runs.
+    /// </summary>
+    [Fact]
+    public async Task The_end_of_one_connect_does_not_clear_the_text_of_another_that_still_runs()
+    {
+        using var viewModel = CreateViewModel();
+        var releases = new Dictionary<string, TaskCompletionSource<DAQiFiConnectionStatus>>();
+        SetPrivateField(
+            viewModel.Value,
+            "_connectDevice",
+            (Func<IStreamingDevice, Task<ConnectionAttemptResult>>)(async device =>
+            {
+                var release = new TaskCompletionSource<DAQiFiConnectionStatus>(
+                    TaskCreationOptions.RunContinuationsAsynchronously);
+                releases[device.Name] = release;
+                return new ConnectionAttemptResult(device, await release.Task);
+            }));
+
+        var wifi = viewModel.Value.ConnectCommand.ExecuteAsync(new[] { WiFiDevice("WiFi board") });
+        var usb = viewModel.Value.ConnectSerialCommand.ExecuteAsync(
+            new[] { new SerialStreamingDevice("COM-TEST-B", "USB board", "", "") });
+        Assert.Equal("Connecting to USB board…", viewModel.Value.ConnectingText);
+
+        releases["USB board"].SetResult(DAQiFiConnectionStatus.Error);
+        await usb;
+        Assert.Equal("Connecting to WiFi board…", viewModel.Value.ConnectingText);
+
+        releases["WiFi board"].SetResult(DAQiFiConnectionStatus.Error);
+        await wifi;
+        Assert.Null(viewModel.Value.ConnectingText);
+    }
+
+    #region Harness
+    private ClosingViewModel CreateViewModel(bool realConnect = false)
+    {
+        var viewModel = new ConnectionDialogViewModel(
+            null!, null, new ManualConnectionMemory(Path.Combine(_directory, "ManualConnection.xml")));
+        SetPrivateField(viewModel, "_marshalToUiThread", (Action<Action>)(action => action()));
+        SetPrivateField(viewModel, "_isPortAvailable", (Func<string, bool>)(_ => true));
+        SetPrivateField(viewModel, "_createSerialFinder", (Func<SerialDeviceFinder>)(() => new SilentSerialFinder()));
+        SetPrivateField(viewModel, "_createWifiFinder", (Func<WifiDeviceFinder>)(() => new SilentWiFiFinder()));
+        SetPrivateField(viewModel, "_createMdnsFinder", (Func<IDeviceFinder?>)(static () => null));
+        SetPrivateField(
+            viewModel, "_recentWifiDevices", (Func<IReadOnlyList<RecentWifiDevice>>)(static () => []));
+        if (!realConnect)
+        {
+            ReplaceConnect(viewModel, DAQiFiConnectionStatus.Connected);
+        }
+
+        return new ClosingViewModel(viewModel);
+    }
+
+    private static DaqifiStreamingDevice WiFiDevice(string name) =>
+        new(IPAddress.Parse("192.0.2.10"), 9760, name);
+
+    private static void ReplaceConnect(ConnectionDialogViewModel viewModel, DAQiFiConnectionStatus outcome) =>
+        SetPrivateField(
+            viewModel,
+            "_connectDevice",
+            (Func<IStreamingDevice, Task<ConnectionAttemptResult>>)(device =>
+                Task.FromResult(new ConnectionAttemptResult(device, outcome))));
+
+    /// <summary>Makes every connect wait until the test completes the returned source.</summary>
+    private static TaskCompletionSource<DAQiFiConnectionStatus> HoldConnects(ConnectionDialogViewModel viewModel)
+    {
+        var release = new TaskCompletionSource<DAQiFiConnectionStatus>(TaskCreationOptions.RunContinuationsAsynchronously);
+        SetPrivateField(
+            viewModel,
+            "_connectDevice",
+            (Func<IStreamingDevice, Task<ConnectionAttemptResult>>)(async device =>
+                new ConnectionAttemptResult(device, await release.Task)));
+        return release;
+    }
+
+    private static List<string?> RecordConnectingText(ConnectionDialogViewModel viewModel)
+    {
+        var changes = new List<string?>();
+        viewModel.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(ConnectionDialogViewModel.ConnectingText))
+            {
+                changes.Add(viewModel.ConnectingText);
+            }
+        };
+        return changes;
+    }
+
+    private static async Task WaitUntil(Func<bool> condition)
+    {
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+        while (!condition())
+        {
+            Assert.True(DateTime.UtcNow < deadline, "The condition did not come true in 10 s.");
+            await Task.Delay(10);
+        }
+    }
+
+    private static int ClosedLoopbackPort()
+    {
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        listener.Stop();
+        return port;
+    }
+
+    private static object? GetPrivateField(ConnectionDialogViewModel viewModel, string fieldName)
+    {
+        var field = typeof(ConnectionDialogViewModel).GetField(
+            fieldName, BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(field);
+        return field.GetValue(viewModel);
+    }
+
+    private static void SetPrivateField(ConnectionDialogViewModel viewModel, string fieldName, object? value)
+    {
+        var field = typeof(ConnectionDialogViewModel).GetField(
+            fieldName, BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(field);
+        field.SetValue(viewModel, value);
+    }
+
+    /// <summary>Closes the view model at the end of a test, which stops any discovery it restarted.</summary>
+    private sealed class ClosingViewModel(ConnectionDialogViewModel value) : IDisposable
+    {
+        public ConnectionDialogViewModel Value { get; } = value;
+
+        public void Dispose() => Value.Close();
+    }
+
+    /// <summary>A loopback "board" whose one client slot is taken: it accepts each connection and closes it.</summary>
+    private sealed class AcceptAndCloseListener : IDisposable
+    {
+        private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+        private readonly CancellationTokenSource _stop = new();
+
+        public AcceptAndCloseListener()
+        {
+            _listener.Start();
+            Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    while (true)
+                    {
+                        using var client = await _listener.AcceptTcpClientAsync(_stop.Token);
+                    }
+                }
+                catch (OperationCanceledException) { }
+                catch (ObjectDisposedException) { }
+                catch (SocketException) { }
+            });
+        }
+
+        public int Port { get; }
+
+        public void Dispose()
+        {
+            _stop.Cancel();
+            _listener.Stop();
+            _stop.Dispose();
+        }
+    }
+
+    private sealed class SilentSerialFinder : SerialDeviceFinder
+    {
+        protected override Task<IReadOnlyList<IDeviceInfo>> RunPassAsync(CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<IDeviceInfo>>([]);
+    }
+
+    private sealed class SilentWiFiFinder : WifiDeviceFinder
+    {
+        protected override Task<IReadOnlyList<IDeviceInfo>> RunPassAsync(CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<IDeviceInfo>>([]);
+    }
+    #endregion
+}
