@@ -1021,6 +1021,16 @@
                                            Margin="0,4,0,0"
                                            Foreground="{DynamicResource TextSecondary}"
                                            TextWrapping="Wrap"/>
+                                <!-- Issue #1180: after a failed UPDATE or FLASH WIFI the drawer looked as
+                                     before the update; only the failure dialog said it. The next
+                                     update clears the line. -->
+                                <TextBlock Text="The last firmware update did not complete. Try again."
+                                           AutomationProperties.AutomationId="FirmwareUpdateFailed"
+                                           IsVisible="{Binding Shell.SelectedDeviceFirmwareUpdateFailed}"
+                                           FontSize="11"
+                                           Margin="0,4,0,0"
+                                           Foreground="{DynamicResource StatusAmber}"
+                                           TextWrapping="Wrap"/>
 
                                 <!-- Issue #569: below the button and marked optional, because an empty box
                                      is the usual path - it downloads the newest release. -->
@@ -1071,9 +1081,12 @@
 
                                     <!-- Flash control always available for WINC1500 devices: lets the line
                                          re-flash the WiFi module on demand (e.g. a prior flash that didn't
-                                         take), not only when it reports as out of date. -->
+                                         take), not only when it reports as out of date. The bar shows only
+                                         while an update runs, as the UPDATE bar does (#1150, #1180); the
+                                         button keeps its column. -->
                                     <Grid Margin="0,8,0,0" ColumnDefinitions="*,Auto">
                                         <ProgressBar Grid.Column="0"
+                                                     IsVisible="{Binding Shell.IsFirmwareUploading}"
                                                      Height="10"
                                                      VerticalAlignment="Center"
                                                      Minimum="0" Maximum="100"

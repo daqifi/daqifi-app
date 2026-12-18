@@ -476,6 +476,17 @@
                                        MaxWidth="320" TextWrapping="Wrap"
                                        TextAlignment="Center"
                                        HorizontalAlignment="Center"/>
+                            <!-- After one full pass found nothing and no program holds a port
+                                 (#1118). The busy-port hint above is the more specific cause, so
+                                 the view model never sets both. -->
+                            <TextBlock Text="No device found yet. Make sure that the device is on and that the USB cable carries data. Some cables only charge. If the device still does not show, try another USB port."
+                                       AutomationProperties.AutomationId="UsbScanHelp"
+                                       IsVisible="{Binding SerialScanFoundNothing}"
+                                       Foreground="{StaticResource TextSecondary}"
+                                       FontSize="11" Margin="0,10,0,0"
+                                       MaxWidth="320" TextWrapping="Wrap"
+                                       TextAlignment="Center"
+                                       HorizontalAlignment="Center"/>
                         </StackPanel>
                     </Grid>
 
