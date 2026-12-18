@@ -122,6 +122,24 @@ public partial class ConnectionDialogViewModel : ObservableObject
     private Func<DiscoveryPassReport, IReadOnlyList<BusySerialPort>> _busyPortsOf = static report => report.BusyPorts;
 
     /// <summary>
+    /// The ports of the USB devices that this app has connected. On Windows Core reports such a port
+    /// busy with no holders, so the busy-port hint must leave it out by name (#1145). Read on the UI
+    /// thread. The same test-only seam as <see cref="_busyPortsOf"/>.
+    /// </summary>
+    private Func<IReadOnlyCollection<string>> _connectedSerialPorts = static () =>
+        ConnectionManager.Instance.ConnectedDevices
+            .OfType<SerialStreamingDevice>()
+            .Select(device => device.PortName)
+            .ToList();
+
+    /// <summary>
+    /// Whether another DAQiFi window is open, for the busy-port hint of a port with unknown holders
+    /// (#1145). Lists the processes of the machine, so it runs on the scan thread. The same test-only
+    /// seam as <see cref="_busyPortsOf"/>: the test host can share its process name with others.
+    /// </summary>
+    private Func<bool> _isAnotherWindowOpen = SerialPortHolderCheck.IsAnotherWindowOpen;
+
+    /// <summary>
     /// The WiFi counterpart of <see cref="_createSerialFinder"/>, and the same test-only seam. A real
     /// <c>WifiDeviceFinder</c> binds a UDP socket on every NIC, so the discovery-failure tests used to
     /// reach past this by installing a finder into the field and invoking the loop by hand; with the
@@ -722,19 +740,24 @@ public partial class ConnectionDialogViewModel : ObservableObject
 
     /// <summary>
     /// After a completed serial pass: with no device listed, names the program that has a port open
-    /// that the pass did not probe, if one does (#885). With a device listed, clears that hint, and
-    /// names on each listed row the program that opened its port after the search found it (#902).
-    /// The holders come from the pass report: Core looks them up before it would open a port.
+    /// that the pass did not probe, if one does (#885). On Windows the holders are not known, so it
+    /// names the port and, when one is open, another DAQiFi window (#1145). With a device listed,
+    /// clears that hint, and names on each listed row the program that opened its port after the
+    /// search found it (#902). The holders come from the pass report: Core looks them up before it
+    /// would open a port.
     /// </summary>
     private void UpdateSerialPortBusyHint(DiscoveryPassReport report)
     {
         var busyPorts = _busyPortsOf(report);
         var ownProcessId = Environment.ProcessId;
+        var ownProcessName = SerialPortHolderCheck.OwnProcessName;
 
         if (report.LiveDeviceCount == 0)
         {
-            var hint = SerialPortHolderCheck.DescribeBusyPorts(busyPorts, ownProcessId);
-            _marshalToUiThread(() => SerialPortBusyHint = hint);
+            // Here on the scan thread, not in the marshal below: it lists the processes of the machine.
+            var anotherWindowIsOpen = busyPorts.Any(port => port.Holders.Count == 0) && _isAnotherWindowOpen();
+            _marshalToUiThread(() => SerialPortBusyHint = SerialPortHolderCheck.DescribeBusyPorts(
+                busyPorts, ownProcessId, _connectedSerialPorts(), ownProcessName, anotherWindowIsOpen));
             return;
         }
 
@@ -743,7 +766,8 @@ public partial class ConnectionDialogViewModel : ObservableObject
             SerialPortBusyHint = null;
             foreach (var row in AvailableSerialDevices)
             {
-                row.PortBusyHint = SerialPortHolderCheck.DescribeListedPortHolders(row.PortName, busyPorts, ownProcessId);
+                row.PortBusyHint = SerialPortHolderCheck.DescribeListedPortHolders(
+                    row.PortName, busyPorts, ownProcessId, ownProcessName);
             }
         });
     }
