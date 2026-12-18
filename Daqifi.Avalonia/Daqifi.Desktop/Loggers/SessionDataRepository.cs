@@ -904,7 +904,7 @@ public sealed class SessionDataRepository
     /// dance is written once. The return value matters for the one parameter whose value is reassigned
     /// between executions (the seek position).
     /// </summary>
-    private static DbParameter AddParameter(DbCommand command, string name, object value)
+    internal static DbParameter AddParameter(DbCommand command, string name, object value)
     {
         var parameter = command.CreateParameter();
         parameter.ParameterName = name;
@@ -1072,11 +1072,19 @@ public sealed class SessionDataRepository
 
     #region Delete
     /// <summary>
-    /// Deletes a session's samples, device metadata, and the session row itself in a single
-    /// transaction. On failure the transaction is rolled back, the error is logged, and the exception
-    /// is rethrown so the caller can keep the session's bound UI row instead of silently dropping a
-    /// row whose data still exists in the database (#592). The completion timing is always logged.
+    /// Deletes a session: its row and its device metadata in one short transaction, then its samples
+    /// in the background (<see cref="DeletedSamplePurge"/>, #1138). On failure the transaction is
+    /// rolled back, the error is logged, and the exception is rethrown so the caller can keep the
+    /// session's bound UI row instead of silently dropping a row whose data still exists in the
+    /// database (#592). The completion timing is always logged.
     /// </summary>
+    /// <remarks>
+    /// When this returns, no list, plot or export finds the session: each reads by the session row.
+    /// The samples stay in the file until the background purge removes them. Removing them here, in
+    /// the transaction, took 15 to 18 s for a 10-minute 16-channel session at 1 kHz (9.6 million
+    /// rows), and the Logged Data pane waited all that time (#1138). The row delete takes some
+    /// milliseconds.
+    /// </remarks>
     /// <param name="session">The session to delete.</param>
     /// <exception cref="SessionReplacedException">
     /// The stored row with the session's ID is gone, holds another recording (another
@@ -1093,57 +1101,19 @@ public sealed class SessionDataRepository
             var connection = context.Database.GetDbConnection();
             connection.Open();
 
-            using var transaction = connection.BeginTransaction();
-
-            // The stored row with this ID must still be the recording the caller holds (#680 review).
-            // A deleted session's ID goes to the next session, and another writer (a second DAQiFi
-            // instance, say) can delete this recording and store a new one at its ID while the
-            // confirmation is open; a delete by ID alone would then remove the new recording.
-            // RecordingId tells the two apart: a GUID given once, when the row is created. The start
-            // does not (second review: two boards' files with the same name get the same start). The
-            // read is in the delete's transaction, which takes the write lock at BEGIN, so the row
-            // cannot change between this check and the deletes below. A missing identity on either
-            // side is never a match (third review): the database gives every inserted row one (the
-            // migration's trigger), so a missing one means something unexpected, and a destructive
-            // delete does not guess.
-            using (var cmd = connection.CreateCommand())
+            // With foreign keys on, the Sessions delete cascades into Samples, which is the slow
+            // delete this method must not do. The pragma has no effect inside a transaction, so it
+            // is set before it, and put back after it for the next user of the pooled connection.
+            var foreignKeys = ExecuteScalar(connection, "PRAGMA foreign_keys");
+            ExecuteScalar(connection, "PRAGMA foreign_keys = OFF");
+            try
             {
-                cmd.Transaction = transaction;
-                cmd.CommandText = "SELECT RecordingId FROM Sessions WHERE ID = @id";
-                AddParameter(cmd, "@id", session.ID);
-                using var reader = cmd.ExecuteReader();
-                var stored = reader.Read() && !reader.IsDBNull(0) ? reader.GetGuid(0) : (Guid?)null;
-                if (stored is null || session.RecordingId is null || stored != session.RecordingId)
-                {
-                    throw new SessionReplacedException(session.ID);
-                }
+                DeleteSessionRow(connection, session);
             }
-
-            using (var cmd = connection.CreateCommand())
+            finally
             {
-                cmd.Transaction = transaction;
-                cmd.CommandText = "DELETE FROM Samples WHERE LoggingSessionID = @id";
-                AddParameter(cmd, "@id", session.ID);
-                cmd.ExecuteNonQuery();
+                ExecuteScalar(connection, $"PRAGMA foreign_keys = {(foreignKeys is long on && on != 0 ? "ON" : "OFF")}");
             }
-
-            using (var cmd = connection.CreateCommand())
-            {
-                cmd.Transaction = transaction;
-                cmd.CommandText = "DELETE FROM SessionDeviceMetadata WHERE LoggingSessionID = @id";
-                AddParameter(cmd, "@id", session.ID);
-                cmd.ExecuteNonQuery();
-            }
-
-            using (var cmd = connection.CreateCommand())
-            {
-                cmd.Transaction = transaction;
-                cmd.CommandText = "DELETE FROM Sessions WHERE ID = @id";
-                AddParameter(cmd, "@id", session.ID);
-                cmd.ExecuteNonQuery();
-            }
-
-            transaction.Commit();
         }
         catch (SessionReplacedException)
         {
@@ -1164,6 +1134,72 @@ public sealed class SessionDataRepository
             stopwatch.Stop();
             _appLogger.Information($"DeleteLoggingSession completed in {stopwatch.ElapsedMilliseconds}ms");
         }
+
+        DeletedSamplePurge.Request(_loggingContext, _appLogger);
+    }
+
+    /// <summary>
+    /// Waits for a background removal of deleted sessions' samples that starts after this call
+    /// (<see cref="DeletedSamplePurge"/>). For tests, and for a caller that needs the samples gone.
+    /// </summary>
+    internal Task WhenDeletedSamplesRemoved() => DeletedSamplePurge.Request(_loggingContext, _appLogger);
+
+    /// <summary>
+    /// The transaction of <see cref="DeleteSession"/>: the identity check, then the metadata and the
+    /// session row. Its samples are left for <see cref="DeletedSamplePurge"/>.
+    /// </summary>
+    private static void DeleteSessionRow(DbConnection connection, LoggingSession session)
+    {
+        using var transaction = connection.BeginTransaction();
+
+        // The stored row with this ID must still be the recording the caller holds (#680 review).
+        // A deleted session's ID goes to the next session, and another writer (a second DAQiFi
+        // instance, say) can delete this recording and store a new one at its ID while the
+        // confirmation is open; a delete by ID alone would then remove the new recording.
+        // RecordingId tells the two apart: a GUID given once, when the row is created. The start
+        // does not (second review: two boards' files with the same name get the same start). The
+        // read is in the delete's transaction, which takes the write lock at BEGIN, so the row
+        // cannot change between this check and the deletes below. A missing identity on either
+        // side is never a match (third review): the database gives every inserted row one (the
+        // migration's trigger), so a missing one means something unexpected, and a destructive
+        // delete does not guess.
+        using (var cmd = connection.CreateCommand())
+        {
+            cmd.Transaction = transaction;
+            cmd.CommandText = "SELECT RecordingId FROM Sessions WHERE ID = @id";
+            AddParameter(cmd, "@id", session.ID);
+            using var reader = cmd.ExecuteReader();
+            var stored = reader.Read() && !reader.IsDBNull(0) ? reader.GetGuid(0) : (Guid?)null;
+            if (stored is null || session.RecordingId is null || stored != session.RecordingId)
+            {
+                throw new SessionReplacedException(session.ID);
+            }
+        }
+
+        using (var cmd = connection.CreateCommand())
+        {
+            cmd.Transaction = transaction;
+            cmd.CommandText = "DELETE FROM SessionDeviceMetadata WHERE LoggingSessionID = @id";
+            AddParameter(cmd, "@id", session.ID);
+            cmd.ExecuteNonQuery();
+        }
+
+        using (var cmd = connection.CreateCommand())
+        {
+            cmd.Transaction = transaction;
+            cmd.CommandText = "DELETE FROM Sessions WHERE ID = @id";
+            AddParameter(cmd, "@id", session.ID);
+            cmd.ExecuteNonQuery();
+        }
+
+        transaction.Commit();
+    }
+
+    private static object? ExecuteScalar(DbConnection connection, string sql)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        return command.ExecuteScalar();
     }
     #endregion
 }

@@ -73,7 +73,10 @@ public sealed class DeleteReplacedSessionTests : IDisposable
     {
         var first = await ImportCsv("board-4104", "7E2815914104", samples: 3);
         var listed = LoadListed(first.ID);
-        Repository().DeleteSession(listed);
+        var repository = Repository();
+        repository.DeleteSession(listed);
+        // The ID is given again only when no sample holds it (#1138: the samples go in the background).
+        await repository.WhenDeletedSamplesRemoved();
         var second = await ImportCsv("board-9107", "7E2815919107", samples: 2);
 
         Assert.Equal(first.ID, second.ID);
@@ -103,12 +106,14 @@ public sealed class DeleteReplacedSessionTests : IDisposable
     /// the stored recording, so the delete goes through. The other session stays.
     /// </summary>
     [Fact]
-    public void TheListedRecording_IsDeleted()
+    public async Task TheListedRecording_IsDeleted()
     {
         Store(new LoggingSession(1, "Kept") { SessionStart = OldStart.AddMinutes(-5) }, samples: 10);
         Store(new LoggingSession(2, "Old two") { SessionStart = OldStart }, samples: 20);
 
-        Repository().DeleteSession(LoadListed(2));
+        var repository = Repository();
+        repository.DeleteSession(LoadListed(2));
+        await repository.WhenDeletedSamplesRemoved();
 
         Assert.Null(StoredName(2));
         Assert.Equal(0, StoredSampleCount(2));
@@ -121,12 +126,14 @@ public sealed class DeleteReplacedSessionTests : IDisposable
     /// <c>DateTime.Now</c> to the tick. The stored text must give back exactly that start.
     /// </summary>
     [Fact]
-    public void TheObjectARunSaved_IsDeleted()
+    public async Task TheObjectARunSaved_IsDeleted()
     {
         var run = new LoggingSession(3, "Session_3");
         Store(run, samples: 5);
 
-        Repository().DeleteSession(run);
+        var repository = Repository();
+        repository.DeleteSession(run);
+        await repository.WhenDeletedSamplesRemoved();
 
         Assert.Null(StoredName(3));
         Assert.Equal(0, StoredSampleCount(3));
