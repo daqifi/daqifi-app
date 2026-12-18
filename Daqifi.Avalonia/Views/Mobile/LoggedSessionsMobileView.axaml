@@ -354,22 +354,8 @@
                        FontSize="{DynamicResource FontSizeCaption}"
                        Foreground="{DynamicResource TextPrimary}" />
           </Border>
-          <oxy:PlotView Model="{Binding SessionPlotModel}" Background="Transparent">
-            <!-- With every channel hidden, the empty axes go too, as on the desktop (#1063). -->
-            <oxy:PlotView.IsVisible>
-              <MultiBinding Converter="{x:Static BoolConverters.And}">
-                <Binding Path="!ViewerHasStatus" />
-                <Binding Path="!ViewerAllChannelsHidden" />
-              </MultiBinding>
-            </oxy:PlotView.IsVisible>
-          </oxy:PlotView>
-          <!-- Every channel is hidden: say how to bring one back, as the desktop does. -->
-          <TextBlock IsVisible="{Binding ViewerAllChannelsHidden}"
-                     Text="All channels are hidden. Tap a channel to show it."
-                     TextWrapping="Wrap" MaxWidth="280" TextAlignment="Center"
-                     VerticalAlignment="Center" HorizontalAlignment="Center"
-                     Foreground="{DynamicResource TextSecondary}"
-                     FontSize="{DynamicResource FontSizeBody}" />
+          <oxy:PlotView Model="{Binding SessionPlotModel}" Background="Transparent"
+                        IsVisible="{Binding !ViewerHasStatus}" />
           <StackPanel IsVisible="{Binding ViewerHasStatus}" Spacing="12"
                       VerticalAlignment="Center" HorizontalAlignment="Center">
             <ProgressBar IsIndeterminate="{Binding IsViewerLoading}"
@@ -378,6 +364,15 @@
                        TextAlignment="Center" Foreground="{DynamicResource TextSecondary}"
                        FontSize="{DynamicResource FontSizeBody}" />
           </StackPanel>
+          <!-- Every channel is hidden: cover the empty axes and say how to bring one back, as the
+               desktop does (#1063). -->
+          <Border IsVisible="{Binding ViewerAllChannelsHidden}" Background="{DynamicResource Surface}">
+            <TextBlock Text="All channels are hidden. Tap a channel to show it."
+                       TextWrapping="Wrap" MaxWidth="280" TextAlignment="Center"
+                       VerticalAlignment="Center" HorizontalAlignment="Center"
+                       Foreground="{DynamicResource TextSecondary}"
+                       FontSize="{DynamicResource FontSizeBody}" />
+          </Border>
         </Panel>
       </Grid>
     </Grid>
