@@ -69,6 +69,15 @@ public partial class LoggingManager : ObservableObject
     private int _sessionEpoch;
 
     /// <summary>
+    /// The identity of each session row that this process created for a recording (#1181). This
+    /// process writes the sample count of those rows when the recording stops
+    /// (<see cref="PersistSessionSampleCount"/>), so <see cref="BackfillMissingSampleCounts"/>
+    /// does not count them: a count taken while the writer still adds samples is too low, and the
+    /// backfill repairs only a missing count, not a low one.
+    /// </summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, byte> _recordingsCreatedHere = new();
+
+    /// <summary>
     /// The frame that the calling thread delivers now (#1037). See <see cref="FrameInProgress"/>.
     /// </summary>
     private readonly ThreadLocal<FrameInProgress> _frameInProgress = new(static () => new FrameInProgress());
@@ -587,6 +596,8 @@ public partial class LoggingManager : ObservableObject
                 // previous run's object instead would attach that run's metadata, which collides
                 // with this run's when a stopped-empty run's ID is reused.
                 var session = new LoggingSession(newId, name);
+                // Before the save, so the backfill cannot see the row before it knows the row is ours.
+                _recordingsCreatedHere.TryAdd(session.RecordingId!.Value, 0);
                 context.Sessions.Add(session);
                 var channelNames = NamesForNewSession();
 
@@ -1636,21 +1647,25 @@ public partial class LoggingManager : ObservableObject
     }
 
     /// <summary>
-    /// PURE read of the persisted sessions-with-samples list — no purge, no orphan sweep,
-    /// no backfill (unlike <see cref="LoadPersistedLoggingSessions"/>). Safe to call
-    /// repeatedly and concurrently with a live writer, and used by the mobile Storage pane,
-    /// which re-reads on every visit.
+    /// Read of the persisted sessions-with-samples list — no purge, no orphan sweep (unlike
+    /// <see cref="LoadPersistedLoggingSessions"/>). Safe to call repeatedly and concurrently with
+    /// a live writer, and used by the mobile Storage pane, which re-reads on every visit.
     /// </summary>
     /// <remarks>
-    /// An in-flight SD card import commits its <c>Sessions</c> row with zero samples before it
-    /// parses any, and this variant only SELECTs, so a refresh can never destroy it. The purge in
+    /// <para>An in-flight SD card import commits its <c>Sessions</c> row with zero samples before it
+    /// parses any, and this variant deletes nothing, so a refresh can never destroy it. The purge in
     /// <see cref="LoadPersistedLoggingSessions"/> no longer would either — it exempts
-    /// <see cref="SessionStatus.Importing"/> rows — but a read that cannot write is still the
-    /// right thing for a pane that refreshes on every visit.
+    /// <see cref="SessionStatus.Importing"/> rows — but a read that cannot delete is still the
+    /// right thing for a pane that refreshes on every visit.</para>
+    /// <para>Its one write is <see cref="BackfillMissingSampleCounts"/> (#1181). A recording that
+    /// ends with the process (a force-stop, a crash, or Android killing the app) never writes its
+    /// count, so the phone listed it with no SAMPLES chip. The backfill counts only rows that no
+    /// writer can still add to, so a count it writes is final.</para>
     /// </remarks>
     public ObservableCollection<LoggingSession> GetLoggingSessionsSnapshot()
     {
         using var context = _loggingContext.CreateDbContext();
+        BackfillMissingSampleCounts(context);
         var sessions = context.Sessions
             .AsNoTracking()
             .Include(session => session.DeviceMetadata)
@@ -1743,7 +1758,8 @@ public partial class LoggingManager : ObservableObject
     /// <returns>
     /// The committed count, or null when it is not confirmed: the writer still held samples after
     /// the wait (slow or failing writes), or the count itself failed. A null result writes no
-    /// count, so <see cref="BackfillMissingSampleCounts"/> repairs it on the next load.
+    /// count, so <see cref="BackfillMissingSampleCounts"/> repairs it at the next start of the app
+    /// (not before: it does not count a recording of this process, see #1181).
     /// </returns>
     private long? PersistSessionSampleCount(LoggingSession session)
     {
@@ -1758,7 +1774,7 @@ public partial class LoggingManager : ObservableObject
             {
                 // The writer did not drain within the wait (slow or failing writes). A count now would be an
                 // undercount, and the backfill only repairs a null count. So the count stays null:
-                // the next load of the session list counts the rows that were committed by then.
+                // the session list at the next start of the app counts the rows committed by then.
                 AppLogger.Warning(
                     $"Sample count for session {session.ID} left unset: the database writer did not drain within {SessionSaveWait.TotalSeconds:0.#} s.");
                 return null;
@@ -1825,27 +1841,35 @@ public partial class LoggingManager : ObservableObject
     /// missing sessions at once, then issues UPDATEs in one transaction. Runs
     /// at most once per session over the lifetime of the database.
     /// </summary>
+    /// <remarks>
+    /// A session counted here must have no writer left, because a count is written only once: a
+    /// count taken too early stays too low. So two kinds of row wait (#1181). A row that this
+    /// process created for a recording gets its count from this process when the recording stops.
+    /// A row that an import writes (<see cref="SessionStatus.Importing"/>) gets its count when the
+    /// import ends. What is left is a row whose writer has ended, for example a recording that a
+    /// force-stop or a crash cut.
+    /// </remarks>
     // @port: Daqifi.Desktop.Logger.LoggingManager.BackfillMissingSampleCounts
     private void BackfillMissingSampleCounts(LoggingContext context)
     {
         try
         {
-            var sessionsMissingCount = context.Sessions
-                .Where(s => s.SampleCount == null)
-                .Select(s => s.ID)
+            // Read the rows first and our own identities second: a row that this process creates
+            // has its identity recorded before it is saved, so any row this query sees is checked.
+            var trackedSessions = context.Sessions
+                .Where(s => s.SampleCount == null && s.Status != SessionStatus.Importing)
+                .ToList()
+                .Where(s => s.RecordingId is not { } id || !_recordingsCreatedHere.ContainsKey(id))
                 .ToList();
 
-            if (sessionsMissingCount.Count == 0) { return; }
+            if (trackedSessions.Count == 0) { return; }
 
+            var sessionsMissingCount = trackedSessions.Select(s => s.ID).ToList();
             var countsBySession = context.Samples
                 .Where(sample => sessionsMissingCount.Contains(sample.LoggingSessionID))
                 .GroupBy(sample => sample.LoggingSessionID)
                 .Select(g => new { SessionId = g.Key, Count = g.LongCount() })
                 .ToDictionary(g => g.SessionId, g => g.Count);
-
-            var trackedSessions = context.Sessions
-                .Where(s => sessionsMissingCount.Contains(s.ID))
-                .ToList();
 
             foreach (var tracked in trackedSessions)
             {
