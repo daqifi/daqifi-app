@@ -237,24 +237,31 @@ public class TouchPlotControllerTests
     }
 
     /// <summary>
-    /// #1174: on a Windows touch screen the desktop Logged Data plot did not pan or zoom by touch,
-    /// because it used the stock controller. It now uses the touch controller, with no data clamp.
+    /// #1174: on a Windows touch screen the desktop plots did not pan or zoom by touch, because they
+    /// used the stock controller. They now use the touch controller, with no data clamp, as the mouse.
     /// </summary>
-    [Fact]
-    public void The_desktop_logged_data_plot_uses_the_touch_controller_with_no_data_clamp()
+    [Theory]
+    [InlineData(DesktopView, "{Binding DbLogger.PlotModel}")]
+    [InlineData(LiveGraphView, "{Binding Plotter.PlotModel}")]
+    public void The_desktop_plots_use_the_touch_controller_with_no_data_clamp(string view, string model)
     {
         XNamespace oxy = "http://oxyplot.org/avalonia";
         XNamespace views = "using:Daqifi.Avalonia.Views";
-        XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
-        var root = XDocument.Parse(BindingFacts.Source(DesktopView)).Root!;
+        var root = XDocument.Parse(BindingFacts.Source(view)).Root!;
 
-        var plot = Assert.Single(root.Descendants(oxy + "PlotView"),
-            p => (string?)p.Attribute("Model") == "{Binding DbLogger.PlotModel}");
+        var plot = Assert.Single(root.Descendants(oxy + "PlotView"), p => (string?)p.Attribute("Model") == model);
         var controller = Assert.Single(plot.Elements(oxy + "PlotView.Controller"));
         var touch = Assert.Single(controller.Elements(views + nameof(TouchPlotController)));
         Assert.Equal("False", (string?)touch.Attribute(nameof(TouchPlotController.KeepsDataInView)));
+    }
 
-        // The overview minimap keeps its own pointer handling.
+    [Fact]
+    public void The_logged_data_overview_keeps_its_own_pointer_handling()
+    {
+        XNamespace oxy = "http://oxyplot.org/avalonia";
+        XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
+        var root = XDocument.Parse(BindingFacts.Source(DesktopView)).Root!;
+
         var overview = Assert.Single(root.Descendants(oxy + "PlotView"),
             p => (string?)p.Attribute(x + "Name") == "OverviewPlot");
         Assert.Empty(overview.Elements(oxy + "PlotView.Controller"));
@@ -305,6 +312,7 @@ public class TouchPlotControllerTests
     }
 
     private const string DesktopView = "Daqifi.Avalonia/Daqifi.Desktop/View/Prototype/LoggedDataPanePrototype.axaml";
+    private const string LiveGraphView = "Daqifi.Avalonia/Daqifi.Desktop/View/Prototype/LiveGraphPane.axaml";
 
     private static readonly XNamespace Avalonia = "https://github.com/avaloniaui";
 

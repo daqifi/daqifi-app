@@ -9,8 +9,8 @@ namespace Daqifi.Avalonia.Views;
 /// pans, a pinch zooms, and a touch on a line shows its value until the finger moves more than
 /// <see cref="TouchSlop"/>. On the phone, a drag or a pinch cannot move the data out of view
 /// (<see cref="KeepDataInView"/>). The mouse, wheel and key bindings are the stock
-/// <see cref="PlotController"/> bindings, so the desktop Logged Data plot (#1174) keeps its mouse
-/// gestures and gets the touch gestures of a Windows touch screen.
+/// <see cref="PlotController"/> bindings, so the desktop Live Graph and Logged Data plots (#1174)
+/// keep their mouse gestures and get the touch gestures of a Windows touch screen.
 /// </summary>
 /// <remarks>
 /// The stock controller cannot pan or zoom by touch in OxyPlot 2.2.1. Its constructor binds the touch
@@ -37,10 +37,10 @@ public sealed class TouchPlotController : PlotController
 
     /// <summary>
     /// True (the default): a drag or a pinch cannot move the data out of view
-    /// (<see cref="KeepDataInView"/>). The desktop Logged Data plot sets it false (#1174): its series
-    /// hold only the points of the visible time range, so the data range there is the view and not the
-    /// session, and the clamp would hold a drag at the edge of the view. Its mouse pan has no clamp
-    /// either, and its toolbar has a Reset zoom button.
+    /// (<see cref="KeepDataInView"/>). The desktop plots set it false (#1174), so that a finger moves
+    /// them as the mouse does, with no clamp; each has a Reset zoom button. On the Logged Data plot the
+    /// clamp is also wrong: its series hold only the points of the visible time range, so the data
+    /// range there is the view and not the session, and the clamp would hold a drag at the view edge.
     /// </summary>
     public bool KeepsDataInView { get; set; } = true;
 

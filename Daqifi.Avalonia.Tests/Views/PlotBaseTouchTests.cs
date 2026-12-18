@@ -1,4 +1,7 @@
+using BindingFlags = System.Reflection.BindingFlags;
+using Avalonia;
 using Avalonia.Input;
+using Avalonia.Platform;
 using OxyPlot;
 using OxyPlot.Avalonia;
 using Xunit;
@@ -87,6 +90,28 @@ public class PlotBaseTouchTests
     {
         var controller = new RecordingController();
         return (new PlotView { Controller = controller }, controller);
+    }
+
+    /// <summary>
+    /// PlotBase's static cursor defaults need a cursor factory, and these tests run with no Avalonia
+    /// platform. Avalonia does not let user code implement ICursorFactory and keeps its service
+    /// locator internal, so this registers the previewer's own stub by reflection, one time. A rename
+    /// in a new Avalonia makes it throw here, not pass in silence. It swaps in a copy of the registry,
+    /// so a test that reads the locator at the same time never sees a half-written dictionary.
+    /// </summary>
+    static PlotBaseTouchTests()
+    {
+        const BindingFlags Any = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance;
+        var locator = typeof(AvaloniaLocator).GetProperty("Current", Any)!.GetValue(null)!;
+        var field = typeof(AvaloniaLocator).GetField("_registry", Any)!;
+        var registry = (Dictionary<Type, Func<object>>)field.GetValue(locator)!;
+        if (registry.ContainsKey(typeof(ICursorFactory))) { return; }
+
+        var stub = Activator.CreateInstance(
+            Type.GetType("Avalonia.DesignerSupport.Remote.CursorFactoryStub, Avalonia.DesignerSupport",
+                throwOnError: true)!,
+            nonPublic: true)!;
+        field.SetValue(locator, new Dictionary<Type, Func<object>>(registry) { [typeof(ICursorFactory)] = () => stub });
     }
 
     private static Pointer Touch() => new(Pointer.GetNextFreeId(), PointerType.Touch, true);
