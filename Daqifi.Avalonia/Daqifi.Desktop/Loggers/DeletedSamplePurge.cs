@@ -185,6 +185,12 @@ internal static class DeletedSamplePurge
             {
                 var batch = DeleteBatch(connection, sessionId);
                 removed += batch;
+
+                // Give this batch's pages back to the file system at once (#1039). With incremental
+                // auto-vacuum the cost is in proportion to the pages the batch freed, so the write lock
+                // stays short; without it the pragma does nothing. The WAL is cut once, below.
+                if (batch > 0) { SessionDataRepository.GiveBackFreePages(connection, logger, checkpoint: false); }
+
                 if (batch < BatchSize) { break; }
                 Thread.Sleep(PauseBetweenBatches);
             }
@@ -200,6 +206,10 @@ internal static class DeletedSamplePurge
                 SessionDataRepository.AddParameter(done, "@id", sessionId);
                 done.ExecuteNonQuery();
             }
+
+            // The batches wrote their changes to the WAL; copy them into the file and cut the WAL, so
+            // the space the user deleted leaves the disk now and not at the next app start (#1039).
+            if (removed > 0) { SessionDataRepository.GiveBackFreePages(connection, logger); }
 
             logger.Information($"Removed {removed} samples of deleted session {sessionId} in {stopwatch.ElapsedMilliseconds}ms");
         }

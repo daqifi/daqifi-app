@@ -388,7 +388,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         _logger = logger ?? AppLogger.Instance;
         _csvExporter = csvExporter ?? new SdCardCsvExporter();
         PickCsvFile = PickCsvFileAsync;
-        // A pane with no shell (the mobile head, a test) gets a gate of its own: nothing there purges.
+        // A pane with no gate (a test) gets one of its own. The phone passes SessionStoreGate.Phone.
         _sessionStore = sessionStore ?? new SessionStoreGate();
         _importerOverride = importer;
         _marshalToUiThread = marshalToUiThread;

@@ -1278,6 +1278,10 @@ public sealed class SessionDataRepository
             DeletedSamplePurge.RecordPending(connection, transaction, session.ID);
 
             transaction.Commit();
+
+            // The row delete frees only a few pages; the samples' pages are given back by the
+            // background purge, batch by batch, as it removes them (#1039 after #1138).
+            GiveBackFreePages(connection, _appLogger);
         }
         catch (SessionReplacedException)
         {
@@ -1300,6 +1304,77 @@ public sealed class SessionDataRepository
         }
 
         DeletedSamplePurge.Request(_loggingContext, _appLogger);
+    }
+
+    /// <summary>
+    /// Gives the pages that a committed delete freed back to the file system (#1039). Without this, the
+    /// database file and its WAL never get smaller: a phone kept 2.1 GB after Delete all. The session
+    /// delete calls it, and so does <see cref="DeletedSamplePurge"/> after each batch of samples it
+    /// removes (#1138), which is where nearly all the pages are freed.
+    /// </summary>
+    /// <remarks>
+    /// <c>PRAGMA incremental_vacuum</c> moves pages from the end of the file into the free pages and
+    /// makes the file shorter. It works only when the database uses incremental auto-vacuum
+    /// (<see cref="DatabaseMigrator.EnableIncrementalVacuum"/>); otherwise it does nothing. It is a
+    /// write transaction like the delete, and its cost is in proportion to the freed pages, not to the
+    /// data that stays, so it is safe at every place where a delete is. Then
+    /// <c>PRAGMA wal_checkpoint(TRUNCATE)</c> copies the WAL into the file and cuts the WAL to zero
+    /// bytes; when another connection reads or writes, it does what it can and the WAL stays.
+    /// The delete is already committed, so a failure here is logged and not thrown.
+    /// </remarks>
+    internal static void GiveBackFreePages(DbConnection connection, IAppLogger logger, bool checkpoint = true)
+    {
+        try
+        {
+            using var command = connection.CreateCommand();
+
+            // Read to the end: each step of this pragma can free part of the list.
+            command.CommandText = "PRAGMA incremental_vacuum;";
+            using (var reader = command.ExecuteReader())
+            {
+                while (reader.Read()) { }
+            }
+
+            if (checkpoint)
+            {
+                command.CommandText = "PRAGMA wal_checkpoint(TRUNCATE);";
+                command.ExecuteNonQuery();
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.Warning(ex, "A session was deleted, but its storage could not be given back yet");
+        }
+    }
+
+    /// <summary>
+    /// Switches this repository's database to incremental auto-vacuum
+    /// (<see cref="DatabaseMigrator.EnableIncrementalVacuum"/>), with no size limit. That rewrites all
+    /// the data that is in use, once. Call it off the UI thread, and only while nothing writes to the
+    /// database: no recording, no save after a stop, no import.
+    /// </summary>
+    /// <remarks>
+    /// When the database needs the switch, this first waits for the background purge of deleted
+    /// sessions' samples (#1138): the rewrite then neither copies samples that are about to go nor
+    /// meets a purge batch that holds the write lock. A database that already uses incremental
+    /// auto-vacuum returns at once, so a normal delete never waits for the purge.
+    /// </remarks>
+    /// <returns><c>true</c> when the database uses incremental auto-vacuum after the call.</returns>
+    public bool EnableIncrementalVacuum()
+    {
+        string databasePath;
+        using (var context = _loggingContext.CreateDbContext())
+        {
+            databasePath = context.Database.GetDbConnection().DataSource;
+        }
+
+        if (DatabaseMigrator.UsesIncrementalVacuum(databasePath))
+        {
+            return true;
+        }
+
+        WhenDeletedSamplesRemoved().Wait();
+        return DatabaseMigrator.EnableIncrementalVacuum(databasePath);
     }
     #endregion
 }
