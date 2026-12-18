@@ -1277,12 +1277,16 @@ internal static partial class AvaloniaCapture
             foreach (var state in StreamingRecordStates.Where(s => s.Name is "saved" or "REC failed"))
             {
                 // From DAQiFi SD CARD, so the tap must also change the Storage pane's half.
-                if (secondary.Content is Daqifi.Avalonia.Views.Mobile.StorageMobileView before
-                    && before.FindControl<RadioButton>("DeviceLogsTab") is { } sdTab)
+                if (!NavClick(mobile, "NavStorage")) { return; }
+                if ((secondary.Content as Daqifi.Avalonia.Views.Mobile.StorageMobileView)
+                    ?.FindControl<RadioButton>("DeviceLogsTab") is not { } sdTab)
                 {
-                    sdTab.IsChecked = true;
-                    sdTab.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    _failed = true;
+                    Console.WriteLine($"[FAIL] {name}: no Storage pane or no DEVICE LOGS tab");
+                    return;
                 }
+                sdTab.IsChecked = true;
+                sdTab.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 if (!NavClick(mobile, "NavStream")) { return; }
                 Resize(host, width, height);
                 state.Apply(vm);
