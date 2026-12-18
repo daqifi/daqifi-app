@@ -840,13 +840,13 @@ internal static partial class AvaloniaCapture
         var model = factory.CreateMainPlotModel();
         for (var c = 0; c < colors.Length; c++)
         {
-            var (series, _) = factory.CreateChannelSeries(
+            var (series, legendItem) = factory.CreateChannelSeries(
                 $"AI{c}", "0", Daqifi.Core.Channel.ChannelType.Analog, colors[c], model, null);
             series.ItemsSource = Enumerable.Range(0, 200)
                 .Select(i => new OxyPlot.DataPoint(i, 0.001 * c + 0.0005 * Math.Sin(i / 10.0)))
                 .ToList();
             model.Series.Add(series);
-            vm.ViewerChannels.Add(new Daqifi.Avalonia.Views.Mobile.ViewerChannel($"AI{c}", colors[c]));
+            vm.ViewerChannels.Add(legendItem);
         }
 
         var results = new List<string>();

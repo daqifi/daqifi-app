@@ -211,6 +211,8 @@ public sealed class DatabaseLoggerVisibleRangeStatsTests : IDisposable
 
         Assert.NotNull(plot);
         Assert.Equal(mixed ? 2 : 1, plot.Value.channels.Count);
+        // Each chip controls its own plotted trace (#1137).
+        Assert.Equal(plot.Value.model.Series, plot.Value.channels.Select(c => c.ActualSeries));
         Assert.Equal(title, plot.Value.model.Axes.Single(a => a.Key == PlotModelFactory.ANALOG_AXIS_KEY).Title);
     }
 
