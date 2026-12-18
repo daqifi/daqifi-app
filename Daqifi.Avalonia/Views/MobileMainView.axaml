@@ -410,6 +410,20 @@
                 <i:Icon Grid.Column="1" Value="mdi-open-in-new" />
               </Grid>
             </Button>
+            <!-- Share app logs (#1176): the current and the previous DAQifiAppLog.log, zipped, to
+                 the system share sheet, so the user can send them to support. Only on a head with
+                 a share sheet (the phones). -->
+            <Button x:Name="ShareLogsButton" Classes="aboutRow" Click="OnShareLogs"
+                    IsVisible="{Binding CanShareLogs}" IsEnabled="{Binding !IsSharingLogs}"
+                    AutomationProperties.Name="Share app logs">
+              <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Text="Share app logs" />
+                <i:Icon Grid.Column="1" Value="mdi-share-variant" />
+              </Grid>
+            </Button>
+            <TextBlock Text="{Binding ShareLogsMessage}" TextWrapping="Wrap"
+                       FontSize="{DynamicResource FontSizeFootnote}" Foreground="{DynamicResource StatusAmber}"
+                       IsVisible="{Binding ShareLogsMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
           </StackPanel>
           </StackPanel>
           </ScrollViewer>

@@ -374,6 +374,18 @@ public partial class MobileMainView : UserControl
 
     private void OnSupport(object? sender, RoutedEventArgs e) => _ = LaunchAsync(MobileAboutViewModel.SupportUri);
 
+    /// <summary>
+    /// Opens the share sheet with the app log (#1176). On an iPad the popover points at the item.
+    /// </summary>
+    private void OnShareLogs(object? sender, RoutedEventArgs e)
+    {
+        Rect? anchor = TopLevel.GetTopLevel(ShareLogsButton) is { } top
+                       && ShareLogsButton.TranslatePoint(default, top) is { } origin
+            ? new Rect(origin, ShareLogsButton.Bounds.Size)
+            : null;
+        _ = _about.ShareLogsAsync(anchor);
+    }
+
     /// <summary>Opens the Open-source licenses page over Settings (#1004).</summary>
     private void OnLicenses(object? sender, RoutedEventArgs e)
     {
