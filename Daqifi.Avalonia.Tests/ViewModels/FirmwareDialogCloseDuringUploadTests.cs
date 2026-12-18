@@ -115,6 +115,20 @@ public sealed class FirmwareDialogCloseDuringUploadTests : IDisposable
         await second.WaitAsync(TimeSpan.FromSeconds(30));
     }
 
+    /// <summary>
+    /// Issue #1122: the overlay showed "Upload Progress: 42%" under the progress bar. The line now
+    /// gives only the number, as the export dialog does.
+    /// </summary>
+    [Fact]
+    public void The_progress_line_shows_only_the_percentage()
+    {
+        var viewModel = CreateViewModel();
+
+        viewModel.UploadFirmwareProgress = 42;
+
+        Assert.Equal("42%", viewModel.UploadFirmwareProgressText);
+    }
+
     #region Fakes
     /// <summary>A firmware write that runs until it is cancelled.</summary>
     private sealed class ParkedUpdateService : IFirmwareUpdateService

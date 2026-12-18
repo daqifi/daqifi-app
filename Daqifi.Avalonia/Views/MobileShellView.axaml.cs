@@ -83,6 +83,9 @@ public partial class MobileShellView : UserControl
 #endif
         VersionText.Text = $"v{semver}{sha}";
 
+        Resources[StreamPlotFloorKey] = PlotFloorMax;
+        LayoutUpdated += (_, _) => FitStreamPlotFloor();
+
         // Poll the device about 30 times a second while streaming — decoupled from the sample rate so
         // the UI thread isn't flooded — and redraw the strip-chart on each poll the budget allows.
         _renderTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(RenderTimerIntervalMs) };
@@ -139,11 +142,17 @@ public partial class MobileShellView : UserControl
         Plot.SampleCount = viewModel.TotalSamples;
         // Every sample is plotted at its device time (#799), so points are one sample apart.
         Plot.PointPeriod = viewModel.PlotPointPeriod;
-        // The no-data warning (#1152) in the plot's bottom strip, in landscape only: there the
-        // status line, which says it in portrait, is hidden while streaming (reviews of PR #1162).
-        Plot.Notice = Classes.Contains("wide") ? viewModel.StallWarning : null;
-        Plot.CaptionEndInset = RecBadge.IsVisible ? RecBadge.Bounds.Width + RecBadge.Margin.Right + 8 : 0;
+        // The no-data warning (#1152) in the plot's bottom strip. In landscape the status line is
+        // hidden while streaming (reviews of PR #1162). In portrait the status line says it too, in
+        // amber (#1183), but it can be below the visible part of the page; the strip is where REC
+        // is, so it is on screen while the user watches the plot (review of PR #1191).
+        Plot.Notice = viewModel.StallWarning;
+        // The whole REC row: REC with its elapsed time, and the recording result beside it while a
+        // landscape stream shows one (#1144). Measuring REC alone let the warning run under the result.
+        Plot.CaptionEndInset = RecRow.Bounds.Width > 0 ? RecRow.Bounds.Width + RecRow.Margin.Right + 8 : 0;
         Plot.InvalidateVisual();
+        // The plot's legend and axes are known after a render, which no layout pass follows.
+        FitStreamPlotFloor();
         // In the same tick as the plot, so the dot changes only in frames the plot draws anyway.
         PulseRecDot(viewModel.ShowRecordingIndicator);
     }
@@ -156,6 +165,26 @@ public partial class MobileShellView : UserControl
     public static readonly RoutedEvent<RoutedEventArgs> RecordingStoppedByCloseEvent =
         RoutedEvent.Register<MobileShellView, RoutedEventArgs>(
             "RecordingStoppedByClose", RoutingStrategies.Bubble);
+
+    /// <summary>
+    /// Raised, bubbling, when the user taps a saved recording result (#1194).
+    /// <see cref="MobileMainView"/> handles the event and shows Logged Data, IN THIS APP.
+    /// </summary>
+    public static readonly RoutedEvent<RoutedEventArgs> OpenLoggedDataRequestedEvent =
+        RoutedEvent.Register<MobileShellView, RoutedEventArgs>(
+            "OpenLoggedDataRequested", RoutingStrategies.Bubble);
+
+    /// <summary>
+    /// A tap on the recording result: the portrait banner's text, or the landscape pill (#1194).
+    /// A saved result opens Logged Data, where the session is, and closes, because the user has
+    /// done what it says. Any other result closes, as the banner's X does.
+    /// </summary>
+    private void OnRecordingOutcomeTapped(object? sender, RoutedEventArgs e)
+    {
+        var saved = ViewModel.RecordingSaved;
+        ViewModel.DismissRecordingOutcomeCommand.Execute(null);
+        if (saved) { RaiseEvent(new RoutedEventArgs(OpenLoggedDataRequestedEvent)); }
+    }
 
     private void OnViewModelReplaced(MobileShellViewModel previous, MobileShellViewModel next)
     {
@@ -201,6 +230,48 @@ public partial class MobileShellView : UserControl
         var now = Environment.TickCount64;
         _recPulseStartMs ??= now;
         RecDot.Opacity = RecPulseOpacity(now - _recPulseStartMs.Value);
+    }
+
+    /// <summary>The resource that the plot's floor in a portrait stream comes from.</summary>
+    private const string StreamPlotFloorKey = "StreamPlotFloor";
+
+    /// <summary>The plot's floor in a portrait stream when the screen has the height for it (#783).</summary>
+    internal const double PlotFloorMax = 360;
+
+    /// <summary>
+    /// The trace height that <see cref="FitStreamPlotFloor"/> always leaves. The legend and the axes
+    /// of the plot take a height that does not change with the plot's height, so the lowest floor
+    /// is that height plus this.
+    /// </summary>
+    internal const double MinTracesHeight = 16;
+
+    /// <summary>
+    /// Lowers the plot's floor in a portrait stream so that the bottom of the plot, where REC is,
+    /// stays inside the visible part of the page (review of PR #1202).
+    /// </summary>
+    /// <remarks>
+    /// With the rate notice and the recording result above the plot at 1.3x text, the 360 px floor
+    /// put REC under the tab bar, so the user had to scroll or close the result to record again.
+    /// The floor is now the height from the top of the plot to the bottom of the viewport, at most
+    /// <see cref="PlotFloorMax"/>. The plot gives up only that shortfall, so the traces keep the
+    /// rest. When REC fits only with less than <see cref="MinTracesHeight"/> of traces, the floor
+    /// stays at <see cref="PlotFloorMax"/> and the page scrolls, as before. The lowest floor is the
+    /// plot's own legend and axes (<see cref="LivePlot.ChromeHeight"/>) plus that trace height: a
+    /// fixed 300 px went back to 360 px when 6 px were missing, with the system bars (review of
+    /// PR #1202). The top of the plot does not depend on its height, so the next layout pass
+    /// settles. The landscape style sets its own floor.
+    /// </remarks>
+    private void FitStreamPlotFloor()
+    {
+        var viewport = ShellScroll.Viewport.Height;
+        if (viewport <= 0 || PlotArea.TranslatePoint(default, ShellColumn) is not { } top) { return; }
+        // The legend and the axes, from the last render. Before any render, no floor below the most.
+        var least = Plot.ChromeHeight > 0 ? Plot.ChromeHeight + MinTracesHeight : PlotFloorMax;
+        // A lower plot that still leaves REC below the page gives the traces away for nothing.
+        var room = Math.Floor(viewport - top.Y);
+        var floor = room >= least ? Math.Min(room, PlotFloorMax) : PlotFloorMax;
+        if (Resources.TryGetValue(StreamPlotFloorKey, out var current) && current is double now && now == floor) { return; }
+        Resources[StreamPlotFloorKey] = floor;
     }
 
     /// <summary>

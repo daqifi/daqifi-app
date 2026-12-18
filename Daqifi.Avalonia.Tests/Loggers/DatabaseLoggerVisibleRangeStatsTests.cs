@@ -216,6 +216,78 @@ public sealed class DatabaseLoggerVisibleRangeStatsTests : IDisposable
         Assert.Equal(title, plot.Value.model.Axes.Single(a => a.Key == PlotModelFactory.ANALOG_AXIS_KEY).Title);
     }
 
+    /// <summary>
+    /// The phone viewer's tracker (#1129): with one device, the channel name alone (the A16 run showed
+    /// "AI1 (Device E898)"); with two, the device label the desktop pane uses (#836). A legend chip
+    /// (#1137) still hides its own trace, and the other trace keeps its tracker text.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Mobile_tracker_names_the_device_only_when_the_session_has_two(bool twoDevices)
+    {
+        SeedSession();
+        SeedSamples("AI0", count: 10, value: i => i);
+        if (twoDevices) { SeedSamples("AI1", count: 10, value: i => i, serial: "SERIAL-B"); }
+
+        var repo = new SessionDataRepository(TestDatabase.Contexts(DatabasePath), new RecordingAppLogger());
+        var viewer = new Daqifi.Avalonia.Views.Mobile.LoggedSessionsMobileViewModel(
+            () => [], action => { action(); return Task.CompletedTask; });
+        var plot = viewer.BuildSessionPlot(repo, new LoggingSession(SessionId, "Session"), CancellationToken.None);
+
+        Assert.NotNull(plot);
+        var tracker = plot.Value.model.Series.OfType<LineSeries>().Single(s => s.Title == "AI0").TrackerFormatString;
+        var expected = twoDevices
+            ? $"AI0 ({Daqifi.Desktop.Device.DeviceLabels.ForStored("Nq1", "SERIAL-A")})\n"
+            : "AI0\n";
+        Assert.StartsWith(expected, tracker);
+        Assert.DoesNotContain("Device ", tracker);
+
+        if (!twoDevices) { return; }
+        viewer.SessionPlotModel = plot.Value.model;
+        foreach (var chip in plot.Value.channels) { viewer.ViewerChannels.Add(chip); }
+        var ai1 = viewer.ViewerChannels.Single(c => c.ChannelName == "AI1");
+        viewer.ToggleViewerChannelCommand.Execute(ai1);
+
+        Assert.False(ai1.ActualSeries.IsVisible);
+        var ai0 = viewer.ViewerChannels.Single(c => c.ChannelName == "AI0").ActualSeries;
+        Assert.True(ai0.IsVisible);
+        Assert.StartsWith(expected, ((LineSeries)ai0).TrackerFormatString);
+    }
+
+    /// <summary>
+    /// #1178: the phone viewer drew same-colour traces all solid. It now gives them the dash
+    /// patterns of the desktop Logged Data plot (#1090), across two devices too, and each chip
+    /// shows the pattern of its own trace. Every seeded sample has the same colour.
+    /// </summary>
+    [Fact]
+    public void Mobile_viewer_dashes_same_colour_traces_as_the_desktop_does()
+    {
+        SeedSession();
+        SeedSamples("AI0", count: 10, value: i => i);
+        SeedSamples("AI1", count: 10, value: i => i);
+        SeedSamples("AI0", count: 10, value: i => i, serial: "SERIAL-B");
+
+        var repo = new SessionDataRepository(TestDatabase.Contexts(DatabasePath), new RecordingAppLogger());
+        var viewer = new Daqifi.Avalonia.Views.Mobile.LoggedSessionsMobileViewModel(
+            () => [], action => { action(); return Task.CompletedTask; });
+        var plot = viewer.BuildSessionPlot(repo, new LoggingSession(SessionId, "Session"), CancellationToken.None);
+        using var logger = Logger();
+        logger.DisplayLoggingSession(new LoggingSession(SessionId, "Session"));
+
+        Assert.NotNull(plot);
+        var phone = plot.Value.channels;
+        Assert.Equal(3, phone.Count);
+        Assert.Equal(3, phone.Select(c => string.Join(",", c.ActualSeries.Dashes ?? [])).Distinct().Count());
+        foreach (var chip in phone)
+        {
+            var desktop = logger.LegendItems.Single(i => i.DeviceSerialNo == chip.DeviceSerialNo && i.ChannelName == chip.ChannelName);
+            Assert.Equal(desktop.ActualSeries.Dashes, chip.ActualSeries.Dashes);
+            Assert.Equal(chip.ActualSeries.Dashes, chip.TraceDashes?.ToArray());
+        }
+        Assert.Null(phone.Single(c => c.DeviceSerialNo == "SERIAL-A" && c.ChannelName == "AI0").ActualSeries.Dashes);
+    }
+
     private static string AnalogTitle(DatabaseLogger logger) =>
         logger.PlotModel.Axes.Single(a => a.Key == PlotModelFactory.ANALOG_AXIS_KEY).Title;
 
@@ -411,7 +483,7 @@ public sealed class DatabaseLoggerVisibleRangeStatsTests : IDisposable
 
     /// <summary>One sample per millisecond from the session origin unless explicit times are supplied.</summary>
     private void SeedSamples(string channel, int count, Func<int, double> value, ChannelType type = ChannelType.Analog,
-        Func<int, double>? atMs = null)
+        Func<int, double>? atMs = null, string serial = "SERIAL-A")
     {
         using var connection = new SqliteConnection(TestDatabase.ConnectionString(DatabasePath));
         connection.Open();
@@ -420,8 +492,9 @@ public sealed class DatabaseLoggerVisibleRangeStatsTests : IDisposable
         insert.Transaction = transaction;
         insert.CommandText =
             "INSERT INTO Samples (LoggingSessionID, ChannelName, DeviceName, DeviceSerialNo, Color, Type, Value, TimestampTicks) " +
-            "VALUES ($session, $channel, 'Nq1', 'SERIAL-A', '#FFD32F2F', $type, $value, $ticks)";
+            "VALUES ($session, $channel, 'Nq1', $serial, '#FFD32F2F', $type, $value, $ticks)";
         insert.Parameters.AddWithValue("$session", SessionId);
+        insert.Parameters.AddWithValue("$serial", serial);
         insert.Parameters.AddWithValue("$channel", channel);
         insert.Parameters.AddWithValue("$type", (int)type);
         var valueParam = insert.Parameters.Add("$value", SqliteType.Real);

@@ -85,6 +85,8 @@ public partial class MobileMainView : UserControl
         AddHandler(Mobile.DeviceLogsMobileView.ConnectDeviceRequestedEvent, (_, _) => ShowStream());
         // Closing the app stopped a recording: its result is on Live Graph (#1015 review).
         AddHandler(MobileShellView.RecordingStoppedByCloseEvent, (_, _) => ShowStream());
+        // A tap on a saved recording result on Live Graph: the session is in IN THIS APP (#1194).
+        AddHandler(MobileShellView.OpenLoggedDataRequestedEvent, (_, _) => ShowAppLogs());
     }
 
     /// <summary>
@@ -526,6 +528,13 @@ public partial class MobileMainView : UserControl
         ShowSecondary(_storagePage, 1);
     }
 
+    /// <summary>Logged Data on its IN THIS APP half, where a recording on the phone is (#1194).</summary>
+    private void ShowAppLogs()
+    {
+        OnStorage(this, new RoutedEventArgs());
+        (_storagePage as Mobile.StorageMobileView)?.ShowAppLogs();
+    }
+
     private void OnChannels(object? sender, RoutedEventArgs e) =>
         ShowSecondary(
             _channelsPage ??= BuildPage(
@@ -559,6 +568,8 @@ public partial class MobileMainView : UserControl
         public void RestartPreview(Action applyChange) => current()?.RestartPreview(applyChange);
 
         public void StopRecording() => current()?.StopRecording();
+
+        public bool IsStartingPreview => current()?.IsStartingPreview == true;
     }
 
     /// <summary>

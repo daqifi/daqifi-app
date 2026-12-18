@@ -956,24 +956,24 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         try
         {
             BeginBusy();
-            BusyMessage = $"Downloading {file.FileName}...";
+            BusyMessage = $"Downloading {file.DisplayName}...";
 
             var importer = ResolveImporter();
 
             var progress = new Progress<ImportProgress>(p =>
             {
-                BusyMessage = $"Importing {file.FileName}... {p.SamplesProcessed:N0} samples";
+                BusyMessage = $"Importing {file.DisplayName}... {p.SamplesProcessed:N0} samples";
             });
 
             var result = await Task.Run(() =>
-                importer.ImportFromDeviceAsync(device, file.FileName, progress, CancellationToken.None));
+                importer.ImportFromDeviceAsync(device, file.RelativePath, progress, CancellationToken.None));
 
             if (result.SessionPersisted)
             {
                 AddImportedSession(result.Session);
             }
 
-            await ReportImportOutcome(DescribeImport(file.FileName, result));
+            await ReportImportOutcome(DescribeImport(file.DisplayName, result));
         }
         catch (OperationCanceledException)
         {
@@ -981,7 +981,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            var failure = HandleImportFailure(ex, file.FileName, device);
+            var failure = HandleImportFailure(ex, file.RelativePath, device);
 
             // An import that failed because its device went away was announced already (#890): a
             // drop by the connection-lost notice, a DISCONNECT by the user's own action. A second
@@ -989,7 +989,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             // sentence. Any other failure (a full disk, a bad file) keeps its dialog: the device
             // going away does not explain it.
             var announcedElsewhere = !device.IsConnected && IsConnectionLoss(ex);
-            await ReportImportOutcome(DescribeImportFailure(file.FileName, failure), showDialog: !announcedElsewhere);
+            await ReportImportOutcome(DescribeImportFailure(file.DisplayName, failure), showDialog: !announcedElsewhere);
         }
         finally
         {
@@ -1047,19 +1047,19 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                 }
 
                 var file = filesToImport[i];
-                BusyMessage = $"Importing file {i + 1} of {filesToImport.Count}: {file.FileName}...";
+                BusyMessage = $"Importing file {i + 1} of {filesToImport.Count}: {file.DisplayName}...";
 
                 try
                 {
                     var progress = new Progress<ImportProgress>(p =>
                     {
-                        BusyMessage = $"Importing {file.FileName} ({i + 1}/{filesToImport.Count})... {p.SamplesProcessed:N0} samples";
+                        BusyMessage = $"Importing {file.DisplayName} ({i + 1}/{filesToImport.Count})... {p.SamplesProcessed:N0} samples";
                     });
 
                     var result = await Task.Run(() =>
-                        importer.ImportFromDeviceAsync(device, file.FileName, progress, CancellationToken.None));
+                        importer.ImportFromDeviceAsync(device, file.RelativePath, progress, CancellationToken.None));
 
-                    outcome.RecordIncompleteData(file.FileName, result);
+                    outcome.RecordIncompleteData(file.DisplayName, result);
                     if (!result.SessionPersisted)
                     {
                         // Nothing threw, but no finished session came of it — usually an empty log,
@@ -1069,7 +1069,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                         // will never find. The guidance sentence comes from the importer so this
                         // and the single-file dialog cannot say different things, and carries no
                         // file name so a card full of empty logs reads it out once.
-                        outcome.RecordSkip(file.FileName, result.OutcomeGuidance);
+                        outcome.RecordSkip(file.DisplayName, result.OutcomeGuidance);
                         continue;
                     }
 
@@ -1092,21 +1092,21 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                 }
                 catch (Exception ex)
                 {
-                    var failure = HandleImportFailure(ex, file.FileName, device);
+                    var failure = HandleImportFailure(ex, file.RelativePath, device);
 
                     // The SD subsystem is unusable, not just this one file — every remaining file
                     // would fail the same multi-second way, so stop rather than grinding through them.
                     if (failure.IsCardUnavailable)
                     {
                         outcome.AbortingFailure = failure;
-                        outcome.AbortedOnFile = file.FileName;
+                        outcome.AbortedOnFile = file.DisplayName;
                         break;
                     }
 
                     // Anything else may be specific to this file — an empty log, one corrupt
                     // directory entry, a rejected command. Skip it and keep going, and name it in
                     // the summary so the user can retry it on its own.
-                    outcome.RecordSkip(file.FileName, failure.Guidance);
+                    outcome.RecordSkip(file.DisplayName, failure.Guidance);
                 }
             }
 
@@ -1151,7 +1151,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         IStorageFile? destination;
         try
         {
-            destination = await PickCsvFile(Path.GetFileNameWithoutExtension(file.FileName));
+            destination = await PickCsvFile(SuggestedCsvName(file));
         }
         catch (Exception ex)
         {
@@ -1168,10 +1168,10 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             try
             {
                 BeginBusy();
-                BusyMessage = $"Downloading {file.FileName}...";
+                BusyMessage = $"Downloading {file.DisplayName}...";
                 var progress = new Progress<ImportProgress>(p =>
                 {
-                    BusyMessage = $"Exporting {file.FileName}... {p.SamplesProcessed:N0} samples";
+                    BusyMessage = $"Exporting {file.DisplayName}... {p.SamplesProcessed:N0} samples";
                 });
 
                 SdCardImportResult? result = null;
@@ -1184,7 +1184,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                     // the user picked to replace (review of PR #939). The picked file's stream
                     // would truncate it before the first byte.
                     result = await Task.Run(() => _csvExporter.ExportAsync(
-                        device, file.FileName, localPath, progress, CancellationToken.None));
+                        device, file.RelativePath, localPath, progress, CancellationToken.None));
                     written = result.SessionPersisted;
                 }
                 else
@@ -1198,7 +1198,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                     {
                         try
                         {
-                            result = _csvExporter.ExportAsync(device, file.FileName, staging, progress, CancellationToken.None)
+                            result = _csvExporter.ExportAsync(device, file.RelativePath, staging, progress, CancellationToken.None)
                                 .GetAwaiter().GetResult();
                             return result.SessionPersisted;
                         }
@@ -1218,16 +1218,16 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                     earlierContentLost = outcome == StorageExportWriter.ReplaceOutcome.EarlierContentLost;
                 }
 
-                await ReportImportOutcome(DescribeCsvExport(file.FileName, destination.Name, written, result, earlierContentLost));
+                await ReportImportOutcome(DescribeCsvExport(file.DisplayName, destination.Name, written, result, earlierContentLost));
             }
             catch (Exception ex)
             {
-                var classified = HandleImportFailure(ex, file.FileName, device);
+                var classified = HandleImportFailure(ex, file.RelativePath, device);
                 // As ImportFile: a device that went away was announced already (#890).
                 var announcedElsewhere = !device.IsConnected && IsConnectionLoss(ex);
                 await ReportImportOutcome(
                     new ImportOutcome(
-                        "Export Failed", $"Could not export {file.FileName}.\n\n{classified.Guidance}", IsFailure: true, IsExport: true),
+                        "Export Failed", $"Could not export {file.DisplayName}.\n\n{classified.Guidance}", IsFailure: true, IsExport: true),
                     showDialog: !announcedElsewhere);
             }
             finally
@@ -1318,6 +1318,14 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         return new ImportOutcome(result.HasIncompleteData ? "Partial Export" : "Export Complete",
             message, IsFailure: false, IsExport: true);
     }
+
+    /// <summary>
+    /// The name the CSV save picker suggests for <paramref name="file"/>: the log's own name without
+    /// its extension, made safe for a local file system on its own terms. It is built from the
+    /// display name, never sent to the device, and the device path is never built from it (#1085).
+    /// </summary>
+    internal static string SuggestedCsvName(SdCardFile file) =>
+        ExportFileNamer.ReplaceInvalidChars(Path.GetFileNameWithoutExtension(file.FileName));
 
     /// <summary>
     /// Opens the save picker for a CSV export; a test replaces it. Returns <c>null</c> when the user

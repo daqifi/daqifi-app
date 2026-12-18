@@ -140,6 +140,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowChannelSelectionHint))]
+    [NotifyPropertyChangedFor(nameof(StatusIsStallWarning))]
     private string _status = "Tap Scan to find DAQiFi devices on this WiFi network.";
 
     /// <summary>
@@ -191,6 +192,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     [NotifyPropertyChangedFor(nameof(ShowRecordStyle))]
     [NotifyPropertyChangedFor(nameof(IsDeviceSetupLockedByRun))]
     [NotifyPropertyChangedFor(nameof(ShowRecordingIndicator))]
+    [NotifyPropertyChangedFor(nameof(ShowRecordToggle))]
     private bool _isStreaming;
 
     /// <summary>
@@ -258,7 +260,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
 
     /// <summary>
     /// The user's choice to record the next stream into APP LOGS (#597). Read when the stream
-    /// starts; the switch is in the pre-stream picker, so it cannot change during a stream.
+    /// starts; the switch is in the pre-stream picker, so it cannot change during a stream. During
+    /// a stream, REC on the plot starts and stops a recording (<see cref="ToggleRecordingCommand"/>).
     /// </summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(StreamButtonText))]
@@ -273,15 +276,53 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     [NotifyPropertyChangedFor(nameof(ShowRecordStyle))]
     [NotifyPropertyChangedFor(nameof(ShowStopToChangeRateHint))]
     [NotifyPropertyChangedFor(nameof(ShowRecordingIndicator))]
+    [NotifyPropertyChangedFor(nameof(ShowRecordToggle))]
+    [NotifyPropertyChangedFor(nameof(RecordToggleName))]
     private bool _isRecording;
 
     // The recorder must be armed before starting the device, even if the device never delivers
     // a sample (#1059). Keep Stop available, but do not light REC until a usable sample arrives.
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowRecordingIndicator))]
+    [NotifyPropertyChangedFor(nameof(ShowRecordToggle))]
     private bool _isWaitingForFirstSample;
 
     public bool ShowRecordingIndicator => IsStreaming && IsRecording && !IsWaitingForFirstSample;
+
+    /// <summary>
+    /// REC on the plot (#1144): during a stream, a tap starts a recording from that moment, and a
+    /// tap during the recording ends it and keeps the stream. Hidden while a recording waits for
+    /// its first sample, as the REC badge was (#1069): it must not say REC before a sample arrives.
+    /// </summary>
+    public bool ShowRecordToggle => IsStreaming && !(IsRecording && IsWaitingForFirstSample);
+
+    /// <summary>The screen-reader name of REC, which says what a tap does.</summary>
+    public string RecordToggleName => IsRecording ? "Stop recording, keep streaming" : "Start recording";
+
+    /// <summary>
+    /// True when REC started the recording during a stream (#1144). The stream did not start for
+    /// the recording, so the stream button then says "Stop streaming": it stops the stream, and
+    /// the recording with it. A recording that started with the stream keeps "Stop recording".
+    /// </summary>
+    private bool _recordingStartedDuringStream;
+
+    /// <summary>
+    /// How long the recording has run, as HH:mm:ss beside REC (#1144). It counts from the first
+    /// sample of a recording that started with the stream, and from the tap of REC during a stream.
+    /// Empty while REC is not lit.
+    /// </summary>
+    [ObservableProperty]
+    private string _recordingElapsed = "";
+
+    /// <summary>When <see cref="RecordingElapsed"/> started to count, on <see cref="RecordingClock"/>.</summary>
+    private long? _recordingLitAt;
+
+    /// <summary>
+    /// The clock of <see cref="RecordingElapsed"/>. Monotonic. A seam only so that the tests can
+    /// move time; nothing in the app assigns it.
+    /// </summary>
+    internal TimeProvider RecordingClock { get; set; } = TimeProvider.System;
+
     private Func<bool>? _hasPublishedSample;
 
     private const string NoChannelSelected = "Select at least one channel to stream.";
@@ -353,8 +394,16 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// The banner's close button (#984). The banner otherwise stays until the next stream starts,
     /// above an empty plot card after a disconnect.
     /// </summary>
+    /// <remarks>
+    /// Not while the save is confirmed: the result replaces "Saving the recording…" a moment later,
+    /// and would bring a closed banner back. The banner hides its X then; the landscape pill, which
+    /// is the whole button, is a tap that does nothing.
+    /// </remarks>
     [RelayCommand]
-    private void DismissRecordingOutcome() => RecordingOutcome = "";
+    private void DismissRecordingOutcome()
+    {
+        if (!IsSavingRecording) { RecordingOutcome = ""; }
+    }
 
     /// <summary>The banner's amber state: the recording ended and nothing is confirmed saved.</summary>
     public bool ShowRecordingWarning => !RecordingSaved && !IsSavingRecording;
@@ -365,7 +414,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// </summary>
     public string StreamButtonText => IsStartingStream || IsWaitingForChannelChange ? "Starting…"
         : IsLoggingToDevice ? "Stop logging to device"
-        : IsStreaming ? (IsRecording ? "Stop recording" : "Stop streaming")
+        : IsStreaming ? (IsRecording && !_recordingStartedDuringStream ? "Stop recording" : "Stop streaming")
         : IsLogToDeviceMode ? "Start logging to device"
         : (RecordStream ? "Start recording" : "Start streaming");
 
@@ -594,7 +643,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         }
         if (restart)
         {
-            StreamToggle();
+            RestartStreamAsPreview();
         }
     }
 
@@ -614,8 +663,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     {
         string? failure = null;
         try { device.StopStreaming(); }
-        catch (Exception ex) { failure = ex.Message; }
-        if (failure == null && device.IsStreaming) { failure = "the device is still streaming."; }
+        catch (Exception ex) { failure = ReportFailure($"{notChanged}: the stream stop failed", ex); }
+        if (failure == null && device.IsStreaming) { failure = "The device is still streaming. Try again."; }
 
         if (failure == null)
         {
@@ -637,6 +686,13 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// tabs stay locked then (<see cref="Daqifi.Desktop.Logger.LoggingManager.Active"/>).
     /// </summary>
     bool IChannelSelectionHost.IsPreviewRunning => IsStreaming && !IsRecording && !IsStartingStream && _connected != null;
+
+    /// <summary>
+    /// A stream with no recording is starting (#1168). A channel tap restarts the preview, so the
+    /// Channels tab keeps the taps it gets now and restarts once more when the start ends. A start
+    /// in Log to Device mode starts an SD log, which keeps one channel set, as a recording does.
+    /// </summary>
+    bool IChannelSelectionHost.IsStartingPreview => IsStartingStream && !IsRecording && !IsLogToDeviceMode && _connected != null;
 
     /// <summary>
     /// A channel tap or a profile during a stream with no recording (#898). The device refuses a
@@ -665,7 +721,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         applyChange();
         if (device.WhenChannelChangesSentAsync().IsCompleted)
         {
-            StreamToggle();
+            RestartStreamAsPreview();
             return;
         }
 
@@ -706,18 +762,19 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         {
             if (generation != _channelChangeWaitGeneration) { return; }
             IsWaitingForChannelChange = false;
-            if (ReferenceEquals(_connected, device) && !IsStreaming && !IsStartingStream) { StreamToggle(); }
+            if (ReferenceEquals(_connected, device) && !IsStreaming && !IsStartingStream) { RestartStreamAsPreview(); }
         });
     }
 
     /// <summary>
-    /// A recording lasts as long as its stream, so ending it stops the stream. The Channels tab's
-    /// stop also ends a phone-started SD log, which locks the tab too (#628).
+    /// The Channels tab's stop ends the recording and keeps the stream, as REC does (#1144): the
+    /// tab then takes a change as a preview restart. It also ends a phone-started SD log, which
+    /// locks the tab too (#628).
     /// </summary>
     void IChannelSelectionHost.StopRecording()
     {
         if (IsLoggingToDevice && _connected is { } device) { StopDeviceLog(device); return; }
-        if (IsRecording) { StopStream(); }
+        if (IsRecording) { StopRecordingKeepStreaming(); }
     }
 
     /// <summary>
@@ -916,6 +973,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             catch (OperationCanceledException) { /* stop requested */ }
             catch (Exception ex)
             {
+                var reason = ReportFailure("Mobile: the WiFi scan failed", ex);
                 PostToUiThread(() =>
                 {
                     // Only if THIS sweep is still the current one: the user may have tapped Scan
@@ -924,7 +982,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
                     // connect or the app going to the background) has said why, and its fault
                     // must not overwrite that (#591 review).
                     if (!ReferenceEquals(_cts, cts)) { return; }
-                    ReportScanStatus($"Scan failed: {ex.Message}");
+                    ReportScanStatus($"Scan failed. {reason}");
                     // The sweep is over and the scope already released by the time this runs,
                     // so the button must stop offering to stop it — otherwise the next tap
                     // lands on the stop branch above and the user has to tap Scan twice to
@@ -1234,9 +1292,9 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         }
         catch (Exception ex)
         {
-            AppLogger.Instance.AddBreadcrumb(
-                "device", $"Connect to {label} threw: {ex.GetType().Name}", BreadcrumbLevel.Error);
-            Status = $"Connect failed: {ex.Message}";
+            ReportFailure($"Mobile: the connect to {label} threw", ex);
+            Status = $"Could not connect to {label} — {DescribeConnectFailure(ex)}. " +
+                     "Make sure that both devices are on the same WiFi network.";
         }
     }
 
@@ -1245,8 +1303,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// </summary>
     /// <remarks>
     /// Looks through the inner exceptions too, because the socket error can arrive wrapped.
-    /// Anything not recognised falls back to the exception's own message, which is still more
-    /// use to the user than no reason at all.
+    /// Anything not recognised is "an unexpected error occurred", never the exception's own
+    /// message, which is written for a developer (#1177). The log has the exception.
     /// </remarks>
     /// <param name="error">
     /// <see cref="AbstractStreamingDevice.LastConnectError"/>; <c>null</c> when the connect failed
@@ -1276,7 +1334,63 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             }
         }
 
-        return error?.Message ?? "no connection was made";
+        return error == null ? "no connection was made" : "an unexpected error occurred";
+    }
+
+    /// <summary>The reason <see cref="DescribeFailure"/> gives for an exception it does not know.</summary>
+    internal const string UnexpectedFailure =
+        "An unexpected error occurred. Try again. If the problem continues, restart the app.";
+
+    /// <summary>
+    /// What went wrong and what the user can do, in plain words, for the status line after an
+    /// operation threw (#1177). The caller says which operation failed, before this text.
+    /// </summary>
+    /// <remarks>
+    /// Never the exception's own message for an exception it does not know: that text is written
+    /// for a developer ("A task was canceled.") and gives no next step. The exceptions that the app
+    /// writes for a person (<see cref="DeviceBusyException"/>,
+    /// <see cref="SdOperationBlockedException"/>, <see cref="CaptureStartBlockedException"/>) keep
+    /// their message. Looks through the inner
+    /// exceptions too, as <see cref="DescribeConnectFailure"/> does.
+    /// </remarks>
+    internal static string DescribeFailure(Exception error)
+    {
+        for (var ex = error; ex != null; ex = ex.InnerException)
+        {
+            switch (ex)
+            {
+                case DeviceBusyException or SdOperationBlockedException or CaptureStartBlockedException:
+                    return ex.Message;
+                case TimeoutException or OperationCanceledException:
+                    return "The device did not answer. Make sure that it is on and in range, and try again.";
+                case SocketException:
+                    return "A network error occurred. Check the WiFi connection and try again.";
+                case TransportNotConnectedException or Daqifi.Core.Device.DeviceNotConnectedException or IOException:
+                    return "The connection to the device closed. Connect to the device again.";
+                case Daqifi.Core.Device.SdCard.SdCardNotPresentException:
+                    return "No SD card is installed in the device. Insert a card and try again.";
+                case Daqifi.Core.Device.SdCard.SdCardLogStartRefusedException:
+                    return "The device refused to start the log. Make sure that the SD card is " +
+                           "installed and has free space, and try again.";
+                case Daqifi.Core.Device.ScpiInitializationErrorException or Daqifi.Core.Device.DeviceCommandFailedException:
+                    return "The device refused the command. Try again.";
+            }
+        }
+
+        return UnexpectedFailure;
+    }
+
+    /// <summary>
+    /// Logs <paramref name="ex"/> with its stack trace and returns <see cref="DescribeFailure"/> for
+    /// it (#1177). A known device or network condition is a warning; an exception that
+    /// <see cref="DescribeFailure"/> does not know is an error, which Sentry reports.
+    /// </summary>
+    private static string ReportFailure(string context, Exception ex)
+    {
+        var reason = DescribeFailure(ex);
+        if (reason == UnexpectedFailure) { AppLogger.Instance.Error(ex, context); }
+        else { AppLogger.Instance.Warning(ex, context); }
+        return reason;
     }
 
     /// <summary>
@@ -1512,7 +1626,21 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     }
 
     [RelayCommand(CanExecute = nameof(CanToggleStream))]
-    private void StreamToggle()
+    private void StreamToggle() => ToggleStream(RecordStream);
+
+    /// <summary>
+    /// Starts the stream again after a rate, channel or profile change stopped it (#876, #898).
+    /// Only a stream with no recording restarts, so the restart records nothing, also when the
+    /// Record switch is on: the user ended the recording with REC or the Channels tab, and a change
+    /// must not start a new one (review of PR #1156).
+    /// </summary>
+    private void RestartStreamAsPreview() => ToggleStream(record: false);
+
+    /// <summary>
+    /// The stream button: stops the run, or starts a stream that records when <paramref name="record"/>
+    /// is true.
+    /// </summary>
+    private void ToggleStream(bool record)
     {
         var device = _connected;
         // The device is still starting (#887). The button is disabled then; this also stops a
@@ -1554,11 +1682,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         // tab turned on stream, count and record too; only the analog inputs are plotted. Read from
         // the CURRENT DataChannels (immune to instance churn), and snapshotted, because Core
         // re-syncs that list from its own thread.
-        var inputs = device.DataChannels.ToList()
-            .Where(c => IsStreamedInput(c) && c.IsActive)
-            .OrderBy(c => c.Type == ChannelType.Analog ? 0 : 1)
-            .ThenBy(c => c.Index)
-            .ToList();
+        var inputs = ActiveStreamedInputs(device);
         var analog = inputs.Where(c => c.Type == ChannelType.Analog).ToList();
         if (inputs.Count == 0)
         {
@@ -1622,12 +1746,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             // Open the recording session AFTER the rate is set (the session stores it as device
             // metadata) and BEFORE the device streams, so the first sample is recorded too. This is
             // the order the desktop LOGGING toggle uses: LoggingManager.Active, then the start.
-            // A save still being confirmed from the last recording must not overwrite this one's banner.
-            _recordingGeneration++;
-            IsSavingRecording = false;
-            RecordingSaved = false;
-            RecordingOutcome = "";
-            if (RecordStream)
+            ClearRecordingOutcome();
+            if (record)
             {
                 var failure = Recorder.Start(inputs);
                 if (failure != null)
@@ -1635,7 +1755,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
                     AppLogger.Instance.AddBreadcrumb(
                         "logging", "Mobile recording could not start", BreadcrumbLevel.Error);
                     StopCountingSamples();
-                    Status = failure;
+                    Status = $"{failure} Nothing was streamed.";
                     EndStartRateWrite(device, rate);
                     return;
                 }
@@ -1651,6 +1771,92 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         }
 
         _ = StartDeviceAsync(device, rate, inputs.Count);
+    }
+
+    /// <summary>
+    /// The inputs a start streams, and REC records: the inputs that are active on the device,
+    /// analog first. Read from the CURRENT DataChannels, as a snapshot, because Core re-syncs that
+    /// list from its own thread.
+    /// </summary>
+    private static List<IChannel> ActiveStreamedInputs(AbstractStreamingDevice device) =>
+        device.DataChannels.ToList()
+            .Where(c => IsStreamedInput(c) && c.IsActive)
+            .OrderBy(c => c.Type == ChannelType.Analog ? 0 : 1)
+            .ThenBy(c => c.Index)
+            .ToList();
+
+    /// <summary>
+    /// Removes the last recording's banner for a new run or recording. A save still being confirmed
+    /// from the last recording must not overwrite the new one's banner.
+    /// </summary>
+    private void ClearRecordingOutcome()
+    {
+        _recordingGeneration++;
+        IsSavingRecording = false;
+        RecordingSaved = false;
+        RecordingOutcome = "";
+    }
+
+    /// <summary>
+    /// REC on the plot during a stream (#1144). Off, it starts a recording of the running stream
+    /// from this moment; on, it ends the recording and keeps the stream. The stream does not stop
+    /// or restart, so the plot and the sample count go on.
+    /// </summary>
+    /// <remarks>
+    /// The session opens through the same recorder as a recording that starts with the stream, so
+    /// it is the desktop's path too: <see cref="Daqifi.Desktop.Logger.LoggingManager.Active"/> opens
+    /// the session row now, and the manager saves only samples of frames that start after the row
+    /// exists (#1037). The row stores the rate the device streams at now, which is the rate after
+    /// the start lowered it (#980).
+    /// </remarks>
+    [RelayCommand]
+    private void ToggleRecording()
+    {
+        if (!IsStreaming || IsStartingStream || _connected is not { } device) { return; }
+        if (IsRecording)
+        {
+            AppLogger.Instance.AddBreadcrumb("ui", "Tapped REC off — the stream continues");
+            StopRecordingKeepStreaming();
+            return;
+        }
+
+        var inputs = ActiveStreamedInputs(device);
+        if (inputs.Count == 0)
+        {
+            Status = NoChannelSelected;
+            return;
+        }
+
+        AppLogger.Instance.AddBreadcrumb("ui", $"Tapped REC during the stream — {inputs.Count} channel(s)");
+        var failure = Recorder.Start(inputs);
+        if (failure != null)
+        {
+            AppLogger.Instance.AddBreadcrumb(
+                "logging", "Mobile recording could not start during the stream", BreadcrumbLevel.Error);
+            // In the outcome banner, not only in the status line, which a landscape stream hides.
+            // It replaces an earlier result, and a late save of that result cannot cover it.
+            ClearRecordingOutcome();
+            RecordingOutcome = $"{failure} The stream continues.";
+            Status = RecordingOutcome;
+            return;
+        }
+
+        ClearRecordingOutcome();
+        _recordingStartedDuringStream = true;
+        // A stream that has delivered nothing yet makes the recording wait for its first sample,
+        // as a recording that starts with the stream does (#1069).
+        IsWaitingForFirstSample = _hasPublishedSample?.Invoke() != true;
+        IsRecording = true;
+        AppLogger.Instance.AddBreadcrumb("logging", "Mobile recording started during the stream");
+        Status = IsWaitingForFirstSample ? "Waiting for the first sample…" : RunStatus(device);
+    }
+
+    /// <summary>Ends the recording and keeps the stream running (#1144).</summary>
+    private void StopRecordingKeepStreaming()
+    {
+        EndRecording();
+        IsWaitingForFirstSample = false;
+        if (IsStreaming && _connected is { } device) { Status = RunStatus(device); }
     }
 
     /// <summary>
@@ -1832,10 +2038,9 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
 
         if (failure != null)
         {
-            AppLogger.Instance.AddBreadcrumb(
-                "logging", $"Start logging to device failed: {failure.GetType().Name}", BreadcrumbLevel.Error);
+            var reason = ReportFailure("Mobile: the start of the log to the device failed", failure);
             WriteDeviceRate(device, rate);
-            Status = $"Logging to the device did not start: {failure.Message}";
+            Status = $"Logging to the device did not start. {reason}";
             return;
         }
 
@@ -1867,12 +2072,12 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         AppLogger.Instance.AddBreadcrumb("ui", "Tapped Stop logging to device");
         string? failure = null;
         try { device.StopSdCardLogging(); }
-        catch (Exception ex) { failure = ex.Message; }
+        catch (Exception ex) { failure = ReportFailure("Mobile: the stop of the log to the device failed", ex); }
 
         IsLoggingToDevice = failure != null && device.IsLoggingToSdCard;
         if (IsLoggingToDevice)
         {
-            Status = $"The log did not stop: {failure}";
+            Status = $"The log did not stop. {failure}";
             return;
         }
 
@@ -1883,7 +2088,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         StreamingStopped?.Invoke();
         Status = failure == null
             ? "Logging stopped. To get the log, open Logged Data, DAQiFi SD CARD."
-            : $"Logging stopped, with an error: {failure}";
+            : "Logging stopped, but the device reported an error. To get the log, open Logged Data, DAQiFi SD CARD.";
     }
 
     /// <summary>
@@ -2017,15 +2222,14 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// <summary>A start that threw, on the device or before it: say so and undo what it armed.</summary>
     private void FailStart(AbstractStreamingDevice device, int rate, Exception ex)
     {
-        AppLogger.Instance.AddBreadcrumb(
-            "streaming", $"Start streaming failed: {ex.GetType().Name}", BreadcrumbLevel.Error);
+        var reason = ReportFailure("Mobile: the stream start failed", ex);
         StopStream();
         // StopStream ends a recording only through the IsStreaming change, and IsStreaming
         // never became true here.
         EndRecording();
         EndStartRateWrite(device, rate);
         // After StopStream, which writes "Streaming stopped." and so hid why the start failed.
-        Status = $"Start streaming failed: {ex.Message}";
+        Status = $"Could not start the stream. {reason}";
     }
 
     /// <summary>
@@ -2044,9 +2248,10 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     }
 
     /// <summary>
-    /// A recording lasts exactly as long as its stream. Every path that ends a stream sets
-    /// <see cref="IsStreaming"/> false — Stop, the watchdog, a lost stream, a lost connection and
-    /// <see cref="Dispose"/> — so the session is closed here, once, rather than on each path.
+    /// A recording ends with its stream, or before it through REC (#1144). Every path that ends a
+    /// stream sets <see cref="IsStreaming"/> false — Stop, the watchdog, a lost stream, a lost
+    /// connection and <see cref="Dispose"/> — so the session is closed here, once, rather than on
+    /// each path.
     /// </summary>
     /// <remarks>
     /// A user Stop stops the device before it clears the flag, so the samples still in flight at
@@ -2087,6 +2292,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     private void EndRecording()
     {
         if (!IsRecording) { return; }
+        _recordingStartedDuringStream = false;
         IsRecording = false;
         RecordingSaved = false;
         IsSavingRecording = true;
@@ -2122,7 +2328,11 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     {
         RecordingResult result;
         try { result = await stop.ConfigureAwait(false); }
-        catch (Exception ex) { result = new RecordingResult(null, 0, ex.Message); }
+        catch (Exception ex)
+        {
+            AppLogger.Instance.Error(ex, "Mobile: the recording stop failed");
+            result = new RecordingResult(null, 0, "an unexpected error occurred");
+        }
 
         var done = new TaskCompletionSource();
         PostToUiThread(() =>
@@ -2141,16 +2351,32 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         await done.Task.ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// The recording banner when a save is not confirmed and the stream still runs (review of PR
+    /// #1191). It holds in the banner's two lines at 1.3x text, with the next step.
+    /// </summary>
+    public const string UnconfirmedSaveWhileStreaming = "Save not confirmed. See Logged Data.";
+
     private void ShowRecordingResult(RecordingResult result)
     {
         IsSavingRecording = false;
         RecordingSaved = result.IsSaved;
         RecordingOutcome = result switch
         {
+            // REC ended the recording and the stream continues (#1144): the portrait banner then
+            // has two lines, and landscape a one-line pill. The long text below was cut there, and
+            // the cut removed where the session is (#1194). This text is whole in two lines on a
+            // 320 dp phone at 1.3x text; with the sample count it was not. A tap opens Logged Data.
+            { IsSaved: true } when IsStreaming =>
+                $"{result.SessionName} saved. Open Logged Data.",
             { IsSaved: true } =>
                 $"{result.SessionName} saved: {result.CommittedSamples:N0} samples. To see it, open Logged Data, IN THIS APP.",
+            // Short while the stream runs: the banner has two lines then, and the next step was cut
+            // (review of PR #1191). The log has the problem.
+            { Problem: not null } when IsStreaming => UnconfirmedSaveWhileStreaming,
             { Problem: { } problem } =>
-                $"The recording could not be confirmed as saved: {problem}.",
+                // With the next step, as every failure on the phone (#1177).
+                $"The recording could not be confirmed as saved: {problem}. To check it, open Logged Data, IN THIS APP.",
             _ => "No samples arrived, so no session was saved.",
         };
         AppLogger.Instance.AddBreadcrumb(
@@ -2182,6 +2408,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             IsWaitingForFirstSample = false;
             Status = RunStatus(device);
         }
+        UpdateRecordingElapsed();
         var monitored = 0;
         foreach (var channel in device.DataChannels)
         {
@@ -2385,7 +2612,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// <param name="monitoredChannels">Active analog input channels seen by this poll.</param>
     private void CheckForSilentStream(int monitoredChannels)
     {
-        if (!_watchdog.Poll(monitoredChannels > 0, out var silentSinceLastSample))
+        if (!_watchdog.Poll(monitoredChannels > 0, _connected?.StreamingFrequency ?? 0, out var silentSinceLastSample))
         {
             ShowStallWarning(monitoredChannels > 0 ? _watchdog.SilenceInWindow : TimeSpan.Zero);
             return;
@@ -2409,8 +2636,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             (afterPause ? " after the app came back from the background" : "") +
             "; treating the connection as dead.");
 
-        // Drop the connection, not just the stream. A device that has been told to stream at
-        // 10 Hz or more and delivers nothing for eight seconds is not usefully connected, and the
+        // Drop the connection, not just the stream. A device that delivers nothing for the
+        // watchdog's window (eight seconds at 4 Hz or more) is not usefully connected, and the
         // transport underneath cannot be restarted (#99) — offering "Start streaming" on it would
         // just fail silently and re-arm this watchdog. Returning to the device list gives the user
         // the one action that does work: reconnect, which builds a fresh transport.
@@ -2418,39 +2645,57 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     }
 
     /// <summary>
-    /// The no-data warning while the stream is silent (#1152), for example "No data from Nyquist 1
-    /// E898 for 6 s. Check the WiFi connection."; empty otherwise. The status line shows it too, and
-    /// in landscape, where the status line is hidden while streaming, the plot's bottom strip shows
-    /// it in place of the sample count (reviews of PR #1162).
+    /// The no-data warning while the stream is silent (#1152), for example "No data for 6 s. Check
+    /// the WiFi connection."; empty otherwise. Without the device name, which the device bar shows,
+    /// so that it holds in two lines (review of PR #1191). The plot's bottom strip shows it in place
+    /// of the sample count (reviews of PR #1162 and #1191), and in portrait the status line shows it
+    /// too, in amber (#1183); in landscape the status line is hidden while streaming. While a recording waits
+    /// for its first sample, the waiting panel over the plot shows it (review of PR #1191).
     /// </summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(StatusIsStallWarning))]
     private string _stallWarning = "";
+
+    /// <summary>
+    /// The status line says the no-data warning now, so it shows in amber, as the warning does in
+    /// landscape and on the desktop (#1183). False when a later message took the status line.
+    /// </summary>
+    public bool StatusIsStallWarning => StallWarning.Length > 0 && Status == StallWarning;
 
     // Whether the status line shows the no-data warning now (#1152).
     private bool _stallWarningShown;
 
     /// <summary>
-    /// Says in the status line that no data arrives, before the watchdog drops the connection, and
-    /// puts the run status back when data comes again (#1152). The rule and the words are the
-    /// desktop's (<see cref="StreamStallWatch"/>), so both apps warn alike.
+    /// Says that no data arrives, before the watchdog drops the connection, and puts the run
+    /// status back when data comes again (#1152). The rule is the desktop's
+    /// (<see cref="StreamStallWatch"/>), so both apps warn at the same time.
     /// </summary>
+    /// <remarks>
+    /// Also while a recording waits for its first sample: at 1 or 2 Hz the watchdog waits 13 or
+    /// 23 s (#1183), and "Waiting for the first sample…" alone gave no next step for all that time
+    /// (review of PR #1191). The status line is hidden then, so only <see cref="StallWarning"/> is
+    /// set, which the waiting panel shows.
+    /// </remarks>
     /// <param name="silentFor">
     /// The silence in the watchdog's current window; zero when no channel is active.
     /// </param>
     private void ShowStallWarning(TimeSpan silentFor)
     {
-        if (_connected is not { } device || IsWaitingForFirstSample) { return; }
+        if (_connected is not { } device) { return; }
 
-        if (silentFor >= StreamStallWatch.WarnAfter(device.StreamingFrequency))
+        StallWarning = silentFor >= StreamStallWatch.WarnAfter(device.StreamingFrequency)
+            ? StreamStallWatch.DescribeOnlyDevice(device.ConnectionType, silentFor)
+            : "";
+        if (IsWaitingForFirstSample) { return; }
+
+        if (StallWarning.Length > 0)
         {
-            StallWarning = StreamStallWatch.Describe(device.ShortLabel, device.ConnectionType, silentFor);
             Status = StallWarning;
             _stallWarningShown = true;
         }
         else if (_stallWarningShown)
         {
             _stallWarningShown = false;
-            StallWarning = "";
             Status = RunStatus(device);
         }
     }
@@ -2477,6 +2722,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         _ => new(_activityKind, ConnectedDeviceName, _runChannelCount, _connected?.StreamingFrequency ?? 0, _activitySince, _activityRunId)
         {
             WaitingForFirstSample = IsWaitingForFirstSample,
+            RecordingStartedDuringStream = _recordingStartedDuringStream,
         },
     };
 
@@ -2507,7 +2753,28 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
                 }
                 BackgroundActivityStatus.Publish(BackgroundActivity);
                 break;
+            case nameof(ShowRecordingIndicator):
+                UpdateRecordingElapsed();
+                break;
         }
+    }
+
+    /// <summary>
+    /// Starts <see cref="RecordingElapsed"/> when REC lights, clears it when REC goes out, and
+    /// moves it on at each poll in between. Its text changes once a second.
+    /// </summary>
+    private void UpdateRecordingElapsed()
+    {
+        if (!ShowRecordingIndicator)
+        {
+            _recordingLitAt = null;
+            RecordingElapsed = "";
+            return;
+        }
+
+        _recordingLitAt ??= RecordingClock.GetTimestamp();
+        var elapsed = RecordingClock.GetElapsedTime(_recordingLitAt.Value);
+        RecordingElapsed = $"{(int)elapsed.TotalHours:D2}:{elapsed.Minutes:D2}:{elapsed.Seconds:D2}";
     }
 
     /// <summary>

@@ -417,7 +417,7 @@ public static class App
             var databaseReady = Task.Run(async () =>
             {
                 await MobileStartupWorkMayBegin();
-                PrepareMobileDatabase(contexts);
+                PrepareMobileDatabase(contexts, DatabasePath);
             });
             var serviceCollection = new ServiceCollection();
             serviceCollection.AddSingleton<IDbContextFactory<LoggingContext>>(
@@ -455,15 +455,17 @@ public static class App
     /// Migrates the mobile database, off the UI thread (#844). Never throws: every context waits
     /// for this, so a fault here would break each of them.
     /// </summary>
-    private static void PrepareMobileDatabase(IDbContextFactory<LoggingContext> contexts)
+    /// <param name="contexts">The contexts of the database, without the wait for this method.</param>
+    /// <param name="databasePath">The database file: <see cref="DatabasePath"/> in the app.</param>
+    internal static void PrepareMobileDatabase(IDbContextFactory<LoggingContext> contexts, string databasePath)
     {
         try
         {
-            try { Directory.CreateDirectory(AppDataPaths.DataDirectory); } catch { /* best-effort */ }
+            try { Directory.CreateDirectory(Path.GetDirectoryName(databasePath)!); } catch { /* best-effort */ }
 
             // A phone runs one process, so no other one can be migrating this file: a lock row
             // here is one that a killed launch left, and EF would wait for it for ever.
-            DatabaseMigrator.ReleaseStaleMigrationLock(DatabasePath);
+            DatabaseMigrator.ReleaseStaleMigrationLock(databasePath);
 
             // Apply migrations directly (no MigrationStatusWindow on mobile).
             // Inner guard: a migration failure still leaves the factory usable, so
@@ -476,16 +478,25 @@ public static class App
                 // drive). Without it an unreadable DAQiFiDatabase.db is caught below and merely
                 // logged — so the app boots, but every DB-backed pane stays broken on this and EVERY
                 // later launch, because nothing ever moves the bad file out of the way.
-                DatabaseMigrator.MigrateWithCorruptionRecovery(contexts, DatabasePath);
+                DatabaseMigrator.MigrateWithCorruptionRecovery(contexts, databasePath);
             }
             catch (Exception ex)
             {
                 AppLogger.Instance.Error(ex, "Mobile database migration failed");
             }
 
+            // Same as the desktop session-list load, which the phone does not run. An SD import
+            // that the OS stopped part way (a force-stop, a crash, or Android ending the app in
+            // the background) left its row as Importing. Mark it as a failed import. Never
+            // throws, and does nothing while an import holds its lease.
+            using (var context = contexts.CreateDbContext())
+            {
+                LoggingManager.MarkAbandonedImportsFailed(context);
+            }
+
             // Same as the desktop path. Never throws.
-            DatabaseMigrator.EnableIncrementalVacuum(DatabasePath, DatabaseMigrator.StartupIncrementalVacuumLimitBytes);
-            DatabaseMigrator.EnableWriteAheadLog(DatabasePath);
+            DatabaseMigrator.EnableIncrementalVacuum(databasePath, DatabaseMigrator.StartupIncrementalVacuumLimitBytes);
+            DatabaseMigrator.EnableWriteAheadLog(databasePath);
             DeletedSamplePurge.Request(contexts, AppLogger.Instance);
             StartupTimeline.Mark("database migrated");
         }

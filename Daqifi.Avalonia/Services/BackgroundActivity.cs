@@ -54,6 +54,13 @@ public sealed record BackgroundActivity(
     // A wait and its recording share the same RunId, so Stop remains valid across the first sample.
     public bool WaitingForFirstSample { get; init; }
 
+    /// <summary>
+    /// True when REC started the recording during a stream (#1144). Stop in the notification stops
+    /// the stream, as the app's stream button does, so it then says "Stop streaming", as that
+    /// button does. Only REC in the app ends the recording and keeps the stream.
+    /// </summary>
+    public bool RecordingStartedDuringStream { get; init; }
+
     private string Device => string.IsNullOrWhiteSpace(DeviceName) ? "the device" : DeviceName;
 
     /// <summary>The first line: what the phone does, and with which device.</summary>
@@ -81,7 +88,7 @@ public sealed record BackgroundActivity(
     public string StopLabel => Kind switch
     {
         BackgroundActivityKind.Streaming => "Stop streaming",
-        BackgroundActivityKind.Recording => "Stop recording",
+        BackgroundActivityKind.Recording => RecordingStartedDuringStream ? "Stop streaming" : "Stop recording",
         BackgroundActivityKind.LoggingToDevice => "Stop logging",
         _ => "",
     };

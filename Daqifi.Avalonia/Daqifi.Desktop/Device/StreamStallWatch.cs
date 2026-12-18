@@ -99,8 +99,21 @@ internal sealed class StreamStallWatch
 
     /// <summary>The warning text, for example "No data from Nq1 E898 for 8 s. Check the WiFi connection."</summary>
     public static string Describe(string deviceLabel, ConnectionType connectionType, TimeSpan silentFor) =>
-        $"No data from {deviceLabel} for {((int)silentFor.TotalSeconds).ToString(CultureInfo.CurrentCulture)} s. " +
-        (connectionType == ConnectionType.Wifi ? "Check the WiFi connection." : "Check the USB cable.");
+        $"No data from {deviceLabel} for {Seconds(silentFor)} s. {NextStep(connectionType)}";
+
+    /// <summary>
+    /// The warning without the device name, for example "No data for 8 s. Check the WiFi
+    /// connection.", for the phone, which shows its one device above the plot. A long device name
+    /// made the phone's warning a third line, and the plot got shorter (review of PR #1191).
+    /// </summary>
+    public static string DescribeOnlyDevice(ConnectionType connectionType, TimeSpan silentFor) =>
+        $"No data for {Seconds(silentFor)} s. {NextStep(connectionType)}";
+
+    private static string Seconds(TimeSpan silentFor) =>
+        ((int)silentFor.TotalSeconds).ToString(CultureInfo.CurrentCulture);
+
+    private static string NextStep(ConnectionType connectionType) =>
+        connectionType == ConnectionType.Wifi ? "Check the WiFi connection." : "Check the USB cable.";
 
     /// <summary>
     /// Reads the frame count of each device in <paramref name="streaming"/> and reports how long

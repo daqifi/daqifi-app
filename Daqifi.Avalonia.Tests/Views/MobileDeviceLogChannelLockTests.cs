@@ -97,7 +97,7 @@ public sealed class MobileDeviceLogChannelLockTests : IDisposable
         ChannelsTab.AnalogInputs.Single(t => t.Channel.Type == ChannelType.Analog && t.Channel.Index == index);
 
     /// <summary>Connects over USB, selects LOG TO DEVICE on the sheet and starts the log from Live Graph.</summary>
-    private void StartLogFromTheSheet()
+    private void StartLogFromTheSheet(Action? duringStart = null)
     {
         _device.AdoptInto(_shell);
         _shell.OpenDeviceSheetCommand.Execute(null);
@@ -111,6 +111,7 @@ public sealed class MobileDeviceLogChannelLockTests : IDisposable
 
         _shell.RunDeviceStart = _ =>
         {
+            duringStart?.Invoke();
             typeof(AbstractStreamingDevice)
                 .GetProperty(nameof(AbstractStreamingDevice.IsLoggingToSdCard))!
                 .GetSetMethod(nonPublic: true)!
@@ -151,6 +152,29 @@ public sealed class MobileDeviceLogChannelLockTests : IDisposable
 
         Assert.False(_shell.IsLoggingToDevice, _shell.Status);
         AssertUnlocked();
+    }
+
+    /// <summary>
+    /// #1168: the tab keeps taps for the end of a preview start. An SD log keeps one channel set, so
+    /// its start keeps the lock, the banner and the disabled tiles.
+    /// </summary>
+    [Fact]
+    public void The_start_of_a_phone_started_SD_log_keeps_the_Channels_tab_locked()
+    {
+        var checkedDuringStart = false;
+        StartLogFromTheSheet(() =>
+        {
+            Assert.True(ChannelsTab.IsStreamStarting);
+            Assert.True(ChannelsTab.IsSelectionLocked);
+            Assert.True(ChannelsTab.ShowSelectionLockNotice);
+            Assert.False(ChannelsTab.ToggleChannelCommand.CanExecute(AnalogTile(0)));
+            Assert.False(ChannelsTab.SelectAllCommand.CanExecute("AI"));
+            checkedDuringStart = true;
+        });
+
+        Assert.True(checkedDuringStart);
+        AssertLocked();
+        Assert.True(ChannelsTab.ShowSelectionLockNotice);
     }
 
     /// <summary>The locked tab offers a stop; for a phone-started SD log it stops the log.</summary>

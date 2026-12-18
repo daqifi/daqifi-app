@@ -325,6 +325,12 @@ public interface IStreamingDevice : IDevice
     /// <summary>
     /// Downloads a file from the device's SD card over USB to a temporary file.
     /// </summary>
+    /// <param name="fileName">
+    /// The file's <see cref="Models.SdCardFile.RelativePath"/>, such as <c>P001/log_….bin</c> for a
+    /// file in a bucket folder. Not its display name (#1085).
+    /// </param>
+    /// <param name="progress">Optional transfer progress.</param>
+    /// <param name="ct">Cancels the download.</param>
     // @port: Daqifi.Desktop.Device.IStreamingDevice.DownloadSdCardFileAsync
     Task<SdCardDownloadResult> DownloadSdCardFileAsync(
         string fileName,
@@ -334,6 +340,8 @@ public interface IStreamingDevice : IDevice
     /// <summary>
     /// Deletes a file from the device's SD card.
     /// </summary>
+    /// <param name="fileName">The file's <see cref="Models.SdCardFile.RelativePath"/>, as for a download.</param>
+    /// <param name="ct">Cancels the delete.</param>
     // @port: Daqifi.Desktop.Device.IStreamingDevice.DeleteSdCardFileAsync
     Task DeleteSdCardFileAsync(string fileName, CancellationToken ct = default);
 

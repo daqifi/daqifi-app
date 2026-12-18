@@ -76,9 +76,12 @@ public sealed class ChannelTileViewModel : ObservableObject, IDisposable
         }
     }
 
-    /// <summary>Whether the channel is currently streaming samples.</summary>
+    /// <summary>
+    /// Whether the channel is currently streaming samples. A tap that the pane keeps for the end of
+    /// a phone preview start shows here at once (#1168).
+    /// </summary>
     // @port: Daqifi.Desktop.ViewModels.ChannelTileViewModel.IsActive
-    public bool IsActive => Channel.IsActive;
+    public bool IsActive => _parent?.QueuedActive(Channel) ?? Channel.IsActive;
 
     /// <summary>Whether PWM output is currently enabled on this channel.</summary>
     // @port: Daqifi.Desktop.ViewModels.ChannelTileViewModel.IsPwmActive
@@ -179,10 +182,7 @@ public sealed class ChannelTileViewModel : ObservableObject, IDisposable
         // set from the UI thread.
         if (e.PropertyName == nameof(IChannel.IsActive))
         {
-            OnPropertyChanged(nameof(IsActive));
-            OnPropertyChanged(nameof(ShowValue));
-            OnPropertyChanged(nameof(Value));
-            OnPropertyChanged(nameof(AutomationName));
+            NotifyActiveChanged();
 
             // Core 2.0 can record a switch after the click returns (a command parked behind
             // another operation), so the pane's counts follow the channel, not the click.
@@ -215,6 +215,15 @@ public sealed class ChannelTileViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(Value));
             _parent?.RequestSectionReshuffle();
         }
+    }
+
+    /// <summary>Tells the bindings that <see cref="IsActive"/> and what follows it may have changed.</summary>
+    internal void NotifyActiveChanged()
+    {
+        OnPropertyChanged(nameof(IsActive));
+        OnPropertyChanged(nameof(ShowValue));
+        OnPropertyChanged(nameof(Value));
+        OnPropertyChanged(nameof(AutomationName));
     }
 
     // @port: Daqifi.Desktop.ViewModels.ChannelTileViewModel.OnValueRefresh

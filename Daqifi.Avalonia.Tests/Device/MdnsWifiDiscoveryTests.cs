@@ -166,7 +166,7 @@ public sealed class MdnsWifiDiscoveryTests
     // ---- The desktop connect dialog -----------------------------------------------------------------
 
     [Fact]
-    public void The_connect_dialog_lists_two_boards_that_answer_only_mdns()
+    public async Task The_connect_dialog_lists_two_boards_that_answer_only_mdns()
     {
         // Neither record has a MAC address, which the list used to be keyed by.
         var (viewModel, _) = DialogWith(
@@ -176,7 +176,7 @@ public sealed class MdnsWifiDiscoveryTests
         {
             InvokePrivate(viewModel, "StartWiFiDiscovery");
 
-            Assert.True(WaitUntil(() => { lock (viewModel) { return viewModel.AvailableWiFiDevices.Count == 2; } }),
+            Assert.True(await WaitUntilAsync(() => { lock (viewModel) { return viewModel.AvailableWiFiDevices.Count == 2; } }),
                 "The two mDNS boards were never both listed.");
             lock (viewModel)
             {
@@ -192,7 +192,7 @@ public sealed class MdnsWifiDiscoveryTests
     }
 
     [Fact]
-    public void The_connect_dialog_lists_two_mdns_boards_that_advertise_no_serial_number()
+    public async Task The_connect_dialog_lists_two_mdns_boards_that_advertise_no_serial_number()
     {
         // Core gives an empty serial number when the TXT record has no "sn", and an mDNS record never
         // has a MAC address. The two boards differ only by address.
@@ -203,7 +203,7 @@ public sealed class MdnsWifiDiscoveryTests
         {
             InvokePrivate(viewModel, "StartWiFiDiscovery");
 
-            Assert.True(WaitUntil(() => { lock (viewModel) { return viewModel.AvailableWiFiDevices.Count == 2; } }),
+            Assert.True(await WaitUntilAsync(() => { lock (viewModel) { return viewModel.AvailableWiFiDevices.Count == 2; } }),
                 "The two mDNS boards without a serial number were never both listed.");
             lock (viewModel)
             {
@@ -217,7 +217,7 @@ public sealed class MdnsWifiDiscoveryTests
     }
 
     [Fact]
-    public void A_board_heard_by_broadcast_and_then_only_by_mdns_stays_listed_once()
+    public async Task A_board_heard_by_broadcast_and_then_only_by_mdns_stays_listed_once()
     {
         // The first pass hears the broadcast reply; every later pass hears only the mDNS record, as
         // on a network that starts to drop broadcast. The board must keep one row the whole time.
@@ -229,7 +229,7 @@ public sealed class MdnsWifiDiscoveryTests
             InvokePrivate(viewModel, "StartWiFiDiscovery");
 
             // Well past the miss threshold (2) of passes without the broadcast reply.
-            Assert.True(WaitUntil(() => Volatile.Read(ref broadcast.PassCount) >= 8), "The scan did not run.");
+            Assert.True(await WaitUntilAsync(() => Volatile.Read(ref broadcast.PassCount) >= 8), "The scan did not run.");
             lock (viewModel)
             {
                 var listed = Assert.Single(viewModel.AvailableWiFiDevices);
@@ -246,17 +246,17 @@ public sealed class MdnsWifiDiscoveryTests
     // ---- Mobile -------------------------------------------------------------------------------------
 
     [Fact]
-    public void Mobile_scan_lists_a_board_that_answers_only_mdns()
+    public async Task Mobile_scan_lists_a_board_that_answers_only_mdns()
     {
-        var shown = MobileScanLists(broadcast: new ScriptedFinder(), mdns: new ScriptedFinder(MdnsRecord));
+        var shown = await MobileScanListsAsync(broadcast: new ScriptedFinder(), mdns: new ScriptedFinder(MdnsRecord));
 
         Assert.Equal("192.168.1.30", shown);
     }
 
     [Fact]
-    public void Mobile_scan_still_lists_a_broadcast_board_when_mdns_fails()
+    public async Task Mobile_scan_still_lists_a_broadcast_board_when_mdns_fails()
     {
-        var shown = MobileScanLists(
+        var shown = await MobileScanListsAsync(
             broadcast: new ScriptedFinder(BroadcastReply),
             mdns: new ScriptedFinder { Failure = new SocketException((int)SocketError.AccessDenied) });
 
@@ -286,7 +286,7 @@ public sealed class MdnsWifiDiscoveryTests
     /// Runs a mobile Scan with the given finders, checks that the sweep is still running after
     /// several passes, and returns the IP address of the one board it lists.
     /// </summary>
-    private static string MobileScanLists(ScriptedFinder broadcast, ScriptedFinder mdns)
+    private static async Task<string> MobileScanListsAsync(ScriptedFinder broadcast, ScriptedFinder mdns)
     {
         var previousScope = NetworkDiscoveryScope.Current;
         NetworkDiscoveryScope.Current = null;
@@ -306,7 +306,7 @@ public sealed class MdnsWifiDiscoveryTests
             shell.ScanCommand.Execute(null);
 
             // A pass that failed would have ended the sweep after its first pass.
-            Assert.True(WaitUntil(() => broadcast.Passes >= 3), "The sweep stopped.");
+            Assert.True(await WaitUntilAsync(() => broadcast.Passes >= 3), "The sweep stopped.");
             lock (gate)
             {
                 Assert.True(shell.IsScanning, shell.Status);
@@ -320,13 +320,17 @@ public sealed class MdnsWifiDiscoveryTests
         }
     }
 
-    private static bool WaitUntil(Func<bool> condition)
+    /// <summary>
+    /// Awaits between checks and does not sleep (#1179). The scan is a <c>Task.Run</c> from this pool
+    /// thread, so it waits in this thread's queue; on a busy pool, a sleep kept it there to the limit.
+    /// </summary>
+    private static async Task<bool> WaitUntilAsync(Func<bool> condition)
     {
         var deadline = DateTime.UtcNow + Wait;
         while (DateTime.UtcNow < deadline)
         {
             if (condition()) { return true; }
-            Thread.Sleep(10);
+            await Task.Delay(10);
         }
 
         return condition();

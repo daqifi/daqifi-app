@@ -245,6 +245,161 @@ public sealed class ChannelsPanePreviewRestartTests : IDisposable
         Assert.False(pane.IsInputModeLocked);
     }
 
+    #region During the start of a phone preview (#1168)
+
+    /// <summary>
+    /// #1168: on the phone, a tap restarts the preview, and for the half second of that start the
+    /// tiles were disabled, so a second quick tap was lost. The pane now keeps the taps, shows them
+    /// on the tiles, and applies them in one restart when the start ends.
+    /// </summary>
+    [Fact]
+    public void Taps_during_a_preview_start_wait_and_then_restart_the_preview_once()
+    {
+        StartRun(preview: true);
+        var host = new FakeHost(() => _device.AddedChannels.Count) { IsStartingPreview = true };
+        var posts = new List<Action>();
+        var pane = Pane(host, posts);
+
+        using (Daqifi.Desktop.Device.StreamStartInProgress.Begin())
+        {
+            Assert.True(pane.IsSelectionLocked);
+            Assert.False(pane.ShowSelectionLockNotice);
+            Assert.True(pane.ToggleChannelCommand.CanExecute(Tile(pane, "AI1")));
+
+            pane.ToggleChannelCommand.Execute(Tile(pane, "AI1"));
+            pane.ToggleChannelCommand.Execute(Tile(pane, "AI2"));
+            pane.ToggleChannelCommand.Execute(Tile(pane, "AI2")); // takes the AI2 tap back
+
+            Assert.Empty(host.Log);
+            Assert.Empty(_device.AddedChannels);
+            Assert.True(Tile(pane, "AI1").IsActive);
+            Assert.False(Tile(pane, "AI2").IsActive);
+            Assert.Equal(2, pane.ActiveAnalogCount);
+            Assert.Empty(posts);
+        }
+
+        Assert.Empty(host.Log);
+        host.IsStartingPreview = false;
+        Assert.Single(posts).Invoke();
+
+        Assert.Equal(new[] { "stop", "apply 0->1", "start" }, host.Log);
+        Assert.Equal(new[] { "AI1" }, AddedNames);
+        Assert.False(pane.IsSelectionLocked);
+        Assert.False(pane.ShowSelectionLockNotice);
+    }
+
+    /// <summary>
+    /// Review of PR #1169: the start has ended, but the posted apply has not run yet. A tap then
+    /// must join the kept taps. It used to take the immediate path, toggle the device state that the
+    /// tile no longer showed, and restart the preview one more time.
+    /// </summary>
+    [Fact]
+    public void A_tap_after_the_start_ends_but_before_the_apply_joins_the_kept_taps()
+    {
+        StartRun(preview: true);
+        var host = new FakeHost(() => _device.AddedChannels.Count) { IsStartingPreview = true };
+        var posts = new List<Action>();
+        var pane = Pane(host, posts);
+
+        using (Daqifi.Desktop.Device.StreamStartInProgress.Begin())
+        {
+            pane.ToggleChannelCommand.Execute(Tile(pane, "AI1"));
+            pane.ToggleChannelCommand.Execute(Tile(pane, "AI2"));
+        }
+        host.IsStartingPreview = false;
+        var apply = Assert.Single(posts);
+
+        Assert.True(pane.ToggleChannelCommand.CanExecute(Tile(pane, "AI2")));
+        pane.ToggleChannelCommand.Execute(Tile(pane, "AI2")); // takes the AI2 tap back
+
+        Assert.Empty(host.Log);
+        Assert.False(Tile(pane, "AI2").IsActive);
+        apply();
+
+        Assert.Equal(new[] { "stop", "apply 0->1", "start" }, host.Log);
+        Assert.Equal(new[] { "AI1" }, AddedNames);
+    }
+
+    [Fact]
+    public void Select_all_and_clear_all_during_a_preview_start_wait_too()
+    {
+        StartRun(preview: true);
+        var host = new FakeHost(() => _device.AddedChannels.Count) { IsStartingPreview = true };
+        var posts = new List<Action>();
+        var pane = Pane(host, posts);
+
+        using (Daqifi.Desktop.Device.StreamStartInProgress.Begin())
+        {
+            Assert.True(pane.SelectAllCommand.CanExecute("AI"));
+            pane.SelectAllCommand.Execute("AI");
+            Assert.Equal(4, pane.ActiveAnalogCount);
+            pane.ClearAllCommand.Execute(null);
+            Assert.Equal(0, pane.ActiveAnalogCount);
+            pane.ToggleChannelCommand.Execute(Tile(pane, "AI3"));
+        }
+
+        host.IsStartingPreview = false;
+        Assert.Single(posts).Invoke();
+
+        // AI0 was active and AI3 was not: the restart turns off AI0 and turns on AI3, and nothing else.
+        Assert.Equal(new[] { "stop", "apply 0->1", "start" }, host.Log);
+        Assert.Equal(new[] { "AI3" }, AddedNames);
+    }
+
+    /// <summary>
+    /// A recording or a device log keeps one channel set, so its start keeps the lock, the banner and
+    /// the disabled tiles, as before.
+    /// </summary>
+    [Fact]
+    public void A_start_that_is_not_a_preview_keeps_the_lock_and_the_banner()
+    {
+        var host = new FakeHost(() => _device.AddedChannels.Count) { IsStartingPreview = false };
+        var pane = Pane(host, []);
+
+        using (Daqifi.Desktop.Device.StreamStartInProgress.Begin())
+        {
+            Assert.True(pane.IsSelectionLocked);
+            Assert.True(pane.ShowSelectionLockNotice);
+            Assert.Equal("STARTING · SELECTION LOCKED", pane.SelectionLockedText);
+            Assert.False(pane.ToggleChannelCommand.CanExecute(Tile(pane, "AI1")));
+            Assert.False(pane.SelectAllCommand.CanExecute("AI"));
+            Assert.False(pane.ClearAllCommand.CanExecute(null));
+        }
+
+        Assert.False(pane.ShowSelectionLockNotice);
+    }
+
+    /// <summary>
+    /// If the run that the start opened locks the selection after all, the kept taps are dropped and
+    /// the tiles show the device's channels again. Nothing reaches the device.
+    /// </summary>
+    [Fact]
+    public void Kept_taps_are_dropped_when_the_run_locks_the_selection()
+    {
+        StartRun(preview: true);
+        var host = new FakeHost(() => _device.AddedChannels.Count) { IsStartingPreview = true };
+        var posts = new List<Action>();
+        var pane = Pane(host, posts);
+
+        using (Daqifi.Desktop.Device.StreamStartInProgress.Begin())
+        {
+            pane.ToggleChannelCommand.Execute(Tile(pane, "AI1"));
+            Assert.True(Tile(pane, "AI1").IsActive);
+            StartRun(preview: false);
+        }
+
+        host.IsStartingPreview = false;
+        Assert.Single(posts).Invoke();
+
+        Assert.Empty(host.Log);
+        Assert.Empty(_device.AddedChannels);
+        Assert.False(Tile(pane, "AI1").IsActive);
+        Assert.Equal(1, pane.ActiveAnalogCount);
+        Assert.True(pane.ShowSelectionLockNotice);
+    }
+
+    #endregion
+
     #region With the real shell
 
     /// <summary>
@@ -442,6 +597,17 @@ public sealed class ChannelsPanePreviewRestartTests : IDisposable
         return pane;
     }
 
+    /// <summary>A pane whose posted work waits in <paramref name="posts"/> until the test runs it.</summary>
+    private ChannelsPaneViewModel Pane(IChannelSelectionHost host, List<Action> posts)
+    {
+        var pane = Pane(host);
+        var field = typeof(ChannelsPaneViewModel).GetField(
+            "_postToUiThread", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(field);
+        field.SetValue(pane, (Action<Action>)posts.Add);
+        return pane;
+    }
+
     private static ChannelTileViewModel Tile(ChannelsPaneViewModel pane, string name) =>
         pane.AnalogInputs.Single(t => t.Name == name);
 
@@ -466,6 +632,8 @@ public sealed class ChannelsPanePreviewRestartTests : IDisposable
         }
 
         public void StopRecording() => Log.Add("stop recording");
+
+        public bool IsStartingPreview { get; set; }
     }
 
     private sealed class Cleanup(Action action) : IDisposable

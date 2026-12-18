@@ -200,7 +200,7 @@
             <Setter Property="Padding" Value="10,6"/>
         </Style>
         <!-- Top-bar labels (#618): capitals in the caption style the rest of the shell
-             uses for its own labels (LOGGING OFF, IMPORT SD LOG, + ADD DEVICE), not
+             uses for its own labels (LOGGING OFF, IMPORT FILE, + ADD DEVICE), not
              lower case. -->
         <Style Selector="TextBlock.windowCommandLabel">
             <Setter Property="Margin" Value="6,0,0,0"/>
@@ -212,7 +212,7 @@
             <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
         </Style>
         <!-- Neutralize the Fluent ToggleButton default accent-fill on :checked so the
-             settings/debug toggles don't light up blue when their drawer is open —
+             settings toggle doesn't light up blue when its drawer is open —
              the original MahApps RightWindowCommands stayed flat (#12). -->
         <Style Selector="ToggleButton.windowCommand:checked /template/ ContentPresenter">
             <Setter Property="Background" Value="Transparent"/>
@@ -333,15 +333,8 @@
                         <TextBlock Classes="windowCommandLabel" Text="SETTINGS"/>
                     </StackPanel>
                 </ToggleButton>
-                <ToggleButton Classes="windowCommand"
-                              IsChecked="{Binding IsDebugModeEnabled}"
-                              AutomationProperties.Name="Debug mode"
-                              ToolTip.Tip="Toggle Debug Mode">
-                    <StackPanel Orientation="Horizontal">
-                        <i:Icon Value="mdi-bug-outline" FontSize="20" VerticalAlignment="Center" HorizontalAlignment="Center"/>
-                        <TextBlock Classes="windowCommandLabel" Text="DEBUG"/>
-                    </StackPanel>
-                </ToggleButton>
+                <!-- Debug mode is the "Developer tools" switch in the Settings drawer (#1121),
+                     not a top-bar toggle. Its console stays here while it is on. -->
                 <Button Classes="windowCommand"
                         Command="{Binding OpenDebugWindowCommand}"
                         AutomationProperties.Name="Debug console"
@@ -597,6 +590,25 @@
                                         </ItemsControl>
                                     </StackPanel>
                                 </StackPanel>
+                                </StackPanel>
+                                </Border>
+
+                                <!-- ADVANCED section (#1121): debug mode, for support use. It was a
+                                     DEBUG toggle in the top bar, beside Settings and Help, which
+                                     every new user saw first. It is still off at each start. -->
+                                <Border Classes="drawerSection">
+                                <StackPanel>
+                                <TextBlock Text="ADVANCED" Classes="drawerSectionLabel"/>
+
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <TextBlock Grid.Column="0" Text="DEVELOPER TOOLS" Classes="drawerRowLabel"/>
+                                    <ToggleSwitch Grid.Column="1"
+                                                  Classes="drawerToggle"
+                                                  AutomationProperties.Name="Debug mode"
+                                                  IsChecked="{Binding IsDebugModeEnabled, Mode=TwoWay}"/>
+                                </Grid>
+                                <TextBlock Text="For support: the debug console and extra device data."
+                                           Classes="appSettingsHelpText"/>
                                 </StackPanel>
                                 </Border>
                             </StackPanel>

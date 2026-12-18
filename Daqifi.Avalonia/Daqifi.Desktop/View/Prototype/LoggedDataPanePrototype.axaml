@@ -1143,7 +1143,7 @@
                      (#616). It used to sit in the list row while the plot row above it drew a
                      second message over an invented 0 to 100 grid. It spans the plot, separator
                      and list rows: the plot area and the separator are hidden in this state, and
-                     the list is empty. The status bar keeps IMPORT SD LOG. upstream DataTrigger
+                     the list is empty. The status bar keeps IMPORT FILE. upstream DataTrigger
                      LoggingSessions.Count == 0; HasLoggingSessions is the VM's equivalent
                      (Count > 0) and change-notifies. The text names REC, not "logging": since
                      #845 START is a preview that records nothing (#986). -->
@@ -1163,7 +1163,7 @@
                     <TextBlock Text="NO SESSIONS"
                                Classes="emptyTitle"
                                Margin="0,0,0,10"/>
-                    <TextBlock Text="Turn on REC in Live Graph to record a session, or import an SD card log."
+                    <TextBlock Text="Turn on REC in Live Graph to record a session, or import an SD card log or a CSV export."
                                Classes="emptyBody"/>
                 </StackPanel>
 
@@ -1175,11 +1175,13 @@
                         Padding="20,10">
                     <Grid ColumnDefinitions="Auto,*,Auto">
 
-                        <!-- Left: Import SD Log -->
+                        <!-- Left: Import File. It takes an SD card log and also a CSV export of this
+                             app (#1125), so its name must not say SD only (#1195). -->
                         <Button Grid.Column="0"
                                 Theme="{StaticResource AccentPillButton}"
-                                Content="↑  IMPORT SD LOG"
-                                Command="{Binding ImportSdCardLogFileCommand}"/>
+                                Content="↑  IMPORT FILE"
+                                Command="{Binding ImportSdCardLogFileCommand}"
+                                ToolTip.Tip="Import an SD card log or a CSV export of this app"/>
 
                         <!-- Right: Export All + Delete All -->
                         <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">

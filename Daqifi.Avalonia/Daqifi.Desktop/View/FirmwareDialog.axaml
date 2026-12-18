@@ -95,11 +95,15 @@
                 CancelUploadFirmwareCommand, whose CanExecute is already IsFirmwareUploading — the
                 same flag that raises this scrim — so it is enabled for exactly as long as the scrim
                 is visible (issue #241).
+
+                The background is the opaque Surface, not the 80 % Scrim (issue #1122): through the
+                Scrim the text box, the Browse button and the group box borders showed under the
+                progress text, and the progress view looked broken.
             -->
-            <Grid Grid.Row="0" Grid.RowSpan="4" Background="{StaticResource Scrim}" IsVisible="{Binding IsFirmwareUploading}" RowDefinitions="*,Auto,Auto,Auto,Auto,*">
+            <Grid Grid.Row="0" Grid.RowSpan="4" Background="{StaticResource Surface}" IsVisible="{Binding IsFirmwareUploading}" RowDefinitions="*,Auto,Auto,Auto,Auto,*">
                 <ProgressBar Grid.Row="1" Height="25" Minimum="0" Maximum="100" Value="{Binding UploadFirmwareProgress}" Margin="20,0"/>
                 <TextBlock Grid.Row="2"
-                           Text="Loading Firmware... (this may take several minutes)."
+                           Text="Installing firmware. This can take a few minutes."
                            HorizontalAlignment="Center" Margin="0,8,0,0"
                            Foreground="{StaticResource TextPrimary}"/>
                 <TextBlock Grid.Row="3"

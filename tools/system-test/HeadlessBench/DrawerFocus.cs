@@ -41,13 +41,13 @@ internal static partial class HeadlessBench
         Click(main, settings);
         var cycled = Cycle(requireOptions: true);
 
-        // Debug mode is in the top bar, outside the scrim. Simulate it taking focus
-        // without enabling debug or invoking any associated device probes.
-        var debug = main.GetVisualDescendants().OfType<Button>()
-            .Single(b => AutomationProperties.GetName(b) == "Debug mode");
-        var reachedDebug = debug.Focus();
+        // Help is in the top bar, outside the scrim. Simulate it taking focus
+        // without opening the help page.
+        var help = main.GetVisualDescendants().OfType<Button>()
+            .Single(b => AutomationProperties.GetName(b) == "Help");
+        var reachedHelp = help.Focus();
         PressKey(main, Key.Tab, PhysicalKey.Tab);
-        var returned = reachedDebug && Inside();
+        var returned = reachedHelp && Inside();
         var close = pane.GetVisualDescendants().OfType<Button>()
             .Single(b => b.IsEffectivelyVisible && AutomationProperties.GetName(b) == "Close");
         if (close.Focus()) PressKey(main, Key.Enter, PhysicalKey.Enter);
@@ -68,7 +68,7 @@ internal static partial class HeadlessBench
         var escaped = !shell.IsAnyDrawerOpen && search.IsFocused;
         shell.CloseDrawers();
         Step(1, "LOGGED-KEYS", "drawer-focus", cycled && returned && restored && notifications && plot && summary && escaped,
-            $"Settings cycle={cycled}, Tab from Debug={returned}, Enter restores opener={restored}, Notifications={notifications}, " +
+            $"Settings cycle={cycled}, Tab from Help={returned}, Enter restores opener={restored}, Notifications={notifications}, " +
             $"Plot Settings={plot}, Log Summary={summary}, Escape restores search={escaped}", null);
     }
 }

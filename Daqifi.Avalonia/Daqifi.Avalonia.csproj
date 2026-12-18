@@ -84,7 +84,7 @@
 
 		<!-- Platform-neutral stack carried over from upstream Daqifi.Desktop + Daqifi.Desktop.Common -->
 		<PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
-		<PackageReference Include="Daqifi.Core" Version="2.1.0" />
+		<PackageReference Include="Daqifi.Core" Version="2.2.0" />
 		<PackageReference Include="EFCore.BulkExtensions.Sqlite" Version="10.0.2" />
 		<PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.16" />
 		<PackageReference Include="Microsoft.EntityFrameworkCore" Version="10.0.16" />
@@ -106,7 +106,7 @@
 		<PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.5" />
 		<PackageReference Include="System.Configuration.ConfigurationManager" Version="10.0.16" />
 		<!-- Desktop-only transport: serial (mobile is WiFi/TCP only, DIV-UI-003) -->
-		<PackageReference Include="System.IO.Ports" Version="10.0.16" />
+		<PackageReference Include="System.IO.Ports" Version="11.0.1" />
 	</ItemGroup>
 
 	<ItemGroup>

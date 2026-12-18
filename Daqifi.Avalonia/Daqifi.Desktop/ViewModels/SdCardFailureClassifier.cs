@@ -111,6 +111,19 @@ public static class SdCardFailureClassifier
         "its own; if it keeps failing, that file or that part of the card may be damaged.";
 
     /// <summary>
+    /// Guidance for a download that ended before the size the listing gave (review of PR #1189).
+    /// The end-of-file marker arrived, so the device did not go quiet, but fewer bytes came than
+    /// the file holds. On the bench this occurred once in ten downloads of one 1.5 MB log; the
+    /// other downloads of the same file were complete. So it says nothing about the card, and it
+    /// must not give the reformat advice of <see cref="GENERIC_CARD_GUIDANCE"/>: a reformat erases
+    /// the only copy of this log and every other log on the card. Core deletes the partial file,
+    /// so nothing was imported, and a new download can succeed.
+    /// </summary>
+    internal const string SHORT_TRANSFER_GUIDANCE =
+        "The device sent only part of this file, so the app did not import it. Refresh the file " +
+        "list and try again.";
+
+    /// <summary>
     /// Guidance for a file the device could not find on its card. The listing the user picked it
     /// from is out of date, or the file sits outside the device's log directory, which is the only
     /// place a download looks. Nothing is wrong with the card, so this must not give the reformat
@@ -399,6 +412,17 @@ public static class SdCardFailureClassifier
                 State: SdCardState.Error,
                 StatusMessage: "The device could not read all of this file.",
                 Guidance: TRANSFER_READ_ERROR_GUIDANCE,
+                IsExpectedDeviceCondition: true,
+                IsCardUnavailable: false),
+
+            // The end-of-file marker came before the size the listing gave (Core's size check).
+            // MUST precede the SdCardOperationException arm below: this type derives from it, and
+            // that arm gives the reformat advice. Per file, not card wide: the next download of the
+            // same file can be complete.
+            SdCardTruncatedTransferException => new SdCardFailure(
+                State: SdCardState.Error,
+                StatusMessage: "The device sent only part of this file.",
+                Guidance: SHORT_TRANSFER_GUIDANCE,
                 IsExpectedDeviceCondition: true,
                 IsCardUnavailable: false),
 

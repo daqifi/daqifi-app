@@ -1,0 +1,177 @@
+using System;
+using OxyPlot;
+using OxyPlot.Axes;
+
+namespace Daqifi.Avalonia.Views.Mobile;
+
+/// <summary>
+/// The plot controller for a plot that the user moves with a finger (issue #1129): a one-finger drag
+/// pans, a pinch zooms, and a touch on a line shows the nearest recorded sample until the finger moves
+/// more than <see cref="TouchSlop"/>. A drag or a pinch cannot move the data out of view
+/// (<see cref="KeepDataInView"/>). The mouse, wheel and key bindings are the stock
+/// <see cref="PlotController"/> bindings.
+/// </summary>
+/// <remarks>
+/// The stock controller cannot pan or zoom by touch in OxyPlot 2.2.1. Its constructor binds the touch
+/// gesture two times, and the second binding (<see cref="PlotCommands.SnapTrackTouch"/>) replaces the
+/// first (<see cref="PlotCommands.PanZoomByTouch"/>). The tracker manipulator of the second binding
+/// turns off <c>SetHandledForPanOrZoom</c>, and <see cref="TouchManipulator.Started"/> enables pan and
+/// zoom only when that flag is on. So every drag and pinch did nothing. This controller binds the touch
+/// gesture to a manipulator that keeps the flag on.
+/// <para>The stock touch tracker also gives a point between two samples when no sample is within 20 px
+/// of the finger (issue #1193). The ADC values are steps, so on a dense trace the samples are rows
+/// with gaps between them, and a finger in a gap read <c>0:55.0079999</c> and a value that the device
+/// did not record. This manipulator always shows the nearest sample (<see cref="ShowNearestSample"/>).</para>
+/// </remarks>
+// Downstream-only: upstream (WPF) has no touch plot.
+public sealed class TouchPlotController : PlotController
+{
+    /// <summary>Pan and zoom with the finger, and show the value under the finger at touch-down.</summary>
+    internal static readonly IViewCommand<OxyTouchEventArgs> PanZoomTrackTouch =
+        new DelegatePlotCommand<OxyTouchEventArgs>((view, controller, args) =>
+            controller.AddTouchManipulator(view, new PanZoomTrackerManipulator(view), args));
+
+    public TouchPlotController()
+    {
+        this.BindTouchDown(PanZoomTrackTouch);
+    }
+
+    /// <summary>
+    /// Shows all of the data again (the double tap on the session plot): resets every axis to its full
+    /// range and hides the tracker.
+    /// </summary>
+    public static void ResetZoom(IPlotView view)
+    {
+        view.HideTracker();
+        view.ActualModel?.ResetAllAxes();
+        view.InvalidatePlot(false);
+    }
+
+    /// <summary>
+    /// How far (device-independent pixels) one finger moves before the plot pans. A finger that is
+    /// held still always moves a little; without this, that hid the value at once and moved the plot
+    /// on each tap.
+    /// </summary>
+    internal const double TouchSlop = 10;
+
+    /// <summary>
+    /// How much empty space a drag or a pinch may show past each end of the data: this share of the
+    /// visible range, or of the data's range when that is smaller (#1129). Before, a drag could move
+    /// every line off the plot, and the recording looked empty.
+    /// </summary>
+    internal const double EmptyMarginShare = 0.1;
+
+    /// <summary>
+    /// Moves the axis' view back, with its span unchanged, so that the data stays in it: at most
+    /// <see cref="EmptyMarginShare"/> of empty space past either end of the data, and, when the view
+    /// is wider than the data, all of the data.
+    /// </summary>
+    internal static void KeepDataInView(Axis? axis)
+    {
+        if (axis is null || !axis.IsZoomEnabled) { return; }
+
+        double dataMin = axis.DataMinimum, dataMax = axis.DataMaximum;
+        double min = axis.ActualMinimum, span = axis.ActualMaximum - axis.ActualMinimum;
+        if (!double.IsFinite(dataMin) || !double.IsFinite(dataMax) || dataMax < dataMin
+            || !double.IsFinite(span) || span <= 0)
+        {
+            return;
+        }
+
+        var newMin = KeptViewMinimum(min, span, dataMin, dataMax);
+        if (newMin != min) { axis.Zoom(newMin, newMin + span); }
+    }
+
+    /// <summary>
+    /// The view minimum <see cref="KeepDataInView"/> moves to: between the lowest start that shows
+    /// no more than the margin before the data and the highest that shows no more than it after.
+    /// When the view is wider than the data and its margins, the two bounds change places.
+    /// </summary>
+    internal static double KeptViewMinimum(double min, double span, double dataMin, double dataMax)
+    {
+        var margin = EmptyMarginShare * Math.Min(span, dataMax - dataMin);
+        var low = dataMin - margin;
+        // Compared directly, not through high - low: when the view is exactly as wide as the data and
+        // its margins, rounding can put high - span one step below low (review of #1143), and
+        // Math.Clamp throws when its bounds are reversed.
+        var other = dataMax + margin - span;
+        return Math.Clamp(min, Math.Min(low, other), Math.Max(low, other));
+    }
+
+    /// <summary>
+    /// How near (device-independent pixels) to a line a touch must be to show a value: the stock
+    /// touch tracker's distance.
+    /// </summary>
+    internal const double TrackerFiresDistance = 20;
+
+    /// <summary>
+    /// Shows the recorded sample nearest to <paramref name="position"/>, on the line nearest to it
+    /// (issue #1193). Shows nothing when the touch is not on the plot area, no line is within
+    /// <see cref="TrackerFiresDistance"/>, or the nearest sample is out of view (a zoom between two
+    /// samples). Never a point between two samples.
+    /// </summary>
+    internal static void ShowNearestSample(IPlotView view, ScreenPoint position)
+    {
+        var model = view.ActualModel;
+        if (model is null || !model.PlotArea.Contains(position.X, position.Y)) { return; }
+
+        var hit = model.GetSeriesFromPoint(position, TrackerFiresDistance)?.GetNearestPoint(position, interpolate: false);
+        if (hit is null || !model.PlotArea.Contains(hit.Position.X, hit.Position.Y)) { return; }
+
+        hit.PlotModel = model;
+        view.ShowTracker(hit);
+        model.RaiseTrackerChanged(hit);
+    }
+
+    /// <summary>
+    /// The touch manipulator: pan and zoom (<see cref="TouchManipulator"/>), and the nearest sample
+    /// at touch-down. It does what <see cref="TouchTrackerManipulator"/> does, but that type has no way
+    /// to stop the point between two samples.
+    /// </summary>
+    private sealed class PanZoomTrackerManipulator : TouchManipulator
+    {
+        private ScreenPoint _start;
+        private bool _moving;
+
+        public PanZoomTrackerManipulator(IPlotView view) : base(view)
+        {
+        }
+
+        public override void Started(OxyTouchEventArgs e)
+        {
+            _start = e.Position;
+            base.Started(e);
+            ShowNearestSample(PlotView, e.Position);
+        }
+
+        public override void Delta(OxyTouchEventArgs e)
+        {
+            if (!_moving)
+            {
+                var fromStart = e.Position - _start;
+                var pinch = e.DeltaScale.X != 1 || e.DeltaScale.Y != 1;
+                if (!pinch && fromStart.Length < TouchSlop)
+                {
+                    e.Handled = true;
+                    return;
+                }
+
+                _moving = true;
+                // Pan from where the finger went down, so the plot does not stay the slop behind it.
+                if (!pinch) { e.DeltaTranslation = fromStart; }
+            }
+
+            base.Delta(e);
+            PlotView.HideTracker();
+            KeepDataInView(XAxis);
+            KeepDataInView(YAxis);
+        }
+
+        public override void Completed(OxyTouchEventArgs e)
+        {
+            base.Completed(e);
+            PlotView.HideTracker();
+            PlotView.ActualModel?.RaiseTrackerChanged(null);
+        }
+    }
+}

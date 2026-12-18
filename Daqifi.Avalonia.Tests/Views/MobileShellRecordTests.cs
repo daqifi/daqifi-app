@@ -18,8 +18,8 @@ namespace Daqifi.Avalonia.Tests.Views;
 
 /// <summary>
 /// Issue #597: the phone could stream but not record, while APP LOGS said that streamed sessions
-/// appear there. The shell now has a Record switch, and a recording lasts exactly as long as its
-/// stream. These tests drive the shell's real stream commands against the app's device wrapper
+/// appear there. The shell now has a Record switch for the next stream, and REC on the plot starts
+/// and ends a recording during a stream (#1144). These tests drive the shell's real stream commands against the app's device wrapper
 /// over a real Core device; only the recorder is replaced, because the real one needs
 /// <c>LoggingManager.Instance</c>, which the test project cannot construct (no app host).
 /// </summary>
@@ -321,6 +321,28 @@ public sealed class MobileShellRecordTests : IDisposable
         Assert.False(_shell.RecordingSaved);
         Assert.True(_shell.ShowRecordingWarning);
         Assert.StartsWith("The recording could not be confirmed as saved", _shell.RecordingOutcome, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Issue #1177: a recording stop that threw put the exception's own text in the banner. The
+    /// banner says it in plain words, with the next step, and the log keeps the exception.
+    /// </summary>
+    [Fact]
+    public async Task A_save_that_throws_says_so_in_plain_words_with_a_next_step()
+    {
+        _shell.RecordStream = true;
+        StartStream();
+
+        _shell.StreamToggleCommand.Execute(null);
+        _recorder.Fail(new InvalidOperationException("internal text"));
+        await _shell.RecordingSaveTask.WaitAsync(SendTimeout);
+
+        Assert.False(_shell.RecordingSaved);
+        Assert.True(_shell.ShowRecordingWarning);
+        Assert.Equal(
+            "The recording could not be confirmed as saved: an unexpected error occurred. " +
+            "To check it, open Logged Data, IN THIS APP.",
+            _shell.RecordingOutcome);
     }
 
     [Fact]
@@ -627,7 +649,7 @@ public sealed class MobileShellRecordTests : IDisposable
 
         Assert.False(_shell.IsStreaming);
         Assert.False(_shell.IsRecording);
-        Assert.Equal("Recording could not start.", _shell.Status);
+        Assert.Equal("Recording could not start. Nothing was streamed.", _shell.Status);
         Assert.DoesNotContain("SYSTem:StartStreamData", _transport.SentText, StringComparison.Ordinal);
         Assert.Equal(0, _recorder.Stops);
     }
@@ -693,6 +715,17 @@ public sealed class MobileShellRecordTests : IDisposable
     [InlineData("Text=\"{Binding RecordingOutcome}\"")]
     [InlineData("Classes.saving=\"{Binding IsSavingRecording}\"")]
     [InlineData("IsVisible=\"{Binding ShowRecordingWarning}\"")]
+    [InlineData("IsVisible=\"{Binding ShowRecordToggle}\"")]
+    [InlineData("Command=\"{Binding ToggleRecordingCommand}\"")]
+    [InlineData("AutomationProperties.Name=\"{Binding RecordToggleName}\"")]
+    [InlineData("Classes.recording=\"{Binding ShowRecordingIndicator}\"")]
+    [InlineData("Text=\"{Binding RecordingElapsed}\"")]
+    [InlineData("<Button Classes=\"plotPill outcomePill\"")]
+    [InlineData("Command=\"{Binding DismissRecordingOutcomeCommand}\"")]
+    [InlineData("<Panel Classes=\"recordOutcomeHost\">")]
+    [InlineData("<Panel Classes=\"compactOutcome\">")]
+    [InlineData("Click=\"OnRecordingOutcomeTapped\"")]
+    [InlineData("IsEnabled=\"{Binding RecordingSaved}\"")]
     public void The_record_controls_are_bound(string binding) =>
         BindingFacts.AssertBinds("Daqifi.Avalonia/Views/MobileShellView.axaml", binding);
 
@@ -987,6 +1020,442 @@ public sealed class MobileShellRecordTests : IDisposable
         Assert.False(_shell.ShowRecordingIndicator);
     }
 
+    /// <summary>
+    /// #1144: REC during a stream records the running stream from the tap. The stream does not stop
+    /// or restart: no stop or start goes to the device, and the plot keeps its series.
+    /// </summary>
+    [Fact]
+    public void REC_during_a_stream_records_from_the_tap_and_keeps_the_stream()
+    {
+        StartStream();
+        PublishStreamSample();
+        var series = _shell.Series.ToList();
+        Assert.True(_shell.ShowRecordToggle);
+        Assert.False(_shell.ShowRecordingIndicator);
+        Assert.Equal("Start recording", _shell.RecordToggleName);
+        Assert.True(((Daqifi.Desktop.ViewModels.IChannelSelectionHost)_shell).IsPreviewRunning);
+
+        _shell.ToggleRecordingCommand.Execute(null);
+
+        Assert.True(_shell.IsStreaming);
+        Assert.True(_shell.IsRecording);
+        Assert.Equal(1, _recorder.Starts);
+        Assert.Equal(AnalogPorts, _recorder.Channels.Count);
+        Assert.All(_recorder.Channels, channel => Assert.True(channel.IsActive));
+        Assert.DoesNotContain("SYSTem:StopStreamData", _transport.SentText, StringComparison.Ordinal);
+        Assert.DoesNotContain("SYSTem:StartStreamData", _transport.SentText, StringComparison.Ordinal);
+        Assert.Equal(series, _shell.Series);
+        Assert.False(_shell.IsWaitingForFirstSample);
+        Assert.True(_shell.ShowRecordingIndicator);
+        Assert.True(_shell.ShowRecordToggle);
+        Assert.Equal("Stop recording, keep streaming", _shell.RecordToggleName);
+        Assert.Equal("Stop streaming", _shell.StreamButtonText);
+        Assert.StartsWith("Recording 16 channels @", _shell.Status, StringComparison.Ordinal);
+        Assert.Equal(BackgroundActivityKind.Recording, _shell.BackgroundActivity.Kind);
+        // A recording keeps one channel set and one rate.
+        Assert.False(((Daqifi.Desktop.ViewModels.IChannelSelectionHost)_shell).IsPreviewRunning);
+    }
+
+    /// <summary>#1144: REC during the recording ends it and saves it. The stream continues.</summary>
+    [Fact]
+    public async Task REC_off_ends_the_recording_and_keeps_the_stream()
+    {
+        StartStream();
+        PublishStreamSample();
+        var series = _shell.Series.ToList();
+        _shell.ToggleRecordingCommand.Execute(null);
+
+        _shell.ToggleRecordingCommand.Execute(null);
+
+        Assert.True(_shell.IsStreaming);
+        Assert.False(_shell.IsRecording);
+        Assert.Equal(1, _recorder.Stops);
+        Assert.DoesNotContain("SYSTem:StopStreamData", _transport.SentText, StringComparison.Ordinal);
+        Assert.Equal(series, _shell.Series);
+        Assert.False(_shell.ShowRecordingIndicator);
+        Assert.True(_shell.ShowRecordToggle);
+        Assert.Equal("Start recording", _shell.RecordToggleName);
+        Assert.Equal("Stop streaming", _shell.StreamButtonText);
+        Assert.StartsWith("Streaming 16 channels @", _shell.Status, StringComparison.Ordinal);
+        Assert.Equal(BackgroundActivityKind.Streaming, _shell.BackgroundActivity.Kind);
+        Assert.True(((Daqifi.Desktop.ViewModels.IChannelSelectionHost)_shell).IsPreviewRunning);
+        Assert.Equal("Saving the recording…", _shell.RecordingOutcome);
+
+        _recorder.Complete(new RecordingResult("Session 3", 2_000, null));
+        await _shell.RecordingSaveTask.WaitAsync(SendTimeout);
+        Assert.True(_shell.RecordingSaved);
+        // Short, so that it is whole in the two lines of the portrait banner during a stream, and
+        // a tap on it opens Logged Data (#1194). AvaloniaCapture checks the fit.
+        Assert.Equal("Session 3 saved. Open Logged Data.", _shell.RecordingOutcome);
+        Assert.True(_shell.IsStreaming);
+
+        // A second recording in the same stream opens a new session.
+        _shell.ToggleRecordingCommand.Execute(null);
+        Assert.True(_shell.IsRecording);
+        Assert.Equal(2, _recorder.Starts);
+        Assert.False(_shell.HasRecordingOutcome);
+
+        // The stream button stops the stream, and the recording with it.
+        _shell.StreamToggleCommand.Execute(null);
+        Assert.False(_shell.IsStreaming);
+        Assert.False(_shell.IsRecording);
+        Assert.Equal(2, _recorder.Stops);
+    }
+
+    /// <summary>
+    /// #1144: REC ends a recording that started with the stream and keeps the stream too. Only the
+    /// stream button, which says "Stop recording" then, stops both.
+    /// </summary>
+    [Fact]
+    public void REC_off_keeps_the_stream_of_a_recording_that_started_with_it()
+    {
+        _shell.RecordStream = true;
+        StartStream();
+        PublishFirstSample();
+        Assert.Equal("Stop recording", _shell.StreamButtonText);
+
+        _shell.ToggleRecordingCommand.Execute(null);
+
+        Assert.True(_shell.IsStreaming);
+        Assert.False(_shell.IsRecording);
+        Assert.Equal(1, _recorder.Stops);
+        Assert.DoesNotContain("SYSTem:StopStreamData", _transport.SentText, StringComparison.Ordinal);
+        Assert.Equal("Stop streaming", _shell.StreamButtonText);
+    }
+
+    /// <summary>#1144: the Channels tab's stop ends the recording as REC does, and keeps the stream.</summary>
+    [Fact]
+    public void The_Channels_tab_stop_ends_the_recording_and_keeps_the_stream()
+    {
+        _shell.RecordStream = true;
+        StartStream();
+        PublishFirstSample();
+
+        ((Daqifi.Desktop.ViewModels.IChannelSelectionHost)_shell).StopRecording();
+
+        Assert.True(_shell.IsStreaming);
+        Assert.False(_shell.IsRecording);
+        Assert.Equal(1, _recorder.Stops);
+        Assert.DoesNotContain("SYSTem:StopStreamData", _transport.SentText, StringComparison.Ordinal);
+        Assert.True(((Daqifi.Desktop.ViewModels.IChannelSelectionHost)_shell).IsPreviewRunning);
+    }
+
+    /// <summary>#1144: a session that cannot open leaves the stream as it was, and says so.</summary>
+    [Fact]
+    public void REC_that_cannot_open_a_session_keeps_the_stream_and_says_so()
+    {
+        StartStream();
+        PublishStreamSample();
+        _recorder.StartFailure = "Recording could not start.";
+
+        _shell.ToggleRecordingCommand.Execute(null);
+
+        Assert.True(_shell.IsStreaming);
+        Assert.False(_shell.IsRecording);
+        Assert.Equal("Recording could not start. The stream continues.", _shell.Status);
+        Assert.Equal(0, _recorder.Stops);
+        Assert.DoesNotContain("SYSTem:StopStreamData", _transport.SentText, StringComparison.Ordinal);
+        Assert.Equal("Start recording", _shell.RecordToggleName);
+        // In the result banner too, which a landscape stream shows beside REC; the status does not show there.
+        Assert.Equal("Recording could not start. The stream continues.", _shell.RecordingOutcome);
+        Assert.True(_shell.ShowRecordingWarning);
+    }
+
+    /// <summary>
+    /// Review of PR #1156: a failed REC replaces the last recording's result, and that result's late
+    /// confirmation does not cover the failure.
+    /// </summary>
+    [Fact]
+    public async Task A_failed_REC_replaces_the_last_result_and_a_late_save_does_not_cover_it()
+    {
+        StartStream();
+        PublishStreamSample();
+        _shell.ToggleRecordingCommand.Execute(null);
+        _shell.ToggleRecordingCommand.Execute(null);
+        Assert.Equal("Saving the recording…", _shell.RecordingOutcome);
+        _recorder.StartFailure = "Recording could not start.";
+
+        _shell.ToggleRecordingCommand.Execute(null);
+        _recorder.Complete(new RecordingResult("Session 3", 2_000, null));
+        await _shell.RecordingSaveTask.WaitAsync(SendTimeout);
+
+        Assert.Equal("Recording could not start. The stream continues.", _shell.RecordingOutcome);
+        Assert.True(_shell.ShowRecordingWarning);
+        Assert.True(_shell.IsStreaming);
+    }
+
+    /// <summary>
+    /// Review of PR #1156: with the Record switch on, REC off and then a rate pick restarted the
+    /// stream as a new recording, because the restart read the switch. A restart for a change is a
+    /// preview: it records nothing.
+    /// </summary>
+    [Fact]
+    public void A_rate_pick_after_REC_off_restarts_the_stream_without_a_recording()
+    {
+        _shell.RecordStream = true;
+        StartStream();
+        PublishFirstSample();
+        _shell.ToggleRecordingCommand.Execute(null);
+
+        _shell.SampleRate = 50;
+
+        Assert.True(_shell.IsStreaming, $"The stream did not start again ({_shell.Status}).");
+        Assert.False(_shell.IsRecording);
+        Assert.Equal(1, _recorder.Starts);
+        Assert.True(_transport.WaitForSentText("SYSTem:StartStreamData 50", SendTimeout));
+        Assert.True(((Daqifi.Desktop.ViewModels.IChannelSelectionHost)_shell).IsPreviewRunning);
+    }
+
+    /// <summary>The same for a channel change after the Channels tab stop (review of PR #1156).</summary>
+    [Fact]
+    public void A_channel_change_after_the_Channels_tab_stop_restarts_the_stream_without_a_recording()
+    {
+        _shell.RecordStream = true;
+        StartStream();
+        PublishFirstSample();
+        var host = (Daqifi.Desktop.ViewModels.IChannelSelectionHost)_shell;
+        host.StopRecording();
+        var changed = false;
+
+        host.RestartPreview(() => changed = true);
+
+        Assert.True(changed);
+        Assert.True(_shell.IsStreaming, $"The stream did not start again ({_shell.Status}).");
+        Assert.False(_shell.IsRecording);
+        Assert.Equal(1, _recorder.Starts);
+        // The transport sends after the call returns: wait for the start, which goes after the stop.
+        Assert.True(_transport.WaitForSentText("SYSTem:StartStreamData", SendTimeout));
+        Assert.Equal(1, Occurrences(_transport.SentText, "SYSTem:StopStreamData"));
+        Assert.Equal(1, Occurrences(_transport.SentText, "SYSTem:StartStreamData"));
+        // The switch is still on, so the next start from the stream button records again.
+        _shell.StreamToggleCommand.Execute(null);
+        StartStream();
+        Assert.True(_shell.IsRecording);
+        Assert.Equal(2, _recorder.Starts);
+    }
+
+    /// <summary>
+    /// Review of PR #1156: Stop in the notification stops the stream, as the stream button does.
+    /// For a recording that REC started during the stream, its label says "Stop streaming", as that
+    /// button does, and a Stop from the stream shown before REC does not end the recording.
+    /// </summary>
+    [Fact]
+    public void The_notification_Stop_says_Stop_streaming_for_a_REC_recording_and_stops_both()
+    {
+        StartStream();
+        PublishStreamSample();
+        var streamOnly = _shell.BackgroundActivity;
+        Assert.Equal("Stop streaming", streamOnly.StopLabel);
+
+        _shell.ToggleRecordingCommand.Execute(null);
+        var recording = _shell.BackgroundActivity;
+        Assert.Equal(BackgroundActivityKind.Recording, recording.Kind);
+        Assert.Equal("Stop streaming", recording.StopLabel);
+        Assert.Equal(_shell.StreamButtonText, recording.StopLabel);
+
+        // A late Stop from the stream before REC is stale: it ends nothing.
+        _shell.StopRunFromNotification(streamOnly.RunId);
+        Assert.True(_shell.IsStreaming);
+        Assert.True(_shell.IsRecording);
+        Assert.DoesNotContain("SYSTem:StopStreamData", _transport.SentText, StringComparison.Ordinal);
+
+        _shell.StopRunFromNotification(recording.RunId);
+        Assert.False(_shell.IsStreaming);
+        Assert.False(_shell.IsRecording);
+        Assert.Equal(1, _recorder.Stops);
+        Assert.True(
+            _transport.WaitForSentText("SYSTem:StopStreamData", SendTimeout),
+            "The notification Stop did not tell the device to stop streaming.");
+    }
+
+    /// <summary>A recording that started with the stream keeps "Stop recording" in the notification.</summary>
+    [Fact]
+    public void The_notification_Stop_says_Stop_recording_for_a_recording_that_started_with_the_stream()
+    {
+        _shell.RecordStream = true;
+        StartStream();
+        PublishFirstSample();
+
+        Assert.Equal("Stop recording", _shell.BackgroundActivity.StopLabel);
+        Assert.Equal(_shell.StreamButtonText, _shell.BackgroundActivity.StopLabel);
+    }
+
+    /// <summary>The result cannot be closed while it is saved: the result would bring it back.</summary>
+    [Fact]
+    public void The_result_cannot_be_closed_while_it_is_saved()
+    {
+        StartStream();
+        PublishStreamSample();
+        _shell.ToggleRecordingCommand.Execute(null);
+        _shell.ToggleRecordingCommand.Execute(null);
+
+        _shell.DismissRecordingOutcomeCommand.Execute(null);
+
+        Assert.Equal("Saving the recording…", _shell.RecordingOutcome);
+    }
+
+    /// <summary>
+    /// #1144 with #1069: REC before the stream delivered a sample does not light REC until one
+    /// arrives. Stop stays available.
+    /// </summary>
+    [Fact]
+    public void REC_before_the_first_sample_waits_for_it()
+    {
+        StartStream();
+
+        _shell.ToggleRecordingCommand.Execute(null);
+
+        Assert.True(_shell.IsRecording);
+        Assert.True(_shell.IsWaitingForFirstSample);
+        Assert.False(_shell.ShowRecordingIndicator);
+        Assert.False(_shell.ShowRecordToggle);
+        Assert.Equal("Waiting for the first sample…", _shell.Status);
+        Assert.True(_shell.StreamToggleCommand.CanExecute(null));
+
+        PublishFirstSample();
+
+        Assert.True(_shell.ShowRecordingIndicator);
+        Assert.True(_shell.ShowRecordToggle);
+    }
+
+    /// <summary>
+    /// Review of PR #1191: at 1 or 2 Hz the watchdog waits 23 or 13 s (#1183). A recording that
+    /// never gets its first sample said only "Waiting for the first sample…" for all that time, with
+    /// no warning and no next step. Now the waiting panel shows the no-data warning before the drop.
+    /// </summary>
+    [Theory]
+    [InlineData(1, 20, 23)]
+    [InlineData(2, 10, 13)]
+    public void A_recording_that_never_gets_a_first_sample_warns_before_the_drop(int rateHz, int warnS, int dropS)
+    {
+        var clock = new ManualClock();
+        _shell.WatchdogClock = clock;
+        _shell.RecordStream = true;
+        _device.StreamingFrequency = rateHz;
+        StartStream();
+        Assert.True(_shell.IsWaitingForFirstSample);
+
+        PollEvery50Ms(clock, TimeSpan.FromSeconds(warnS) - TimeSpan.FromMilliseconds(50));
+        Assert.Equal("", _shell.StallWarning);
+        PollEvery50Ms(clock, TimeSpan.FromMilliseconds(50));
+        Assert.True(_shell.IsConnected, $"Dropped before the warning at {rateHz} Hz ({_shell.Status}).");
+        Assert.True(_shell.IsWaitingForFirstSample);
+        Assert.StartsWith($"No data for {warnS} s. Check the ", _shell.StallWarning, StringComparison.Ordinal);
+        // The status line is hidden while the recording waits; the waiting panel shows the warning.
+        Assert.Equal("Waiting for the first sample…", _shell.Status);
+
+        PollEvery50Ms(clock, TimeSpan.FromSeconds(dropS - warnS) - TimeSpan.FromMilliseconds(50));
+        Assert.True(_shell.IsConnected, $"Dropped before {dropS} s at {rateHz} Hz ({_shell.Status}).");
+        PollEvery50Ms(clock, TimeSpan.FromMilliseconds(50));
+        Assert.False(_shell.IsConnected);
+    }
+
+    /// <summary>
+    /// Review of PR #1191: the first sample comes while the waiting panel shows the no-data warning.
+    /// The wait ends, the warning goes, and the status line has the run status, not the warning.
+    /// </summary>
+    [Fact]
+    public void A_first_sample_during_the_no_data_warning_clears_it()
+    {
+        var clock = new ManualClock();
+        _shell.WatchdogClock = clock;
+        _shell.RecordStream = true;
+        _device.StreamingFrequency = 1;
+        StartStream();
+        PollEvery50Ms(clock, TimeSpan.FromSeconds(21));
+        Assert.StartsWith("No data for 21 s.", _shell.StallWarning, StringComparison.Ordinal);
+
+        clock.Advance(TimeSpan.FromMilliseconds(50));
+        PublishFirstSample();
+
+        Assert.False(_shell.IsWaitingForFirstSample);
+        Assert.Equal("", _shell.StallWarning);
+        Assert.False(_shell.StatusIsStallWarning);
+        Assert.StartsWith("Recording ", _shell.Status, StringComparison.Ordinal);
+        Assert.True(_shell.IsConnected);
+    }
+
+    /// <summary>
+    /// Review of PR #1191: REC stops during a stream, and the save is not confirmed. While the stream
+    /// runs the banner has two lines, so it gets the short text with the next step.
+    /// </summary>
+    [Fact]
+    public async Task An_unconfirmed_save_during_a_stream_gets_the_short_text()
+    {
+        StartStream();
+        PublishStreamSample();
+        _shell.ToggleRecordingCommand.Execute(null);
+        Assert.True(_shell.IsRecording);
+
+        _shell.ToggleRecordingCommand.Execute(null);
+        _recorder.Complete(new RecordingResult("Session_7", 0, "the database could not be read to confirm it"));
+        await _shell.RecordingSaveTask.WaitAsync(SendTimeout);
+
+        Assert.True(_shell.IsStreaming);
+        Assert.True(_shell.ShowRecordingWarning);
+        Assert.Equal(MobileShellViewModel.UnconfirmedSaveWhileStreaming, _shell.RecordingOutcome);
+    }
+
+    private void PollEvery50Ms(ManualClock clock, TimeSpan duration)
+    {
+        for (var at = TimeSpan.Zero; at < duration; at += TimeSpan.FromMilliseconds(50))
+        {
+            clock.Advance(TimeSpan.FromMilliseconds(50));
+            _shell.PollActiveSamples();
+        }
+    }
+
+    /// <summary>#1144: the time beside REC counts from the tap, and goes when REC goes out.</summary>
+    [Fact]
+    public void REC_shows_the_elapsed_time_from_the_tap()
+    {
+        var clock = new ManualClock();
+        _shell.RecordingClock = clock;
+        StartStream();
+        PublishStreamSample();
+        clock.Advance(TimeSpan.FromSeconds(30));
+        Assert.Equal("", _shell.RecordingElapsed);
+
+        _shell.ToggleRecordingCommand.Execute(null);
+        Assert.Equal("00:00:00", _shell.RecordingElapsed);
+
+        clock.Advance(TimeSpan.FromSeconds(65));
+        _shell.PollActiveSamples();
+        Assert.Equal("00:01:05", _shell.RecordingElapsed);
+
+        clock.Advance(TimeSpan.FromHours(25));
+        _shell.PollActiveSamples();
+        Assert.Equal("25:01:05", _shell.RecordingElapsed);
+
+        _shell.ToggleRecordingCommand.Execute(null);
+        Assert.Equal("", _shell.RecordingElapsed);
+
+        _shell.ToggleRecordingCommand.Execute(null);
+        Assert.Equal("00:00:00", _shell.RecordingElapsed);
+    }
+
+    /// <summary>REC is not offered with no stream, and a tap then starts nothing.</summary>
+    [Fact]
+    public void REC_does_nothing_without_a_stream()
+    {
+        Assert.False(_shell.ShowRecordToggle);
+
+        _shell.ToggleRecordingCommand.Execute(null);
+
+        Assert.False(_shell.IsRecording);
+        Assert.False(_shell.IsStreaming);
+        Assert.Equal(0, _recorder.Starts);
+        Assert.DoesNotContain("SYSTem:StartStreamData", _transport.SentText, StringComparison.Ordinal);
+    }
+
+    /// <summary>A sample on a streamed channel when no recorder channel is known: the stream has no recording.</summary>
+    private void PublishStreamSample()
+    {
+        var channel = _device.DataChannels.ToList().First(c => c.IsActive && c.Type == ChannelType.Analog);
+        channel.ActiveSample = new DataSample { Value = 1, TimestampTicks = 1 };
+        _shell.PollActiveSamples();
+    }
+
     private void PublishFirstSample()
     {
         _recorder.Channels[0].ActiveSample = new DataSample { Value = 1, TimestampTicks = 1 };
@@ -1134,6 +1603,9 @@ public sealed class MobileShellRecordTests : IDisposable
 
         /// <summary>Plays the writer finishing: the last stopped recording's outcome becomes known.</summary>
         public void Complete(RecordingResult result) => Assert.True(_pending?.TrySetResult(result));
+
+        /// <summary>Plays the writer throwing while it finishes the last stopped recording.</summary>
+        public void Fail(Exception error) => Assert.True(_pending?.TrySetException(error));
 
         public string? Start(IReadOnlyList<IChannel> channels)
         {

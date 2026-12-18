@@ -199,13 +199,96 @@ public class SerialPortHolderCheckTests
     }
 
     /// <summary>
-    /// Core reports a port busy on Windows too, but with no holders: the failed open does not name
-    /// them. The hint names a program or says nothing, as before Core reported busy ports.
+    /// On Windows Core reports a busy port with no holders: the failed open does not name them. The
+    /// tab used to scan for ever with no hint (#1145). The hint now names the port.
     /// </summary>
     [Fact]
-    public void A_busy_port_with_unknown_holders_gives_no_discovery_hint()
+    public void A_busy_port_with_unknown_holders_names_the_port()
     {
-        Assert.Null(SerialPortHolderCheck.DescribeBusyPorts([Busy("COM3")], OwnProcessId));
+        var hint = SerialPortHolderCheck.DescribeBusyPorts([Busy("COM5")], OwnProcessId);
+
+        Assert.Equal(
+            "Another program has COM5 open. If your DAQiFi device is on this port, close that program to find the device.",
+            hint);
+    }
+
+    /// <summary>
+    /// A second DAQiFi window is the most likely holder on Windows (#1145). When one is open, the
+    /// hint says so in plain words.
+    /// </summary>
+    [Fact]
+    public void A_busy_port_with_unknown_holders_names_another_daqifi_window_when_one_is_open()
+    {
+        var hint = SerialPortHolderCheck.DescribeBusyPorts(
+            [Busy("COM5")], OwnProcessId, anotherWindowIsOpen: true);
+
+        Assert.Equal(
+            "Another DAQiFi window or another program has COM5 open. If your DAQiFi device is on this port, close the other window or program to find the device.",
+            hint);
+    }
+
+    /// <summary>
+    /// On Windows the port of a device this app has connected is busy with no holders, so the
+    /// process ID cannot leave it out. Its name does (#1145).
+    /// </summary>
+    [Fact]
+    public void A_busy_port_that_this_app_has_connected_gives_no_discovery_hint()
+    {
+        var hint = SerialPortHolderCheck.DescribeBusyPorts(
+            [Busy("COM5")], OwnProcessId, ownPorts: ["com5"], anotherWindowIsOpen: true);
+
+        Assert.Null(hint);
+    }
+
+    /// <summary>A port with named holders is the more specific hint, so it comes first.</summary>
+    [Fact]
+    public void A_port_with_named_holders_comes_before_a_port_with_unknown_holders()
+    {
+        var hint = SerialPortHolderCheck.DescribeBusyPorts(
+            [Busy("COM3"), Busy("COM5", Holder(9, "putty"))], OwnProcessId);
+
+        Assert.StartsWith("putty has COM5 open.", hint);
+    }
+
+    /// <summary>
+    /// On macOS and Linux Core names the holder. When it is another process of this app, the hint
+    /// says "another DAQiFi window", not the name of the executable.
+    /// </summary>
+    [Fact]
+    public void Another_process_of_this_app_is_named_as_a_daqifi_window()
+    {
+        var hint = SerialPortHolderCheck.DescribeBusyPorts(
+            [Busy(Port, Holder(5555, "Daqifi.Avalonia.Desktop"))],
+            OwnProcessId,
+            ownProcessName: "Daqifi.Avalonia.Desktop");
+
+        Assert.Equal(
+            "Another DAQiFi window has /dev/cu.usbmodem1101 open. If your DAQiFi device is on this port, close the other DAQiFi window to find the device.",
+            hint);
+    }
+
+    [Fact]
+    public void Another_daqifi_window_and_a_program_are_both_named()
+    {
+        var hint = SerialPortHolderCheck.DescribeBusyPorts(
+            [Busy(Port, Holder(1, "cat"), Holder(5555, "Daqifi.Avalonia.Desktop"))],
+            OwnProcessId,
+            ownProcessName: "Daqifi.Avalonia.Desktop");
+
+        Assert.Equal(
+            "cat and another DAQiFi window have /dev/cu.usbmodem1101 open. If your DAQiFi device is on this port, close cat and the other DAQiFi window to find the device.",
+            hint);
+    }
+
+    [Fact]
+    public void The_listed_row_hint_names_another_daqifi_window()
+    {
+        var hint = SerialPortHolderCheck.DescribeListedPortHolders(
+            Port, [Busy(Port, Holder(5555, "Daqifi.Avalonia.Desktop"))], OwnProcessId, "Daqifi.Avalonia.Desktop");
+
+        Assert.Equal(
+            "Another DAQiFi window has /dev/cu.usbmodem1101 open. Close the other DAQiFi window, then connect.",
+            hint);
     }
 
     /// <summary>

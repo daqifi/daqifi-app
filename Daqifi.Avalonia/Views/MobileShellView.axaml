@@ -128,6 +128,13 @@
 			<Setter Property="MinHeight" Value="360"/>
 			<Setter Property="Margin" Value="0,0,0,10"/>
 		</Style>
+		<!-- Streaming in portrait, the floor is less than 360 px when 360 px put the bottom of the
+		     plot, where REC is, under the tab bar: the recording result above the plot did that at
+		     1.3x text (review of PR #1202). The code-behind sets StreamPlotFloor; see
+		     FitStreamPlotFloor. Before the landscape style below, which must win in landscape. -->
+		<Style Selector="Border.shellRoot.streaming Panel.plotArea">
+			<Setter Property="MinHeight" Value="{DynamicResource StreamPlotFloor}"/>
+		</Style>
 		<!-- Streaming in landscape, the plot fills the screen under the device row (#797 review).
 		     A phone in landscape is about 320 px high under the top bar, so the 360 px floor put
 		     the time axis below the fold. The status and the connect-by-IP row go, the margins
@@ -239,6 +246,18 @@
 		</Style>
 		<Style Selector="TextBlock.status">
 			<Setter Property="Grid.Row" Value="2"/>
+			<Setter Property="Foreground" Value="{DynamicResource TextSecondary}"/>
+		</Style>
+		<!-- The no-data warning (#1152) is amber in portrait too, as in the landscape plot strip and
+		     on the desktop (#1183). While streaming, the status keeps the height of two lines, which
+		     hold the warning on a 320 dp phone at 1.3x text, so the plot card above does not get
+		     shorter when the warning shows and taller when it clears. In a style, not on the
+		     TextBlock: a local Foreground would beat the amber setter. -->
+		<Style Selector="TextBlock.status.stallWarning">
+			<Setter Property="Foreground" Value="{DynamicResource StatusAmber}"/>
+		</Style>
+		<Style Selector="TextBlock.status.streaming">
+			<Setter Property="MinHeight" Value="{DynamicResource MinHeightStatusStreaming}"/>
 		</Style>
 		<Style Selector="views|MobileShellView.short TextBlock.status.noDevice">
 			<Setter Property="Grid.Row" Value="0"/>
@@ -276,6 +295,84 @@
 		<Style Selector="Border.recordOutcome.saved">
 			<Setter Property="BorderBrush" Value="{DynamicResource StatusGreen}"/>
 		</Style>
+
+		<!-- The pills in the plot's bottom strip: REC (#1144), and the recording result during a
+		     landscape stream. Each button is 44 px high for a finger, but only the pill at its bottom
+		     is drawn, so the traces above the pill stay in view. -->
+		<Style Selector="Button.plotPill">
+			<Setter Property="MinHeight" Value="44"/>
+			<Setter Property="MinWidth" Value="44"/>
+			<Setter Property="Background" Value="{DynamicResource Surface}"/>
+			<Setter Property="BorderBrush" Value="{DynamicResource BorderBright}"/>
+			<Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
+			<Setter Property="Template">
+				<ControlTemplate>
+					<Panel Background="Transparent">
+						<Border Name="Pill" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,0,1"
+						        Background="{TemplateBinding Background}"
+						        BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1"
+						        CornerRadius="10" Padding="9,3">
+							<ContentPresenter Content="{TemplateBinding Content}" />
+						</Border>
+					</Panel>
+				</ControlTemplate>
+			</Setter>
+		</Style>
+		<Style Selector="Button.plotPill:pressed">
+			<Setter Property="Opacity" Value="0.7"/>
+		</Style>
+		<Style Selector="Button.plotPill:focus-visible /template/ Border#Pill">
+			<Setter Property="BorderBrush" Value="{DynamicResource TextPrimary}"/>
+		</Style>
+		<!-- REC: neutral while a tap starts a recording, red while it records. -->
+		<Style Selector="Button.recToggle.recording">
+			<Setter Property="BorderBrush" Value="{DynamicResource StatusRed}"/>
+			<Setter Property="Foreground" Value="{DynamicResource StatusRed}"/>
+		</Style>
+		<!-- The recording result while a stream continues (review of PR #1156). In landscape the
+		     banner above the plot took all the height of the traces, so during a landscape stream
+		     the result is a one-line pill beside REC, in the strip under the traces, and the banner
+		     is hidden. A tap on a saved result opens Logged Data and closes the result (#1194); a tap
+		     on any other result closes it, as the banner's X does. The border has the banner's colours. -->
+		<Style Selector="Panel.compactOutcome">
+			<Setter Property="IsVisible" Value="False"/>
+		</Style>
+		<Style Selector="views|MobileShellView.wide Border.shellRoot.streaming Panel.compactOutcome">
+			<Setter Property="IsVisible" Value="True"/>
+		</Style>
+		<Style Selector="views|MobileShellView.wide Border.shellRoot.streaming Panel.recordOutcomeHost">
+			<Setter Property="IsVisible" Value="False"/>
+		</Style>
+		<!-- In portrait the banner stays during a stream, but at most two lines, so that REC stays
+		     on screen at large text. A result saved during the stream has a short text that fits
+		     (#1194), and a tap on it opens Logged Data. -->
+		<Style Selector="Border.shellRoot.streaming TextBlock.recordOutcomeText">
+			<Setter Property="MaxLines" Value="2"/>
+			<Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+		</Style>
+		<!-- The text of the portrait banner, as a tap that opens Logged Data (#1194). No frame: the
+		     banner is the frame. -->
+		<Style Selector="Button.outcomeOpen">
+			<Setter Property="HorizontalAlignment" Value="Stretch"/>
+			<Setter Property="VerticalAlignment" Value="Center"/>
+			<Setter Property="Template">
+				<ControlTemplate>
+					<ContentPresenter Background="Transparent" Content="{TemplateBinding Content}" />
+				</ControlTemplate>
+			</Setter>
+		</Style>
+		<Style Selector="Button.outcomeOpen:pressed">
+			<Setter Property="Opacity" Value="0.7"/>
+		</Style>
+		<Style Selector="Button.outcomePill">
+			<Setter Property="BorderBrush" Value="{DynamicResource StatusAmber}"/>
+		</Style>
+		<Style Selector="Button.outcomePill.saving">
+			<Setter Property="BorderBrush" Value="{DynamicResource BorderBright}"/>
+		</Style>
+		<Style Selector="Button.outcomePill.saved">
+			<Setter Property="BorderBrush" Value="{DynamicResource StatusGreen}"/>
+		</Style>
 	</UserControl.Styles>
 
 	<Panel>
@@ -289,7 +386,7 @@
 		     scroll bar is at its right edge, so the bar is in the margin. As the Border's Padding,
 		     the bar was on the right edge of the device card, the stream button and the channel
 		     card (#984). -->
-		<ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+		<ScrollViewer x:Name="ShellScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
 		              Padding="20,0">
 		<!-- Cap the content column so a wide landscape/tablet window shows a centered
 		     column (like the desktop) instead of edge-to-edge-stretched buttons; more
@@ -307,7 +404,7 @@
 		     screen instead of staying a 360 px strip. When the rows do not fit (a phone, or the
 		     channel picker on a short screen) the * row falls back to the plot's MinHeight and
 		     the page scrolls, which is what the phone did before. -->
-		<Grid MaxWidth="1100" RowDefinitions="Auto,*,Auto">
+		<Grid x:Name="ShellColumn" MaxWidth="1100" RowDefinitions="Auto,*,Auto">
 			<StackPanel Grid.Row="0">
 				<!-- The logo and version only while no device is connected (#796). Connected, the
 				     device bar names what the phone holds, and the plot takes this height. -->
@@ -454,6 +551,7 @@
 				     or why nothing was kept. Stays until the next stream starts, and through a
 				     disconnect, because that is exactly when a user wonders where the data went. The
 				     close button lets the user remove it before then (#984). -->
+				<Panel Classes="recordOutcomeHost">
 				<Border IsVisible="{Binding HasRecordingOutcome}"
 				        Classes="recordOutcome" Classes.saved="{Binding RecordingSaved}"
 				        Classes.saving="{Binding IsSavingRecording}"
@@ -466,10 +564,16 @@
 						        Foreground="{DynamicResource StatusGreen}" IsVisible="{Binding RecordingSaved}" />
 						<i:Icon Grid.Column="0" Value="mdi-alert-circle-outline" FontSize="20" VerticalAlignment="Center"
 						        Foreground="{DynamicResource StatusAmber}" IsVisible="{Binding ShowRecordingWarning}" />
-						<TextBlock Grid.Column="1" Text="{Binding RecordingOutcome}" TextWrapping="Wrap"
-						           VerticalAlignment="Center"
-						           FontSize="{DynamicResource FontSizeLabel}"
-						           Foreground="{DynamicResource TextPrimary}" />
+						<!-- A saved result is a tap that opens Logged Data, IN THIS APP, where the session is
+						     (#1194). Any other result is only text. -->
+						<Button Grid.Column="1" Classes="outcomeOpen" IsEnabled="{Binding RecordingSaved}"
+						        Click="OnRecordingOutcomeTapped"
+						        AutomationProperties.Name="{Binding RecordingOutcome}"
+						        AutomationProperties.HelpText="Tap to open Logged Data">
+							<TextBlock Classes="recordOutcomeText" Text="{Binding RecordingOutcome}" TextWrapping="Wrap"
+							           FontSize="{DynamicResource FontSizeLabel}"
+							           Foreground="{DynamicResource TextPrimary}" />
+						</Button>
 						<!-- A 44 px touch target. The negative margin keeps a one-line banner as high as
 						     its text, and puts the X in the corner. Not while the save is confirmed: the
 						     result replaces "Saving the recording…" a moment later, and would bring a
@@ -484,6 +588,7 @@
 						</Button>
 					</Grid>
 				</Border>
+				</Panel>
 
 				<!-- Channel + sample-rate picker: shown once connected, before streaming. Disabled
 				     while the device starts (#887): a change then would race the start. -->
@@ -566,19 +671,47 @@
 
 			<!-- Keep the Live Graph placeholder (#10) unless a short screen needs its
 			     space for discovery (#1049). The live plot always shows while streaming. -->
-			<Panel Grid.Row="1" Classes="plotArea" Classes.noDevice="{Binding !IsConnected}">
+			<Panel x:Name="PlotArea" Grid.Row="1" Classes="plotArea" Classes.noDevice="{Binding !IsConnected}">
 				<!-- The plot draws its own text, so it takes the sizes from the tokens that follow the
 				     Android font size (#865). -->
 				<views:LivePlot x:Name="Plot" IsVisible="{Binding IsStreaming}"
 				                LegendFontSize="{DynamicResource FontSizeCaption}"
 				                AxisFontSize="{DynamicResource FontSizeFootnote}" />
-				<!-- REC badge (#597), at the right of the plot's bottom strip, beside the sample
-				     count. The legend strip is along the top, and nothing covers the traces (#796). -->
-				<Border x:Name="RecBadge" IsVisible="{Binding ShowRecordingIndicator}"
-				        HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,4,1"
-				        Background="{DynamicResource Surface}"
-				        BorderBrush="{DynamicResource StatusRed}" BorderThickness="1"
-				        CornerRadius="10" Padding="9,3">
+				<!-- REC (#597), at the right of the plot's bottom strip, beside the sample count. The
+				     legend strip is along the top, and nothing covers the traces (#796). During a stream
+				     it is a button (#1144): a tap records the running stream from that moment, and a tap
+				     during the recording ends it and keeps the stream. Red with the elapsed time while it
+				     records. -->
+				<!-- RecRow: MobileShellView.RedrawPlot measures the whole row, so that the no-data warning
+				     in the strip ends before the result pill and REC (#1152, review of PR #1156). -->
+				<StackPanel x:Name="RecRow" Orientation="Horizontal" Spacing="6"
+				            HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,4,0">
+				<Panel Classes="compactOutcome">
+					<Button Classes="plotPill outcomePill"
+					        Classes.saved="{Binding RecordingSaved}" Classes.saving="{Binding IsSavingRecording}"
+					        IsVisible="{Binding HasRecordingOutcome}" MaxWidth="240"
+					        Click="OnRecordingOutcomeTapped"
+					        AutomationProperties.Name="{Binding RecordingOutcome}"
+					        AutomationProperties.HelpText="Tap to open Logged Data when the recording is saved, or to close the message">
+						<!-- A Grid, not a StackPanel: a StackPanel gives the text unlimited width, and a long
+						     result was cut at the pill's edge with no ellipsis. -->
+						<Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+							<i:Icon Value="mdi-progress-upload" FontSize="14" VerticalAlignment="Center"
+							        Foreground="{DynamicResource TextSecondary}" IsVisible="{Binding IsSavingRecording}" />
+							<i:Icon Value="mdi-check-circle" FontSize="14" VerticalAlignment="Center"
+							        Foreground="{DynamicResource StatusGreen}" IsVisible="{Binding RecordingSaved}" />
+							<i:Icon Value="mdi-alert-circle-outline" FontSize="14" VerticalAlignment="Center"
+							        Foreground="{DynamicResource StatusAmber}" IsVisible="{Binding ShowRecordingWarning}" />
+							<TextBlock Grid.Column="1" Text="{Binding RecordingOutcome}"
+							           TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" VerticalAlignment="Center"
+							           FontSize="{DynamicResource FontSizeSmall}" />
+						</Grid>
+					</Button>
+				</Panel>
+				<Button Classes="plotPill recToggle" Classes.recording="{Binding ShowRecordingIndicator}"
+				        IsVisible="{Binding ShowRecordToggle}"
+				        Command="{Binding ToggleRecordingCommand}"
+				        AutomationProperties.Name="{Binding RecordToggleName}">
 					<StackPanel Orientation="Horizontal" Spacing="6">
 						<!-- The dot pulses from the view's render timer, not from an animation: an infinite
 						     animation drew the whole screen on every display refresh, ~75 fps (#1017). -->
@@ -586,16 +719,29 @@
 						         Width="8" Height="8" VerticalAlignment="Center"
 						         Fill="{DynamicResource StatusRed}" />
 						<TextBlock Text="REC" VerticalAlignment="Center"
-						           FontSize="{DynamicResource FontSizeSmall}" FontWeight="Bold"
-						           Foreground="{DynamicResource StatusRed}" />
+						           FontSize="{DynamicResource FontSizeSmall}" FontWeight="Bold" />
+						<!-- Monospace digits, so the pill does not change width on each second. -->
+						<TextBlock Text="{Binding RecordingElapsed}" IsVisible="{Binding ShowRecordingIndicator}"
+						           VerticalAlignment="Center" FontFamily="{DynamicResource MonoFontFamily}"
+						           FontSize="{DynamicResource FontSizeSmall}" />
 					</StackPanel>
-				</Border>
-				<!-- The footer is hidden in landscape. Keep the wait visible over the empty plot. -->
+				</Button>
+				</StackPanel>
+				<!-- The footer is hidden in landscape. Keep the wait visible over the empty plot. The
+				     no-data warning shows under it in amber when the wait is long: the status line is
+				     hidden while the recording waits (review of PR #1191). -->
 				<Border IsVisible="{Binding IsWaitingForFirstSample}"
 				        Background="{DynamicResource SurfaceRaised}" CornerRadius="12">
-					<TextBlock Text="Waiting for the first sample…" TextWrapping="Wrap" TextAlignment="Center"
-					           Foreground="{DynamicResource TextPrimary}" FontSize="{DynamicResource FontSizeBody}"
-					           HorizontalAlignment="Center" VerticalAlignment="Center" />
+					<StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8" Margin="16,0">
+						<TextBlock Text="Waiting for the first sample…" TextWrapping="Wrap" TextAlignment="Center"
+						           Foreground="{DynamicResource TextPrimary}" FontSize="{DynamicResource FontSizeBody}"
+						           HorizontalAlignment="Center" />
+						<TextBlock Classes="waitingStallWarning" Text="{Binding StallWarning}"
+						           IsVisible="{Binding StallWarning, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+						           TextWrapping="Wrap" TextAlignment="Center"
+						           Foreground="{DynamicResource StatusAmber}" FontSize="{DynamicResource FontSizeLabel}"
+						           HorizontalAlignment="Center" />
+					</StackPanel>
 				</Border>
 				<Border IsVisible="{Binding !IsStreaming}"
 				        Background="{DynamicResource SurfaceRaised}"
@@ -695,10 +841,11 @@
 				<!-- Under the IP row on tall screens (#783), next to Scan on short screens (#1049). -->
 				<TextBlock Text="{Binding Status}"
 				           Classes="status" Classes.noDevice="{Binding !IsConnected}"
+				           Classes.streaming="{Binding IsStreaming}"
+				           Classes.stallWarning="{Binding StatusIsStallWarning}"
 				           TextWrapping="Wrap" LineHeight="{DynamicResource LineHeightLabel}"
 				           FontSize="{DynamicResource FontSizeLabel}"
-				           IsVisible="{Binding !IsWaitingForFirstSample}"
-				           Foreground="{DynamicResource TextSecondary}" />
+				           IsVisible="{Binding !IsWaitingForFirstSample}" />
 
 				<!-- Experimental USB (OTG) connect — shown only on Android (a
 				     USB-host connector is registered). Connects the attached DAQiFi

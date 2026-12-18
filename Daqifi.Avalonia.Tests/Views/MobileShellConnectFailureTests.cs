@@ -132,9 +132,10 @@ public sealed class MobileShellConnectFailureTests : IDisposable
     }
 
     [Fact]
-    public void An_unknown_error_falls_back_to_its_message_and_no_error_to_a_plain_reason()
+    public void An_unknown_error_and_no_error_both_get_a_plain_reason()
     {
-        Assert.Equal("Something odd", MobileShellViewModel.DescribeConnectFailure(new InvalidOperationException("Something odd")));
+        // Never the exception's own text, which is written for a developer (#1177).
+        Assert.Equal("an unexpected error occurred", MobileShellViewModel.DescribeConnectFailure(new InvalidOperationException("Something odd")));
         Assert.Equal("no connection was made", MobileShellViewModel.DescribeConnectFailure(null));
     }
 
