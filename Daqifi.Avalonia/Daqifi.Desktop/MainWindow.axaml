@@ -200,7 +200,7 @@
             <Setter Property="Padding" Value="10,6"/>
         </Style>
         <!-- Top-bar labels (#618): capitals in the caption style the rest of the shell
-             uses for its own labels (LOGGING OFF, IMPORT SD LOG, + ADD DEVICE), not
+             uses for its own labels (LOGGING OFF, IMPORT FILE, + ADD DEVICE), not
              lower case. -->
         <Style Selector="TextBlock.windowCommandLabel">
             <Setter Property="Margin" Value="6,0,0,0"/>
