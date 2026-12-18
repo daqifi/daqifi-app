@@ -16,7 +16,9 @@ namespace Daqifi.Avalonia.Tests.Exporter;
 /// <para>
 /// The expected files in <c>Fixtures/export-golden/</c> were written by the sample source as it was
 /// BEFORE the export throughput change (main at 0147f213), from the session seeded below. They are
-/// the oracle: regenerate them only for a change that is meant to alter the CSV.
+/// the oracle: regenerate them only for a change that is meant to alter the CSV. The relative and
+/// averaged files were regenerated once for Daqifi.Core 2.2.0, which writes relative time to 100 ns
+/// (daqifi-core#1181) and counts an averaging window in timestamps (daqifi-core#1183).
 /// </para>
 ///
 /// <para>

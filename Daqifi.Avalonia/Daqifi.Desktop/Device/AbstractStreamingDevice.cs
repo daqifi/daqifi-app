@@ -2322,6 +2322,10 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         return files.Select(file => new SdCardFile
             {
                 FileName = file.FileName,
+                // The path the device opens the file by. Core 2.2.0 keeps the bucket folder in it
+                // (daqifi-core#1185); the bare name alone is "File name not found" for a file in
+                // P001/ (#1085), and is ambiguous when two folders hold it.
+                RelativePath = file.RelativePath,
                 CreatedDate = file.CreatedDate ?? DateTime.MinValue,
                 // Carried through, not dropped: a zero-byte log is the one file on a card that
                 // cannot import, and without the size the list gave no sign of which one that was
@@ -2375,12 +2379,12 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             if (target == DeviceMode.StreamToApp && IsStreaming) return;
             if (_startingCapture != null)
             {
-                throw new InvalidOperationException("The device is already starting a recording or stream.");
+                throw new CaptureStartBlockedException("The device is already starting a recording or stream. Try again.");
             }
 
             if (Volatile.Read(ref _sdOperationsInFlight) != 0)
             {
-                throw new InvalidOperationException("Wait for the SD card operation to finish, then try again.");
+                throw new CaptureStartBlockedException("Wait for the SD card operation to finish, then try again.");
             }
 
             _startingCapture = target;

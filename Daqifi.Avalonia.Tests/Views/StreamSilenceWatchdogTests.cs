@@ -19,12 +19,57 @@ public sealed class StreamSilenceWatchdogTests
     private const int WindowMs = 8_000;
     private const int BackstopMs = 1_000;
 
+    /// <summary>A stream rate at which the window is <see cref="StreamSilenceWatchdog.Window"/>.</summary>
+    private const int RateHz = 100;
+
     [Fact]
     public void The_window_and_backstop_are_the_documented_values()
     {
         Assert.Equal(TimeSpan.FromMilliseconds(WindowMs), StreamSilenceWatchdog.Window);
         Assert.Equal(TimeSpan.FromMilliseconds(BackstopMs), StreamSilenceWatchdog.BackstopInterval);
         Assert.Equal(TimeSpan.FromMilliseconds(WindowMs / 2), StreamSilenceWatchdog.PauseGap);
+    }
+
+    /// <summary>
+    /// Issue #1183: at 1 or 2 Hz the no-data warning comes after 20 or 10 s, so the window is the
+    /// warning time plus a lead, and the warning shows before the trip at every rate. At 4 Hz or
+    /// more the window stays at 8 s.
+    /// </summary>
+    [Theory]
+    [InlineData(1, 23_000)]
+    [InlineData(2, 13_000)]
+    [InlineData(3, 9_666)]
+    [InlineData(4, WindowMs)]
+    [InlineData(100, WindowMs)]
+    [InlineData(0, WindowMs)]
+    public void The_window_is_longer_than_the_no_data_warning_at_every_rate(int rateHz, int windowMs)
+    {
+        var window = StreamSilenceWatchdog.WindowFor(rateHz);
+        Assert.Equal(windowMs, (int)window.TotalMilliseconds);
+        Assert.True(window >= Daqifi.Desktop.Device.StreamStallWatch.WarnAfter(rateHz) + StreamSilenceWatchdog.WarningLead);
+    }
+
+    /// <summary>
+    /// Issue #1183, through <see cref="StreamSilenceWatchdog.Poll"/>: a silent stream at 1 Hz does
+    /// not trip at 8 s, and trips at the window for its rate.
+    /// </summary>
+    [Fact]
+    public void A_silent_stream_at_one_hertz_trips_at_its_own_window_not_at_eight_seconds()
+    {
+        var clock = new ManualClock();
+        using var watchdog = new StreamSilenceWatchdog(clock);
+        watchdog.Start(() => { });
+        Assert.Equal(TimeSpan.FromSeconds(23), StreamSilenceWatchdog.WindowFor(1));
+
+        for (var second = 1; second < 23; second++)
+        {
+            clock.Advance(TimeSpan.FromSeconds(1));
+            Assert.False(watchdog.Poll(true, 1, out _), $"Tripped after {second} s at 1 Hz.");
+        }
+
+        clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.True(watchdog.Poll(true, 1, out var silentFor));
+        Assert.Equal(TimeSpan.FromSeconds(23), silentFor);
     }
 
     /// <summary>
@@ -38,10 +83,10 @@ public sealed class StreamSilenceWatchdogTests
         var clock = new ManualClock();
         using var watchdog = new StreamSilenceWatchdog(clock);
         var dead = false;
-        watchdog.Start(() => dead |= watchdog.Poll(true, out _));
+        watchdog.Start(() => dead |= watchdog.Poll(true, RateHz, out _));
         clock.Advance(TimeSpan.FromMilliseconds(500));
         watchdog.SampleArrived();
-        Assert.False(watchdog.Poll(true, out _));
+        Assert.False(watchdog.Poll(true, RateHz, out _));
 
         clock.Advance(TimeSpan.FromSeconds(30));
         clock.FireTimers();   // the backstop runs first on return
@@ -51,7 +96,7 @@ public sealed class StreamSilenceWatchdogTests
 
         clock.Advance(TimeSpan.FromMilliseconds(500));
         watchdog.SampleArrived();   // the samples that waited in the socket
-        Assert.False(watchdog.Poll(true, out var silentFor));
+        Assert.False(watchdog.Poll(true, RateHz, out var silentFor));
         Assert.Equal(TimeSpan.Zero, silentFor);
         Assert.False(watchdog.IsSilentSincePause);
     }
@@ -68,7 +113,7 @@ public sealed class StreamSilenceWatchdogTests
 
         clock.Advance(TimeSpan.FromSeconds(30));
 
-        Assert.False(watchdog.Poll(true, out var silentFor), "The time the app was suspended counted as silence.");
+        Assert.False(watchdog.Poll(true, RateHz, out var silentFor), "The time the app was suspended counted as silence.");
         Assert.Equal(TimeSpan.Zero, silentFor);
         Assert.True(watchdog.IsSilentSincePause);
     }
@@ -84,13 +129,13 @@ public sealed class StreamSilenceWatchdogTests
         using var watchdog = new StreamSilenceWatchdog(clock);
         watchdog.Start(() => { });
         clock.Advance(TimeSpan.FromSeconds(30));
-        Assert.False(watchdog.Poll(true, out _));
+        Assert.False(watchdog.Poll(true, RateHz, out _));
 
         Run(clock, TimeSpan.FromMilliseconds(WindowMs - 1));
-        Assert.False(watchdog.Poll(true, out _));
+        Assert.False(watchdog.Poll(true, RateHz, out _));
         clock.Advance(TimeSpan.FromMilliseconds(1));
 
-        Assert.True(watchdog.Poll(true, out var silentFor));
+        Assert.True(watchdog.Poll(true, RateHz, out var silentFor));
         Assert.Equal(StreamSilenceWatchdog.Window, silentFor);
         Assert.True(watchdog.IsSilentSincePause);
     }
@@ -114,7 +159,7 @@ public sealed class StreamSilenceWatchdogTests
             clock.FireTimers();
         }
 
-        Assert.True(watchdog.Poll(true, out var silentFor));
+        Assert.True(watchdog.Poll(true, RateHz, out var silentFor));
         Assert.Equal(TimeSpan.FromSeconds(9), silentFor);
         Assert.False(watchdog.IsSilentSincePause);
     }
@@ -140,7 +185,7 @@ public sealed class StreamSilenceWatchdogTests
         });
         Assert.True(clock.Held.Wait(TimeSpan.FromSeconds(10)), "Arrangement: the tick never reached the clock.");
 
-        var poll = Task.Run(() => (Dead: watchdog.Poll(true, out var silentFor), SilentFor: silentFor));
+        var poll = Task.Run(() => (Dead: watchdog.Poll(true, RateHz, out var silentFor), SilentFor: silentFor));
         // A poll that does not wait for the tick has finished by now. One that waits is held.
         await Task.WhenAny(poll, Task.Delay(TimeSpan.FromMilliseconds(200)));
         clock.Release.Set();
@@ -160,7 +205,7 @@ public sealed class StreamSilenceWatchdogTests
         using var watchdog = new StreamSilenceWatchdog(clock);
         watchdog.Start(() => { });
         clock.Advance(TimeSpan.FromSeconds(30));
-        watchdog.Poll(true, out _);
+        watchdog.Poll(true, RateHz, out _);
         Assert.True(watchdog.IsSilentSincePause);
 
         watchdog.Stop();
@@ -254,15 +299,15 @@ public sealed class StreamSilenceWatchdogTests
         using var watchdog = new StreamSilenceWatchdog(clock);
         watchdog.Start(() => { });
         Run(clock, TimeSpan.FromMilliseconds(WindowMs - 1));
-        Assert.False(watchdog.Poll(true, out _));
+        Assert.False(watchdog.Poll(true, RateHz, out _));
 
         watchdog.Stop();
         watchdog.Start(() => { });
 
         Run(clock, TimeSpan.FromMilliseconds(WindowMs - 1));
-        Assert.False(watchdog.Poll(true, out _), "The previous stream's silence carried over into the restart.");
+        Assert.False(watchdog.Poll(true, RateHz, out _), "The previous stream's silence carried over into the restart.");
         clock.Advance(TimeSpan.FromMilliseconds(1));
-        Assert.True(watchdog.Poll(true, out var silentFor));
+        Assert.True(watchdog.Poll(true, RateHz, out var silentFor));
         Assert.Equal(StreamSilenceWatchdog.Window, silentFor);
     }
 
@@ -277,16 +322,16 @@ public sealed class StreamSilenceWatchdogTests
         using var watchdog = new StreamSilenceWatchdog(clock);
         watchdog.Start(() => { });
         clock.Advance(TimeSpan.FromSeconds(3));
-        Assert.False(watchdog.Poll(false, out _));
+        Assert.False(watchdog.Poll(false, RateHz, out _));
         watchdog.Stop();
 
         clock.Advance(TimeSpan.FromSeconds(30));
         watchdog.Start(() => { });
         Run(clock, TimeSpan.FromMilliseconds(WindowMs - 1));
 
-        Assert.False(watchdog.Poll(true, out _));
+        Assert.False(watchdog.Poll(true, RateHz, out _));
         clock.Advance(TimeSpan.FromMilliseconds(1));
-        Assert.True(watchdog.Poll(true, out _));
+        Assert.True(watchdog.Poll(true, RateHz, out _));
     }
 
     /// <summary>
@@ -334,7 +379,7 @@ public sealed class StreamSilenceWatchdogTests
         clock.Advance(TimeSpan.FromMilliseconds(1));
         Assert.True(watchdog.IsPollOverdue);
 
-        watchdog.Poll(true, out _);
+        watchdog.Poll(true, RateHz, out _);
         Assert.False(watchdog.IsPollOverdue);
         clock.Advance(TimeSpan.FromMilliseconds(BackstopMs));
         Assert.True(watchdog.IsPollOverdue);
@@ -425,7 +470,7 @@ public sealed class StreamSilenceWatchdogTests
             activeAtLastPoll = active;
             lastPollMs = nowMs;
 
-            var dead = watchdog.Poll(active, out var silentFor);
+            var dead = watchdog.Poll(active, RateHz, out var silentFor);
             judge(nowMs, lastArrivalMs, freshWindowFromMs, dead, silentFor);
             if (dead) { tripMs = nowMs; }
         }

@@ -55,6 +55,20 @@ public class TouchPlotControllerTests
     }
 
     [Fact]
+    public void A_finger_that_moves_past_the_slop_hides_the_value()
+    {
+        var view = new FakePlotView(new TouchPlotController());
+        var onLine = view.Series.Transform(view.Series.Points[3000]);
+        var away = onLine + new ScreenVector(TouchPlotController.TouchSlop * 3, 0);
+
+        view.Controller.HandleTouchStarted(view, FakePlotView.Still(onLine));
+        Assert.True(view.TrackerVisible);
+        view.Controller.HandleTouchDelta(view, new OxyTouchEventArgs([away], [onLine]));
+
+        Assert.False(view.TrackerVisible);
+    }
+
+    [Fact]
     public void A_pinch_out_zooms_into_the_time_axis()
     {
         var view = new FakePlotView(new TouchPlotController());
@@ -78,6 +92,70 @@ public class TouchPlotControllerTests
         Assert.True(view.TrackerVisible);
 
         view.Controller.HandleTouchCompleted(view, FakePlotView.Still(onLine));
+        Assert.False(view.TrackerVisible);
+    }
+
+    /// <summary>
+    /// Issue #1193: the ADC values are steps, so a dense trace is rows of samples with gaps between
+    /// them. A finger in a gap is on the line but more than 20 px from every sample, and the stock
+    /// tracker then showed a point between two samples (<c>0:55.0079999</c>, a value the device did
+    /// not record). Here the samples change between two steps 650 px apart, and the finger is between.
+    /// </summary>
+    [Fact]
+    public void A_touch_between_two_value_steps_shows_a_recorded_sample()
+    {
+        var view = new FakePlotView(new TouchPlotController(), i => i % 2);
+        var between = view.Center();
+
+        view.Controller.HandleTouchStarted(view, FakePlotView.Still(between));
+
+        var hit = Assert.IsType<TrackerHitResult>(view.Tracker);
+        Assert.Contains(hit.DataPoint, view.Series.Points);
+        Assert.Equal(view.Series.Transform(hit.DataPoint), hit.Position);
+        // The text the box shows: the sample's own time to the millisecond, and its value.
+        Assert.Matches(@"^AI0\nElapsed time: 0:\d\d\.\d\d0\n.*: [01]$", hit.Text);
+    }
+
+    [Fact]
+    public void A_touch_far_from_every_line_shows_no_value()
+    {
+        // One flat line along the bottom of the value range.
+        var view = new FakePlotView(new TouchPlotController(), i => i == 0 ? 1 : 0);
+        var farAbove = new ScreenPoint(view.Center().X, view.Series.Transform(new DataPoint(0, 0.5)).Y);
+
+        view.Controller.HandleTouchStarted(view, FakePlotView.Still(farAbove));
+
+        Assert.False(view.TrackerVisible);
+    }
+
+    /// <summary>
+    /// Zoomed in between two samples, the line shows but no sample does. The box must not point at a
+    /// sample off the plot, and must not show a point between the two.
+    /// </summary>
+    [Fact]
+    public void A_zoom_between_two_samples_shows_no_value()
+    {
+        var view = new FakePlotView(new TouchPlotController(), i => i % 2);
+        view.TimeAxis.Zoom(15, 15.5);
+        view.Render();
+        var onLine = view.Series.Transform(new DataPoint(15.25, 0.475));
+        Assert.True(view.ActualModel.PlotArea.Contains(onLine.X, onLine.Y));
+
+        view.Controller.HandleTouchStarted(view, FakePlotView.Still(onLine));
+
+        Assert.False(view.TrackerVisible);
+    }
+
+    [Fact]
+    public void A_touch_beside_the_plot_area_shows_no_value()
+    {
+        var view = new FakePlotView(new TouchPlotController());
+        var area = view.ActualModel.PlotArea;
+        var firstSample = view.Series.Transform(view.Series.Points[0]);
+        var besideIt = new ScreenPoint(area.Left - 5, firstSample.Y);
+
+        view.Controller.HandleTouchStarted(view, FakePlotView.Still(besideIt));
+
         Assert.False(view.TrackerVisible);
     }
 
@@ -320,24 +398,31 @@ public class TouchPlotControllerTests
     {
         private const double Width = 400, Height = 700;
 
-        public FakePlotView(IPlotController controller)
+        /// <param name="controller">The controller under test.</param>
+        /// <param name="value">The value of sample <c>i</c>; a sine wave when null.</param>
+        public FakePlotView(IPlotController controller, Func<int, double>? value = null)
         {
             Controller = controller;
             ActualModel = new PlotModelFactory().CreateMainPlotModel();
+            // The phone viewer's tracker text: the channel, the time and the value (#1129).
             Series = new LineSeries
             {
+                Title = "AI0",
                 XAxisKey = PlotModelFactory.TIME_AXIS_KEY,
                 YAxisKey = PlotModelFactory.ANALOG_AXIS_KEY,
+                TrackerFormatString = PlotModelFactory.TrackerFormat("AI0", null),
             };
+            value ??= i => Math.Sin(i / 100.0);
             // 60 s at 100 Hz, as in the issue's seeded session (time in ms).
-            for (var i = 0; i < 6000; i++) { Series.Points.Add(new DataPoint(i * 10, Math.Sin(i / 100.0))); }
+            for (var i = 0; i < 6000; i++) { Series.Points.Add(new DataPoint(i * 10, value(i))); }
             ActualModel.Series.Add(Series);
             Render();
         }
 
         public IPlotController Controller { get; }
         public LineSeries Series { get; }
-        public bool TrackerVisible { get; private set; }
+        public TrackerHitResult? Tracker { get; private set; }
+        public bool TrackerVisible => Tracker is not null;
 
         public PlotModel ActualModel { get; }
         Model IView.ActualModel => ActualModel;
@@ -385,8 +470,8 @@ public class TouchPlotControllerTests
             Render();
         }
 
-        public void HideTracker() => TrackerVisible = false;
-        public void ShowTracker(TrackerHitResult trackerHitResult) => TrackerVisible = true;
+        public void HideTracker() => Tracker = null;
+        public void ShowTracker(TrackerHitResult trackerHitResult) => Tracker = trackerHitResult;
         public void InvalidatePlot(bool updateData = true) { }
         public void SetClipboardText(string text) { }
         public void SetCursorType(CursorType cursorType) { }

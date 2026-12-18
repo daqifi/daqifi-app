@@ -6,8 +6,8 @@ namespace Daqifi.Avalonia.Views;
 
 /// <summary>
 /// The plot controller for a plot that the user moves with a finger (issue #1129): a one-finger drag
-/// pans, a pinch zooms, and a touch on a line shows its value until the finger moves more than
-/// <see cref="TouchSlop"/>. On the phone, a drag or a pinch cannot move the data out of view
+/// pans, a pinch zooms, and a touch on a line shows the nearest recorded sample until the finger moves
+/// more than <see cref="TouchSlop"/>. On the phone, a drag or a pinch cannot move the data out of view
 /// (<see cref="KeepDataInView"/>). The mouse, wheel and key bindings are the stock
 /// <see cref="PlotController"/> bindings, so the desktop Live Graph and Logged Data plots (#1174)
 /// keep their mouse gestures and get the touch gestures of a Windows touch screen.
@@ -18,7 +18,11 @@ namespace Daqifi.Avalonia.Views;
 /// first (<see cref="PlotCommands.PanZoomByTouch"/>). The tracker manipulator of the second binding
 /// turns off <c>SetHandledForPanOrZoom</c>, and <see cref="TouchManipulator.Started"/> enables pan and
 /// zoom only when that flag is on. So every drag and pinch did nothing. This controller binds the touch
-/// gesture to a tracker manipulator that keeps the flag on.
+/// gesture to a manipulator that keeps the flag on.
+/// <para>The stock touch tracker also gives a point between two samples when no sample is within 20 px
+/// of the finger (issue #1193). The ADC values are steps, so on a dense trace the samples are rows
+/// with gaps between them, and a finger in a gap read <c>0:55.0079999</c> and a value that the device
+/// did not record. This manipulator always shows the nearest sample (<see cref="ShowNearestSample"/>).</para>
 /// </remarks>
 // Downstream-only: upstream (WPF) has no touch plot.
 public sealed class TouchPlotController : PlotController
@@ -106,7 +110,37 @@ public sealed class TouchPlotController : PlotController
         return Math.Clamp(min, Math.Min(low, other), Math.Max(low, other));
     }
 
-    private sealed class PanZoomTrackerManipulator : TouchTrackerManipulator
+    /// <summary>
+    /// How near (device-independent pixels) to a line a touch must be to show a value: the stock
+    /// touch tracker's distance.
+    /// </summary>
+    internal const double TrackerFiresDistance = 20;
+
+    /// <summary>
+    /// Shows the recorded sample nearest to <paramref name="position"/>, on the line nearest to it
+    /// (issue #1193). Shows nothing when the touch is not on the plot area, no line is within
+    /// <see cref="TrackerFiresDistance"/>, or the nearest sample is out of view (a zoom between two
+    /// samples). Never a point between two samples.
+    /// </summary>
+    internal static void ShowNearestSample(IPlotView view, ScreenPoint position)
+    {
+        var model = view.ActualModel;
+        if (model is null || !model.PlotArea.Contains(position.X, position.Y)) { return; }
+
+        var hit = model.GetSeriesFromPoint(position, TrackerFiresDistance)?.GetNearestPoint(position, interpolate: false);
+        if (hit is null || !model.PlotArea.Contains(hit.Position.X, hit.Position.Y)) { return; }
+
+        hit.PlotModel = model;
+        view.ShowTracker(hit);
+        model.RaiseTrackerChanged(hit);
+    }
+
+    /// <summary>
+    /// The touch manipulator: pan and zoom (<see cref="TouchManipulator"/>), and the nearest sample
+    /// at touch-down. It does what <see cref="TouchTrackerManipulator"/> does, but that type has no way
+    /// to stop the point between two samples.
+    /// </summary>
+    private sealed class PanZoomTrackerManipulator : TouchManipulator
     {
         private readonly bool _keepDataInView;
         private ScreenPoint _start;
@@ -115,13 +149,13 @@ public sealed class TouchPlotController : PlotController
         public PanZoomTrackerManipulator(IPlotView view, bool keepDataInView) : base(view)
         {
             _keepDataInView = keepDataInView;
-            SetHandledForPanOrZoom = true;
         }
 
         public override void Started(OxyTouchEventArgs e)
         {
             _start = e.Position;
             base.Started(e);
+            ShowNearestSample(PlotView, e.Position);
         }
 
         public override void Delta(OxyTouchEventArgs e)
@@ -142,10 +176,18 @@ public sealed class TouchPlotController : PlotController
             }
 
             base.Delta(e);
+            PlotView.HideTracker();
             if (!_keepDataInView) { return; }
 
             KeepDataInView(XAxis);
             KeepDataInView(YAxis);
+        }
+
+        public override void Completed(OxyTouchEventArgs e)
+        {
+            base.Completed(e);
+            PlotView.HideTracker();
+            PlotView.ActualModel?.RaiseTrackerChanged(null);
         }
     }
 }
