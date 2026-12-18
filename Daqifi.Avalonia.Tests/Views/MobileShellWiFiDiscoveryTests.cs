@@ -417,7 +417,8 @@ public sealed class MobileShellWiFiDiscoveryTests : IDisposable
         _shell.ScanCommand.Execute(null);
 
         Assert.True(WaitUntil(() => { lock (_uiGate) { return !_shell.IsScanning; } }), "The sweep did not end.");
-        lock (_uiGate) { Assert.Equal("Scan failed: no socket", _shell.Status); }
+        // In plain words, never the exception's own text (#1177).
+        lock (_uiGate) { Assert.Equal($"Scan failed. {MobileShellViewModel.UnexpectedFailure}", _shell.Status); }
         Assert.True(WaitUntil(() => _scope.Disposed == _scope.Entered), "The faulted sweep left its scope held.");
     }
 
