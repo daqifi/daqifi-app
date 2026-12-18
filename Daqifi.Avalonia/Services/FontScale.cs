@@ -4,10 +4,11 @@ using Avalonia.Controls;
 namespace Daqifi.Avalonia.Services;
 
 /// <summary>
-/// Scales the app's type ramp by the phone's system font size (#865).
+/// Scales the app's type ramp by the phone's system font size: the Android font size (#865) and
+/// the iOS text size, Dynamic Type (#1120).
 /// </summary>
 /// <remarks>
-/// Avalonia does not apply Android's font scale by itself, so the views drew every size at
+/// Avalonia does not apply the phone's text size by itself, so the views drew every size at
 /// 1.0 whatever the user picked in Settings. The views read the ramp through
 /// <c>DynamicResource</c>, so writing scaled values over the tokens at the application level
 /// resizes the text in place, with no view rebuilt and no state lost.
@@ -54,6 +55,18 @@ public static class FontScale
     /// </summary>
     public static double Clamp(double systemScale) =>
         double.IsFinite(systemScale) ? Math.Clamp(systemScale, Min, Max) : Min;
+
+    /// <summary>
+    /// The point size of iOS body text at the default text size ("Large").
+    /// </summary>
+    public const double IosDefaultBodySize = 17;
+
+    /// <summary>
+    /// The scale for an iOS text size, from the body text size that UIKit gives for it. iOS has
+    /// no single font scale, so the body text ratio is the scale: 19 pt ("Extra Large") gives
+    /// about 1.12. The result is not clamped; <see cref="Apply"/> clamps it.
+    /// </summary>
+    public static double FromIosBodySize(double bodyPointSize) => bodyPointSize / IosDefaultBodySize;
 
     /// <summary>
     /// The designed line pitch of wrapped <c>FontSizeLabel</c> text, the <c>LineHeightLabel</c>

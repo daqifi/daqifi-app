@@ -279,6 +279,11 @@ public class DeviceLogsViewBindingTests
     // #334: the row's CSV button, in the IMPORT button's scopes.
     [InlineData("ExportSdCardFileToCsvButton", "CommandParameter", "{Binding}")]
     [InlineData("ExportSdCardFileToCsvButton", "Command", "{Binding $parent[DataGrid].DataContext.ExportFileToCsvCommand}")]
+    // #1119: DEVICE BUSY's way out is the window's run, and only while one runs: from idle the
+    // same command starts a stream.
+    [InlineData("DeviceLogsBusyStopButton", "Command", "{Binding $parent[Window].((vm:DaqifiViewModel)DataContext).ToggleStreamCommand}")]
+    [InlineData("DeviceLogsBusyStopButton", "IsEnabled", "{Binding $parent[Window].((vm:DaqifiViewModel)DataContext).CanToggleLogging}")]
+    [InlineData("DeviceLogsBusyStopButton", "IsVisible", "{Binding $parent[Window].((vm:DaqifiViewModel)DataContext).IsLogging}")]
     public void The_bindings_feed_the_attributes_they_are_supposed_to(
         string automationId, string attribute, string binding) =>
         Assert.Equal(binding, ElementWithAutomationId(Root(), automationId).Attribute(attribute)?.Value);
@@ -354,9 +359,14 @@ public class DeviceLogsViewBindingTests
     /// CONNECTED state a CONNECT A DEVICE button whose command is the window's (cast to
     /// <c>DaqifiViewModel</c>, which the compiler checks).
     /// </para>
+    ///
+    /// <para>
+    /// 49 since issue #1119 gave the DEVICE BUSY state a stop button: the window's command, its
+    /// enable and visibility gates (all cast to <c>DaqifiViewModel</c>), and its label.
+    /// </para>
     /// </summary>
     [Fact]
-    public void All_forty_five_bindings_are_compile_checked()
+    public void All_forty_nine_bindings_are_compile_checked()
     {
         var root = Root();
         var attributeBindings = root.DescendantsAndSelf()
@@ -364,14 +374,14 @@ public class DeviceLogsViewBindingTests
             .Count(attribute => attribute.Value.TrimStart().StartsWith("{Binding", StringComparison.Ordinal));
         var elementBindings = root.Descendants().Count(element => element.Name.LocalName == "Binding");
 
-        Assert.Equal(45, attributeBindings + elementBindings);
+        Assert.Equal(49, attributeBindings + elementBindings);
     }
 
     /// <summary>
     /// The hole the two tests above leave between them, found by Qodo on this PR and confirmed by
     /// measurement: <c>x:CompileBindings</c> is <b>inherited and overridable per subtree</b>, and
     /// neither guard looks below the root. <see cref="The_view_declares_its_data_type"/> reads the
-    /// root attribute only, and <see cref="All_forty_five_bindings_are_compile_checked"/> counts
+    /// root attribute only, and <see cref="All_forty_nine_bindings_are_compile_checked"/> counts
     /// binding text, which an opted-out binding still contributes to.
     ///
     /// <para>

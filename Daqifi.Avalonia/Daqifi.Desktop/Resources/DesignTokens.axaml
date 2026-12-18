@@ -73,8 +73,8 @@
          views (#311 coherence gate): mobile layouts bind these instead of
          hardcoding FontSize, so the type ramp stays consistent across the
          ecosystem and a future rescale is one edit here.
-         On Android, Services/FontScale.cs writes these values multiplied by the system font
-         size over these keys (#865). Read them with DynamicResource, never StaticResource,
+         On Android and iOS, Services/FontScale.cs writes these values multiplied by the system
+         text size over these keys (#865, #1120). Read them with DynamicResource, never StaticResource,
          or the text does not follow that setting. A new key here must also go into
          FontScale.DesignedSizes (a test checks that the two lists agree). -->
     <x:Double x:Key="FontSizeDisplay">34</x:Double>
