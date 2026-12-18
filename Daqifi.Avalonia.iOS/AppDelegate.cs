@@ -51,6 +51,9 @@ public partial class AppDelegate : AvaloniaAppDelegate<App>
         StreamingBackgroundTime.Attach();
         return base.CustomizeAppBuilder(builder)
             .WithInterFont()
-            .WithMonospaceFallback();
+            .WithMonospaceFallback()
+            // The iOS text size (#1120). After setup, because it writes into the application's
+            // resources, and before the first view, so the first frame already has the size.
+            .AfterSetup(_ => DynamicType.Attach());
     }
 }

@@ -568,9 +568,19 @@ Twenty-three screens were re-recorded 2026-12-17 (macOS 26.5, Apple silicon, .NE
 top bar has no DEBUG toggle now, so it reads SETTINGS, HELP and the bell. Debug mode is the
 DEVELOPER TOOLS switch in a new ADVANCED section at the bottom of the Settings drawer, which
 the two `desktop-*-6-settings-drawer` screens show. Three `--determinism` runs agreed on all
-forty screens. The hashes are from run 1. The other seventeen hashes were unchanged from
-`a06e4388`. An open PR that re-records a `devicelogs-*` or `desktop-*` screen must capture
-that screen again after it merges with this change, because the two hashes do not compose.
+forty screens. The hashes are from run 1. They were captured again after the merge of
+`main` at `a29e4b83` (with #1119, whose own note is below), on the merged tree: the same
+twenty-three moved, and the other seventeen matched `main`'s manifest. An open PR that
+re-records a `devicelogs-*` or `desktop-*` screen must capture that screen again after it
+merges with this change, because the two hashes do not compose.
+
+`devicelogs-2-no-files` to `devicelogs-5-sd-card-error` were re-recorded 2026-12-17 (macOS 26.5,
+Apple silicon, .NET SDK 10.0.303) for #1119. DEVICE BUSY and SD CARD ERROR now use the round badge,
+title and body of the other states. The status line names each fact once: `USB connected · SD card
+OK · 0 files`, and `USB connected · SD card error` without the detail, which the error panel shows.
+The busy panel's STOP STREAMING button shows only while the app runs a stream, so the capture, which
+runs none, does not show it. The other thirty-six hashes did not move. Three local `--determinism`
+runs agreed on all forty, and the hashes are from run 1.
 
 The two mobile Logged Data screens, both desktop Logged Data sizes and the five desktop
 `devicelogs-*` captures were re-recorded 2026-12-12 (macOS 26.5, Apple silicon, .NET SDK

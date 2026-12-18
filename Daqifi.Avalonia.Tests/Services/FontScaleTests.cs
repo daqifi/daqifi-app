@@ -11,7 +11,8 @@ using Xunit;
 namespace Daqifi.Avalonia.Tests.Services;
 
 /// <summary>
-/// The phone app drew every text at the same size whatever the Android font size was (#865).
+/// The phone app drew every text at the same size whatever the Android font size (#865) or the
+/// iOS text size (#1120) was.
 /// <see cref="FontScale"/> writes the type ramp multiplied by that setting over the tokens.
 /// </summary>
 public class FontScaleTests
@@ -55,6 +56,26 @@ public class FontScaleTests
     [InlineData(double.PositiveInfinity, 1.0)]
     public void Clamp_KeepsTheScaleInTheSupportedRange(double systemScale, double expected) =>
         Assert.Equal(expected, FontScale.Clamp(systemScale));
+
+    /// <summary>
+    /// The iPhone app ignored the iOS text size (#1120). The body sizes are UIKit's for each
+    /// text size category.
+    /// </summary>
+    [Theory]
+    [InlineData("S", 15.0, 1.0)]        // Smaller than the default: the layouts are designed at 1.0.
+    [InlineData("L", 17.0, 1.0)]        // The default.
+    [InlineData("XL", 19.0, 19.0 / 17)]
+    [InlineData("XXL", 21.0, 21.0 / 17)]
+    [InlineData("XXXL", 23.0, 1.3)]     // 1.35, more than the phone layouts hold.
+    [InlineData("AX5", 53.0, 1.3)]      // The largest accessibility size.
+    public void FromIosBodySize_GivesTheBodyRatio_AndApplyClampsIt(string category, double bodyPointSize, double expected)
+    {
+        var resources = new ResourceDictionary();
+
+        FontScale.Apply(resources, FontScale.FromIosBodySize(bodyPointSize));
+
+        Assert.True(Math.Abs(15 * expected - (double)resources["FontSizeBody"]!) < 1e-9, category);
+    }
 
     [Fact]
     public void Apply_OutsideTheRange_WritesTheClampedSize()
