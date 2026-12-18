@@ -122,6 +122,23 @@
         <Setter Property="FontSize" Value="11"/>
     </Style>
 
+    <!--
+        Disabled framed text field (#1151). A Border.drawerTextField draws the field (fill and
+        edge) and the TextBox inside it is transparent and borderless. Fluent's TextBox:disabled
+        style paints the TextBox's own template border with TextControlBackgroundDisabled, and
+        that setter wins over the TextBox's Background="Transparent", so a disabled field drew
+        as a solid grey bar inside its frame. Instead the TextBox stays transparent and the
+        whole field dims to 0.4, the value every disabled button in the app uses. Only the
+        disabled state changes; each view still styles its own enabled frame.
+    -->
+    <Style Selector="Border.drawerTextField:disabled">
+        <Setter Property="Opacity" Value="0.4"/>
+    </Style>
+    <Style Selector="Border.drawerTextField TextBox:disabled /template/ Border#PART_BorderElement">
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="BorderBrush" Value="Transparent"/>
+    </Style>
+
     <!-- Monospace data / session / serial names (desktop uses mono for these). -->
     <Style Selector="TextBlock.mono">
         <Setter Property="FontFamily" Value="{DynamicResource MonoFontFamily}"/>

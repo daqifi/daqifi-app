@@ -569,10 +569,18 @@ top bar has no DEBUG toggle now, so it reads SETTINGS, HELP and the bell. Debug 
 DEVELOPER TOOLS switch in a new ADVANCED section at the bottom of the Settings drawer, which
 the two `desktop-*-6-settings-drawer` screens show. Three `--determinism` runs agreed on all
 forty screens. The hashes are from run 1. They were captured again after the merge of
-`main` at `a29e4b83` (with #1119, whose own note is below), on the merged tree: the same
-twenty-three moved, and the other seventeen matched `main`'s manifest. An open PR that
+`main` at `a29e4b83` (with #1119, whose own note is below), and again after the merge of
+`main` at `37ae50ad` (with #1154, whose own note is below), each time on the merged tree: the
+same twenty-three moved, and the other seventeen matched `main`'s manifest. An open PR that
 re-records a `devicelogs-*` or `desktop-*` screen must capture that screen again after it
 merges with this change, because the two hashes do not compose.
+
+`desktop-9-summary-flyout` and `desktop-min-9-summary-flyout` were re-recorded 2026-12-17 (macOS
+26.5, Apple silicon, .NET SDK 10.0.303) for #1154. With Status off, the Log Summary empty state now
+reads SUMMARY STOPPED and says to turn on Status, and the "Log Session" row is gone. The other
+thirty-eight hashes did not move. Three local `--determinism` runs agreed on all forty, and the
+hashes are from run 1. PR #1135 also re-records these two screens; whichever PR merges second must
+capture them again on the merged tree.
 
 `devicelogs-2-no-files` to `devicelogs-5-sd-card-error` were re-recorded 2026-12-17 (macOS 26.5,
 Apple silicon, .NET SDK 10.0.303) for #1119. DEVICE BUSY and SD CARD ERROR now use the round badge,
