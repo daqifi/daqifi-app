@@ -1069,12 +1069,13 @@ internal static partial class AvaloniaCapture
                 }
                 var report = new List<string>();
                 if (scrolls) { report.Add("shell scrolls"); }
-                // The bottom of the shell's own scroll viewport, above the tab bar. The window's
-                // height let REC count as on screen under the tab bar (review of PR #1202).
+                var bottom = scrolls ? double.PositiveInfinity : height;
+                // The controls must end above the bottom of the shell's own scroll viewport, above
+                // the tab bar. The window's height let REC count as on screen under the tab bar
+                // (review of PR #1202).
                 var viewport = shell.GetVisualDescendants().OfType<ScrollViewer>().First();
                 var viewportBottom = (viewport.TranslatePoint(default, host)?.Y ?? double.NaN) + viewport.Bounds.Height;
-                var windowBottom = scrolls ? double.PositiveInfinity : height;
-                var bottom = scrolls ? double.PositiveInfinity : Math.Min(height, viewportBottom);
+                var controlsBottom = Math.Min(bottom, viewportBottom);
                 var allOnScreen = true;
                 var controls = new List<(string, Control?)> { ("notice", notice), ("Stop", stop), ("DISCONNECT", disconnect), ("REC", rec) };
                 // During a landscape stream the recording result is the pill beside REC (#1144 review).
@@ -1083,11 +1084,11 @@ internal static partial class AvaloniaCapture
                 {
                     var top = control?.TranslatePoint(default, host)?.Y ?? double.NaN;
                     var onScreen = control is { IsEffectivelyVisible: true } && control.Bounds.Height > 0
-                                   && top >= 0 && top + control.Bounds.Height <= bottom;
+                                   && top >= 0 && top + control.Bounds.Height <= controlsBottom;
                     allOnScreen &= onScreen;
                     report.Add($"{name} {(onScreen ? "on screen" : "NOT on screen")} " +
                                $"(visible={control?.IsEffectivelyVisible}, top={top.ToString("0.#", CultureInfo.InvariantCulture)}, " +
-                               $"bottom={(top + (control?.Bounds.Height ?? 0)).ToString("0.#", CultureInfo.InvariantCulture)} of {bottom.ToString("0.#", CultureInfo.InvariantCulture)})");
+                               $"bottom={(top + (control?.Bounds.Height ?? 0)).ToString("0.#", CultureInfo.InvariantCulture)} of {controlsBottom.ToString("0.#", CultureInfo.InvariantCulture)})");
                 }
                 // In portrait, the whole saved result in the banner's two lines: the end of the long
                 // text, which says where the session is, was cut (#1194).
@@ -1146,7 +1147,7 @@ internal static partial class AvaloniaCapture
                 else
                 {
                     var top = status.TranslatePoint(default, host)?.Y ?? double.NaN;
-                    var warningShown = plot.DrawnNotice is null && status.IsEffectivelyVisible && top + status.Bounds.Height <= windowBottom;
+                    var warningShown = plot.DrawnNotice is null && status.IsEffectivelyVisible && top + status.Bounds.Height <= bottom;
                     allOnScreen &= warningShown;
                     report.Add($"no-data warning {(warningShown ? "on the status line only" : "NOT on the status line alone")} " +
                                $"(in plot={plot.DrawnNotice != null}, status top={top.ToString("0.#", CultureInfo.InvariantCulture)})");
