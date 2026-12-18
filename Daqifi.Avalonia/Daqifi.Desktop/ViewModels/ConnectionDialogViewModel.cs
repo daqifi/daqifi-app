@@ -279,6 +279,17 @@ public partial class ConnectionDialogViewModel : ObservableObject
     private string? _serialPortBusyHint;
 
     /// <summary>
+    /// True after one full USB scan pass found no device and no other program has a port open. The
+    /// USB tab then tells the user what to check under its "Scanning…" text, which otherwise runs on
+    /// with no hint (issue #1118). <see cref="SerialPortBusyHint"/> names a more specific cause, so
+    /// the two never show together. Cleared by a pass that finds a device and when discovery starts
+    /// again. The USB counterpart of <see cref="WiFiScanFoundNothing"/>.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    [ObservableProperty]
+    private bool _serialScanFoundNothing;
+
+    /// <summary>
     /// The WiFi counterpart of <see cref="SerialDiscoveryError"/>: why WiFi discovery is no longer
     /// running, or null while it is.
     /// </summary>
@@ -670,6 +681,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
         {
             SerialDiscoveryError = null;
             SerialPortBusyHint = null;
+            SerialScanFoundNothing = false;
             if (clearDiscoveredDevices)
             {
                 AvailableSerialDevices.Clear();
@@ -722,7 +734,8 @@ public partial class ConnectionDialogViewModel : ObservableObject
 
     /// <summary>
     /// After a completed serial pass: with no device listed, names the program that has a port open
-    /// that the pass did not probe, if one does (#885). With a device listed, clears that hint, and
+    /// that the pass did not probe, if one does (#885), and otherwise shows the general help (#1118).
+    /// With a device listed, clears both, and
     /// names on each listed row the program that opened its port after the search found it (#902).
     /// The holders come from the pass report: Core looks them up before it would open a port.
     /// </summary>
@@ -734,13 +747,18 @@ public partial class ConnectionDialogViewModel : ObservableObject
         if (report.LiveDeviceCount == 0)
         {
             var hint = SerialPortHolderCheck.DescribeBusyPorts(busyPorts, ownProcessId);
-            _marshalToUiThread(() => SerialPortBusyHint = hint);
+            _marshalToUiThread(() =>
+            {
+                SerialPortBusyHint = hint;
+                SerialScanFoundNothing = hint is null;
+            });
             return;
         }
 
         _marshalToUiThread(() =>
         {
             SerialPortBusyHint = null;
+            SerialScanFoundNothing = false;
             foreach (var row in AvailableSerialDevices)
             {
                 row.PortBusyHint = SerialPortHolderCheck.DescribeListedPortHolders(row.PortName, busyPorts, ownProcessId);

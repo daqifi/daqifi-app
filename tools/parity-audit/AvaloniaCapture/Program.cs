@@ -100,6 +100,7 @@ internal static partial class AvaloniaCapture
         "dialog-connect-wifi-scanning",
         "dialog-connect-usb-idle",
         "dialog-connect-usb-error",
+        "dialog-connect-usb-nothing",
         "dialog-connect-manual-usb-error",
         "dialog-export-configure",
         "dialog-export-failed",
@@ -1661,6 +1662,11 @@ internal static partial class AvaloniaCapture
     private const string ManualPortErrorText =
         "COM99 is not a serial port on this system.";
 
+    // The literal in ConnectionDialog.axaml, so the capture fails if the text and this copy part.
+    private const string UsbScanHelpText =
+        "No device found yet. Make sure that the device is on and that the USB cable carries data. " +
+        "Some cables only charge. If the device still does not show, try another USB port.";
+
     private static IEnumerable<DialogScreen> DialogScreens()
     {
         // The empty state, which is what the dialog looks like every time it opens. The indeterminate
@@ -1692,6 +1698,22 @@ internal static partial class AvaloniaCapture
             Prepare = w => SelectTab(w, "dialog-connect-usb-error", "USB"),
             Inspect = w => RequireRenderedText(
                 w, "dialog-connect-usb-error", "SerialConnectError", SerialConnectErrorText),
+        };
+
+        // The USB tab after a full pass found nothing (#1118): still scanning, so the bar is frozen
+        // as on the WiFi screen, now with the help text under it.
+        yield return new DialogScreen
+        {
+            Name = "dialog-connect-usb-nothing",
+            Size = ConnectDialogSize,
+            Build = () => new ConnectionDialog
+            {
+                DataContext = new ConnectionDialogViewModel { SerialScanFoundNothing = true },
+            },
+            Prepare = w => SelectTab(w, "dialog-connect-usb-nothing", "USB"),
+            FreezeIndeterminateProgress = true,
+            Inspect = w => RequireRenderedText(
+                w, "dialog-connect-usb-nothing", "UsbScanHelp", UsbScanHelpText),
         };
 
         yield return new DialogScreen

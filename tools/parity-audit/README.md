@@ -339,6 +339,7 @@ desktop and mobile phases, and captures one PNG per seeded state:
 | `dialog-connect-wifi-scanning` | the empty state every open of the connect dialog starts in |
 | `dialog-connect-usb-idle` | USB tab with one discovered device, no error |
 | `dialog-connect-usb-error` | the same, plus `SerialConnectError` (#207/#209) |
+| `dialog-connect-usb-nothing` | USB tab still scanning after a pass found nothing, with the help text (#1118) |
 | `dialog-connect-manual-usb-error` | Manual USB tab with `ManualPortError` |
 | `dialog-export-configure` | the export dialog's configuration form |
 | `dialog-export-failed` | its result state with `ExportSucceeded` false |
@@ -562,6 +563,10 @@ places that are checked against reality on every run. `./run.sh --check-baseline
 captures once and verifies against the one for the current host, failing on a changed
 screen, a missing one, and one the baseline does not list (`shasum -c` only checks the
 names it was given, so the extra-file direction is checked separately).
+
+`dialog-connect-usb-nothing` was recorded 2026-12-17 (macOS 26.5, Apple silicon, .NET SDK
+10.0.303) for #1118. Three `--determinism` runs agreed on all forty-one screens. The hash is
+from run 1. The other forty hashes were unchanged from `a06e4388`.
 
 The two mobile Logged Data screens, both desktop Logged Data sizes and the five desktop
 `devicelogs-*` captures were re-recorded 2026-12-12 (macOS 26.5, Apple silicon, .NET SDK
