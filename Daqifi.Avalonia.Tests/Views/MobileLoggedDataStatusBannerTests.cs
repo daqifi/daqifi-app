@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Xml.Linq;
 using Daqifi.Avalonia.Views.Mobile;
 using Daqifi.Desktop.Logger;
@@ -96,5 +97,58 @@ public class MobileLoggedDataStatusBannerTests
             LoggedSessionsMobileViewModel.ExportAllStatus([], 2, "Documents"));
         Assert.EndsWith(LoggedSessionsMobileViewModel.ExportRetryHint,
             LoggedSessionsMobileViewModel.ExportAllStatus(["Run.csv"], 2, "Documents"));
+    }
+
+    /// <summary>
+    /// Review of PR #1133: the banner cannot scroll, and a 240-character file name pushed the
+    /// recovery text below a landscape phone screen. A long name is cut in the middle, so the
+    /// whole message, the recovery text included, stays short.
+    /// </summary>
+    [Fact]
+    public void A_long_file_name_is_cut_in_the_middle_and_the_recovery_text_stays()
+    {
+        var name = "Bench run " + new string('W', 230) + " (2).csv";
+
+        var message = LoggedSessionsMobileViewModel.SingleExportStatus(
+            StorageExportWriter.ReplaceOutcome.EarlierContentLost, name);
+        var shown = LoggedSessionsMobileViewModel.ShownName(name);
+
+        Assert.Equal(LoggedSessionsMobileViewModel.MaxShownNameLength, shown.Length);
+        Assert.StartsWith("Bench run W", shown, StringComparison.Ordinal);
+        Assert.EndsWith("WWW (2).csv", shown, StringComparison.Ordinal);
+        Assert.Contains("…", shown, StringComparison.Ordinal);
+        Assert.Equal(
+            $"Couldn't export to {shown}, and its earlier content could not be put back. {LoggedSessionsMobileViewModel.ExportRetryHint}",
+            message);
+    }
+
+    [Fact]
+    public void A_long_folder_name_and_file_name_in_an_export_all_are_cut_too()
+    {
+        var folder = new string('F', 200);
+        var file = new string('R', 200) + ".csv";
+
+        Assert.Equal(
+            $"Exported 1 session to {LoggedSessionsMobileViewModel.ShownName(folder)}: {LoggedSessionsMobileViewModel.ShownName(file)}.",
+            LoggedSessionsMobileViewModel.ExportAllStatus([file], 1, folder));
+    }
+
+    [Theory]
+    [InlineData("Session 5.csv")]
+    [InlineData("0123456789012345678901234567890123456789")] // exactly the limit
+    public void A_name_that_fits_is_shown_whole(string name) =>
+        Assert.Equal(name, LoggedSessionsMobileViewModel.ShownName(name));
+
+    /// <summary>The cut is by text element, so it never splits an emoji or a combined letter.</summary>
+    [Fact]
+    public void The_cut_never_splits_a_text_element()
+    {
+        var name = string.Concat(Enumerable.Repeat("\U0001F600e\u0301", 40)) + ".csv";
+
+        var shown = new StringInfo(LoggedSessionsMobileViewModel.ShownName(name));
+
+        Assert.Equal(LoggedSessionsMobileViewModel.MaxShownNameLength, shown.LengthInTextElements);
+        Assert.StartsWith(shown.SubstringByTextElements(0, 27), name, StringComparison.Ordinal);
+        Assert.EndsWith(shown.SubstringByTextElements(28, 12), name, StringComparison.Ordinal);
     }
 }
