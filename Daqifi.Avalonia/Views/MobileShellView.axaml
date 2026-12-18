@@ -313,7 +313,8 @@
 		<!-- The recording result while a stream continues (review of PR #1156). In landscape the
 		     banner above the plot took all the height of the traces, so during a landscape stream
 		     the result is a one-line pill beside REC, in the strip under the traces, and the banner
-		     is hidden. A tap closes it, as the banner's X does. The border has the banner's colours. -->
+		     is hidden. A tap on a saved result opens Logged Data and closes the result (#1194); a tap
+		     on any other result closes it, as the banner's X does. The border has the banner's colours. -->
 		<Style Selector="Panel.compactOutcome">
 			<Setter Property="IsVisible" Value="False"/>
 		</Style>
@@ -324,10 +325,25 @@
 			<Setter Property="IsVisible" Value="False"/>
 		</Style>
 		<!-- In portrait the banner stays during a stream, but at most two lines, so that REC stays
-		     on screen at large text. The status line under the plot has the whole text. -->
+		     on screen at large text. A result saved during the stream has a short text that fits
+		     (#1194), and a tap on it opens Logged Data. -->
 		<Style Selector="Border.shellRoot.streaming TextBlock.recordOutcomeText">
 			<Setter Property="MaxLines" Value="2"/>
 			<Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+		</Style>
+		<!-- The text of the portrait banner, as a tap that opens Logged Data (#1194). No frame: the
+		     banner is the frame. -->
+		<Style Selector="Button.outcomeOpen">
+			<Setter Property="HorizontalAlignment" Value="Stretch"/>
+			<Setter Property="VerticalAlignment" Value="Center"/>
+			<Setter Property="Template">
+				<ControlTemplate>
+					<ContentPresenter Background="Transparent" Content="{TemplateBinding Content}" />
+				</ControlTemplate>
+			</Setter>
+		</Style>
+		<Style Selector="Button.outcomeOpen:pressed">
+			<Setter Property="Opacity" Value="0.7"/>
 		</Style>
 		<Style Selector="Button.outcomePill">
 			<Setter Property="BorderBrush" Value="{DynamicResource StatusAmber}"/>
@@ -529,10 +545,16 @@
 						        Foreground="{DynamicResource StatusGreen}" IsVisible="{Binding RecordingSaved}" />
 						<i:Icon Grid.Column="0" Value="mdi-alert-circle-outline" FontSize="20" VerticalAlignment="Center"
 						        Foreground="{DynamicResource StatusAmber}" IsVisible="{Binding ShowRecordingWarning}" />
-						<TextBlock Grid.Column="1" Classes="recordOutcomeText" Text="{Binding RecordingOutcome}" TextWrapping="Wrap"
-						           VerticalAlignment="Center"
-						           FontSize="{DynamicResource FontSizeLabel}"
-						           Foreground="{DynamicResource TextPrimary}" />
+						<!-- A saved result is a tap that opens Logged Data, IN THIS APP, where the session is
+						     (#1194). Any other result is only text. -->
+						<Button Grid.Column="1" Classes="outcomeOpen" IsEnabled="{Binding RecordingSaved}"
+						        Click="OnRecordingOutcomeTapped"
+						        AutomationProperties.Name="{Binding RecordingOutcome}"
+						        AutomationProperties.HelpText="Tap to open Logged Data">
+							<TextBlock Classes="recordOutcomeText" Text="{Binding RecordingOutcome}" TextWrapping="Wrap"
+							           FontSize="{DynamicResource FontSizeLabel}"
+							           Foreground="{DynamicResource TextPrimary}" />
+						</Button>
 						<!-- A 44 px touch target. The negative margin keeps a one-line banner as high as
 						     its text, and puts the X in the corner. Not while the save is confirmed: the
 						     result replaces "Saving the recording…" a moment later, and would bring a
@@ -649,9 +671,9 @@
 					<Button Classes="plotPill outcomePill"
 					        Classes.saved="{Binding RecordingSaved}" Classes.saving="{Binding IsSavingRecording}"
 					        IsVisible="{Binding HasRecordingOutcome}" MaxWidth="240"
-					        Command="{Binding DismissRecordingOutcomeCommand}"
+					        Click="OnRecordingOutcomeTapped"
 					        AutomationProperties.Name="{Binding RecordingOutcome}"
-					        AutomationProperties.HelpText="Tap to close the recording message">
+					        AutomationProperties.HelpText="Tap to open Logged Data when the recording is saved, or to close the message">
 						<!-- A Grid, not a StackPanel: a StackPanel gives the text unlimited width, and a long
 						     result was cut at the pill's edge with no ellipsis. -->
 						<Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">

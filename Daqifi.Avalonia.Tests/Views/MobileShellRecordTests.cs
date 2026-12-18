@@ -702,6 +702,8 @@ public sealed class MobileShellRecordTests : IDisposable
     [InlineData("Command=\"{Binding DismissRecordingOutcomeCommand}\"")]
     [InlineData("<Panel Classes=\"recordOutcomeHost\">")]
     [InlineData("<Panel Classes=\"compactOutcome\">")]
+    [InlineData("Click=\"OnRecordingOutcomeTapped\"")]
+    [InlineData("IsEnabled=\"{Binding RecordingSaved}\"")]
     public void The_record_controls_are_bound(string binding) =>
         BindingFacts.AssertBinds("Daqifi.Avalonia/Views/MobileShellView.axaml", binding);
 
@@ -1060,7 +1062,9 @@ public sealed class MobileShellRecordTests : IDisposable
         _recorder.Complete(new RecordingResult("Session 3", 2_000, null));
         await _shell.RecordingSaveTask.WaitAsync(SendTimeout);
         Assert.True(_shell.RecordingSaved);
-        Assert.StartsWith("Session 3 saved:", _shell.RecordingOutcome, StringComparison.Ordinal);
+        // Short, so that it is whole in the two lines of the portrait banner during a stream, and
+        // the tap that it names opens Logged Data (#1194). The capture checks the fit.
+        Assert.Equal($"Session 3 saved: {2_000:N0} samples. Tap to open Logged Data.", _shell.RecordingOutcome);
         Assert.True(_shell.IsStreaming);
 
         // A second recording in the same stream opens a new session.

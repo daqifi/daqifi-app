@@ -968,8 +968,9 @@ internal static partial class AvaloniaCapture
     // the stream continues (#1144), each size is also checked with the recording result shown
     // (saving, saved, and a failed REC): REC must stay on screen, and in landscape the result pill
     // too, with traces left, and the sample count (with the no-data warning cleared) must end before
-    // the REC row (reviews of PR #1156). It saves no screen, and it puts the shell and the text scale
-    // back as it found them.
+    // the REC row (reviews of PR #1156). In portrait the saved result must be whole in the banner's
+    // two lines (#1194). It saves no screen, and it puts the shell and the text scale back as it
+    // found them.
     private const double MinimumTraceHeight = 1;
 
     private static void CheckRateNoticeShowsWhileStreaming(MobileMainView mobile, Window host)
@@ -1039,6 +1040,8 @@ internal static partial class AvaloniaCapture
             var disconnect = buttons.FirstOrDefault(b => AutomationProperties.GetName(b) == "Disconnect");
             var rec = buttons.FirstOrDefault(b => b.Classes.Contains("recToggle"));
             var outcomePill = buttons.FirstOrDefault(b => b.Classes.Contains("outcomePill"));
+            var outcomeText = shell.GetVisualDescendants().OfType<TextBlock>()
+                .FirstOrDefault(t => t.Classes.Contains("recordOutcomeText"));
             foreach (var (width, height, textScale, scrolls) in new[]
                      {
                          (640, 330, 1.0, false), (642, 334, 1.0, false), (820, 360, 1.0, false),
@@ -1081,6 +1084,15 @@ internal static partial class AvaloniaCapture
                     allOnScreen &= onScreen;
                     report.Add($"{name} {(onScreen ? "on screen" : "NOT on screen")} " +
                                $"(visible={control?.IsEffectivelyVisible}, top={top.ToString("0.#", CultureInfo.InvariantCulture)})");
+                }
+                // In portrait, the whole saved result in the banner's two lines: the end of the long
+                // text, which says where the session is, was cut (#1194).
+                if (width <= height && state.Saved)
+                {
+                    var lines = outcomeText is { IsEffectivelyVisible: true } ? LineCount(outcomeText) : 0;
+                    var whole = lines is > 0 and <= 2;
+                    allOnScreen &= whole;
+                    report.Add($"saved result {(whole ? "whole" : "NOT WHOLE")} ({lines} line(s), at most 2)");
                 }
                 // LivePlot draws no trace below 1 px; MinimumTraceHeight asks for a visible band.
                 var traces = plot.Bounds.Height >= 1 && plot.TracesHeight >= MinimumTraceHeight;
@@ -1187,8 +1199,10 @@ internal static partial class AvaloniaCapture
     [
         new("recording", Recording: true, Saving: false, Saved: false, ""),
         new("saving", Recording: false, Saving: true, Saved: false, "Saving the recording…"),
+        // The text ShowRecordingResult writes while the stream continues (#1194), with a long name
+        // and count: an hour of 16 inputs at 1000 Hz is 57,600,000 samples.
         new("saved", Recording: false, Saving: false, Saved: true,
-            $"Session 12 saved: {1_234_567:N0} samples. To see it, open Logged Data, IN THIS APP."),
+            $"Session 123 saved: {57_600_000:N0} samples. Tap to open Logged Data."),
         new("REC failed", Recording: false, Saving: false, Saved: false,
             "Recording could not start: the app could not write to its logged-data database. Free some storage space and try again. The stream continues."),
         new("no recording", Recording: false, Saving: false, Saved: false, ""),
@@ -1207,6 +1221,23 @@ internal static partial class AvaloniaCapture
         };
         probe.Measure(Size.Infinity);
         return probe.DesiredSize;
+    }
+
+    // How many lines the text of the given TextBlock takes at its width with no line limit.
+    private static int LineCount(TextBlock like)
+    {
+        var probe = new TextBlock
+        {
+            Text = like.Text,
+            FontFamily = like.FontFamily,
+            FontSize = like.FontSize,
+            FontWeight = like.FontWeight,
+            FontStyle = like.FontStyle,
+            LineHeight = like.LineHeight,
+            TextWrapping = like.TextWrapping,
+        };
+        probe.Measure(new Size(like.Bounds.Width, double.PositiveInfinity));
+        return probe.TextLayout.TextLines.Count;
     }
 
     // ---- Mobile: MobileMainView hosted at phone portrait + landscape sizes ----
@@ -1302,6 +1333,7 @@ internal static partial class AvaloniaCapture
         // screen is captured after it.
         CheckOffscreenPlot(mobile);
         CheckDeviceLogsConnectGoesToLiveGraph(mobile);
+        CheckSavedResultOpensLoggedData(mobile, host);
         CheckRecordingStoppedByCloseShowsOnReopen(mobile, host);
         // In its own window, with its own view-model: see ChannelSettingsInView.cs (#1022).
         CheckChannelSettingsInView();
@@ -1421,6 +1453,86 @@ internal static partial class AvaloniaCapture
     // selects Channels, marks the stream view model as recording, takes the shell out of the window
     // and puts it back, and reads the banner on screen. No device and no recorder session are open,
     // so the result is "no samples". It saves no screen, and it closes the banner after.
+    // ---- Mobile: a tap on a saved recording result opens Logged Data, IN THIS APP (#1194) ----
+    //
+    // During a stream the result has two lines in portrait and a one-line pill in landscape, so its
+    // text says "Tap to open Logged Data." and the tap must do that. The tap crosses the shell and
+    // MobileMainView, which the test project does not build. This check shows a saved result in a
+    // stream at the A16 portrait and landscape sizes, with the Storage pane on DAQiFi SD CARD (where
+    // the check before it leaves it), taps the result, and checks that Logged Data shows IN THIS APP
+    // and that the result is closed. A result that is not saved (a failed REC) must not open Logged
+    // Data: the landscape pill closes it, and the portrait text is not a button. It saves no screen.
+    private static void CheckSavedResultOpensLoggedData(MobileMainView mobile, Window host)
+    {
+        const string name = "saved-result-opens-logged-data";
+        var shell = mobile.FindControl<MobileShellView>("StreamView");
+        var secondary = mobile.FindControl<ContentControl>("SecondaryHost");
+        if (shell?.DataContext is not MobileShellViewModel vm || secondary is null)
+        {
+            _failed = true;
+            Console.WriteLine($"[FAIL] {name}: no StreamView view model or no SecondaryHost");
+            return;
+        }
+
+        vm.IsConnected = true;
+        vm.IsStreaming = true;
+        try
+        {
+            foreach (var (width, height) in new[] { (384, 800), (874, 402) })
+            foreach (var state in StreamingRecordStates.Where(s => s.Name is "saved" or "REC failed"))
+            {
+                // From DAQiFi SD CARD, so the tap must also change the Storage pane's half.
+                if (secondary.Content is Daqifi.Avalonia.Views.Mobile.StorageMobileView before
+                    && before.FindControl<RadioButton>("DeviceLogsTab") is { } sdTab)
+                {
+                    sdTab.IsChecked = true;
+                    sdTab.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                }
+                if (!NavClick(mobile, "NavStream")) { return; }
+                Resize(host, width, height);
+                state.Apply(vm);
+                Pump();
+
+                var landscape = width > height;
+                var target = shell.GetVisualDescendants().OfType<Button>().FirstOrDefault(
+                    b => b.IsEffectivelyVisible && b.Classes.Contains(landscape ? "outcomePill" : "outcomeOpen"));
+                bool ok;
+                string result;
+                if (target is null)
+                {
+                    ok = false;
+                    result = "no visible result to tap";
+                }
+                else if (!landscape && !state.Saved)
+                {
+                    ok = !target.IsEffectivelyEnabled;
+                    result = $"text is {(ok ? "not a button" : "A BUTTON")}";
+                }
+                else
+                {
+                    target.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Pump();
+                    var storage = secondary.IsVisible ? secondary.Content as Daqifi.Avalonia.Views.Mobile.StorageMobileView : null;
+                    var appLogs = storage?.FindControl<Control>("AppLogsHost") is { IsVisible: true }
+                                  && storage.FindControl<RadioButton>("AppLogsTab") is { IsChecked: true };
+                    ok = !vm.HasRecordingOutcome && (state.Saved ? appLogs : !secondary.IsVisible);
+                    result = $"tap {(state.Saved ? "opens" : "does not open")} Logged Data: " +
+                             $"Logged Data shown={storage is not null}, IN THIS APP={appLogs}, " +
+                             $"result closed={!vm.HasRecordingOutcome}";
+                }
+                if (!ok) { _failed = true; }
+                Console.WriteLine($"[{(ok ? "OK" : "FAIL")}]{(ok ? "  " : "")} {name} {width}x{height} {state.Name}: {result}");
+            }
+        }
+        finally
+        {
+            StreamingRecordStates[^1].Apply(vm);
+            vm.IsStreaming = false;
+            vm.IsConnected = false;
+            NavClick(mobile, "NavStream");
+        }
+    }
+
     private static void CheckRecordingStoppedByCloseShowsOnReopen(MobileMainView mobile, Window host)
     {
         const string name = "recording-stopped-by-close-shows-on-reopen";

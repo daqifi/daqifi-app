@@ -2297,6 +2297,11 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         RecordingSaved = result.IsSaved;
         RecordingOutcome = result switch
         {
+            // REC ended the recording and the stream continues (#1144): the portrait banner then
+            // has two lines, and landscape a one-line pill. The long text below was cut there, and
+            // the cut removed where the session is (#1194). A tap on the result opens Logged Data.
+            { IsSaved: true } when IsStreaming =>
+                $"{result.SessionName} saved: {result.CommittedSamples:N0} samples. Tap to open Logged Data.",
             { IsSaved: true } =>
                 $"{result.SessionName} saved: {result.CommittedSamples:N0} samples. To see it, open Logged Data, IN THIS APP.",
             { Problem: { } problem } =>

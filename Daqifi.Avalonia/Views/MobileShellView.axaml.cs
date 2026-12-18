@@ -159,6 +159,26 @@ public partial class MobileShellView : UserControl
         RoutedEvent.Register<MobileShellView, RoutedEventArgs>(
             "RecordingStoppedByClose", RoutingStrategies.Bubble);
 
+    /// <summary>
+    /// Raised, bubbling, when the user taps a saved recording result (#1194).
+    /// <see cref="MobileMainView"/> handles the event and shows Logged Data, IN THIS APP.
+    /// </summary>
+    public static readonly RoutedEvent<RoutedEventArgs> OpenLoggedDataRequestedEvent =
+        RoutedEvent.Register<MobileShellView, RoutedEventArgs>(
+            "OpenLoggedDataRequested", RoutingStrategies.Bubble);
+
+    /// <summary>
+    /// A tap on the recording result: the portrait banner's text, or the landscape pill (#1194).
+    /// A saved result opens Logged Data, where the session is, and closes, because the user has
+    /// done what it says. Any other result closes, as the banner's X does.
+    /// </summary>
+    private void OnRecordingOutcomeTapped(object? sender, RoutedEventArgs e)
+    {
+        var saved = ViewModel.RecordingSaved;
+        ViewModel.DismissRecordingOutcomeCommand.Execute(null);
+        if (saved) { RaiseEvent(new RoutedEventArgs(OpenLoggedDataRequestedEvent)); }
+    }
+
     private void OnViewModelReplaced(MobileShellViewModel previous, MobileShellViewModel next)
     {
         if (!previous.RecordingStoppedByDispose) { return; }
