@@ -563,12 +563,20 @@ captures once and verifies against the one for the current host, failing on a ch
 screen, a missing one, and one the baseline does not list (`shasum -c` only checks the
 names it was given, so the extra-file direction is checked separately).
 
+`devicelogs-2-no-files` to `devicelogs-5-sd-card-error` were re-recorded 2026-12-17 (macOS 26.5,
+Apple silicon, .NET SDK 10.0.303) for #1119. DEVICE BUSY and SD CARD ERROR now use the round badge,
+title and body of the other states. The status line names each fact once: `USB connected · SD card
+OK · 0 files`, and `USB connected · SD card error` without the detail, which the error panel shows.
+The busy panel's STOP STREAMING button shows only while the app runs a stream, so the capture, which
+runs none, does not show it. The other thirty-six hashes did not move. Three local `--determinism`
+runs agreed on all forty, and the hashes are from run 1.
+
 `dialog-firmware-uploading` and `dialog-firmware-close-refused` were re-recorded 2026-12-17
 (macOS 26.5, Apple silicon, .NET SDK 10.0.303) for #1122. The upload overlay is now the
 opaque `Surface`, so the form no longer shows through it, and the text reads `Installing
 firmware. This can take a few minutes.` and `42%`. Three `--determinism` runs agreed on all
-forty screens. The hashes are from run 1. The other thirty-eight hashes were unchanged from
-`a06e4388`.
+forty screens. The hashes are from run 1. The other thirty-eight hashes were
+unchanged from `a29e4b83`.
 
 The two mobile Logged Data screens, both desktop Logged Data sizes and the five desktop
 `devicelogs-*` captures were re-recorded 2026-12-12 (macOS 26.5, Apple silicon, .NET SDK
