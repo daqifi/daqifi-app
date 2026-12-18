@@ -457,6 +457,72 @@ public sealed class StreamPreviewTests : IDisposable
         Assert.Equal("12:05", session.DurationDisplay);
     }
 
+    /// <summary>
+    /// #1181: a recording that ended with its process (a force-stop or a crash) never wrote its
+    /// count, and the phone listed it with no SAMPLES chip. The list read counts it.
+    /// </summary>
+    [Fact]
+    public void The_session_list_counts_a_recording_that_ended_with_its_process()
+    {
+        StoreSessionOfAnotherProcess(13, SessionStatus.Complete, samples: 3);
+
+        var session = Assert.Single(_manager.GetLoggingSessionsSnapshot());
+
+        Assert.Equal(3, session.SampleCount);
+        Assert.True(session.HasSampleCountDisplay);
+        Assert.Equal(3, StoredSampleCount(13));
+    }
+
+    /// <summary>
+    /// #1181: the count of the recording open now is written when it stops. A count taken
+    /// earlier is too low, and a count is written only once, so the list read must not take it.
+    /// </summary>
+    [Fact]
+    public void The_session_list_leaves_the_count_of_the_recording_open_now()
+    {
+        _manager.Active = true;
+        Sample(1);
+        Sample(2);
+        Rows();
+
+        var recording = Assert.Single(_manager.GetLoggingSessionsSnapshot());
+
+        Assert.Null(StoredSampleCount(recording.ID));
+    }
+
+    /// <summary>#1181: an import writes its own count when it ends, so the list read leaves its row.</summary>
+    [Fact]
+    public void The_session_list_leaves_the_count_of_a_session_an_import_writes()
+    {
+        StoreSessionOfAnotherProcess(4, SessionStatus.Importing, samples: 2);
+
+        _manager.GetLoggingSessionsSnapshot();
+
+        Assert.Null(StoredSampleCount(4));
+    }
+
+    /// <summary>A session row with no count, as a process that ended during the session leaves it.</summary>
+    private void StoreSessionOfAnotherProcess(int id, SessionStatus status, int samples)
+    {
+        using var context = _contexts.CreateDbContext();
+        context.Sessions.Add(new LoggingSession(id, $"Session {id}") { Status = status });
+        for (var i = 0; i < samples; i++)
+        {
+            context.Samples.Add(new DataSample
+            {
+                LoggingSessionID = id, DeviceName = "Nq1", DeviceSerialNo = Serial, ChannelName = "AI0",
+                Color = "#FF0000", Type = ChannelType.Analog, Value = i, TimestampTicks = Nine + i,
+            });
+        }
+        context.SaveChanges();
+    }
+
+    private long? StoredSampleCount(int id)
+    {
+        using var context = _contexts.CreateDbContext();
+        return context.Sessions.AsNoTracking().Single(s => s.ID == id).SampleCount;
+    }
+
     [Theory]
     [InlineData(0L, "0:00")]
     [InlineData(42L, "0:42")]

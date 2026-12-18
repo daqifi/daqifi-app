@@ -105,6 +105,13 @@ internal static partial class HeadlessBench
         evidence.Add($"row 3 DELETE asked '{first.Confirmation}', list after: {ListedSessions(shell)}, " +
                      $"database IDs: [{string.Join(", ", StoredSessionIds())}]");
 
+        // A delete removes the samples later, on a background thread (#1138), and the next session
+        // ID is above every ID that still has samples (SessionIdAllocator). So the ID is free again
+        // only after that removal. Without this wait, a slow runner imported first and got ID 3.
+        var purged = PumpUntil(() => StoredSampleCount(oldTwo.ID) == 0, ReuseStepTimeout);
+        reusedOk &= purged;
+        evidence.Add($"the samples of ID {oldTwo.ID} were removed in the background={purged}");
+
         // Step 4: a new session. The app's own importer picks its ID.
         var reused = ImportLog(shell, logs, "new_alpha");
         var gotSameId = reused?.ID == oldTwo.ID;
