@@ -190,6 +190,15 @@ public sealed class SessionDataRepository
         using var context = _loggingContext.CreateDbContext();
         context.ChangeTracker.AutoDetectChangesEnabled = false;
 
+        // One snapshot with the session row, so a session that a delete removes during the load gives
+        // all its samples or none (#1138).
+        context.Database.OpenConnection();
+        using var snapshot = TryBeginSessionSnapshot(context.Database.GetDbConnection(), sessionId);
+        if (snapshot is null)
+        {
+            return InitialSessionLoad.Empty;
+        }
+
         var baseQuery = context.Samples.AsNoTracking()
             .Where(s => s.LoggingSessionID == sessionId);
 
@@ -561,6 +570,13 @@ public sealed class SessionDataRepository
         var connection = context.Database.GetDbConnection();
         connection.Open();
 
+        // As in LoadInitialSession: all of a session that a delete removes, or nothing (#1138).
+        using var snapshot = TryBeginSessionSnapshot(connection, sessionId);
+        if (snapshot is null)
+        {
+            return null;
+        }
+
         // Get time bounds via index (instant). Bounding both ends by the readable range is what keeps
         // `new DateTime(minTicks)` below from throwing, and it also settles the seek arithmetic: with
         // minTicks and maxTicks both inside the DateTime range, `minTicks + i * tickStep` stays below
@@ -925,7 +941,7 @@ public sealed class SessionDataRepository
     /// dance is written once. The return value matters for the one parameter whose value is reassigned
     /// between executions (the seek position).
     /// </summary>
-    private static DbParameter AddParameter(DbCommand command, string name, object value)
+    internal static DbParameter AddParameter(DbCommand command, string name, object value)
     {
         var parameter = command.CreateParameter();
         parameter.ParameterName = name;
@@ -1093,11 +1109,109 @@ public sealed class SessionDataRepository
 
     #region Delete
     /// <summary>
-    /// Deletes a session's samples, device metadata, and the session row itself in a single
-    /// transaction. On failure the transaction is rolled back, the error is logged, and the exception
-    /// is rethrown so the caller can keep the session's bound UI row instead of silently dropping a
-    /// row whose data still exists in the database (#592). The completion timing is always logged.
+    /// Starts a read transaction on <paramref name="connection"/> and checks, as its first read, that
+    /// session <paramref name="sessionId"/> has its row (and, when <paramref name="recordingId"/> is
+    /// given, that the row is that recording). Every read before the result is disposed then sees the
+    /// same snapshot. Null when the row is not there: the caller must read nothing (#1138).
     /// </summary>
+    /// <remarks>
+    /// A delete removes the session row first and the samples later, in batches
+    /// (<see cref="DeletedSamplePurge"/>). A read of the samples by ID alone, after the row delete,
+    /// can therefore get a part of the session, which an export would save as a complete file (Codex
+    /// review of #1138). In a snapshot that has the row, no purge batch has run yet, so every sample is
+    /// there. The transaction is a plain <c>BEGIN</c> (deferred: no lock until the first read, and it
+    /// never writes), so the caller's commands need no transaction object. Open the connection first,
+    /// and dispose the result after the last reader.
+    /// </remarks>
+    internal static IDisposable? TryBeginSessionSnapshot(DbConnection connection, int sessionId, Guid? recordingId = null)
+    {
+        using (var begin = connection.CreateCommand())
+        {
+            begin.CommandText = "BEGIN";
+            begin.ExecuteNonQuery();
+        }
+
+        var snapshot = new Restore(() =>
+        {
+            try
+            {
+                using var end = connection.CreateCommand();
+                end.CommandText = "ROLLBACK";
+                end.ExecuteNonQuery();
+            }
+            catch (Exception)
+            {
+                // SQLite already ended it (an error in a read does that). Nothing was written.
+            }
+        });
+
+        try
+        {
+            using var check = connection.CreateCommand();
+            check.CommandText = "SELECT RecordingId FROM Sessions WHERE ID = @id";
+            AddParameter(check, "@id", sessionId);
+            using var reader = check.ExecuteReader();
+            if (reader.Read() && (recordingId is null || (!reader.IsDBNull(0) && reader.GetGuid(0) == recordingId)))
+            {
+                return snapshot;
+            }
+        }
+        catch
+        {
+            snapshot.Dispose();
+            throw;
+        }
+
+        snapshot.Dispose();
+        return null;
+    }
+
+    /// <summary>
+    /// Waits for a background removal of deleted sessions' samples that starts after this call
+    /// (<see cref="DeletedSamplePurge"/>). For tests, and for a caller that needs the samples gone.
+    /// </summary>
+    internal Task WhenDeletedSamplesRemoved() => DeletedSamplePurge.Request(_loggingContext, _appLogger);
+
+    /// <summary>
+    /// Turns foreign keys off on <paramref name="connection"/> until the result is disposed, then puts
+    /// back the state it had. With foreign keys on, a <c>Sessions</c> delete cascades into
+    /// <c>Samples</c>. The pragma has no effect inside a transaction, so dispose the result after the
+    /// transaction, before the pooled connection goes back to the pool.
+    /// </summary>
+    private static IDisposable ForeignKeysOff(DbConnection connection)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = "PRAGMA foreign_keys";
+        var wasOn = command.ExecuteScalar() is long on && on != 0;
+        command.CommandText = "PRAGMA foreign_keys = OFF";
+        command.ExecuteNonQuery();
+        return new Restore(() =>
+        {
+            using var restore = connection.CreateCommand();
+            restore.CommandText = $"PRAGMA foreign_keys = {(wasOn ? "ON" : "OFF")}";
+            restore.ExecuteNonQuery();
+        });
+    }
+
+    private sealed class Restore(Action restore) : IDisposable
+    {
+        public void Dispose() => restore();
+    }
+
+    /// <summary>
+    /// Deletes a session: its row and its device metadata in one short transaction, then its samples
+    /// in the background (<see cref="DeletedSamplePurge"/>, #1138). On failure the transaction is
+    /// rolled back, the error is logged, and the exception is rethrown so the caller can keep the
+    /// session's bound UI row instead of silently dropping a row whose data still exists in the
+    /// database (#592). The completion timing is always logged.
+    /// </summary>
+    /// <remarks>
+    /// When this returns, no list, plot or export finds the session: each reads by the session row.
+    /// The samples stay in the file until the background purge removes them. Removing them here, in
+    /// the transaction, took 15 to 18 s for a 10-minute 16-channel session at 1 kHz (9.6 million
+    /// rows), and the Logged Data pane waited all that time (#1138). The row delete takes some
+    /// milliseconds.
+    /// </remarks>
     /// <param name="session">The session to delete.</param>
     /// <exception cref="SessionReplacedException">
     /// The stored row with the session's ID is gone, holds another recording (another
@@ -1114,6 +1228,9 @@ public sealed class SessionDataRepository
             var connection = context.Database.GetDbConnection();
             connection.Open();
 
+            // Off, so that the Sessions delete does not cascade into Samples: that is the slow delete
+            // (#1138). Declared before the transaction, so it is disposed after it.
+            using var foreignKeys = ForeignKeysOff(connection);
             using var transaction = connection.BeginTransaction();
 
             // The stored row with this ID must still be the recording the caller holds (#680 review).
@@ -1143,14 +1260,6 @@ public sealed class SessionDataRepository
             using (var cmd = connection.CreateCommand())
             {
                 cmd.Transaction = transaction;
-                cmd.CommandText = "DELETE FROM Samples WHERE LoggingSessionID = @id";
-                AddParameter(cmd, "@id", session.ID);
-                cmd.ExecuteNonQuery();
-            }
-
-            using (var cmd = connection.CreateCommand())
-            {
-                cmd.Transaction = transaction;
                 cmd.CommandText = "DELETE FROM SessionDeviceMetadata WHERE LoggingSessionID = @id";
                 AddParameter(cmd, "@id", session.ID);
                 cmd.ExecuteNonQuery();
@@ -1163,6 +1272,10 @@ public sealed class SessionDataRepository
                 AddParameter(cmd, "@id", session.ID);
                 cmd.ExecuteNonQuery();
             }
+
+            // The samples go in the background (#1138). The record commits with the row delete, so
+            // the purge removes only the samples of a confirmed delete, and goes on after a restart.
+            DeletedSamplePurge.RecordPending(connection, transaction, session.ID);
 
             transaction.Commit();
         }
@@ -1185,6 +1298,8 @@ public sealed class SessionDataRepository
             stopwatch.Stop();
             _appLogger.Information($"DeleteLoggingSession completed in {stopwatch.ElapsedMilliseconds}ms");
         }
+
+        DeletedSamplePurge.Request(_loggingContext, _appLogger);
     }
     #endregion
 }
