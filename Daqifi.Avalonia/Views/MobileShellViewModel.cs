@@ -639,6 +639,13 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     bool IChannelSelectionHost.IsPreviewRunning => IsStreaming && !IsRecording && !IsStartingStream && _connected != null;
 
     /// <summary>
+    /// A stream with no recording is starting (#1168). A channel tap restarts the preview, so the
+    /// Channels tab keeps the taps it gets now and restarts once more when the start ends. A start
+    /// in Log to Device mode starts an SD log, which keeps one channel set, as a recording does.
+    /// </summary>
+    bool IChannelSelectionHost.IsStartingPreview => IsStartingStream && !IsRecording && !IsLogToDeviceMode && _connected != null;
+
+    /// <summary>
     /// A channel tap or a profile during a stream with no recording (#898). The device refuses a
     /// channel change while it streams, and takes a rate only when a stream starts, so the change
     /// stops the stream, is applied, and starts the stream again, as a rate pick does (#876) and as

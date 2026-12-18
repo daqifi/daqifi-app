@@ -40,4 +40,12 @@ public interface IChannelSelectionHost
     /// raises <c>PropertyChanged</c> for it lets the pane enable its tiles again when it ends.
     /// </summary>
     bool IsStartingRun => false;
+
+    /// <summary>
+    /// True while the host starts a live preview, for example after a channel tap restarted it
+    /// (#1168). The pane then keeps the taps it gets and applies them in one restart when the start
+    /// ends, because <see cref="RestartPreview"/> cannot stop a run that is still starting. A host
+    /// that starts a recording or a device log says false: those runs keep one channel set.
+    /// </summary>
+    bool IsStartingPreview => false;
 }

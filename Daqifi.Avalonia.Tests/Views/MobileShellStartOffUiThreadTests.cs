@@ -232,6 +232,129 @@ public sealed class MobileShellStartOffUiThreadTests : IDisposable
     }
 
     /// <summary>
+    /// #1168: with the shell as its host (the phone's Channels tab), the pane takes a tap while a
+    /// preview starts. The device keeps streaming the set the shell counts, and the tap restarts the
+    /// preview with the new set when the start ends. No lock banner shows during the start.
+    /// </summary>
+    [Fact]
+    public void A_tap_during_a_preview_start_restarts_the_preview_with_it_when_the_start_ends()
+    {
+        Daqifi.Desktop.App.InitializeMobile();
+        using var pane = new ChannelsPaneViewModel(_shell);
+        typeof(ChannelsPaneViewModel)
+            .GetField("_marshalToUiThread", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(pane, (Action<Action>)(action => action()));
+        typeof(ChannelsPaneViewModel)
+            .GetField("_postToUiThread", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(pane, (Action<Action>)(action => SynchronizationContext.Current!.Post(_ => action(), null)));
+        var tile = Assert.Single(pane.AnalogInputs, t => t.Name == "AI0");
+        Assert.True(tile.IsActive, "Arrangement: every input is selected.");
+
+        using (_uiThread.MakeCurrent())
+        {
+            _shell.StreamToggleCommand.Execute(null);
+            AssertTheDeviceIsInsideItsRead();
+            Assert.False(_shell.IsRecording, "Arrangement: the start must be a preview.");
+
+            Assert.True(pane.IsSelectionLocked);
+            Assert.False(pane.ShowSelectionLockNotice);
+            Assert.True(pane.ToggleChannelCommand.CanExecute(tile));
+            pane.ToggleChannelCommand.Execute(tile);
+
+            Assert.False(tile.IsActive);
+            Assert.True(tile.Channel.IsActive, "The tap reached the device during the start.");
+            Assert.Equal(AnalogPorts - 1, pane.ActiveAnalogCount);
+
+            FinishTheRead();
+            Assert.StartsWith($"Streaming {AnalogPorts} channels @ ", _shell.Status, StringComparison.Ordinal);
+            _uiThread.PumpUntil(() => _shell.IsStreaming && _core.Reads == 2);
+        }
+
+        Assert.True(_shell.IsStreaming, _shell.Status);
+        Assert.False(tile.Channel.IsActive);
+        Assert.False(tile.IsActive);
+        Assert.Equal(AnalogPorts - 1, _device.DataChannels.Count(c => c.IsActive));
+        Assert.StartsWith($"Streaming {AnalogPorts - 1} channels @ ", _shell.Status, StringComparison.Ordinal);
+        Assert.False(pane.IsSelectionLocked);
+    }
+
+    /// <summary>
+    /// Review of PR #1169: the start has ended and the apply of the kept taps is posted, but has not
+    /// run. A second tap on a kept tile then takes it back. The device gets the kept taps less that
+    /// one, in one restart.
+    /// </summary>
+    [Fact]
+    public void A_tap_between_the_start_end_and_the_apply_joins_the_kept_taps()
+    {
+        Daqifi.Desktop.App.InitializeMobile();
+        using var pane = new ChannelsPaneViewModel(_shell);
+        typeof(ChannelsPaneViewModel)
+            .GetField("_marshalToUiThread", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(pane, (Action<Action>)(action => action()));
+        typeof(ChannelsPaneViewModel)
+            .GetField("_postToUiThread", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(pane, (Action<Action>)(action => SynchronizationContext.Current!.Post(_ => action(), null)));
+        var ai0 = Assert.Single(pane.AnalogInputs, t => t.Name == "AI0");
+        var ai1 = Assert.Single(pane.AnalogInputs, t => t.Name == "AI1");
+
+        using (_uiThread.MakeCurrent())
+        {
+            _shell.StreamToggleCommand.Execute(null);
+            AssertTheDeviceIsInsideItsRead();
+            pane.ToggleChannelCommand.Execute(ai0);
+            pane.ToggleChannelCommand.Execute(ai1);
+
+            FinishTheRead();
+            Assert.True(_shell.IsStreaming, _shell.Status);
+            Assert.False(_uiThread.IsIdle, "Arrangement: the apply must still wait in the queue.");
+            pane.ToggleChannelCommand.Execute(ai1);
+
+            _uiThread.PumpUntil(() => _uiThread.IsIdle && _shell.IsStreaming && !_shell.IsStartingStream);
+        }
+
+        Assert.False(ai0.Channel.IsActive);
+        Assert.True(ai1.Channel.IsActive);
+        Assert.True(ai1.IsActive);
+        Assert.Equal(AnalogPorts - 1, _device.DataChannels.Count(c => c.IsActive));
+        Assert.Equal(2, _core.Reads);
+    }
+
+    /// <summary>
+    /// #1168: a recording keeps one channel set, so the start of one keeps the tab locked, with its
+    /// banner, even with the shell as the host.
+    /// </summary>
+    [Fact]
+    public void A_recording_start_keeps_the_channels_tab_locked_with_its_banner()
+    {
+        Daqifi.Desktop.App.InitializeMobile();
+        using var pane = new ChannelsPaneViewModel(_shell);
+        typeof(ChannelsPaneViewModel)
+            .GetField("_marshalToUiThread", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(pane, (Action<Action>)(action => action()));
+        var tile = Assert.Single(pane.AnalogInputs, t => t.Name == "AI0");
+        _shell.RecordStream = true;
+
+        using (_uiThread.MakeCurrent())
+        {
+            _shell.StreamToggleCommand.Execute(null);
+            AssertTheDeviceIsInsideItsRead();
+            Assert.True(_shell.IsRecording, "Arrangement: the start must open a recording.");
+
+            Assert.True(pane.IsSelectionLocked);
+            Assert.True(pane.ShowSelectionLockNotice);
+            Assert.Equal("STARTING · SELECTION LOCKED", pane.SelectionLockedText);
+            Assert.False(pane.ToggleChannelCommand.CanExecute(tile));
+            Assert.False(pane.ClearAllCommand.CanExecute(null));
+
+            FinishTheRead();
+        }
+
+        // The counting recorder here does not open LoggingManager's run, so the lock after the start
+        // is ChannelsPanePreviewRestartTests' to show.
+        Assert.True(_shell.IsRecording, _shell.Status);
+    }
+
+    /// <summary>
     /// Review of PR #891: a saved profile activated from the Profiles tab during the start cleared
     /// two of four inputs and set 10 Hz, while the shell streamed and plotted four at 100 Hz. A phone
     /// stream without a recording does not set <c>LoggingManager.Active</c>, so the pane's guard
@@ -471,6 +594,9 @@ public sealed class MobileShellStartOffUiThreadTests : IDisposable
         private readonly BlockingCollection<(SendOrPostCallback Callback, object? State)> _posts = new();
 
         public override void Post(SendOrPostCallback d, object? state) => _posts.Add((d, state));
+
+        /// <summary>No posted callback waits to run.</summary>
+        public bool IsIdle => _posts.Count == 0;
 
         /// <summary>Makes this the current thread's context until the result is disposed.</summary>
         public IDisposable MakeCurrent()

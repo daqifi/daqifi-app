@@ -559,6 +559,8 @@ public partial class MobileMainView : UserControl
         public void RestartPreview(Action applyChange) => current()?.RestartPreview(applyChange);
 
         public void StopRecording() => current()?.StopRecording();
+
+        public bool IsStartingPreview => current()?.IsStartingPreview == true;
     }
 
     /// <summary>
