@@ -269,13 +269,15 @@ public sealed class MobileDeviceSheetTests : IDisposable
     {
         var sheet = OpenSheet(ConnectionType.Usb);
         sheet.SelectLogToDeviceCommand.Execute(null);
-        _shell.RunDeviceStart = _ => Task.FromResult<Exception?>(new InvalidOperationException("No SD card."));
+        _shell.RunDeviceStart = _ => Task.FromResult<Exception?>(new Daqifi.Core.Device.SdCard.SdCardNotPresentException(["No SD Card Detected"], ""));
 
         _shell.StreamToggleCommand.Execute(null);
 
         Assert.False(_shell.IsLoggingToDevice);
         Assert.False(_shell.IsStartingStream);
-        Assert.Equal("Logging to the device did not start: No SD card.", _shell.Status);
+        Assert.Equal(
+            "Logging to the device did not start. No SD card is installed in the device. Insert a card and try again.",
+            _shell.Status);
         Assert.Equal("Start logging to device", _shell.StreamButtonText);
     }
 
@@ -294,7 +296,10 @@ public sealed class MobileDeviceSheetTests : IDisposable
         _shell.StreamToggleCommand.Execute(null);
 
         Assert.True(_shell.IsLoggingToDevice);
-        Assert.StartsWith("The log did not stop:", _shell.Status, StringComparison.Ordinal);
+        // No Core device is DeviceNotConnectedException: plain words with a next step (#1177).
+        Assert.Equal(
+            "The log did not stop. The connection to the device closed. Connect to the device again.",
+            _shell.Status);
     }
 
     [Fact]

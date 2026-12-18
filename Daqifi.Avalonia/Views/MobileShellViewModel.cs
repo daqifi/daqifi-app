@@ -662,8 +662,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     {
         string? failure = null;
         try { device.StopStreaming(); }
-        catch (Exception ex) { failure = ex.Message; }
-        if (failure == null && device.IsStreaming) { failure = "the device is still streaming."; }
+        catch (Exception ex) { failure = ReportFailure($"{notChanged}: the stream stop failed", ex); }
+        if (failure == null && device.IsStreaming) { failure = "The device is still streaming. Try again."; }
 
         if (failure == null)
         {
@@ -972,6 +972,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             catch (OperationCanceledException) { /* stop requested */ }
             catch (Exception ex)
             {
+                var reason = ReportFailure("Mobile: the WiFi scan failed", ex);
                 PostToUiThread(() =>
                 {
                     // Only if THIS sweep is still the current one: the user may have tapped Scan
@@ -980,7 +981,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
                     // connect or the app going to the background) has said why, and its fault
                     // must not overwrite that (#591 review).
                     if (!ReferenceEquals(_cts, cts)) { return; }
-                    ReportScanStatus($"Scan failed: {ex.Message}");
+                    ReportScanStatus($"Scan failed. {reason}");
                     // The sweep is over and the scope already released by the time this runs,
                     // so the button must stop offering to stop it — otherwise the next tap
                     // lands on the stop branch above and the user has to tap Scan twice to
@@ -1290,9 +1291,9 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         }
         catch (Exception ex)
         {
-            AppLogger.Instance.AddBreadcrumb(
-                "device", $"Connect to {label} threw: {ex.GetType().Name}", BreadcrumbLevel.Error);
-            Status = $"Connect failed: {ex.Message}";
+            ReportFailure($"Mobile: the connect to {label} threw", ex);
+            Status = $"Could not connect to {label} — {DescribeConnectFailure(ex)}. " +
+                     "Make sure that both devices are on the same WiFi network.";
         }
     }
 
@@ -1301,8 +1302,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// </summary>
     /// <remarks>
     /// Looks through the inner exceptions too, because the socket error can arrive wrapped.
-    /// Anything not recognised falls back to the exception's own message, which is still more
-    /// use to the user than no reason at all.
+    /// Anything not recognised is "an unexpected error occurred", never the exception's own
+    /// message, which is written for a developer (#1177). The log has the exception.
     /// </remarks>
     /// <param name="error">
     /// <see cref="AbstractStreamingDevice.LastConnectError"/>; <c>null</c> when the connect failed
@@ -1332,7 +1333,64 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             }
         }
 
-        return error?.Message ?? "no connection was made";
+        return error == null ? "no connection was made" : "an unexpected error occurred";
+    }
+
+    /// <summary>The reason <see cref="DescribeFailure"/> gives for an exception it does not know.</summary>
+    internal const string UnexpectedFailure =
+        "An unexpected error occurred. Try again. If the problem continues, restart the app.";
+
+    /// <summary>
+    /// What went wrong and what the user can do, in plain words, for the status line after an
+    /// operation threw (#1177). The caller says which operation failed, before this text.
+    /// </summary>
+    /// <remarks>
+    /// Never the exception's own message for an exception it does not know: that text is written
+    /// for a developer ("A task was canceled.") and gives no next step. The exceptions that the app
+    /// writes for a person (<see cref="DeviceBusyException"/>,
+    /// <see cref="SdOperationBlockedException"/>) keep their message. Looks through the inner
+    /// exceptions too, as <see cref="DescribeConnectFailure"/> does.
+    /// </remarks>
+    internal static string DescribeFailure(Exception error)
+    {
+        for (var ex = error; ex != null; ex = ex.InnerException)
+        {
+            switch (ex)
+            {
+                case DeviceBusyException or SdOperationBlockedException:
+                    return ex.Message;
+                case TimeoutException or OperationCanceledException:
+                    return "The device did not answer. Make sure that it is on and in range, and try again.";
+                case SocketException:
+                    return "A network error occurred. Check the WiFi connection and try again.";
+                case TransportNotConnectedException or Daqifi.Core.Device.DeviceNotConnectedException or IOException:
+                    return "The connection to the device closed. Connect to the device again.";
+                case Daqifi.Core.Device.SdCard.SdCardNotPresentException:
+                    return "No SD card is installed in the device. Insert a card and try again.";
+                case Daqifi.Core.Device.SdCard.SdCardLogStartRefusedException:
+                    return "The device refused to start the log. Make sure that the SD card is " +
+                           "installed and has free space, and try again.";
+                case Daqifi.Core.Device.ScpiInitializationErrorException or Daqifi.Core.Device.DeviceCommandFailedException:
+                    return "The device refused the command. Try again.";
+                case Microsoft.Data.Sqlite.SqliteException or Microsoft.EntityFrameworkCore.DbUpdateException:
+                    return "The app could not write to its logged-data database. Free some storage space and try again.";
+            }
+        }
+
+        return UnexpectedFailure;
+    }
+
+    /// <summary>
+    /// Logs <paramref name="ex"/> with its stack trace and returns <see cref="DescribeFailure"/> for
+    /// it (#1177). A known device or network condition is a warning; an exception that
+    /// <see cref="DescribeFailure"/> does not know is an error, which Sentry reports.
+    /// </summary>
+    private static string ReportFailure(string context, Exception ex)
+    {
+        var reason = DescribeFailure(ex);
+        if (reason == UnexpectedFailure) { AppLogger.Instance.Error(ex, context); }
+        else { AppLogger.Instance.Warning(ex, context); }
+        return reason;
     }
 
     /// <summary>
@@ -1980,10 +2038,9 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
 
         if (failure != null)
         {
-            AppLogger.Instance.AddBreadcrumb(
-                "logging", $"Start logging to device failed: {failure.GetType().Name}", BreadcrumbLevel.Error);
+            var reason = ReportFailure("Mobile: the start of the log to the device failed", failure);
             WriteDeviceRate(device, rate);
-            Status = $"Logging to the device did not start: {failure.Message}";
+            Status = $"Logging to the device did not start. {reason}";
             return;
         }
 
@@ -2015,12 +2072,12 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         AppLogger.Instance.AddBreadcrumb("ui", "Tapped Stop logging to device");
         string? failure = null;
         try { device.StopSdCardLogging(); }
-        catch (Exception ex) { failure = ex.Message; }
+        catch (Exception ex) { failure = ReportFailure("Mobile: the stop of the log to the device failed", ex); }
 
         IsLoggingToDevice = failure != null && device.IsLoggingToSdCard;
         if (IsLoggingToDevice)
         {
-            Status = $"The log did not stop: {failure}";
+            Status = $"The log did not stop. {failure}";
             return;
         }
 
@@ -2031,7 +2088,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         StreamingStopped?.Invoke();
         Status = failure == null
             ? "Logging stopped. To get the log, open Logged Data, DAQiFi SD CARD."
-            : $"Logging stopped, with an error: {failure}";
+            : "Logging stopped, but the device reported an error. To get the log, open Logged Data, DAQiFi SD CARD.";
     }
 
     /// <summary>
@@ -2165,15 +2222,14 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// <summary>A start that threw, on the device or before it: say so and undo what it armed.</summary>
     private void FailStart(AbstractStreamingDevice device, int rate, Exception ex)
     {
-        AppLogger.Instance.AddBreadcrumb(
-            "streaming", $"Start streaming failed: {ex.GetType().Name}", BreadcrumbLevel.Error);
+        var reason = ReportFailure("Mobile: the stream start failed", ex);
         StopStream();
         // StopStream ends a recording only through the IsStreaming change, and IsStreaming
         // never became true here.
         EndRecording();
         EndStartRateWrite(device, rate);
         // After StopStream, which writes "Streaming stopped." and so hid why the start failed.
-        Status = $"Start streaming failed: {ex.Message}";
+        Status = $"Could not start the stream. {reason}";
     }
 
     /// <summary>
@@ -2272,7 +2328,11 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     {
         RecordingResult result;
         try { result = await stop.ConfigureAwait(false); }
-        catch (Exception ex) { result = new RecordingResult(null, 0, ex.Message); }
+        catch (Exception ex)
+        {
+            AppLogger.Instance.Error(ex, "Mobile: the recording stop failed");
+            result = new RecordingResult(null, 0, "an unexpected error occurred");
+        }
 
         var done = new TaskCompletionSource();
         PostToUiThread(() =>
@@ -2379,7 +2439,6 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         {
             var generation = Interlocked.Increment(ref _countingGeneration);
             var watchdog = _watchdog;
-            _stallWarningShown = false;
             StallWarning = "";
             // Every published sample goes into its channel's series, at its DEVICE time since the
             // first sample of this stream (#799). Device time, not arrival time: WiFi delivers in
@@ -2536,7 +2595,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// <param name="monitoredChannels">Active analog input channels seen by this poll.</param>
     private void CheckForSilentStream(int monitoredChannels)
     {
-        if (!_watchdog.Poll(monitoredChannels > 0, out var silentSinceLastSample))
+        if (!_watchdog.Poll(monitoredChannels > 0, _connected?.StreamingFrequency ?? 0, out var silentSinceLastSample))
         {
             ShowStallWarning(monitoredChannels > 0 ? _watchdog.SilenceInWindow : TimeSpan.Zero);
             return;
@@ -2560,8 +2619,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             (afterPause ? " after the app came back from the background" : "") +
             "; treating the connection as dead.");
 
-        // Drop the connection, not just the stream. A device that has been told to stream at
-        // 10 Hz or more and delivers nothing for eight seconds is not usefully connected, and the
+        // Drop the connection, not just the stream. A device that delivers nothing for the
+        // watchdog's window (eight seconds at 4 Hz or more) is not usefully connected, and the
         // transport underneath cannot be restarted (#99) — offering "Start streaming" on it would
         // just fail silently and re-arm this watchdog. Returning to the device list gives the user
         // the one action that does work: reconnect, which builds a fresh transport.
@@ -2570,20 +2629,18 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
 
     /// <summary>
     /// The no-data warning while the stream is silent (#1152), for example "No data from Nyquist 1
-    /// E898 for 6 s. Check the WiFi connection."; empty otherwise. The status line shows it too, and
-    /// in landscape, where the status line is hidden while streaming, the plot's bottom strip shows
-    /// it in place of the sample count (reviews of PR #1162).
+    /// E898 for 6 s. Check the WiFi connection."; empty otherwise. The plot's bottom strip shows it
+    /// in amber in place of the sample count, in both orientations (#1183). Not in the status line:
+    /// that is grey, and in portrait it took a second line, so the plot got shorter while the
+    /// warning showed; in landscape it is hidden while streaming (reviews of PR #1162).
     /// </summary>
     [ObservableProperty]
     private string _stallWarning = "";
 
-    // Whether the status line shows the no-data warning now (#1152).
-    private bool _stallWarningShown;
-
     /// <summary>
-    /// Says in the status line that no data arrives, before the watchdog drops the connection, and
-    /// puts the run status back when data comes again (#1152). The rule and the words are the
-    /// desktop's (<see cref="StreamStallWatch"/>), so both apps warn alike.
+    /// Says that no data arrives, before the watchdog drops the connection, and clears the warning
+    /// when data comes again (#1152). The rule and the words are the desktop's
+    /// (<see cref="StreamStallWatch"/>), so both apps warn alike.
     /// </summary>
     /// <param name="silentFor">
     /// The silence in the watchdog's current window; zero when no channel is active.
@@ -2592,18 +2649,9 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     {
         if (_connected is not { } device || IsWaitingForFirstSample) { return; }
 
-        if (silentFor >= StreamStallWatch.WarnAfter(device.StreamingFrequency))
-        {
-            StallWarning = StreamStallWatch.Describe(device.ShortLabel, device.ConnectionType, silentFor);
-            Status = StallWarning;
-            _stallWarningShown = true;
-        }
-        else if (_stallWarningShown)
-        {
-            _stallWarningShown = false;
-            StallWarning = "";
-            Status = RunStatus(device);
-        }
+        StallWarning = silentFor >= StreamStallWatch.WarnAfter(device.StreamingFrequency)
+            ? StreamStallWatch.Describe(device.ShortLabel, device.ConnectionType, silentFor)
+            : "";
     }
 
     // The channels of the run on now, for the notification (#1018). Set when a stream or an SD log

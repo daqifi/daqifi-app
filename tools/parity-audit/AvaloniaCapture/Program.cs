@@ -1008,13 +1008,13 @@ internal static partial class AvaloniaCapture
         var pickedRate = vm.SampleRate;
         showRateOnPicker.Invoke(vm, [10000]);
         vm.RateNotice = $"{ratePart} by these channels.";
-        // And a silent stream (#1152): the no-data warning is on the status line in portrait. In
-        // landscape, where the status line is hidden while streaming, the plot draws it in its
-        // bottom strip in place of the sample count, ending before REC (reviews of PR #1162).
+        // And a silent stream (#1152): the plot draws the no-data warning in amber in its bottom
+        // strip in place of the sample count, ending before REC (reviews of PR #1162), in both
+        // orientations. In portrait it was on the grey status line, which took a second line and
+        // made the plot shorter (#1183), so the status line keeps the run status.
         const string stallWarning = "No data from Nyquist 1 E898 for 6 s. Check the WiFi connection.";
         var savedStatus = vm.Status;
         vm.StallWarning = stallWarning;
-        vm.Status = stallWarning;
         // A long sample count: a notice drawn beside it would cover it.
         var totalSamples = typeof(MobileShellViewModel).GetField("_totalSamples", BindingFlags.Instance | BindingFlags.NonPublic)!;
         totalSamples.SetValue(vm, 9_625_280L);
@@ -1100,30 +1100,29 @@ internal static partial class AvaloniaCapture
                                $"\"{ratePart}\" {(rateShown ? "shown" : "TRIMMED")}");
                 }
                 // The no-data warning: in the plot's strip, clear of the whole REC row (REC with its
-                // elapsed time, and the recording result in landscape, review of PR #1156), in
-                // landscape; on the status line, and not in the plot, in portrait.
-                if (width > height)
+                // elapsed time, and the recording result in landscape, review of PR #1156), in both
+                // orientations (#1183). Not on the status line, which landscape hides while streaming.
                 {
                     var recLeft = recRow.TranslatePoint(default, plot)?.X ?? double.NaN;
-                    var warningShown = plot.DrawnNotice == stallWarning && !status.IsEffectivelyVisible
-                                       && 6 + plot.DrawnCaptionWidth <= recLeft;
+                    var warningShown = plot.DrawnNotice == stallWarning && 6 + plot.DrawnCaptionWidth <= recLeft
+                                       && !status.Text!.Contains(stallWarning, StringComparison.Ordinal);
                     allOnScreen &= warningShown;
                     report.Add($"no-data warning {(warningShown ? "in the plot strip, clear of the REC row" : "NOT shown clear of the REC row")} " +
                                $"(drawn={plot.DrawnNotice != null}, ends {(6 + plot.DrawnCaptionWidth).ToString("0.#", CultureInfo.InvariantCulture)}, " +
                                $"REC row at {recLeft.ToString("0.#", CultureInfo.InvariantCulture)})");
                 }
-                else
-                {
-                    var top = status.TranslatePoint(default, host)?.Y ?? double.NaN;
-                    var warningShown = plot.DrawnNotice is null && status.IsEffectivelyVisible && top + status.Bounds.Height <= bottom;
-                    allOnScreen &= warningShown;
-                    report.Add($"no-data warning {(warningShown ? "on the status line only" : "NOT on the status line alone")} " +
-                               $"(in plot={plot.DrawnNotice != null}, status top={top.ToString("0.#", CultureInfo.InvariantCulture)})");
-                }
                 // With no warning, the sample count is in the strip, and it must end before the REC
                 // row too: REC with its elapsed time covered it at 1.3x text (review of PR #1156).
+                // The plot keeps its height when the warning clears (#1183).
+                var plotHeightWithWarning = plot.Bounds.Height;
                 vm.StallWarning = "";
+                Pump();
                 redrawPlot.Invoke(shell, [true]);
+                var sameHeight = Math.Abs(plot.Bounds.Height - plotHeightWithWarning) < 0.5;
+                allOnScreen &= sameHeight;
+                report.Add($"plot height {(sameHeight ? "the same" : "CHANGED")} with and without the warning " +
+                           $"({plotHeightWithWarning.ToString("0.#", CultureInfo.InvariantCulture)} / " +
+                           $"{plot.Bounds.Height.ToString("0.#", CultureInfo.InvariantCulture)} px)");
                 if (plot.Bounds.Width >= 1 && plot.Bounds.Height >= 1)
                 {
                     using var frame = new RenderTargetBitmap(
