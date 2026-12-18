@@ -188,9 +188,10 @@
   </UserControl.Resources>
 
   <Grid Background="{DynamicResource Surface}" RowDefinitions="Auto,*">
-    <!-- Keep the reason for disabled commands in view when the list restores an offset. -->
+    <!-- Keep the reason for disabled commands in view when the list restores an offset. Not shown
+         while a live preview restarts after a tap: the tiles still take taps then (#1168). -->
     <Panel IsVisible="{Binding !IsSettingsOpen}">
-      <Border IsVisible="{Binding IsSelectionLocked}"
+      <Border IsVisible="{Binding ShowSelectionLockNotice}"
               Background="{DynamicResource SurfaceActive}"
               BorderBrush="{DynamicResource StatusAmber}"
               BorderThickness="1" CornerRadius="6"

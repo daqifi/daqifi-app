@@ -42,7 +42,7 @@ public interface ISdCardSessionImporter
 }
 
 // @port: Daqifi.Desktop.Loggers.SdCardSessionImporter
-public class SdCardSessionImporter : ISdCardSessionImporter
+public partial class SdCardSessionImporter : ISdCardSessionImporter
 {
     /// <summary>
     /// How many samples accumulate before a batch is committed. Internal rather than private so
@@ -107,6 +107,14 @@ public class SdCardSessionImporter : ISdCardSessionImporter
         CancellationToken ct = default)
     {
         _logger.Information($"Starting file import from '{Path.GetFileName(filePath)}'");
+
+        // A CSV that this app exported is not an SD card log: the SD parser skips every row of it
+        // and reports an incomplete recording (#1125). It is imported from its own header instead.
+        if (CsvExportFile.TryOpen(filePath) is { } export)
+        {
+            return await ImportCsvExportAsync(filePath, export, progress, ct);
+        }
+
         var feedback = new ParseFeedback();
         var options = new SdCardParseOptions { Progress = feedback };
         var logSession = await SdCardLogFile.ParseFileAsync(filePath, options, ct);

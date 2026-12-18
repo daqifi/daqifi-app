@@ -78,7 +78,7 @@ public static class SdCardLogFormatInfo
 
         var types = new List<FilePickerFileType>
         {
-            new($"SD Card Log Files ({string.Join(";", patterns)})") { Patterns = patterns }
+            new($"SD Card Logs and CSV Exports ({string.Join(";", patterns)})") { Patterns = patterns }
         };
 
         types.AddRange(patterns.Select(pattern =>

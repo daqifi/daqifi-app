@@ -1,3 +1,4 @@
+using System.Xml.Linq;
 using Xunit;
 
 namespace Daqifi.Avalonia.Tests.Views;
@@ -24,4 +25,45 @@ public class ErrorDialogBindingTests
 
     [Fact]
     public void The_view_opens_no_escape_hatch() => BindingFacts.AssertNoEscapeHatch(View);
+
+    /// <summary>
+    /// Issue #1122: the error dialog's button said "Ok", and every other dialog in the app says "OK".
+    /// The check reads every view, so a new dialog with "Ok" fails here too. Parsed, not searched, so
+    /// that only a button caption counts.
+    /// </summary>
+    [Fact]
+    public void Every_OK_button_says_OK()
+    {
+        var root = BindingFacts.RepoRoot();
+        var offenders = new List<string>();
+        var okButtons = 0;
+
+        foreach (var path in Directory.EnumerateFiles(Path.Combine(root, "Daqifi.Avalonia"), "*.axaml", SearchOption.AllDirectories))
+        {
+            var relative = Path.GetRelativePath(root, path).Replace(Path.DirectorySeparatorChar, '/');
+            if (relative.Contains("/obj/", StringComparison.Ordinal) || relative.Contains("/bin/", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            foreach (var button in XDocument.Parse(File.ReadAllText(path)).Descendants().Where(e => e.Name.LocalName == "Button"))
+            {
+                var content = button.Attribute("Content")?.Value;
+                if (!string.Equals(content, "OK", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                okButtons++;
+                if (content != "OK")
+                {
+                    offenders.Add($"{relative}: Content=\"{content}\"");
+                }
+            }
+        }
+
+        // Positive control: the error, success, duplicate-device, message and firmware dialogs.
+        Assert.True(okButtons >= 5, $"Found only {okButtons} OK buttons; the scan did not read the views.");
+        Assert.Empty(offenders);
+    }
 }

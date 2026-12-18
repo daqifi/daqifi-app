@@ -2851,10 +2851,11 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
             var files = await main.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
             {
-                Title = "Select SD Card Log File to Import",
+                Title = "Select an SD Card Log or a CSV Export to Import",
                 AllowMultiple = false,
                 // Built from Core's own SupportedExtensions, so a format Core gains is offered
-                // here without an edit — and one it drops stops being offered.
+                // here without an edit — and one it drops stops being offered. A .csv is either
+                // a firmware log or an export of this app; the importer tells them apart (#1125).
                 FileTypeFilter = SdCardLogFormatInfo.BuildFilePickerFileTypes()
             });
 

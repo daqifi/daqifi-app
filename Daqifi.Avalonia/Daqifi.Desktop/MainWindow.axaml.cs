@@ -261,7 +261,7 @@ public partial class MainWindow : Window
     // Downstream-only: upstream's MahApps flyouts closed on their own.
     protected override void OnKeyDown(KeyEventArgs e)
     {
-        // The top bar is outside the scrim. A pointer click there (e.g. Debug mode)
+        // The top bar is outside the scrim. A pointer click there (e.g. Help)
         // must not let the next Tab take a shortcut back into the covered page.
         if (!e.Handled && e.Key == Key.Tab && DrawerHost.IsPaneOpen && !DrawerPane.IsKeyboardFocusWithin)
         {
