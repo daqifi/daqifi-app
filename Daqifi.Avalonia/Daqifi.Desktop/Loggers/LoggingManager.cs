@@ -1608,15 +1608,18 @@ public partial class LoggingManager : ObservableObject
     /// </para>
     /// <para>Best-effort: a session list that loads is worth more than this bookkeeping, so a
     /// failure here is logged and swallowed rather than taking startup down with it.</para>
+    /// <para>Static, because the phone runs it too: its start-up calls it from
+    /// <c>App.PrepareMobileDatabase</c>, as the phone never loads the list through
+    /// <see cref="LoadPersistedLoggingSessions"/>.</para>
     /// </remarks>
-    private void MarkAbandonedImportsFailed(LoggingContext context)
+    internal static void MarkAbandonedImportsFailed(LoggingContext context)
     {
         try
         {
             using var lease = ImportLease.TryReclaim(context.Database.GetDbConnection().DataSource);
             if (lease is null)
             {
-                AppLogger.Information("An import is running; sessions left mid-import are checked at the next launch.");
+                AppLogger.Instance.Information("An import is running; sessions left mid-import are checked at the next launch.");
                 return;
             }
 
@@ -1626,12 +1629,12 @@ public partial class LoggingManager : ObservableObject
 
             if (flagged > 0)
             {
-                AppLogger.Warning($"Marked {flagged} session(s) left mid-import as incomplete.");
+                AppLogger.Instance.Warning($"Marked {flagged} session(s) left mid-import as incomplete.");
             }
         }
         catch (Exception ex)
         {
-            AppLogger.Error(ex, "Failed to flag sessions left mid-import on startup.");
+            AppLogger.Instance.Error(ex, "Failed to flag sessions left mid-import on startup.");
         }
     }
 
