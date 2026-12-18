@@ -967,8 +967,9 @@ internal static partial class AvaloniaCapture
     // fed 16 series of 200 points, as a 16-input recording. Since REC can end a recording while
     // the stream continues (#1144), each size is also checked with the recording result shown
     // (saving, saved, and a failed REC): REC must stay on screen, and in landscape the result pill
-    // too, with traces left (review of PR #1156). It saves no screen, and it puts the shell and the
-    // text scale back as it found them.
+    // too, with traces left, and the sample count (with the no-data warning cleared) must end before
+    // the REC row (reviews of PR #1156). It saves no screen, and it puts the shell and the text scale
+    // back as it found them.
     private const double MinimumTraceHeight = 1;
 
     private static void CheckRateNoticeShowsWhileStreaming(MobileMainView mobile, Window host)
@@ -1038,10 +1039,18 @@ internal static partial class AvaloniaCapture
             var disconnect = buttons.FirstOrDefault(b => AutomationProperties.GetName(b) == "Disconnect");
             var rec = buttons.FirstOrDefault(b => b.Classes.Contains("recToggle"));
             var outcomePill = buttons.FirstOrDefault(b => b.Classes.Contains("outcomePill"));
-            foreach (var (width, height, textScale) in new[]
+            foreach (var (width, height, textScale, scrolls) in new[]
                      {
-                         (640, 330, 1.0), (642, 334, 1.0), (820, 360, 1.0), (874, 402, 1.0), (384, 800, 1.0),
-                         (640, 368, 1.3), (820, 360, 1.3), (874, 402, 1.3), (384, 800, 1.3),
+                         (640, 330, 1.0, false), (642, 334, 1.0, false), (820, 360, 1.0, false),
+                         (874, 402, 1.0, false), (384, 800, 1.0, false),
+                         (640, 368, 1.3, false), (820, 360, 1.3, false), (874, 402, 1.3, false),
+                         (384, 800, 1.3, false),
+                         // Narrow phones at 1.3x text, where REC with its elapsed time covered the
+                         // sample count (review of PR #1156). At 320x640 the portrait shell is
+                         // taller than the screen with or without a recording, and its ScrollViewer
+                         // scrolls to REC and the status line: there they must be in the shell, not
+                         // above its fold.
+                         (320, 640, 1.3, true), (360, 800, 1.3, false),
                      })
             foreach (var state in StreamingRecordStates)
             {
@@ -1058,6 +1067,8 @@ internal static partial class AvaloniaCapture
                     frame.Render(plot);
                 }
                 var report = new List<string>();
+                if (scrolls) { report.Add("shell scrolls"); }
+                var bottom = scrolls ? double.PositiveInfinity : height;
                 var allOnScreen = true;
                 var controls = new List<(string, Control?)> { ("notice", notice), ("Stop", stop), ("DISCONNECT", disconnect), ("REC", rec) };
                 // During a landscape stream the recording result is the pill beside REC (#1144 review).
@@ -1066,7 +1077,7 @@ internal static partial class AvaloniaCapture
                 {
                     var top = control?.TranslatePoint(default, host)?.Y ?? double.NaN;
                     var onScreen = control is { IsEffectivelyVisible: true } && control.Bounds.Height > 0
-                                   && top >= 0 && top + control.Bounds.Height <= height;
+                                   && top >= 0 && top + control.Bounds.Height <= bottom;
                     allOnScreen &= onScreen;
                     report.Add($"{name} {(onScreen ? "on screen" : "NOT on screen")} " +
                                $"(visible={control?.IsEffectivelyVisible}, top={top.ToString("0.#", CultureInfo.InvariantCulture)})");
@@ -1104,11 +1115,28 @@ internal static partial class AvaloniaCapture
                 else
                 {
                     var top = status.TranslatePoint(default, host)?.Y ?? double.NaN;
-                    var warningShown = plot.DrawnNotice is null && status.IsEffectivelyVisible && top + status.Bounds.Height <= height;
+                    var warningShown = plot.DrawnNotice is null && status.IsEffectivelyVisible && top + status.Bounds.Height <= bottom;
                     allOnScreen &= warningShown;
                     report.Add($"no-data warning {(warningShown ? "on the status line only" : "NOT on the status line alone")} " +
                                $"(in plot={plot.DrawnNotice != null}, status top={top.ToString("0.#", CultureInfo.InvariantCulture)})");
                 }
+                // With no warning, the sample count is in the strip, and it must end before the REC
+                // row too: REC with its elapsed time covered it at 1.3x text (review of PR #1156).
+                vm.StallWarning = "";
+                redrawPlot.Invoke(shell, [true]);
+                if (plot.Bounds.Width >= 1 && plot.Bounds.Height >= 1)
+                {
+                    using var frame = new RenderTargetBitmap(
+                        new PixelSize((int)plot.Bounds.Width, (int)plot.Bounds.Height));
+                    frame.Render(plot);
+                }
+                var rowLeft = recRow.TranslatePoint(default, plot)?.X ?? double.NaN;
+                var countClear = plot.DrawnNotice is null && 6 + plot.DrawnCaptionWidth <= rowLeft;
+                allOnScreen &= countClear;
+                report.Add($"sample count {(countClear ? "clear of the REC row" : "NOT clear of the REC row")} " +
+                           $"(ends {(6 + plot.DrawnCaptionWidth).ToString("0.#", CultureInfo.InvariantCulture)}, " +
+                           $"REC row at {rowLeft.ToString("0.#", CultureInfo.InvariantCulture)})");
+                vm.StallWarning = stallWarning;
                 if (!allOnScreen) { _failed = true; }
                 Console.WriteLine($"[{(allOnScreen ? "OK" : "FAIL")}]{(allOnScreen ? "  " : "")} rate-notice-while-streaming " +
                                   $"{width}x{height} @{textScale.ToString("0.0", CultureInfo.InvariantCulture)}x {state.Name}: " +

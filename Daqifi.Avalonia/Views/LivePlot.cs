@@ -243,7 +243,10 @@ public sealed class LivePlot : Control
     /// </summary>
     public string? Notice { get; set; }
 
-    /// <summary>The width at the right of the bottom strip that the view covers (REC and the recording result).</summary>
+    /// <summary>
+    /// The width at the right of the bottom strip that the view covers (REC and the recording
+    /// result). The sample count and a <see cref="Notice"/> both end before it.
+    /// </summary>
     public double CaptionEndInset { get; set; }
 
     /// <summary>The <see cref="Notice"/> the last render drew; null when it drew the sample count.</summary>
@@ -367,9 +370,22 @@ public sealed class LivePlot : Control
             _captionSamples = SampleCount;
         }
         DrawnNotice = string.IsNullOrEmpty(Notice) ? null : Notice;
-        var caption = DrawnNotice is null
-            ? Text(_captionText!, axisSize, AxisText)
-            : Text(DrawnNotice, axisSize, NoticeText, Math.Max(1, w - 2 * Inset - CaptionEndInset));
+        var captionRoom = Math.Max(1, w - 2 * Inset - CaptionEndInset);
+        FormattedText caption;
+        if (DrawnNotice is null)
+        {
+            caption = Text(_captionText!, axisSize, AxisText);
+            // REC with its elapsed time can leave too little room for the whole caption at large
+            // text (review of PR #1156). The count stays: "acquired" goes first, then an ellipsis.
+            if (caption.WidthIncludingTrailingWhitespace > captionRoom)
+            {
+                caption = Text($"{_captionSamples:N0} samples", axisSize, AxisText, captionRoom);
+            }
+        }
+        else
+        {
+            caption = Text(DrawnNotice, axisSize, NoticeText, captionRoom);
+        }
         DrawnCaptionWidth = caption.WidthIncludingTrailingWhitespace;
         DrawText(ctx, caption, new Point(Inset, h - captionHeight + (captionHeight - caption.Height) / 2));
 

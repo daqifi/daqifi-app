@@ -1197,6 +1197,8 @@ public sealed class MobileShellRecordTests : IDisposable
         Assert.True(_shell.IsStreaming, $"The stream did not start again ({_shell.Status}).");
         Assert.False(_shell.IsRecording);
         Assert.Equal(1, _recorder.Starts);
+        // The transport sends after the call returns: wait for the start, which goes after the stop.
+        Assert.True(_transport.WaitForSentText("SYSTem:StartStreamData", SendTimeout));
         Assert.Equal(1, Occurrences(_transport.SentText, "SYSTem:StopStreamData"));
         Assert.Equal(1, Occurrences(_transport.SentText, "SYSTem:StartStreamData"));
         // The switch is still on, so the next start from the stream button records again.
