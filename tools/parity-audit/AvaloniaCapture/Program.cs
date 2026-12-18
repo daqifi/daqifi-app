@@ -853,13 +853,6 @@ internal static partial class AvaloniaCapture
                 // The 16 channels fit in the column at these sizes: no chip is cut at its edge.
                 var chipsFit = legend.Extent.Width <= legend.Viewport.Width + 0.5;
                 var fits = share >= MinimumLandscapeSessionPlotWidthShare && lines == 1 && targets && chipsFit;
-                { // TEMP-1201
-                    var lg = legend;
-                    var png = Encode(host);
-                    var d = Environment.GetEnvironmentVariable("TEMP1201_DIR");
-                    if (d != null) { File.WriteAllBytes(Path.Combine(d, $"{width}x{height}-{text.Length}.png"), png); }
-                    Console.WriteLine($"[TEMP] {width}x{height} list {list.Bounds.Width:0}x{list.Bounds.Height:0} header {header.Bounds.Width:0}x{header.Bounds.Height:0} legend {lg.Bounds.Width:0}x{lg.Bounds.Height:0} extent {lg.Extent.Width:0}x{lg.Extent.Height:0} plotArea {((OxyPlot.PlotModel)plot.Model!).PlotArea.Width:0}");
-                }
                 ok &= fits;
                 results.Add($"{width}x{height} \"{text}\": plot {share:P0}, title {lines} line(s), " +
                             $"buttons {string.Join("/", buttons.Select(b => $"{b.Bounds.Width:0}x{b.Bounds.Height:0}"))}, " +
