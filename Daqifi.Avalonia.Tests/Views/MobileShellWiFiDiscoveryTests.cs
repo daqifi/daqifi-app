@@ -85,7 +85,7 @@ public sealed class MobileShellWiFiDiscoveryTests : IDisposable
         var loop = MobileShellViewModel.RunDiscoveryPassesAsync(finder, TestWindow, TestPause, cts.Token);
 
         Assert.True(
-            WaitUntil(() => { lock (found) { return found.Count > 0; } }),
+            await WaitUntilAsync(() => { lock (found) { return found.Count > 0; } }),
             $"No pass found the board after {finder.Passes} pass(es).");
         Assert.True(finder.Passes >= 2, "The board was found on the pass that was scripted to miss it.");
         cts.Cancel();
@@ -106,7 +106,7 @@ public sealed class MobileShellWiFiDiscoveryTests : IDisposable
         var loop = MobileShellViewModel.RunDiscoveryPassesAsync(finder, TestWindow, TestPause, cts.Token);
 
         Assert.True(
-            WaitUntil(() => finder.Passes >= 3 || loop.IsCompleted),
+            await WaitUntilAsync(() => finder.Passes >= 3 || loop.IsCompleted),
             $"Only {finder.Passes} pass(es) ran.");
         Assert.False(loop.IsCompleted, $"The loop ended on a closed window: {loop.Exception?.InnerException}");
         cts.Cancel();
@@ -124,9 +124,9 @@ public sealed class MobileShellWiFiDiscoveryTests : IDisposable
         using var cts = new CancellationTokenSource();
         var loop = MobileShellViewModel.RunDiscoveryPassesAsync(
             finder, TestWindow, TimeSpan.FromMinutes(10), cts.Token);
-        Assert.True(WaitUntil(() => finder.Passes >= 1), "The first pass never started.");
+        Assert.True(await WaitUntilAsync(() => finder.Passes >= 1), "The first pass never started.");
         // Let the first pass's window close, so the loop is waiting in its pause.
-        Thread.Sleep(TestWindow * 5);
+        await Task.Delay(TestWindow * 5);
 
         cts.Cancel();
 
@@ -143,19 +143,19 @@ public sealed class MobileShellWiFiDiscoveryTests : IDisposable
     /// the list must dedupe across passes or it would grow by one row every 4.5 s.
     /// </summary>
     [Fact]
-    public void A_device_that_answers_every_pass_is_listed_once()
+    public async Task A_device_that_answers_every_pass_is_listed_once()
     {
         var finder = new ScriptedFinder(_ => Board);
         _shell.CreateWifiFinder = () => finder;
 
         _shell.ScanCommand.Execute(null);
 
-        Assert.True(WaitUntil(() => finder.Passes >= 3), $"Only {finder.Passes} pass(es) ran.");
+        Assert.True(await WaitUntilAsync(() => finder.Passes >= 3), $"Only {finder.Passes} pass(es) ran.");
         lock (_uiGate) { Assert.Single(_shell.Devices); }
     }
 
     [Fact]
-    public void A_board_that_moves_from_AP_to_STA_between_passes_updates_its_one_connect_target()
+    public async Task A_board_that_moves_from_AP_to_STA_between_passes_updates_its_one_connect_target()
     {
         var moved = (DeviceInfo)Board with { IpAddress = IPAddress.Parse("192.168.2.23"), Port = 9762 };
         var finder = new ScriptedFinder(pass => pass == 0 ? Board : moved);
@@ -163,7 +163,7 @@ public sealed class MobileShellWiFiDiscoveryTests : IDisposable
 
         _shell.ScanCommand.Execute(null);
 
-        Assert.True(WaitUntil(() => finder.Passes >= 3));
+        Assert.True(await WaitUntilAsync(() => finder.Passes >= 3));
         lock (_uiGate)
         {
             var item = Assert.Single(_shell.Devices);
@@ -174,7 +174,7 @@ public sealed class MobileShellWiFiDiscoveryTests : IDisposable
     }
 
     [Fact]
-    public void A_same_pass_UDP_reply_enriches_an_mDNS_row_without_adding_another_row()
+    public async Task A_same_pass_UDP_reply_enriches_an_mDNS_row_without_adding_another_row()
     {
         var sparse = (DeviceInfo)Board with { SerialNumber = "", MacAddress = null };
         _shell.CreateMdnsFinder = () => new ScriptedFinder(_ => sparse);
@@ -182,7 +182,7 @@ public sealed class MobileShellWiFiDiscoveryTests : IDisposable
 
         _shell.ScanCommand.Execute(null);
 
-        Assert.True(WaitUntil(() =>
+        Assert.True(await WaitUntilAsync(() =>
         {
             lock (_uiGate) { return _shell.Devices.FirstOrDefault()?.Device.SerialNumber == Board.SerialNumber; }
         }));
@@ -245,7 +245,7 @@ public sealed class MobileShellWiFiDiscoveryTests : IDisposable
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void A_late_mismatch_rejects_only_the_stale_target_until_the_next_sweep(bool replacementArrived)
+    public async Task A_late_mismatch_rejects_only_the_stale_target_until_the_next_sweep(bool replacementArrived)
     {
         var first = (DeviceInfo)Board with { SerialNumber = "123" };
         var replacement = first with { SerialNumber = "456" };
@@ -266,7 +266,7 @@ public sealed class MobileShellWiFiDiscoveryTests : IDisposable
         Assert.Equal("456", Assert.Single(_shell.Devices).Device.SerialNumber);
         _shell.CreateWifiFinder = () => new ScriptedFinder(_ => first);
         _shell.ScanCommand.Execute(null);
-        Assert.True(WaitUntil(() => { lock (_uiGate) { return _shell.Devices.FirstOrDefault()?.Device.SerialNumber == "123"; } }));
+        Assert.True(await WaitUntilAsync(() => { lock (_uiGate) { return _shell.Devices.FirstOrDefault()?.Device.SerialNumber == "123"; } }));
     }
 
     [Theory]
@@ -315,14 +315,14 @@ public sealed class MobileShellWiFiDiscoveryTests : IDisposable
     /// port it advertised, where the old sweep showed <c>DAQiFi @ &lt;ip&gt;</c> and assumed 9760.
     /// </summary>
     [Fact]
-    public void A_listed_device_carries_the_identity_and_port_from_its_reply()
+    public async Task A_listed_device_carries_the_identity_and_port_from_its_reply()
     {
         var finder = new ScriptedFinder(_ => Board);
         _shell.CreateWifiFinder = () => finder;
 
         _shell.ScanCommand.Execute(null);
 
-        Assert.True(WaitUntil(() => { lock (_uiGate) { return _shell.Devices.Count > 0; } }), "Nothing was listed.");
+        Assert.True(await WaitUntilAsync(() => { lock (_uiGate) { return _shell.Devices.Count > 0; } }), "Nothing was listed.");
         MobileDeviceItem item;
         lock (_uiGate) { item = _shell.Devices[0]; }
         // The label the device keeps after it connects, as on the mobile bar (issue #816); the host
@@ -366,21 +366,21 @@ public sealed class MobileShellWiFiDiscoveryTests : IDisposable
     /// Stopping releases it and disposes the finder.
     /// </summary>
     [Fact]
-    public void The_discovery_scope_is_held_across_passes_and_released_on_stop()
+    public async Task The_discovery_scope_is_held_across_passes_and_released_on_stop()
     {
         var finder = new ScriptedFinder(_ => null);
         _shell.CreateWifiFinder = () => finder;
 
         _shell.ScanCommand.Execute(null);
-        Assert.True(WaitUntil(() => finder.Passes >= 3), $"Only {finder.Passes} pass(es) ran.");
+        Assert.True(await WaitUntilAsync(() => finder.Passes >= 3), $"Only {finder.Passes} pass(es) ran.");
         Assert.Equal(1, _scope.Entered);
         Assert.Equal(0, _scope.Disposed);
 
         _shell.ScanCommand.Execute(null);   // the same button stops the sweep
 
         Assert.False(_shell.IsScanning);
-        Assert.True(WaitUntil(() => _scope.Disposed == 1), "Stopping left the discovery scope held.");
-        Assert.True(WaitUntil(() => finder.IsDisposed), "Stopping left the finder undisposed.");
+        Assert.True(await WaitUntilAsync(() => _scope.Disposed == 1), "Stopping left the discovery scope held.");
+        Assert.True(await WaitUntilAsync(() => finder.IsDisposed), "Stopping left the finder undisposed.");
     }
 
     /// <summary>
@@ -409,17 +409,17 @@ public sealed class MobileShellWiFiDiscoveryTests : IDisposable
     /// stop a sweep that is no longer running (#359).
     /// </summary>
     [Fact]
-    public void A_finder_that_faults_ends_the_sweep_and_says_why()
+    public async Task A_finder_that_faults_ends_the_sweep_and_says_why()
     {
         var finder = new ScriptedFinder(_ => null) { Fault = new InvalidOperationException("no socket") };
         _shell.CreateWifiFinder = () => finder;
 
         _shell.ScanCommand.Execute(null);
 
-        Assert.True(WaitUntil(() => { lock (_uiGate) { return !_shell.IsScanning; } }), "The sweep did not end.");
+        Assert.True(await WaitUntilAsync(() => { lock (_uiGate) { return !_shell.IsScanning; } }), "The sweep did not end.");
         // In plain words, never the exception's own text (#1177).
         lock (_uiGate) { Assert.Equal($"Scan failed. {MobileShellViewModel.UnexpectedFailure}", _shell.Status); }
-        Assert.True(WaitUntil(() => _scope.Disposed == _scope.Entered), "The faulted sweep left its scope held.");
+        Assert.True(await WaitUntilAsync(() => _scope.Disposed == _scope.Entered), "The faulted sweep left its scope held.");
     }
 
     // ---- When the sweep ends by itself (#591) ---------------------------------------------------
@@ -430,7 +430,7 @@ public sealed class MobileShellWiFiDiscoveryTests : IDisposable
     /// time limit, say that nothing was found and what to check, and release the scope.
     /// </summary>
     [Fact]
-    public void A_sweep_that_finds_nothing_ends_at_its_time_limit_and_says_so()
+    public async Task A_sweep_that_finds_nothing_ends_at_its_time_limit_and_says_so()
     {
         var finder = new ScriptedFinder(_ => null);
         _shell.CreateWifiFinder = () => finder;
@@ -438,15 +438,15 @@ public sealed class MobileShellWiFiDiscoveryTests : IDisposable
 
         _shell.ScanCommand.Execute(null);
 
-        Assert.True(WaitUntil(() => { lock (_uiGate) { return !_shell.IsScanning; } }), "The sweep never ended.");
+        Assert.True(await WaitUntilAsync(() => { lock (_uiGate) { return !_shell.IsScanning; } }), "The sweep never ended.");
         Assert.True(finder.Passes >= 2, $"The sweep ended after {finder.Passes} pass(es); one pass is not reliable (#516).");
         lock (_uiGate)
         {
             Assert.StartsWith("No DAQiFi device found on this WiFi network.", _shell.Status, StringComparison.Ordinal);
             Assert.Contains("connect by IP", _shell.Status, StringComparison.Ordinal);
         }
-        Assert.True(WaitUntil(() => _scope.Disposed == _scope.Entered), "The ended sweep left the discovery scope held.");
-        Assert.True(WaitUntil(() => finder.IsDisposed), "The ended sweep left the finder undisposed.");
+        Assert.True(await WaitUntilAsync(() => _scope.Disposed == _scope.Entered), "The ended sweep left the discovery scope held.");
+        Assert.True(await WaitUntilAsync(() => finder.IsDisposed), "The ended sweep left the finder undisposed.");
     }
 
     /// <summary>
@@ -454,7 +454,7 @@ public sealed class MobileShellWiFiDiscoveryTests : IDisposable
     /// from.
     /// </summary>
     [Fact]
-    public void A_sweep_that_found_a_device_ends_at_its_time_limit_and_keeps_the_list()
+    public async Task A_sweep_that_found_a_device_ends_at_its_time_limit_and_keeps_the_list()
     {
         var finder = new ScriptedFinder(_ => Board);
         _shell.CreateWifiFinder = () => finder;
@@ -462,13 +462,13 @@ public sealed class MobileShellWiFiDiscoveryTests : IDisposable
 
         _shell.ScanCommand.Execute(null);
 
-        Assert.True(WaitUntil(() => { lock (_uiGate) { return !_shell.IsScanning; } }), "The sweep never ended.");
+        Assert.True(await WaitUntilAsync(() => { lock (_uiGate) { return !_shell.IsScanning; } }), "The sweep never ended.");
         lock (_uiGate)
         {
             Assert.Single(_shell.Devices);
             Assert.Equal("Scan finished — 1 device found — tap one to connect.", _shell.Status);
         }
-        Assert.True(WaitUntil(() => _scope.Disposed == _scope.Entered), "The ended sweep left the discovery scope held.");
+        Assert.True(await WaitUntilAsync(() => _scope.Disposed == _scope.Entered), "The ended sweep left the discovery scope held.");
     }
 
     /// <summary>
@@ -476,18 +476,18 @@ public sealed class MobileShellWiFiDiscoveryTests : IDisposable
     /// at once, and the status must say why when the user comes back.
     /// </summary>
     [Fact]
-    public void The_app_going_to_the_background_ends_the_sweep_and_releases_the_scope()
+    public async Task The_app_going_to_the_background_ends_the_sweep_and_releases_the_scope()
     {
         var finder = new ScriptedFinder(_ => null);
         _shell.CreateWifiFinder = () => finder;
 
         _shell.ScanCommand.Execute(null);
-        Assert.True(WaitUntil(() => _scope.Entered == 1), "Arrangement: the sweep never entered the discovery scope.");
+        Assert.True(await WaitUntilAsync(() => _scope.Entered == 1), "Arrangement: the sweep never entered the discovery scope.");
 
         lock (_uiGate) { _shell.StopScanForBackground(); }
 
         Assert.False(_shell.IsScanning);
-        Assert.True(WaitUntil(() => _scope.Disposed == 1), "The sweep kept the discovery scope in the background.");
+        Assert.True(await WaitUntilAsync(() => _scope.Disposed == 1), "The sweep kept the discovery scope in the background.");
         lock (_uiGate)
         {
             Assert.Equal("Scan stopped — the app went to the background. Tap Scan to search again.", _shell.Status);
@@ -499,7 +499,7 @@ public sealed class MobileShellWiFiDiscoveryTests : IDisposable
     /// runs after the stop. It must not add a row or replace the background-stop status.
     /// </summary>
     [Fact]
-    public void A_reply_posted_before_the_background_stop_does_not_overwrite_it()
+    public async Task A_reply_posted_before_the_background_stop_does_not_overwrite_it()
     {
         var posted = new Queue<Action>();
         _shell.PostToUiThread = action => { lock (posted) { posted.Enqueue(action); } };
@@ -507,7 +507,7 @@ public sealed class MobileShellWiFiDiscoveryTests : IDisposable
         _shell.CreateWifiFinder = () => finder;
 
         _shell.ScanCommand.Execute(null);
-        Assert.True(WaitUntil(() => { lock (posted) { return posted.Count > 0; } }), "The board's reply was never posted.");
+        Assert.True(await WaitUntilAsync(() => { lock (posted) { return posted.Count > 0; } }), "The board's reply was never posted.");
 
         _shell.StopScanForBackground();
         RunPosted(posted);
@@ -521,7 +521,7 @@ public sealed class MobileShellWiFiDiscoveryTests : IDisposable
     /// the stop's status with "Scan failed".
     /// </summary>
     [Fact]
-    public void A_fault_from_a_sweep_that_was_already_stopped_does_not_overwrite_the_status()
+    public async Task A_fault_from_a_sweep_that_was_already_stopped_does_not_overwrite_the_status()
     {
         var posted = new Queue<Action>();
         _shell.PostToUiThread = action => { lock (posted) { posted.Enqueue(action); } };
@@ -529,7 +529,7 @@ public sealed class MobileShellWiFiDiscoveryTests : IDisposable
         _shell.CreateWifiFinder = () => finder;
 
         _shell.ScanCommand.Execute(null);
-        Assert.True(WaitUntil(() => { lock (posted) { return posted.Count > 0; } }), "The fault was never posted.");
+        Assert.True(await WaitUntilAsync(() => { lock (posted) { return posted.Count > 0; } }), "The fault was never posted.");
 
         _shell.ScanCommand.Execute(null);   // the user taps Stop
         RunPosted(posted);
@@ -550,7 +550,7 @@ public sealed class MobileShellWiFiDiscoveryTests : IDisposable
         _shell.CreateWifiFinder = () => new ScriptedFinder(_ => reply ? Board : null);
         if (!reply) { _shell.WifiSweepLimit = TimeSpan.FromMilliseconds(200); }
         _shell.ScanCommand.Execute(null);
-        Assert.True(WaitUntil(() => { lock (posted) { return posted.Count > 0; } }));
+        Assert.True(await WaitUntilAsync(() => { lock (posted) { return posted.Count > 0; } }));
 
         var port = MobileShellConnectFailureTests.ClosedLoopbackPort();
         _shell.ManualIp = IPAddress.Loopback.ToString();
@@ -630,13 +630,17 @@ public sealed class MobileShellWiFiDiscoveryTests : IDisposable
         Assert.Equal(0, _scope.Entered);
     }
 
-    private static bool WaitUntil(Func<bool> condition)
+    /// <summary>
+    /// Awaits between checks and does not sleep (#1179). The scan is a <c>Task.Run</c> from this pool
+    /// thread, so it waits in this thread's queue; on a busy pool, a sleep kept it there to the limit.
+    /// </summary>
+    private static async Task<bool> WaitUntilAsync(Func<bool> condition)
     {
         var deadline = DateTime.UtcNow + Wait;
         while (DateTime.UtcNow < deadline)
         {
             if (condition()) { return true; }
-            Thread.Sleep(10);
+            await Task.Delay(10);
         }
 
         return condition();

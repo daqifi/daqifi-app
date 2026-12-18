@@ -99,17 +99,17 @@ public sealed class MobileShellDiscoveryAfterConnectTests : IDisposable
     /// "Stop scanning".
     /// </summary>
     [Fact]
-    public void A_successful_connect_releases_the_discovery_scope()
+    public async Task A_successful_connect_releases_the_discovery_scope()
     {
         _shell.ScanCommand.Execute(null);
         Assert.True(
-            WaitUntil(() => _scope.Entered > 0),
+            await WaitUntilAsync(() => _scope.Entered > 0),
             "Arrangement: the sweep never entered the discovery scope.");
 
         _device.AdoptInto(_shell);
 
         Assert.True(
-            WaitUntil(() => _scope.Disposed == _scope.Entered),
+            await WaitUntilAsync(() => _scope.Disposed == _scope.Entered),
             $"The connect left {_scope.Entered - _scope.Disposed} discovery scope(s) held.");
     }
 
@@ -119,7 +119,7 @@ public sealed class MobileShellDiscoveryAfterConnectTests : IDisposable
     /// the scope again for as long as that one runs.
     /// </summary>
     [Fact]
-    public void Scanning_can_be_started_again_while_a_device_is_connected()
+    public async Task Scanning_can_be_started_again_while_a_device_is_connected()
     {
         _shell.ScanCommand.Execute(null);
         _device.AdoptInto(_shell);
@@ -133,7 +133,7 @@ public sealed class MobileShellDiscoveryAfterConnectTests : IDisposable
 
         Assert.True(_shell.IsScanning, "A connected device blocked a new scan.");
         Assert.True(
-            WaitUntil(() => _scope.Entered > enteredBeforeRescan),
+            await WaitUntilAsync(() => _scope.Entered > enteredBeforeRescan),
             "The new sweep never entered the discovery scope.");
     }
 
@@ -154,13 +154,17 @@ public sealed class MobileShellDiscoveryAfterConnectTests : IDisposable
         Assert.True(_shell.IsScanning, "A refused connect stopped discovery and stranded the user.");
     }
 
-    private static bool WaitUntil(Func<bool> condition)
+    /// <summary>
+    /// Awaits between checks and does not sleep (#1179). The scan is a <c>Task.Run</c> from this pool
+    /// thread, so it waits in this thread's queue; on a busy pool, a sleep kept it there to the limit.
+    /// </summary>
+    private static async Task<bool> WaitUntilAsync(Func<bool> condition)
     {
         var deadline = DateTime.UtcNow + SweepWait;
         while (DateTime.UtcNow < deadline)
         {
             if (condition()) { return true; }
-            Thread.Sleep(25);
+            await Task.Delay(25);
         }
 
         return condition();

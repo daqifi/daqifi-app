@@ -297,29 +297,26 @@ public sealed class ParkedChannelChangeTests
         device.AddChannels([ai0]);    // then the profile's channels
         Assert.True(ai1.IsActive, "The disable went out at once, so nothing was parked.");
 
+        // Only what the follow-ups announce counts: the immediate announcements above read AI0 ON
+        // before the disable went out (#1179 review).
+        lock (seen)
+        {
+            seen.Clear();
+        }
+
         await releaseTheDevice();
-        Assert.True(SpinWait.SpinUntil(() => ai0.IsActive && !ai1.IsActive, Patience), "The profile switch never went out.");
 
-        bool LastSeenOn()
+        // Await the follow-ups; do not spin for them (#1179, as #1170 did for the test below). Each
+        // follow-up announces before it finishes, and finishes only once its command has gone out,
+        // so the last announcement is in `seen` once this returns. A spin of this pool thread could
+        // also end before the follow-ups had announced, and so assert nothing about them.
+        await device.WhenChannelChangesSentAsync().WaitAsync(Patience);
+        Assert.True(ai0.IsActive && !ai1.IsActive, "The profile switch never went out.");
+        lock (seen)
         {
-            lock (seen)
-            {
-                return seen.Count > 0 && seen[^1];
-            }
+            Assert.True(seen.Count > 0 && seen[^1], $"The tile last read AI0 as [{string.Join(", ", seen)}].");
         }
 
-        // The message is an interpolated string, so it is built on every call, pass or fail, while
-        // the device thread may still be adding to `seen`. Read it under the same lock.
-        string SeenSoFar()
-        {
-            lock (seen)
-            {
-                return string.Join(", ", seen);
-            }
-        }
-
-        Assert.True(SpinWait.SpinUntil(LastSeenOn, TimeSpan.FromSeconds(3)),
-            $"The tile last read AI0 as [{SeenSoFar()}].");
         Assert.Equal("1", device.LastAdcMask());
     }
 
@@ -411,15 +408,16 @@ public sealed class ParkedChannelChangeTests
         RunTheUi();
 
         await holds[3].Release();
-        Assert.True(SpinWait.SpinUntil(() => ai0.IsActive, Patience), "The re-enable never went out.");
 
         // Await the follow-ups; do not spin for them (#1170). This test runs on a thread-pool
         // thread, and the release of the hold above queues the next follow-up step from it. A spin
         // keeps the thread, and on a busy pool (the full suite on CI) that step can wait behind it:
         // with the pool kept busy, the follow-ups did not finish in 30 s while this thread spun, and
         // finished within 2 ms once it awaited. Each follow-up queues its announcement before it
-        // finishes, so the queue holds the last one once this returns.
+        // finishes, so the queue holds the last one once this returns. A follow-up finishes only
+        // once its command has gone out, so the re-enable has gone out too (#1179).
         await device.WhenChannelChangesSentAsync().WaitAsync(Patience);
+        Assert.True(ai0.IsActive, "The re-enable never went out.");
         RunTheUi();
         Assert.True(seen.Count > 0 && seen[^1], $"The tile last read AI0 as [{string.Join(", ", seen)}].");
         Assert.Equal("1", device.LastAdcMask());
@@ -460,7 +458,6 @@ public sealed class ParkedChannelChangeTests
         await secondHold.Release();
         await wait.WaitAsync(Patience);
         Assert.True(ai0.IsActive);
-        Assert.True(SpinWait.SpinUntil(() => ai0.IsActive, Patience));
         Assert.Equal("1", device.LastAdcMask());
     }
 
@@ -490,8 +487,8 @@ public sealed class ParkedChannelChangeTests
         Assert.False(ai0.IsActive, "The enable went out at once, so nothing was parked.");
 
         await releaseTheDevice();
-        Assert.True(SpinWait.SpinUntil(() => ai0.IsActive, Patience), "The last enable never went out.");
         await wait.WaitAsync(Patience);
+        Assert.True(ai0.IsActive, "The last enable never went out.");
         Assert.Equal("1", device.LastAdcMask());
     }
 
@@ -568,7 +565,7 @@ public sealed class ParkedChannelChangeTests
 
         await secondHold.Release();
         await wait.WaitAsync(Patience);
-        Assert.True(SpinWait.SpinUntil(() => ai0.IsActive, Patience), "The last enable never went out.");
+        Assert.True(ai0.IsActive, "The last enable never went out.");
         Assert.Equal("1", device.LastAdcMask());
     }
 
