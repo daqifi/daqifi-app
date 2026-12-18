@@ -268,18 +268,18 @@ internal sealed class CsvExportFile
     }
 
     /// <summary>
-    /// Reads one time cell: the UTC ticks of an absolute time with an offset (<paramref name="utc"/>
-    /// true), the clock ticks of an absolute time without one, or the ticks since the first row for a
-    /// relative time. <c>INVALID(ticks)</c> gives the ticks it holds.
+    /// Reads one time cell: the clock reading of an absolute time and its UTC offset (null when the
+    /// cell has none), or the ticks since the first row for a relative time (offset null).
+    /// <c>INVALID(ticks)</c> gives the ticks it holds.
     /// </summary>
     /// <remarks>
     /// Core writes a time without an offset only when the offset would carry it out of the calendar,
-    /// so that time keeps its clock reading. A UTC time goes through a <see cref="Timeline"/>.
+    /// so that time keeps its clock reading. A time with an offset goes through a <see cref="Timeline"/>.
     /// </remarks>
-    internal bool TryParseTime(string cell, out long ticks, out bool utc)
+    internal bool TryParseTime(string cell, out long ticks, out TimeSpan? offset)
     {
         ticks = 0;
-        utc = false;
+        offset = null;
         if (cell.StartsWith("INVALID(", StringComparison.Ordinal) && cell.EndsWith(')'))
         {
             return long.TryParse(cell.AsSpan(8, cell.Length - 9), NumberStyles.AllowLeadingSign,
@@ -310,54 +310,57 @@ internal sealed class CsvExportFile
             return true;
         }
 
-        if (!DateTimeOffset.TryParse(cell, CultureInfo.InvariantCulture, DateTimeStyles.None, out var instant))
+        if (!DateTimeOffset.TryParse(cell, CultureInfo.InvariantCulture, DateTimeStyles.None, out var time))
         {
             return false;
         }
 
-        ticks = instant.UtcTicks;
-        utc = true;
+        ticks = time.DateTime.Ticks;
+        offset = time.Offset;
         return true;
     }
 
     /// <summary>
-    /// Turns the UTC times of one file into the clock ticks the app stores for a sample.
+    /// Turns the times of one file into the clock ticks the app stores for a sample.
     /// </summary>
     /// <param name="zone">The zone the app stores clock times in: the zone the export wrote them from.</param>
     /// <remarks>
-    /// <para>The app stores a sample's time as a clock time of this computer, and the export writes it
-    /// with the UTC offset of that zone. The first time of the file becomes the clock time in
-    /// <paramref name="zone"/>, so an export read back on the same computer gives the same ticks.</para>
-    /// <para>Each later time keeps its UTC distance from the first. A clock time of its own would go
-    /// back an hour where the zone leaves summer time, and the importer would then put the rows of
-    /// that hour one tick apart; and it would jump an hour where summer time starts (review of
-    /// PR #1141).</para>
+    /// <para>The app stores a sample's time as a clock reading of this computer, and the export writes
+    /// that reading with the UTC offset its zone has at that reading. The first time of the file is
+    /// converted to a clock reading in <paramref name="zone"/>. Each later row keeps the distance of
+    /// its clock reading from the first, and its offset is not used.</para>
+    /// <para>So an export read back on the computer that wrote it gives the stored ticks again, also
+    /// where summer time starts or ends: there the export writes increasing clock readings with an
+    /// offset that changes by an hour, and a distance in UTC would add or remove that hour. A file with
+    /// one offset (UTC, say) has the same distance in UTC and in clock readings, so its rows keep their
+    /// distance in any zone. A file from another computer keeps the distances of the computer that
+    /// recorded it, and starts at the same instant (review of PR #1141).</para>
     /// </remarks>
     internal sealed class Timeline(TimeZoneInfo zone)
     {
-        private (long Utc, long Clock)? _first;
+        private (long Reading, long Clock)? _first;
 
-        /// <summary>The stored ticks of the UTC time <paramref name="utcTicks"/>.</summary>
-        public long Stored(long utcTicks)
+        /// <summary>The stored ticks of the clock reading <paramref name="reading"/> at UTC offset <paramref name="offset"/>.</summary>
+        public long Stored(long reading, TimeSpan offset)
         {
             if (_first is not { } first)
             {
-                first = (utcTicks, ClockOf(utcTicks));
+                first = (reading, ClockOf(reading - offset.Ticks, reading));
                 _first = first;
             }
 
-            return first.Clock + (utcTicks - first.Utc);
+            return first.Clock + (reading - first.Reading);
         }
 
-        private long ClockOf(long utcTicks)
+        private long ClockOf(long utcTicks, long reading)
         {
             try
             {
                 return TimeZoneInfo.ConvertTimeFromUtc(new DateTime(utcTicks, DateTimeKind.Utc), zone).Ticks;
             }
-            catch (ArgumentOutOfRangeException)
+            catch (ArgumentException)
             {
-                return utcTicks;
+                return reading;
             }
         }
     }

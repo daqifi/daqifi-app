@@ -103,7 +103,7 @@ public partial class SdCardSessionImporter
                 }
 
                 var cells = CsvExportFile.Split(line, file.Delimiter);
-                if (cells?.Count != file.Columns.Count + 1 || !file.TryParseTime(cells[0], out var ticks, out var utc))
+                if (cells?.Count != file.Columns.Count + 1 || !file.TryParseTime(cells[0], out var ticks, out var offset))
                 {
                     rowsSkipped++;
                     continue;
@@ -131,9 +131,9 @@ public partial class SdCardSessionImporter
                     continue;
                 }
 
-                if (utc)
+                if (offset is { } rowOffset)
                 {
-                    ticks = timeline.Stored(ticks);
+                    ticks = timeline.Stored(ticks, rowOffset);
                 }
                 else if (relativeStart is { } start && !cells[0].StartsWith("INVALID(", StringComparison.Ordinal))
                 {
@@ -310,12 +310,12 @@ public partial class SdCardSessionImporter
         foreach (var line in File.ReadLines(filePath).Skip(1))
         {
             var cells = CsvExportFile.Split(line, file.Delimiter);
-            if (cells is not { Count: > 0 } || !file.TryParseTime(cells[0], out var ticks, out var utc))
+            if (cells is not { Count: > 0 } || !file.TryParseTime(cells[0], out var ticks, out var offset))
             {
                 continue;
             }
 
-            ticks = utc ? new CsvExportFile.Timeline(LocalZone).Stored(ticks) : ticks;
+            ticks = offset is { } rowOffset ? new CsvExportFile.Timeline(LocalZone).Stored(ticks, rowOffset) : ticks;
             if (ticks >= DateTime.MinValue.Ticks && ticks <= DateTime.MaxValue.Ticks)
             {
                 return new DateTime(ticks);

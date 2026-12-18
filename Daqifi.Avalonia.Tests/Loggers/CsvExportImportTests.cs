@@ -194,6 +194,41 @@ public sealed class CsvExportImportTests : IDisposable
     }
 
     /// <summary>
+    /// Review of PR #1141: the export writes each stored clock reading with the offset its zone has
+    /// at that reading, so where summer time starts or ends the offset changes by an hour between two
+    /// rows that are one second apart. Import, export in America/Denver and import again must keep
+    /// every distance.
+    /// </summary>
+    [Theory]
+    [InlineData(new[] { "2026-11-01T06:59:59Z", "2026-11-01T07:00:00Z" }, new[] { 1L })]
+    [InlineData(new[] { "2026-03-08T08:59:59Z", "2026-03-08T09:59:59Z", "2026-03-08T10:00:00Z" }, new[] { 3600L, 1L })]
+    public async Task An_export_across_summer_time_imports_back_with_the_same_distances(string[] times, long[] seconds)
+    {
+        var denver = TimeZoneInfo.FindSystemTimeZoneById("America/Denver");
+        var path = Path.Combine(_root, "utc.csv");
+        File.WriteAllLines(path, ["Time,AI0 (V)", .. times.Select((t, i) => $"{t},{i}")]);
+        SdCardSessionImporter Denver() =>
+            new(Contexts(), SdCardSessionImporter.DOWNLOAD_STALL_TIMEOUT, _log) { LocalZone = denver };
+
+        var first = await Denver().ImportFromFileAsync(path);
+        var exporter = new OptimizedLoggingSessionExporter(Contexts()) { LocalZone = denver };
+        var exported = Path.Combine(_root, "denver.csv");
+        Assert.True(exporter.ExportLoggingSession(
+            new LoggingSession { ID = first.Session.ID }, exported, false, null!, CancellationToken.None, 0, 1));
+        var second = await Denver().ImportFromFileAsync(exported);
+
+        Assert.Equal(StoredTicks(first.Session.ID), StoredTicks(second.Session.ID));
+        Assert.Equal(seconds.Select(s => s * TimeSpan.TicksPerSecond),
+            StoredTicks(second.Session.ID).Zip(StoredTicks(second.Session.ID).Skip(1), (a, b) => b - a));
+    }
+
+    private List<long> StoredTicks(int sessionId)
+    {
+        using var context = Contexts().CreateDbContext();
+        return [.. context.Samples.Where(s => s.LoggingSessionID == sessionId).OrderBy(s => s.TimestampTicks).Select(s => s.TimestampTicks)];
+    }
+
+    /// <summary>
     /// Review of PR #1141: <c>Temp [AI0]</c> and <c>Temp [AI1]</c> both became "Temp", one channel. Each
     /// gets its input, as the app names a repeated channel, and both readings export again.
     /// </summary>
