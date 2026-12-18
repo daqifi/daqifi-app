@@ -183,14 +183,14 @@ public sealed class RecentWifiDeviceDiscoveryTests : IDisposable
     // ---- The desktop connect dialog -----------------------------------------------------------------
 
     [Fact]
-    public void The_connect_dialog_lists_a_recent_board_that_answers_only_unicast()
+    public async Task The_connect_dialog_lists_a_recent_board_that_answers_only_unicast()
     {
         var viewModel = DialogWithRecentBoard(Board);
         try
         {
             InvokePrivate(viewModel, "StartWiFiDiscovery");
 
-            Assert.True(WaitUntil(() => { lock (viewModel) { return viewModel.AvailableWiFiDevices.Count > 0; } }),
+            Assert.True(await WaitUntilAsync(() => { lock (viewModel) { return viewModel.AvailableWiFiDevices.Count > 0; } }),
                 "The recent board was never listed.");
             lock (viewModel)
             {
@@ -206,14 +206,14 @@ public sealed class RecentWifiDeviceDiscoveryTests : IDisposable
     }
 
     [Fact]
-    public void The_connect_dialog_does_not_list_a_recent_board_that_does_not_answer()
+    public async Task The_connect_dialog_does_not_list_a_recent_board_that_does_not_answer()
     {
         var viewModel = DialogWithRecentBoard(reply: null, out var passes);
         try
         {
             InvokePrivate(viewModel, "StartWiFiDiscovery");
 
-            Assert.True(WaitUntil(() => Volatile.Read(ref passes.Count) >= 3), "The recent board was not asked.");
+            Assert.True(await WaitUntilAsync(() => Volatile.Read(ref passes.Count) >= 3), "The recent board was not asked.");
             lock (viewModel) { Assert.Empty(viewModel.AvailableWiFiDevices); }
         }
         finally
@@ -225,7 +225,7 @@ public sealed class RecentWifiDeviceDiscoveryTests : IDisposable
     // ---- Mobile -------------------------------------------------------------------------------------
 
     [Fact]
-    public void Mobile_scan_lists_a_recent_board_that_answers_only_unicast()
+    public async Task Mobile_scan_lists_a_recent_board_that_answers_only_unicast()
     {
         var previousScope = NetworkDiscoveryScope.Current;
         NetworkDiscoveryScope.Current = null;
@@ -245,7 +245,7 @@ public sealed class RecentWifiDeviceDiscoveryTests : IDisposable
         {
             shell.ScanCommand.Execute(null);
 
-            Assert.True(WaitUntil(() => { lock (gate) { return shell.Devices.Count > 0; } }), "The recent board was never listed.");
+            Assert.True(await WaitUntilAsync(() => { lock (gate) { return shell.Devices.Count > 0; } }), "The recent board was never listed.");
             lock (gate) { Assert.Equal("192.168.1.30", Assert.Single(shell.Devices).Ip); }
         }
         finally
@@ -301,13 +301,17 @@ public sealed class RecentWifiDeviceDiscoveryTests : IDisposable
         return viewModel;
     }
 
-    private static bool WaitUntil(Func<bool> condition)
+    /// <summary>
+    /// Awaits between checks and does not sleep (#1179). The scan is a <c>Task.Run</c> from this pool
+    /// thread, so it waits in this thread's queue; on a busy pool, a sleep kept it there to the limit.
+    /// </summary>
+    private static async Task<bool> WaitUntilAsync(Func<bool> condition)
     {
         var deadline = DateTime.UtcNow + Wait;
         while (DateTime.UtcNow < deadline)
         {
             if (condition()) { return true; }
-            Thread.Sleep(10);
+            await Task.Delay(10);
         }
 
         return condition();

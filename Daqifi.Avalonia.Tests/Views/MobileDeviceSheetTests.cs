@@ -1,5 +1,5 @@
-using System.Reflection;
 using System.ComponentModel;
+using System.Reflection;
 using Daqifi.Avalonia.Services;
 using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Avalonia.Views;
@@ -269,14 +269,42 @@ public sealed class MobileDeviceSheetTests : IDisposable
     {
         var sheet = OpenSheet(ConnectionType.Usb);
         sheet.SelectLogToDeviceCommand.Execute(null);
-        _shell.RunDeviceStart = _ => Task.FromResult<Exception?>(new InvalidOperationException("No SD card."));
+        _shell.RunDeviceStart = _ => Task.FromResult<Exception?>(new Daqifi.Core.Device.SdCard.SdCardNotPresentException(["No SD Card Detected"], ""));
 
         _shell.StreamToggleCommand.Execute(null);
 
         Assert.False(_shell.IsLoggingToDevice);
         Assert.False(_shell.IsStartingStream);
-        Assert.Equal("Logging to the device did not start: No SD card.", _shell.Status);
+        Assert.Equal(
+            "Logging to the device did not start. No SD card is installed in the device. Insert a card and try again.",
+            _shell.Status);
         Assert.Equal("Start logging to device", _shell.StreamButtonText);
+    }
+
+    /// <summary>
+    /// Review of PR #1191: a Start while a Device Logs listing still runs is refused by the device's
+    /// own guard. That refusal says what to wait for, so it keeps its words, in both start modes,
+    /// and is not "an unexpected error occurred".
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_start_during_an_SD_operation_says_to_wait_and_try_again(bool logToDevice)
+    {
+        var sheet = OpenSheet(ConnectionType.Usb);
+        if (logToDevice) { sheet.SelectLogToDeviceCommand.Execute(null); }
+        // The real device start, inline, so the device's own guard runs.
+        _shell.RunDeviceStart = work => Task.FromResult(work());
+        using var listing = (IDisposable)typeof(AbstractStreamingDevice)
+            .GetMethod("TrackSdOperation", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(_device, null)!;
+
+        _shell.StreamToggleCommand.Execute(null);
+
+        Assert.False(_shell.IsStreaming);
+        Assert.False(_shell.IsLoggingToDevice);
+        Assert.EndsWith("Wait for the SD card operation to finish, then try again.", _shell.Status, StringComparison.Ordinal);
+        Assert.DoesNotContain(MobileShellViewModel.UnexpectedFailure, _shell.Status, StringComparison.Ordinal);
     }
 
     /// <summary>A stop the device refuses must not show the log as stopped: the card may still be written.</summary>
@@ -294,7 +322,10 @@ public sealed class MobileDeviceSheetTests : IDisposable
         _shell.StreamToggleCommand.Execute(null);
 
         Assert.True(_shell.IsLoggingToDevice);
-        Assert.StartsWith("The log did not stop:", _shell.Status, StringComparison.Ordinal);
+        // No Core device is DeviceNotConnectedException: plain words with a next step (#1177).
+        Assert.Equal(
+            "The log did not stop. The connection to the device closed. Connect to the device again.",
+            _shell.Status);
     }
 
     [Fact]

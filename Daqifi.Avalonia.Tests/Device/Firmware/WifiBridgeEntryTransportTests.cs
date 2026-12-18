@@ -111,7 +111,7 @@ public sealed class WifiBridgeEntryTransportTests : IDisposable
 
         await CreateCoordinator(tool).UpdateWifiModuleOnlyAsync(_device);
 
-        var afterTool = _transport.SentText[tool.WireAtStart!.Length..];
+        var afterTool = await WireAfterToolAsync(tool, ScpiMessageProducer.SaveNetworkLan.Data);
         var exit = afterTool.IndexOf(ScpiMessageProducer.SetUsbTransparencyMode(false).Data, StringComparison.Ordinal);
         var apply = afterTool.IndexOf(ScpiMessageProducer.ApplyNetworkLan.Data, StringComparison.Ordinal);
         var save = afterTool.IndexOf(ScpiMessageProducer.SaveNetworkLan.Data, StringComparison.Ordinal);
@@ -133,7 +133,7 @@ public sealed class WifiBridgeEntryTransportTests : IDisposable
 
         await Assert.ThrowsAnyAsync<Exception>(() => CreateCoordinator(tool).UpdateWifiModuleOnlyAsync(_device));
 
-        var afterTool = _transport.SentText[tool.WireAtStart!.Length..];
+        var afterTool = await WireAfterToolAsync(tool, ScpiMessageProducer.ApplyNetworkLan.Data);
         var exit = afterTool.IndexOf(ScpiMessageProducer.SetUsbTransparencyMode(false).Data, StringComparison.Ordinal);
         var apply = afterTool.IndexOf(ScpiMessageProducer.ApplyNetworkLan.Data, StringComparison.Ordinal);
 
@@ -204,6 +204,27 @@ public sealed class WifiBridgeEntryTransportTests : IDisposable
 
         Assert.Equal(1, tool.Runs);
         Assert.DoesNotContain(ScpiMessageProducer.GetLanChipInfo.Data, tool.WireAtStart!, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// What reached the wire after the tool started, once <paramref name="lastCommand"/> is there
+    /// too, or after 10 s. Core's <c>Send</c> only queues a command, and Core's writer thread writes
+    /// it later. The update can return before the writer has written the last commands, so a read at
+    /// once found only the transparent-mode exit, which Core waits 100 ms after (#1179).
+    /// </summary>
+    private async Task<string> WireAfterToolAsync(WireRecordingToolRunner tool, string lastCommand)
+    {
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+        while (true)
+        {
+            var afterTool = _transport.SentText[tool.WireAtStart!.Length..];
+            if (afterTool.Contains(lastCommand, StringComparison.Ordinal) || DateTime.UtcNow >= deadline)
+            {
+                return afterTool;
+            }
+
+            await Task.Delay(10);
+        }
     }
 
     private FirmwareUpdateCoordinator CreateCoordinator(IExternalProcessRunner tool) =>

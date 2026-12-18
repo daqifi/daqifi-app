@@ -102,6 +102,7 @@ public class FontScaleTests
         Assert.Equal(lineHeight, (double)resources["LineHeightLabel"]!);
         Assert.Equal(minHeight, (double)resources["MinHeightStatus"]!);
         Assert.Equal(3 * lineHeight, (double)resources["MinHeightStatusShort"]!);
+        Assert.Equal(2 * lineHeight, (double)resources["MinHeightStatusStreaming"]!);
     }
 
     [Fact]
@@ -122,6 +123,7 @@ public class FontScaleTests
         Assert.Equal(FontScale.LineHeightLabel, tokens["LineHeightLabel"]);
         Assert.Equal(4 * FontScale.LineHeightLabel, tokens["MinHeightStatus"]);
         Assert.Equal(3 * FontScale.LineHeightLabel, tokens["MinHeightStatusShort"]);
+        Assert.Equal(2 * FontScale.LineHeightLabel, tokens["MinHeightStatusStreaming"]);
 
         // A new step in the type ramp that is not scaled would stay small.
         Assert.All(tokens.Keys.Where(k => k.StartsWith("FontSize", StringComparison.Ordinal)),

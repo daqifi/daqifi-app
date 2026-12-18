@@ -389,8 +389,8 @@
 
             <TextBlock Text="VERSION" FontSize="{DynamicResource FontSizeFootnote}" FontWeight="SemiBold"
                        Foreground="{DynamicResource TextSecondary}" />
-            <SelectableTextBlock Text="{Binding Version}" FontSize="{DynamicResource FontSizeBody}"
-                                 Foreground="{DynamicResource TextPrimary}" Margin="0,4,0,10" />
+            <TextBlock Text="{Binding Version}" FontSize="{DynamicResource FontSizeBody}"
+                       Foreground="{DynamicResource TextPrimary}" Margin="0,4,0,10" />
 
             <Button Classes="aboutRow" Click="OnPrivacyPolicy" AutomationProperties.Name="Privacy policy">
               <Grid ColumnDefinitions="*,Auto">
@@ -419,7 +419,10 @@
 
     <!-- Open-source licenses (#1004), opened from Settings > ABOUT. A full-width page over
          the shell, because license text needs the width; the arrow goes back to Settings.
-         Its DataContext is set on first open, so start-up does not read the notices. -->
+         Its DataContext is set on first open, so start-up does not read the notices.
+         The text is a TextBlock, not a SelectableTextBlock: on touch a SelectableTextBlock
+         starts a selection on each drag, so a fast swipe selected text in place of
+         scrolling the page (#1175). -->
     <Border x:Name="LicensesOverlay" x:DataType="mobile:MobileAboutViewModel"
             Grid.ColumnSpan="2" Grid.RowSpan="3"
             IsVisible="False" ZIndex="31"
@@ -448,9 +451,9 @@
                 <StackPanel Spacing="4" Margin="0,0,0,18">
                   <TextBlock Text="{Binding Title}" TextWrapping="Wrap" FontWeight="SemiBold"
                              FontSize="{DynamicResource FontSizeLabel}" Foreground="{DynamicResource TextPrimary}" />
-                  <SelectableTextBlock Text="{Binding Body}" TextWrapping="Wrap"
-                                       FontSize="{DynamicResource FontSizeSmall}"
-                                       Foreground="{DynamicResource TextSecondary}" />
+                  <TextBlock Text="{Binding Body}" TextWrapping="Wrap"
+                             FontSize="{DynamicResource FontSizeSmall}"
+                             Foreground="{DynamicResource TextSecondary}" />
                 </StackPanel>
               </DataTemplate>
             </ItemsControl.ItemTemplate>

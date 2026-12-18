@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using Daqifi.Avalonia.Tests.Views;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Logger;
 using Xunit;
@@ -131,7 +132,9 @@ public class SummaryFlyoutEmptyStateTests
     [Fact]
     public void The_first_message_of_a_window_publishes_at_once_and_later_ones_wait_for_the_threshold()
     {
-        var logger = new SummaryLogger { Enabled = true, SampleSize = 3 };
+        // A clock that does not move: since #1182 a second also refreshes, and a slow test host
+        // must not turn that into a flaky failure here.
+        var logger = new SummaryLogger { Clock = new ManualClock(), Enabled = true, SampleSize = 3 };
 
         logger.Log(AMessageFrom());
 

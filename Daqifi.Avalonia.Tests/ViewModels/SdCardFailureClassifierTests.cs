@@ -547,4 +547,25 @@ public class SdCardFailureClassifierTests
     }
 
     #endregion
+
+    /// <summary>
+    /// Review of PR #1189: a download that came short of the listed size (Core's size check) is
+    /// one bad transfer, not a bad card. It must not get the reformat advice of the base arm, and
+    /// it must not stop a batch.
+    /// </summary>
+    [Fact]
+    public void A_short_download_gets_try_again_advice_and_does_not_stop_a_batch()
+    {
+        var ex = new SdCardTruncatedTransferException("P001/log_20261217_185744.bin", 1_500_218L, 1_415_869L);
+        Assert.IsAssignableFrom<SdCardOperationException>(ex);
+
+        var failure = SdCardFailureClassifier.Classify(ex);
+
+        Assert.Equal(SdCardFailureClassifier.SHORT_TRANSFER_GUIDANCE, failure.Guidance);
+        Assert.DoesNotContain("reformat", failure.Guidance, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("The device sent only part of this file.", failure.StatusMessage);
+        Assert.True(failure.IsExpectedDeviceCondition);
+        Assert.False(failure.IsCardUnavailable);
+        Assert.Equal(SdCardState.Error, failure.State);
+    }
 }

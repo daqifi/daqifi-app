@@ -100,6 +100,7 @@ internal static partial class AvaloniaCapture
         "dialog-connect-wifi-scanning",
         "dialog-connect-usb-idle",
         "dialog-connect-usb-error",
+        "dialog-connect-usb-nothing",
         "dialog-connect-manual-usb-error",
         "dialog-export-configure",
         "dialog-export-failed",
@@ -955,6 +956,8 @@ internal static partial class AvaloniaCapture
                 ok &= fits;
                 results.Add($"{width}x{height} plot {share:P0}{(strip.IsVisible ? " with the pivot strip shown" : "")}");
             }
+
+            CheckSessionLegendRowsInPortrait(list, host);
         }
         finally
         {
@@ -969,6 +972,63 @@ internal static partial class AvaloniaCapture
         Console.WriteLine($"[{(ok ? "OK" : "FAIL")}]{(ok ? "  " : "")} {name}: {string.Join(", ", results)} " +
                           $"(expected at least {MinimumLandscapeSessionPlotShare:P0}, strip hidden); " +
                           $"pivot strip after Close {(strip.IsVisible ? "shown" : "hidden")}");
+    }
+
+    // ---- Mobile: the portrait session legend shows whole chip rows only (#1178) ----
+    //
+    // The legend's height limit was 35% of the viewer, which cut the AI15 row in half on a Galaxy
+    // A16. With the viewer open on the 16 channels of the check above, at two phone sizes and two
+    // text sizes, each chip must be wholly in the legend's viewport or wholly below it. Some chip
+    // must be below it at one size at least, or the check proves nothing. It saves no screen, and
+    // it puts the text size back at 1.0.
+    private static void CheckSessionLegendRowsInPortrait(
+        Daqifi.Avalonia.Views.Mobile.LoggedSessionsMobileView list, Window host)
+    {
+        const string name = "session-legend-rows-portrait";
+        var legend = list.FindControl<ScrollViewer>("ViewerLegend");
+        if (legend is null)
+        {
+            _failed = true;
+            Console.WriteLine($"[FAIL] {name}: no ViewerLegend");
+            return;
+        }
+
+        var results = new List<string>();
+        var ok = true;
+        var anyBelow = false;
+        foreach (var (width, height) in new[] { (384, 800), (360, 740) })
+        {
+            Resize(host, width, height);
+            foreach (var scale in new[] { 1.0, 1.3 })
+            {
+                FontScale.ApplyToApplication(scale);
+                Pump();
+                legend.Offset = default;
+                Pump();
+                var chips = legend.GetVisualDescendants().OfType<Border>()
+                    .Where(b => b.Classes.Contains("chip") && b.IsEffectivelyVisible).ToList();
+                var viewport = legend.Bounds.Height;
+                int shown = 0, below = 0, cut = 0;
+                foreach (var chip in chips)
+                {
+                    var top = chip.TranslatePoint(default, legend)?.Y ?? double.NaN;
+                    if (top + chip.Bounds.Height <= viewport) { shown++; }
+                    else if (top >= viewport) { below++; }
+                    else { cut++; }
+                }
+
+                // The all-channels chip and the 16 channel chips.
+                ok &= chips.Count == 17 && cut == 0 && shown > 0;
+                anyBelow |= below > 0;
+                results.Add($"{width}x{height} font {scale}: legend {viewport:0.#}, {shown} shown, {below} below, {cut} cut");
+            }
+        }
+
+        FontScale.ApplyToApplication(1.0);
+        ok &= anyBelow;
+        if (!ok) { _failed = true; }
+        Console.WriteLine($"[{(ok ? "OK" : "FAIL")}]{(ok ? "  " : "")} {name}: {string.Join("; ", results)} " +
+                          "(expected 17 chips, none cut, some below at one size)");
     }
 
     // ---- Mobile: the Logged Data result banner fits with the list still in view (#1123) ----
@@ -1056,8 +1116,9 @@ internal static partial class AvaloniaCapture
     // the stream continues (#1144), each size is also checked with the recording result shown
     // (saving, saved, and a failed REC): REC must stay on screen, and in landscape the result pill
     // too, with traces left, and the sample count (with the no-data warning cleared) must end before
-    // the REC row (reviews of PR #1156). It saves no screen, and it puts the shell and the text scale
-    // back as it found them.
+    // the REC row (reviews of PR #1156). In portrait the saved result must be whole in the banner's
+    // two lines (#1194). It saves no screen, and it puts the shell and the text scale back as it
+    // found them.
     private const double MinimumTraceHeight = 1;
 
     private static void CheckRateNoticeShowsWhileStreaming(MobileMainView mobile, Window host)
@@ -1096,10 +1157,11 @@ internal static partial class AvaloniaCapture
         var pickedRate = vm.SampleRate;
         showRateOnPicker.Invoke(vm, [10000]);
         vm.RateNotice = $"{ratePart} by these channels.";
-        // And a silent stream (#1152): the no-data warning is on the status line in portrait. In
-        // landscape, where the status line is hidden while streaming, the plot draws it in its
-        // bottom strip in place of the sample count, ending before REC (reviews of PR #1162).
-        const string stallWarning = "No data from Nyquist 1 E898 for 6 s. Check the WiFi connection.";
+        // And a silent stream (#1152): the plot draws the no-data warning in its bottom strip in
+        // place of the sample count, ending before REC (reviews of PR #1162 and #1191). In portrait
+        // the status line says it too, in amber (#1183); in landscape the status line is hidden
+        // while streaming. The phone's form, without the device name (review of PR #1191).
+        const string stallWarning = "No data for 21 s. Check the WiFi connection.";
         var savedStatus = vm.Status;
         vm.StallWarning = stallWarning;
         vm.Status = stallWarning;
@@ -1120,6 +1182,10 @@ internal static partial class AvaloniaCapture
         var resources = Application.Current!.Resources;
         var savedTokens = FontScale.DesignedSizes.Keys.Concat(["LineHeightLabel", "MinHeightStatus", "MinHeightStatusShort"])
             .ToDictionary(key => key, key => resources.TryGetValue(key, out var value) ? value : null);
+        // The system bars, as MobileMainView.ApplySafeArea pads for them (review of PR #1202).
+        var topBar = mobile.FindControl<Border>("TopBar");
+        var bottomNav = mobile.FindControl<Border>("BottomNav");
+        var savedBars = (topBar?.Padding ?? default, bottomNav?.Padding ?? default);
         try
         {
             var buttons = shell.GetVisualDescendants().OfType<Button>().ToList();
@@ -1127,7 +1193,7 @@ internal static partial class AvaloniaCapture
             var disconnect = buttons.FirstOrDefault(b => AutomationProperties.GetName(b) == "Disconnect");
             var rec = buttons.FirstOrDefault(b => b.Classes.Contains("recToggle"));
             var outcomePill = buttons.FirstOrDefault(b => b.Classes.Contains("outcomePill"));
-            foreach (var (width, height, textScale, scrolls) in new[]
+            foreach (var (width, height, textScale, scrolls, barTop, barBottom, withNotice) in new PhoneSizes
                      {
                          (640, 330, 1.0, false), (642, 334, 1.0, false), (820, 360, 1.0, false),
                          (874, 402, 1.0, false), (384, 800, 1.0, false),
@@ -1139,11 +1205,21 @@ internal static partial class AvaloniaCapture
                          // scrolls to REC and the status line: there they must be in the shell, not
                          // above its fold.
                          (320, 640, 1.3, true), (360, 800, 1.3, false),
+                         // The size that #1183 asks for, where the status line is below the
+                         // visible part of the page at 1.3x text (review of PR #1191). At 1.3x
+                         // with a recording result the plot keeps its least height and the page
+                         // scrolls, as at 320x640.
+                         (360, 740, 1.0, false), (360, 740, 1.3, true),
                      })
             foreach (var state in StreamingRecordStates)
             {
                 FontScale.Apply(resources, textScale);
+                vm.RateNotice = withNotice ? $"{ratePart} by these channels." : "";
                 Resize(host, width, height);
+                // After the resize: MobileMainView.ApplySafeArea sets these on a new size.
+                if (topBar is not null) { topBar.Padding = new Thickness(0, barTop, 0, 0); }
+                if (bottomNav is not null) { bottomNav.Padding = new Thickness(0, 0, 0, barBottom); }
+                Pump();
                 state.Apply(vm);
                 Pump();
                 redrawPlot.Invoke(shell, [true]);
@@ -1157,18 +1233,50 @@ internal static partial class AvaloniaCapture
                 var report = new List<string>();
                 if (scrolls) { report.Add("shell scrolls"); }
                 var bottom = scrolls ? double.PositiveInfinity : height;
+                // The controls must end above the bottom of the shell's own scroll viewport, above
+                // the tab bar. The window's height let REC count as on screen under the tab bar
+                // (review of PR #1202).
+                var viewport = shell.GetVisualDescendants().OfType<ScrollViewer>().First();
+                var viewportBottom = (viewport.TranslatePoint(default, host)?.Y ?? double.NaN) + viewport.Bounds.Height;
+                var controlsBottom = scrolls ? bottom : Math.Min(bottom, viewportBottom);
                 var allOnScreen = true;
-                var controls = new List<(string, Control?)> { ("notice", notice), ("Stop", stop), ("DISCONNECT", disconnect), ("REC", rec) };
+                var controls = new List<(string, Control?)> { ("Stop", stop), ("DISCONNECT", disconnect), ("REC", rec) };
+                if (withNotice) { controls.Insert(0, ("notice", notice)); }
                 // During a landscape stream the recording result is the pill beside REC (#1144 review).
-                if (width > height && state.HasOutcome) { controls.Add(("result pill", outcomePill)); }
+                var asPill = width > height;
+                if (state.HasOutcome && asPill) { controls.Add(("result pill", outcomePill)); }
                 foreach (var (name, control) in controls)
                 {
                     var top = control?.TranslatePoint(default, host)?.Y ?? double.NaN;
                     var onScreen = control is { IsEffectivelyVisible: true } && control.Bounds.Height > 0
-                                   && top >= 0 && top + control.Bounds.Height <= bottom;
+                                   && top >= 0 && top + control.Bounds.Height <= controlsBottom;
                     allOnScreen &= onScreen;
                     report.Add($"{name} {(onScreen ? "on screen" : "NOT on screen")} " +
-                               $"(visible={control?.IsEffectivelyVisible}, top={top.ToString("0.#", CultureInfo.InvariantCulture)})");
+                               $"(visible={control?.IsEffectivelyVisible}, top={top.ToString("0.#", CultureInfo.InvariantCulture)}, " +
+                               $"bottom={(top + (control?.Bounds.Height ?? 0)).ToString("0.#", CultureInfo.InvariantCulture)} of {controlsBottom.ToString("0.#", CultureInfo.InvariantCulture)})");
+                }
+                // The banner: the whole saved result in its two lines. The end of the long text, which
+                // says where the session is, was cut (#1194). The pill: one line, which the
+                // instruction does not fit at large text. It must still say what was saved, and a tap
+                // opens Logged Data (see CheckSavedResultOpensLoggedData).
+                if (state.Saved && !asPill)
+                {
+                    // Looked up here: the text is in the button's template, which a hidden banner
+                    // has not applied yet.
+                    var outcomeText = shell.GetVisualDescendants().OfType<TextBlock>()
+                        .FirstOrDefault(t => t.Classes.Contains("recordOutcomeText"));
+                    var lines = outcomeText is { IsEffectivelyVisible: true } ? LineCount(outcomeText) : 0;
+                    var whole = lines is > 0 and <= 2;
+                    allOnScreen &= whole;
+                    report.Add($"saved result in the banner {(whole ? "whole" : "NOT WHOLE")} ({lines} line(s), at most 2)");
+                }
+                else if (state.Saved)
+                {
+                    var pillText = outcomePill?.GetVisualDescendants().OfType<TextBlock>().FirstOrDefault();
+                    var savedPart = $"{SavedSessionName} saved.";
+                    var named = pillText is not null && pillText.Bounds.Width >= Measure(pillText, savedPart).Width;
+                    allOnScreen &= named;
+                    report.Add($"result pill \"{savedPart}\" {(named ? "shown" : "TRIMMED")}");
                 }
                 // LivePlot draws no trace below 1 px; MinimumTraceHeight asks for a visible band.
                 var traces = plot.Bounds.Height >= 1 && plot.TracesHeight >= MinimumTraceHeight;
@@ -1188,29 +1296,84 @@ internal static partial class AvaloniaCapture
                                $"\"{ratePart}\" {(rateShown ? "shown" : "TRIMMED")}");
                 }
                 // The no-data warning: in the plot's strip, clear of the whole REC row (REC with its
-                // elapsed time, and the recording result in landscape, review of PR #1156), in
-                // landscape; on the status line, and not in the plot, in portrait.
-                if (width > height)
+                // elapsed time, and the recording result in landscape, review of PR #1156), in both
+                // orientations. All of it, or its first sentence ("No data for 21 s.") where all of
+                // it does not fit, and never cut with an ellipsis (review of PR #1191).
                 {
                     var recLeft = recRow.TranslatePoint(default, plot)?.X ?? double.NaN;
-                    var warningShown = plot.DrawnNotice == stallWarning && !status.IsEffectivelyVisible
-                                       && 6 + plot.DrawnCaptionWidth <= recLeft;
+                    var firstSentence = stallWarning[..(stallWarning.IndexOf(". ", StringComparison.Ordinal) + 1)];
+                    var warningShown = plot.DrawnNotice is { } drawn && (drawn == stallWarning || drawn == firstSentence)
+                                       && !plot.DrawnNoticeCut && 6 + plot.DrawnCaptionWidth <= recLeft;
                     allOnScreen &= warningShown;
-                    report.Add($"no-data warning {(warningShown ? "in the plot strip, clear of the REC row" : "NOT shown clear of the REC row")} " +
-                               $"(drawn={plot.DrawnNotice != null}, ends {(6 + plot.DrawnCaptionWidth).ToString("0.#", CultureInfo.InvariantCulture)}, " +
-                               $"REC row at {recLeft.ToString("0.#", CultureInfo.InvariantCulture)})");
-                }
-                else
-                {
-                    var top = status.TranslatePoint(default, host)?.Y ?? double.NaN;
-                    var warningShown = plot.DrawnNotice is null && status.IsEffectivelyVisible && top + status.Bounds.Height <= bottom;
-                    allOnScreen &= warningShown;
-                    report.Add($"no-data warning {(warningShown ? "on the status line only" : "NOT on the status line alone")} " +
-                               $"(in plot={plot.DrawnNotice != null}, status top={top.ToString("0.#", CultureInfo.InvariantCulture)})");
+                    // Where the strip is in the page's visible part. Where it is not, REC is not
+                    // either, which is PR #1202's fix; reported, not judged, here.
+                    var stripViewer = plot.GetVisualAncestors().OfType<ScrollViewer>().FirstOrDefault();
+                    var stripViewportBottom = stripViewer?.TranslatePoint(new Point(0, stripViewer.Bounds.Height), host)?.Y ?? height;
+                    var stripBottom = plot.TranslatePoint(new Point(0, plot.Bounds.Height), host)?.Y ?? double.NaN;
+                    report.Add($"no-data warning {(warningShown ? "in the plot strip, whole, clear of the REC row" : "NOT whole in the plot strip clear of the REC row")} " +
+                               $"(drawn=\"{plot.DrawnNotice}\", cut={plot.DrawnNoticeCut}, ends {(6 + plot.DrawnCaptionWidth).ToString("0.#", CultureInfo.InvariantCulture)}, " +
+                               $"REC row at {recLeft.ToString("0.#", CultureInfo.InvariantCulture)}, strip bottom {stripBottom.ToString("0.#", CultureInfo.InvariantCulture)} " +
+                               $"of viewport {stripViewportBottom.ToString("0.#", CultureInfo.InvariantCulture)})");
+                    if (width > height)
+                    {
+                        allOnScreen &= !status.IsEffectivelyVisible;
+                    }
+                    else
+                    {
+                        // The status line says it too, in amber, as in landscape and on the desktop,
+                        // and in the two lines it keeps while streaming, so the plot does not move
+                        // when it shows (#1183). It can be below the visible part of the page.
+                        var top = status.TranslatePoint(default, host)?.Y ?? double.NaN;
+                        var amber = status.Foreground is Avalonia.Media.ISolidColorBrush { Color: var color } && color == Avalonia.Media.Color.FromRgb(0xF5, 0x9E, 0x0B);
+                        var inReserve = status.Bounds.Height <= status.MinHeight + 0.5;
+                        var statusOk = status.IsEffectivelyVisible && amber && inReserve;
+                        allOnScreen &= statusOk;
+                        report.Add($"status line {(statusOk ? "amber, in its reserved height" : "NOT amber in its reserved height")} " +
+                                   $"(amber={amber}, top {top.ToString("0.#", CultureInfo.InvariantCulture)}, " +
+                                   $"height {status.Bounds.Height.ToString("0.#", CultureInfo.InvariantCulture)} of {status.MinHeight.ToString("0.#", CultureInfo.InvariantCulture)} px, " +
+                                   $"{(top + status.Bounds.Height <= stripViewportBottom ? "in" : "BELOW")} the visible part)");
+                    }
                 }
                 // With no warning, the sample count is in the strip, and it must end before the REC
                 // row too: REC with its elapsed time covered it at 1.3x text (review of PR #1156).
-                vm.StallWarning = "";
+                // The status line has the run status back, and the plot keeps its height (#1183).
+                // Measured with the rate notice cleared too: the notice can hold the plot at its
+                // least height, where no change shows (review of PR #1191).
+                var rateNotice = vm.RateNotice;
+                var heights = new List<string>();
+                var sameHeight = true;
+                foreach (var withRateNotice in new[] { true, false })
+                {
+                    vm.RateNotice = withRateNotice ? rateNotice : "";
+                    vm.StallWarning = stallWarning;
+                    vm.Status = stallWarning;
+                    Pump();
+                    var withWarning = plot.Bounds.Height;
+                    vm.StallWarning = "";
+                    vm.Status = "Recording 16 channels @ 3518 Hz";
+                    Pump();
+                    sameHeight &= Math.Abs(plot.Bounds.Height - withWarning) < 0.5;
+                    heights.Add($"{withWarning.ToString("0.#", CultureInfo.InvariantCulture)} / " +
+                                $"{plot.Bounds.Height.ToString("0.#", CultureInfo.InvariantCulture)} px " +
+                                (withRateNotice ? "with" : "without") + " the rate notice");
+                }
+                vm.RateNotice = rateNotice;
+                Pump();
+                allOnScreen &= sameHeight;
+                report.Add($"plot height {(sameHeight ? "the same" : "CHANGED")} with and without the warning " +
+                           $"({string.Join(", ", heights)})");
+                // The portrait banner has two lines while streaming: the unconfirmed save must fit
+                // with its next step, with no ellipsis (review of PR #1191).
+                if (width < height && state.Name == "unconfirmed")
+                {
+                    var bannerText = shell.GetVisualDescendants().OfType<TextBlock>()
+                        .FirstOrDefault(t => t.Classes.Contains("recordOutcomeText"));
+                    var whole = bannerText is { IsEffectivelyVisible: true }
+                                && bannerText.TextLayout.TextLines.All(line => !line.HasCollapsed);
+                    allOnScreen &= whole;
+                    report.Add($"unconfirmed banner {(whole ? "whole" : "CUT or not shown")} " +
+                               $"({bannerText?.TextLayout.TextLines.Count ?? 0} lines)");
+                }
                 redrawPlot.Invoke(shell, [true]);
                 if (plot.Bounds.Width >= 1 && plot.Bounds.Height >= 1)
                 {
@@ -1225,9 +1388,11 @@ internal static partial class AvaloniaCapture
                            $"(ends {(6 + plot.DrawnCaptionWidth).ToString("0.#", CultureInfo.InvariantCulture)}, " +
                            $"REC row at {rowLeft.ToString("0.#", CultureInfo.InvariantCulture)})");
                 vm.StallWarning = stallWarning;
+                vm.Status = stallWarning;
                 if (!allOnScreen) { _failed = true; }
                 Console.WriteLine($"[{(allOnScreen ? "OK" : "FAIL")}]{(allOnScreen ? "  " : "")} rate-notice-while-streaming " +
-                                  $"{width}x{height} @{textScale.ToString("0.0", CultureInfo.InvariantCulture)}x {state.Name}: " +
+                                  $"{width}x{height} @{textScale.ToString("0.0", CultureInfo.InvariantCulture)}x" +
+                                  (barTop + barBottom > 0 ? $" bars {barTop}/{barBottom}" : "") + (withNotice ? "" : " no notice") + $" {state.Name}: " +
                                   string.Join(", ", report));
             }
         }
@@ -1237,6 +1402,8 @@ internal static partial class AvaloniaCapture
             {
                 if (value is null) { resources.Remove(key); } else { resources[key] = value; }
             }
+            if (topBar is not null) { topBar.Padding = savedBars.Item1; }
+            if (bottomNav is not null) { bottomNav.Padding = savedBars.Item2; }
             // Recording off first, so the stream's end does not close a recording that never opened.
             StreamingRecordStates[^1].Apply(vm);
             vm.Series.Clear();
@@ -1271,14 +1438,19 @@ internal static partial class AvaloniaCapture
         }
     }
 
+    private const string SavedSessionName = "Session 123";
+
     private static readonly StreamingRecordState[] StreamingRecordStates =
     [
         new("recording", Recording: true, Saving: false, Saved: false, ""),
         new("saving", Recording: false, Saving: true, Saved: false, "Saving the recording…"),
-        new("saved", Recording: false, Saving: false, Saved: true,
-            $"Session 12 saved: {1_234_567:N0} samples. To see it, open Logged Data, IN THIS APP."),
+        // The text ShowRecordingResult writes while the stream continues (#1194), with a long name.
+        new("saved", Recording: false, Saving: false, Saved: true, $"{SavedSessionName} saved. Open Logged Data."),
         new("REC failed", Recording: false, Saving: false, Saved: false,
             "Recording could not start: the app could not write to its logged-data database. Free some storage space and try again. The stream continues."),
+        // A save that is not confirmed while the stream runs gets the short text, which must hold
+        // in the portrait banner's two lines (review of PR #1191).
+        new("unconfirmed", Recording: false, Saving: false, Saved: false, MobileShellViewModel.UnconfirmedSaveWhileStreaming),
         new("no recording", Recording: false, Saving: false, Saved: false, ""),
     ];
 
@@ -1295,6 +1467,135 @@ internal static partial class AvaloniaCapture
         };
         probe.Measure(Size.Infinity);
         return probe.DesiredSize;
+    }
+
+    // ---- Mobile: a tap on a saved recording result opens Logged Data, IN THIS APP (#1194) ----
+    //
+    // During a stream the result has two lines in portrait and a one-line pill in landscape, so its
+    // text says "Open Logged Data." and a tap on it must do that. The tap crosses the shell and
+    // MobileMainView, which the test project does not build. This check shows a saved result in a
+    // stream at the A16 portrait and landscape sizes, with the Storage pane on DAQiFi SD CARD, taps
+    // the result, and checks that Logged Data shows IN THIS APP and that the result is closed. A
+    // result that is not saved (a failed REC) must not open Logged Data: the landscape pill closes
+    // it, and the portrait text is not a button. It saves no screen, and it puts the shell, the
+    // window size and the tab back as it found them.
+    private static void CheckSavedResultOpensLoggedData(MobileMainView mobile, Window host)
+    {
+        const string name = "saved-result-opens-logged-data";
+        var shell = mobile.FindControl<MobileShellView>("StreamView");
+        var secondary = mobile.FindControl<ContentControl>("SecondaryHost");
+        if (shell?.DataContext is not MobileShellViewModel vm || secondary is null)
+        {
+            _failed = true;
+            Console.WriteLine($"[FAIL] {name}: no StreamView view model or no SecondaryHost");
+            return;
+        }
+
+        var (savedWidth, savedHeight) = ((int)host.Width, (int)host.Height);
+        vm.IsConnected = true;
+        vm.IsStreaming = true;
+        try
+        {
+            foreach (var (width, height) in new[] { (384, 800), (874, 402) })
+            foreach (var state in StreamingRecordStates.Where(s => s.Name is "saved" or "REC failed"))
+            {
+                // From DAQiFi SD CARD, so the tap must also change the Storage pane's half.
+                if (!NavClick(mobile, "NavStorage")) { return; }
+                if ((secondary.Content as Daqifi.Avalonia.Views.Mobile.StorageMobileView)
+                    ?.FindControl<RadioButton>("DeviceLogsTab") is not { } sdTab)
+                {
+                    _failed = true;
+                    Console.WriteLine($"[FAIL] {name}: no Storage pane or no DEVICE LOGS tab");
+                    return;
+                }
+                sdTab.IsChecked = true;
+                sdTab.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                if (!NavClick(mobile, "NavStream")) { return; }
+                Resize(host, width, height);
+                state.Apply(vm);
+                Pump();
+
+                var landscape = width > height;
+                var target = shell.GetVisualDescendants().OfType<Button>().FirstOrDefault(
+                    b => b.IsEffectivelyVisible && b.Classes.Contains(landscape ? "outcomePill" : "outcomeOpen"));
+                bool ok;
+                string result;
+                if (target is null)
+                {
+                    ok = false;
+                    result = "no visible result to tap";
+                }
+                else if (!landscape && !state.Saved)
+                {
+                    ok = !target.IsEffectivelyEnabled;
+                    result = $"text is {(ok ? "not a button" : "A BUTTON")}";
+                }
+                else
+                {
+                    target.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Pump();
+                    var storage = secondary.IsVisible ? secondary.Content as Daqifi.Avalonia.Views.Mobile.StorageMobileView : null;
+                    var appLogs = storage?.FindControl<Control>("AppLogsHost") is { IsVisible: true }
+                                  && storage.FindControl<RadioButton>("AppLogsTab") is { IsChecked: true };
+                    ok = !vm.HasRecordingOutcome && (state.Saved ? appLogs : !secondary.IsVisible);
+                    result = $"tap {(state.Saved ? "opens" : "does not open")} Logged Data: " +
+                             $"Logged Data shown={storage is not null}, IN THIS APP={appLogs}, " +
+                             $"result closed={!vm.HasRecordingOutcome}";
+                }
+                if (!ok) { _failed = true; }
+                Console.WriteLine($"[{(ok ? "OK" : "FAIL")}]{(ok ? "  " : "")} {name} {width}x{height} {state.Name}: {result}");
+            }
+        }
+        finally
+        {
+            StreamingRecordStates[^1].Apply(vm);
+            vm.IsStreaming = false;
+            vm.IsConnected = false;
+            NavClick(mobile, "NavStream");
+            Resize(host, savedWidth, savedHeight);
+        }
+    }
+
+    /// <summary>
+    /// The phone sizes of the REC layout check: each size as the list gives it, with no system
+    /// bars and with a rate notice, then the same check with the status bar and the gesture or
+    /// button bar of a phone. There the tab bar and the top bar take them and the shell has less
+    /// height: REC went under the tab bar with the saved result, at a rate with no notice
+    /// (review of PR #1202).
+    /// </summary>
+    private sealed class PhoneSizes : IEnumerable<(int Width, int Height, double TextScale, bool Scrolls, double BarTop, double BarBottom, bool WithNotice)>
+    {
+        private readonly List<(int, int, double, bool, double, double, bool)> _rows = [];
+
+        public void Add((int Width, int Height, double TextScale, bool Scrolls) size) =>
+            _rows.Add((size.Width, size.Height, size.TextScale, size.Scrolls, 0, 0, true));
+
+        public IEnumerator<(int Width, int Height, double TextScale, bool Scrolls, double BarTop, double BarBottom, bool WithNotice)> GetEnumerator() =>
+            _rows.Concat(
+            [
+                (384, 800, 1.0, false, 24, 48, false), (384, 800, 1.3, false, 24, 48, false),
+                (360, 800, 1.3, false, 24, 48, false), (360, 820, 1.3, false, 24, 24, false),
+                (360, 820, 1.3, false, 24, 24, true),
+            ]).GetEnumerator();
+
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
+    // How many lines the text of the given TextBlock takes at its width with no line limit.
+    private static int LineCount(TextBlock like)
+    {
+        var probe = new TextBlock
+        {
+            Text = like.Text,
+            FontFamily = like.FontFamily,
+            FontSize = like.FontSize,
+            FontWeight = like.FontWeight,
+            FontStyle = like.FontStyle,
+            LineHeight = like.LineHeight,
+            TextWrapping = like.TextWrapping,
+        };
+        probe.Measure(new Size(like.Bounds.Width, double.PositiveInfinity));
+        return probe.TextLayout.TextLines.Count;
     }
 
     // ---- Mobile: MobileMainView hosted at phone portrait + landscape sizes ----
@@ -1384,12 +1685,14 @@ internal static partial class AvaloniaCapture
         {
             CheckRateRowFollowsTextSize(mobile, host);
             CheckRateNoticeShowsWhileStreaming(mobile, host);
+            CheckSavedResultOpensLoggedData(mobile, host);
         }
 
         // Last in the mobile phase: it leaves the Storage pane on DEVICE LOGS, and no mobile
         // screen is captured after it.
         CheckOffscreenPlot(mobile);
         CheckDeviceLogsConnectGoesToLiveGraph(mobile);
+        CheckDeviceLogsFolderShows(mobile, host);
         CheckRecordingStoppedByCloseShowsOnReopen(mobile, host);
         // In its own window, with its own view-model: see ChannelSettingsInView.cs (#1022).
         CheckChannelSettingsInView();
@@ -1497,6 +1800,105 @@ internal static partial class AvaloniaCapture
         if (!onStream) { _failed = true; }
         Console.WriteLine($"[{(onStream ? "OK" : "FAIL")}]{(onStream ? "  " : "")} {name}: " +
                           $"Connect a device {(onStream ? "shows" : "did not show")} Live Graph");
+    }
+
+    // ---- Mobile: the bucket folder of a log stays readable on a narrow phone (#1085) ----
+    //
+    // Two bucket folders can hold a log of one name. The folder is the only text that tells the
+    // two rows apart, and at 360 dp the end of the name was trimmed, so "(P001)" and "(P002)" were
+    // lost (review of PR #1189). The folder is now the first chip of the row, and the chips wrap.
+    // A unit test cannot measure text, so this check poses a connected device with the two logs on
+    // the real shell, at 384 x 800 and 360 x 740 and at 1.0x and 1.3x text. Each folder chip must
+    // show its whole text, and every chip of its row must end before the Import button starts and
+    // on the screen. It saves no screen,
+    // and it puts the view model, the text size and the window size back.
+    private static void CheckDeviceLogsFolderShows(MobileMainView mobile, Window host)
+    {
+        const string name = "devicelogs-folder-shows";
+        if (!NavClick(mobile, "NavStorage")) { return; }
+        var storage = mobile.FindControl<ContentControl>("SecondaryHost")?.Content
+            as Daqifi.Avalonia.Views.Mobile.StorageMobileView;
+        var tab = storage?.FindControl<RadioButton>("DeviceLogsTab");
+        if (tab is not null)
+        {
+            tab.IsChecked = true;
+            tab.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Pump();
+        }
+        var view = storage?.FindControl<ContentControl>("DeviceLogsHost")?.Content
+            as Daqifi.Avalonia.Views.Mobile.DeviceLogsMobileView;
+        if (view?.DataContext is not DeviceLogsViewModel logs)
+        {
+            _failed = true;
+            Console.WriteLine($"[FAIL] {name}: no DEVICE LOGS view or no DeviceLogsViewModel");
+            return;
+        }
+
+        // As CaptureDeviceLogs does: select first, then report connected, so no SD refresh starts.
+        var device = new PosedSerialDevice();
+        logs.ConnectedDevices.Add(device);
+        logs.SelectedDevice = device;
+        device.SetConnected(true);
+        logs.SdCardState = SdCardState.Ok;
+        const string file = "log_20261212_102426.bin";
+        logs.DeviceFiles =
+        [
+            new Daqifi.Desktop.Models.SdCardFile { FileName = file, RelativePath = "P001/" + file, SizeInBytes = 10_752, CreatedDate = new DateTime(2026, 12, 12, 10, 24, 26) },
+            new Daqifi.Desktop.Models.SdCardFile { FileName = file, RelativePath = "P002/" + file, SizeInBytes = 10_752, CreatedDate = new DateTime(2026, 12, 12, 10, 24, 26) },
+        ];
+        Rect Bounds(Control control) => new(control.TranslatePoint(default, host) ?? default, control.Bounds.Size);
+
+        var ok = true;
+        var seen = new List<string>();
+        try
+        {
+            foreach (var (width, height) in new[] { (384, 800), (360, 740) })
+            {
+                Resize(host, width, height);
+                foreach (var scale in new[] { 1.0, 1.3 })
+                {
+                    Daqifi.Avalonia.Services.FontScale.ApplyToApplication(scale);
+                    Pump();
+                    var buttons = view.GetVisualDescendants().OfType<Button>()
+                        .Where(b => b.IsEffectivelyVisible && b.Content is "Import").ToList();
+                    var parts = new List<string>();
+                    foreach (var folder in new[] { "P001", "P002" })
+                    {
+                        var chip = view.GetVisualDescendants().OfType<TextBlock>()
+                            .FirstOrDefault(b => b.IsEffectivelyVisible && b.Text == folder);
+                        var whole = chip is not null && ShownText(chip) == folder
+                            && chip.TextLayout.TextLines.All(l => !l.HasCollapsed && l.Width <= chip.Bounds.Width + 1);
+                        // The Import button of the same row: the nearest one by height.
+                        var import = chip is null ? null : buttons.MinBy(b => Math.Abs(Bounds(b).Center.Y - Bounds(chip).Center.Y));
+                        // Every chip of the row (folder, date, format, size) must end before the
+                        // buttons start and stay on the screen: a horizontal StackPanel ran the size
+                        // under the Import button and off the right edge (review of PR #1189).
+                        var row = (chip?.Parent as Control)?.Parent as Panel; // TextBlock, its chip, the row
+                        var chips = row?.Children.OfType<Border>().Where(b => b.IsEffectivelyVisible).ToList() ?? [];
+                        var clear = chip is not null && import is not null && chips.Count == 4
+                                    && chips.All(c => Bounds(c).Right <= Bounds(import).Left && Bounds(c).Right <= width);
+                        ok &= whole && clear;
+                        parts.Add($"{folder} {(chip is null ? "missing" : whole ? "whole" : "cut")}" +
+                                  $"{(clear ? $", {chips.Count} chips clear" : $", {chips.Count} chips, one under Import or off screen")}");
+                    }
+                    seen.Add(string.Create(CultureInfo.InvariantCulture, $"{width}x{height} {scale:0.0}x {string.Join(", ", parts)}"));
+                }
+            }
+        }
+        finally
+        {
+            Daqifi.Avalonia.Services.FontScale.ApplyToApplication(1.0);
+            logs.DeviceFiles = [];
+            device.SetConnected(false);
+            logs.SelectedDevice = null!;
+            logs.ConnectedDevices.Remove(device);
+            Resize(host, 384, 800);
+            Pump();
+        }
+
+        if (!ok) { _failed = true; }
+        Console.WriteLine($"[{(ok ? "OK" : "FAIL")}]{(ok ? "  " : "")} {name}: {string.Join("; ", seen)} " +
+                          "(each folder chip must be whole, and every chip of its row must end before the Import button and on the screen)");
     }
 
     // ---- Mobile: closing the app while it records says so on the next open, on any tab (#1015) ----
@@ -1927,6 +2329,11 @@ internal static partial class AvaloniaCapture
     private const string ManualPortErrorText =
         "COM99 is not a serial port on this system.";
 
+    // The literal in ConnectionDialog.axaml, so the capture fails if the text and this copy part.
+    private const string UsbScanHelpText =
+        "No device found yet. Make sure that the device is on and that the USB cable carries data. " +
+        "Some cables only charge. If the device still does not show, try another USB port.";
+
     private static IEnumerable<DialogScreen> DialogScreens()
     {
         // The empty state, which is what the dialog looks like every time it opens. The indeterminate
@@ -1958,6 +2365,22 @@ internal static partial class AvaloniaCapture
             Prepare = w => SelectTab(w, "dialog-connect-usb-error", "USB"),
             Inspect = w => RequireRenderedText(
                 w, "dialog-connect-usb-error", "SerialConnectError", SerialConnectErrorText),
+        };
+
+        // The USB tab after a full pass found nothing (#1118): still scanning, so the bar is frozen
+        // as on the WiFi screen, now with the help text under it.
+        yield return new DialogScreen
+        {
+            Name = "dialog-connect-usb-nothing",
+            Size = ConnectDialogSize,
+            Build = () => new ConnectionDialog
+            {
+                DataContext = new ConnectionDialogViewModel { SerialScanFoundNothing = true },
+            },
+            Prepare = w => SelectTab(w, "dialog-connect-usb-nothing", "USB"),
+            FreezeIndeterminateProgress = true,
+            Inspect = w => RequireRenderedText(
+                w, "dialog-connect-usb-nothing", "UsbScanHelp", UsbScanHelpText),
         };
 
         yield return new DialogScreen

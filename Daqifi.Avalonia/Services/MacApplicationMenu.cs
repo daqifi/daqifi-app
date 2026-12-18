@@ -136,7 +136,7 @@ internal static class MacApplicationMenu
     [
         ("File",
         [
-            new("Import SD Log\u2026", Command: viewModel?.ImportSdCardLogFileCommand),
+            new("Import File\u2026", Command: viewModel?.ImportSdCardLogFileCommand),
             new("Export All Sessions\u2026", Command: viewModel?.ExportAllLoggingSessionCommand),
         ]),
 

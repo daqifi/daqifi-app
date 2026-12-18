@@ -93,14 +93,14 @@
       },
       "Daqifi.Core": {
         "type": "Transitive",
-        "resolved": "2.1.0",
-        "contentHash": "QYHqVWQcOKUrcGi4octvhvhyRHhGqxtgpKMyqqODp4lFAEEBhUJwXMpomj9ScG0WQPV0GactSWVcDfb09zCwgg==",
+        "resolved": "2.2.0",
+        "contentHash": "WdAYn2IQ2o52/rKVtERL6ZO/qgrOW8TcDRu+YdpegIKKpaA5U5LSE7R0n7/Nm89GdDPg9acDbrrtcOe/df2ZbA==",
         "dependencies": {
-          "Google.Protobuf": "3.36.2",
+          "Google.Protobuf": "3.37.0",
           "HidSharp": "2.6.4",
-          "Microsoft.Extensions.Logging.Abstractions": "10.0.15",
-          "System.IO.Ports": "10.0.15",
-          "System.Management": "10.0.15"
+          "Microsoft.Extensions.Logging.Abstractions": "10.0.16",
+          "System.IO.Ports": "11.0.1",
+          "System.Management": "10.0.16"
         }
       },
       "EFCore.BulkExtensions.Core": {
@@ -126,8 +126,8 @@
       },
       "Google.Protobuf": {
         "type": "Transitive",
-        "resolved": "3.36.2",
-        "contentHash": "Ci1q1iJg74qAE5riTA2FbMS0wPbpruPQI/JQ9DrAsRo2VsSxgt1e/pmxGxgrci+pXJEgrSYg2vPl8rrStZkclQ=="
+        "resolved": "3.37.0",
+        "contentHash": "qyfUWUvKx/W+0PKypLFdM664RTkI8fCQPh3+35UsNTCVMstyhBJMmARhH1SsDLiE0tkovexp10QX6wYIPHarSA=="
       },
       "HarfBuzzSharp": {
         "type": "Transitive",
@@ -461,106 +461,106 @@
       },
       "runtime.android-arm.runtime.native.System.IO.Ports": {
         "type": "Transitive",
-        "resolved": "10.0.16",
-        "contentHash": "UZgnkCgwC7rxz9FIjJ2g5L37RhLUnl7l6fFzM0sdIhc24MhZsHxWbmEEXP7QxOyO+tuAGqP88omt93v8kRj2og=="
+        "resolved": "11.0.1",
+        "contentHash": "Cl9Psqe7wjbFWaDX4qKrYJY+HZZDMpIlNgwjaHNIv4Z4qzbFeK5r0r5VXjcDbgo13d+HZ1HcEKC48B3JRjYm7w=="
       },
       "runtime.android-arm64.runtime.native.System.IO.Ports": {
         "type": "Transitive",
-        "resolved": "10.0.16",
-        "contentHash": "0QPbtXjXl+coIdc0Z0Fj4WAcy2wxB7gcBSC2O4d8OCZAcMdm7rPBl/uS87HtHt8CpYKu/GFZ0eozcXPWu56kcA=="
+        "resolved": "11.0.1",
+        "contentHash": "vlX5+zeR6klVUZRljOcTeElARwgMiNy/tplUCnYlHyQ4qI/Gna6s/DaXQpGVjpDD96kd4SsYhvbyqhPlkP89gA=="
       },
       "runtime.android-x64.runtime.native.System.IO.Ports": {
         "type": "Transitive",
-        "resolved": "10.0.16",
-        "contentHash": "Z7QDqtu4PYdiHiUckq7pfuaZqc8POGIloJd+ZLObtLRwmYzrK/coPg6trgT7gfZtPOs9uCFgYcm6cZI8CdmC5A=="
+        "resolved": "11.0.1",
+        "contentHash": "fsVP6Xoep8s5ApOiIsgnbYybHgiW7fesaNbx5lsKi/V7BXisyVncUMEj04tUMcIafOVvhYIAqqRGeuEr5Red+A=="
       },
       "runtime.android-x86.runtime.native.System.IO.Ports": {
         "type": "Transitive",
-        "resolved": "10.0.16",
-        "contentHash": "10wtoAx03Gd4p1uowlSDLKcNiR9bCBSnIB33MuTvUza3hk0rbfKTrmhZ+BtaC7v+EiEj1cZuFweeFse02zf3FQ=="
+        "resolved": "11.0.1",
+        "contentHash": "ZEcMnAVvuo29V+2Gudyen6zfU+HxJbzKLvVrVb5rsLULPNxF/Nws4fPrMZCzbaI48LZdLp6Bsfid3C+/l+xM1A=="
       },
       "runtime.linux-arm.runtime.native.System.IO.Ports": {
         "type": "Transitive",
-        "resolved": "10.0.16",
-        "contentHash": "75FjZJuvigp+QiN16q5d6NXh3m2iiZQ7oDJX3cWtfWyQyfpHR2XSfmLbkHrpBDR6SpVKS01BSvYyt0T+o+Jg9w=="
+        "resolved": "11.0.1",
+        "contentHash": "qzzW0so2ogcGPAoB+sds0KDKgG+Xyf6oECpDipWLohqm/ajd3ukK+MeypWDnQiVSfOa8wd5y4ZQ1re9Jp4mxbw=="
       },
       "runtime.linux-arm64.runtime.native.System.IO.Ports": {
         "type": "Transitive",
-        "resolved": "10.0.16",
-        "contentHash": "6V+j9je5AlIb8gaUWx7xJuqat7c4eOotH3JqkCHRIirA8rfMppoQWe96JNZhpIi2Cn1oXe2zPHS18ZQNH1zjIA=="
+        "resolved": "11.0.1",
+        "contentHash": "BDrl/Ho+NIgJvz9biooyVoUQT/nH5gB0K9MP76TNcndZvfmitR7WGg68X1mj6Ra2IpBgGHRB9az6BlBnMfC2ew=="
       },
       "runtime.linux-bionic-arm64.runtime.native.System.IO.Ports": {
         "type": "Transitive",
-        "resolved": "10.0.16",
-        "contentHash": "NdomRLvnOJqsFR1ipJIrIq1/e27zHcDZbPxyw0qAxk0U9sWZD3IER7lNUQ9VnZXqr0pU8UUQYfCGsOxaD+UHvg=="
+        "resolved": "11.0.1",
+        "contentHash": "8wzZm/9vsaY17tJDzFVWopkQRpnRIXpam2tMjzMoSspYw8Zq3xJ5698L4K1JI9F72k2rgxzpD9kPqyeUv5l1ow=="
       },
       "runtime.linux-bionic-x64.runtime.native.System.IO.Ports": {
         "type": "Transitive",
-        "resolved": "10.0.16",
-        "contentHash": "cPChyHXhEGAI5qv4PHQR53KuEdmhP8+J8MM/qZLrNTX4eD2AoJbOUED4nUzyxCYEGVcgkoe3kmjs8WRhIjX73w=="
+        "resolved": "11.0.1",
+        "contentHash": "ssEb9HvYnhoDQbhGqojNY4u2TtU/oGW+5kVkWrf19g5PYXw5uTXoUrklCXsq8OgBLhU1sIKES3e+K/fxTF2O9Q=="
       },
       "runtime.linux-musl-arm.runtime.native.System.IO.Ports": {
         "type": "Transitive",
-        "resolved": "10.0.16",
-        "contentHash": "h4dhkUwDTiEHa4q2Z2oGenZLjCaFLEX+SxDrT8uF+vQ6AMw55BHR2IPwa/oQ7ZCWSybuGaGK+kzKutw5zTk4UA=="
+        "resolved": "11.0.1",
+        "contentHash": "/xifRSlOidY8ZKsbRylBy8HnxVZuIhb+na61yqwn0pdGBxUMOOVn6+tAck3Ubfj54hax7ywy10M92AGLXapfmA=="
       },
       "runtime.linux-musl-arm64.runtime.native.System.IO.Ports": {
         "type": "Transitive",
-        "resolved": "10.0.16",
-        "contentHash": "e9+wXJZzvhp72Dl8BEOomD5I5pfFPl9Xh3LGAxOtahYdfxDDP6wbbWUtAo1VGIYzbVB5UaIBukMonelg8Hb7jw=="
+        "resolved": "11.0.1",
+        "contentHash": "nvNWbuinPrn7M8j+va9TZ7NY5DlgKpkjfb4dGjb6rbV5gzcoKfB+4riw41DAWDiFX2sJ96nHoQoTDrB4zrpTDg=="
       },
       "runtime.linux-musl-x64.runtime.native.System.IO.Ports": {
         "type": "Transitive",
-        "resolved": "10.0.16",
-        "contentHash": "Fi51diVR2gMIiG+fEtNwgYP+iJ2Ef4huoC8yNJuNTlAISmfHcdW1EilAXsQrqfz9+7w3NOo6VEYeiR0+CVdiZA=="
+        "resolved": "11.0.1",
+        "contentHash": "sZqvXx/UUk/Fpl3V3Q2a0gP/Fuuaf9oWjlEJQwDEapIHNKKJowc1Az9BEwc6mYNa3CYD+DYFh8CXXukBb8a8OA=="
       },
       "runtime.linux-x64.runtime.native.System.IO.Ports": {
         "type": "Transitive",
-        "resolved": "10.0.16",
-        "contentHash": "xhQGjjSbXWyVHQ5lsetPXgpkoswZMFAdvFgTf2XZJOTZ15epRRMhzS9YLuaxeet1SGPNrxCSFp3Rns8O2GIm7A=="
+        "resolved": "11.0.1",
+        "contentHash": "rOdEK1fdl9bhTi+lxMD+LEophiC4DnjkLfgU5rfprGHVAYilplTZlNyN3DBdSeBCwMr4Vz+HZGy5vrE04AEfxw=="
       },
       "runtime.maccatalyst-arm64.runtime.native.System.IO.Ports": {
         "type": "Transitive",
-        "resolved": "10.0.16",
-        "contentHash": "Miyfb2KgoZmkqDvetUnVt2o4583VzbIBoLGjflbe9ovOocduEz+Cr5kJagAFSmXwk5HP1xwraDF5q+PRsFQLqg=="
+        "resolved": "11.0.1",
+        "contentHash": "2k+hfuQCW/CUkLxRuyBdjEdUiESnZQ1ZjQhSVMApGrApd1QNzoikf1pu5kSlOBoRrExmUeDc4H5pBQoVM3hAKg=="
       },
       "runtime.maccatalyst-x64.runtime.native.System.IO.Ports": {
         "type": "Transitive",
-        "resolved": "10.0.16",
-        "contentHash": "0BoiN6HlxQyc71MQYtJ+SNZ+mq6IqsW8gW83K4Z8AhORKxt0wxaE3XwCNBBbPUxUAR50zOIZz5pGX+ulQ4IAfg=="
+        "resolved": "11.0.1",
+        "contentHash": "IT9G6qTifYIzguwbRJA1JBITQOppcVG48ZOTYLVZ7G/mApDOnvWx7pk4YDmy0EuSxVx5KE3CbWxzl5fV27/liw=="
       },
       "runtime.native.System.IO.Ports": {
         "type": "Transitive",
-        "resolved": "10.0.16",
-        "contentHash": "hS5y9unWRzAK2ijq9QmD0r7ZENiq5VU1eQoUJWLShWHSL3qfaECckiCihZqaq9fy4aPLvoN7dXY9c62Ldeeogw==",
+        "resolved": "11.0.1",
+        "contentHash": "4bF+nFGh1Os/tNW/8JzZI9MbzD7Ca6bkfCpQOfwkQjXi6tQbXzeauYKCoCenWbpk0R0HTKGogSjUXci2pSEuLA==",
         "dependencies": {
-          "runtime.android-arm.runtime.native.System.IO.Ports": "10.0.16",
-          "runtime.android-arm64.runtime.native.System.IO.Ports": "10.0.16",
-          "runtime.android-x64.runtime.native.System.IO.Ports": "10.0.16",
-          "runtime.android-x86.runtime.native.System.IO.Ports": "10.0.16",
-          "runtime.linux-arm.runtime.native.System.IO.Ports": "10.0.16",
-          "runtime.linux-arm64.runtime.native.System.IO.Ports": "10.0.16",
-          "runtime.linux-bionic-arm64.runtime.native.System.IO.Ports": "10.0.16",
-          "runtime.linux-bionic-x64.runtime.native.System.IO.Ports": "10.0.16",
-          "runtime.linux-musl-arm.runtime.native.System.IO.Ports": "10.0.16",
-          "runtime.linux-musl-arm64.runtime.native.System.IO.Ports": "10.0.16",
-          "runtime.linux-musl-x64.runtime.native.System.IO.Ports": "10.0.16",
-          "runtime.linux-x64.runtime.native.System.IO.Ports": "10.0.16",
-          "runtime.maccatalyst-arm64.runtime.native.System.IO.Ports": "10.0.16",
-          "runtime.maccatalyst-x64.runtime.native.System.IO.Ports": "10.0.16",
-          "runtime.osx-arm64.runtime.native.System.IO.Ports": "10.0.16",
-          "runtime.osx-x64.runtime.native.System.IO.Ports": "10.0.16"
+          "runtime.android-arm.runtime.native.System.IO.Ports": "11.0.1",
+          "runtime.android-arm64.runtime.native.System.IO.Ports": "11.0.1",
+          "runtime.android-x64.runtime.native.System.IO.Ports": "11.0.1",
+          "runtime.android-x86.runtime.native.System.IO.Ports": "11.0.1",
+          "runtime.linux-arm.runtime.native.System.IO.Ports": "11.0.1",
+          "runtime.linux-arm64.runtime.native.System.IO.Ports": "11.0.1",
+          "runtime.linux-bionic-arm64.runtime.native.System.IO.Ports": "11.0.1",
+          "runtime.linux-bionic-x64.runtime.native.System.IO.Ports": "11.0.1",
+          "runtime.linux-musl-arm.runtime.native.System.IO.Ports": "11.0.1",
+          "runtime.linux-musl-arm64.runtime.native.System.IO.Ports": "11.0.1",
+          "runtime.linux-musl-x64.runtime.native.System.IO.Ports": "11.0.1",
+          "runtime.linux-x64.runtime.native.System.IO.Ports": "11.0.1",
+          "runtime.maccatalyst-arm64.runtime.native.System.IO.Ports": "11.0.1",
+          "runtime.maccatalyst-x64.runtime.native.System.IO.Ports": "11.0.1",
+          "runtime.osx-arm64.runtime.native.System.IO.Ports": "11.0.1",
+          "runtime.osx-x64.runtime.native.System.IO.Ports": "11.0.1"
         }
       },
       "runtime.osx-arm64.runtime.native.System.IO.Ports": {
         "type": "Transitive",
-        "resolved": "10.0.16",
-        "contentHash": "6HL6OLddnFQZSNlbssUQrFd9NlEpRWt/pWKjPXn9adcjBDDHgGu9YMSDkVIRSNGLOnM63cN3fsN02pkzxXvu6A=="
+        "resolved": "11.0.1",
+        "contentHash": "LxdsBrI2rZVy6k66AYUthHdiIW8hYElJ88ehZynshkyOOh5PAcfh3AUSm4d0HPYeDo7+1Msgo4zjJLGW48rLug=="
       },
       "runtime.osx-x64.runtime.native.System.IO.Ports": {
         "type": "Transitive",
-        "resolved": "10.0.16",
-        "contentHash": "Yn+udSHaActmWcJcW4Q8Ym0wIaUaI+h0GOsop+x4guW7zUB8sBYSQ3oxieQTmywBx0YCRmweUKTuP5+wX03OWw=="
+        "resolved": "11.0.1",
+        "contentHash": "fP2eh9y4dTGkENfzPEF0pfuMj8pmbsHaNZ5hIpbuLAlj9GTrUijyGB3r3SzbW5zPFoJyIJJgaMOFrGYcFb27hg=="
       },
       "Sentry": {
         "type": "Transitive",
@@ -635,8 +635,8 @@
       },
       "System.CodeDom": {
         "type": "Transitive",
-        "resolved": "10.0.15",
-        "contentHash": "6oO8bbuYBjHWA9lZgDYRzVwtDwN5M1uW8MUcjiEHcHIEKM9B+xolkxVY9NCqzEn8yqGonMaat44cYKvv9TgYXw=="
+        "resolved": "10.0.16",
+        "contentHash": "h9R3zkggJXXxK5O4tR1Ile66oqBcGrK30HOF4dku4AflxJTU+suDFUIhBNAl39/w1z0868eRs5OOKZlQaIuZ/A=="
       },
       "System.Configuration.ConfigurationManager": {
         "type": "Transitive",
@@ -654,18 +654,18 @@
       },
       "System.IO.Ports": {
         "type": "Transitive",
-        "resolved": "10.0.16",
-        "contentHash": "/c1uWGUTXY+WILQ9T3KdvVljITWZGnzdxPkediaZtYykDtg8wYvey4AHYGqDDx4D+7rD5IoiwssfwBz/8KsX8w==",
+        "resolved": "11.0.1",
+        "contentHash": "yr2bdNrFRBAJANzBuOBDyd9ZOMxcWDGq40aPBd7VoQihpFNOHdTyNsd2CqSa9UsK997bSudK30IVD8dtlQ2Z5w==",
         "dependencies": {
-          "runtime.native.System.IO.Ports": "10.0.16"
+          "runtime.native.System.IO.Ports": "11.0.1"
         }
       },
       "System.Management": {
         "type": "Transitive",
-        "resolved": "10.0.15",
-        "contentHash": "U21LynVbH2ayLFLTqlLnd3hx52Fe/acpCXO4BAUIqfWs8CwFWT0zxlg8WR2+LZ7zcLgi/d08eq7rp4iLMMt+4w==",
+        "resolved": "10.0.16",
+        "contentHash": "x6pnKN/1OSWUGo5PHHvu6ataKhHfUmAEZMfjrlvyF7y7bOIdOXhEXDDHOo47LfzS2QMO+sjdghMwr7hjlUTy4Q==",
         "dependencies": {
-          "System.CodeDom": "10.0.15"
+          "System.CodeDom": "10.0.16"
         }
       },
       "System.Security.Cryptography.ProtectedData": {
@@ -768,7 +768,7 @@
           "Avalonia.Fonts.Inter": "[12.2.1, )",
           "Avalonia.Themes.Fluent": "[12.2.1, )",
           "CommunityToolkit.Mvvm": "[8.4.2, )",
-          "Daqifi.Core": "[2.1.0, )",
+          "Daqifi.Core": "[2.2.0, )",
           "EFCore.BulkExtensions.Sqlite": "[10.0.2, )",
           "Microsoft.Data.Sqlite": "[10.0.16, )",
           "Microsoft.EntityFrameworkCore": "[10.0.16, )",
@@ -783,7 +783,7 @@
           "SQLitePCLRaw.bundle_e_sqlite3": "[3.0.5, )",
           "Sentry": "[7.1.0, )",
           "System.Configuration.ConfigurationManager": "[10.0.16, )",
-          "System.IO.Ports": "[10.0.16, )",
+          "System.IO.Ports": "[11.0.1, )",
           "Xaml.Behaviors.Avalonia": "[12.2.0, )"
         }
       },
@@ -808,83 +808,83 @@
       },
       "runtime.android-arm.runtime.native.System.IO.Ports": {
         "type": "Transitive",
-        "resolved": "10.0.16",
-        "contentHash": "UZgnkCgwC7rxz9FIjJ2g5L37RhLUnl7l6fFzM0sdIhc24MhZsHxWbmEEXP7QxOyO+tuAGqP88omt93v8kRj2og=="
+        "resolved": "11.0.1",
+        "contentHash": "Cl9Psqe7wjbFWaDX4qKrYJY+HZZDMpIlNgwjaHNIv4Z4qzbFeK5r0r5VXjcDbgo13d+HZ1HcEKC48B3JRjYm7w=="
       },
       "runtime.android-arm64.runtime.native.System.IO.Ports": {
         "type": "Transitive",
-        "resolved": "10.0.16",
-        "contentHash": "0QPbtXjXl+coIdc0Z0Fj4WAcy2wxB7gcBSC2O4d8OCZAcMdm7rPBl/uS87HtHt8CpYKu/GFZ0eozcXPWu56kcA=="
+        "resolved": "11.0.1",
+        "contentHash": "vlX5+zeR6klVUZRljOcTeElARwgMiNy/tplUCnYlHyQ4qI/Gna6s/DaXQpGVjpDD96kd4SsYhvbyqhPlkP89gA=="
       },
       "runtime.android-x64.runtime.native.System.IO.Ports": {
         "type": "Transitive",
-        "resolved": "10.0.16",
-        "contentHash": "Z7QDqtu4PYdiHiUckq7pfuaZqc8POGIloJd+ZLObtLRwmYzrK/coPg6trgT7gfZtPOs9uCFgYcm6cZI8CdmC5A=="
+        "resolved": "11.0.1",
+        "contentHash": "fsVP6Xoep8s5ApOiIsgnbYybHgiW7fesaNbx5lsKi/V7BXisyVncUMEj04tUMcIafOVvhYIAqqRGeuEr5Red+A=="
       },
       "runtime.android-x86.runtime.native.System.IO.Ports": {
         "type": "Transitive",
-        "resolved": "10.0.16",
-        "contentHash": "10wtoAx03Gd4p1uowlSDLKcNiR9bCBSnIB33MuTvUza3hk0rbfKTrmhZ+BtaC7v+EiEj1cZuFweeFse02zf3FQ=="
+        "resolved": "11.0.1",
+        "contentHash": "ZEcMnAVvuo29V+2Gudyen6zfU+HxJbzKLvVrVb5rsLULPNxF/Nws4fPrMZCzbaI48LZdLp6Bsfid3C+/l+xM1A=="
       },
       "runtime.linux-arm.runtime.native.System.IO.Ports": {
         "type": "Transitive",
-        "resolved": "10.0.16",
-        "contentHash": "75FjZJuvigp+QiN16q5d6NXh3m2iiZQ7oDJX3cWtfWyQyfpHR2XSfmLbkHrpBDR6SpVKS01BSvYyt0T+o+Jg9w=="
+        "resolved": "11.0.1",
+        "contentHash": "qzzW0so2ogcGPAoB+sds0KDKgG+Xyf6oECpDipWLohqm/ajd3ukK+MeypWDnQiVSfOa8wd5y4ZQ1re9Jp4mxbw=="
       },
       "runtime.linux-arm64.runtime.native.System.IO.Ports": {
         "type": "Transitive",
-        "resolved": "10.0.16",
-        "contentHash": "6V+j9je5AlIb8gaUWx7xJuqat7c4eOotH3JqkCHRIirA8rfMppoQWe96JNZhpIi2Cn1oXe2zPHS18ZQNH1zjIA=="
+        "resolved": "11.0.1",
+        "contentHash": "BDrl/Ho+NIgJvz9biooyVoUQT/nH5gB0K9MP76TNcndZvfmitR7WGg68X1mj6Ra2IpBgGHRB9az6BlBnMfC2ew=="
       },
       "runtime.linux-bionic-arm64.runtime.native.System.IO.Ports": {
         "type": "Transitive",
-        "resolved": "10.0.16",
-        "contentHash": "NdomRLvnOJqsFR1ipJIrIq1/e27zHcDZbPxyw0qAxk0U9sWZD3IER7lNUQ9VnZXqr0pU8UUQYfCGsOxaD+UHvg=="
+        "resolved": "11.0.1",
+        "contentHash": "8wzZm/9vsaY17tJDzFVWopkQRpnRIXpam2tMjzMoSspYw8Zq3xJ5698L4K1JI9F72k2rgxzpD9kPqyeUv5l1ow=="
       },
       "runtime.linux-bionic-x64.runtime.native.System.IO.Ports": {
         "type": "Transitive",
-        "resolved": "10.0.16",
-        "contentHash": "cPChyHXhEGAI5qv4PHQR53KuEdmhP8+J8MM/qZLrNTX4eD2AoJbOUED4nUzyxCYEGVcgkoe3kmjs8WRhIjX73w=="
+        "resolved": "11.0.1",
+        "contentHash": "ssEb9HvYnhoDQbhGqojNY4u2TtU/oGW+5kVkWrf19g5PYXw5uTXoUrklCXsq8OgBLhU1sIKES3e+K/fxTF2O9Q=="
       },
       "runtime.linux-musl-arm.runtime.native.System.IO.Ports": {
         "type": "Transitive",
-        "resolved": "10.0.16",
-        "contentHash": "h4dhkUwDTiEHa4q2Z2oGenZLjCaFLEX+SxDrT8uF+vQ6AMw55BHR2IPwa/oQ7ZCWSybuGaGK+kzKutw5zTk4UA=="
+        "resolved": "11.0.1",
+        "contentHash": "/xifRSlOidY8ZKsbRylBy8HnxVZuIhb+na61yqwn0pdGBxUMOOVn6+tAck3Ubfj54hax7ywy10M92AGLXapfmA=="
       },
       "runtime.linux-musl-arm64.runtime.native.System.IO.Ports": {
         "type": "Transitive",
-        "resolved": "10.0.16",
-        "contentHash": "e9+wXJZzvhp72Dl8BEOomD5I5pfFPl9Xh3LGAxOtahYdfxDDP6wbbWUtAo1VGIYzbVB5UaIBukMonelg8Hb7jw=="
+        "resolved": "11.0.1",
+        "contentHash": "nvNWbuinPrn7M8j+va9TZ7NY5DlgKpkjfb4dGjb6rbV5gzcoKfB+4riw41DAWDiFX2sJ96nHoQoTDrB4zrpTDg=="
       },
       "runtime.linux-musl-x64.runtime.native.System.IO.Ports": {
         "type": "Transitive",
-        "resolved": "10.0.16",
-        "contentHash": "Fi51diVR2gMIiG+fEtNwgYP+iJ2Ef4huoC8yNJuNTlAISmfHcdW1EilAXsQrqfz9+7w3NOo6VEYeiR0+CVdiZA=="
+        "resolved": "11.0.1",
+        "contentHash": "sZqvXx/UUk/Fpl3V3Q2a0gP/Fuuaf9oWjlEJQwDEapIHNKKJowc1Az9BEwc6mYNa3CYD+DYFh8CXXukBb8a8OA=="
       },
       "runtime.linux-x64.runtime.native.System.IO.Ports": {
         "type": "Transitive",
-        "resolved": "10.0.16",
-        "contentHash": "xhQGjjSbXWyVHQ5lsetPXgpkoswZMFAdvFgTf2XZJOTZ15epRRMhzS9YLuaxeet1SGPNrxCSFp3Rns8O2GIm7A=="
+        "resolved": "11.0.1",
+        "contentHash": "rOdEK1fdl9bhTi+lxMD+LEophiC4DnjkLfgU5rfprGHVAYilplTZlNyN3DBdSeBCwMr4Vz+HZGy5vrE04AEfxw=="
       },
       "runtime.maccatalyst-arm64.runtime.native.System.IO.Ports": {
         "type": "Transitive",
-        "resolved": "10.0.16",
-        "contentHash": "Miyfb2KgoZmkqDvetUnVt2o4583VzbIBoLGjflbe9ovOocduEz+Cr5kJagAFSmXwk5HP1xwraDF5q+PRsFQLqg=="
+        "resolved": "11.0.1",
+        "contentHash": "2k+hfuQCW/CUkLxRuyBdjEdUiESnZQ1ZjQhSVMApGrApd1QNzoikf1pu5kSlOBoRrExmUeDc4H5pBQoVM3hAKg=="
       },
       "runtime.maccatalyst-x64.runtime.native.System.IO.Ports": {
         "type": "Transitive",
-        "resolved": "10.0.16",
-        "contentHash": "0BoiN6HlxQyc71MQYtJ+SNZ+mq6IqsW8gW83K4Z8AhORKxt0wxaE3XwCNBBbPUxUAR50zOIZz5pGX+ulQ4IAfg=="
+        "resolved": "11.0.1",
+        "contentHash": "IT9G6qTifYIzguwbRJA1JBITQOppcVG48ZOTYLVZ7G/mApDOnvWx7pk4YDmy0EuSxVx5KE3CbWxzl5fV27/liw=="
       },
       "runtime.osx-arm64.runtime.native.System.IO.Ports": {
         "type": "Transitive",
-        "resolved": "10.0.16",
-        "contentHash": "6HL6OLddnFQZSNlbssUQrFd9NlEpRWt/pWKjPXn9adcjBDDHgGu9YMSDkVIRSNGLOnM63cN3fsN02pkzxXvu6A=="
+        "resolved": "11.0.1",
+        "contentHash": "LxdsBrI2rZVy6k66AYUthHdiIW8hYElJ88ehZynshkyOOh5PAcfh3AUSm4d0HPYeDo7+1Msgo4zjJLGW48rLug=="
       },
       "runtime.osx-x64.runtime.native.System.IO.Ports": {
         "type": "Transitive",
-        "resolved": "10.0.16",
-        "contentHash": "Yn+udSHaActmWcJcW4Q8Ym0wIaUaI+h0GOsop+x4guW7zUB8sBYSQ3oxieQTmywBx0YCRmweUKTuP5+wX03OWw=="
+        "resolved": "11.0.1",
+        "contentHash": "fP2eh9y4dTGkENfzPEF0pfuMj8pmbsHaNZ5hIpbuLAlj9GTrUijyGB3r3SzbW5zPFoJyIJJgaMOFrGYcFb27hg=="
       },
       "SkiaSharp.NativeAssets.iOS": {
         "type": "Transitive",
@@ -908,18 +908,18 @@
       },
       "System.IO.Ports": {
         "type": "Transitive",
-        "resolved": "10.0.16",
-        "contentHash": "/c1uWGUTXY+WILQ9T3KdvVljITWZGnzdxPkediaZtYykDtg8wYvey4AHYGqDDx4D+7rD5IoiwssfwBz/8KsX8w==",
+        "resolved": "11.0.1",
+        "contentHash": "yr2bdNrFRBAJANzBuOBDyd9ZOMxcWDGq40aPBd7VoQihpFNOHdTyNsd2CqSa9UsK997bSudK30IVD8dtlQ2Z5w==",
         "dependencies": {
-          "runtime.native.System.IO.Ports": "10.0.16"
+          "runtime.native.System.IO.Ports": "11.0.1"
         }
       },
       "System.Management": {
         "type": "Transitive",
-        "resolved": "10.0.15",
-        "contentHash": "U21LynVbH2ayLFLTqlLnd3hx52Fe/acpCXO4BAUIqfWs8CwFWT0zxlg8WR2+LZ7zcLgi/d08eq7rp4iLMMt+4w==",
+        "resolved": "10.0.16",
+        "contentHash": "x6pnKN/1OSWUGo5PHHvu6ataKhHfUmAEZMfjrlvyF7y7bOIdOXhEXDDHOo47LfzS2QMO+sjdghMwr7hjlUTy4Q==",
         "dependencies": {
-          "System.CodeDom": "10.0.15"
+          "System.CodeDom": "10.0.16"
         }
       }
     },
@@ -936,83 +936,83 @@
       },
       "runtime.android-arm.runtime.native.System.IO.Ports": {
         "type": "Transitive",
-        "resolved": "10.0.16",
-        "contentHash": "UZgnkCgwC7rxz9FIjJ2g5L37RhLUnl7l6fFzM0sdIhc24MhZsHxWbmEEXP7QxOyO+tuAGqP88omt93v8kRj2og=="
+        "resolved": "11.0.1",
+        "contentHash": "Cl9Psqe7wjbFWaDX4qKrYJY+HZZDMpIlNgwjaHNIv4Z4qzbFeK5r0r5VXjcDbgo13d+HZ1HcEKC48B3JRjYm7w=="
       },
       "runtime.android-arm64.runtime.native.System.IO.Ports": {
         "type": "Transitive",
-        "resolved": "10.0.16",
-        "contentHash": "0QPbtXjXl+coIdc0Z0Fj4WAcy2wxB7gcBSC2O4d8OCZAcMdm7rPBl/uS87HtHt8CpYKu/GFZ0eozcXPWu56kcA=="
+        "resolved": "11.0.1",
+        "contentHash": "vlX5+zeR6klVUZRljOcTeElARwgMiNy/tplUCnYlHyQ4qI/Gna6s/DaXQpGVjpDD96kd4SsYhvbyqhPlkP89gA=="
       },
       "runtime.android-x64.runtime.native.System.IO.Ports": {
         "type": "Transitive",
-        "resolved": "10.0.16",
-        "contentHash": "Z7QDqtu4PYdiHiUckq7pfuaZqc8POGIloJd+ZLObtLRwmYzrK/coPg6trgT7gfZtPOs9uCFgYcm6cZI8CdmC5A=="
+        "resolved": "11.0.1",
+        "contentHash": "fsVP6Xoep8s5ApOiIsgnbYybHgiW7fesaNbx5lsKi/V7BXisyVncUMEj04tUMcIafOVvhYIAqqRGeuEr5Red+A=="
       },
       "runtime.android-x86.runtime.native.System.IO.Ports": {
         "type": "Transitive",
-        "resolved": "10.0.16",
-        "contentHash": "10wtoAx03Gd4p1uowlSDLKcNiR9bCBSnIB33MuTvUza3hk0rbfKTrmhZ+BtaC7v+EiEj1cZuFweeFse02zf3FQ=="
+        "resolved": "11.0.1",
+        "contentHash": "ZEcMnAVvuo29V+2Gudyen6zfU+HxJbzKLvVrVb5rsLULPNxF/Nws4fPrMZCzbaI48LZdLp6Bsfid3C+/l+xM1A=="
       },
       "runtime.linux-arm.runtime.native.System.IO.Ports": {
         "type": "Transitive",
-        "resolved": "10.0.16",
-        "contentHash": "75FjZJuvigp+QiN16q5d6NXh3m2iiZQ7oDJX3cWtfWyQyfpHR2XSfmLbkHrpBDR6SpVKS01BSvYyt0T+o+Jg9w=="
+        "resolved": "11.0.1",
+        "contentHash": "qzzW0so2ogcGPAoB+sds0KDKgG+Xyf6oECpDipWLohqm/ajd3ukK+MeypWDnQiVSfOa8wd5y4ZQ1re9Jp4mxbw=="
       },
       "runtime.linux-arm64.runtime.native.System.IO.Ports": {
         "type": "Transitive",
-        "resolved": "10.0.16",
-        "contentHash": "6V+j9je5AlIb8gaUWx7xJuqat7c4eOotH3JqkCHRIirA8rfMppoQWe96JNZhpIi2Cn1oXe2zPHS18ZQNH1zjIA=="
+        "resolved": "11.0.1",
+        "contentHash": "BDrl/Ho+NIgJvz9biooyVoUQT/nH5gB0K9MP76TNcndZvfmitR7WGg68X1mj6Ra2IpBgGHRB9az6BlBnMfC2ew=="
       },
       "runtime.linux-bionic-arm64.runtime.native.System.IO.Ports": {
         "type": "Transitive",
-        "resolved": "10.0.16",
-        "contentHash": "NdomRLvnOJqsFR1ipJIrIq1/e27zHcDZbPxyw0qAxk0U9sWZD3IER7lNUQ9VnZXqr0pU8UUQYfCGsOxaD+UHvg=="
+        "resolved": "11.0.1",
+        "contentHash": "8wzZm/9vsaY17tJDzFVWopkQRpnRIXpam2tMjzMoSspYw8Zq3xJ5698L4K1JI9F72k2rgxzpD9kPqyeUv5l1ow=="
       },
       "runtime.linux-bionic-x64.runtime.native.System.IO.Ports": {
         "type": "Transitive",
-        "resolved": "10.0.16",
-        "contentHash": "cPChyHXhEGAI5qv4PHQR53KuEdmhP8+J8MM/qZLrNTX4eD2AoJbOUED4nUzyxCYEGVcgkoe3kmjs8WRhIjX73w=="
+        "resolved": "11.0.1",
+        "contentHash": "ssEb9HvYnhoDQbhGqojNY4u2TtU/oGW+5kVkWrf19g5PYXw5uTXoUrklCXsq8OgBLhU1sIKES3e+K/fxTF2O9Q=="
       },
       "runtime.linux-musl-arm.runtime.native.System.IO.Ports": {
         "type": "Transitive",
-        "resolved": "10.0.16",
-        "contentHash": "h4dhkUwDTiEHa4q2Z2oGenZLjCaFLEX+SxDrT8uF+vQ6AMw55BHR2IPwa/oQ7ZCWSybuGaGK+kzKutw5zTk4UA=="
+        "resolved": "11.0.1",
+        "contentHash": "/xifRSlOidY8ZKsbRylBy8HnxVZuIhb+na61yqwn0pdGBxUMOOVn6+tAck3Ubfj54hax7ywy10M92AGLXapfmA=="
       },
       "runtime.linux-musl-arm64.runtime.native.System.IO.Ports": {
         "type": "Transitive",
-        "resolved": "10.0.16",
-        "contentHash": "e9+wXJZzvhp72Dl8BEOomD5I5pfFPl9Xh3LGAxOtahYdfxDDP6wbbWUtAo1VGIYzbVB5UaIBukMonelg8Hb7jw=="
+        "resolved": "11.0.1",
+        "contentHash": "nvNWbuinPrn7M8j+va9TZ7NY5DlgKpkjfb4dGjb6rbV5gzcoKfB+4riw41DAWDiFX2sJ96nHoQoTDrB4zrpTDg=="
       },
       "runtime.linux-musl-x64.runtime.native.System.IO.Ports": {
         "type": "Transitive",
-        "resolved": "10.0.16",
-        "contentHash": "Fi51diVR2gMIiG+fEtNwgYP+iJ2Ef4huoC8yNJuNTlAISmfHcdW1EilAXsQrqfz9+7w3NOo6VEYeiR0+CVdiZA=="
+        "resolved": "11.0.1",
+        "contentHash": "sZqvXx/UUk/Fpl3V3Q2a0gP/Fuuaf9oWjlEJQwDEapIHNKKJowc1Az9BEwc6mYNa3CYD+DYFh8CXXukBb8a8OA=="
       },
       "runtime.linux-x64.runtime.native.System.IO.Ports": {
         "type": "Transitive",
-        "resolved": "10.0.16",
-        "contentHash": "xhQGjjSbXWyVHQ5lsetPXgpkoswZMFAdvFgTf2XZJOTZ15epRRMhzS9YLuaxeet1SGPNrxCSFp3Rns8O2GIm7A=="
+        "resolved": "11.0.1",
+        "contentHash": "rOdEK1fdl9bhTi+lxMD+LEophiC4DnjkLfgU5rfprGHVAYilplTZlNyN3DBdSeBCwMr4Vz+HZGy5vrE04AEfxw=="
       },
       "runtime.maccatalyst-arm64.runtime.native.System.IO.Ports": {
         "type": "Transitive",
-        "resolved": "10.0.16",
-        "contentHash": "Miyfb2KgoZmkqDvetUnVt2o4583VzbIBoLGjflbe9ovOocduEz+Cr5kJagAFSmXwk5HP1xwraDF5q+PRsFQLqg=="
+        "resolved": "11.0.1",
+        "contentHash": "2k+hfuQCW/CUkLxRuyBdjEdUiESnZQ1ZjQhSVMApGrApd1QNzoikf1pu5kSlOBoRrExmUeDc4H5pBQoVM3hAKg=="
       },
       "runtime.maccatalyst-x64.runtime.native.System.IO.Ports": {
         "type": "Transitive",
-        "resolved": "10.0.16",
-        "contentHash": "0BoiN6HlxQyc71MQYtJ+SNZ+mq6IqsW8gW83K4Z8AhORKxt0wxaE3XwCNBBbPUxUAR50zOIZz5pGX+ulQ4IAfg=="
+        "resolved": "11.0.1",
+        "contentHash": "IT9G6qTifYIzguwbRJA1JBITQOppcVG48ZOTYLVZ7G/mApDOnvWx7pk4YDmy0EuSxVx5KE3CbWxzl5fV27/liw=="
       },
       "runtime.osx-arm64.runtime.native.System.IO.Ports": {
         "type": "Transitive",
-        "resolved": "10.0.16",
-        "contentHash": "6HL6OLddnFQZSNlbssUQrFd9NlEpRWt/pWKjPXn9adcjBDDHgGu9YMSDkVIRSNGLOnM63cN3fsN02pkzxXvu6A=="
+        "resolved": "11.0.1",
+        "contentHash": "LxdsBrI2rZVy6k66AYUthHdiIW8hYElJ88ehZynshkyOOh5PAcfh3AUSm4d0HPYeDo7+1Msgo4zjJLGW48rLug=="
       },
       "runtime.osx-x64.runtime.native.System.IO.Ports": {
         "type": "Transitive",
-        "resolved": "10.0.16",
-        "contentHash": "Yn+udSHaActmWcJcW4Q8Ym0wIaUaI+h0GOsop+x4guW7zUB8sBYSQ3oxieQTmywBx0YCRmweUKTuP5+wX03OWw=="
+        "resolved": "11.0.1",
+        "contentHash": "fP2eh9y4dTGkENfzPEF0pfuMj8pmbsHaNZ5hIpbuLAlj9GTrUijyGB3r3SzbW5zPFoJyIJJgaMOFrGYcFb27hg=="
       },
       "SkiaSharp.NativeAssets.iOS": {
         "type": "Transitive",
@@ -1036,18 +1036,18 @@
       },
       "System.IO.Ports": {
         "type": "Transitive",
-        "resolved": "10.0.16",
-        "contentHash": "/c1uWGUTXY+WILQ9T3KdvVljITWZGnzdxPkediaZtYykDtg8wYvey4AHYGqDDx4D+7rD5IoiwssfwBz/8KsX8w==",
+        "resolved": "11.0.1",
+        "contentHash": "yr2bdNrFRBAJANzBuOBDyd9ZOMxcWDGq40aPBd7VoQihpFNOHdTyNsd2CqSa9UsK997bSudK30IVD8dtlQ2Z5w==",
         "dependencies": {
-          "runtime.native.System.IO.Ports": "10.0.16"
+          "runtime.native.System.IO.Ports": "11.0.1"
         }
       },
       "System.Management": {
         "type": "Transitive",
-        "resolved": "10.0.15",
-        "contentHash": "U21LynVbH2ayLFLTqlLnd3hx52Fe/acpCXO4BAUIqfWs8CwFWT0zxlg8WR2+LZ7zcLgi/d08eq7rp4iLMMt+4w==",
+        "resolved": "10.0.16",
+        "contentHash": "x6pnKN/1OSWUGo5PHHvu6ataKhHfUmAEZMfjrlvyF7y7bOIdOXhEXDDHOo47LfzS2QMO+sjdghMwr7hjlUTy4Q==",
         "dependencies": {
-          "System.CodeDom": "10.0.15"
+          "System.CodeDom": "10.0.16"
         }
       }
     }

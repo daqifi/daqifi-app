@@ -287,6 +287,23 @@ public class SummaryFlyoutBindingTests
         Assert.Equal("{Binding SummaryLogger.ResetCommand}", button.Attribute("Command")?.Value);
     }
 
+    /// <summary>
+    /// #1182: the channel figures showed raw doubles ("100.05517...", "0.0085449..."), which were
+    /// wider than their column and were clipped. Each one has fixed decimals.
+    /// </summary>
+    [Theory]
+    [InlineData("MeasuredSampleRateHz", "F3")]
+    [InlineData("DeviceClockSampleRateHz", "F3")]
+    [InlineData("MinimumSampleInterval.TotalMilliseconds", "F3")]
+    [InlineData("MeanSampleInterval.TotalMilliseconds", "F3")]
+    [InlineData("MaximumSampleInterval.TotalMilliseconds", "F3")]
+    [InlineData("MinimumValue", "F4")]
+    [InlineData("MeanValue", "F4")]
+    [InlineData("MaximumValue", "F4")]
+    public void A_channel_figure_has_fixed_decimals(string path, string format) =>
+        Assert.Single(Root().Descendants(), element =>
+            element.Attribute("Text")?.Value == $"{{Binding {path}, StringFormat={format}}}");
+
     [Fact]
     public void The_pane_has_no_toggle_button() =>
         Assert.DoesNotContain(Root().Descendants(), element => element.Name.LocalName == "ToggleButton");
@@ -310,22 +327,28 @@ public class SummaryFlyoutBindingTests
     /// 32 to 33 for #1154, all in the root scope: the "Log Session" row went (-1) and the empty
     /// state's title and body now bind their text (+2).
     /// </para>
+    ///
+    /// <para>
+    /// 33 to 34 for #1182, in the inferred <c>DeviceSummary</c> scope: the CHANNELS section hides
+    /// while the device is measuring (<c>!IsMeasuring</c>). The rate and latency cells changed their
+    /// paths (<c>SampleRateText</c> and the three latency texts), not their count.
+    /// </para>
     /// </summary>
     [Fact]
-    public void All_thirty_three_bindings_are_compile_checked()
+    public void All_thirty_four_bindings_are_compile_checked()
     {
         var bindings = Root().DescendantsAndSelf()
             .SelectMany(element => element.Attributes())
             .Count(attribute => attribute.Value.TrimStart().StartsWith("{Binding", StringComparison.Ordinal));
 
-        Assert.Equal(33, bindings);
+        Assert.Equal(34, bindings);
     }
 
     /// <summary>
     /// The hole the two tests above leave between them: <c>x:CompileBindings</c> is <b>inherited and
     /// overridable per subtree</b>, and neither of them looks below the root.
     /// <see cref="The_view_declares_its_data_type"/> reads the root attribute only, and
-    /// <see cref="All_thirty_three_bindings_are_compile_checked"/> counts binding text, which an
+    /// <see cref="All_thirty_four_bindings_are_compile_checked"/> counts binding text, which an
     /// opted-out binding still contributes to. Found by Qodo on PR #335 and measured there:
     /// <c>x:CompileBindings="False"</c> on a subtree plus a binding to a member that does not exist is
     /// <c>0 Error(s)</c> with every test green — the same defect this PR removes, one layer up.

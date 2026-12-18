@@ -96,6 +96,8 @@
     <x:Double x:Key="MinHeightStatus">72</x:Double>
     <!-- A wider landscape status needs three lines for the longest connection errors. -->
     <x:Double x:Key="MinHeightStatusShort">54</x:Double>
+    <!-- Two lines: the phone's status while streaming, which can be the no-data warning (#1183). -->
+    <x:Double x:Key="MinHeightStatusStreaming">36</x:Double>
 
     <!-- Monospace family for numeric readouts / serial numbers / values. One name, not a
          list: Services/AppFonts.cs maps Consolas to Menlo on macOS/iOS and to the system

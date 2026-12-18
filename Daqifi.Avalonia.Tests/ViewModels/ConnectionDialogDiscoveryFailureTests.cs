@@ -438,6 +438,159 @@ public class ConnectionDialogDiscoveryFailureTests
 
     #endregion
 
+    #region USB help after an empty pass (#1118)
+
+    /// <summary>
+    /// The USB tab used to scan again and again with no hint. After one full pass with no device
+    /// and no busy port, it tells the user what to check.
+    /// </summary>
+    [Fact]
+    public async Task One_empty_usb_pass_shows_the_help()
+    {
+        using var viewModel = CreateViewModel(SilentScript());
+        Assert.False(viewModel.Value.SerialScanFoundNothing);
+        StartSerialDiscovery(viewModel.Value);
+
+        await WaitUntil(
+            viewModel.Value,
+            vm => vm.SerialScanFoundNothing,
+            "A completed USB pass that found nothing must show the help text.");
+
+        Assert.True(
+            viewModel.Value.IsSerialDiscoveryScanning,
+            "The help lives in the 'Scanning…' overlay, so that overlay must still show.");
+        Assert.Null(viewModel.Value.SerialPortBusyHint);
+    }
+
+    /// <summary>
+    /// The busy-port hint names the more specific cause, so the general help must not show with it.
+    /// </summary>
+    [Fact]
+    public async Task A_busy_port_shows_only_the_busy_port_hint()
+    {
+        var script = SilentScript();
+        using var viewModel = CreateViewModel(script, busyPorts: CatHoldsTheBoardPort);
+        var sawHelp = false;
+        viewModel.Value.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(ConnectionDialogViewModel.SerialScanFoundNothing) &&
+                viewModel.Value.SerialScanFoundNothing)
+            {
+                sawHelp = true;
+            }
+        };
+
+        StartSerialDiscovery(viewModel.Value);
+
+        await WaitUntil(
+            viewModel.Value,
+            vm => vm.SerialPortBusyHint == BusyHint,
+            "Arrangement: a pass with no device must name the program that has the USB port open.");
+        await WaitFor(() => script.Sweeps >= 3, "The scan stopped before the third pass.");
+
+        Assert.False(viewModel.Value.SerialScanFoundNothing);
+        Assert.False(sawHelp, "The general help must not show while the busy-port hint shows.");
+    }
+
+    /// <summary>
+    /// The Windows side of the same rule (#1145): a busy port whose holder is not known still gives
+    /// the busy-port hint, so the general help must not show with it.
+    /// </summary>
+    [Fact]
+    public async Task A_busy_port_whose_holder_is_not_known_shows_only_the_busy_port_hint()
+    {
+        var script = SilentScript();
+        using var viewModel = CreateViewModel(script, busyPorts: SomethingHoldsCom5);
+
+        StartSerialDiscovery(viewModel.Value);
+
+        await WaitUntil(
+            viewModel.Value,
+            vm => vm.SerialPortBusyHint is not null,
+            "Arrangement: a pass with no device must name the busy port.");
+        await WaitFor(() => script.Sweeps >= 3, "The scan stopped before the third pass.");
+
+        Assert.False(viewModel.Value.SerialScanFoundNothing);
+    }
+
+    /// <summary>
+    /// A busy port that this app has connected gives no busy-port hint, so the general help shows:
+    /// the search found no other device.
+    /// </summary>
+    [Fact]
+    public async Task A_busy_port_that_this_app_has_connected_shows_the_help()
+    {
+        using var viewModel = CreateViewModel(SilentScript(), busyPorts: SomethingHoldsCom5, connectedPorts: ["COM5"]);
+
+        StartSerialDiscovery(viewModel.Value);
+
+        await WaitUntil(
+            viewModel.Value,
+            vm => vm.SerialScanFoundNothing,
+            "With only this app's own port busy, a pass with no device must show the help text.");
+        Assert.Null(viewModel.Value.SerialPortBusyHint);
+    }
+
+    /// <summary>Once the search finds the device, the help is wrong, so a pass with a device clears it.</summary>
+    [Fact]
+    public async Task A_usb_pass_that_finds_the_device_clears_the_help()
+    {
+        var script = new SweepScript(sweep => sweep == 1 ? NoDevices() : OneDeviceOn("/dev/cu.usbmodem1101"));
+        using var viewModel = CreateViewModel(script);
+        var sawHelp = false;
+        viewModel.Value.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(ConnectionDialogViewModel.SerialScanFoundNothing) &&
+                viewModel.Value.SerialScanFoundNothing)
+            {
+                sawHelp = true;
+            }
+        };
+
+        StartSerialDiscovery(viewModel.Value);
+
+        await WaitUntil(
+            viewModel.Value,
+            vm => vm.AvailableSerialDevices.Count == 1 && !vm.SerialScanFoundNothing,
+            "A pass that finds the device must clear the help text.");
+        Assert.True(sawHelp, "Arrangement: the first pass, with no device, did not show the help.");
+    }
+
+    /// <summary>
+    /// A pass that failed did not look, so it is not proof that nothing is there. Discovery that
+    /// gives up says why in its own message (issue #290).
+    /// </summary>
+    [Fact]
+    public async Task A_failed_usb_pass_is_not_an_empty_pass()
+    {
+        using var viewModel = CreateViewModel(new SweepScript(_ => Fault()));
+        StartSerialDiscovery(viewModel.Value);
+
+        await WaitUntil(
+            viewModel.Value,
+            vm => vm.SerialDiscoveryError != null,
+            "Three consecutive faulted passes must stop USB discovery.");
+
+        Assert.False(viewModel.Value.SerialScanFoundNothing);
+    }
+
+    /// <summary>
+    /// Starting discovery again starts with no help, like the busy-port hint. A busy port keeps the
+    /// passes of the new scan from showing the help again before the assertion.
+    /// </summary>
+    [Fact]
+    public void Starting_serial_discovery_again_clears_the_help()
+    {
+        using var viewModel = CreateViewModel(SilentScript(), busyPorts: CatHoldsTheBoardPort);
+        viewModel.Value.SerialScanFoundNothing = true;
+
+        StartSerialDiscovery(viewModel.Value);
+
+        Assert.False(viewModel.Value.SerialScanFoundNothing);
+    }
+
+    #endregion
+
     #region Busy port on a listed row (#902)
 
     private const string RowHint = "cat has /dev/cu.usbmodem1101 open. Close cat, then connect.";

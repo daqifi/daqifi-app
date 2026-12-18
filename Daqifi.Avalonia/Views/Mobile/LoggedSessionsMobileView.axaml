@@ -127,7 +127,7 @@
     <Style Selector="Button.legendChip:pressed Border.chip, Button.legendAll:pressed Border.chip">
       <Setter Property="Background" Value="{DynamicResource SurfaceRaised}"/>
     </Style>
-    <Style Selector="Button.seriesHidden Border.legendSwatch">
+    <Style Selector="Button.seriesHidden Line.legendSwatch">
       <Setter Property="Opacity" Value="0.3"/>
     </Style>
     <Style Selector="Button.seriesHidden TextBlock">
@@ -385,9 +385,12 @@
                           AutomationProperties.Name="{Binding ChannelName}">
                     <Border Classes="chip">
                       <StackPanel Orientation="Horizontal" Spacing="6">
-                        <Border Classes="legendSwatch" Width="12" Height="12" CornerRadius="3"
-                                Background="{Binding SeriesColor, Converter={StaticResource OxyColorToBrushConverter}}"
-                                VerticalAlignment="Center" />
+                        <!-- A short stroke of the trace, with its dash pattern when another trace
+                             has the same colour (#1178), as on the desktop legend (#1090). -->
+                        <Line Classes="legendSwatch" Width="24" Height="12" StartPoint="0,6" EndPoint="24,6"
+                              StrokeThickness="3" StrokeDashArray="{Binding TraceDashes}"
+                              Stroke="{Binding SeriesColor, Converter={StaticResource OxyColorToBrushConverter}}"
+                              VerticalAlignment="Center" />
                         <TextBlock Text="{Binding ChannelName}" VerticalAlignment="Center" />
                       </StackPanel>
                     </Border>

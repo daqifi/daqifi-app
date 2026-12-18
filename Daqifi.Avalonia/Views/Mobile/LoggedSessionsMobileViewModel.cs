@@ -805,6 +805,9 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             legend.Add(legendItem);
         }
 
+        // Same-colour traces get the desktop's dash patterns (#1090), so the user can tell them apart (#1178).
+        TraceStyles.Apply(legend.Select(item => (item.DeviceSerialNo, item.ChannelName, item.ActualSeries)));
+
         PlotModelFactory.LabelAnalogAxis(model, session.AnalogValuesAreRawCounts, unknownAnalogUnit);
         PlotModelFactory.ShowDigitalAxisOnlyWhenUsed(model);
         return model.Series.Count == 0 ? null : (model, legend);

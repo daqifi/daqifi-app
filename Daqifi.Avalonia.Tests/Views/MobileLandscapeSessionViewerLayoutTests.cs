@@ -241,10 +241,55 @@ public class MobileLandscapeSessionViewerLayoutTests
     /// large text size cannot take the plot's height or push the last chips behind the tab bar.
     /// </summary>
     [Fact]
-    public void A_portrait_legend_scrolls_inside_a_limited_height()
-    {
+    public void A_portrait_legend_scrolls_inside_a_limited_height() =>
         Assert.Equal("Auto", Setter(Root(), "ScrollViewer.viewerLegend", "VerticalScrollBarVisibility"));
-        Assert.Equal(700 * LoggedSessionsMobileView.PortraitLegendShare,
-            LoggedSessionsMobileView.PortraitLegendMaxHeight(new global::Avalonia.Size(384, 700)));
+
+    /// <summary>
+    /// #1178: a limit of 35% of the viewer cut the last chip row (AI15) in half on a Galaxy A16. The
+    /// limit is now whole chip rows, not more than 35% of the viewer, and at least 2 rows. The
+    /// capture harness (session-legend-rows-portrait) checks the drawn chips at 1.0x and 1.3x text.
+    /// </summary>
+    [Theory]
+    [InlineData(500, 3)]
+    [InlineData(560, 4)]
+    [InlineData(600, 4)]   // A16-like: 210 dp of share, 4 rows, not 4.8
+    [InlineData(646, 5)]   // 384 x 800: 5 rows, all 16 default channels with no scroll
+    [InlineData(700, 5)]
+    [InlineData(900, 7)]
+    [InlineData(200, 2)]   // Never fewer than 2 rows
+    public void The_portrait_legend_limit_is_whole_chip_rows(double height, int rows)
+    {
+        var limit = LoggedSessionsMobileView.PortraitLegendMaxHeight(new global::Avalonia.Size(384, height));
+
+        Assert.Equal(rows * LoggedSessionsMobileView.LegendRowHeight, limit);
+        Assert.True(rows == 2 || limit <= height * LoggedSessionsMobileView.PortraitLegendShare);
+    }
+
+    /// <summary>
+    /// The row pitch in the code-behind is the chip button's height in the markup, and nothing adds
+    /// height between rows. Else the whole-row limit cuts a row again.
+    /// </summary>
+    [Fact]
+    public void The_legend_row_height_is_the_chip_button_height()
+    {
+        var root = Root();
+        const string chip = "Button.legendChip, Button.legendAll";
+
+        Assert.Equal(LoggedSessionsMobileView.LegendRowHeight.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            Setter(root, chip, "MinHeight"));
+        Assert.Equal("0,0,6,0", Setter(root, chip, "Margin"));
+        Assert.Equal("0", Setter(root, "Button.legendChip Border.chip, Button.legendAll Border.chip", "Margin"));
+        var legend = WithClass(root, "ScrollViewer", "viewerLegend");
+        Assert.Null(legend.Descendants(Avalonia + "WrapPanel").Single().Attribute("ItemSpacing"));
+        Assert.Null(legend.Descendants(Avalonia + "WrapPanel").Single().Attribute("LineSpacing"));
+    }
+
+    /// <summary>#1178: a chip shows its trace's dash pattern, as the desktop legend does (#1090).</summary>
+    [Fact]
+    public void A_legend_chip_shows_the_trace_dash_pattern()
+    {
+        var swatch = WithClass(WithClass(Root(), "ScrollViewer", "viewerLegend"), "Line", "legendSwatch");
+
+        Assert.Equal("{Binding TraceDashes}", (string?)swatch.Attribute("StrokeDashArray"));
     }
 }
