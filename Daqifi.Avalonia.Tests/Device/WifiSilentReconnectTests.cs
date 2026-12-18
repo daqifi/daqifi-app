@@ -168,7 +168,7 @@ public class WifiSilentReconnectTests
     }
 
     [Fact]
-    public void The_board_closing_an_idle_console_is_reconnected_by_core_without_a_report()
+    public async Task The_board_closing_an_idle_console_is_reconnected_by_core_without_a_report()
     {
         var transport = ScriptedReplyTransport.Board(BoardStatus());
         var device = new ScriptedWifiDevice(transport);
@@ -183,10 +183,13 @@ public class WifiSilentReconnectTests
             // for the status again as a new connect does.
             transport.Disconnect();
 
+            // Await between checks; do not sleep (#1179). Core's reconnect can wait in this pool
+            // thread's own queue, and on a busy pool a sleeping thread kept it from running: the
+            // device read Lost after the 60 s ceiling.
             var deadline = DateTime.UtcNow + HangCeiling;
             while (device.Core.State != DeviceState.Ready && DateTime.UtcNow < deadline)
             {
-                Thread.Sleep(20);
+                await Task.Delay(20);
             }
 
             Assert.Equal(DeviceState.Ready, device.Core.State);

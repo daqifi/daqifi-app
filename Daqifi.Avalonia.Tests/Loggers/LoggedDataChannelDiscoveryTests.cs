@@ -518,7 +518,7 @@ public sealed class LoggedDataChannelDiscoveryTests : IDisposable
     /// The budget is set high here, so a busy test machine cannot cut the top-up short.
     /// </summary>
     [Fact]
-    public void A_slow_device_next_to_a_fast_one_gets_its_rows_in_the_full_range_load()
+    public async Task A_slow_device_next_to_a_fast_one_gets_its_rows_in_the_full_range_load()
     {
         var path = Path.Combine(_directory, "DAQiFiDatabase.db");
         var contexts = TestDatabase.Contexts(path);
@@ -608,7 +608,17 @@ public sealed class LoggedDataChannelDiscoveryTests : IDisposable
         typeof(DatabaseLogger)
             .GetMethod("FetchViewportDataFromDb", BindingFlags.Instance | BindingFlags.NonPublic)!
             .Invoke(logger, [halfX, (end - Start) / 10000.0]);
-        Assert.True(SpinWait.SpinUntil(() => !logger.IsRefiningData, TimeSpan.FromSeconds(30)), "the zoom refresh did not finish");
+
+        // Await the refresh; do not spin for it (#1179). The refresh is a Task.Run from this
+        // pool thread, so it waits in this thread's own queue. A spin keeps the thread, and on a
+        // busy pool no other thread takes the work: the refresh did not finish in 30 s.
+        var refreshEnd = DateTime.UtcNow + TimeSpan.FromSeconds(30);
+        while (logger.IsRefiningData)
+        {
+            Assert.True(DateTime.UtcNow < refreshEnd, "the zoom refresh did not finish");
+            await Task.Delay(10);
+        }
+
         Assert.True(TracePoints() >= 0.9 * inHalf, $"desktop zoom: S2 trace has {TracePoints()} of {inHalf} rows");
     }
 
