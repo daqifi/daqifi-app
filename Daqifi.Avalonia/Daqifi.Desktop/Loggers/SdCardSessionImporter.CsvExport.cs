@@ -80,6 +80,7 @@ public partial class SdCardSessionImporter
         long readingsDropped = 0;
         var rowsSkipped = 0;
         long? lastTicks = null;
+        var timeline = new CsvExportFile.Timeline(LocalZone);
 
         async Task FlushAsync()
         {
@@ -102,7 +103,7 @@ public partial class SdCardSessionImporter
                 }
 
                 var cells = CsvExportFile.Split(line, file.Delimiter);
-                if (cells?.Count != file.Columns.Count + 1 || !file.TryParseTime(cells[0], LocalZone, out var ticks))
+                if (cells?.Count != file.Columns.Count + 1 || !file.TryParseTime(cells[0], out var ticks, out var utc))
                 {
                     rowsSkipped++;
                     continue;
@@ -130,7 +131,11 @@ public partial class SdCardSessionImporter
                     continue;
                 }
 
-                if (relativeStart is { } start && !cells[0].StartsWith("INVALID(", StringComparison.Ordinal))
+                if (utc)
+                {
+                    ticks = timeline.Stored(ticks);
+                }
+                else if (relativeStart is { } start && !cells[0].StartsWith("INVALID(", StringComparison.Ordinal))
                 {
                     ticks += start.Ticks;
                 }
@@ -305,9 +310,13 @@ public partial class SdCardSessionImporter
         foreach (var line in File.ReadLines(filePath).Skip(1))
         {
             var cells = CsvExportFile.Split(line, file.Delimiter);
-            if (cells is { Count: > 0 }
-                && file.TryParseTime(cells[0], LocalZone, out var ticks)
-                && ticks >= DateTime.MinValue.Ticks && ticks <= DateTime.MaxValue.Ticks)
+            if (cells is not { Count: > 0 } || !file.TryParseTime(cells[0], out var ticks, out var utc))
+            {
+                continue;
+            }
+
+            ticks = utc ? new CsvExportFile.Timeline(LocalZone).Stored(ticks) : ticks;
+            if (ticks >= DateTime.MinValue.Ticks && ticks <= DateTime.MaxValue.Ticks)
             {
                 return new DateTime(ticks);
             }

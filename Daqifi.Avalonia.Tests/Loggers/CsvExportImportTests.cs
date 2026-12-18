@@ -165,6 +165,61 @@ public sealed class CsvExportImportTests : IDisposable
         Assert.Equal(2, check.SessionDeviceMetadata.Count(m => m.LoggingSessionID == result.Session.ID));
     }
 
+    /// <summary>
+    /// Review of PR #1141: each UTC time became a clock time of its own, so in America/Denver the
+    /// second where summer time ends went back an hour and the two rows were stored one tick apart,
+    /// and the second where it starts jumped an hour. The rows must keep their one-second distance.
+    /// </summary>
+    [Theory]
+    [InlineData("2026-11-01T07:59:59.0000000+00:00", "2026-11-01T08:00:00.0000000+00:00", "2026-11-01T01:59:59")]
+    [InlineData("2026-03-08T08:59:59.0000000+00:00", "2026-03-08T09:00:00.0000000+00:00", "2026-03-08T01:59:59")]
+    public async Task Rows_keep_their_distance_where_summer_time_starts_or_ends(string first, string second, string firstClock)
+    {
+        var denver = TimeZoneInfo.FindSystemTimeZoneById("America/Denver");
+        var path = Path.Combine(_root, "dst.csv");
+        File.WriteAllLines(path, ["Time,AI0 (V)", $"{first},1", $"{second},2"]);
+
+        var result = await new SdCardSessionImporter(Contexts(), SdCardSessionImporter.DOWNLOAD_STALL_TIMEOUT, _log)
+        {
+            LocalZone = denver,
+        }.ImportFromFileAsync(path);
+
+        Assert.True(result.SessionPersisted);
+        using var context = Contexts().CreateDbContext();
+        var ticks = context.Samples.Where(s => s.LoggingSessionID == result.Session.ID)
+            .OrderBy(s => s.TimestampTicks).Select(s => s.TimestampTicks).ToList();
+        Assert.Equal(DateTime.Parse(firstClock, CultureInfo.InvariantCulture).Ticks, ticks[0]);
+        Assert.Equal(TimeSpan.TicksPerSecond, ticks[1] - ticks[0]);
+        Assert.Equal(new DateTime(ticks[0]), context.Sessions.Single(s => s.ID == result.Session.ID).SessionStart);
+    }
+
+    /// <summary>
+    /// Review of PR #1141: <c>Temp [AI0]</c> and <c>Temp [AI1]</c> both became "Temp", one channel. Each
+    /// gets its input, as the app names a repeated channel, and both readings export again.
+    /// </summary>
+    [Fact]
+    public async Task Two_columns_with_one_name_stay_two_channels()
+    {
+        var path = Path.Combine(_root, "repeated.csv");
+        File.WriteAllLines(path, ["Time,Temp [AI0] (V),Temp [AI1] (V)", "2026-12-17T09:30:00.0000000+00:00,1,2"]);
+
+        var result = await Importer().ImportFromFileAsync(path);
+
+        Assert.Equal(2, result.ChannelCount);
+        var again = Cells(Export(result.Session.ID, "repeated-again.csv", Time.Absolute, 1));
+        Assert.Equal(["Time", "Temp (AI0) (V)", "Temp (AI1) (V)"], again[0]);
+        Assert.Equal(["1", "2"], again[1][1..]);
+    }
+
+    [Fact]
+    public void Repeated_names_without_an_input_get_their_column_number()
+    {
+        var file = CsvExportFile.FromHeader("Time,X (V),X (V),X [AI2] (V)");
+
+        Assert.NotNull(file);
+        Assert.Equal(["X", "X (2)", "X (AI2)"], file.Columns.Select(c => c.Name));
+    }
+
     /// <summary>A row that was edited into something the export never writes is left out and counted.</summary>
     [Fact]
     public async Task An_edited_row_is_left_out_and_counted()

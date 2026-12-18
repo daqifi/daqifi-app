@@ -132,7 +132,42 @@ internal sealed class CsvExportFile
             columns.Add(ParseColumn(device, multiDevice ? split[i][1] : labels[i]));
         }
 
-        return new CsvExportFile(delimiter, relative, columns);
+        return new CsvExportFile(delimiter, relative, KeepNamesApart(columns));
+    }
+
+    /// <summary>
+    /// Gives each column of a device its own name. Samples are keyed by device and name, so two
+    /// columns with one name (<c>Temp [AI0]</c> and <c>Temp [AI1]</c>, from a session recorded before
+    /// the app kept names apart) would become one channel. Such a name gets its input, as the app
+    /// names a repeated channel when it records (<c>Temp (AI0)</c>), or its column number when the
+    /// input does not tell the columns apart.
+    /// </summary>
+    private static List<Column> KeepNamesApart(List<Column> columns)
+    {
+        string Key(Column c) => $"{c.Device}\n{c.Name}";
+        var repeated = columns.GroupBy(Key, StringComparer.Ordinal).Where(g => g.Count() > 1).Select(g => g.Key)
+            .ToHashSet(StringComparer.Ordinal);
+        if (repeated.Count == 0)
+        {
+            return columns;
+        }
+
+        var named = columns.Select(c => repeated.Contains(Key(c)) && c.Input.Length > 0
+            ? c with { Name = $"{c.Name} ({c.Input})" }
+            : c).ToList();
+        var taken = new HashSet<string>(StringComparer.Ordinal);
+        for (var i = 0; i < named.Count; i++)
+        {
+            var name = named[i].Name;
+            for (var n = 2; !taken.Add(Key(named[i] with { Name = name })); n++)
+            {
+                name = string.Create(CultureInfo.InvariantCulture, $"{named[i].Name} ({n})");
+            }
+
+            named[i] = named[i] with { Name = name };
+        }
+
+        return named;
     }
 
     /// <summary>One channel header without its device label: the name, the input and the unit.</summary>
@@ -233,28 +268,24 @@ internal sealed class CsvExportFile
     }
 
     /// <summary>
-    /// Reads one time cell: the ticks of the clock time in <paramref name="zone"/> for an absolute
-    /// time, or the ticks since the first row for a relative time. <c>INVALID(ticks)</c> gives the
-    /// ticks it holds.
+    /// Reads one time cell: the UTC ticks of an absolute time with an offset (<paramref name="utc"/>
+    /// true), the clock ticks of an absolute time without one, or the ticks since the first row for a
+    /// relative time. <c>INVALID(ticks)</c> gives the ticks it holds.
     /// </summary>
-    /// <param name="cell">The time cell.</param>
-    /// <param name="zone">The zone the app stores clock times in: the zone the export wrote them from.</param>
-    /// <param name="ticks">The ticks.</param>
     /// <remarks>
-    /// The app stores a sample's time as a clock time of this computer, and the export writes it
-    /// with the UTC offset of that zone, so an export read back on the same computer gives the same
-    /// ticks. On a computer in another zone the instant stays the same. A time Core wrote without
-    /// an offset (one too near the end of the calendar for an offset) keeps its clock reading.
+    /// Core writes a time without an offset only when the offset would carry it out of the calendar,
+    /// so that time keeps its clock reading. A UTC time goes through a <see cref="Timeline"/>.
     /// </remarks>
-    internal bool TryParseTime(string cell, TimeZoneInfo zone, out long ticks)
+    internal bool TryParseTime(string cell, out long ticks, out bool utc)
     {
+        ticks = 0;
+        utc = false;
         if (cell.StartsWith("INVALID(", StringComparison.Ordinal) && cell.EndsWith(')'))
         {
             return long.TryParse(cell.AsSpan(8, cell.Length - 9), NumberStyles.AllowLeadingSign,
                 CultureInfo.InvariantCulture, out ticks);
         }
 
-        ticks = 0;
         if (RelativeTime)
         {
             // Decimal, not double, so every digit Core writes gives an exact tick.
@@ -284,14 +315,50 @@ internal sealed class CsvExportFile
             return false;
         }
 
-        try
+        ticks = instant.UtcTicks;
+        utc = true;
+        return true;
+    }
+
+    /// <summary>
+    /// Turns the UTC times of one file into the clock ticks the app stores for a sample.
+    /// </summary>
+    /// <param name="zone">The zone the app stores clock times in: the zone the export wrote them from.</param>
+    /// <remarks>
+    /// <para>The app stores a sample's time as a clock time of this computer, and the export writes it
+    /// with the UTC offset of that zone. The first time of the file becomes the clock time in
+    /// <paramref name="zone"/>, so an export read back on the same computer gives the same ticks.</para>
+    /// <para>Each later time keeps its UTC distance from the first. A clock time of its own would go
+    /// back an hour where the zone leaves summer time, and the importer would then put the rows of
+    /// that hour one tick apart; and it would jump an hour where summer time starts (review of
+    /// PR #1141).</para>
+    /// </remarks>
+    internal sealed class Timeline(TimeZoneInfo zone)
+    {
+        private (long Utc, long Clock)? _first;
+
+        /// <summary>The stored ticks of the UTC time <paramref name="utcTicks"/>.</summary>
+        public long Stored(long utcTicks)
         {
-            ticks = TimeZoneInfo.ConvertTime(instant, zone).DateTime.Ticks;
-            return true;
+            if (_first is not { } first)
+            {
+                first = (utcTicks, ClockOf(utcTicks));
+                _first = first;
+            }
+
+            return first.Clock + (utcTicks - first.Utc);
         }
-        catch (ArgumentOutOfRangeException)
+
+        private long ClockOf(long utcTicks)
         {
-            return false;
+            try
+            {
+                return TimeZoneInfo.ConvertTimeFromUtc(new DateTime(utcTicks, DateTimeKind.Utc), zone).Ticks;
+            }
+            catch (ArgumentOutOfRangeException)
+            {
+                return utcTicks;
+            }
         }
     }
 }
