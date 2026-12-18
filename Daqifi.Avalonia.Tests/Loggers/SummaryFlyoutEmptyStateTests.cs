@@ -119,25 +119,126 @@ public class SummaryFlyoutEmptyStateTests
 
     /// <summary>
     /// The flag describes what has been PUBLISHED, not what has been accumulated, because that is
-    /// what the sections beside it render. A device that has reported but not yet crossed the
-    /// refresh threshold has no section to show, so the empty state is still the honest half —
-    /// and, more to the point, the two can never contradict each other, since both read the same
-    /// published snapshot.
+    /// what the sections beside it render, so the two can never contradict each other.
+    ///
+    /// <para>
+    /// The first device message of a window publishes at once (#1154). Before, a device that had
+    /// not yet crossed the refresh threshold left the empty state up, and its text said no device
+    /// reported while one streamed: ten seconds at 100 Hz with the default 1000 messages. After
+    /// that first publish the threshold applies again, so the cadence the user set still holds.
+    /// </para>
     /// </summary>
     [Fact]
-    public void A_device_that_has_not_yet_crossed_the_refresh_threshold_shows_no_section()
+    public void The_first_message_of_a_window_publishes_at_once_and_later_ones_wait_for_the_threshold()
     {
-        var logger = new SummaryLogger { Enabled = true, SampleSize = 2 };
+        var logger = new SummaryLogger { Enabled = true, SampleSize = 3 };
 
         logger.Log(AMessageFrom());
 
-        Assert.Empty(logger.Devices);
+        Assert.True(logger.HasDevices);
+        var first = Assert.Single(logger.Devices);
+
+        // The count restarts at that publish: the next two messages wait, the third refreshes.
+        logger.Log(AMessageFrom());
+        logger.Log(AMessageFrom());
+
+        Assert.Same(first, Assert.Single(logger.Devices));
+
+        logger.Log(AMessageFrom());
+
+        Assert.NotSame(first, Assert.Single(logger.Devices));
+    }
+
+    /// <summary>
+    /// After a restart the window is empty again, so its first message publishes at once too.
+    /// </summary>
+    [Fact]
+    public void A_restarted_window_publishes_its_first_message_at_once()
+    {
+        var logger = new SummaryLogger { Enabled = true, SampleSize = 1000 };
+        logger.Log(AMessageFrom());
+        logger.ToggleEnabledCommand.Execute(null);   // stop
+        logger.ToggleEnabledCommand.Execute(null);   // start: a new, empty window
         Assert.False(logger.HasDevices);
 
         logger.Log(AMessageFrom());
 
-        Assert.Single(logger.Devices);
         Assert.True(logger.HasDevices);
+    }
+
+    /// <summary>
+    /// #1154. Status is off by default, and while it is off the logger admits no sample, so no
+    /// device can report. The empty state must say that and point at the switch, not tell a user
+    /// whose board streams to wait for it to stream.
+    /// </summary>
+    [Fact]
+    public void A_stopped_logger_says_it_is_stopped_and_how_to_start_it()
+    {
+        var logger = new SummaryLogger();
+
+        Assert.False(logger.Enabled);
+        Assert.Equal("SUMMARY STOPPED", logger.EmptyStateTitle);
+        Assert.Equal("Turn on Status above to count samples, rates and latencies.", logger.EmptyStateBody);
+    }
+
+    /// <summary>
+    /// A stopped logger drops what a streaming device sends, so its empty state stays the stopped
+    /// one and never claims that no device reports.
+    /// </summary>
+    [Fact]
+    public void A_stopped_logger_keeps_the_stopped_text_while_a_device_streams()
+    {
+        var logger = new SummaryLogger { SampleSize = 1 };
+
+        logger.Log(AMessageFrom());
+
+        Assert.False(logger.HasDevices);
+        Assert.Equal("SUMMARY STOPPED", logger.EmptyStateTitle);
+    }
+
+    [Fact]
+    public void A_running_logger_with_nothing_reporting_says_no_devices_report()
+    {
+        var logger = new SummaryLogger();
+        logger.ToggleEnabledCommand.Execute(null);
+
+        Assert.True(logger.Enabled);
+        Assert.False(logger.HasDevices);
+        Assert.Equal("NO DEVICES REPORTING", logger.EmptyStateTitle);
+        Assert.Equal(
+            "Sample counts, rates and latencies appear here once a connected device starts streaming.",
+            logger.EmptyStateBody);
+    }
+
+    /// <summary>
+    /// The text is computed, so the view sees a change only if the logger raises one. Every path
+    /// that moves <c>Enabled</c> — Status on, Status off, Reset — must raise both.
+    /// </summary>
+    [Fact]
+    public void Every_status_change_notifies_the_empty_state_text()
+    {
+        var logger = new SummaryLogger();
+        logger.Log(AMessageFrom());
+        var raised = new List<string?>();
+        ((INotifyPropertyChanged)logger).PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+
+        logger.ToggleEnabledCommand.Execute(null);   // start
+        Assert.Contains(nameof(SummaryLogger.EmptyStateTitle), raised);
+        Assert.Contains(nameof(SummaryLogger.EmptyStateBody), raised);
+        Assert.Equal("NO DEVICES REPORTING", logger.EmptyStateTitle);
+
+        raised.Clear();
+        logger.ToggleEnabledCommand.Execute(null);   // stop
+        Assert.Contains(nameof(SummaryLogger.EmptyStateTitle), raised);
+        Assert.Contains(nameof(SummaryLogger.EmptyStateBody), raised);
+        Assert.Equal("SUMMARY STOPPED", logger.EmptyStateTitle);
+
+        logger.ToggleEnabledCommand.Execute(null);   // start again, so Reset has something to stop
+        raised.Clear();
+        logger.ResetCommand.Execute(null);
+        Assert.Contains(nameof(SummaryLogger.EmptyStateTitle), raised);
+        Assert.Contains(nameof(SummaryLogger.EmptyStateBody), raised);
+        Assert.Equal("SUMMARY STOPPED", logger.EmptyStateTitle);
     }
 
     /// <summary>

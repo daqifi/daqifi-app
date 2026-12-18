@@ -243,6 +243,8 @@ public partial class SummaryLogger : ObservableObject, ILogger
     private int _sampleSize = DEFAULT_REFRESH_INTERVAL_MESSAGES;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(EmptyStateTitle))]
+    [NotifyPropertyChangedFor(nameof(EmptyStateBody))]
     private bool _enabled;
     #endregion
 
@@ -268,6 +270,21 @@ public partial class SummaryLogger : ObservableObject, ILogger
     /// method immediately afterwards.
     /// </remarks>
     public bool HasDevices => _summaries.Count > 0;
+
+    /// <summary>
+    /// The heading of the flyout's empty state: why no device section shows.
+    /// </summary>
+    /// <remarks>
+    /// Stopped is the default, and while it is stopped this logger admits no sample, so no device
+    /// can report however much data arrives. "No devices reporting" told a user whose board was
+    /// streaming to wait for it to stream (#1154); the stopped text points at the switch instead.
+    /// </remarks>
+    public string EmptyStateTitle => Enabled ? "NO DEVICES REPORTING" : "SUMMARY STOPPED";
+
+    /// <summary>The body of the flyout's empty state: what the user does next.</summary>
+    public string EmptyStateBody => Enabled
+        ? "Sample counts, rates and latencies appear here once a connected device starts streaming."
+        : "Turn on Status above to count samples, rates and latencies.";
     #endregion
 
     #region ILogger
@@ -337,7 +354,12 @@ public partial class SummaryLogger : ObservableObject, ILogger
             // accumulated, so this compares with >= rather than == — an equality test would sail
             // past the new threshold and stop refreshing until the counter wrapped all the way
             // round through the old one.
-            if (++_messagesSinceRefresh < Math.Max(1, SampleSize))
+            //
+            // The first message of a window publishes at once (#1154). Otherwise the empty state
+            // says no device reports while one streams: at the default 1000 messages that is ten
+            // seconds at 100 Hz, and over sixteen minutes at 1 Hz. The device message ends its
+            // frame, so the frame's samples are already recorded and the first section has figures.
+            if (++_messagesSinceRefresh < Math.Max(1, SampleSize) && _summaries.Count > 0)
             {
                 return;
             }
