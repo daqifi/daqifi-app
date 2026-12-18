@@ -267,11 +267,18 @@
               <Border Classes="listRow">
                 <Grid ColumnDefinitions="*,Auto">
                   <StackPanel Grid.Column="0" Spacing="6">
-                    <TextBlock Text="{Binding DisplayName}" Classes="mono"
+                    <TextBlock Text="{Binding FileName}" Classes="mono"
                                FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold"
                                Foreground="{DynamicResource TextPrimary}"
                                TextTrimming="CharacterEllipsis" />
                     <StackPanel Orientation="Horizontal">
+                      <!-- The bucket folder (#1085), first in the row: on a narrow phone the name
+                           above is trimmed and the end of this row is cut, and the folder is the
+                           one thing that tells two logs of the same name apart. -->
+                      <Border Classes="chip"
+                              IsVisible="{Binding Folder, Converter={x:Static ObjectConverters.IsNotNull}}">
+                        <TextBlock Text="{Binding Folder}" AutomationProperties.AutomationId="SdCardFileFolderChip" />
+                      </Border>
                       <Border Classes="chip">
                         <TextBlock Text="{Binding CreatedDateDisplay}" />
                       </Border>

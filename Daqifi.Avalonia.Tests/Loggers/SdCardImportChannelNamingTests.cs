@@ -8,6 +8,7 @@ using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Exporter;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Loggers;
+using Daqifi.Desktop.Models;
 using Daqifi.Desktop.ViewModels;
 using Google.Protobuf;
 using Microsoft.EntityFrameworkCore;
@@ -391,6 +392,65 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
 
         Assert.Equal(["AI5"], ChannelsOf(result.Session.ID));
         Assert.All(ValuesOf(result.Session.ID, "AI5"), v => Assert.Equal(2.6, v, precision: 9));
+    }
+
+    /// <summary>
+    /// Review of PR #1189 (#1085): two bucket folders hold a log of one name, each with one channel
+    /// of a different number. The app records a log start by its file name only, so the second
+    /// recording replaced the first record. The P001 log then took AI0 and its 5 V calibration in
+    /// place of AI5 and 2.6 V. A record found while the name was unique is now bound to the path, so
+    /// the P001 log keeps AI5; the P002 log, whose bare record can belong to either folder, is named
+    /// by position and the user is told.
+    /// </summary>
+    [Fact]
+    public async Task Two_folders_with_one_log_name_keep_their_own_channels()
+    {
+        var p001 = "P001/" + FileName;
+        var p002 = "P002/" + FileName;
+        _store.Record(Serial, FileName, new SdCardLogChannels([5], []));
+        var device = Nyquist(enabledAnalog: [5], configure: DifferentAi0AndAi5);
+        device.SdCardFiles = [new SdCardFile { FileName = FileName, RelativePath = p001 }];
+
+        var first = await Importer().ImportFromDeviceAsync(device, p001);
+        Assert.Equal(["AI5"], ChannelsOf(first.Session.ID));
+        Assert.All(ValuesOf(first.Session.ID, "AI5"), v => Assert.Equal(2.6, v, precision: 9));
+
+        // A second log of the same name, with AI0, lands in P002.
+        _store.Record(Serial, FileName, new SdCardLogChannels([0], []));
+        device.SdCardFiles =
+        [
+            new SdCardFile { FileName = FileName, RelativePath = p001 },
+            new SdCardFile { FileName = FileName, RelativePath = p002 },
+        ];
+
+        var again = await Importer().ImportFromDeviceAsync(device, p001);
+        Assert.Equal(["AI5"], ChannelsOf(again.Session.ID));
+        Assert.All(ValuesOf(again.Session.ID, "AI5"), v => Assert.Equal(2.6, v, precision: 9));
+
+        var other = await Importer().ImportFromDeviceAsync(device, p002);
+        Assert.Equal(["AI0"], ChannelsOf(other.Session.ID));
+        Assert.Equal(SdCardSessionImporter.AnalogNamesByPosition, other.OutcomeGuidance);
+    }
+
+    /// <summary>
+    /// The same two folders, never imported before the second recording: neither log can tell
+    /// which bare record is its own, so neither takes one.
+    /// </summary>
+    [Fact]
+    public async Task A_bare_record_is_not_used_while_two_folders_hold_the_name()
+    {
+        _store.Record(Serial, FileName, new SdCardLogChannels([5], []));
+        var device = Nyquist(enabledAnalog: [5], configure: DifferentAi0AndAi5);
+        device.SdCardFiles =
+        [
+            new SdCardFile { FileName = FileName, RelativePath = "P001/" + FileName },
+            new SdCardFile { FileName = FileName, RelativePath = "P002/" + FileName },
+        ];
+
+        var result = await Importer().ImportFromDeviceAsync(device, "P001/" + FileName);
+
+        Assert.Equal(["AI0"], ChannelsOf(result.Session.ID));
+        Assert.Equal(SdCardSessionImporter.AnalogNamesByPosition, result.OutcomeGuidance);
     }
 
     /// <summary>

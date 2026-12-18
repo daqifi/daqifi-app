@@ -1302,6 +1302,7 @@ internal static partial class AvaloniaCapture
         // screen is captured after it.
         CheckOffscreenPlot(mobile);
         CheckDeviceLogsConnectGoesToLiveGraph(mobile);
+        CheckDeviceLogsFolderShows(mobile, host);
         CheckRecordingStoppedByCloseShowsOnReopen(mobile, host);
         // In its own window, with its own view-model: see ChannelSettingsInView.cs (#1022).
         CheckChannelSettingsInView();
@@ -1409,6 +1410,98 @@ internal static partial class AvaloniaCapture
         if (!onStream) { _failed = true; }
         Console.WriteLine($"[{(onStream ? "OK" : "FAIL")}]{(onStream ? "  " : "")} {name}: " +
                           $"Connect a device {(onStream ? "shows" : "did not show")} Live Graph");
+    }
+
+    // ---- Mobile: the bucket folder of a log stays readable on a narrow phone (#1085) ----
+    //
+    // Two bucket folders can hold a log of one name. The folder is the only text that tells the
+    // two rows apart, and at 360 dp the end of the name was trimmed, so "(P001)" and "(P002)" were
+    // lost (review of PR #1189). The folder is now the first chip of the row. A unit test cannot
+    // measure text, so this check poses a connected device with the two logs on the real shell,
+    // at 384 x 800 and 360 x 740 and at 1.0x and 1.3x text, and reads each folder chip: it must
+    // show its whole text, and it must end before the Import button starts. It saves no screen,
+    // and it puts the view model, the text size and the window size back.
+    private static void CheckDeviceLogsFolderShows(MobileMainView mobile, Window host)
+    {
+        const string name = "devicelogs-folder-shows";
+        if (!NavClick(mobile, "NavStorage")) { return; }
+        var storage = mobile.FindControl<ContentControl>("SecondaryHost")?.Content
+            as Daqifi.Avalonia.Views.Mobile.StorageMobileView;
+        var tab = storage?.FindControl<RadioButton>("DeviceLogsTab");
+        if (tab is not null)
+        {
+            tab.IsChecked = true;
+            tab.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Pump();
+        }
+        var view = storage?.FindControl<ContentControl>("DeviceLogsHost")?.Content
+            as Daqifi.Avalonia.Views.Mobile.DeviceLogsMobileView;
+        if (view?.DataContext is not DeviceLogsViewModel logs)
+        {
+            _failed = true;
+            Console.WriteLine($"[FAIL] {name}: no DEVICE LOGS view or no DeviceLogsViewModel");
+            return;
+        }
+
+        // As CaptureDeviceLogs does: select first, then report connected, so no SD refresh starts.
+        var device = new PosedSerialDevice();
+        logs.ConnectedDevices.Add(device);
+        logs.SelectedDevice = device;
+        device.SetConnected(true);
+        logs.SdCardState = SdCardState.Ok;
+        const string file = "log_20261212_102426.bin";
+        logs.DeviceFiles =
+        [
+            new Daqifi.Desktop.Models.SdCardFile { FileName = file, RelativePath = "P001/" + file, SizeInBytes = 10_752, CreatedDate = new DateTime(2026, 12, 12, 10, 24, 26) },
+            new Daqifi.Desktop.Models.SdCardFile { FileName = file, RelativePath = "P002/" + file, SizeInBytes = 10_752, CreatedDate = new DateTime(2026, 12, 12, 10, 24, 26) },
+        ];
+        Rect Bounds(Control control) => new(control.TranslatePoint(default, host) ?? default, control.Bounds.Size);
+
+        var ok = true;
+        var seen = new List<string>();
+        try
+        {
+            foreach (var (width, height) in new[] { (384, 800), (360, 740) })
+            {
+                Resize(host, width, height);
+                foreach (var scale in new[] { 1.0, 1.3 })
+                {
+                    Daqifi.Avalonia.Services.FontScale.ApplyToApplication(scale);
+                    Pump();
+                    var buttons = view.GetVisualDescendants().OfType<Button>()
+                        .Where(b => b.IsEffectivelyVisible && b.Content is "Import").ToList();
+                    var parts = new List<string>();
+                    foreach (var folder in new[] { "P001", "P002" })
+                    {
+                        var chip = view.GetVisualDescendants().OfType<TextBlock>()
+                            .FirstOrDefault(b => b.IsEffectivelyVisible && b.Text == folder);
+                        var whole = chip is not null && ShownText(chip) == folder
+                            && chip.TextLayout.TextLines.All(l => !l.HasCollapsed && l.Width <= chip.Bounds.Width + 1);
+                        // The Import button of the same row: the nearest one by height.
+                        var import = chip is null ? null : buttons.MinBy(b => Math.Abs(Bounds(b).Center.Y - Bounds(chip).Center.Y));
+                        var clear = chip is not null && import is not null && Bounds(chip).Right <= Bounds(import).Left;
+                        ok &= whole && clear;
+                        parts.Add($"{folder} {(chip is null ? "missing" : whole ? "whole" : "cut")}" +
+                                  $"{(clear ? "" : " under Import")}");
+                    }
+                    seen.Add(string.Create(CultureInfo.InvariantCulture, $"{width}x{height} {scale:0.0}x {string.Join(", ", parts)}"));
+                }
+            }
+        }
+        finally
+        {
+            Daqifi.Avalonia.Services.FontScale.ApplyToApplication(1.0);
+            logs.DeviceFiles = [];
+            device.SetConnected(false);
+            logs.SelectedDevice = null!;
+            logs.ConnectedDevices.Remove(device);
+            Resize(host, 384, 800);
+            Pump();
+        }
+
+        if (!ok) { _failed = true; }
+        Console.WriteLine($"[{(ok ? "OK" : "FAIL")}]{(ok ? "  " : "")} {name}: {string.Join("; ", seen)} " +
+                          "(each folder chip must be whole and end before its row's Import button)");
     }
 
     // ---- Mobile: closing the app while it records says so on the next open, on any tab (#1015) ----

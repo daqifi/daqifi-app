@@ -245,7 +245,15 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             // coefficients (daqifi-core#1088); a log that names its channels itself wins over it.
             // The channels enabled on the device now are NOT used: they can have changed since
             // the log, and a wrong guess would rename a channel and change its calibration.
-            var recordedChannels = _channelStore.Find(device.DeviceSerialNo, fileName);
+            //
+            // The record is kept by the log's file name, but two bucket folders can hold one name
+            // (#1085). When the last listing has the name in more than one folder, only a record
+            // bound to this path is used. A record that fits the log is bound to the path below, so a
+            // later log of the same name in another folder cannot take it over.
+            var leafName = Path.GetFileName(fileName);
+            var nameIsUnique = device.SdCardFiles.Count(f =>
+                string.Equals(f.FileName, leafName, StringComparison.OrdinalIgnoreCase)) <= 1;
+            var recordedChannels = _channelStore.Find(device.DeviceSerialNo, fileName, nameIsUnique);
             var feedback = new ParseFeedback();
             var parseOptions = new SdCardParseOptions
             {
@@ -286,6 +294,10 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                 fileStream.Position = 0;
                 logSession = await SdCardLogFile.ParseAsync(
                     fileStream, downloadResult.FileName, parseOptions with { AnalogChannelNumbers = null }, ct);
+            }
+            else if (recordedChannels is not null)
+            {
+                _channelStore.Bind(device.DeviceSerialNo, fileName, recordedChannels);
             }
 
             var result = await ImportSessionAsync(

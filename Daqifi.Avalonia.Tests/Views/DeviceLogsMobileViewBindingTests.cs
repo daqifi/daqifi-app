@@ -132,4 +132,24 @@ public class DeviceLogsMobileViewBindingTests
         Assert.DoesNotContain(root.DescendantsAndSelf().Attributes(), a =>
             a.Value.Contains("SdCardStatusLine", StringComparison.Ordinal) || a.Name.LocalName == "Classes.sdError");
     }
+
+    /// <summary>
+    /// #1085, review of PR #1189: at 360 px the name of a bucket log is trimmed, so a folder at its
+    /// end was lost and two logs of one name looked the same. The folder is a chip of its own, the
+    /// FIRST in the row, so the cut at the end of the row never reaches it; the name shows the file
+    /// name only.
+    /// </summary>
+    [Fact]
+    public void A_bucket_folder_is_the_first_chip_of_its_row()
+    {
+        var root = XDocument.Parse(BindingFacts.Source(View)).Root!;
+        var folder = root.Descendants().Single(e => e.Attribute("Text")?.Value == "{Binding Folder}");
+        var chip = folder.Parent!;
+        var row = chip.Parent!;
+
+        Assert.Equal("chip", chip.Attribute("Classes")?.Value);
+        Assert.Equal("{Binding Folder, Converter={x:Static ObjectConverters.IsNotNull}}", chip.Attribute("IsVisible")?.Value);
+        Assert.Same(chip, row.Elements().First());
+        Assert.Equal("{Binding FileName}", row.ElementsBeforeSelf().Single().Attribute("Text")?.Value);
+    }
 }
