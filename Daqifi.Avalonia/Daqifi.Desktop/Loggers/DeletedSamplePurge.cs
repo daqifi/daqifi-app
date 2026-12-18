@@ -16,18 +16,28 @@ namespace Daqifi.Desktop.Logger;
 /// <c>DELETE</c> of a 10-minute, 16-channel, 1 kHz session (9.6 million rows) took 15 to 18 s,
 /// because SQLite removes each row from the table and from the index, and writes each changed page
 /// to the WAL. That held the write lock for the whole time, and the Logged Data pane waited for it.</para>
-/// <para><b>What.</b> A sample whose session row is gone belongs to no session: no list, plot or
-/// export reads it. This class deletes such samples in batches of <see cref="BatchSize"/> rows, one
-/// transaction each, with a pause between batches so that a recording or an import that waits for
-/// the write lock gets it. It runs one pass for each database at a time; a request during a pass
-/// makes the pass run again at its end.</para>
+/// <para><b>What.</b> The delete records the session ID in <see cref="PendingTable"/>, in the same
+/// transaction as the row delete. This class deletes the samples of each recorded ID in batches of
+/// <see cref="BatchSize"/> rows, one transaction each, with a pause between batches so that a
+/// recording or an import that waits for the write lock gets it. When no sample of the ID is left, it
+/// removes the record. It runs one pass for each database at a time; a request during a pass makes
+/// the pass run again at its end.</para>
+/// <para><b>Only confirmed deletes.</b> A sample with no session row and no record (a crash before
+/// #1138, say) is not removed: a missing row alone does not show that the user deleted the recording
+/// (Codex review of #1138).</para>
 /// <para><b>Safety.</b> Each batch deletes only while no <c>Sessions</c> row has the ID, in the
 /// same statement. The samples of a session can only be written while its row exists (the foreign
 /// key), so a batch never deletes the samples of a new session that took the ID. The ID itself is
-/// not given again while orphan samples hold it (<see cref="SessionIdAllocator"/>).</para>
-/// <para><b>Restart.</b> The list of work is the database itself: the start-up calls
-/// <see cref="Request"/>, so a purge that a quit stopped goes on at the next start. A batch that a
-/// quit cuts rolls back.</para>
+/// not given again while samples hold it (<see cref="SessionIdAllocator"/>). A reader checks the
+/// session row in the snapshot it reads the samples in
+/// (<see cref="SessionDataRepository.TryBeginSessionSnapshot"/>), so it never sees a part of a
+/// session.</para>
+/// <para><b>Restart.</b> The records are in the database: the start-up calls <see cref="Request"/>,
+/// so a purge that a quit stopped goes on at the next start. A batch that a quit cuts rolls back.</para>
+/// <para><b>No migration.</b> The delete makes <see cref="PendingTable"/> when it is not there
+/// (<see cref="RecordPending"/>). So every database that takes a delete has it: one made by
+/// <c>EnsureCreated()</c>, an older one, and the empty one of DELETE ALL. Only this class reads it,
+/// and it is not part of the EF model.</para>
 /// </remarks>
 internal static class DeletedSamplePurge
 {
@@ -117,7 +127,7 @@ internal static class DeletedSamplePurge
 
                 try
                 {
-                    PurgeOrphanSamples(contexts, logger, () => pass.Stopped);
+                    PurgePendingDeletions(contexts, logger, () => pass.Stopped);
                 }
                 catch (Exception ex)
                 {
@@ -138,18 +148,36 @@ internal static class DeletedSamplePurge
         }
     }
 
-    /// <summary>Deletes every sample whose session row is gone, in batches.</summary>
-    private static void PurgeOrphanSamples(IDbContextFactory<LoggingContext> contexts, IAppLogger logger, Func<bool> stopped)
+    /// <summary>The table of session IDs whose samples wait for the purge.</summary>
+    internal const string PendingTable = "PendingSampleDeletions";
+
+    /// <summary>
+    /// Records <paramref name="sessionId"/> for the purge, in the delete's
+    /// <paramref name="transaction"/>, so the record and the row delete commit together.
+    /// </summary>
+    internal static void RecordPending(DbConnection connection, DbTransaction transaction, int sessionId)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText =
+            $"CREATE TABLE IF NOT EXISTS {PendingTable} (LoggingSessionID INTEGER NOT NULL PRIMARY KEY); " +
+            $"INSERT OR IGNORE INTO {PendingTable} (LoggingSessionID) VALUES (@id);";
+        SessionDataRepository.AddParameter(command, "@id", sessionId);
+        command.ExecuteNonQuery();
+    }
+
+    /// <summary>Deletes the samples of every recorded session ID, in batches.</summary>
+    private static void PurgePendingDeletions(IDbContextFactory<LoggingContext> contexts, IAppLogger logger, Func<bool> stopped)
     {
         using var context = contexts.CreateDbContext();
         var connection = context.Database.GetDbConnection();
         connection.Open();
 
-        var after = int.MinValue;
-        while (!stopped() && NextSessionIdOfSamples(connection, after) is { } sessionId)
+        foreach (var sessionId in PendingSessionIds(connection))
         {
-            after = sessionId;
-            if (SessionRowExists(connection, sessionId)) { continue; }
+            // A row with the ID: the session is not deleted, so its samples stay. The record stays
+            // too, and does no harm: it goes when that session is deleted and purged.
+            if (stopped() || SessionRowExists(connection, sessionId)) { continue; }
 
             var stopwatch = Stopwatch.StartNew();
             long removed = 0;
@@ -161,17 +189,34 @@ internal static class DeletedSamplePurge
                 Thread.Sleep(PauseBetweenBatches);
             }
 
+            if (stopped()) { return; }
+
+            // Only when no sample of the ID is left, in one statement, so a record is never removed
+            // while samples of the ID wait for it.
+            using (var done = connection.CreateCommand())
+            {
+                done.CommandText = $"DELETE FROM {PendingTable} WHERE LoggingSessionID = @id " +
+                                   "AND NOT EXISTS (SELECT 1 FROM Samples WHERE LoggingSessionID = @id)";
+                SessionDataRepository.AddParameter(done, "@id", sessionId);
+                done.ExecuteNonQuery();
+            }
+
             logger.Information($"Removed {removed} samples of deleted session {sessionId} in {stopwatch.ElapsedMilliseconds}ms");
         }
     }
 
-    /// <summary>The lowest session ID above <paramref name="after"/> that samples use, or null.</summary>
-    private static int? NextSessionIdOfSamples(DbConnection connection, int after)
+    /// <summary>The recorded session IDs, or none when no delete has made the table yet.</summary>
+    private static List<int> PendingSessionIds(DbConnection connection)
     {
+        var ids = new List<int>();
         using var command = connection.CreateCommand();
-        command.CommandText = "SELECT MIN(LoggingSessionID) FROM Samples WHERE LoggingSessionID > @after";
-        SessionDataRepository.AddParameter(command, "@after", after);
-        return command.ExecuteScalar() is long id ? (int)id : null;
+        command.CommandText = $"SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = '{PendingTable}'";
+        if (command.ExecuteScalar() is not long tables || tables == 0) { return ids; }
+
+        command.CommandText = $"SELECT LoggingSessionID FROM {PendingTable} ORDER BY LoggingSessionID";
+        using var reader = command.ExecuteReader();
+        while (reader.Read()) { ids.Add(reader.GetInt32(0)); }
+        return ids;
     }
 
     private static bool SessionRowExists(DbConnection connection, int sessionId)

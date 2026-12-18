@@ -189,6 +189,15 @@ public sealed class SessionDataRepository
         using var context = _loggingContext.CreateDbContext();
         context.ChangeTracker.AutoDetectChangesEnabled = false;
 
+        // One snapshot with the session row, so a session that a delete removes during the load gives
+        // all its samples or none (#1138).
+        context.Database.OpenConnection();
+        using var snapshot = TryBeginSessionSnapshot(context.Database.GetDbConnection(), sessionId);
+        if (snapshot is null)
+        {
+            return InitialSessionLoad.Empty;
+        }
+
         var baseQuery = context.Samples.AsNoTracking()
             .Where(s => s.LoggingSessionID == sessionId);
 
@@ -544,6 +553,13 @@ public sealed class SessionDataRepository
         using var context = _loggingContext.CreateDbContext();
         var connection = context.Database.GetDbConnection();
         connection.Open();
+
+        // As in LoadInitialSession: all of a session that a delete removes, or nothing (#1138).
+        using var snapshot = TryBeginSessionSnapshot(connection, sessionId);
+        if (snapshot is null)
+        {
+            return null;
+        }
 
         // Get time bounds via index (instant). Bounding both ends by the readable range is what keeps
         // `new DateTime(minTicks)` below from throwing, and it also settles the seek arithmetic: with
@@ -1072,6 +1088,64 @@ public sealed class SessionDataRepository
 
     #region Delete
     /// <summary>
+    /// Starts a read transaction on <paramref name="connection"/> and checks, as its first read, that
+    /// session <paramref name="sessionId"/> has its row (and, when <paramref name="recordingId"/> is
+    /// given, that the row is that recording). Every read before the result is disposed then sees the
+    /// same snapshot. Null when the row is not there: the caller must read nothing (#1138).
+    /// </summary>
+    /// <remarks>
+    /// A delete removes the session row first and the samples later, in batches
+    /// (<see cref="DeletedSamplePurge"/>). A read of the samples by ID alone, after the row delete,
+    /// can therefore get a part of the session, which an export would save as a complete file (Codex
+    /// review of #1138). In a snapshot that has the row, no purge batch has run yet, so every sample is
+    /// there. The transaction is a plain <c>BEGIN</c> (deferred: no lock until the first read, and it
+    /// never writes), so the caller's commands need no transaction object. Open the connection first,
+    /// and dispose the result after the last reader.
+    /// </remarks>
+    internal static IDisposable? TryBeginSessionSnapshot(DbConnection connection, int sessionId, Guid? recordingId = null)
+    {
+        using (var begin = connection.CreateCommand())
+        {
+            begin.CommandText = "BEGIN";
+            begin.ExecuteNonQuery();
+        }
+
+        var snapshot = new Restore(() =>
+        {
+            try
+            {
+                using var end = connection.CreateCommand();
+                end.CommandText = "ROLLBACK";
+                end.ExecuteNonQuery();
+            }
+            catch (Exception)
+            {
+                // SQLite already ended it (an error in a read does that). Nothing was written.
+            }
+        });
+
+        try
+        {
+            using var check = connection.CreateCommand();
+            check.CommandText = "SELECT RecordingId FROM Sessions WHERE ID = @id";
+            AddParameter(check, "@id", sessionId);
+            using var reader = check.ExecuteReader();
+            if (reader.Read() && (recordingId is null || (!reader.IsDBNull(0) && reader.GetGuid(0) == recordingId)))
+            {
+                return snapshot;
+            }
+        }
+        catch
+        {
+            snapshot.Dispose();
+            throw;
+        }
+
+        snapshot.Dispose();
+        return null;
+    }
+
+    /// <summary>
     /// Waits for a background removal of deleted sessions' samples that starts after this call
     /// (<see cref="DeletedSamplePurge"/>). For tests, and for a caller that needs the samples gone.
     /// </summary>
@@ -1177,6 +1251,10 @@ public sealed class SessionDataRepository
                 AddParameter(cmd, "@id", session.ID);
                 cmd.ExecuteNonQuery();
             }
+
+            // The samples go in the background (#1138). The record commits with the row delete, so
+            // the purge removes only the samples of a confirmed delete, and goes on after a restart.
+            DeletedSamplePurge.RecordPending(connection, transaction, session.ID);
 
             transaction.Commit();
         }

@@ -337,6 +337,12 @@ public sealed class LoggingSessionSampleSource : ISampleSource
         // averaged window counts rows (ExportGoldenOutputTests pins both).
         var connection = context.Database.GetDbConnection();
         context.Database.OpenConnection();
+
+        // The session row and the samples in one snapshot (#1138): a delete removes the row first and
+        // the samples later, in batches, so a read by ID alone could save a part of a deleted session
+        // as a complete file. A session that is gone fails the export of its file instead.
+        using var snapshot = SessionDataRepository.TryBeginSessionSnapshot(connection, _session.ID, _session.RecordingId)
+            ?? throw new InvalidOperationException($"Session {_session.ID} was deleted, so it was not exported.");
         await using var command = connection.CreateCommand();
         command.CommandText =
             "SELECT TimestampTicks, DeviceName || ':' || DeviceSerialNo || ':' || ChannelName, Value " +
