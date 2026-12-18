@@ -279,6 +279,41 @@ public sealed class MobileShellStartOffUiThreadTests : IDisposable
     }
 
     /// <summary>
+    /// #1168: a recording keeps one channel set, so the start of one keeps the tab locked, with its
+    /// banner, even with the shell as the host.
+    /// </summary>
+    [Fact]
+    public void A_recording_start_keeps_the_channels_tab_locked_with_its_banner()
+    {
+        Daqifi.Desktop.App.InitializeMobile();
+        using var pane = new ChannelsPaneViewModel(_shell);
+        typeof(ChannelsPaneViewModel)
+            .GetField("_marshalToUiThread", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(pane, (Action<Action>)(action => action()));
+        var tile = Assert.Single(pane.AnalogInputs, t => t.Name == "AI0");
+        _shell.RecordStream = true;
+
+        using (_uiThread.MakeCurrent())
+        {
+            _shell.StreamToggleCommand.Execute(null);
+            AssertTheDeviceIsInsideItsRead();
+            Assert.True(_shell.IsRecording, "Arrangement: the start must open a recording.");
+
+            Assert.True(pane.IsSelectionLocked);
+            Assert.True(pane.ShowSelectionLockNotice);
+            Assert.Equal("STARTING · SELECTION LOCKED", pane.SelectionLockedText);
+            Assert.False(pane.ToggleChannelCommand.CanExecute(tile));
+            Assert.False(pane.ClearAllCommand.CanExecute(null));
+
+            FinishTheRead();
+        }
+
+        // The counting recorder here does not open LoggingManager's run, so the lock after the start
+        // is ChannelsPanePreviewRestartTests' to show.
+        Assert.True(_shell.IsRecording, _shell.Status);
+    }
+
+    /// <summary>
     /// Review of PR #891: a saved profile activated from the Profiles tab during the start cleared
     /// two of four inputs and set 10 Hz, while the shell streamed and plotted four at 100 Hz. A phone
     /// stream without a recording does not set <c>LoggingManager.Active</c>, so the pane's guard

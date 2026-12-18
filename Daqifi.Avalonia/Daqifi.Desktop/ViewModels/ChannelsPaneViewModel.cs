@@ -624,15 +624,7 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
 
         foreach (var tile in tiles)
         {
-            var wanted = !tile.IsActive;
-            if (wanted == tile.Channel.IsActive)
-            {
-                _queuedActive.Remove(tile.Channel);
-            }
-            else
-            {
-                _queuedActive[tile.Channel] = wanted;
-            }
+            _queuedActive[tile.Channel] = !tile.IsActive;
             tile.NotifyActiveChanged();
         }
         RecomputeCounts();
