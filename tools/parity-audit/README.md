@@ -563,6 +563,15 @@ captures once and verifies against the one for the current host, failing on a ch
 screen, a missing one, and one the baseline does not list (`shasum -c` only checks the
 names it was given, so the extra-file direction is checked separately).
 
+Twenty-three screens were re-recorded 2026-12-17 (macOS 26.5, Apple silicon, .NET SDK
+10.0.303) for #1121: all eighteen `desktop-*` screens and the five `devicelogs-*` screens. The
+top bar has no DEBUG toggle now, so it reads SETTINGS, HELP and the bell. Debug mode is the
+DEVELOPER TOOLS switch in a new ADVANCED section at the bottom of the Settings drawer, which
+the two `desktop-*-6-settings-drawer` screens show. Three `--determinism` runs agreed on all
+forty screens. The hashes are from run 1. The other seventeen hashes were unchanged from
+`a06e4388`. An open PR that re-records a `devicelogs-*` or `desktop-*` screen must capture
+that screen again after it merges with this change, because the two hashes do not compose.
+
 The two mobile Logged Data screens, both desktop Logged Data sizes and the five desktop
 `devicelogs-*` captures were re-recorded 2026-12-12 (macOS 26.5, Apple silicon, .NET SDK
 10.0.303) for #1100. The tabs now read `IN THIS APP` and `DAQiFi SD CARD` on phones

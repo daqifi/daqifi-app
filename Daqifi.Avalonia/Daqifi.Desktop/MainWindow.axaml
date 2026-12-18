@@ -607,7 +607,7 @@
                                                   AutomationProperties.Name="Debug mode"
                                                   IsChecked="{Binding IsDebugModeEnabled, Mode=TwoWay}"/>
                                 </Grid>
-                                <TextBlock Text="Shows the debug console and extra device data. For support use."
+                                <TextBlock Text="For support: the debug console and extra device data."
                                            Classes="appSettingsHelpText"/>
                                 </StackPanel>
                                 </Border>
