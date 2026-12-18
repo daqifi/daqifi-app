@@ -67,6 +67,16 @@ public partial class LoggedSessionsMobileView : UserControl
 
     internal static bool IsWide(Size size) => size.Width > size.Height;
 
+    // After a pinch or a drag, a double tap or the Reset zoom button shows the whole session
+    // again (#1129).
+    private void OnSessionPlotDoubleTapped(object? sender, TappedEventArgs e)
+    {
+        TouchPlotController.ResetZoom(SessionPlot);
+        e.Handled = true;
+    }
+
+    private void OnResetZoom(object? sender, RoutedEventArgs e) => TouchPlotController.ResetZoom(SessionPlot);
+
     // The VM owns the export logic but not the platform picker; the view (which has
     // the TopLevel) supplies the resolvers via StorageProvider — the same
     // cross-platform pickers the desktop loggers use. A single session exports to a

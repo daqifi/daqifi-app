@@ -203,8 +203,6 @@ public sealed class PlotModelFactory
         string? deviceLabel = null)
     {
         deviceLabel ??= DeviceLabels.ForStored(null, deviceSerialNo);
-        // The label goes into a format string, so a brace in a stored name must not read as a placeholder.
-        var trackerLabel = deviceLabel.Replace("{", "{{").Replace("}", "}}");
 
         var newLineSeries = new LineSeries
         {
@@ -212,7 +210,7 @@ public sealed class PlotModelFactory
             Tag = (deviceSerialNo, channelName),
             Color = ChannelSeriesColor.ParseOrFallback(color),
             IsVisible = true,
-            TrackerFormatString = $"{channelName} ({trackerLabel})\n{{1}}: {{2}}\n{{3}}: {{4:0.######}}"
+            TrackerFormatString = TrackerFormat(channelName, deviceLabel)
         };
 
         var legendItem = new LoggedSeriesLegendItem(
@@ -236,6 +234,18 @@ public sealed class PlotModelFactory
         };
 
         return (newLineSeries, legendItem);
+    }
+
+    /// <summary>
+    /// The tracker text of a channel series: the channel, the device label in brackets (none when
+    /// <paramref name="deviceLabel"/> is null, as the phone viewer of a one-device session shows it,
+    /// issue #1129), then the time and the value.
+    /// </summary>
+    internal static string TrackerFormat(string channelName, string? deviceLabel)
+    {
+        // The label goes into a format string, so a brace in a stored name must not read as a placeholder.
+        var label = deviceLabel is null ? string.Empty : $" ({deviceLabel.Replace("{", "{{").Replace("}", "}}")})";
+        return $"{channelName}{label}\n{{1}}: {{2}}\n{{3}}: {{4:0.######}}";
     }
     #endregion
 
