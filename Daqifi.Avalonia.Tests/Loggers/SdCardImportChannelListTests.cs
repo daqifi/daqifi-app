@@ -103,37 +103,80 @@ public sealed class SdCardImportChannelListTests : IDisposable
             $"one pass over the session: {counter.Instructions}");
     }
 
+    /// <summary>
+    /// An import that stops keeps its committed rows, and its list holds only the channels of those
+    /// rows (review of #1164). Here every analog row is committed and the import is cancelled in the
+    /// digital pass while the only DI2 row is still in the buffer. A listed channel with no row makes
+    /// Logged Data search the whole session for it on each open.
+    /// </summary>
+    [Fact]
+    public async Task A_cancelled_import_lists_only_the_channels_of_its_committed_rows()
+    {
+        using var cancel = new CancellationTokenSource();
+        var completedPasses = 0;
+        var log = Log(Entries, i => i == 3 ? 0b100u : 0u, onEntry: (i, last) =>
+        {
+            if (last)
+            {
+                completedPasses++;
+            }
+            else if (i == 1 && completedPasses > 0)
+            {
+                cancel.Cancel(); // the second entry of the digital pass
+            }
+        });
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Importer().ImportSessionAsync(
+            new SdCardLogSession(FileName, Start, Config(), log), null, cancel.Token));
+
+        using var context = TestDatabase.Contexts(DatabasePath).CreateDbContext();
+        var session = context.Sessions.AsNoTracking().Single();
+        Assert.Equal(SessionStatus.ImportFailed, session.Status);
+        var stored = context.Samples.AsNoTracking().Where(s => s.LoggingSessionID == session.ID)
+            .Select(s => s.ChannelName).Distinct().AsEnumerable().Order(StringComparer.Ordinal).ToList();
+        Assert.Equal(["AI0", "AI1", "AI2", "AI3"], stored); // premise: DI2 was never committed
+        var row = Assert.Single(context.SessionDeviceMetadata.AsNoTracking().Where(m => m.LoggingSessionID == session.ID));
+        Assert.Equal(stored, row.ReadChannels().Select(c => c.Name).Order(StringComparer.Ordinal));
+    }
+
     private async Task<LoggingSession> Import(int entries, Func<int, uint> digital)
     {
-        var config = new SdCardDeviceConfiguration
-        {
-            AnalogPortCount = AnalogChannels,
-            DigitalPortCount = 16,
-            TimestampFrequencyHz = 0,
-            DeviceSerialNumber = "777",
-            DevicePartNumber = "Nq1",
-            FirmwareVersion = null,
-            CalibrationValues = null,
-        };
-        var importer = new SdCardSessionImporter(
-            TestDatabase.Contexts(DatabasePath), SdCardSessionImporter.DOWNLOAD_STALL_TIMEOUT, new RecordingAppLogger(),
-            new SdCardLogChannelStore(Path.Combine(_directory, SdCardLogChannelStore.FILE_NAME)));
-
-        var result = await importer.ImportSessionAsync(
-            new SdCardLogSession(FileName, Start, config, Log(entries, digital)), null, CancellationToken.None);
+        var result = await Importer().ImportSessionAsync(
+            new SdCardLogSession(FileName, Start, Config(), Log(entries, digital)), null, CancellationToken.None);
 
         Assert.True(result.SessionPersisted, result.OutcomeGuidance);
         using var context = TestDatabase.Contexts(DatabasePath).CreateDbContext();
         return context.Sessions.AsNoTracking().Single(s => s.ID == result.Session.ID);
     }
 
-    /// <summary>One entry per millisecond: <see cref="AnalogChannels"/> values in volts, named AI0 and up.</summary>
+    private SdCardSessionImporter Importer() => new(
+        TestDatabase.Contexts(DatabasePath), SdCardSessionImporter.DOWNLOAD_STALL_TIMEOUT, new RecordingAppLogger(),
+        new SdCardLogChannelStore(Path.Combine(_directory, SdCardLogChannelStore.FILE_NAME)));
+
+    private static SdCardDeviceConfiguration Config() => new()
+    {
+        AnalogPortCount = AnalogChannels,
+        DigitalPortCount = 16,
+        TimestampFrequencyHz = 0,
+        DeviceSerialNumber = "777",
+        DevicePartNumber = "Nq1",
+        FirmwareVersion = null,
+        CalibrationValues = null,
+    };
+
+    /// <summary>
+    /// One entry per millisecond: <see cref="AnalogChannels"/> values in volts, named AI0 and up.
+    /// <paramref name="onEntry"/> sees each entry index before it is read, and is told when a pass
+    /// over the log reached its end.
+    /// </summary>
     private static async IAsyncEnumerable<SdCardLogEntry> Log(
-        int count, Func<int, uint> digital, [EnumeratorCancellation] CancellationToken ct = default)
+        int count, Func<int, uint> digital, Action<int, bool>? onEntry = null,
+        [EnumeratorCancellation] CancellationToken ct = default)
     {
         int[] channels = [.. Enumerable.Range(0, AnalogChannels)];
         for (var i = 0; i < count; i++)
         {
+            onEntry?.Invoke(i, false);
             ct.ThrowIfCancellationRequested();
             yield return new SdCardLogEntry
             {
@@ -149,6 +192,8 @@ public sealed class SdCardImportChannelListTests : IDisposable
                 await Task.Yield();
             }
         }
+
+        onEntry?.Invoke(count, true);
     }
 
     /// <summary>The instructions SQLite runs to open the session in the desktop Logged Data pane.</summary>

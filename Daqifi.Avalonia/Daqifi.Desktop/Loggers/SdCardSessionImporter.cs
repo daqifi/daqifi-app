@@ -918,6 +918,9 @@ public class SdCardSessionImporter : ISdCardSessionImporter
         // The colour text of each channel that gets a sample, rendered once on first use.
         var channelColors = new Dictionary<string, string>();
 
+        // The channels that have a committed row, for the session's channel list (#1158).
+        var committedChannels = new HashSet<string>(StringComparer.Ordinal);
+
         // Bulk-insert samples
         var batch = new List<DataSample>();
         long samplesProcessed = 0;
@@ -953,6 +956,18 @@ public class SdCardSessionImporter : ISdCardSessionImporter
             }
 
             await FlushBatchAsync(batch, ct);
+            // Only a committed row puts its channel in the list (#1158): a channel whose rows are
+            // still in the buffer when an import stops has no row, and a listed channel with no row
+            // makes Logged Data search the whole session for it. A colour is given when a sample is
+            // buffered, so a new channel in this batch shows as a colour that is not committed yet.
+            if (committedChannels.Count < channelColors.Count)
+            {
+                foreach (var sample in batch)
+                {
+                    committedChannels.Add(sample.ChannelName);
+                }
+            }
+
             samplesProcessed += batch.Count;
             batch.Clear();
             progress?.Report(new ImportProgress(samplesProcessed, null));
@@ -1061,7 +1076,7 @@ public class SdCardSessionImporter : ISdCardSessionImporter
 
             // Flush remaining samples
             await FlushAsync(onlyIfFull: false);
-            ListChannels(session.ID, deviceSerialNo, deviceName, channelColors.Keys);
+            ListChannels(session.ID, deviceSerialNo, deviceName, committedChannels);
         }
         catch (Exception ex)
         {
@@ -1091,7 +1106,7 @@ public class SdCardSessionImporter : ISdCardSessionImporter
                 LogImportFailure(ex, parseFailure,
                     $"SD card import of '{logSession.FileName}' failed after {samplesProcessed} samples; " +
                     $"session {session.ID} keeps them and is flagged as an incomplete import");
-                ListChannels(session.ID, deviceSerialNo, deviceName, channelColors.Keys);
+                ListChannels(session.ID, deviceSerialNo, deviceName, committedChannels);
                 FinalizeSession(
                     session, samplesProcessed, SessionStatus.ImportFailed, SessionNameFor(session, analogSource), RawCounts());
             }
@@ -1194,8 +1209,8 @@ public class SdCardSessionImporter : ISdCardSessionImporter
     }
 
     /// <summary>
-    /// Writes the session's device row with the list of the channels that the import wrote rows for
-    /// (#1158). Without a list, Logged Data finds the channels of a session larger than its first
+    /// Writes the session's device row with the list of the channels that the import committed rows
+    /// for (#1158). Without a list, Logged Data finds the channels of a session larger than its first
     /// batch with a DISTINCT read of every later row, about 2 s for a 10-minute 16-channel log. A
     /// recorded session writes its list when it starts (<c>LoggingManager</c>); an import knows its
     /// channels only at the end.
