@@ -1810,7 +1810,8 @@ internal static partial class AvaloniaCapture
     // A unit test cannot measure text, so this check poses a connected device with the two logs on
     // the real shell, at 384 x 800 and 360 x 740 and at 1.0x and 1.3x text. Each folder chip must
     // show its whole text, and every chip of its row must end before the Import button starts and
-    // on the screen. It saves no screen,
+    // on the screen. It also shows the busy text of an import, an Import all and a CSV export of a
+    // bucket log, with a six-digit count: all of it must show, inside the window. It saves no screen,
     // and it puts the view model, the text size and the window size back.
     private static void CheckDeviceLogsFolderShows(MobileMainView mobile, Window host)
     {
@@ -1882,12 +1883,45 @@ internal static partial class AvaloniaCapture
                                   $"{(clear ? $", {chips.Count} chips clear" : $", {chips.Count} chips, one under Import or off screen")}");
                     }
                     seen.Add(string.Create(CultureInfo.InvariantCulture, $"{width}x{height} {scale:0.0}x {string.Join(", ", parts)}"));
+
+                    // The busy text of a bucket log (review of PR #1189): one line of it was wider
+                    // than the phone, and the sample count, the only sign of progress, was cut. It
+                    // must wrap and show all of its text inside the window. The three messages of
+                    // import, Import all and CSV export, with a six-digit count.
+                    string[] messages =
+                    [
+                        $"Importing {file} (P001)... 145,360 samples",
+                        $"Importing {file} (P002) (12/78)... 145,360 samples",
+                        $"Exporting {file} (P001)... 145,360 samples",
+                    ];
+                    var busyParts = new List<string>();
+                    foreach (var message in messages)
+                    {
+                        logs.IsBusy = true;
+                        logs.BusyMessage = message;
+                        Pump();
+                        var busy = view.GetVisualDescendants().OfType<TextBlock>().FirstOrDefault(b =>
+                            b.IsEffectivelyVisible && AutomationProperties.GetAutomationId(b) == "DeviceLogsBusyMessage");
+                        var lines = busy?.TextLayout.TextLines ?? [];
+                        var allShown = busy is not null
+                            && lines.All(l => !l.HasCollapsed && l.Width <= busy.Bounds.Width + 1)
+                            && string.Concat(ShownText(busy).Where(c => !char.IsWhiteSpace(c)))
+                               == string.Concat(message.Where(c => !char.IsWhiteSpace(c)))
+                            && Bounds(busy) is var r && r.Left >= 0 && r.Right <= width && r.Bottom <= height;
+                        ok &= allShown;
+                        busyParts.Add($"{(allShown ? "whole" : "CUT")} in {lines.Count} line(s)");
+                    }
+                    logs.IsBusy = false;
+                    logs.BusyMessage = string.Empty;
+                    seen.Add(string.Create(CultureInfo.InvariantCulture, $"{width}x{height} {scale:0.0}x busy text {string.Join(", ", busyParts)}"));
                 }
             }
         }
         finally
         {
             Daqifi.Avalonia.Services.FontScale.ApplyToApplication(1.0);
+            logs.IsBusy = false;
+            logs.BusyMessage = string.Empty;
             logs.DeviceFiles = [];
             device.SetConnected(false);
             logs.SelectedDevice = null!;
@@ -1898,7 +1932,8 @@ internal static partial class AvaloniaCapture
 
         if (!ok) { _failed = true; }
         Console.WriteLine($"[{(ok ? "OK" : "FAIL")}]{(ok ? "  " : "")} {name}: {string.Join("; ", seen)} " +
-                          "(each folder chip must be whole, and every chip of its row must end before the Import button and on the screen)");
+                          "(each folder chip must be whole, every chip of its row must end before the Import button and on the screen, " +
+                          "and the busy text must show all its text inside the window)");
     }
 
     // ---- Mobile: closing the app while it records says so on the next open, on any tab (#1015) ----

@@ -120,8 +120,8 @@ public class LoggingSession : ObservableObject
     [NotMapped]
     public string IncompleteImportTooltip => IsIncompleteImport
         ? "This session came from an SD card import that did not finish, so it holds only the part "
-          + "of the log that had been read when the import stopped. Import the file again to "
-          + "replace it, or delete it."
+          + "of the log that had been read when the import stopped. A new import of the file "
+          + "adds a complete session and does not remove this one, so delete this one after it."
         : string.Empty;
 
     // @port: Daqifi.Desktop.Logger.LoggingSession.DataSamples

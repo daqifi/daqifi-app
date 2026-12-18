@@ -323,9 +323,14 @@
 
     <!-- Busy overlay -->
     <Border IsVisible="{Binding IsBusy}" Background="{DynamicResource Scrim}">
-      <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="14">
+      <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="14" Margin="24,0">
         <ProgressBar IsIndeterminate="{Binding IsBusy}" Width="200" />
+        <!-- Wraps (review of PR #1189): with the bucket folder in the name, "Importing log_….bin
+             (P001)... 45,360 samples" is wider than a 384 dp phone, and on one line the count,
+             the only sign of progress, was cut off. -->
         <TextBlock Text="{Binding BusyMessage}" HorizontalAlignment="Center"
+                   TextWrapping="Wrap" TextAlignment="Center"
+                   AutomationProperties.AutomationId="DeviceLogsBusyMessage"
                    FontSize="{DynamicResource FontSizeLabel}" Foreground="{DynamicResource TextPrimary}" />
       </StackPanel>
     </Border>

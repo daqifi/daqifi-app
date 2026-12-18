@@ -711,8 +711,8 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                 // explanation.
                 outcomeGuidance =
                     "The samples were imported, but the session could not be recorded as finished. "
-                    + "It will appear in the session list as an incomplete import; import the file "
-                    + "again to replace it.";
+                    + "It will appear in the session list as an incomplete import. Import the file "
+                    + "again for a complete session, then delete the incomplete one.";
             }
 
             if (readingsDropped > 0)
