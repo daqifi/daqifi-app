@@ -113,14 +113,9 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     [NotifyPropertyChangedFor(nameof(SdCardStatusLine))]
     [NotifyPropertyChangedFor(nameof(SdCardStatusCaption))]
     [NotifyPropertyChangedFor(nameof(HasWifiRefreshPrompt))]
-    [NotifyPropertyChangedFor(nameof(ConnectionTypeMessage))]
     private SdCardState _sdCardState = SdCardState.Unknown;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasSdCardError))]
-    [NotifyPropertyChangedFor(nameof(HasSdCardBusy))]
-    [NotifyPropertyChangedFor(nameof(SdCardStatusLine))]
-    [NotifyPropertyChangedFor(nameof(SdCardStatusCaption))]
     private string _sdCardErrorMessage = string.Empty;
 
     /// <summary>
@@ -129,6 +124,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     /// </summary>
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.SdCardErrorGuidance
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(BusyStopLabel))]
     private string _sdCardErrorGuidance = SdCardFailureClassifier.GENERIC_CARD_GUIDANCE;
 
     /// <summary>
@@ -296,22 +292,25 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     /// </summary>
     public bool HasSdCardBusy => CanAccessSdCard && SdCardState == SdCardState.Busy;
 
+    /// <summary>
+    /// The DEVICE BUSY panel's button: STOP LOGGING when the device refused because it logs to its
+    /// card, else STOP STREAMING. It follows the guidance above it, which names the same reason (#1119).
+    /// </summary>
+    public string BusyStopLabel =>
+        SdCardErrorGuidance == SdCardFailureClassifier.STOP_SD_LOGGING_GUIDANCE ? "STOP LOGGING" : "STOP STREAMING";
+
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.ConnectionTypeMessage
-    // Kept consistent with CanAccessSdCard: a selected-but-disconnected device reports the drop
-    // rather than a misleading "SD Card Access Available" (Qodo "Report disconnected devices
-    // accurately"). The switch reads SelectedDevice exactly once (no double-read race).
-    // Kept consistent with the SD state too (#815): "SD Card Access Available" beside an SD card
-    // error, a missing card or a busy device contradicts the status line next to it.
-    // And with the gate (#857): a WiFi device on a firmware with the WiFi SD defect has no access.
+    // Only the connection. The SD card's state is SdCardStatusLine's, beside it: the
+    // " - SD Card Access Available" this carried said "the card is usable" a second time beside
+    // "SD card OK" (#1119), and contradicted the line beside an error (#815). A selected but
+    // disconnected device reports the drop (Qodo "Report disconnected devices accurately"). The
+    // switch reads SelectedDevice exactly once (no double-read race).
     public string ConnectionTypeMessage => SelectedDevice switch
     {
         null => string.Empty,
-        { IsConnected: false } => "Device disconnected - reconnect to access the SD card",
-        { ConnectionType: var type } device =>
-            (type == ConnectionType.Usb ? "USB Connected" : "WiFi Connected") +
-            (CanAccessSdCardOf(device) && SdCardState is SdCardState.Ok or SdCardState.Unknown
-                ? " - SD Card Access Available"
-                : string.Empty),
+        { IsConnected: false } => "Device disconnected. Reconnect to access the SD card.",
+        { ConnectionType: ConnectionType.Usb } => "USB connected",
+        _ => "WiFi connected",
     };
 
     /// <summary>
@@ -337,8 +336,8 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         SdCardState.Ok =>
             $"SD card OK · {DeviceFiles?.Count ?? 0} {(DeviceFiles?.Count == 1 ? "file" : "files")}",
         SdCardState.NotPresent => "No SD card installed",
-        SdCardState.Error =>
-            $"SD card error{(!string.IsNullOrEmpty(SdCardErrorMessage) ? $": {SdCardErrorMessage}" : string.Empty)}",
+        // No detail here: the SD CARD ERROR panel below shows it, once (#1119).
+        SdCardState.Error => "SD card error",
         // No "error" wording here: the card is fine and the guidance panel carries the detail.
         SdCardState.Busy => "SD card unavailable while the device is busy",
         _ => string.Empty

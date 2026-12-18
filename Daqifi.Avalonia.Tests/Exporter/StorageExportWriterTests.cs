@@ -270,9 +270,9 @@ public sealed class StorageExportWriterTests : IDisposable
     /// <summary>The APP LOGS status line for each of the three outcomes (#943).</summary>
     [Theory]
     [InlineData(nameof(StorageExportWriter.ReplaceOutcome.Written), "Exported 1 session to Run.csv.")]
-    [InlineData(nameof(StorageExportWriter.ReplaceOutcome.NotWritten), "Couldn't export to Run.csv. Nothing was saved — see logs.")]
+    [InlineData(nameof(StorageExportWriter.ReplaceOutcome.NotWritten), "Couldn't export to Run.csv. Nothing was saved. Pick a different folder, or free some storage, and try again.")]
     [InlineData(nameof(StorageExportWriter.ReplaceOutcome.EarlierContentLost),
-        "Couldn't export to Run.csv, and its earlier content could not be put back — see logs.")]
+        "Couldn't export to Run.csv, and its earlier content could not be put back. Pick a different folder, or free some storage, and try again.")]
     public void The_status_line_says_what_happened_to_the_picked_file(string outcome, string expected) =>
         Assert.Equal(expected, LoggedSessionsMobileViewModel.SingleExportStatus(
             Enum.Parse<StorageExportWriter.ReplaceOutcome>(outcome), "Run.csv"));
