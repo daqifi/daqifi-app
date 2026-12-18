@@ -38,4 +38,42 @@ public class DevicesPanePrototypeBindingTests
             e => e.Attribute("Text")?.Value == "{Binding Shell.NetworkPassword, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}");
         Assert.Equal("•", box.Attribute("PasswordChar")?.Value);
     }
+
+    private static IEnumerable<XElement> Elements() =>
+        XDocument.Parse(BindingFacts.Source(View)).Root!.Descendants();
+
+    /// <summary>
+    /// Issue #1150: the tile showed the raw port path (<c>/dev/cu.usbmodem1101</c>, <c>COM7</c>)
+    /// under the device name. The drawer shows it, with a label that says what it is.
+    /// </summary>
+    [Fact]
+    public void The_port_shows_only_in_the_drawer_with_a_label()
+    {
+        var identifier = Assert.Single(Elements(), e => e.Attribute("Text")?.Value?.Contains("Identifier}") == true);
+        Assert.Equal("{Binding SelectedTile.Identifier}", identifier.Attribute("Text")!.Value);
+        Assert.Single(Elements(), e => e.Attribute("Text")?.Value == "{Binding SelectedTile.IdentifierLabel}");
+        Assert.DoesNotContain(Elements(), e => e.Attribute("Text")?.Value == "IDENTIFIER");
+    }
+
+    /// <summary>Issue #1150: a device with no stored name showed an empty NAME box.</summary>
+    [Fact]
+    public void The_name_box_shows_the_current_name_as_its_placeholder()
+    {
+        var box = Assert.Single(Elements(),
+            e => e.Attribute("Text")?.Value == "{Binding Shell.PendingFriendlyName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}");
+        Assert.Equal("{Binding SelectedTile.Name}", box.Attribute("PlaceholderText")?.Value);
+    }
+
+    /// <summary>
+    /// Issue #1150: PROGRESS and an empty bar showed beside "Firmware is up to date". Both show only
+    /// while an update runs.
+    /// </summary>
+    [Fact]
+    public void The_firmware_progress_shows_only_during_an_update()
+    {
+        var label = Assert.Single(Elements(), e => e.Attribute("Text")?.Value == "PROGRESS");
+        var bar = Assert.Single(Elements(), e => e.Attribute("Value")?.Value == "{Binding Shell.UploadFirmwareProgress}");
+        Assert.Equal("{Binding Shell.IsFirmwareUploading}", label.Attribute("IsVisible")?.Value);
+        Assert.Equal("{Binding Shell.IsFirmwareUploading}", bar.Attribute("IsVisible")?.Value);
+    }
 }

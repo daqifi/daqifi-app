@@ -112,7 +112,7 @@
                 <SelectableTextBlock Text="{Binding Tile.ConnectionLabel}" Classes="infoValue" />
               </StackPanel>
               <StackPanel Grid.Row="2" Grid.Column="0">
-                <TextBlock Text="IDENTIFIER" Classes="infoLabel" />
+                <TextBlock Text="{Binding Tile.IdentifierLabel}" Classes="infoLabel" />
                 <SelectableTextBlock Text="{Binding Tile.Identifier}" Classes="infoValue mono" />
               </StackPanel>
               <StackPanel Grid.Row="2" Grid.Column="1" IsVisible="{Binding ShowsWifiModule}">
