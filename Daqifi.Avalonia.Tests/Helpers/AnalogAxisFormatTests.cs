@@ -95,6 +95,22 @@ public class AnalogAxisFormatTests
         Assert.Equal(expected, AnalogAxis.ChooseStep(automatic, preferred, minimum, maximum));
     }
 
+    /// <summary>
+    /// Issue #1153: a label centred on its tick must stay inside the plot, so a tick less than half a
+    /// label height above the bottom edge (screen Y grows downwards) gets no label.
+    /// </summary>
+    [Theory]
+    [InlineData(400, 400, 14, true)]
+    [InlineData(394, 400, 14, true)]
+    [InlineData(393, 400, 14, false)]
+    [InlineData(200, 400, 14, false)]
+    [InlineData(400, 400, 0, false)]
+    public void A_label_that_reaches_below_the_plot_is_detected(
+        double labelY, double plotBottom, double labelHeight, bool expected)
+    {
+        Assert.Equal(expected, AnalogAxis.LabelReachesBelowPlot(labelY, plotBottom, labelHeight));
+    }
+
     [Theory]
     [InlineData(double.NaN)]
     [InlineData(0)]
