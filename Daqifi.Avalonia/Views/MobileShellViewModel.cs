@@ -2576,6 +2576,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         _ => new(_activityKind, ConnectedDeviceName, _runChannelCount, _connected?.StreamingFrequency ?? 0, _activitySince, _activityRunId)
         {
             WaitingForFirstSample = IsWaitingForFirstSample,
+            RecordingStartedDuringStream = _recordingStartedDuringStream,
         },
     };
 

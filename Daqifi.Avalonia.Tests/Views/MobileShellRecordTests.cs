@@ -1206,6 +1206,50 @@ public sealed class MobileShellRecordTests : IDisposable
         Assert.Equal(2, _recorder.Starts);
     }
 
+    /// <summary>
+    /// Review of PR #1156: Stop in the notification stops the stream, as the stream button does.
+    /// For a recording that REC started during the stream, its label says "Stop streaming", as that
+    /// button does, and a Stop from the stream shown before REC does not end the recording.
+    /// </summary>
+    [Fact]
+    public void The_notification_Stop_says_Stop_streaming_for_a_REC_recording_and_stops_both()
+    {
+        StartStream();
+        PublishStreamSample();
+        var streamOnly = _shell.BackgroundActivity;
+        Assert.Equal("Stop streaming", streamOnly.StopLabel);
+
+        _shell.ToggleRecordingCommand.Execute(null);
+        var recording = _shell.BackgroundActivity;
+        Assert.Equal(BackgroundActivityKind.Recording, recording.Kind);
+        Assert.Equal("Stop streaming", recording.StopLabel);
+        Assert.Equal(_shell.StreamButtonText, recording.StopLabel);
+
+        // A late Stop from the stream before REC is stale: it ends nothing.
+        _shell.StopRunFromNotification(streamOnly.RunId);
+        Assert.True(_shell.IsStreaming);
+        Assert.True(_shell.IsRecording);
+        Assert.DoesNotContain("SYSTem:StopStreamData", _transport.SentText, StringComparison.Ordinal);
+
+        _shell.StopRunFromNotification(recording.RunId);
+        Assert.False(_shell.IsStreaming);
+        Assert.False(_shell.IsRecording);
+        Assert.Equal(1, _recorder.Stops);
+        Assert.Contains("SYSTem:StopStreamData", _transport.SentText, StringComparison.Ordinal);
+    }
+
+    /// <summary>A recording that started with the stream keeps "Stop recording" in the notification.</summary>
+    [Fact]
+    public void The_notification_Stop_says_Stop_recording_for_a_recording_that_started_with_the_stream()
+    {
+        _shell.RecordStream = true;
+        StartStream();
+        PublishFirstSample();
+
+        Assert.Equal("Stop recording", _shell.BackgroundActivity.StopLabel);
+        Assert.Equal(_shell.StreamButtonText, _shell.BackgroundActivity.StopLabel);
+    }
+
     /// <summary>The result cannot be closed while it is saved: the result would bring it back.</summary>
     [Fact]
     public void The_result_cannot_be_closed_while_it_is_saved()
