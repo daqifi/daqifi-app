@@ -494,7 +494,7 @@ public sealed class MobileShellRecordTests : IDisposable
             await export.WaitAsync(SendTimeout);
             await WaitUntilListedAsync(appLogs, "Session_7");
 
-            Assert.Equal("Couldn't export to Session_6.csv. Nothing was saved — see logs.",
+            Assert.Equal("Couldn't export to Session_6.csv. Nothing was saved. Pick a different folder, or free some storage, and try again.",
                 await _ui.Get(() => appLogs.StatusMessage));
         }
         finally
@@ -574,7 +574,7 @@ public sealed class MobileShellRecordTests : IDisposable
     [Fact]
     public async Task A_commit_during_a_failed_delete_keeps_the_delete_error()
     {
-        const string deleteFailed = "Couldn't delete that session — see logs.";
+        const string deleteFailed = "Couldn't delete that session. Tap Refresh and try again.";
         var database = new CommittedSessions(new LoggingSession(6, "Session_6"));
         var appLogs = await OpenAppLogsAsync(database);
 
