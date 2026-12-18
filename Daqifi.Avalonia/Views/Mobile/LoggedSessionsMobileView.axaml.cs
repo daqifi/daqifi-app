@@ -54,12 +54,11 @@ public partial class LoggedSessionsMobileView : UserControl
         base.OnSizeChanged(e);
         var wide = IsWide(e.NewSize);
         Classes.Set("wide", wide);
-        // The title and the chips can take as much of the width as the Live Graph's side legend
-        // (#982), and the plot keeps the rest; chips that need more scroll sideways. An Auto grid
-        // column measures its cells with no width limit, so the limit goes on the cells.
-        var sideColumn = wide ? e.NewSize.Width * LivePlot.MaximumSideLegendShare : double.PositiveInfinity;
-        ViewerHeader.MaxWidth = sideColumn;
-        ViewerLegend.MaxWidth = sideColumn;
+        // The chips column is only as wide as the chips (#1201), and not wider than the Live Graph's
+        // side legend may be (#982); the plot keeps the rest, and chips that need more scroll
+        // sideways. An Auto grid column measures its cells with no width limit, so the limit goes
+        // on the cell.
+        ViewerLegend.MaxWidth = wide ? e.NewSize.Width * LivePlot.MaximumSideLegendShare : double.PositiveInfinity;
         // In portrait the chips cannot take the plot's height: 16 long names at a large text size
         // filled the whole view (#1137). The rest of the chips scroll.
         ViewerLegend.MaxHeight = wide ? double.PositiveInfinity : PortraitLegendMaxHeight(e.NewSize);
