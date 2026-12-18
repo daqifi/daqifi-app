@@ -279,6 +279,47 @@ public sealed class MobileShellStartOffUiThreadTests : IDisposable
     }
 
     /// <summary>
+    /// Review of PR #1169: the start has ended and the apply of the kept taps is posted, but has not
+    /// run. A second tap on a kept tile then takes it back. The device gets the kept taps less that
+    /// one, in one restart.
+    /// </summary>
+    [Fact]
+    public void A_tap_between_the_start_end_and_the_apply_joins_the_kept_taps()
+    {
+        Daqifi.Desktop.App.InitializeMobile();
+        using var pane = new ChannelsPaneViewModel(_shell);
+        typeof(ChannelsPaneViewModel)
+            .GetField("_marshalToUiThread", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(pane, (Action<Action>)(action => action()));
+        typeof(ChannelsPaneViewModel)
+            .GetField("_postToUiThread", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(pane, (Action<Action>)(action => SynchronizationContext.Current!.Post(_ => action(), null)));
+        var ai0 = Assert.Single(pane.AnalogInputs, t => t.Name == "AI0");
+        var ai1 = Assert.Single(pane.AnalogInputs, t => t.Name == "AI1");
+
+        using (_uiThread.MakeCurrent())
+        {
+            _shell.StreamToggleCommand.Execute(null);
+            AssertTheDeviceIsInsideItsRead();
+            pane.ToggleChannelCommand.Execute(ai0);
+            pane.ToggleChannelCommand.Execute(ai1);
+
+            FinishTheRead();
+            Assert.True(_shell.IsStreaming, _shell.Status);
+            Assert.False(_uiThread.IsIdle, "Arrangement: the apply must still wait in the queue.");
+            pane.ToggleChannelCommand.Execute(ai1);
+
+            _uiThread.PumpUntil(() => _uiThread.IsIdle && _shell.IsStreaming && !_shell.IsStartingStream);
+        }
+
+        Assert.False(ai0.Channel.IsActive);
+        Assert.True(ai1.Channel.IsActive);
+        Assert.True(ai1.IsActive);
+        Assert.Equal(AnalogPorts - 1, _device.DataChannels.Count(c => c.IsActive));
+        Assert.Equal(2, _core.Reads);
+    }
+
+    /// <summary>
     /// #1168: a recording keeps one channel set, so the start of one keeps the tab locked, with its
     /// banner, even with the shell as the host.
     /// </summary>
@@ -553,6 +594,9 @@ public sealed class MobileShellStartOffUiThreadTests : IDisposable
         private readonly BlockingCollection<(SendOrPostCallback Callback, object? State)> _posts = new();
 
         public override void Post(SendOrPostCallback d, object? state) => _posts.Add((d, state));
+
+        /// <summary>No posted callback waits to run.</summary>
+        public bool IsIdle => _posts.Count == 0;
 
         /// <summary>Makes this the current thread's context until the result is disposed.</summary>
         public IDisposable MakeCurrent()

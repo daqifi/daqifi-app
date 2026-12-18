@@ -288,6 +288,38 @@ public sealed class ChannelsPanePreviewRestartTests : IDisposable
         Assert.False(pane.ShowSelectionLockNotice);
     }
 
+    /// <summary>
+    /// Review of PR #1169: the start has ended, but the posted apply has not run yet. A tap then
+    /// must join the kept taps. It used to take the immediate path, toggle the device state that the
+    /// tile no longer showed, and restart the preview one more time.
+    /// </summary>
+    [Fact]
+    public void A_tap_after_the_start_ends_but_before_the_apply_joins_the_kept_taps()
+    {
+        StartRun(preview: true);
+        var host = new FakeHost(() => _device.AddedChannels.Count) { IsStartingPreview = true };
+        var posts = new List<Action>();
+        var pane = Pane(host, posts);
+
+        using (Daqifi.Desktop.Device.StreamStartInProgress.Begin())
+        {
+            pane.ToggleChannelCommand.Execute(Tile(pane, "AI1"));
+            pane.ToggleChannelCommand.Execute(Tile(pane, "AI2"));
+        }
+        host.IsStartingPreview = false;
+        var apply = Assert.Single(posts);
+
+        Assert.True(pane.ToggleChannelCommand.CanExecute(Tile(pane, "AI2")));
+        pane.ToggleChannelCommand.Execute(Tile(pane, "AI2")); // takes the AI2 tap back
+
+        Assert.Empty(host.Log);
+        Assert.False(Tile(pane, "AI2").IsActive);
+        apply();
+
+        Assert.Equal(new[] { "stop", "apply 0->1", "start" }, host.Log);
+        Assert.Equal(new[] { "AI1" }, AddedNames);
+    }
+
     [Fact]
     public void Select_all_and_clear_all_during_a_preview_start_wait_too()
     {

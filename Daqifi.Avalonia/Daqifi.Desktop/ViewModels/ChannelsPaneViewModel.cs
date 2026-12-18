@@ -612,11 +612,13 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
     /// <summary>
     /// Toggles <paramref name="tiles"/>: now, or, while the phone starts a live preview, when the
     /// start ends (#1168). A queued tap shows on its tile at once, and a second tap on the same tile
-    /// takes the first one back.
+    /// takes the first one back. A tap that comes after the start ended but before the posted
+    /// <see cref="ApplyQueuedChanges"/> runs joins the queue too: it toggles what the tile shows, and
+    /// the device does not have that state yet (review of PR #1169).
     /// </summary>
     private void ChangeSelection(IReadOnlyList<ChannelTileViewModel> tiles)
     {
-        if (!CanQueueChange)
+        if (!CanQueueChange && _queuedActive.Count == 0)
         {
             ApplyChannelChange(tiles);
             return;
