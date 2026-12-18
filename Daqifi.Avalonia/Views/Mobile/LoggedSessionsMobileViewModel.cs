@@ -15,6 +15,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Daqifi.Avalonia.Services;
 using Daqifi.Desktop.Common.Loggers;
+using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Exporter;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels;
@@ -761,6 +762,11 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         var model = factory.CreateMainPlotModel();
         var legend = new List<ViewerChannel>();
         var recorded = repo.LoadRecordedChannels(sessionId);
+        // The tracker names the device only when the session has more than one (#1129): a phone
+        // session is nearly always one board, and "AI1 (Nyquist 1 E898)" then says nothing new. With
+        // two or more, it uses the label the desktop Logged Data pane uses (#836).
+        var oneDevice = initial.Channels.Select(c => c.DeviceSerialNo).Distinct().Count() == 1;
+        var storedLabels = oneDevice ? null : repo.LoadSessionDeviceLabels(sessionId);
         var analogUnit = session.AnalogValuesAreRawCounts ? DatabaseLogger.RAW_COUNTS_STATS_UNIT : null;
         var unknownAnalogUnit = false;
         foreach (var channel in initial.Channels)
@@ -774,7 +780,11 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             // databaseLogger: null → no minimap sync (there is no minimap on mobile); the series
             // still gets the correct Analog/Digital Y axis + colour from the channel.
             var (series, _) = factory.CreateChannelSeries(
-                channel.ChannelName, channel.DeviceSerialNo, channel.Type, channel.Color, model, null);
+                channel.ChannelName, channel.DeviceSerialNo, channel.Type, channel.Color, model, null,
+                storedLabels?.TryGetValue(channel.DeviceSerialNo, out var stored) == true
+                    ? stored
+                    : DeviceLabels.ForStored(channel.DeviceName, channel.DeviceSerialNo));
+            if (oneDevice) { series.TrackerFormatString = PlotModelFactory.TrackerFormat(channel.ChannelName, null); }
             series.ItemsSource = gaps.Apply((channel.DeviceSerialNo, channel.ChannelName), channelPoints);
             unknownAnalogUnit |= series.YAxisKey == PlotModelFactory.ANALOG_AXIS_KEY
                 && channel.RecordedUnit(recorded, analogUnit) is null;

@@ -214,6 +214,33 @@ public sealed class DatabaseLoggerVisibleRangeStatsTests : IDisposable
         Assert.Equal(title, plot.Value.model.Axes.Single(a => a.Key == PlotModelFactory.ANALOG_AXIS_KEY).Title);
     }
 
+    /// <summary>
+    /// The phone viewer's tracker (#1129): with one device, the channel name alone (the A16 run showed
+    /// "AI1 (Device E898)"); with two, the device label the desktop pane uses (#836).
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Mobile_tracker_names_the_device_only_when_the_session_has_two(bool twoDevices)
+    {
+        SeedSession();
+        SeedSamples("AI0", count: 10, value: i => i);
+        if (twoDevices) { SeedSamples("AI1", count: 10, value: i => i, serial: "SERIAL-B"); }
+
+        var repo = new SessionDataRepository(TestDatabase.Contexts(DatabasePath), new RecordingAppLogger());
+        var viewer = new Daqifi.Avalonia.Views.Mobile.LoggedSessionsMobileViewModel(
+            () => [], action => { action(); return Task.CompletedTask; });
+        var plot = viewer.BuildSessionPlot(repo, new LoggingSession(SessionId, "Session"), CancellationToken.None);
+
+        Assert.NotNull(plot);
+        var tracker = plot.Value.model.Series.OfType<LineSeries>().Single(s => s.Title == "AI0").TrackerFormatString;
+        var expected = twoDevices
+            ? $"AI0 ({Daqifi.Desktop.Device.DeviceLabels.ForStored("Nq1", "SERIAL-A")})\n"
+            : "AI0\n";
+        Assert.StartsWith(expected, tracker);
+        Assert.DoesNotContain("Device ", tracker);
+    }
+
     private static string AnalogTitle(DatabaseLogger logger) =>
         logger.PlotModel.Axes.Single(a => a.Key == PlotModelFactory.ANALOG_AXIS_KEY).Title;
 
@@ -409,7 +436,7 @@ public sealed class DatabaseLoggerVisibleRangeStatsTests : IDisposable
 
     /// <summary>One sample per millisecond from the session origin unless explicit times are supplied.</summary>
     private void SeedSamples(string channel, int count, Func<int, double> value, ChannelType type = ChannelType.Analog,
-        Func<int, double>? atMs = null)
+        Func<int, double>? atMs = null, string serial = "SERIAL-A")
     {
         using var connection = new SqliteConnection(TestDatabase.ConnectionString(DatabasePath));
         connection.Open();
@@ -418,8 +445,9 @@ public sealed class DatabaseLoggerVisibleRangeStatsTests : IDisposable
         insert.Transaction = transaction;
         insert.CommandText =
             "INSERT INTO Samples (LoggingSessionID, ChannelName, DeviceName, DeviceSerialNo, Color, Type, Value, TimestampTicks) " +
-            "VALUES ($session, $channel, 'Nq1', 'SERIAL-A', '#FFD32F2F', $type, $value, $ticks)";
+            "VALUES ($session, $channel, 'Nq1', $serial, '#FFD32F2F', $type, $value, $ticks)";
         insert.Parameters.AddWithValue("$session", SessionId);
+        insert.Parameters.AddWithValue("$serial", serial);
         insert.Parameters.AddWithValue("$channel", channel);
         insert.Parameters.AddWithValue("$type", (int)type);
         var valueParam = insert.Parameters.Add("$value", SqliteType.Real);

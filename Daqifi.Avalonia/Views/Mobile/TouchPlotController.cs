@@ -1,11 +1,14 @@
+using System;
 using OxyPlot;
+using OxyPlot.Axes;
 
 namespace Daqifi.Avalonia.Views.Mobile;
 
 /// <summary>
 /// The plot controller for a plot that the user moves with a finger (issue #1129): a one-finger drag
 /// pans, a pinch zooms, and a touch on a line shows its value until the finger moves more than
-/// <see cref="TouchSlop"/>. The mouse, wheel and key bindings are the stock
+/// <see cref="TouchSlop"/>. A drag or a pinch cannot move the data out of view
+/// (<see cref="KeepDataInView"/>). The mouse, wheel and key bindings are the stock
 /// <see cref="PlotController"/> bindings.
 /// </summary>
 /// <remarks>
@@ -47,6 +50,37 @@ public sealed class TouchPlotController : PlotController
     /// </summary>
     internal const double TouchSlop = 10;
 
+    /// <summary>
+    /// How much empty space a drag or a pinch may show past each end of the data: this share of the
+    /// visible range, or of the data's range when that is smaller (#1129). Before, a drag could move
+    /// every line off the plot, and the recording looked empty.
+    /// </summary>
+    internal const double EmptyMarginShare = 0.1;
+
+    /// <summary>
+    /// Moves the axis' view back, with its span unchanged, so that the data stays in it: at most
+    /// <see cref="EmptyMarginShare"/> of empty space past either end of the data, and, when the view
+    /// is wider than the data, all of the data.
+    /// </summary>
+    internal static void KeepDataInView(Axis? axis)
+    {
+        if (axis is null || !axis.IsZoomEnabled) { return; }
+
+        double dataMin = axis.DataMinimum, dataMax = axis.DataMaximum;
+        double min = axis.ActualMinimum, span = axis.ActualMaximum - axis.ActualMinimum;
+        if (!double.IsFinite(dataMin) || !double.IsFinite(dataMax) || dataMax < dataMin
+            || !double.IsFinite(span) || span <= 0)
+        {
+            return;
+        }
+
+        var margin = EmptyMarginShare * Math.Min(span, dataMax - dataMin);
+        var low = dataMin - margin;
+        var high = dataMax + margin;
+        var newMin = span <= high - low ? Math.Clamp(min, low, high - span) : Math.Clamp(min, high - span, low);
+        if (newMin != min) { axis.Zoom(newMin, newMin + span); }
+    }
+
     private sealed class PanZoomTrackerManipulator : TouchTrackerManipulator
     {
         private ScreenPoint _start;
@@ -81,6 +115,8 @@ public sealed class TouchPlotController : PlotController
             }
 
             base.Delta(e);
+            KeepDataInView(XAxis);
+            KeepDataInView(YAxis);
         }
     }
 }

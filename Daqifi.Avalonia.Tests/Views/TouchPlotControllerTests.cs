@@ -21,7 +21,10 @@ public class TouchPlotControllerTests
     [Fact]
     public void A_one_finger_drag_to_the_left_shows_a_later_part_of_the_session()
     {
+        // Zoomed in first: at full range the drag may show only a small margin past the data.
         var view = new FakePlotView(new TouchPlotController());
+        var c = view.Center();
+        view.Pinch(c + new ScreenVector(-50, 0), c + new ScreenVector(50, 0), c + new ScreenVector(150, 0));
         var before = view.TimeRange();
         var from = view.Center();
         var to = from + new ScreenVector(-100, 0);
@@ -94,6 +97,43 @@ public class TouchPlotControllerTests
     }
 
     /// <summary>
+    /// The A16 run and the review of #1143: two left drags moved a 41 s session to 0:50-1:25, and the
+    /// plot was empty. The data must stay in view, at full range and zoomed in, in both directions.
+    /// </summary>
+    [Theory]
+    [InlineData(-300, 0, false)]
+    [InlineData(300, 0, false)]
+    [InlineData(-300, 0, true)]
+    [InlineData(300, 0, true)]
+    [InlineData(0, -300, false)]
+    [InlineData(0, 300, false)]
+    [InlineData(0, -300, true)]
+    public void Repeated_drags_cannot_move_the_data_out_of_view(double dx, double dy, bool zoomedIn)
+    {
+        var view = new FakePlotView(new TouchPlotController());
+        if (zoomedIn)
+        {
+            var c = view.Center();
+            view.Pinch(c + new ScreenVector(-50, -50), c + new ScreenVector(50, 50), c + new ScreenVector(150, 150));
+        }
+
+        for (var i = 0; i < 10; i++) { view.Drag(view.Center(), view.Center() + new ScreenVector(dx, dy)); }
+
+        foreach (var key in new[] { PlotModelFactory.TIME_AXIS_KEY, PlotModelFactory.ANALOG_AXIS_KEY })
+        {
+            var axis = view.ActualModel.Axes.Single(a => a.Key == key);
+            var span = axis.ActualMaximum - axis.ActualMinimum;
+            var margin = TouchPlotController.EmptyMarginShare * Math.Min(span, axis.DataMaximum - axis.DataMinimum);
+            Assert.True(axis.ActualMinimum >= axis.DataMinimum - margin - 1e-9 || axis.ActualMaximum >= axis.DataMaximum,
+                $"{key}: {axis.ActualMinimum}..{axis.ActualMaximum} shows too much before the data {axis.DataMinimum}.");
+            Assert.True(axis.ActualMaximum <= axis.DataMaximum + margin + 1e-9 || axis.ActualMinimum <= axis.DataMinimum,
+                $"{key}: {axis.ActualMinimum}..{axis.ActualMaximum} shows too much after the data {axis.DataMaximum}.");
+            Assert.True(axis.ActualMinimum < axis.DataMaximum && axis.ActualMaximum > axis.DataMinimum,
+                $"{key}: no data in view.");
+        }
+    }
+
+    /// <summary>
     /// The cause of #1129. If this fails, OxyPlot has fixed its touch binding, and
     /// <see cref="TouchPlotController"/> can go.
     /// </summary>
@@ -136,7 +176,22 @@ public class TouchPlotControllerTests
         Assert.Equal("OnSessionPlotDoubleTapped", (string?)plot.Attribute("DoubleTapped"));
         var controller = Assert.Single(plot.Elements(oxy + "PlotView.Controller"));
         Assert.Single(controller.Elements(mobile + nameof(TouchPlotController)));
+
+        // The visible way back (the A16 run could not confirm the double tap, and it is not discoverable).
+        var showAll = Assert.Single(root.Descendants(Avalonia + "Button"),
+            b => (string?)b.Attribute(x + "Name") == "ShowAllDataButton");
+        Assert.Equal("OnShowAllData", (string?)showAll.Attribute("Click"));
+        Assert.Equal("Show all data", (string?)showAll.Attribute("AutomationProperties.Name"));
+
+        // The app's tracker colours, not OxyPlot's white-on-yellow default.
+        var tracker = Assert.Single(plot.Elements(oxy + "PlotView.DefaultTrackerTemplate"))
+            .Descendants(oxy + "TrackerControl").Single();
+        Assert.Equal("{DynamicResource SurfaceActive}", (string?)tracker.Attribute("Background"));
+        Assert.Equal("{DynamicResource TextPrimary}",
+            (string?)tracker.Descendants(Avalonia + "TextBlock").Single().Attribute("Foreground"));
     }
+
+    private static readonly XNamespace Avalonia = "https://github.com/avaloniaui";
 
     private sealed class FakePlotView : IPlotView
     {
