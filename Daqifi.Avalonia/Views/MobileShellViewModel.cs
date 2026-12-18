@@ -191,6 +191,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     [NotifyPropertyChangedFor(nameof(ShowRecordStyle))]
     [NotifyPropertyChangedFor(nameof(IsDeviceSetupLockedByRun))]
     [NotifyPropertyChangedFor(nameof(ShowRecordingIndicator))]
+    [NotifyPropertyChangedFor(nameof(ShowRecordToggle))]
     private bool _isStreaming;
 
     /// <summary>
@@ -258,7 +259,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
 
     /// <summary>
     /// The user's choice to record the next stream into APP LOGS (#597). Read when the stream
-    /// starts; the switch is in the pre-stream picker, so it cannot change during a stream.
+    /// starts; the switch is in the pre-stream picker, so it cannot change during a stream. During
+    /// a stream, REC on the plot starts and stops a recording (<see cref="ToggleRecordingCommand"/>).
     /// </summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(StreamButtonText))]
@@ -273,15 +275,53 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     [NotifyPropertyChangedFor(nameof(ShowRecordStyle))]
     [NotifyPropertyChangedFor(nameof(ShowStopToChangeRateHint))]
     [NotifyPropertyChangedFor(nameof(ShowRecordingIndicator))]
+    [NotifyPropertyChangedFor(nameof(ShowRecordToggle))]
+    [NotifyPropertyChangedFor(nameof(RecordToggleName))]
     private bool _isRecording;
 
     // The recorder must be armed before starting the device, even if the device never delivers
     // a sample (#1059). Keep Stop available, but do not light REC until a usable sample arrives.
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowRecordingIndicator))]
+    [NotifyPropertyChangedFor(nameof(ShowRecordToggle))]
     private bool _isWaitingForFirstSample;
 
     public bool ShowRecordingIndicator => IsStreaming && IsRecording && !IsWaitingForFirstSample;
+
+    /// <summary>
+    /// REC on the plot (#1144): during a stream, a tap starts a recording from that moment, and a
+    /// tap during the recording ends it and keeps the stream. Hidden while a recording waits for
+    /// its first sample, as the REC badge was (#1069): it must not say REC before a sample arrives.
+    /// </summary>
+    public bool ShowRecordToggle => IsStreaming && !(IsRecording && IsWaitingForFirstSample);
+
+    /// <summary>The screen-reader name of REC, which says what a tap does.</summary>
+    public string RecordToggleName => IsRecording ? "Stop recording, keep streaming" : "Start recording";
+
+    /// <summary>
+    /// True when REC started the recording during a stream (#1144). The stream did not start for
+    /// the recording, so the stream button then says "Stop streaming": it stops the stream, and
+    /// the recording with it. A recording that started with the stream keeps "Stop recording".
+    /// </summary>
+    private bool _recordingStartedDuringStream;
+
+    /// <summary>
+    /// How long the recording has run, as HH:mm:ss beside REC (#1144). It counts from the first
+    /// sample of a recording that started with the stream, and from the tap of REC during a stream.
+    /// Empty while REC is not lit.
+    /// </summary>
+    [ObservableProperty]
+    private string _recordingElapsed = "";
+
+    /// <summary>When <see cref="RecordingElapsed"/> started to count, on <see cref="RecordingClock"/>.</summary>
+    private long? _recordingLitAt;
+
+    /// <summary>
+    /// The clock of <see cref="RecordingElapsed"/>. Monotonic. A seam only so that the tests can
+    /// move time; nothing in the app assigns it.
+    /// </summary>
+    internal TimeProvider RecordingClock { get; set; } = TimeProvider.System;
+
     private Func<bool>? _hasPublishedSample;
 
     private const string NoChannelSelected = "Select at least one channel to stream.";
@@ -365,7 +405,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// </summary>
     public string StreamButtonText => IsStartingStream || IsWaitingForChannelChange ? "Starting…"
         : IsLoggingToDevice ? "Stop logging to device"
-        : IsStreaming ? (IsRecording ? "Stop recording" : "Stop streaming")
+        : IsStreaming ? (IsRecording && !_recordingStartedDuringStream ? "Stop recording" : "Stop streaming")
         : IsLogToDeviceMode ? "Start logging to device"
         : (RecordStream ? "Start recording" : "Start streaming");
 
@@ -711,13 +751,14 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     }
 
     /// <summary>
-    /// A recording lasts as long as its stream, so ending it stops the stream. The Channels tab's
-    /// stop also ends a phone-started SD log, which locks the tab too (#628).
+    /// The Channels tab's stop ends the recording and keeps the stream, as REC does (#1144): the
+    /// tab then takes a change as a preview restart. It also ends a phone-started SD log, which
+    /// locks the tab too (#628).
     /// </summary>
     void IChannelSelectionHost.StopRecording()
     {
         if (IsLoggingToDevice && _connected is { } device) { StopDeviceLog(device); return; }
-        if (IsRecording) { StopStream(); }
+        if (IsRecording) { StopRecordingKeepStreaming(); }
     }
 
     /// <summary>
@@ -1554,11 +1595,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         // tab turned on stream, count and record too; only the analog inputs are plotted. Read from
         // the CURRENT DataChannels (immune to instance churn), and snapshotted, because Core
         // re-syncs that list from its own thread.
-        var inputs = device.DataChannels.ToList()
-            .Where(c => IsStreamedInput(c) && c.IsActive)
-            .OrderBy(c => c.Type == ChannelType.Analog ? 0 : 1)
-            .ThenBy(c => c.Index)
-            .ToList();
+        var inputs = ActiveStreamedInputs(device);
         var analog = inputs.Where(c => c.Type == ChannelType.Analog).ToList();
         if (inputs.Count == 0)
         {
@@ -1622,11 +1659,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             // Open the recording session AFTER the rate is set (the session stores it as device
             // metadata) and BEFORE the device streams, so the first sample is recorded too. This is
             // the order the desktop LOGGING toggle uses: LoggingManager.Active, then the start.
-            // A save still being confirmed from the last recording must not overwrite this one's banner.
-            _recordingGeneration++;
-            IsSavingRecording = false;
-            RecordingSaved = false;
-            RecordingOutcome = "";
+            ClearRecordingOutcome();
             if (RecordStream)
             {
                 var failure = Recorder.Start(inputs);
@@ -1635,7 +1668,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
                     AppLogger.Instance.AddBreadcrumb(
                         "logging", "Mobile recording could not start", BreadcrumbLevel.Error);
                     StopCountingSamples();
-                    Status = failure;
+                    Status = $"{failure} Nothing was streamed.";
                     EndStartRateWrite(device, rate);
                     return;
                 }
@@ -1651,6 +1684,88 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         }
 
         _ = StartDeviceAsync(device, rate, inputs.Count);
+    }
+
+    /// <summary>
+    /// The inputs a start streams, and REC records: the inputs that are active on the device,
+    /// analog first. Read from the CURRENT DataChannels, as a snapshot, because Core re-syncs that
+    /// list from its own thread.
+    /// </summary>
+    private static List<IChannel> ActiveStreamedInputs(AbstractStreamingDevice device) =>
+        device.DataChannels.ToList()
+            .Where(c => IsStreamedInput(c) && c.IsActive)
+            .OrderBy(c => c.Type == ChannelType.Analog ? 0 : 1)
+            .ThenBy(c => c.Index)
+            .ToList();
+
+    /// <summary>
+    /// Removes the last recording's banner for a new run or recording. A save still being confirmed
+    /// from the last recording must not overwrite the new one's banner.
+    /// </summary>
+    private void ClearRecordingOutcome()
+    {
+        _recordingGeneration++;
+        IsSavingRecording = false;
+        RecordingSaved = false;
+        RecordingOutcome = "";
+    }
+
+    /// <summary>
+    /// REC on the plot during a stream (#1144). Off, it starts a recording of the running stream
+    /// from this moment; on, it ends the recording and keeps the stream. The stream does not stop
+    /// or restart, so the plot and the sample count go on.
+    /// </summary>
+    /// <remarks>
+    /// The session opens through the same recorder as a recording that starts with the stream, so
+    /// it is the desktop's path too: <see cref="Daqifi.Desktop.Logger.LoggingManager.Active"/> opens
+    /// the session row now, and the manager saves only samples of frames that start after the row
+    /// exists (#1037). The row stores the rate the device streams at now, which is the rate after
+    /// the start lowered it (#980).
+    /// </remarks>
+    [RelayCommand]
+    private void ToggleRecording()
+    {
+        if (!IsStreaming || IsStartingStream || _connected is not { } device) { return; }
+        if (IsRecording)
+        {
+            AppLogger.Instance.AddBreadcrumb("ui", "Tapped REC off — the stream continues");
+            StopRecordingKeepStreaming();
+            return;
+        }
+
+        var inputs = ActiveStreamedInputs(device);
+        if (inputs.Count == 0)
+        {
+            Status = NoChannelSelected;
+            return;
+        }
+
+        AppLogger.Instance.AddBreadcrumb("ui", $"Tapped REC during the stream — {inputs.Count} channel(s)");
+        var failure = Recorder.Start(inputs);
+        if (failure != null)
+        {
+            AppLogger.Instance.AddBreadcrumb(
+                "logging", "Mobile recording could not start during the stream", BreadcrumbLevel.Error);
+            Status = $"{failure} The stream continues.";
+            return;
+        }
+
+        ClearRecordingOutcome();
+        _recordingStartedDuringStream = true;
+        // A stream that has delivered nothing yet makes the recording wait for its first sample,
+        // as a recording that starts with the stream does (#1069).
+        IsWaitingForFirstSample = _hasPublishedSample?.Invoke() != true;
+        IsRecording = true;
+        AppLogger.Instance.AddBreadcrumb("logging", "Mobile recording started during the stream");
+        Status = IsWaitingForFirstSample ? "Waiting for the first sample…" : RunStatus(device);
+    }
+
+    /// <summary>Ends the recording and keeps the stream running (#1144).</summary>
+    private void StopRecordingKeepStreaming()
+    {
+        EndRecording();
+        IsWaitingForFirstSample = false;
+        if (IsStreaming && _connected is { } device) { Status = RunStatus(device); }
     }
 
     /// <summary>
@@ -2044,9 +2159,10 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     }
 
     /// <summary>
-    /// A recording lasts exactly as long as its stream. Every path that ends a stream sets
-    /// <see cref="IsStreaming"/> false — Stop, the watchdog, a lost stream, a lost connection and
-    /// <see cref="Dispose"/> — so the session is closed here, once, rather than on each path.
+    /// A recording ends with its stream, or before it through REC (#1144). Every path that ends a
+    /// stream sets <see cref="IsStreaming"/> false — Stop, the watchdog, a lost stream, a lost
+    /// connection and <see cref="Dispose"/> — so the session is closed here, once, rather than on
+    /// each path.
     /// </summary>
     /// <remarks>
     /// A user Stop stops the device before it clears the flag, so the samples still in flight at
@@ -2087,6 +2203,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     private void EndRecording()
     {
         if (!IsRecording) { return; }
+        _recordingStartedDuringStream = false;
         IsRecording = false;
         RecordingSaved = false;
         IsSavingRecording = true;
@@ -2182,6 +2299,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             IsWaitingForFirstSample = false;
             Status = RunStatus(device);
         }
+        UpdateRecordingElapsed();
         var monitored = 0;
         foreach (var channel in device.DataChannels)
         {
@@ -2462,7 +2580,28 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
                 }
                 BackgroundActivityStatus.Publish(BackgroundActivity);
                 break;
+            case nameof(ShowRecordingIndicator):
+                UpdateRecordingElapsed();
+                break;
         }
+    }
+
+    /// <summary>
+    /// Starts <see cref="RecordingElapsed"/> when REC lights, clears it when REC goes out, and
+    /// moves it on at each poll in between. Its text changes once a second.
+    /// </summary>
+    private void UpdateRecordingElapsed()
+    {
+        if (!ShowRecordingIndicator)
+        {
+            _recordingLitAt = null;
+            RecordingElapsed = "";
+            return;
+        }
+
+        _recordingLitAt ??= RecordingClock.GetTimestamp();
+        var elapsed = RecordingClock.GetElapsedTime(_recordingLitAt.Value);
+        RecordingElapsed = $"{(int)elapsed.TotalHours:D2}:{elapsed.Minutes:D2}:{elapsed.Seconds:D2}";
     }
 
     /// <summary>

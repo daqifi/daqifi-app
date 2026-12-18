@@ -276,6 +276,39 @@
 		<Style Selector="Border.recordOutcome.saved">
 			<Setter Property="BorderBrush" Value="{DynamicResource StatusGreen}"/>
 		</Style>
+
+		<!-- REC on the plot (#1144): neutral while a tap starts a recording, red while it records.
+		     The button is 44 px high for a finger, but only the pill at its bottom is drawn, so the
+		     traces above the pill stay in view. -->
+		<Style Selector="Button.recToggle">
+			<Setter Property="MinHeight" Value="44"/>
+			<Setter Property="MinWidth" Value="44"/>
+			<Setter Property="Background" Value="{DynamicResource Surface}"/>
+			<Setter Property="BorderBrush" Value="{DynamicResource BorderBright}"/>
+			<Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
+			<Setter Property="Template">
+				<ControlTemplate>
+					<Panel Background="Transparent">
+						<Border Name="Pill" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,0,1"
+						        Background="{TemplateBinding Background}"
+						        BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1"
+						        CornerRadius="10" Padding="9,3">
+							<ContentPresenter Content="{TemplateBinding Content}" />
+						</Border>
+					</Panel>
+				</ControlTemplate>
+			</Setter>
+		</Style>
+		<Style Selector="Button.recToggle.recording">
+			<Setter Property="BorderBrush" Value="{DynamicResource StatusRed}"/>
+			<Setter Property="Foreground" Value="{DynamicResource StatusRed}"/>
+		</Style>
+		<Style Selector="Button.recToggle:pressed">
+			<Setter Property="Opacity" Value="0.7"/>
+		</Style>
+		<Style Selector="Button.recToggle:focus-visible /template/ Border#Pill">
+			<Setter Property="BorderBrush" Value="{DynamicResource TextPrimary}"/>
+		</Style>
 	</UserControl.Styles>
 
 	<Panel>
@@ -572,13 +605,16 @@
 				<views:LivePlot x:Name="Plot" IsVisible="{Binding IsStreaming}"
 				                LegendFontSize="{DynamicResource FontSizeCaption}"
 				                AxisFontSize="{DynamicResource FontSizeFootnote}" />
-				<!-- REC badge (#597), at the right of the plot's bottom strip, beside the sample
-				     count. The legend strip is along the top, and nothing covers the traces (#796). -->
-				<Border IsVisible="{Binding ShowRecordingIndicator}"
-				        HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,4,1"
-				        Background="{DynamicResource Surface}"
-				        BorderBrush="{DynamicResource StatusRed}" BorderThickness="1"
-				        CornerRadius="10" Padding="9,3">
+				<!-- REC (#597), at the right of the plot's bottom strip, beside the sample count. The
+				     legend strip is along the top, and nothing covers the traces (#796). During a stream
+				     it is a button (#1144): a tap records the running stream from that moment, and a tap
+				     during the recording ends it and keeps the stream. Red with the elapsed time while it
+				     records. -->
+				<Button Classes="recToggle" Classes.recording="{Binding ShowRecordingIndicator}"
+				        IsVisible="{Binding ShowRecordToggle}"
+				        Command="{Binding ToggleRecordingCommand}"
+				        AutomationProperties.Name="{Binding RecordToggleName}"
+				        HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,4,0">
 					<StackPanel Orientation="Horizontal" Spacing="6">
 						<!-- The dot pulses from the view's render timer, not from an animation: an infinite
 						     animation drew the whole screen on every display refresh, ~75 fps (#1017). -->
@@ -586,10 +622,13 @@
 						         Width="8" Height="8" VerticalAlignment="Center"
 						         Fill="{DynamicResource StatusRed}" />
 						<TextBlock Text="REC" VerticalAlignment="Center"
-						           FontSize="{DynamicResource FontSizeSmall}" FontWeight="Bold"
-						           Foreground="{DynamicResource StatusRed}" />
+						           FontSize="{DynamicResource FontSizeSmall}" FontWeight="Bold" />
+						<!-- Monospace digits, so the pill does not change width on each second. -->
+						<TextBlock Text="{Binding RecordingElapsed}" IsVisible="{Binding ShowRecordingIndicator}"
+						           VerticalAlignment="Center" FontFamily="{DynamicResource MonoFontFamily}"
+						           FontSize="{DynamicResource FontSizeSmall}" />
 					</StackPanel>
-				</Border>
+				</Button>
 				<!-- The footer is hidden in landscape. Keep the wait visible over the empty plot. -->
 				<Border IsVisible="{Binding IsWaitingForFirstSample}"
 				        Background="{DynamicResource SurfaceRaised}" CornerRadius="12">
