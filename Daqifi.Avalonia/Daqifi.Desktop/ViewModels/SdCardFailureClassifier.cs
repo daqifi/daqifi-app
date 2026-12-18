@@ -18,8 +18,8 @@ namespace Daqifi.Desktop.ViewModels;
 /// (an app bug) says nothing about the card, so the existing state is left alone.
 /// </param>
 /// <param name="StatusMessage">
-/// Terse description bound to <see cref="DeviceLogsViewModel.SdCardErrorMessage"/> (status line
-/// and error panel). Empty when the state itself already says everything, as for a missing card.
+/// Terse description bound to <see cref="DeviceLogsViewModel.SdCardErrorMessage"/> (the error
+/// panel; the status line says only "SD card error", #1119). Empty when the state itself already says everything, as for a missing card.
 /// </param>
 /// <param name="Guidance">
 /// The actionable sentence shown to the user: what they should do about it.

@@ -176,7 +176,7 @@
             <Setter Property="Foreground" Value="{StaticResource TextSecondary}"/>
         </Style>
         <Style Selector="TextBlock.sdStatus.sdError">
-            <Setter Property="Foreground" Value="#E05555"/>
+            <Setter Property="Foreground" Value="{StaticResource StatusRed}"/>
         </Style>
 
         <!-- DarkColumnHeader equivalent (upstream GridViewColumnHeader restyle).
@@ -450,69 +450,67 @@
 
             <!-- Empty state: device busy (streaming / SD logging). Deliberately NOT the red error
                  panel: the card is healthy and the condition clears as soon as the user stops what
-                 the device is doing (issue #146). -->
+                 the device is doing (issue #146). The same badge layout as the other states, with a
+                 way out (#1119): the button stops the run, and the stop lists the card again
+                 (NotifyStreamingStopped). It shows only while the app runs one: from idle,
+                 ToggleStream would start a stream rather than stop one. -->
             <StackPanel VerticalAlignment="Center"
                         HorizontalAlignment="Center"
                         IsVisible="{Binding HasSdCardBusy}">
-                <i:Icon Value="mdi-information-outline"
-                        FontSize="40"
-                        Foreground="{StaticResource TextSecondary}"
-                        Opacity="0.8"
-                        HorizontalAlignment="Center"
-                        Margin="0,0,0,12"/>
+                <Border Classes="emptyBadge" Margin="0,0,0,28">
+                    <i:Icon Value="mdi-information-outline"
+                            FontSize="40"
+                            Foreground="{StaticResource TextTertiary}"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center"/>
+                </Border>
                 <TextBlock Text="DEVICE BUSY"
                            AutomationProperties.AutomationId="DeviceLogsBusyTitle"
-                           FontSize="11"
-                           FontWeight="Bold"
-                           Foreground="{StaticResource TextSecondary}"
-                           HorizontalAlignment="Center"
-                           Margin="0,0,0,6"/>
+                           Classes="emptyTitle"
+                           Margin="0,0,0,10"/>
                 <TextBlock Text="{Binding SdCardErrorGuidance}"
-                           FontSize="13"
-                           FontWeight="Light"
-                           Foreground="{StaticResource TextPrimary}"
-                           HorizontalAlignment="Center"
-                           TextWrapping="Wrap"
-                           TextAlignment="Center"
-                           MaxWidth="320"
+                           Classes="emptyBody"
                            Margin="0,0,0,16"/>
+                <Button Theme="{StaticResource PillButton}"
+                        AutomationProperties.AutomationId="DeviceLogsBusyStopButton"
+                        Command="{Binding $parent[Window].((vm:DaqifiViewModel)DataContext).ToggleStreamCommand}"
+                        IsEnabled="{Binding $parent[Window].((vm:DaqifiViewModel)DataContext).CanToggleLogging}"
+                        IsVisible="{Binding $parent[Window].((vm:DaqifiViewModel)DataContext).IsLogging}"
+                        HorizontalAlignment="Center"
+                        Margin="0">
+                    <StackPanel Orientation="Horizontal">
+                        <i:Icon Value="mdi-stop"
+                                FontSize="10"
+                                Margin="0,0,5,0"
+                                VerticalAlignment="Center"/>
+                        <TextBlock Text="{Binding BusyStopLabel}"/>
+                    </StackPanel>
+                </Button>
             </StackPanel>
 
-            <!-- Empty state: SD card error -->
+            <!-- Empty state: SD card error. The same badge layout, in StatusRed. The detail shows
+                 here only; the status line above says "SD card error" without it (#1119). -->
             <StackPanel VerticalAlignment="Center"
                         HorizontalAlignment="Center"
                         IsVisible="{Binding HasSdCardError}">
-                <i:Icon Value="mdi-alert-circle-outline"
-                        FontSize="40"
-                        Foreground="#E05555"
-                        Opacity="0.8"
-                        HorizontalAlignment="Center"
-                        Margin="0,0,0,12"/>
+                <Border Classes="emptyBadge" Margin="0,0,0,28">
+                    <i:Icon Value="mdi-alert-circle-outline"
+                            FontSize="40"
+                            Foreground="{StaticResource StatusRed}"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center"/>
+                </Border>
                 <TextBlock Text="SD CARD ERROR"
                            AutomationProperties.AutomationId="DeviceLogsErrorTitle"
-                           FontSize="11"
-                           FontWeight="Bold"
-                           Foreground="#E05555"
-                           HorizontalAlignment="Center"
-                           Margin="0,0,0,6"/>
+                           Classes="emptyTitle"
+                           Foreground="{StaticResource StatusRed}"
+                           Margin="0,0,0,10"/>
                 <TextBlock Text="{Binding SdCardErrorMessage}"
-                           FontSize="12"
-                           FontFamily="Consolas"
-                           Foreground="{StaticResource TextSecondary}"
-                           HorizontalAlignment="Center"
-                           TextWrapping="Wrap"
-                           TextAlignment="Center"
-                           MaxWidth="360"
-                           Margin="0,0,0,8"
+                           Classes="emptyBody"
+                           Margin="0,0,0,6"
                            IsVisible="{Binding SdCardErrorMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
                 <TextBlock Text="{Binding SdCardErrorGuidance}"
-                           FontSize="13"
-                           FontWeight="Light"
-                           Foreground="{StaticResource TextPrimary}"
-                           HorizontalAlignment="Center"
-                           TextWrapping="Wrap"
-                           TextAlignment="Center"
-                           MaxWidth="320"
+                           Classes="emptyBody"
                            Margin="0,0,0,16"/>
                 <Button Theme="{StaticResource PillButton}"
                         Command="{Binding CopyDiagnosticInfoCommand}"
