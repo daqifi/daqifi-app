@@ -1061,6 +1061,7 @@ public class SdCardSessionImporter : ISdCardSessionImporter
 
             // Flush remaining samples
             await FlushAsync(onlyIfFull: false);
+            ListChannels(session.ID, deviceSerialNo, deviceName, channelColors.Keys);
         }
         catch (Exception ex)
         {
@@ -1090,6 +1091,7 @@ public class SdCardSessionImporter : ISdCardSessionImporter
                 LogImportFailure(ex, parseFailure,
                     $"SD card import of '{logSession.FileName}' failed after {samplesProcessed} samples; " +
                     $"session {session.ID} keeps them and is flagged as an incomplete import");
+                ListChannels(session.ID, deviceSerialNo, deviceName, channelColors.Keys);
                 FinalizeSession(
                     session, samplesProcessed, SessionStatus.ImportFailed, SessionNameFor(session, analogSource), RawCounts());
             }
@@ -1189,6 +1191,47 @@ public class SdCardSessionImporter : ISdCardSessionImporter
         context.SaveChanges();
 
         return session;
+    }
+
+    /// <summary>
+    /// Writes the session's device row with the list of the channels that the import wrote rows for
+    /// (#1158). Without a list, Logged Data finds the channels of a session larger than its first
+    /// batch with a DISTINCT read of every later row, about 2 s for a 10-minute 16-channel log. A
+    /// recorded session writes its list when it starts (<c>LoggingManager</c>); an import knows its
+    /// channels only at the end.
+    /// <para>
+    /// Each channel's input is its stored name and it is not scaled, so the CSV headers and the units
+    /// are the same as for an import with no list. The rate is 0, which every reader takes as not
+    /// known: the log states its timestamp clock, not the rate it was recorded at. A failure here
+    /// costs only load time, so it is a warning and the import goes on.
+    /// </para>
+    /// </summary>
+    private void ListChannels(int sessionId, string deviceSerialNo, string deviceName, ICollection<string> channelNames)
+    {
+        // An import that wrote no row removes its session, so it needs no list.
+        if (channelNames.Count == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            using var context = _loggingContext.CreateDbContext();
+            context.SessionDeviceMetadata.Add(new SessionDeviceMetadata
+            {
+                LoggingSessionID = sessionId,
+                DeviceSerialNo = deviceSerialNo,
+                DeviceName = deviceName,
+                SamplingFrequencyHz = 0,
+                Channels = SessionDeviceMetadata.SerializeChannels(
+                    channelNames.Select(name => new RecordedChannel(name, name, Scaled: false)))
+            });
+            context.SaveChanges();
+        }
+        catch (Exception ex)
+        {
+            _logger.Warning($"Could not store the channel list of imported session {sessionId}: {ex.Message}");
+        }
     }
 
     /// <summary>

@@ -308,7 +308,7 @@ public sealed class SessionDataRepository
     /// <para>
     /// The candidates are the channels the session lists (<see cref="SessionDeviceMetadata.Channels"/>,
     /// written since #805; the channel selection is locked while a session records, so the list is
-    /// complete), or for an older session or an import, the distinct channels of the rows after the
+    /// complete), or for an older session or an import made before #1158, the distinct channels of the rows after the
     /// batch. Each candidate the batch missed is then looked for newest row first, off the composite
     /// index: a channel that runs to the end of the session, as a late second device does, is found at
     /// once, and the look-ups together never walk the session more than once. A listed channel with no
@@ -326,7 +326,7 @@ public sealed class SessionDataRepository
         // session start wrote them, which writes a row for every device that records
         // (SessionDeviceMetadata.ListsEveryDevice), and when they name the device of every channel in
         // the batch. An earlier build wrote no row for a device with a blank serial, so its lists can
-        // leave out a whole board (#938 review). Otherwise, and for an older session or an import,
+        // leave out a whole board (#938 review). Otherwise, and for an older session or an import made before #1158,
         // the candidates are the distinct channels of the rows from the batch end on. No index covers
         // the channel columns, so that reads each of those rows; asking for the key only keeps it to
         // about 0.15 s per million rows (grouping with the type and colour as well took five times as
