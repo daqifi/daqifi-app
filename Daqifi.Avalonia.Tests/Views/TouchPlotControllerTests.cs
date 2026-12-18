@@ -216,11 +216,16 @@ public class TouchPlotControllerTests
         var controller = Assert.Single(plot.Elements(oxy + "PlotView.Controller"));
         Assert.Single(controller.Elements(mobile + nameof(TouchPlotController)));
 
-        // The visible way back (the A16 run could not confirm the double tap, and it is not discoverable).
-        var showAll = Assert.Single(root.Descendants(Avalonia + "Button"),
-            b => (string?)b.Attribute(x + "Name") == "ShowAllDataButton");
-        Assert.Equal("OnShowAllData", (string?)showAll.Attribute("Click"));
-        Assert.Equal("Show all data", (string?)showAll.Attribute("AutomationProperties.Name"));
+        // The visible way back (the double tap is not discoverable). Its caption must not be the
+        // legend's "Show all" / "Hide all" (#1137), which shows hidden channels and keeps the zoom.
+        var reset = Assert.Single(root.Descendants(Avalonia + "Button"),
+            b => (string?)b.Attribute(x + "Name") == "ResetZoomButton");
+        Assert.Equal("OnResetZoom", (string?)reset.Attribute("Click"));
+        Assert.Equal("Reset zoom", (string?)reset.Attribute("Content"));
+        Assert.Equal("Reset zoom", (string?)reset.Attribute("AutomationProperties.Name"));
+        Assert.Equal("Reset zoom", (string?)reset.Attribute("ToolTip.Tip"));
+        Assert.DoesNotContain(root.Descendants(Avalonia + "Button"),
+            b => (string?)b.Attribute("Content") is "Show all" or "Hide all");
 
         // The app's tracker colours, not OxyPlot's white-on-yellow default.
         var tracker = Assert.Single(plot.Elements(oxy + "PlotView.DefaultTrackerTemplate"))

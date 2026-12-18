@@ -49,6 +49,23 @@ public class DeleteSessionFailureTests
     }
 
     /// <summary>
+    /// #1138: while the delete runs, the pane names the session as the list shows it. It said
+    /// "Deleting Logging Session #0" for the session the list calls "Session 1": the ID is an
+    /// internal key from 0.
+    /// </summary>
+    [Fact]
+    public async Task DeleteSession_WhileTheDeleteRuns_NamesTheSessionAsTheListShowsIt()
+    {
+        var session = new LoggingSession(0, "Session 1");
+        var host = new RecordingHost(session);
+
+        await NewListViewModel(host).DeleteSessionAsync(session);
+
+        Assert.Equal("Deleting Session 1...", host.BusyReasonDuringDelete);
+        Assert.Empty(host.LoggingSessions);
+    }
+
+    /// <summary>
     /// The convention's other half, taken verbatim from <c>DeleteAllSessionsAsync</c>: the dialog is
     /// held over the busy flag's <c>finally</c>, so the pane has stopped saying it is deleting before
     /// the message appears. A modal shown from behind the spinner leaves the spinner up underneath it.
@@ -241,6 +258,9 @@ public class DeleteSessionFailureTests
 
         internal int DeleteAttempts { get; private set; }
 
+        /// <summary>What the pane said while the database delete ran.</summary>
+        internal string? BusyReasonDuringDelete { get; private set; }
+
         internal int NotifyCount { get; private set; }
 
         public ObservableCollection<LoggingSession> LoggingSessions { get; }
@@ -268,6 +288,7 @@ public class DeleteSessionFailureTests
         public void DeleteSessionFromDatabase(LoggingSession session)
         {
             DeleteAttempts++;
+            BusyReasonDuringDelete = _isBusy ? _busyReason : null;
             if (DeleteFailure is { } failure)
             {
                 throw failure;

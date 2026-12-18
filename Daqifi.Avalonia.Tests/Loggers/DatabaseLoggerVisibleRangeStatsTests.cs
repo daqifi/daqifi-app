@@ -211,12 +211,15 @@ public sealed class DatabaseLoggerVisibleRangeStatsTests : IDisposable
 
         Assert.NotNull(plot);
         Assert.Equal(mixed ? 2 : 1, plot.Value.channels.Count);
+        // Each chip controls its own plotted trace (#1137).
+        Assert.Equal(plot.Value.model.Series, plot.Value.channels.Select(c => c.ActualSeries));
         Assert.Equal(title, plot.Value.model.Axes.Single(a => a.Key == PlotModelFactory.ANALOG_AXIS_KEY).Title);
     }
 
     /// <summary>
     /// The phone viewer's tracker (#1129): with one device, the channel name alone (the A16 run showed
-    /// "AI1 (Device E898)"); with two, the device label the desktop pane uses (#836).
+    /// "AI1 (Device E898)"); with two, the device label the desktop pane uses (#836). A legend chip
+    /// (#1137) still hides its own trace, and the other trace keeps its tracker text.
     /// </summary>
     [Theory]
     [InlineData(false)]
@@ -239,6 +242,17 @@ public sealed class DatabaseLoggerVisibleRangeStatsTests : IDisposable
             : "AI0\n";
         Assert.StartsWith(expected, tracker);
         Assert.DoesNotContain("Device ", tracker);
+
+        if (!twoDevices) { return; }
+        viewer.SessionPlotModel = plot.Value.model;
+        foreach (var chip in plot.Value.channels) { viewer.ViewerChannels.Add(chip); }
+        var ai1 = viewer.ViewerChannels.Single(c => c.ChannelName == "AI1");
+        viewer.ToggleViewerChannelCommand.Execute(ai1);
+
+        Assert.False(ai1.ActualSeries.IsVisible);
+        var ai0 = viewer.ViewerChannels.Single(c => c.ChannelName == "AI0").ActualSeries;
+        Assert.True(ai0.IsVisible);
+        Assert.StartsWith(expected, ((LineSeries)ai0).TrackerFormatString);
     }
 
     private static string AnalogTitle(DatabaseLogger logger) =>

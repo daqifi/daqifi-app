@@ -32,6 +32,15 @@ internal static class SerialPortHolderCheck
     /// <summary>How long <c>lsof</c> may run. It takes about 0.2 s on a Mac.</summary>
     private const int LsofTimeoutMs = 2000;
 
+    private static readonly Lazy<string> OwnProcessNameValue = new(static () =>
+    {
+        using var own = Process.GetCurrentProcess();
+        return own.ProcessName;
+    });
+
+    /// <summary>The process name of this app. A holder with this name is another DAQiFi window.</summary>
+    internal static string OwnProcessName => OwnProcessNameValue.Value;
+
     private static readonly string[] LsofPaths = ["/usr/sbin/lsof", "/usr/bin/lsof", "/sbin/lsof", "/bin/lsof"];
 
     /// <summary>
@@ -88,28 +97,57 @@ internal static class SerialPortHolderCheck
     /// <summary>
     /// A hint for the USB tab of the connection dialog while its search finds no device: the first
     /// port that the pass did not probe because another program has it open, and that program
-    /// (#885). Null when there is none, and when the holders are not known (on Windows the failed
-    /// open does not name them).
+    /// (#885). Null when there is none.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// Core does not open a port that another program has open, so the device on it is not found.
     /// Without this hint, the tab shows "Scanning…" and nothing else.
+    /// </para>
+    /// <para>
+    /// On Windows the failed open does not name the holders, so Core reports the port with none.
+    /// The hint then names only the port (#1145). It also names another DAQiFi window when one is
+    /// open, because a second window is the most likely holder. A port whose holders are known is
+    /// named first, because its hint is more specific.
+    /// </para>
     /// </remarks>
     /// <param name="busyPorts">The busy ports of the pass (<see cref="DiscoveryPassReport.BusyPorts"/>).</param>
     /// <param name="ownProcessId">This process. A port it has open itself gives no hint.</param>
-    internal static string? DescribeBusyPorts(IReadOnlyList<BusySerialPort> busyPorts, int ownProcessId)
+    /// <param name="ownPorts">
+    /// The ports of the devices that this app has connected. They give no hint: when the holders are
+    /// not known, the process ID cannot show that the holder is this app.
+    /// </param>
+    /// <param name="ownProcessName">The process name of this app, to recognize another DAQiFi window.</param>
+    /// <param name="anotherWindowIsOpen">True when another DAQiFi window is open (<see cref="IsAnotherWindowOpen"/>).</param>
+    internal static string? DescribeBusyPorts(
+        IReadOnlyList<BusySerialPort> busyPorts,
+        int ownProcessId,
+        IReadOnlyCollection<string>? ownPorts = null,
+        string? ownProcessName = null,
+        bool anotherWindowIsOpen = false)
     {
-        foreach (var port in busyPorts)
+        var otherPorts = busyPorts
+            .Where(port => ownPorts is null || !ownPorts.Contains(port.PortName, StringComparer.OrdinalIgnoreCase))
+            .ToList();
+
+        foreach (var port in otherPorts)
         {
             var holders = OtherHolderNames(port.Holders, ownProcessId);
             if (holders.Count > 0)
             {
-                return $"{HaveOpen(holders, port.PortName)} " +
-                       $"If your DAQiFi device is on this port, close {JoinNames(holders)} to find the device.";
+                return $"{HaveOpen(holders, port.PortName, ownProcessName)} " +
+                       $"If your DAQiFi device is on this port, close {CloseNames(holders, ownProcessName)} to find the device.";
             }
         }
 
-        return null;
+        var unnamed = otherPorts.FirstOrDefault(port => port.Holders.Count == 0);
+        if (unnamed is null) { return null; }
+
+        return anotherWindowIsOpen
+            ? $"Another DAQiFi window or another program has {unnamed.PortName} open. " +
+              "If your DAQiFi device is on this port, close the other window or program to find the device."
+            : $"Another program has {unnamed.PortName} open. " +
+              "If your DAQiFi device is on this port, close that program to find the device.";
     }
 
     /// <summary>
@@ -120,21 +158,66 @@ internal static class SerialPortHolderCheck
     /// <param name="portName">The port of the row.</param>
     /// <param name="busyPorts">The busy ports of the pass (<see cref="DiscoveryPassReport.BusyPorts"/>).</param>
     /// <param name="ownProcessId">This process. A device it has connected gives no hint.</param>
+    /// <param name="ownProcessName">The process name of this app, to recognize another DAQiFi window.</param>
     internal static string? DescribeListedPortHolders(
         string portName,
         IReadOnlyList<BusySerialPort> busyPorts,
-        int ownProcessId)
+        int ownProcessId,
+        string? ownProcessName = null)
     {
         var port = busyPorts.FirstOrDefault(p => string.Equals(p.PortName, portName, StringComparison.OrdinalIgnoreCase));
         IReadOnlyList<string> holders = port is null ? [] : OtherHolderNames(port.Holders, ownProcessId);
         return holders.Count > 0
-            ? $"{HaveOpen(holders, portName)} Close {JoinNames(holders)}, then connect."
+            ? $"{HaveOpen(holders, portName, ownProcessName)} Close {CloseNames(holders, ownProcessName)}, then connect."
             : null;
     }
 
-    /// <summary>"cat has /dev/cu.usbmodem1101 open.", "cat and screen have … open."</summary>
-    private static string HaveOpen(IReadOnlyList<string> holders, string portName) =>
-        $"{JoinNames(holders)} {(holders.Count == 1 ? "has" : "have")} {portName} open.";
+    /// <summary>
+    /// True when another process of this app is running: another DAQiFi window. False when the
+    /// check fails.
+    /// </summary>
+    /// <remarks>Lists the processes of the machine, so do not call this on the UI thread.</remarks>
+    internal static bool IsAnotherWindowOpen()
+    {
+        try
+        {
+            using var own = Process.GetCurrentProcess();
+            var same = Process.GetProcessesByName(own.ProcessName);
+            try
+            {
+                return same.Any(process => process.Id != own.Id);
+            }
+            finally
+            {
+                foreach (var process in same) { process.Dispose(); }
+            }
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// "cat has /dev/cu.usbmodem1101 open.", "cat and screen have … open.", and "Another DAQiFi
+    /// window has … open." when the holder is another process of this app.
+    /// </summary>
+    private static string HaveOpen(IReadOnlyList<string> holders, string portName, string? ownProcessName)
+    {
+        const string anotherWindow = "another DAQiFi window";
+        var names = JoinNames(holders.Select(name => IsThisApp(name, ownProcessName) ? anotherWindow : name).ToList());
+        // A program name keeps its own case ("cat"), but the sentence must not start with "another".
+        if (names.StartsWith(anotherWindow, StringComparison.Ordinal)) { names = "A" + names[1..]; }
+        return $"{names} {(holders.Count == 1 ? "has" : "have")} {portName} open.";
+    }
+
+    /// <summary>The holders as the object of "close": "cat", "the other DAQiFi window".</summary>
+    private static string CloseNames(IReadOnlyList<string> holders, string? ownProcessName) =>
+        JoinNames(holders.Select(name => IsThisApp(name, ownProcessName) ? "the other DAQiFi window" : name).ToList());
+
+    private static bool IsThisApp(string processName, string? ownProcessName) =>
+        !string.IsNullOrEmpty(ownProcessName) &&
+        string.Equals(processName, ownProcessName, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>"cat", "cat and screen", "cat, screen and minicom".</summary>
     internal static string JoinNames(IReadOnlyList<string> names) => names.Count switch

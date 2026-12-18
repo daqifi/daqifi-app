@@ -664,7 +664,10 @@
                             IsChecked="{Binding SelectedChannel.IsScalingActive}"
                             VerticalAlignment="Center" />
             </Grid>
-            <Border Background="{DynamicResource Surface}"
+            <!-- drawerTextField gives the box its disabled look while SCALING is off
+                 (Components.axaml, #1151). -->
+            <Border Classes="drawerTextField"
+                    Background="{DynamicResource Surface}"
                     BorderBrush="{DynamicResource BorderDim}"
                     BorderThickness="1"
                     CornerRadius="8"

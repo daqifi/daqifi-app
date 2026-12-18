@@ -840,13 +840,13 @@ internal static partial class AvaloniaCapture
         var model = factory.CreateMainPlotModel();
         for (var c = 0; c < colors.Length; c++)
         {
-            var (series, _) = factory.CreateChannelSeries(
+            var (series, legendItem) = factory.CreateChannelSeries(
                 $"AI{c}", "0", Daqifi.Core.Channel.ChannelType.Analog, colors[c], model, null);
             series.ItemsSource = Enumerable.Range(0, 200)
                 .Select(i => new OxyPlot.DataPoint(i, 0.001 * c + 0.0005 * Math.Sin(i / 10.0)))
                 .ToList();
             model.Series.Add(series);
-            vm.ViewerChannels.Add(new Daqifi.Avalonia.Views.Mobile.ViewerChannel($"AI{c}", colors[c]));
+            vm.ViewerChannels.Add(legendItem);
         }
 
         var results = new List<string>();
@@ -973,10 +973,15 @@ internal static partial class AvaloniaCapture
         var shell = mobile.FindControl<MobileShellView>("StreamView");
         var notice = shell?.FindControl<TextBlock>("RateNoticeText");
         var plot = shell?.FindControl<LivePlot>("Plot");
-        if (shell?.DataContext is not MobileShellViewModel vm || notice is null || plot is null)
+        var recBadge = shell?.FindControl<Border>("RecBadge");
+        var status = shell?.GetVisualDescendants().OfType<TextBlock>().FirstOrDefault(t => t.Classes.Contains("status"));
+        var redrawPlot = typeof(MobileShellView).GetMethod("RedrawPlot", BindingFlags.Instance | BindingFlags.NonPublic);
+        if (shell?.DataContext is not MobileShellViewModel vm || notice is null || plot is null || recBadge is null
+            || status is null || redrawPlot is null)
         {
             _failed = true;
-            Console.WriteLine("[FAIL] rate-notice-while-streaming: no StreamView view model, RateNoticeText or Plot");
+            Console.WriteLine("[FAIL] rate-notice-while-streaming: no StreamView view model, RateNoticeText, Plot, " +
+                              "RecBadge, status line or MobileShellView.RedrawPlot");
             return;
         }
 
@@ -999,6 +1004,16 @@ internal static partial class AvaloniaCapture
         var pickedRate = vm.SampleRate;
         showRateOnPicker.Invoke(vm, [10000]);
         vm.RateNotice = $"{ratePart} by these channels.";
+        // And a silent stream (#1152): the no-data warning is on the status line in portrait. In
+        // landscape, where the status line is hidden while streaming, the plot draws it in its
+        // bottom strip in place of the sample count, ending before REC (reviews of PR #1162).
+        const string stallWarning = "No data from Nyquist 1 E898 for 6 s. Check the WiFi connection.";
+        var savedStatus = vm.Status;
+        vm.StallWarning = stallWarning;
+        vm.Status = stallWarning;
+        // A long sample count: a notice drawn beside it would cover it.
+        var totalSamples = typeof(MobileShellViewModel).GetField("_totalSamples", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        totalSamples.SetValue(vm, 9_625_280L);
         for (var channel = 0; channel < 16; channel++)
         {
             var series = new Daqifi.Avalonia.Services.ChannelSeries($"AI{channel}", 0xFF3B82F6u, 600);
@@ -1027,6 +1042,7 @@ internal static partial class AvaloniaCapture
                 FontScale.Apply(resources, textScale);
                 Resize(host, width, height);
                 Pump();
+                redrawPlot.Invoke(shell, [true]);
                 // Rendering the plot is what measures its trace area (LivePlot.TracesHeight).
                 if (plot.Bounds.Width >= 1 && plot.Bounds.Height >= 1)
                 {
@@ -1062,6 +1078,26 @@ internal static partial class AvaloniaCapture
                                $"({notice.Bounds.Height.ToString("0.#", CultureInfo.InvariantCulture)} px), " +
                                $"\"{ratePart}\" {(rateShown ? "shown" : "TRIMMED")}");
                 }
+                // The no-data warning: in the plot's strip, clear of REC, in landscape; on the status
+                // line, and not in the plot, in portrait.
+                if (width > height)
+                {
+                    var recLeft = recBadge.TranslatePoint(default, plot)?.X ?? double.NaN;
+                    var warningShown = plot.DrawnNotice == stallWarning && !status.IsEffectivelyVisible
+                                       && 6 + plot.DrawnCaptionWidth <= recLeft;
+                    allOnScreen &= warningShown;
+                    report.Add($"no-data warning {(warningShown ? "in the plot strip, clear of REC" : "NOT shown clear of REC")} " +
+                               $"(drawn={plot.DrawnNotice != null}, ends {(6 + plot.DrawnCaptionWidth).ToString("0.#", CultureInfo.InvariantCulture)}, " +
+                               $"REC at {recLeft.ToString("0.#", CultureInfo.InvariantCulture)})");
+                }
+                else
+                {
+                    var top = status.TranslatePoint(default, host)?.Y ?? double.NaN;
+                    var warningShown = plot.DrawnNotice is null && status.IsEffectivelyVisible && top + status.Bounds.Height <= height;
+                    allOnScreen &= warningShown;
+                    report.Add($"no-data warning {(warningShown ? "on the status line only" : "NOT on the status line alone")} " +
+                               $"(in plot={plot.DrawnNotice != null}, status top={top.ToString("0.#", CultureInfo.InvariantCulture)})");
+                }
                 if (!allOnScreen) { _failed = true; }
                 Console.WriteLine($"[{(allOnScreen ? "OK" : "FAIL")}]{(allOnScreen ? "  " : "")} rate-notice-while-streaming " +
                                   $"{width}x{height} @{textScale.ToString("0.0", CultureInfo.InvariantCulture)}x: " +
@@ -1077,6 +1113,9 @@ internal static partial class AvaloniaCapture
             // Recording off first, so the stream's end does not close a recording that never opened.
             vm.Series.Clear();
             vm.RateNotice = "";
+            vm.StallWarning = "";
+            vm.Status = savedStatus;
+            totalSamples.SetValue(vm, 0L);
             showRateOnPicker.Invoke(vm, [pickedRate]);
             vm.IsRecording = false;
             vm.IsStreaming = false;

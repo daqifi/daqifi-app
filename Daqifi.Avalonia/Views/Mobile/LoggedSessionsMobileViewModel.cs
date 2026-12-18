@@ -7,8 +7,6 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia;
-using Avalonia.Media;
-using Avalonia.Media.Immutable;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -144,9 +142,22 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     /// resolves when the user taps DELETE or cancels.</summary>
     public ConfirmOverlayViewModel ConfirmOverlay { get; } = new();
 
-    /// <summary>Per-channel legend chips (name + colour swatch) for the currently-viewed session,
-    /// mirroring the desktop's custom legend (the plot's own legend stays disabled).</summary>
-    public ObservableCollection<ViewerChannel> ViewerChannels { get; } = new();
+    /// <summary>Per-channel legend chips for the currently-viewed session. They are the desktop
+    /// legend's own <see cref="LoggedSeriesLegendItem"/>s, so a tap shows or hides the channel's
+    /// trace the same way (#1137). The plot's own legend stays disabled.</summary>
+    public ObservableCollection<LoggedSeriesLegendItem> ViewerChannels { get; } = new();
+
+    /// <summary>True when the session has two or more channels, so "Hide all" / "Show all" shows.</summary>
+    public bool ViewerHasManyChannels => ViewerChannels.Count > 1;
+
+    /// <summary>True when one or more channels are hidden. The all-channels button then shows them.</summary>
+    public bool ViewerAnyChannelHidden => ViewerChannels.Any(channel => !channel.IsVisible);
+
+    /// <summary>True when the session has channels and all of them are hidden.</summary>
+    public bool ViewerAllChannelsHidden => ViewerChannels.Count > 0 && !ViewerChannels.Any(channel => channel.IsVisible);
+
+    /// <summary>The text of the all-channels button.</summary>
+    public string ViewerAllChannelsLabel => ViewerAnyChannelHidden ? "Show all" : "Hide all";
 
     /// <summary>The OxyPlot model for the viewed session, or null while loading / when it has no data.</summary>
     [ObservableProperty]
@@ -220,6 +231,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     {
         _loadSnapshot = loadSnapshot;
         _invokeOnUiAsync = invokeOnUiAsync;
+        ViewerChannels.CollectionChanged += (_, _) => OnViewerChannelVisibilityChanged();
         // Fire-and-forget: Reload hydrates off the UI thread and handles its own
         // errors, so there is nothing to await at construction.
         _ = Reload();
@@ -714,7 +726,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     /// series per channel from a session's samples, plus the matching legend chips. Runs entirely on
     /// a background thread — the OxyPlot objects are unattached POCOs until assigned to the bound
     /// property. Returns null for a session that yields no plottable channel. </summary>
-    internal (PlotModel model, List<ViewerChannel> channels)? BuildSessionPlot(
+    internal (PlotModel model, List<LoggedSeriesLegendItem> channels)? BuildSessionPlot(
         SessionDataRepository repo, LoggingSession session, CancellationToken ct)
     {
         var sessionId = session.ID;
@@ -727,7 +739,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         // The Phase-1 initial batch is capped and only covers the START of a large session, so for
         // sessions past the cap pull a uniformly-sampled full-range view instead (same two-phase
         // strategy the desktop uses). Keep the initial batch if the full-range load found nothing.
-        if (initial.TotalSampleCount > SessionDataRepository.INITIAL_LOAD_POINTS)
+        if (!initial.ReadWholeSession)
         {
             // Skip the expensive multi-query full-range load if a newer view/close already superseded us.
             ct.ThrowIfCancellationRequested();
@@ -760,7 +772,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         var gaps = LoggedPlotGaps.Find(points, repo.LoadSessionDeviceFrequency(sessionId), coverage);
         var factory = new PlotModelFactory();
         var model = factory.CreateMainPlotModel();
-        var legend = new List<ViewerChannel>();
+        var legend = new List<LoggedSeriesLegendItem>();
         var recorded = repo.LoadRecordedChannels(sessionId);
         // The tracker names the device only when the session has more than one (#1129): a phone
         // session is nearly always one board, and "AI1 (Nyquist 1 E898)" then says nothing new. With
@@ -778,8 +790,9 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             }
 
             // databaseLogger: null → no minimap sync (there is no minimap on mobile); the series
-            // still gets the correct Analog/Digital Y axis + colour from the channel.
-            var (series, _) = factory.CreateChannelSeries(
+            // still gets the correct Analog/Digital Y axis + colour from the channel. The legend
+            // item is the chip: it shows and hides this series (#1137).
+            var (series, legendItem) = factory.CreateChannelSeries(
                 channel.ChannelName, channel.DeviceSerialNo, channel.Type, channel.Color, model, null,
                 storedLabels?.TryGetValue(channel.DeviceSerialNo, out var stored) == true
                     ? stored
@@ -789,12 +802,59 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             unknownAnalogUnit |= series.YAxisKey == PlotModelFactory.ANALOG_AXIS_KEY
                 && channel.RecordedUnit(recorded, analogUnit) is null;
             model.Series.Add(series);
-            legend.Add(new ViewerChannel(channel.ChannelName, channel.Color));
+            legend.Add(legendItem);
         }
 
         PlotModelFactory.LabelAnalogAxis(model, session.AnalogValuesAreRawCounts, unknownAnalogUnit);
         PlotModelFactory.ShowDigitalAxisOnlyWhenUsed(model);
         return model.Series.Count == 0 ? null : (model, legend);
+    }
+
+    // ---- Legend chips (#1137): show and hide channels, as the desktop legend does ----
+
+    /// <summary>Shows or hides one channel's trace, as a click on a desktop legend chip does.</summary>
+    [RelayCommand]
+    private void ToggleViewerChannel(LoggedSeriesLegendItem? channel)
+    {
+        if (channel is null) { return; }
+        channel.IsVisible = !channel.IsVisible;
+        FitValueAxesToVisibleChannels();
+    }
+
+    /// <summary>
+    /// Shows all channels when one or more are hidden, else hides all. With 16 channels, "Hide all"
+    /// and then a tap on one chip shows that channel only.
+    /// </summary>
+    [RelayCommand]
+    private void ToggleAllViewerChannels()
+    {
+        var show = ViewerAnyChannelHidden;
+        foreach (var channel in ViewerChannels) { channel.IsVisible = show; }
+        FitValueAxesToVisibleChannels();
+    }
+
+    /// <summary>
+    /// Fits the value axes to the traces that show, so one channel fills the plot. OxyPlot sizes an
+    /// axis from its visible series only, but a pinch or a pan on an axis keeps that axis's range
+    /// until it is reset. The time axis keeps its zoom.
+    /// </summary>
+    private void FitValueAxesToVisibleChannels()
+    {
+        if (SessionPlotModel is { } model)
+        {
+            foreach (var axis in model.Axes.Where(axis => axis.IsVertical())) { axis.Reset(); }
+            model.InvalidatePlot(true);
+        }
+
+        OnViewerChannelVisibilityChanged();
+    }
+
+    private void OnViewerChannelVisibilityChanged()
+    {
+        OnPropertyChanged(nameof(ViewerHasManyChannels));
+        OnPropertyChanged(nameof(ViewerAnyChannelHidden));
+        OnPropertyChanged(nameof(ViewerAllChannelsHidden));
+        OnPropertyChanged(nameof(ViewerAllChannelsLabel));
     }
 
     // ---- Delete (#7 phase-2): per-session + delete-all, each behind a confirm ----
@@ -1050,29 +1110,4 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             progress, CancellationToken.None,
             sessionIndex, totalSessions);
 
-}
-
-/// <summary>A single entry in the session viewer's legend: the channel name and a colour swatch
-/// matching its plotted line. The colour string is the same one stored with the samples and used by
-/// <see cref="PlotModelFactory.CreateChannelSeries"/> (an ARGB hex like <c>#FFD32F2F</c>), so the
-/// chip and the line always agree; an unparseable value falls back to grey rather than throwing.</summary>
-public sealed class ViewerChannel
-{
-    public string Name { get; }
-
-    public IBrush Swatch { get; }
-
-    public ViewerChannel(string name, string colorHex)
-    {
-        Name = name;
-        // Use ImmutableSolidColorBrush, NOT SolidColorBrush: this runs inside BuildSessionPlot on a
-        // Task.Run background thread, and SolidColorBrush is an AvaloniaObject whose ctor calls
-        // Dispatcher.UIThread.VerifyAccess() → throws off the UI thread, which the catch would then
-        // silently mask as grey (making every legend swatch grey). ImmutableSolidColorBrush is a plain
-        // immutable IBrush with no thread affinity, so it's safe to build off-thread.
-        IBrush swatch;
-        try { swatch = new ImmutableSolidColorBrush(Color.Parse(colorHex)); }
-        catch { swatch = new ImmutableSolidColorBrush(Colors.Gray); }
-        Swatch = swatch;
-    }
 }
