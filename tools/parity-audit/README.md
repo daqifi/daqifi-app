@@ -590,6 +590,13 @@ The busy panel's STOP STREAMING button shows only while the app runs a stream, s
 runs none, does not show it. The other thirty-six hashes did not move. Three local `--determinism`
 runs agreed on all forty, and the hashes are from run 1.
 
+`dialog-firmware-uploading` and `dialog-firmware-close-refused` were re-recorded 2026-12-17
+(macOS 26.5, Apple silicon, .NET SDK 10.0.303) for #1122. The upload overlay is now the
+opaque `Surface`, so the form no longer shows through it, and the text reads `Installing
+firmware. This can take a few minutes.` and `42%`. Three `--determinism` runs agreed on all
+forty screens. The hashes are from run 1. The other thirty-eight hashes were
+unchanged from `a29e4b83`.
+
 The two mobile Logged Data screens, both desktop Logged Data sizes and the five desktop
 `devicelogs-*` captures were re-recorded 2026-12-12 (macOS 26.5, Apple silicon, .NET SDK
 10.0.303) for #1100. The tabs now read `IN THIS APP` and `DAQiFi SD CARD` on phones
