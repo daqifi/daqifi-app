@@ -491,6 +491,11 @@ public sealed class LivePlot : Control
                     }
                 }
                 ctx.DrawGeometry(null, pen, geo);
+                // An immediate render (RenderTargetBitmap.Render, as the capture harness does) draws
+                // the path inside this call, and nothing else holds the geometry. Without this line
+                // the GC can finalize its SKPath while Skia still draws it: a SIGSEGV in
+                // SkCanvas::drawPath (#1172). The compositor keeps its own reference in the app.
+                GC.KeepAlive(geo);
             }
         }
     }
