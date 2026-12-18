@@ -297,13 +297,19 @@ public sealed class ParkedChannelChangeTests
         device.AddChannels([ai0]);    // then the profile's channels
         Assert.True(ai1.IsActive, "The disable went out at once, so nothing was parked.");
 
+        // Only what the follow-ups announce counts: the immediate announcements above read AI0 ON
+        // before the disable went out (#1179 review).
+        lock (seen)
+        {
+            seen.Clear();
+        }
+
         await releaseTheDevice();
 
         // Await the follow-ups; do not spin for them (#1179, as #1170 did for the test below). Each
         // follow-up announces before it finishes, and finishes only once its command has gone out,
-        // so the last announcement is in `seen` once this returns. A spin of this pool thread can
-        // also end on the profile's own first announcement, before the disable's follow-up has
-        // announced AI0 OFF, and so assert nothing.
+        // so the last announcement is in `seen` once this returns. A spin of this pool thread could
+        // also end before the follow-ups had announced, and so assert nothing about them.
         await device.WhenChannelChangesSentAsync().WaitAsync(Patience);
         Assert.True(ai0.IsActive && !ai1.IsActive, "The profile switch never went out.");
         lock (seen)
