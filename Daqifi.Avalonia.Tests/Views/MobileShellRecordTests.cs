@@ -323,6 +323,28 @@ public sealed class MobileShellRecordTests : IDisposable
         Assert.StartsWith("The recording could not be confirmed as saved", _shell.RecordingOutcome, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// Issue #1177: a recording stop that threw put the exception's own text in the banner. The
+    /// banner says it in plain words, with the next step, and the log keeps the exception.
+    /// </summary>
+    [Fact]
+    public async Task A_save_that_throws_says_so_in_plain_words_with_a_next_step()
+    {
+        _shell.RecordStream = true;
+        StartStream();
+
+        _shell.StreamToggleCommand.Execute(null);
+        _recorder.Fail(new InvalidOperationException("internal text"));
+        await _shell.RecordingSaveTask.WaitAsync(SendTimeout);
+
+        Assert.False(_shell.RecordingSaved);
+        Assert.True(_shell.ShowRecordingWarning);
+        Assert.Equal(
+            "The recording could not be confirmed as saved: an unexpected error occurred. " +
+            "To check it, open Logged Data, IN THIS APP.",
+            _shell.RecordingOutcome);
+    }
+
     [Fact]
     public async Task A_late_confirmation_does_not_overwrite_the_next_stream()
     {
@@ -1490,6 +1512,9 @@ public sealed class MobileShellRecordTests : IDisposable
 
         /// <summary>Plays the writer finishing: the last stopped recording's outcome becomes known.</summary>
         public void Complete(RecordingResult result) => Assert.True(_pending?.TrySetResult(result));
+
+        /// <summary>Plays the writer throwing while it finishes the last stopped recording.</summary>
+        public void Fail(Exception error) => Assert.True(_pending?.TrySetException(error));
 
         public string? Start(IReadOnlyList<IChannel> channels)
         {

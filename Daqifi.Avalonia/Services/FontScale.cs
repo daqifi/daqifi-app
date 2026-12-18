@@ -95,6 +95,8 @@ public static class FontScale
         // lines: measured headless, the longest connect error takes 4 lines at 1.0 and 5 at 1.3.
         resources["MinHeightStatus"] = (scale > Min ? 5 : 4) * lineHeight;
         resources["MinHeightStatusShort"] = 3 * lineHeight;
+        // While streaming, the run status and the no-data warning, which takes two lines (#1183).
+        resources["MinHeightStatusStreaming"] = 2 * lineHeight;
     }
 
     /// <summary>

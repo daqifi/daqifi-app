@@ -139,10 +139,9 @@ public partial class MobileShellView : UserControl
         Plot.SampleCount = viewModel.TotalSamples;
         // Every sample is plotted at its device time (#799), so points are one sample apart.
         Plot.PointPeriod = viewModel.PlotPointPeriod;
-        // The no-data warning (#1152) in amber in the plot's bottom strip, in both orientations: in
-        // landscape the status line is hidden while streaming (reviews of PR #1162), and in portrait
-        // it was grey and took a second line, which made the plot shorter (#1183).
-        Plot.Notice = viewModel.StallWarning;
+        // The no-data warning (#1152) in the plot's bottom strip, in landscape only: there the
+        // status line, which says it in portrait, is hidden while streaming (reviews of PR #1162).
+        Plot.Notice = Classes.Contains("wide") ? viewModel.StallWarning : null;
         // The whole REC row: REC with its elapsed time, and the recording result beside it while a
         // landscape stream shows one (#1144). Measuring REC alone let the warning run under the result.
         Plot.CaptionEndInset = RecRow.Bounds.Width > 0 ? RecRow.Bounds.Width + RecRow.Margin.Right + 8 : 0;

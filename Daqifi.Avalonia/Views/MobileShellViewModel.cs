@@ -140,6 +140,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowChannelSelectionHint))]
+    [NotifyPropertyChangedFor(nameof(StatusIsStallWarning))]
     private string _status = "Tap Scan to find DAQiFi devices on this WiFi network.";
 
     /// <summary>
@@ -2360,7 +2361,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             { IsSaved: true } =>
                 $"{result.SessionName} saved: {result.CommittedSamples:N0} samples. To see it, open Logged Data, IN THIS APP.",
             { Problem: { } problem } =>
-                $"The recording could not be confirmed as saved: {problem}.",
+                // With the next step, as every failure on the phone (#1177).
+                $"The recording could not be confirmed as saved: {problem}. To check it, open Logged Data, IN THIS APP.",
             _ => "No samples arrived, so no session was saved.",
         };
         AppLogger.Instance.AddBreadcrumb(
@@ -2439,6 +2441,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         {
             var generation = Interlocked.Increment(ref _countingGeneration);
             var watchdog = _watchdog;
+            _stallWarningShown = false;
             StallWarning = "";
             // Every published sample goes into its channel's series, at its DEVICE time since the
             // first sample of this stream (#799). Device time, not arrival time: WiFi delivers in
@@ -2629,18 +2632,27 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
 
     /// <summary>
     /// The no-data warning while the stream is silent (#1152), for example "No data from Nyquist 1
-    /// E898 for 6 s. Check the WiFi connection."; empty otherwise. The plot's bottom strip shows it
-    /// in amber in place of the sample count, in both orientations (#1183). Not in the status line:
-    /// that is grey, and in portrait it took a second line, so the plot got shorter while the
-    /// warning showed; in landscape it is hidden while streaming (reviews of PR #1162).
+    /// E898 for 6 s. Check the WiFi connection."; empty otherwise. The status line shows it too, and
+    /// in landscape, where the status line is hidden while streaming, the plot's bottom strip shows
+    /// it in place of the sample count (reviews of PR #1162).
     /// </summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(StatusIsStallWarning))]
     private string _stallWarning = "";
 
     /// <summary>
-    /// Says that no data arrives, before the watchdog drops the connection, and clears the warning
-    /// when data comes again (#1152). The rule and the words are the desktop's
-    /// (<see cref="StreamStallWatch"/>), so both apps warn alike.
+    /// The status line says the no-data warning now, so it shows in amber, as the warning does in
+    /// landscape and on the desktop (#1183). False when a later message took the status line.
+    /// </summary>
+    public bool StatusIsStallWarning => StallWarning.Length > 0 && Status == StallWarning;
+
+    // Whether the status line shows the no-data warning now (#1152).
+    private bool _stallWarningShown;
+
+    /// <summary>
+    /// Says in the status line that no data arrives, before the watchdog drops the connection, and
+    /// puts the run status back when data comes again (#1152). The rule and the words are the
+    /// desktop's (<see cref="StreamStallWatch"/>), so both apps warn alike.
     /// </summary>
     /// <param name="silentFor">
     /// The silence in the watchdog's current window; zero when no channel is active.
@@ -2649,9 +2661,18 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     {
         if (_connected is not { } device || IsWaitingForFirstSample) { return; }
 
-        StallWarning = silentFor >= StreamStallWatch.WarnAfter(device.StreamingFrequency)
-            ? StreamStallWatch.Describe(device.ShortLabel, device.ConnectionType, silentFor)
-            : "";
+        if (silentFor >= StreamStallWatch.WarnAfter(device.StreamingFrequency))
+        {
+            StallWarning = StreamStallWatch.Describe(device.ShortLabel, device.ConnectionType, silentFor);
+            Status = StallWarning;
+            _stallWarningShown = true;
+        }
+        else if (_stallWarningShown)
+        {
+            _stallWarningShown = false;
+            StallWarning = "";
+            Status = RunStatus(device);
+        }
     }
 
     // The channels of the run on now, for the notification (#1018). Set when a stream or an SD log

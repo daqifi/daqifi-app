@@ -109,10 +109,9 @@ public sealed class MobileShellSilentStreamWatchdogTests : IDisposable
     }
 
     /// <summary>
-    /// Issue #1152: before the watchdog drops the connection, the shell says that no data arrives,
-    /// with the desktop's rule and words, and the warning clears with the data. Issue #1183: the
-    /// plot's strip shows it (<see cref="MobileShellViewModel.StallWarning"/>), and the status line
-    /// keeps the run status, so its height, and the plot's, do not change.
+    /// Issue #1152: before the watchdog drops the connection, the status line says that no data
+    /// arrives, with the desktop's rule and words, and the run status comes back with the data.
+    /// Issue #1183: the status line is amber while it says the warning, and grey again after.
     /// </summary>
     [Fact]
     public void A_stream_that_stops_shows_the_no_data_warning_before_the_trip_and_clears_when_data_resumes()
@@ -126,18 +125,22 @@ public sealed class MobileShellSilentStreamWatchdogTests : IDisposable
         Assert.StartsWith("Streaming", running, StringComparison.Ordinal);
 
         Poll(98);   // 4.95 s after the sample
-        Assert.Equal("", _shell.StallWarning);
+        Assert.Equal(running, _shell.Status);
+        Assert.False(_shell.StatusIsStallWarning);
 
         Poll(1);    // 5 s
         Assert.True(_shell.IsStreaming);
-        Assert.StartsWith("No data from ", _shell.StallWarning, StringComparison.Ordinal);
-        Assert.EndsWith(" for 5 s. Check the WiFi connection.", _shell.StallWarning, StringComparison.Ordinal);
-        Assert.Equal(running, _shell.Status);
+        Assert.StartsWith("No data from ", _shell.Status, StringComparison.Ordinal);
+        Assert.EndsWith(" for 5 s. Check the WiFi connection.", _shell.Status, StringComparison.Ordinal);
+        // The plot's badge carries it too, for landscape, where the status line is hidden.
+        Assert.Equal(_shell.Status, _shell.StallWarning);
+        Assert.True(_shell.StatusIsStallWarning);
 
         channel.ActiveSample = new DataSample { Value = 2, TimestampTicks = 2 };
         Poll(1);
         Assert.Equal(running, _shell.Status);
         Assert.Equal("", _shell.StallWarning);
+        Assert.False(_shell.StatusIsStallWarning);
         Assert.True(_shell.IsConnected);
     }
 
