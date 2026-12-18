@@ -99,7 +99,8 @@
     </Style>
 
     <!-- Legend chips (#1137). A tap shows or hides the channel, as on the desktop legend. The chip
-         is 32 high, and its button is 44 high, so the tap target meets the 44 to 48 dp minimum.
+         is 32 high, and its button is 44 high (40 in landscape, see the end of these styles), so
+         the tap target meets the 44 to 48 dp minimum.
          A hidden channel's chip dims and strikes its name, as the desktop legend does. "Hide all"
          or "Show all" goes first, on a row of its own, so the channel chips keep the full width. -->
     <Style Selector="Button.legendChip, Button.legendAll">
@@ -132,6 +133,15 @@
     <Style Selector="Button.seriesHidden TextBlock">
       <Setter Property="Opacity" Value="0.4"/>
       <Setter Property="TextDecorations" Value="Strikethrough"/>
+    </Style>
+
+    <!-- Landscape: a chip row is 40 high, not 44 (#1201). On a Galaxy A16 the viewer is 307 dp
+         high; the "Hide all" row and 6 rows of 44 need 308, so 16 channels took a fourth column,
+         and AI15 showed cut at the edge of the column. With 40, 7 rows need 280: 16 channels fit
+         in 3 columns, with 27 dp to spare. A 40 dp target is more than the 24 dp minimum of
+         WCAG 2.2 (2.5.8). Portrait keeps 44. After the chip style above, so that it wins. -->
+    <Style Selector="mobile|LoggedSessionsMobileView.wide Button.legendChip, mobile|LoggedSessionsMobileView.wide Button.legendAll">
+      <Setter Property="MinHeight" Value="40"/>
     </Style>
   </UserControl.Styles>
 
