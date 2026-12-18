@@ -114,21 +114,29 @@ public sealed class CsvExportImportTests : IDisposable
     }
 
     /// <summary>
-    /// #1071: the relative time keeps milliseconds only, so at 4 rows per millisecond the file repeats
-    /// each time four times. Every row must still be one row of the import, in the file's order.
+    /// #1071: a relative time with milliseconds only, as Daqifi.Core 2.1.0 and earlier wrote it, at
+    /// 4 rows per millisecond repeats each time four times. Every row must still be one row of the
+    /// import, in the file's order. Core 2.2.0 writes 100 ns (daqifi-core#1181), so the file is cut
+    /// back to 3 decimal places here, the form older exports on a user's disk still have.
     /// </summary>
     [Fact]
     public async Task A_relative_export_that_repeats_a_time_keeps_every_row()
     {
         var source = SeedSource(rows: 40, period: TimeSpan.TicksPerMillisecond / 4, sparse: false);
         var exported = Export(SourceId, "fast.csv", Time.Relative, 1);
+        var delimiter = File.ReadAllLines(exported)[0][CsvExportFile.RelativeTimeHeader.Length];
+        File.WriteAllLines(exported, File.ReadAllLines(exported).Select((line, i) => i == 0 ? line
+            : decimal.Parse(line[..line.IndexOf(delimiter)], CultureInfo.InvariantCulture).ToString("F3", CultureInfo.InvariantCulture)
+              + line[line.IndexOf(delimiter)..]));
         Assert.True(Cells(exported).Skip(1).Select(r => r[0]).Distinct().Count() < 40);
 
         var result = await Importer().ImportFromFileAsync(exported);
 
         Assert.True(result.SessionPersisted);
         Assert.Equal(Readings(source), Readings(result.Session.ID));
-        Assert.Equal(Cells(exported), Cells(Export(result.Session.ID, "again.csv", Time.Relative, 1)));
+        var again = Cells(Export(result.Session.ID, "again.csv", Time.Relative, 1));
+        Assert.Equal(Cells(exported).Count, again.Count);
+        Assert.Equal(Cells(exported).Select(r => r[1..]), again.Select(r => r[1..]));
     }
 
     /// <summary>With two devices each header starts with the device; each device gets its own channels.</summary>
@@ -445,7 +453,7 @@ public sealed class CsvExportImportTests : IDisposable
         if (time == Time.Relative)
         {
             var first = decimal.Parse(rows[0], CultureInfo.InvariantCulture);
-            return [.. rows.Select(t => (decimal.Parse(t, CultureInfo.InvariantCulture) - first).ToString("F3", CultureInfo.InvariantCulture))];
+            return [.. rows.Select(t => (decimal.Parse(t, CultureInfo.InvariantCulture) - first).ToString("F7", CultureInfo.InvariantCulture))];
         }
 
         var expected = new List<string>();

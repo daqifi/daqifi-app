@@ -29,6 +29,14 @@ public interface ISdCardSessionImporter
     /// <summary>
     /// Downloads an SD card log file from a connected USB device and imports it.
     /// </summary>
+    /// <param name="device">The connected device the log is on.</param>
+    /// <param name="fileName">
+    /// The log's path on the device, <see cref="Models.SdCardFile.RelativePath"/>: <c>P001/log_….bin</c>
+    /// for a log in a bucket folder, which the device does not find by its bare name (#1085). The
+    /// session is named from the file name alone.
+    /// </param>
+    /// <param name="progress">Optional import progress.</param>
+    /// <param name="ct">Cancels the import.</param>
     /// <exception cref="SdCardTransferStalledException">
     /// Thrown when the device stops sending data mid-transfer (see
     /// <see cref="SdCardSessionImporter.DOWNLOAD_STALL_TIMEOUT"/>). Core's own typed stalls — a
@@ -237,7 +245,15 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             // coefficients (daqifi-core#1088); a log that names its channels itself wins over it.
             // The channels enabled on the device now are NOT used: they can have changed since
             // the log, and a wrong guess would rename a channel and change its calibration.
-            var recordedChannels = _channelStore.Find(device.DeviceSerialNo, fileName);
+            //
+            // The record is kept by the log's file name, but two bucket folders can hold one name
+            // (#1085). When the last listing has the name in more than one folder, only a record
+            // bound to this path is used. A record that fits the log is bound to the path below, so a
+            // later log of the same name in another folder cannot take it over.
+            var leafName = Path.GetFileName(fileName);
+            var nameIsUnique = device.SdCardFiles.Count(f =>
+                string.Equals(f.FileName, leafName, StringComparison.OrdinalIgnoreCase)) <= 1;
+            var recordedChannels = _channelStore.Find(device.DeviceSerialNo, fileName, nameIsUnique);
             var feedback = new ParseFeedback();
             var parseOptions = new SdCardParseOptions
             {
@@ -279,10 +295,37 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                 logSession = await SdCardLogFile.ParseAsync(
                     fileStream, downloadResult.FileName, parseOptions with { AnalogChannelNumbers = null }, ct);
             }
+            else if (recordedChannels is not null)
+            {
+                _channelStore.Bind(device.DeviceSerialNo, fileName, recordedChannels);
+            }
+
+            // Two folders hold this name and neither record can be tied to this log (#1085, review
+            // of PR #1189). The values would be named AI0, AI1, ... and converted with the
+            // calibration of those channels, which can be another channel's, so the volts would be
+            // wrong and nothing would show it. Keep the raw counts instead, labelled as counts, and
+            // say why. Not when the log names its channels, and not when it holds every channel:
+            // then the position is the channel number.
+            var sameNameElsewhere = false;
+            if (recordedChannels is null
+                && !nameIsUnique
+                && logSession.AnalogChannelNumbers is null
+                && await AnalogWidthAsync(logSession, ct) is var observed and > 0
+                && observed != deviceConfig.AnalogPortCount)
+            {
+                _logger.Warning(
+                    $"SD card file '{fileName}' has the same name as a log in another folder, and the app " +
+                    "cannot tell which channels it recorded, so its analog values are kept as raw counts.");
+                sameNameElsewhere = true;
+                fileStream.Position = 0;
+                logSession = await SdCardLogFile.ParseAsync(
+                    fileStream, downloadResult.FileName,
+                    parseOptions with { ConfigurationOverride = deviceConfig with { FullScaleCount = 0 } }, ct);
+            }
 
             var result = await ImportSessionAsync(
                 logSession, progress, ct,
-                new ImportChannelHints(recordedChannels?.Digital, deviceConfig.AnalogPortCount), feedback);
+                new ImportChannelHints(recordedChannels?.Digital, deviceConfig.AnalogPortCount, sameNameElsewhere), feedback);
 
             _logger.Information(
                 $"Imported '{fileName}' from device {device.DeviceSerialNo}: " +
@@ -696,9 +739,10 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                 _logger.Warning(
                     $"SD card file '{logSession.FileName}' states no calibration and no connected device " +
                     "supplied one, so its analog values were stored as raw ADC counts, not volts.");
+                var countsReason = hints.SameNameInAnotherFolder ? SameNameRawCounts : CalibrationUnknownRawCounts;
                 outcomeGuidance = outcomeGuidance.Length > 0
-                    ? $"{CalibrationUnknownRawCounts} {outcomeGuidance}"
-                    : CalibrationUnknownRawCounts;
+                    ? $"{countsReason} {outcomeGuidance}"
+                    : countsReason;
             }
         }
 
@@ -715,6 +759,15 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             OutcomeGuidance = outcomeGuidance
         };
     }
+
+    /// <summary>
+    /// What the user is told when a log's values were kept as raw counts because another folder
+    /// holds a log of the same name (#1085). Not <see cref="CalibrationUnknownRawCounts"/>: this log
+    /// was read through the device that recorded it, and the reason is the name.
+    /// </summary>
+    internal const string SameNameRawCounts =
+        "Another folder on the SD card holds a log with the same name, so the app cannot tell which "
+        + "channels this log recorded. Its values are raw counts, not volts.";
 
     /// <summary>What the user is told when an import left out NaN readings but kept the rest.</summary>
     private const string NaNReadingsLeftOut =
@@ -755,9 +808,14 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
     /// <param name="DeviceAnalogPortCount">
     /// How many analog channels the connected device has, or <c>0</c> without a device.
     /// </param>
+    /// <param name="SameNameInAnotherFolder">
+    /// Another folder on the card holds a log of the same name, and the app could not tell which
+    /// channels this one recorded, so its analog values were kept as raw counts (#1085).
+    /// </param>
     internal sealed record ImportChannelHints(
         IReadOnlyList<int>? Digital = null,
-        int DeviceAnalogPortCount = 0);
+        int DeviceAnalogPortCount = 0,
+        bool SameNameInAnotherFolder = false);
 
     /// <summary>
     /// The analog channels of <paramref name="recorded"/> to give the parse, or <c>null</c> when
@@ -923,6 +981,12 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                             && analogChannels != null
                             && allValuesAreRawCodes;
 
+        // What the Sessions row says now. The row is created in volts; each batch that changes the
+        // answer writes it in the transaction that commits the batch, so a session whose import
+        // stops (a crash, or a failed final update) never shows raw counts as volts (review of
+        // PR #1189). The final update writes it again.
+        var persistedRawCounts = false;
+
         // The colour text of each channel that gets a sample, rendered once on first use.
         var channelColors = new Dictionary<string, string>();
 
@@ -963,7 +1027,9 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                 return;
             }
 
-            await FlushBatchAsync(batch, ct);
+            var rawCounts = RawCounts();
+            await FlushBatchAsync(batch, ct, rawCounts == persistedRawCounts ? null : (session.ID, rawCounts));
+            persistedRawCounts = rawCounts;
             // Only a committed row puts its channel in the list (#1158): a channel whose rows are
             // still in the buffer when an import stops has no row, and a listed channel with no row
             // makes Logged Data search the whole session for it. A colour is given when a sample is
@@ -1416,12 +1482,22 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
     }
 
     // @port: Daqifi.Desktop.Loggers.SdCardSessionImporter.FlushBatchAsync
-    private async Task FlushBatchAsync(List<DataSample> batch, CancellationToken ct)
+    /// <param name="units">
+    /// When set, the session whose <c>AnalogValuesAreRawCounts</c> is written in the same
+    /// transaction as the batch, so the batch is never committed under the wrong unit (#801).
+    /// </param>
+    private async Task FlushBatchAsync(
+        List<DataSample> batch, CancellationToken ct, (int SessionId, bool RawCounts)? units = null)
     {
         ct.ThrowIfCancellationRequested();
 
         using var context = _loggingContext.CreateDbContext();
         using var transaction = context.Database.BeginTransaction();
+        if (units is { } u)
+        {
+            context.Sessions.Where(s => s.ID == u.SessionId)
+                .ExecuteUpdate(set => set.SetProperty(s => s.AnalogValuesAreRawCounts, u.RawCounts));
+        }
         context.BulkInsert(batch);
         transaction.Commit();
     }

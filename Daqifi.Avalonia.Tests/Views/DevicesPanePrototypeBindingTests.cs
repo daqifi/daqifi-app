@@ -76,4 +76,26 @@ public class DevicesPanePrototypeBindingTests
         Assert.Equal("{Binding Shell.IsFirmwareUploading}", label.Attribute("IsVisible")?.Value);
         Assert.Equal("{Binding Shell.IsFirmwareUploading}", bar.Attribute("IsVisible")?.Value);
     }
+
+    /// <summary>
+    /// Issue #1180: with Developer tools on, an empty bar showed beside FLASH WIFI while no flash
+    /// ran. It shows only while an update runs, as the UPDATE bar does.
+    /// </summary>
+    [Fact]
+    public void The_wifi_flash_progress_shows_only_during_an_update()
+    {
+        var bar = Assert.Single(Elements(), e => e.Attribute("Value")?.Value == "{Binding Shell.UploadWiFiProgress}");
+        Assert.Equal("{Binding Shell.IsFirmwareUploading}", bar.Attribute("IsVisible")?.Value);
+    }
+
+    /// <summary>Issue #1180: after a failed update, no line in the drawer said so.</summary>
+    [Fact]
+    public void A_failed_update_shows_a_line_in_the_drawer()
+    {
+        var line = Assert.Single(Elements(),
+            e => e.Attribute("AutomationProperties.AutomationId")?.Value == "FirmwareUpdateFailed");
+        Assert.Equal("{Binding Shell.SelectedDeviceFirmwareUpdateFailed}", line.Attribute("IsVisible")?.Value);
+        Assert.Equal("TextBlock", line.Name.LocalName);
+        Assert.False(string.IsNullOrWhiteSpace(line.Attribute("Text")?.Value));
+    }
 }

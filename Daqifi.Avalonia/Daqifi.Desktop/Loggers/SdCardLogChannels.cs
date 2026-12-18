@@ -84,17 +84,25 @@ public sealed class SdCardLogChannelStore(string path)
 
     /// <summary>
     /// The channels recorded for the log <paramref name="fileName"/>, or <c>null</c> when this app
-    /// did not record it.
+    /// did not record it, or cannot tell which log a record belongs to.
     /// </summary>
     /// <param name="serial">
     /// The device the log is on. Required: two boards can give two logs the same file name, so a
     /// file name alone never identifies a log.
     /// </param>
     /// <param name="fileName">
-    /// The log's file name. A directory part is ignored, and a split part of a recorded log
-    /// (<c>log_..._0001.bin</c> of <c>log_....bin</c>) matches that log.
+    /// The log's path on the card (<c>P001/log_....bin</c> for a log in a bucket folder) or its
+    /// file name. A split part of a recorded log (<c>log_..._0001.bin</c> of <c>log_....bin</c>)
+    /// matches that log.
     /// </param>
-    public SdCardLogChannels? Find(string serial, string fileName)
+    /// <param name="nameIsUnique">
+    /// Whether no other log on the card has the same file name in another folder. A log start is
+    /// recorded by its file name only, because the firmware selects the bucket folder after the
+    /// start. When two folders hold the name, that record can belong to either log, and the wrong
+    /// one gives the values another recording's channel numbers and calibration (#1085, review of
+    /// PR #1189). Then only a record made by <see cref="Bind"/> for this exact path is used.
+    /// </param>
+    public SdCardLogChannels? Find(string serial, string fileName, bool nameIsUnique = true)
     {
         var stem = Path.GetFileNameWithoutExtension(fileName);
         if (string.IsNullOrEmpty(stem))
@@ -116,24 +124,52 @@ public sealed class SdCardLogChannelStore(string path)
             }
         }
 
-        // Newest first: a reused file name belongs to the latest log.
-        for (var i = lines.Length - 1; i >= 0; i--)
+        var folder = FolderOf(fileName);
+
+        // A record bound to this folder first, then a record by name alone when the name is unique.
+        // Newest first in each: a reused file name belongs to the latest log.
+        return Search(recorded => folder.Length > 0 && string.Equals(FolderOf(recorded), folder, StringComparison.OrdinalIgnoreCase))
+               ?? (nameIsUnique ? Search(recorded => FolderOf(recorded).Length == 0) : null);
+
+        SdCardLogChannels? Search(Func<string, bool> inScope)
         {
-            var fields = lines[i].Split('\t');
-            if (fields.Length != 4
-                || !string.Equals(fields[0], serial, StringComparison.Ordinal)
-                || !IsLogOrPart(stem, Path.GetFileNameWithoutExtension(fields[1]))
-                || !TryParse(fields[2], out var analog)
-                || !TryParse(fields[3], out var digital))
+            for (var i = lines.Length - 1; i >= 0; i--)
             {
-                continue;
+                var fields = lines[i].Split('\t');
+                if (fields.Length != 4
+                    || !string.Equals(fields[0], serial, StringComparison.Ordinal)
+                    || !inScope(fields[1])
+                    || !IsLogOrPart(stem, Path.GetFileNameWithoutExtension(fields[1]))
+                    || !TryParse(fields[2], out var analog)
+                    || !TryParse(fields[3], out var digital))
+                {
+                    continue;
+                }
+
+                return new SdCardLogChannels(analog, digital);
             }
 
-            return new SdCardLogChannels(analog, digital);
+            return null;
         }
-
-        return null;
     }
+
+    /// <summary>
+    /// Keeps <paramref name="channels"/>, found by the file name of a log, also under the log's
+    /// path <paramref name="relativePath"/>, so a later log with the same name in another folder
+    /// cannot take them over (#1085). Does nothing for a log at the top of the folder, whose path
+    /// is its name.
+    /// </summary>
+    public void Bind(string serial, string relativePath, SdCardLogChannels channels)
+    {
+        if (FolderOf(relativePath).Length > 0)
+        {
+            Record(serial, relativePath, channels);
+        }
+    }
+
+    /// <summary>The folder part of a path on the card, or empty for a bare file name.</summary>
+    private static string FolderOf(string fileName) =>
+        fileName.LastIndexOf('/') is > 0 and var slash ? fileName[..slash] : string.Empty;
 
     private string[] ReadLines() => File.Exists(path) ? File.ReadAllLines(path) : [];
 

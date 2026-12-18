@@ -37,9 +37,10 @@ public partial class SdCardSessionImporter
     /// <see cref="SessionStatus.Importing"/>, samples are committed in batches, and the end of the
     /// import makes it <see cref="SessionStatus.Complete"/>, removes it (no sample) or marks it
     /// <see cref="SessionStatus.ImportFailed"/> (a failure after the first batch).</para>
-    /// <para>Each row gets a time later than the row before it. A file can repeat a time: the relative
-    /// time keeps milliseconds only (#1071), and an averaged export can end two windows on one time
-    /// (#997). Two rows at one time would be one row in the next export, which keeps the last value
+    /// <para>Each row gets a time later than the row before it. A file written by Daqifi.Core 2.1.0 or
+    /// earlier can repeat a time: its relative time keeps milliseconds only (#1071), and its averaged
+    /// export can end two windows on one time (#997). Core 2.2.0 writes 100 ns and never splits a
+    /// timestamp over two windows (daqifi-core#1181, #1183), but those older files stay on disk. Two rows at one time would be one row in the next export, which keeps the last value
     /// of a channel at a time, so a repeated time is moved one tick (100 ns) after the row before it.
     /// Rows, values and their order stay as the file has them.</para>
     /// <para>A row with the wrong number of cells, or a time or value that does not read as a number,
