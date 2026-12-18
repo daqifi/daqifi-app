@@ -78,6 +78,7 @@ public partial class MobileMainView : UserControl
             }
         };
         UpdateOrientation();
+        ApplySafeArea();
         // Handled taps too: a tap on a button or a list row must close the keyboard as well.
         AddHandler(TappedEvent, OnTapped, RoutingStrategies.Bubble, handledEventsToo: true);
         // DEVICE LOGS with no device: its button goes to the connect controls on Live Graph (#819).
@@ -144,9 +145,11 @@ public partial class MobileMainView : UserControl
         // The on-screen keyboard (#589). Only a phone top level has an input pane.
         _inputPane = TopLevel.GetTopLevel(this)?.InputPane;
         if (_inputPane is not null) { _inputPane.StateChanged += OnInputPaneStateChanged; }
-        // Android can deliver the new IME insets after the window has already rotated.
-        _insets = OperatingSystem.IsAndroid() ? _backSource?.InsetsManager : null;
+        // The shell draws edge to edge and places the safe area itself (#1124). On Android the
+        // new IME insets can also arrive after the window has already rotated.
+        _insets = _backSource?.InsetsManager;
         if (_insets is not null) { _insets.SafeAreaChanged += OnSafeAreaChanged; }
+        ApplySafeArea();
         _activatable = Application.Current?.TryGetFeature<IActivatableLifetime>();
         if (_activatable is not null) { _activatable.Deactivated += OnAppDeactivated; }
         if (_activatable is not null) { _activatable.Activated += OnAppActivated; }
@@ -187,7 +190,29 @@ public partial class MobileMainView : UserControl
     private void OnInputPaneStateChanged(object? sender, InputPaneStateEventArgs e) =>
         ApplyKeyboardInset(e.NewState == InputPaneState.Open ? e.EndRect : default);
 
-    private void OnSafeAreaChanged(object? sender, SafeAreaChangedArgs e) => RefreshKeyboardInset();
+    private void OnSafeAreaChanged(object? sender, SafeAreaChangedArgs e)
+    {
+        ApplySafeArea();
+        RefreshKeyboardInset();
+    }
+
+    /// <summary>
+    /// Gives each screen edge's safe-area inset to the part at that edge (#1124), so the top bar,
+    /// the tab bar and the rail fill the screen to its edges and their controls stay clear of the
+    /// status bar, the Dynamic Island and the home indicator. Zero insets when there is no
+    /// top level, or no insets manager (desktop and the capture harness).
+    /// </summary>
+    private void ApplySafeArea()
+    {
+        var safe = _insets?.SafeAreaPadding ?? default;
+        TopBar.Padding = SafeAreaLayout.TopBar(safe);
+        SideNav.Padding = SafeAreaLayout.SideNav(safe);
+        BottomNav.Padding = SafeAreaLayout.BottomNav(safe);
+        ContentSlot.Margin = SafeAreaLayout.Content(safe, landscape: SideNav.IsVisible);
+        SettingsDrawer.Padding = NotificationsDrawer.Padding = SafeAreaLayout.Drawer(safe);
+        SettingsDrawer.Width = NotificationsDrawer.Width = SafeAreaLayout.DrawerWidth + safe.Right;
+        LicensesOverlay.Padding = safe;
+    }
 
     // The IME can remain open across rotation without a StateChanged event (#1052).
     // Wait for the new layout, including the switch between bottom tabs and side rail,
@@ -315,6 +340,7 @@ public partial class MobileMainView : UserControl
         var landscape = b.Width > b.Height;
         SideNav.IsVisible = landscape;
         BottomNav.IsVisible = !landscape;
+        ApplySafeArea();
     }
 
     private void ShowStream()
