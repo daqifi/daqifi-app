@@ -814,10 +814,11 @@ internal static partial class AvaloniaCapture
     // A16, iPhone Pro, iPhone Pro Max and iPad mini landscape sizes and with a short and a long
     // title, the plot must have at least 60% of the view's width, the title one line, each
     // header button a 44 x 44 target, and every chip in view with no sideways scroll. Share shows
-    // as on a phone. The last size is 800 x 360 with an Android status bar (24 dp) and a
-    // navigation bar at the right (48 dp), as the shell's safe area gives them (review of #1205):
-    // there the chips need a fourth column, which may scroll, but the plot keeps its 60%. It saves
-    // no screen.
+    // as on a phone. Three rows are measured phones, with the safe area the shell gives (review
+    // of #1205): 749 x 354 gives the viewer of the Galaxy A16 (627.6 x 307.2 dp inside its
+    // margins, where AI15 was cut with 44 dp chip rows); 800 x 360 with an Android status bar
+    // (24 dp) and a navigation bar at the right (48 dp); and the iPhone 17 Pro Max (956 x 440)
+    // with its landscape insets (62 dp at each side, 20 dp at the bottom). It saves no screen.
     private const double MinimumLandscapeSessionPlotWidthShare = 0.6;
 
     private static void CheckSessionPlotWidthInLandscape(
@@ -831,10 +832,11 @@ internal static partial class AvaloniaCapture
         var legend = list.FindControl<ScrollViewer>("ViewerLegend");
         var topBar = mobile.FindControl<Border>("TopBar");
         var slot = mobile.FindControl<Panel>("ContentSlot");
-        if (plot is null || header is null || title is null || legend is null || topBar is null || slot is null)
+        var rail = mobile.FindControl<Border>("SideNav");
+        if (plot is null || header is null || title is null || legend is null || topBar is null || slot is null || rail is null)
         {
             _failed = true;
-            Console.WriteLine($"[FAIL] {name}: no SessionPlot, ViewerHeader, viewer title, ViewerLegend, TopBar or ContentSlot");
+            Console.WriteLine($"[FAIL] {name}: no SessionPlot, ViewerHeader, viewer title, ViewerLegend, TopBar, ContentSlot or SideNav");
             return;
         }
 
@@ -848,30 +850,37 @@ internal static partial class AvaloniaCapture
         foreach (var text in new[] { "Session 2", "SD Import - log_20261217_103122.bin" })
         {
             vm.ViewerTitle = text;
-            foreach (var (width, height, bars) in new[]
-                     { (800, 360, false), (820, 360, false), (874, 402, false), (932, 430, false), (1133, 744, false), (800, 360, true) })
+            foreach (var (width, height, safe) in new (int, int, Thickness)[]
+                     {
+                         (800, 360, default), (820, 360, default), (749, 354, default), (874, 402, default),
+                         (932, 430, default), (1133, 744, default),
+                         (800, 360, new Thickness(0, 24, 48, 0)), (956, 440, new Thickness(62, 0, 62, 20)),
+                     })
             {
                 Resize(host, width, height);
-                // After the resize: the shell gives the safe area again on each size change.
-                var (topPadding, slotMargin) = (topBar.Padding, slot.Margin);
+                // After the resize: the shell gives the safe area again on each size change. The
+                // edges each part gets are the ones in SafeAreaLayout.
+                var (topPadding, railPadding, slotMargin) = (topBar.Padding, rail.Padding, slot.Margin);
+                var bars = safe != default;
                 if (bars)
                 {
-                    topBar.Padding = new Thickness(0, 24, 48, 0);
-                    slot.Margin = new Thickness(0, 0, 48, 0);
+                    topBar.Padding = new Thickness(safe.Left, safe.Top, safe.Right, 0);
+                    rail.Padding = new Thickness(safe.Left, 0, 0, safe.Bottom);
+                    slot.Margin = new Thickness(0, 0, safe.Right, safe.Bottom);
                 }
                 Pump();
                 var share = plot.Bounds.Width / list.Bounds.Width;
                 var lines = title.TextLayout.TextLines.Count;
                 var buttons = header.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible).ToList();
                 var targets = buttons.Count == 3 && buttons.All(b => b.Bounds is { Width: >= 44, Height: >= 44 });
-                // With no system bars, the 16 channels fit in the column: no chip is cut at its edge.
-                var chipsFit = bars || legend.Extent.Width <= legend.Viewport.Width + 0.5;
+                // The 16 channels fit in the column: no chip is cut at its edge.
+                var chipsFit = legend.Extent.Width <= legend.Viewport.Width + 0.5;
                 // The view rounds the layout to whole pixels, so the plot may be up to 1 dp short of 60%.
                 var plotFits = plot.Bounds.Width + 1 >= MinimumLandscapeSessionPlotWidthShare * list.Bounds.Width;
                 var fits = plotFits && lines == 1 && targets && chipsFit;
                 ok &= fits;
-                (topBar.Padding, slot.Margin) = (topPadding, slotMargin);
-                results.Add($"{width}x{height}{(bars ? " with system bars" : "")} \"{text}\": plot {share:P0}, title {lines} line(s), " +
+                (topBar.Padding, rail.Padding, slot.Margin) = (topPadding, railPadding, slotMargin);
+                results.Add($"{width}x{height}{(bars ? $" with insets {safe}" : "")} \"{text}\": plot {share:P0}, title {lines} line(s), " +
                             $"buttons {string.Join("/", buttons.Select(b => $"{b.Bounds.Width:0}x{b.Bounds.Height:0}"))}, " +
                             $"chips {legend.Extent.Width:0} in {legend.Viewport.Width:0}");
             }
@@ -881,7 +890,7 @@ internal static partial class AvaloniaCapture
         if (!ok) { _failed = true; }
         Console.WriteLine($"[{(ok ? "OK" : "FAIL")}]{(ok ? "  " : "")} {name}: {string.Join("; ", results)} " +
                           $"(expected a plot of at least {MinimumLandscapeSessionPlotWidthShare:P0} of the width, " +
-                          "a one-line title, 3 buttons of 44 x 44 or more, every chip in view without system bars)");
+                          "a one-line title, 3 buttons of 44 x 44 or more, every chip in view)");
     }
 
     // ---- Mobile: the Logged Data session plot gets most of a landscape screen (#1021) ----

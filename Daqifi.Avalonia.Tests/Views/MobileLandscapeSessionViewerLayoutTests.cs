@@ -101,6 +101,44 @@ public class MobileLandscapeSessionViewerLayoutTests
     }
 
     /// <summary>
+    /// A16 check on #1205: the landscape viewer is 307.2 dp high. With 44 dp chip rows the "Hide
+    /// all" row and 6 channel rows needed 308 dp, so AI15 went into a cut fourth column. In
+    /// landscape the rows are 40 dp, so 7 rows fit with room to spare. The portrait rows stay 44.
+    /// </summary>
+    [Fact]
+    public void A_wide_legend_fits_seven_chip_rows_in_the_A16_viewer()
+    {
+        var root = Root();
+        const string chips = "Button.legendChip, Button.legendAll";
+        var wide = Setter(root, $"{Wide}Button.legendChip, {Wide}Button.legendAll", "MinHeight");
+
+        Assert.Equal("44", Setter(root, chips, "MinHeight"));
+        Assert.Equal("40", wide);
+        Assert.True(7 * double.Parse(wide!) <= 307.2 - 20, "7 rows must fit in the A16 viewer with room to spare");
+        // The landscape style must come after the chip style, or the chip style's 44 wins.
+        var selectors = root.Descendants(Avalonia + "Style").Select(e => (string?)e.Attribute("Selector")).ToList();
+        Assert.True(selectors.IndexOf(chips) < selectors.IndexOf($"{Wide}Button.legendChip, {Wide}Button.legendAll"));
+    }
+
+    /// <summary>
+    /// Review of #1207: with the 24 dp dash swatches of #1178, 3 columns of chips were 237 dp, more
+    /// than the A16's 220 dp column. In landscape a chip has 4 dp at each side, not 8. The
+    /// capture harness checks the drawn width.
+    /// </summary>
+    [Fact]
+    public void A_wide_legend_chip_has_less_side_padding()
+    {
+        var root = Root();
+        const string chip = "Button.legendChip Border.chip, Button.legendAll Border.chip";
+        var wide = $"{Wide}Button.legendChip Border.chip, {Wide}Button.legendAll Border.chip";
+
+        Assert.Equal("8,0", Setter(root, chip, "Padding"));
+        Assert.Equal("4,0", Setter(root, wide, "Padding"));
+        var selectors = root.Descendants(Avalonia + "Style").Select(e => (string?)e.Attribute("Selector")).ToList();
+        Assert.True(selectors.IndexOf(chip) < selectors.IndexOf(wide));
+    }
+
+    /// <summary>
     /// #1201: the title is one line in landscape; a long name ends in an ellipsis. It wrapped to
     /// two lines next to the buttons.
     /// </summary>
