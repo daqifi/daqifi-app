@@ -43,17 +43,20 @@ public sealed class MobileShellFailureTextTests
     }
 
     /// <summary>
-    /// The app writes these two for a person, with the next step in them, so their words stay: an
-    /// SD card import that holds the device, and an SD operation during a stream.
+    /// The app writes these for a person, with the next step in them, so their words stay: an SD
+    /// card import that holds the device, an SD operation during a stream, and a start during an
+    /// SD operation (review of PR #1191).
     /// </summary>
     [Fact]
     public void An_exception_the_app_writes_for_a_person_keeps_its_words()
     {
         var busy = new DeviceBusyException(TimeSpan.FromSeconds(5), new OperationCanceledException(Internal));
         var blocked = new SdOperationBlockedException(SdOperationBlockedReason.Streaming);
+        var startBlocked = new CaptureStartBlockedException("Wait for the SD card operation to finish, then try again.");
 
         Assert.Equal(busy.Message, MobileShellViewModel.DescribeFailure(busy));
         Assert.Equal(blocked.Message, MobileShellViewModel.DescribeFailure(blocked));
+        Assert.Equal(startBlocked.Message, MobileShellViewModel.DescribeFailure(startBlocked));
     }
 
     /// <summary>
@@ -76,7 +79,7 @@ public sealed class MobileShellFailureTextTests
             [
                 "Status = result.Message;",                                       // MobileUsbConnector's own text
                 "Status = $\"{mismatch.Message} Scan again and select your device.\";", // WifiIdentityException
-                "return ex.Message;",                                             // DeviceBusyException, SdOperationBlockedException
+                "return ex.Message;",                                             // DeviceBusyException, SdOperationBlockedException, CaptureStartBlockedException
             ],
             reads);
     }

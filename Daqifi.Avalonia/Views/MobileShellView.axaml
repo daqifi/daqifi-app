@@ -698,12 +698,21 @@
 					</StackPanel>
 				</Button>
 				</StackPanel>
-				<!-- The footer is hidden in landscape. Keep the wait visible over the empty plot. -->
+				<!-- The footer is hidden in landscape. Keep the wait visible over the empty plot. The
+				     no-data warning shows under it in amber when the wait is long: the status line is
+				     hidden while the recording waits (review of PR #1191). -->
 				<Border IsVisible="{Binding IsWaitingForFirstSample}"
 				        Background="{DynamicResource SurfaceRaised}" CornerRadius="12">
-					<TextBlock Text="Waiting for the first sample…" TextWrapping="Wrap" TextAlignment="Center"
-					           Foreground="{DynamicResource TextPrimary}" FontSize="{DynamicResource FontSizeBody}"
-					           HorizontalAlignment="Center" VerticalAlignment="Center" />
+					<StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8" Margin="16,0">
+						<TextBlock Text="Waiting for the first sample…" TextWrapping="Wrap" TextAlignment="Center"
+						           Foreground="{DynamicResource TextPrimary}" FontSize="{DynamicResource FontSizeBody}"
+						           HorizontalAlignment="Center" />
+						<TextBlock Classes="waitingStallWarning" Text="{Binding StallWarning}"
+						           IsVisible="{Binding StallWarning, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+						           TextWrapping="Wrap" TextAlignment="Center"
+						           Foreground="{DynamicResource StatusAmber}" FontSize="{DynamicResource FontSizeLabel}"
+						           HorizontalAlignment="Center" />
+					</StackPanel>
 				</Border>
 				<Border IsVisible="{Binding !IsStreaming}"
 				        Background="{DynamicResource SurfaceRaised}"

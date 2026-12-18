@@ -163,6 +163,16 @@ public sealed class StreamStallWatchTests
     public void The_warning_names_the_device_the_time_and_what_to_check(ConnectionType type, string expected) =>
         Assert.Equal(expected, StreamStallWatch.Describe("Nq1 E898", type, TimeSpan.FromSeconds(8.7)));
 
+    /// <summary>
+    /// The phone has one device, which its device bar shows. A long name made the phone's warning a
+    /// third line (review of PR #1191), so its warning has the time and what to check only.
+    /// </summary>
+    [Theory]
+    [InlineData(ConnectionType.Wifi, "No data for 8 s. Check the WiFi connection.")]
+    [InlineData(ConnectionType.Usb, "No data for 8 s. Check the USB cable.")]
+    public void The_phone_warning_has_the_time_and_what_to_check(ConnectionType type, string expected) =>
+        Assert.Equal(expected, StreamStallWatch.DescribeOnlyDevice(type, TimeSpan.FromSeconds(8.7)));
+
     /// <summary>The real device counts every stream frame Core hands it while it streams to the app.</summary>
     [Fact]
     public void A_real_device_counts_the_stream_frames_it_receives()

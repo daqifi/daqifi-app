@@ -1012,7 +1012,8 @@ internal static partial class AvaloniaCapture
         // amber (#1183). In
         // landscape, where the status line is hidden while streaming, the plot draws it in its
         // bottom strip in place of the sample count, ending before REC (reviews of PR #1162).
-        const string stallWarning = "No data from Nyquist 1 E898 for 6 s. Check the WiFi connection.";
+        // The phone's form, without the device name (review of PR #1191).
+        const string stallWarning = "No data for 21 s. Check the WiFi connection.";
         var savedStatus = vm.Status;
         vm.StallWarning = stallWarning;
         vm.Status = stallWarning;
@@ -1130,15 +1131,43 @@ internal static partial class AvaloniaCapture
                 // With no warning, the sample count is in the strip, and it must end before the REC
                 // row too: REC with its elapsed time covered it at 1.3x text (review of PR #1156).
                 // The status line has the run status back, and the plot keeps its height (#1183).
-                var plotHeightWithWarning = plot.Bounds.Height;
-                vm.StallWarning = "";
-                vm.Status = "Recording 16 channels @ 3518 Hz";
+                // Measured with the rate notice cleared too: the notice can hold the plot at its
+                // least height, where no change shows (review of PR #1191).
+                var rateNotice = vm.RateNotice;
+                var heights = new List<string>();
+                var sameHeight = true;
+                foreach (var withRateNotice in new[] { true, false })
+                {
+                    vm.RateNotice = withRateNotice ? rateNotice : "";
+                    vm.StallWarning = stallWarning;
+                    vm.Status = stallWarning;
+                    Pump();
+                    var withWarning = plot.Bounds.Height;
+                    vm.StallWarning = "";
+                    vm.Status = "Recording 16 channels @ 3518 Hz";
+                    Pump();
+                    sameHeight &= Math.Abs(plot.Bounds.Height - withWarning) < 0.5;
+                    heights.Add($"{withWarning.ToString("0.#", CultureInfo.InvariantCulture)} / " +
+                                $"{plot.Bounds.Height.ToString("0.#", CultureInfo.InvariantCulture)} px " +
+                                (withRateNotice ? "with" : "without") + " the rate notice");
+                }
+                vm.RateNotice = rateNotice;
                 Pump();
-                var sameHeight = Math.Abs(plot.Bounds.Height - plotHeightWithWarning) < 0.5;
                 allOnScreen &= sameHeight;
                 report.Add($"plot height {(sameHeight ? "the same" : "CHANGED")} with and without the warning " +
-                           $"({plotHeightWithWarning.ToString("0.#", CultureInfo.InvariantCulture)} / " +
-                           $"{plot.Bounds.Height.ToString("0.#", CultureInfo.InvariantCulture)} px)");
+                           $"({string.Join(", ", heights)})");
+                // The portrait banner has two lines while streaming: the unconfirmed save must fit
+                // with its next step, with no ellipsis (review of PR #1191).
+                if (width < height && state.Name == "unconfirmed")
+                {
+                    var bannerText = shell.GetVisualDescendants().OfType<TextBlock>()
+                        .FirstOrDefault(t => t.Classes.Contains("recordOutcomeText"));
+                    var whole = bannerText is { IsEffectivelyVisible: true }
+                                && bannerText.TextLayout.TextLines.All(line => !line.HasCollapsed);
+                    allOnScreen &= whole;
+                    report.Add($"unconfirmed banner {(whole ? "whole" : "CUT or not shown")} " +
+                               $"({bannerText?.TextLayout.TextLines.Count ?? 0} lines)");
+                }
                 redrawPlot.Invoke(shell, [true]);
                 if (plot.Bounds.Width >= 1 && plot.Bounds.Height >= 1)
                 {
@@ -1208,6 +1237,9 @@ internal static partial class AvaloniaCapture
             $"Session 12 saved: {1_234_567:N0} samples. To see it, open Logged Data, IN THIS APP."),
         new("REC failed", Recording: false, Saving: false, Saved: false,
             "Recording could not start: the app could not write to its logged-data database. Free some storage space and try again. The stream continues."),
+        // A save that is not confirmed while the stream runs gets the short text, which must hold
+        // in the portrait banner's two lines (review of PR #1191).
+        new("unconfirmed", Recording: false, Saving: false, Saved: false, MobileShellViewModel.UnconfirmedSaveWhileStreaming),
         new("no recording", Recording: false, Saving: false, Saved: false, ""),
     ];
 

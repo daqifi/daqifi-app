@@ -130,7 +130,8 @@ public sealed class MobileShellSilentStreamWatchdogTests : IDisposable
 
         Poll(1);    // 5 s
         Assert.True(_shell.IsStreaming);
-        Assert.StartsWith("No data from ", _shell.Status, StringComparison.Ordinal);
+        // Without the device name, which the device bar shows (review of PR #1191).
+        Assert.StartsWith("No data for ", _shell.Status, StringComparison.Ordinal);
         Assert.EndsWith(" for 5 s. Check the WiFi connection.", _shell.Status, StringComparison.Ordinal);
         // The plot's badge carries it too, for landscape, where the status line is hidden.
         Assert.Equal(_shell.Status, _shell.StallWarning);

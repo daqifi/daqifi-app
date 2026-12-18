@@ -1349,7 +1349,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// Never the exception's own message for an exception it does not know: that text is written
     /// for a developer ("A task was canceled.") and gives no next step. The exceptions that the app
     /// writes for a person (<see cref="DeviceBusyException"/>,
-    /// <see cref="SdOperationBlockedException"/>) keep their message. Looks through the inner
+    /// <see cref="SdOperationBlockedException"/>, <see cref="CaptureStartBlockedException"/>) keep
+    /// their message. Looks through the inner
     /// exceptions too, as <see cref="DescribeConnectFailure"/> does.
     /// </remarks>
     internal static string DescribeFailure(Exception error)
@@ -1358,7 +1359,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         {
             switch (ex)
             {
-                case DeviceBusyException or SdOperationBlockedException:
+                case DeviceBusyException or SdOperationBlockedException or CaptureStartBlockedException:
                     return ex.Message;
                 case TimeoutException or OperationCanceledException:
                     return "The device did not answer. Make sure that it is on and in range, and try again.";
@@ -2350,6 +2351,12 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         await done.Task.ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// The recording banner when a save is not confirmed and the stream still runs (review of PR
+    /// #1191). It holds in the banner's two lines at 1.3x text, with the next step.
+    /// </summary>
+    public const string UnconfirmedSaveWhileStreaming = "The save is not confirmed. See Logged Data.";
+
     private void ShowRecordingResult(RecordingResult result)
     {
         IsSavingRecording = false;
@@ -2358,6 +2365,9 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         {
             { IsSaved: true } =>
                 $"{result.SessionName} saved: {result.CommittedSamples:N0} samples. To see it, open Logged Data, IN THIS APP.",
+            // Short while the stream runs: the banner has two lines then, and the next step was cut
+            // (review of PR #1191). The log has the problem.
+            { Problem: not null } when IsStreaming => UnconfirmedSaveWhileStreaming,
             { Problem: { } problem } =>
                 // With the next step, as every failure on the phone (#1177).
                 $"The recording could not be confirmed as saved: {problem}. To check it, open Logged Data, IN THIS APP.",
@@ -2629,10 +2639,12 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     }
 
     /// <summary>
-    /// The no-data warning while the stream is silent (#1152), for example "No data from Nyquist 1
-    /// E898 for 6 s. Check the WiFi connection."; empty otherwise. The status line shows it too, and
-    /// in landscape, where the status line is hidden while streaming, the plot's bottom strip shows
-    /// it in place of the sample count (reviews of PR #1162).
+    /// The no-data warning while the stream is silent (#1152), for example "No data for 6 s. Check
+    /// the WiFi connection."; empty otherwise. Without the device name, which the device bar shows,
+    /// so that it holds in two lines (review of PR #1191). The status line shows it too, in amber
+    /// (#1183), and in landscape, where the status line is hidden while streaming, the plot's bottom
+    /// strip shows it in place of the sample count (reviews of PR #1162). While a recording waits
+    /// for its first sample, the waiting panel over the plot shows it (review of PR #1191).
     /// </summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(StatusIsStallWarning))]
@@ -2648,27 +2660,36 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     private bool _stallWarningShown;
 
     /// <summary>
-    /// Says in the status line that no data arrives, before the watchdog drops the connection, and
-    /// puts the run status back when data comes again (#1152). The rule and the words are the
-    /// desktop's (<see cref="StreamStallWatch"/>), so both apps warn alike.
+    /// Says that no data arrives, before the watchdog drops the connection, and puts the run
+    /// status back when data comes again (#1152). The rule is the desktop's
+    /// (<see cref="StreamStallWatch"/>), so both apps warn at the same time.
     /// </summary>
+    /// <remarks>
+    /// Also while a recording waits for its first sample: at 1 or 2 Hz the watchdog waits 13 or
+    /// 23 s (#1183), and "Waiting for the first sample…" alone gave no next step for all that time
+    /// (review of PR #1191). The status line is hidden then, so only <see cref="StallWarning"/> is
+    /// set, which the waiting panel shows.
+    /// </remarks>
     /// <param name="silentFor">
     /// The silence in the watchdog's current window; zero when no channel is active.
     /// </param>
     private void ShowStallWarning(TimeSpan silentFor)
     {
-        if (_connected is not { } device || IsWaitingForFirstSample) { return; }
+        if (_connected is not { } device) { return; }
 
-        if (silentFor >= StreamStallWatch.WarnAfter(device.StreamingFrequency))
+        StallWarning = silentFor >= StreamStallWatch.WarnAfter(device.StreamingFrequency)
+            ? StreamStallWatch.DescribeOnlyDevice(device.ConnectionType, silentFor)
+            : "";
+        if (IsWaitingForFirstSample) { return; }
+
+        if (StallWarning.Length > 0)
         {
-            StallWarning = StreamStallWatch.Describe(device.ShortLabel, device.ConnectionType, silentFor);
             Status = StallWarning;
             _stallWarningShown = true;
         }
         else if (_stallWarningShown)
         {
             _stallWarningShown = false;
-            StallWarning = "";
             Status = RunStatus(device);
         }
     }
