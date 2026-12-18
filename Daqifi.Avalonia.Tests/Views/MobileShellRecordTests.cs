@@ -698,6 +698,10 @@ public sealed class MobileShellRecordTests : IDisposable
     [InlineData("AutomationProperties.Name=\"{Binding RecordToggleName}\"")]
     [InlineData("Classes.recording=\"{Binding ShowRecordingIndicator}\"")]
     [InlineData("Text=\"{Binding RecordingElapsed}\"")]
+    [InlineData("<Button Classes=\"plotPill outcomePill\"")]
+    [InlineData("Command=\"{Binding DismissRecordingOutcomeCommand}\"")]
+    [InlineData("<Panel Classes=\"recordOutcomeHost\">")]
+    [InlineData("<Panel Classes=\"compactOutcome\">")]
     public void The_record_controls_are_bound(string binding) =>
         BindingFacts.AssertBinds("Daqifi.Avalonia/Views/MobileShellView.axaml", binding);
 
@@ -1126,6 +1130,94 @@ public sealed class MobileShellRecordTests : IDisposable
         Assert.Equal(0, _recorder.Stops);
         Assert.DoesNotContain("SYSTem:StopStreamData", _transport.SentText, StringComparison.Ordinal);
         Assert.Equal("Start recording", _shell.RecordToggleName);
+        // In the result banner too, which a landscape stream shows beside REC; the status does not show there.
+        Assert.Equal("Recording could not start. The stream continues.", _shell.RecordingOutcome);
+        Assert.True(_shell.ShowRecordingWarning);
+    }
+
+    /// <summary>
+    /// Review of PR #1156: a failed REC replaces the last recording's result, and that result's late
+    /// confirmation does not cover the failure.
+    /// </summary>
+    [Fact]
+    public async Task A_failed_REC_replaces_the_last_result_and_a_late_save_does_not_cover_it()
+    {
+        StartStream();
+        PublishStreamSample();
+        _shell.ToggleRecordingCommand.Execute(null);
+        _shell.ToggleRecordingCommand.Execute(null);
+        Assert.Equal("Saving the recording…", _shell.RecordingOutcome);
+        _recorder.StartFailure = "Recording could not start.";
+
+        _shell.ToggleRecordingCommand.Execute(null);
+        _recorder.Complete(new RecordingResult("Session 3", 2_000, null));
+        await _shell.RecordingSaveTask.WaitAsync(SendTimeout);
+
+        Assert.Equal("Recording could not start. The stream continues.", _shell.RecordingOutcome);
+        Assert.True(_shell.ShowRecordingWarning);
+        Assert.True(_shell.IsStreaming);
+    }
+
+    /// <summary>
+    /// Review of PR #1156: with the Record switch on, REC off and then a rate pick restarted the
+    /// stream as a new recording, because the restart read the switch. A restart for a change is a
+    /// preview: it records nothing.
+    /// </summary>
+    [Fact]
+    public void A_rate_pick_after_REC_off_restarts_the_stream_without_a_recording()
+    {
+        _shell.RecordStream = true;
+        StartStream();
+        PublishFirstSample();
+        _shell.ToggleRecordingCommand.Execute(null);
+
+        _shell.SampleRate = 50;
+
+        Assert.True(_shell.IsStreaming, $"The stream did not start again ({_shell.Status}).");
+        Assert.False(_shell.IsRecording);
+        Assert.Equal(1, _recorder.Starts);
+        Assert.True(_transport.WaitForSentText("SYSTem:StartStreamData 50", SendTimeout));
+        Assert.True(((Daqifi.Desktop.ViewModels.IChannelSelectionHost)_shell).IsPreviewRunning);
+    }
+
+    /// <summary>The same for a channel change after the Channels tab stop (review of PR #1156).</summary>
+    [Fact]
+    public void A_channel_change_after_the_Channels_tab_stop_restarts_the_stream_without_a_recording()
+    {
+        _shell.RecordStream = true;
+        StartStream();
+        PublishFirstSample();
+        var host = (Daqifi.Desktop.ViewModels.IChannelSelectionHost)_shell;
+        host.StopRecording();
+        var changed = false;
+
+        host.RestartPreview(() => changed = true);
+
+        Assert.True(changed);
+        Assert.True(_shell.IsStreaming, $"The stream did not start again ({_shell.Status}).");
+        Assert.False(_shell.IsRecording);
+        Assert.Equal(1, _recorder.Starts);
+        Assert.Equal(1, Occurrences(_transport.SentText, "SYSTem:StopStreamData"));
+        Assert.Equal(1, Occurrences(_transport.SentText, "SYSTem:StartStreamData"));
+        // The switch is still on, so the next start from the stream button records again.
+        _shell.StreamToggleCommand.Execute(null);
+        StartStream();
+        Assert.True(_shell.IsRecording);
+        Assert.Equal(2, _recorder.Starts);
+    }
+
+    /// <summary>The result cannot be closed while it is saved: the result would bring it back.</summary>
+    [Fact]
+    public void The_result_cannot_be_closed_while_it_is_saved()
+    {
+        StartStream();
+        PublishStreamSample();
+        _shell.ToggleRecordingCommand.Execute(null);
+        _shell.ToggleRecordingCommand.Execute(null);
+
+        _shell.DismissRecordingOutcomeCommand.Execute(null);
+
+        Assert.Equal("Saving the recording…", _shell.RecordingOutcome);
     }
 
     /// <summary>

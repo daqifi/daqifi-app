@@ -393,8 +393,16 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// The banner's close button (#984). The banner otherwise stays until the next stream starts,
     /// above an empty plot card after a disconnect.
     /// </summary>
+    /// <remarks>
+    /// Not while the save is confirmed: the result replaces "Saving the recording…" a moment later,
+    /// and would bring a closed banner back. The banner hides its X then; the landscape pill, which
+    /// is the whole button, is a tap that does nothing.
+    /// </remarks>
     [RelayCommand]
-    private void DismissRecordingOutcome() => RecordingOutcome = "";
+    private void DismissRecordingOutcome()
+    {
+        if (!IsSavingRecording) { RecordingOutcome = ""; }
+    }
 
     /// <summary>The banner's amber state: the recording ended and nothing is confirmed saved.</summary>
     public bool ShowRecordingWarning => !RecordingSaved && !IsSavingRecording;
@@ -634,7 +642,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         }
         if (restart)
         {
-            StreamToggle();
+            RestartStreamAsPreview();
         }
     }
 
@@ -705,7 +713,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         applyChange();
         if (device.WhenChannelChangesSentAsync().IsCompleted)
         {
-            StreamToggle();
+            RestartStreamAsPreview();
             return;
         }
 
@@ -746,7 +754,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         {
             if (generation != _channelChangeWaitGeneration) { return; }
             IsWaitingForChannelChange = false;
-            if (ReferenceEquals(_connected, device) && !IsStreaming && !IsStartingStream) { StreamToggle(); }
+            if (ReferenceEquals(_connected, device) && !IsStreaming && !IsStartingStream) { RestartStreamAsPreview(); }
         });
     }
 
@@ -1553,7 +1561,21 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     }
 
     [RelayCommand(CanExecute = nameof(CanToggleStream))]
-    private void StreamToggle()
+    private void StreamToggle() => ToggleStream(RecordStream);
+
+    /// <summary>
+    /// Starts the stream again after a rate, channel or profile change stopped it (#876, #898).
+    /// Only a stream with no recording restarts, so the restart records nothing, also when the
+    /// Record switch is on: the user ended the recording with REC or the Channels tab, and a change
+    /// must not start a new one (review of PR #1156).
+    /// </summary>
+    private void RestartStreamAsPreview() => ToggleStream(record: false);
+
+    /// <summary>
+    /// The stream button: stops the run, or starts a stream that records when <paramref name="record"/>
+    /// is true.
+    /// </summary>
+    private void ToggleStream(bool record)
     {
         var device = _connected;
         // The device is still starting (#887). The button is disabled then; this also stops a
@@ -1660,7 +1682,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             // metadata) and BEFORE the device streams, so the first sample is recorded too. This is
             // the order the desktop LOGGING toggle uses: LoggingManager.Active, then the start.
             ClearRecordingOutcome();
-            if (RecordStream)
+            if (record)
             {
                 var failure = Recorder.Start(inputs);
                 if (failure != null)
@@ -1746,7 +1768,11 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         {
             AppLogger.Instance.AddBreadcrumb(
                 "logging", "Mobile recording could not start during the stream", BreadcrumbLevel.Error);
-            Status = $"{failure} The stream continues.";
+            // In the outcome banner, not only in the status line, which a landscape stream hides.
+            // It replaces an earlier result, and a late save of that result cannot cover it.
+            ClearRecordingOutcome();
+            RecordingOutcome = $"{failure} The stream continues.";
+            Status = RecordingOutcome;
             return;
         }
 

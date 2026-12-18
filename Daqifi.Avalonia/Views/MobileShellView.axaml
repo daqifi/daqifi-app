@@ -277,10 +277,10 @@
 			<Setter Property="BorderBrush" Value="{DynamicResource StatusGreen}"/>
 		</Style>
 
-		<!-- REC on the plot (#1144): neutral while a tap starts a recording, red while it records.
-		     The button is 44 px high for a finger, but only the pill at its bottom is drawn, so the
-		     traces above the pill stay in view. -->
-		<Style Selector="Button.recToggle">
+		<!-- The pills in the plot's bottom strip: REC (#1144), and the recording result during a
+		     landscape stream. Each button is 44 px high for a finger, but only the pill at its bottom
+		     is drawn, so the traces above the pill stay in view. -->
+		<Style Selector="Button.plotPill">
 			<Setter Property="MinHeight" Value="44"/>
 			<Setter Property="MinWidth" Value="44"/>
 			<Setter Property="Background" Value="{DynamicResource Surface}"/>
@@ -299,15 +299,44 @@
 				</ControlTemplate>
 			</Setter>
 		</Style>
+		<Style Selector="Button.plotPill:pressed">
+			<Setter Property="Opacity" Value="0.7"/>
+		</Style>
+		<Style Selector="Button.plotPill:focus-visible /template/ Border#Pill">
+			<Setter Property="BorderBrush" Value="{DynamicResource TextPrimary}"/>
+		</Style>
+		<!-- REC: neutral while a tap starts a recording, red while it records. -->
 		<Style Selector="Button.recToggle.recording">
 			<Setter Property="BorderBrush" Value="{DynamicResource StatusRed}"/>
 			<Setter Property="Foreground" Value="{DynamicResource StatusRed}"/>
 		</Style>
-		<Style Selector="Button.recToggle:pressed">
-			<Setter Property="Opacity" Value="0.7"/>
+		<!-- The recording result while a stream continues (review of PR #1156). In landscape the
+		     banner above the plot took all the height of the traces, so during a landscape stream
+		     the result is a one-line pill beside REC, in the strip under the traces, and the banner
+		     is hidden. A tap closes it, as the banner's X does. The border has the banner's colours. -->
+		<Style Selector="Panel.compactOutcome">
+			<Setter Property="IsVisible" Value="False"/>
 		</Style>
-		<Style Selector="Button.recToggle:focus-visible /template/ Border#Pill">
-			<Setter Property="BorderBrush" Value="{DynamicResource TextPrimary}"/>
+		<Style Selector="views|MobileShellView.wide Border.shellRoot.streaming Panel.compactOutcome">
+			<Setter Property="IsVisible" Value="True"/>
+		</Style>
+		<Style Selector="views|MobileShellView.wide Border.shellRoot.streaming Panel.recordOutcomeHost">
+			<Setter Property="IsVisible" Value="False"/>
+		</Style>
+		<!-- In portrait the banner stays during a stream, but at most two lines, so that REC stays
+		     on screen at large text. The status line under the plot has the whole text. -->
+		<Style Selector="Border.shellRoot.streaming TextBlock.recordOutcomeText">
+			<Setter Property="MaxLines" Value="2"/>
+			<Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+		</Style>
+		<Style Selector="Button.outcomePill">
+			<Setter Property="BorderBrush" Value="{DynamicResource StatusAmber}"/>
+		</Style>
+		<Style Selector="Button.outcomePill.saving">
+			<Setter Property="BorderBrush" Value="{DynamicResource BorderBright}"/>
+		</Style>
+		<Style Selector="Button.outcomePill.saved">
+			<Setter Property="BorderBrush" Value="{DynamicResource StatusGreen}"/>
 		</Style>
 	</UserControl.Styles>
 
@@ -487,6 +516,7 @@
 				     or why nothing was kept. Stays until the next stream starts, and through a
 				     disconnect, because that is exactly when a user wonders where the data went. The
 				     close button lets the user remove it before then (#984). -->
+				<Panel Classes="recordOutcomeHost">
 				<Border IsVisible="{Binding HasRecordingOutcome}"
 				        Classes="recordOutcome" Classes.saved="{Binding RecordingSaved}"
 				        Classes.saving="{Binding IsSavingRecording}"
@@ -499,7 +529,7 @@
 						        Foreground="{DynamicResource StatusGreen}" IsVisible="{Binding RecordingSaved}" />
 						<i:Icon Grid.Column="0" Value="mdi-alert-circle-outline" FontSize="20" VerticalAlignment="Center"
 						        Foreground="{DynamicResource StatusAmber}" IsVisible="{Binding ShowRecordingWarning}" />
-						<TextBlock Grid.Column="1" Text="{Binding RecordingOutcome}" TextWrapping="Wrap"
+						<TextBlock Grid.Column="1" Classes="recordOutcomeText" Text="{Binding RecordingOutcome}" TextWrapping="Wrap"
 						           VerticalAlignment="Center"
 						           FontSize="{DynamicResource FontSizeLabel}"
 						           Foreground="{DynamicResource TextPrimary}" />
@@ -517,6 +547,7 @@
 						</Button>
 					</Grid>
 				</Border>
+				</Panel>
 
 				<!-- Channel + sample-rate picker: shown once connected, before streaming. Disabled
 				     while the device starts (#887): a change then would race the start. -->
@@ -610,11 +641,34 @@
 				     it is a button (#1144): a tap records the running stream from that moment, and a tap
 				     during the recording ends it and keeps the stream. Red with the elapsed time while it
 				     records. -->
-				<Button Classes="recToggle" Classes.recording="{Binding ShowRecordingIndicator}"
+				<StackPanel Orientation="Horizontal" Spacing="6"
+				            HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,4,0">
+				<Panel Classes="compactOutcome">
+					<Button Classes="plotPill outcomePill"
+					        Classes.saved="{Binding RecordingSaved}" Classes.saving="{Binding IsSavingRecording}"
+					        IsVisible="{Binding HasRecordingOutcome}" MaxWidth="240"
+					        Command="{Binding DismissRecordingOutcomeCommand}"
+					        AutomationProperties.Name="{Binding RecordingOutcome}"
+					        AutomationProperties.HelpText="Tap to close the recording message">
+						<!-- A Grid, not a StackPanel: a StackPanel gives the text unlimited width, and a long
+						     result was cut at the pill's edge with no ellipsis. -->
+						<Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+							<i:Icon Value="mdi-progress-upload" FontSize="14" VerticalAlignment="Center"
+							        Foreground="{DynamicResource TextSecondary}" IsVisible="{Binding IsSavingRecording}" />
+							<i:Icon Value="mdi-check-circle" FontSize="14" VerticalAlignment="Center"
+							        Foreground="{DynamicResource StatusGreen}" IsVisible="{Binding RecordingSaved}" />
+							<i:Icon Value="mdi-alert-circle-outline" FontSize="14" VerticalAlignment="Center"
+							        Foreground="{DynamicResource StatusAmber}" IsVisible="{Binding ShowRecordingWarning}" />
+							<TextBlock Grid.Column="1" Text="{Binding RecordingOutcome}"
+							           TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" VerticalAlignment="Center"
+							           FontSize="{DynamicResource FontSizeSmall}" />
+						</Grid>
+					</Button>
+				</Panel>
+				<Button Classes="plotPill recToggle" Classes.recording="{Binding ShowRecordingIndicator}"
 				        IsVisible="{Binding ShowRecordToggle}"
 				        Command="{Binding ToggleRecordingCommand}"
-				        AutomationProperties.Name="{Binding RecordToggleName}"
-				        HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,4,0">
+				        AutomationProperties.Name="{Binding RecordToggleName}">
 					<StackPanel Orientation="Horizontal" Spacing="6">
 						<!-- The dot pulses from the view's render timer, not from an animation: an infinite
 						     animation drew the whole screen on every display refresh, ~75 fps (#1017). -->
@@ -629,6 +683,7 @@
 						           FontSize="{DynamicResource FontSizeSmall}" />
 					</StackPanel>
 				</Button>
+				</StackPanel>
 				<!-- The footer is hidden in landscape. Keep the wait visible over the empty plot. -->
 				<Border IsVisible="{Binding IsWaitingForFirstSample}"
 				        Background="{DynamicResource SurfaceRaised}" CornerRadius="12">
