@@ -40,10 +40,19 @@ public partial class LoggedSessionsMobileView : UserControl
     internal const double PortraitLegendShare = 0.35;
 
     /// <summary>
-    /// The portrait legend's height limit. A 384 x 646 viewer (a 384 x 800 phone) holds 5 rows of
-    /// 44 dp chips (the all-channels chip and 16 default channel names) with no scroll.
+    /// The pitch of one row of legend chips: the chip button's MinHeight in the markup. The text
+    /// at the largest supported size (1.3x) stays inside it, so every row has this height.
     /// </summary>
-    internal static double PortraitLegendMaxHeight(Size size) => size.Height * PortraitLegendShare;
+    internal const double LegendRowHeight = 44;
+
+    /// <summary>
+    /// The portrait legend's height limit: the share of the viewer, rounded down to whole chip rows,
+    /// and at least 2 rows. A limit between two rows cut the last row in half on a Galaxy A16
+    /// (#1178). A 384 x 646 viewer (a 384 x 800 phone) holds 5 rows: the all-channels chip and
+    /// the 16 default channel names. A shorter viewer shows 4 rows, and the rest scrolls.
+    /// </summary>
+    internal static double PortraitLegendMaxHeight(Size size) =>
+        Math.Max(2, Math.Floor(size.Height * PortraitLegendShare / LegendRowHeight)) * LegendRowHeight;
 
     /// <summary>
     /// Sets the "wide" class in landscape, the same test <see cref="MobileMainView"/> uses for its
