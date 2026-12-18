@@ -1373,8 +1373,6 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
                            "installed and has free space, and try again.";
                 case Daqifi.Core.Device.ScpiInitializationErrorException or Daqifi.Core.Device.DeviceCommandFailedException:
                     return "The device refused the command. Try again.";
-                case Microsoft.Data.Sqlite.SqliteException or Microsoft.EntityFrameworkCore.DbUpdateException:
-                    return "The app could not write to its logged-data database. Free some storage space and try again.";
             }
         }
 
