@@ -1,4 +1,5 @@
 using System.Globalization;
+using OxyPlot;
 using OxyPlot.Axes;
 
 namespace Daqifi.Desktop.Helpers;
@@ -70,8 +71,37 @@ public sealed class AnalogAxis : LinearAxis
         }
     }
 
+    /// <summary>The height of one tick label, from the last <see cref="Measure"/>; 0 before the first.</summary>
+    private double _labelHeight;
+
     /// <inheritdoc />
-    protected override string FormatValueOverride(double x) => Format(x, ActualMajorStep, ActualCulture);
+    /// <remarks>OxyPlot measures the axes after it sets the transform and before it draws the labels,
+    /// so the label height is known when <see cref="FormatValueOverride"/> runs for the render.</remarks>
+    public override void Measure(IRenderContext rc)
+    {
+        _labelHeight = rc.MeasureText("0", ActualFont, ActualFontSize, ActualFontWeight).Height;
+        base.Measure(rc);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>A tick too near the bottom of the plot gets no label (its grid line stays), see
+    /// <see cref="LabelReachesBelowPlot"/>.</remarks>
+    protected override string FormatValueOverride(double x) =>
+        IsVertical() && LabelReachesBelowPlot(Transform(x), Math.Max(ScreenMin.Y, ScreenMax.Y), _labelHeight)
+            ? string.Empty
+            : Format(x, ActualMajorStep, ActualCulture);
+
+    /// <summary>
+    /// True when a label of height <paramref name="labelHeight"/>, centred on the screen position
+    /// <paramref name="labelY"/>, reaches below the bottom edge of the plot, <paramref name="plotBottom"/>.
+    /// </summary>
+    /// <remarks>
+    /// Issue #1153: OxyPlot centres each label on its tick. When the bottom of the range is a tick
+    /// (a ±1 V sine pads to -1.2 to 1.2), half of the label "-1.2" was below the plot, in the band
+    /// of the time labels, and it touched "-0:10".
+    /// </remarks>
+    public static bool LabelReachesBelowPlot(double labelY, double plotBottom, double labelHeight) =>
+        plotBottom - labelY < labelHeight / 2;
 
     /// <summary>The gap, in device-independent pixels, between the title and the widest tick label.</summary>
     public const double TITLE_GAP = 4;
