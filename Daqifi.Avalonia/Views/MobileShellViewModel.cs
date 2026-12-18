@@ -2641,9 +2641,9 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// <summary>
     /// The no-data warning while the stream is silent (#1152), for example "No data for 6 s. Check
     /// the WiFi connection."; empty otherwise. Without the device name, which the device bar shows,
-    /// so that it holds in two lines (review of PR #1191). The status line shows it too, in amber
-    /// (#1183), and in landscape, where the status line is hidden while streaming, the plot's bottom
-    /// strip shows it in place of the sample count (reviews of PR #1162). While a recording waits
+    /// so that it holds in two lines (review of PR #1191). The plot's bottom strip shows it in place
+    /// of the sample count (reviews of PR #1162 and #1191), and in portrait the status line shows it
+    /// too, in amber (#1183); in landscape the status line is hidden while streaming. While a recording waits
     /// for its first sample, the waiting panel over the plot shows it (review of PR #1191).
     /// </summary>
     [ObservableProperty]

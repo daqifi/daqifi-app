@@ -1008,11 +1008,10 @@ internal static partial class AvaloniaCapture
         var pickedRate = vm.SampleRate;
         showRateOnPicker.Invoke(vm, [10000]);
         vm.RateNotice = $"{ratePart} by these channels.";
-        // And a silent stream (#1152): the no-data warning is on the status line in portrait, in
-        // amber (#1183). In
-        // landscape, where the status line is hidden while streaming, the plot draws it in its
-        // bottom strip in place of the sample count, ending before REC (reviews of PR #1162).
-        // The phone's form, without the device name (review of PR #1191).
+        // And a silent stream (#1152): the plot draws the no-data warning in its bottom strip in
+        // place of the sample count, ending before REC (reviews of PR #1162 and #1191). In portrait
+        // the status line says it too, in amber (#1183); in landscape the status line is hidden
+        // while streaming. The phone's form, without the device name (review of PR #1191).
         const string stallWarning = "No data for 21 s. Check the WiFi connection.";
         var savedStatus = vm.Status;
         vm.StallWarning = stallWarning;
@@ -1053,6 +1052,9 @@ internal static partial class AvaloniaCapture
                          // scrolls to REC and the status line: there they must be in the shell, not
                          // above its fold.
                          (320, 640, 1.3, true), (360, 800, 1.3, false),
+                         // The size that #1183 asks for, where the status line is below the
+                         // visible part of the page at 1.3x text (review of PR #1191).
+                         (360, 740, 1.0, false), (360, 740, 1.3, false),
                      })
             foreach (var state in StreamingRecordStates)
             {
@@ -1102,31 +1104,43 @@ internal static partial class AvaloniaCapture
                                $"\"{ratePart}\" {(rateShown ? "shown" : "TRIMMED")}");
                 }
                 // The no-data warning: in the plot's strip, clear of the whole REC row (REC with its
-                // elapsed time, and the recording result in landscape, review of PR #1156), in
-                // landscape; on the status line, and not in the plot, in portrait.
-                if (width > height)
+                // elapsed time, and the recording result in landscape, review of PR #1156), in both
+                // orientations. All of it, or its first sentence ("No data for 21 s.") where all of
+                // it does not fit, and never cut with an ellipsis (review of PR #1191).
                 {
                     var recLeft = recRow.TranslatePoint(default, plot)?.X ?? double.NaN;
-                    var warningShown = plot.DrawnNotice == stallWarning && !status.IsEffectivelyVisible
-                                       && 6 + plot.DrawnCaptionWidth <= recLeft;
+                    var firstSentence = stallWarning[..(stallWarning.IndexOf(". ", StringComparison.Ordinal) + 1)];
+                    var warningShown = plot.DrawnNotice is { } drawn && (drawn == stallWarning || drawn == firstSentence)
+                                       && !plot.DrawnNoticeCut && 6 + plot.DrawnCaptionWidth <= recLeft;
                     allOnScreen &= warningShown;
-                    report.Add($"no-data warning {(warningShown ? "in the plot strip, clear of the REC row" : "NOT shown clear of the REC row")} " +
-                               $"(drawn={plot.DrawnNotice != null}, ends {(6 + plot.DrawnCaptionWidth).ToString("0.#", CultureInfo.InvariantCulture)}, " +
-                               $"REC row at {recLeft.ToString("0.#", CultureInfo.InvariantCulture)})");
-                }
-                else
-                {
-                    // In amber, as in landscape and on the desktop, and in the two lines the status
-                    // keeps while streaming, so the plot does not move when it shows (#1183).
-                    var top = status.TranslatePoint(default, host)?.Y ?? double.NaN;
-                    var amber = status.Foreground is Avalonia.Media.ISolidColorBrush { Color: var color } && color == Avalonia.Media.Color.FromRgb(0xF5, 0x9E, 0x0B);
-                    var inReserve = status.Bounds.Height <= status.MinHeight + 0.5;
-                    var warningShown = plot.DrawnNotice is null && status.IsEffectivelyVisible && top + status.Bounds.Height <= bottom
-                                       && amber && inReserve;
-                    allOnScreen &= warningShown;
-                    report.Add($"no-data warning {(warningShown ? "on the status line only, amber, in its reserved height" : "NOT on the status line alone in amber in its reserved height")} " +
-                               $"(in plot={plot.DrawnNotice != null}, amber={amber}, status top={top.ToString("0.#", CultureInfo.InvariantCulture)}, " +
-                               $"height {status.Bounds.Height.ToString("0.#", CultureInfo.InvariantCulture)} of {status.MinHeight.ToString("0.#", CultureInfo.InvariantCulture)} px)");
+                    // Where the strip is in the page's visible part. Where it is not, REC is not
+                    // either, which is PR #1202's fix; reported, not judged, here.
+                    var viewer = plot.GetVisualAncestors().OfType<ScrollViewer>().FirstOrDefault();
+                    var viewportBottom = viewer?.TranslatePoint(new Point(0, viewer.Bounds.Height), host)?.Y ?? height;
+                    var stripBottom = plot.TranslatePoint(new Point(0, plot.Bounds.Height), host)?.Y ?? double.NaN;
+                    report.Add($"no-data warning {(warningShown ? "in the plot strip, whole, clear of the REC row" : "NOT whole in the plot strip clear of the REC row")} " +
+                               $"(drawn=\"{plot.DrawnNotice}\", cut={plot.DrawnNoticeCut}, ends {(6 + plot.DrawnCaptionWidth).ToString("0.#", CultureInfo.InvariantCulture)}, " +
+                               $"REC row at {recLeft.ToString("0.#", CultureInfo.InvariantCulture)}, strip bottom {stripBottom.ToString("0.#", CultureInfo.InvariantCulture)} " +
+                               $"of viewport {viewportBottom.ToString("0.#", CultureInfo.InvariantCulture)})");
+                    if (width > height)
+                    {
+                        allOnScreen &= !status.IsEffectivelyVisible;
+                    }
+                    else
+                    {
+                        // The status line says it too, in amber, as in landscape and on the desktop,
+                        // and in the two lines it keeps while streaming, so the plot does not move
+                        // when it shows (#1183). It can be below the visible part of the page.
+                        var top = status.TranslatePoint(default, host)?.Y ?? double.NaN;
+                        var amber = status.Foreground is Avalonia.Media.ISolidColorBrush { Color: var color } && color == Avalonia.Media.Color.FromRgb(0xF5, 0x9E, 0x0B);
+                        var inReserve = status.Bounds.Height <= status.MinHeight + 0.5;
+                        var statusOk = status.IsEffectivelyVisible && amber && inReserve;
+                        allOnScreen &= statusOk;
+                        report.Add($"status line {(statusOk ? "amber, in its reserved height" : "NOT amber in its reserved height")} " +
+                                   $"(amber={amber}, top {top.ToString("0.#", CultureInfo.InvariantCulture)}, " +
+                                   $"height {status.Bounds.Height.ToString("0.#", CultureInfo.InvariantCulture)} of {status.MinHeight.ToString("0.#", CultureInfo.InvariantCulture)} px, " +
+                                   $"{(top + status.Bounds.Height <= viewportBottom ? "in" : "BELOW")} the visible part)");
+                    }
                 }
                 // With no warning, the sample count is in the strip, and it must end before the REC
                 // row too: REC with its elapsed time covered it at 1.3x text (review of PR #1156).
