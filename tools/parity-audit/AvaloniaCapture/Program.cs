@@ -806,6 +806,84 @@ internal static partial class AvaloniaCapture
         Resize(host, 820, 360);
     }
 
+    // ---- Mobile: the landscape session plot gets most of the width too (#1201) ----
+    //
+    // With the title and three text buttons (Reset zoom, Share, Close) in the side column, the
+    // header made that column as wide as its limit, the title wrapped, and the plot got about 40%
+    // of the width. With the viewer of the check below open on its 16 channels, at small Android,
+    // A16, iPhone Pro, iPhone Pro Max and iPad mini landscape sizes and with a short and a long
+    // title, the plot must have at least 60% of the view's width, the title one line, each
+    // header button a 44 x 44 target, and every chip in view with no sideways scroll. Share shows
+    // as on a phone. The last size is 800 x 360 with an Android status bar (24 dp) and a
+    // navigation bar at the right (48 dp), as the shell's safe area gives them (review of #1205):
+    // there the chips need a fourth column, which may scroll, but the plot keeps its 60%. It saves
+    // no screen.
+    private const double MinimumLandscapeSessionPlotWidthShare = 0.6;
+
+    private static void CheckSessionPlotWidthInLandscape(
+        Daqifi.Avalonia.Views.Mobile.LoggedSessionsMobileView list,
+        Daqifi.Avalonia.Views.Mobile.LoggedSessionsMobileViewModel vm, MobileMainView mobile, Window host)
+    {
+        const string name = "session-plot-width-landscape";
+        var plot = list.FindControl<OxyPlot.Avalonia.PlotView>("SessionPlot");
+        var header = list.FindControl<Grid>("ViewerHeader");
+        var title = header?.GetVisualDescendants().OfType<TextBlock>().FirstOrDefault(t => t.Classes.Contains("viewerTitle"));
+        var legend = list.FindControl<ScrollViewer>("ViewerLegend");
+        var topBar = mobile.FindControl<Border>("TopBar");
+        var slot = mobile.FindControl<Panel>("ContentSlot");
+        if (plot is null || header is null || title is null || legend is null || topBar is null || slot is null)
+        {
+            _failed = true;
+            Console.WriteLine($"[FAIL] {name}: no SessionPlot, ViewerHeader, viewer title, ViewerLegend, TopBar or ContentSlot");
+            return;
+        }
+
+        // A phone head has a share sheet, so it shows Share; the harness has none. Show it here for
+        // the check, above the binding, and take that away after.
+        using var shareShown = header.GetVisualDescendants().OfType<Button>()
+            .Single(b => AutomationProperties.GetName(b) == "Share session")
+            .SetValue(Visual.IsVisibleProperty, true, global::Avalonia.Data.BindingPriority.Animation);
+        var results = new List<string>();
+        var ok = true;
+        foreach (var text in new[] { "Session 2", "SD Import - log_20261217_103122.bin" })
+        {
+            vm.ViewerTitle = text;
+            foreach (var (width, height, bars) in new[]
+                     { (800, 360, false), (820, 360, false), (874, 402, false), (932, 430, false), (1133, 744, false), (800, 360, true) })
+            {
+                Resize(host, width, height);
+                // After the resize: the shell gives the safe area again on each size change.
+                var (topPadding, slotMargin) = (topBar.Padding, slot.Margin);
+                if (bars)
+                {
+                    topBar.Padding = new Thickness(0, 24, 48, 0);
+                    slot.Margin = new Thickness(0, 0, 48, 0);
+                }
+                Pump();
+                var share = plot.Bounds.Width / list.Bounds.Width;
+                var lines = title.TextLayout.TextLines.Count;
+                var buttons = header.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible).ToList();
+                var targets = buttons.Count == 3 && buttons.All(b => b.Bounds is { Width: >= 44, Height: >= 44 });
+                // With no system bars, the 16 channels fit in the column: no chip is cut at its edge.
+                var chipsFit = bars || legend.Extent.Width <= legend.Viewport.Width + 0.5;
+                // The view rounds the layout to whole pixels, so the plot may be up to 1 dp short of 60%.
+                var plotFits = plot.Bounds.Width + 1 >= MinimumLandscapeSessionPlotWidthShare * list.Bounds.Width;
+                var fits = plotFits && lines == 1 && targets && chipsFit;
+                ok &= fits;
+                (topBar.Padding, slot.Margin) = (topPadding, slotMargin);
+                results.Add($"{width}x{height}{(bars ? " with system bars" : "")} \"{text}\": plot {share:P0}, title {lines} line(s), " +
+                            $"buttons {string.Join("/", buttons.Select(b => $"{b.Bounds.Width:0}x{b.Bounds.Height:0}"))}, " +
+                            $"chips {legend.Extent.Width:0} in {legend.Viewport.Width:0}");
+            }
+        }
+
+        vm.ViewerTitle = "Session 2";
+        if (!ok) { _failed = true; }
+        Console.WriteLine($"[{(ok ? "OK" : "FAIL")}]{(ok ? "  " : "")} {name}: {string.Join("; ", results)} " +
+                          $"(expected a plot of at least {MinimumLandscapeSessionPlotWidthShare:P0} of the width, " +
+                          "a one-line title, 3 buttons of 44 x 44 or more, every chip in view without system bars)");
+    }
+
     // ---- Mobile: the Logged Data session plot gets most of a landscape screen (#1021) ----
     //
     // In landscape the storage strip, the session title and two
@@ -857,6 +935,7 @@ internal static partial class AvaloniaCapture
             vm.ViewerTitle = "Session 2";
             vm.SessionPlotModel = model;
             vm.IsViewerOpen = true;
+            CheckSessionPlotWidthInLandscape(list, vm, mobile, host);
             foreach (var (width, height) in new[] { (820, 360), (874, 402) })
             {
                 Resize(host, width, height);
