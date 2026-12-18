@@ -492,6 +492,45 @@ public class ConnectionDialogDiscoveryFailureTests
         Assert.False(sawHelp, "The general help must not show while the busy-port hint shows.");
     }
 
+    /// <summary>
+    /// The Windows side of the same rule (#1145): a busy port whose holder is not known still gives
+    /// the busy-port hint, so the general help must not show with it.
+    /// </summary>
+    [Fact]
+    public async Task A_busy_port_whose_holder_is_not_known_shows_only_the_busy_port_hint()
+    {
+        var script = SilentScript();
+        using var viewModel = CreateViewModel(script, busyPorts: SomethingHoldsCom5);
+
+        StartSerialDiscovery(viewModel.Value);
+
+        await WaitUntil(
+            viewModel.Value,
+            vm => vm.SerialPortBusyHint is not null,
+            "Arrangement: a pass with no device must name the busy port.");
+        await WaitFor(() => script.Sweeps >= 3, "The scan stopped before the third pass.");
+
+        Assert.False(viewModel.Value.SerialScanFoundNothing);
+    }
+
+    /// <summary>
+    /// A busy port that this app has connected gives no busy-port hint, so the general help shows:
+    /// the search found no other device.
+    /// </summary>
+    [Fact]
+    public async Task A_busy_port_that_this_app_has_connected_shows_the_help()
+    {
+        using var viewModel = CreateViewModel(SilentScript(), busyPorts: SomethingHoldsCom5, connectedPorts: ["COM5"]);
+
+        StartSerialDiscovery(viewModel.Value);
+
+        await WaitUntil(
+            viewModel.Value,
+            vm => vm.SerialScanFoundNothing,
+            "With only this app's own port busy, a pass with no device must show the help text.");
+        Assert.Null(viewModel.Value.SerialPortBusyHint);
+    }
+
     /// <summary>Once the search finds the device, the help is wrong, so a pass with a device clears it.</summary>
     [Fact]
     public async Task A_usb_pass_that_finds_the_device_clears_the_help()
