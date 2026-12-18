@@ -36,6 +36,15 @@ public partial class LoggedSessionsMobileView : UserControl
         };
     }
 
+    /// <summary>The part of the viewer's height that the portrait legend can take (#1137).</summary>
+    internal const double PortraitLegendShare = 0.35;
+
+    /// <summary>
+    /// The portrait legend's height limit. A 384 x 646 viewer (a 384 x 800 phone) holds 5 rows of
+    /// 44 dp chips (the all-channels chip and 16 default channel names) with no scroll.
+    /// </summary>
+    internal static double PortraitLegendMaxHeight(Size size) => size.Height * PortraitLegendShare;
+
     /// <summary>
     /// Sets the "wide" class in landscape, the same test <see cref="MobileMainView"/> uses for its
     /// side rail. The styles in the markup then give the session plot the full height (#1021).
@@ -51,6 +60,9 @@ public partial class LoggedSessionsMobileView : UserControl
         var sideColumn = wide ? e.NewSize.Width * LivePlot.MaximumSideLegendShare : double.PositiveInfinity;
         ViewerHeader.MaxWidth = sideColumn;
         ViewerLegend.MaxWidth = sideColumn;
+        // In portrait the chips cannot take the plot's height: 16 long names at a large text size
+        // filled the whole view (#1137). The rest of the chips scroll.
+        ViewerLegend.MaxHeight = wide ? double.PositiveInfinity : PortraitLegendMaxHeight(e.NewSize);
     }
 
     internal static bool IsWide(Size size) => size.Width > size.Height;
