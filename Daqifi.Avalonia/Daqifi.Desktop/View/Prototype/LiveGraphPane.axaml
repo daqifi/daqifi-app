@@ -260,6 +260,24 @@
                                    VerticalAlignment="Center"
                                    Margin="0,0,20,0"/>
                     </StackPanel>
+                    <!-- A streaming device sends no data (#1152): beside LIVE or REC, so the run
+                         state does not look healthy while nothing arrives. -->
+                    <StackPanel Orientation="Horizontal"
+                                VerticalAlignment="Center"
+                                IsVisible="{Binding IsStreamStalled}"
+                                ToolTip.Tip="{Binding StreamStallMessage}">
+                        <Rectangle Width="7" Height="7"
+                                   Fill="{DynamicResource StatusAmber}"
+                                   Margin="0,0,6,0"
+                                   VerticalAlignment="Center"/>
+                        <TextBlock Text="NO DATA"
+                                   AutomationProperties.AutomationId="RunStateNoDataText"
+                                   FontSize="10"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource StatusAmber}"
+                                   VerticalAlignment="Center"
+                                   Margin="0,0,20,0"/>
+                    </StackPanel>
 
                     <!-- Mode -->
                     <TextBlock Text="MODE"
@@ -704,6 +722,34 @@
                         </StackPanel>
                     </StackPanel>
                 </StackPanel>
+
+                <!-- No data from a streaming device (#1152). Over the top of the plot: the trace
+                     stays, because the "time ago" axis counts back from the newest sample and so a
+                     stopped stream still fills the window. -->
+                <Border IsVisible="{Binding IsStreamStalled}"
+                        IsHitTestVisible="False"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Top"
+                        Margin="16,12"
+                        Padding="14,8"
+                        MaxWidth="560"
+                        CornerRadius="6"
+                        Background="{DynamicResource SurfaceRaised}"
+                        BorderBrush="{DynamicResource StatusAmber}"
+                        BorderThickness="1">
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <i:Icon Value="mdi-alert-outline"
+                                FontSize="16"
+                                Foreground="{DynamicResource StatusAmber}"
+                                VerticalAlignment="Top"/>
+                        <TextBlock Text="{Binding StreamStallMessage}"
+                                   AutomationProperties.AutomationId="StreamStallText"
+                                   Foreground="{DynamicResource TextPrimary}"
+                                   FontSize="{DynamicResource FontSizeCaption}"
+                                   TextWrapping="Wrap"
+                                   VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Border>
 
                 <!-- SD-card logging overlay: replaces the (necessarily empty)
                      plot when the device is recording to its own SD card. A bare

@@ -116,6 +116,9 @@ internal sealed class RecordingStreamingDevice : IStreamingDevice
     internal void Announce(string propertyName) =>
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
 
+    /// <summary>The frames the test says arrived (#1152). Only a change has a meaning.</summary>
+    public long ReceivedStreamFrameCount { get; set; }
+
     public string DeviceDisplayName => DeviceSerialNo;
     public string ShortLabel => DeviceLabels.For(this);
     public string PickerLabel => DeviceLabels.WithConnection(this);

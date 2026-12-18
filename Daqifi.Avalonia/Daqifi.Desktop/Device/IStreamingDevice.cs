@@ -312,6 +312,17 @@ public interface IStreamingDevice : IDevice
     bool SupportsSdOverWifi => false;
 
     /// <summary>
+    /// How many stream frames this device received while it streamed to the app, since it was made.
+    /// Only a change of the value has a meaning: <see cref="StreamStallWatch"/> reads it to find a
+    /// device that stopped sending data while its connection stays open (#1152).
+    /// </summary>
+    /// <remarks>
+    /// The default is for test doubles and the bench rig, which never send a frame.
+    /// </remarks>
+    // Downstream-only: no upstream counterpart.
+    long ReceivedStreamFrameCount => 0;
+
+    /// <summary>
     /// Downloads a file from the device's SD card over USB to a temporary file.
     /// </summary>
     // @port: Daqifi.Desktop.Device.IStreamingDevice.DownloadSdCardFileAsync

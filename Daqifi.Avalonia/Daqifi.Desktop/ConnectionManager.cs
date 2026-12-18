@@ -1234,6 +1234,30 @@ public partial class ConnectionManager : ObservableObject
     }
 
     /// <summary>
+    /// Treats a device that sent no stream data for a long time as lost, though its connection
+    /// stays open (#1152): the same teardown and notice as a drop that Core reports.
+    /// </summary>
+    /// <remarks>
+    /// The board's WiFi can go mute with the TCP connection open, and Core then reports nothing.
+    /// The Live Graph shows a warning first (<c>DaqifiViewModel</c>); this is the step after it.
+    /// The teardown closes the recording when no device is left, so the samples received are kept,
+    /// and the notice says what happened to the run. Call it on the UI thread.
+    /// </remarks>
+    /// <param name="device">The silent device.</param>
+    /// <param name="reason">User-facing sentence naming the device and what happened.</param>
+    // Downstream-only: no upstream counterpart.
+    internal void DeclareSilentDeviceLost(IStreamingDevice device, string reason)
+    {
+        if (IsDeviceBeingUpdated(device) || !ConnectedDevices.Contains(device))
+        {
+            return;
+        }
+
+        AppLogger.Instance.Warning(reason);
+        TearDownDroppedDevice(device, reason);
+    }
+
+    /// <summary>
     /// The spontaneous-drop teardown: release the device's channels, disconnect and remove it,
     /// then raise the user-visible notification with a reason that names it.
     /// </summary>

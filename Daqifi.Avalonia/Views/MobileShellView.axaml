@@ -574,7 +574,7 @@
 				                AxisFontSize="{DynamicResource FontSizeFootnote}" />
 				<!-- REC badge (#597), at the right of the plot's bottom strip, beside the sample
 				     count. The legend strip is along the top, and nothing covers the traces (#796). -->
-				<Border IsVisible="{Binding ShowRecordingIndicator}"
+				<Border x:Name="RecBadge" IsVisible="{Binding ShowRecordingIndicator}"
 				        HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,4,1"
 				        Background="{DynamicResource Surface}"
 				        BorderBrush="{DynamicResource StatusRed}" BorderThickness="1"
