@@ -20,8 +20,8 @@ namespace Daqifi.Avalonia.Views.Mobile;
 /// gesture to a manipulator that keeps the flag on.
 /// <para>The stock touch tracker also gives a point between two samples when no sample is within 20 px
 /// of the finger (issue #1193). The ADC values are steps, so on a dense trace the samples are rows
-/// with gaps between them, and a finger in a gap read <c>0:55.0079999</c> and a value that the device
-/// did not record. This manipulator always shows the nearest sample (<see cref="ShowNearestSample"/>).</para>
+/// with gaps between them, and a finger in a gap got a time and a value that the device did not
+/// record. This manipulator always shows the nearest sample (<see cref="ShowNearestSample"/>).</para>
 /// </remarks>
 // Downstream-only: upstream (WPF) has no touch plot.
 public sealed class TouchPlotController : PlotController

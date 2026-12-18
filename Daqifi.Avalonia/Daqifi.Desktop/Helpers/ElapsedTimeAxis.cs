@@ -166,7 +166,16 @@ public sealed class ElapsedTimeAxis : LinearAxis
     /// numeric format).
     /// </summary>
     public override object GetValue(double x) =>
-        ElapsedTimeFormat.FormatPrecise(LabelValue(x), ActualCulture, alwaysShowHours: _labelMode == TimeLabelMode.Clock);
+        ElapsedTimeFormat.FormatPrecise(
+            LabelValue(x), ActualCulture, alwaysShowHours: _labelMode == TimeLabelMode.Clock, TrackerSampleIntervalMs);
+
+    /// <summary>
+    /// The time between two samples of the plotted session, in milliseconds, when it is known: the
+    /// tracker then rounds its time to that resolution (issue #1193). NaN (the default) shows every
+    /// digit of the timestamp. The session plots set it from the stored sample rate
+    /// (<c>PlotModelFactory.SetTrackerSampleRate</c>); the Live Graph does not yet.
+    /// </summary>
+    public double TrackerSampleIntervalMs { get; set; } = double.NaN;
 
     /// <inheritdoc />
     protected override double CalculateActualMaximum() =>

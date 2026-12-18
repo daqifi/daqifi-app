@@ -1,5 +1,6 @@
 using System.Xml.Linq;
 using Daqifi.Avalonia.Views.Mobile;
+using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Logger;
 using OxyPlot;
 using OxyPlot.Axes;
@@ -98,8 +99,8 @@ public class TouchPlotControllerTests
     /// <summary>
     /// Issue #1193: the ADC values are steps, so a dense trace is rows of samples with gaps between
     /// them. A finger in a gap is on the line but more than 20 px from every sample, and the stock
-    /// tracker then showed a point between two samples (<c>0:55.0079999</c>, a value the device did
-    /// not record). Here the samples change between two steps 650 px apart, and the finger is between.
+    /// tracker then showed a point between two samples, with a time and a value the device did not
+    /// record. Here the samples change between two steps 650 px apart, and the finger is between.
     /// </summary>
     [Fact]
     public void A_touch_between_two_value_steps_shows_a_recorded_sample()
@@ -114,6 +115,33 @@ public class TouchPlotControllerTests
         Assert.Equal(view.Series.Transform(hit.DataPoint), hit.Position);
         // The text the box shows: the sample's own time to the millisecond, and its value.
         Assert.Matches(@"^AI0\nElapsed time: 0:\d\d\.\d\d0\n.*: [01]$", hit.Text);
+    }
+
+    /// <summary>
+    /// Issue #1193, the 20-minute USB recording: the board clock is not exact, so recorded 1 kHz
+    /// samples are at 550079999 and 7687899992 ticks, not on whole milliseconds. The box keeps the
+    /// recorded point, and shows its time to the session rate (which the viewer sets on the axis).
+    /// </summary>
+    [Theory]
+    [InlineData(550_079_999L, "0:55.008")]
+    [InlineData(7_687_899_992L, "12:48.790")]
+    public void A_recorded_sample_off_the_whole_millisecond_reads_to_the_millisecond(long ticks, string time)
+    {
+        // 1 kHz samples, each as far off the millisecond as the touched one; X as SessionDataRepository
+        // makes it (ticks / 10000).
+        var view = new FakePlotView(new TouchPlotController(), i => 40 / 4096.0,
+            i => (ticks - 3_000 * 10_000L + i * 10_000L) / 10_000.0, count: 6000);
+        ((ElapsedTimeAxis)view.TimeAxis).TrackerSampleIntervalMs = 1;
+        view.Render();
+        var recorded = view.Series.Points[3000];
+        Assert.Equal(ticks / 10_000.0, recorded.X);
+        Assert.NotEqual(0, ticks % 10_000);
+
+        view.Controller.HandleTouchStarted(view, FakePlotView.Still(view.Series.Transform(recorded)));
+
+        var hit = Assert.IsType<TrackerHitResult>(view.Tracker);
+        Assert.Equal(recorded, hit.DataPoint);
+        Assert.Equal($"AI0\nElapsed time: {time}\nAnalog (V): 0.009766", hit.Text);
     }
 
     [Fact]
@@ -321,7 +349,10 @@ public class TouchPlotControllerTests
 
         /// <param name="controller">The controller under test.</param>
         /// <param name="value">The value of sample <c>i</c>; a sine wave when null.</param>
-        public FakePlotView(IPlotController controller, Func<int, double>? value = null)
+        /// <param name="atMs">The time of sample <c>i</c>, in ms; 100 Hz when null.</param>
+        /// <param name="count">How many samples.</param>
+        public FakePlotView(IPlotController controller, Func<int, double>? value = null,
+            Func<int, double>? atMs = null, int count = 6000)
         {
             Controller = controller;
             ActualModel = new PlotModelFactory().CreateMainPlotModel();
@@ -335,7 +366,8 @@ public class TouchPlotControllerTests
             };
             value ??= i => Math.Sin(i / 100.0);
             // 60 s at 100 Hz, as in the issue's seeded session (time in ms).
-            for (var i = 0; i < 6000; i++) { Series.Points.Add(new DataPoint(i * 10, value(i))); }
+            atMs ??= i => i * 10;
+            for (var i = 0; i < count; i++) { Series.Points.Add(new DataPoint(atMs(i), value(i))); }
             ActualModel.Series.Add(Series);
             Render();
         }

@@ -769,9 +769,11 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         }
 
         ct.ThrowIfCancellationRequested();
-        var gaps = LoggedPlotGaps.Find(points, repo.LoadSessionDeviceFrequency(sessionId), coverage);
+        var frequencies = repo.LoadSessionDeviceFrequency(sessionId);
+        var gaps = LoggedPlotGaps.Find(points, frequencies, coverage);
         var factory = new PlotModelFactory();
         var model = factory.CreateMainPlotModel();
+        PlotModelFactory.SetTrackerSampleRate(model, frequencies);
         var legend = new List<LoggedSeriesLegendItem>();
         var recorded = repo.LoadRecordedChannels(sessionId);
         // The tracker names the device only when the session has more than one (#1129): a phone
