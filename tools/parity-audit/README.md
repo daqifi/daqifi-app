@@ -601,8 +601,9 @@ unchanged from `a29e4b83`.
 `dialog-connect-usb-nothing` was recorded 2026-12-17 (macOS 26.5, Apple silicon, .NET SDK
 10.0.303) for #1118. Three `--determinism` runs agreed on all forty-one screens. The hash is
 from run 1. The other forty hashes were unchanged from `a06e4388`. After the merge of `main` at
-`a29e4b83` (with #1126), three `--determinism` runs agreed on all forty-one screens again, and
-the hash did not move.
+`a29e4b83` (with #1126), and again after the merge of `main` at `cf5fbaa3` (with #1135, #1130,
+#1157 and #1169), three `--determinism` runs agreed on all forty-one screens, every hash matched
+the manifest, and this hash did not move.
 
 The two mobile Logged Data screens, both desktop Logged Data sizes and the five desktop
 `devicelogs-*` captures were re-recorded 2026-12-12 (macOS 26.5, Apple silicon, .NET SDK
