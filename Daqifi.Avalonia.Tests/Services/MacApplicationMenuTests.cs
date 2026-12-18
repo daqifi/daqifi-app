@@ -97,7 +97,7 @@ public sealed class MacApplicationMenuTests : IDisposable
         var viewModel = new DaqifiViewModel(new NullDialogService());
 
         var file = Menu(viewModel, "File");
-        Assert.Equal(new[] { "Import SD Log…", "Export All Sessions…" }, file.Select(i => i!.Header));
+        Assert.Equal(new[] { "Import File…", "Export All Sessions…" }, file.Select(i => i!.Header));
         Assert.Same(viewModel.ImportSdCardLogFileCommand, file[0]!.Command);
         Assert.Same(viewModel.ExportAllLoggingSessionCommand, file[1]!.Command);
 

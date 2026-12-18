@@ -150,9 +150,22 @@ public class LoggedDataPanePrototypeBindingTests
             .Parent!.Elements()
             .Single(element => element.Attribute("Classes")?.Value == "emptyBody")
             .Attribute("Text")!.Value;
-        Assert.Equal("Turn on REC in Live Graph to record a session, or import an SD card log.", empty);
+        Assert.Equal("Turn on REC in Live Graph to record a session, or import an SD card log or a CSV export.", empty);
         Assert.Contains("REC ON", BindingFacts.Source("Daqifi.Avalonia/Daqifi.Desktop/View/Prototype/LiveGraphPane.axaml"),
             StringComparison.Ordinal);
-        Assert.Contains("IMPORT SD LOG", BindingFacts.Source(View), StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Issue #1195: the status-bar import also takes a CSV export of this app (#1125), but it said
+    /// IMPORT SD LOG. Its name must not say SD only, and its tooltip must name both kinds of file.
+    /// </summary>
+    [Fact]
+    public void The_import_button_names_both_kinds_of_file_it_takes()
+    {
+        var import = XDocument.Parse(BindingFacts.Source(View)).Root!.Descendants()
+            .Single(element => element.Attribute("Command")?.Value == "{Binding ImportSdCardLogFileCommand}");
+
+        Assert.Equal("↑  IMPORT FILE", import.Attribute("Content")?.Value);
+        Assert.Equal("Import an SD card log or a CSV export of this app", import.Attribute(XName.Get("ToolTip.Tip"))?.Value);
     }
 }
