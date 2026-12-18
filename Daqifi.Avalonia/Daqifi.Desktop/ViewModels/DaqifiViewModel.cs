@@ -2453,9 +2453,13 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// <summary>
     /// SAVE NAME is enabled only for a name the device will accept, so an invalid name cannot be
     /// submitted. The device checks stay in <see cref="SetFriendlyName"/>, which explains them.
+    /// It is also disabled while the box holds the name the device already has (issue #1150): a
+    /// save would change nothing.
     /// </summary>
     private bool CanSetFriendlyName() =>
-        CanUseDeviceCommands() && FriendlyNameRule.Describe(TrimmedPendingFriendlyName) is null;
+        CanUseDeviceCommands()
+        && FriendlyNameRule.Describe(TrimmedPendingFriendlyName) is null
+        && TrimmedPendingFriendlyName != (SelectedDevice?.FriendlyName?.Trim() ?? string.Empty);
 
     /// <summary>
     /// Condition of the drawer commands that talk to the device — APPLY NETWORK SETTINGS, SAVE NAME
@@ -2672,9 +2676,24 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         {
             return;
         }
-        // Don't clobber an in-progress edit, and ignore stale events from a device that is no
-        // longer selected (unsubscription races with the async inbound-message pipeline).
-        if (_pendingFriendlyNameDirty || sender != SelectedDevice)
+        // Ignore stale events from a device that is no longer selected (unsubscription races with
+        // the async inbound-message pipeline).
+        if (sender != SelectedDevice)
+        {
+            return;
+        }
+        // SAVE NAME compares the box with the stored name (#1150), so a new stored name can enable
+        // or disable it, also during an edit. The event can come on a device thread.
+        if (Dispatcher.UIThread.CheckAccess())
+        {
+            SetFriendlyNameCommand.NotifyCanExecuteChanged();
+        }
+        else
+        {
+            Dispatcher.UIThread.Post(SetFriendlyNameCommand.NotifyCanExecuteChanged);
+        }
+        // Don't clobber an in-progress edit.
+        if (_pendingFriendlyNameDirty)
         {
             return;
         }

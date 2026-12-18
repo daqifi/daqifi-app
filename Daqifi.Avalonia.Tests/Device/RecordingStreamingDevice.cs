@@ -219,7 +219,8 @@ internal sealed class RecordingStreamingDevice : IStreamingDevice
 
     public string DisplayIdentifier => DeviceSerialNo;
 
-    public string FriendlyName => string.Empty;
+    /// <summary>The name stored on the device; empty, as on a new board, unless a test sets one.</summary>
+    public string FriendlyName { get; set; } = string.Empty;
 
     public List<IChannel> DataChannels { get; set; } = [];
 
