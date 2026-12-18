@@ -108,6 +108,8 @@ public class ConnectionDialogDiscoveryBindingTests
     [InlineData("IsVisible=\"{Binding HasNoHidDevices}\"", nameof(ConnectionDialogViewModel.HasNoHidDevices))]
     [InlineData("Text=\"{Binding WiFiDiscoveryError}\"", nameof(ConnectionDialogViewModel.WiFiDiscoveryError))]
     [InlineData("Text=\"{Binding SerialDiscoveryError}\"", nameof(ConnectionDialogViewModel.SerialDiscoveryError))]
+    [InlineData("Text=\"{Binding WiFiConnectError}\"", nameof(ConnectionDialogViewModel.WiFiConnectError))]
+    [InlineData("Text=\"{Binding ConnectingText}\"", nameof(ConnectionDialogViewModel.ConnectingText))]
     public void The_discovery_bindings_resolve_against_the_view_model(string binding, string memberName)
     {
         // The first half is the load-bearing one now: that the binding still feeds THIS attribute,
@@ -126,6 +128,8 @@ public class ConnectionDialogDiscoveryBindingTests
     [Theory]
     [InlineData("IsVisible=\"{Binding WiFiDiscoveryError, Converter={StaticResource NotNullToVis}}\"")]
     [InlineData("IsVisible=\"{Binding SerialDiscoveryError, Converter={StaticResource NotNullToVis}}\"")]
+    [InlineData("IsVisible=\"{Binding WiFiConnectError, Converter={StaticResource NotNullToVis}}\"")]
+    [InlineData("IsVisible=\"{Binding ConnectingText, Converter={StaticResource NotNullToVis}}\"")]
     public void The_give_up_message_still_controls_its_own_visibility(string binding) =>
         BindingFacts.AssertBinds(View, binding);
 
