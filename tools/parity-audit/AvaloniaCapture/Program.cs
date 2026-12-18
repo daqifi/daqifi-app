@@ -867,6 +867,8 @@ internal static partial class AvaloniaCapture
                 ok &= fits;
                 results.Add($"{width}x{height} plot {share:P0}{(strip.IsVisible ? " with the pivot strip shown" : "")}");
             }
+
+            CheckSessionLegendRowsInPortrait(list, host);
         }
         finally
         {
@@ -881,6 +883,63 @@ internal static partial class AvaloniaCapture
         Console.WriteLine($"[{(ok ? "OK" : "FAIL")}]{(ok ? "  " : "")} {name}: {string.Join(", ", results)} " +
                           $"(expected at least {MinimumLandscapeSessionPlotShare:P0}, strip hidden); " +
                           $"pivot strip after Close {(strip.IsVisible ? "shown" : "hidden")}");
+    }
+
+    // ---- Mobile: the portrait session legend shows whole chip rows only (#1178) ----
+    //
+    // The legend's height limit was 35% of the viewer, which cut the AI15 row in half on a Galaxy
+    // A16. With the viewer open on the 16 channels of the check above, at two phone sizes and two
+    // text sizes, each chip must be wholly in the legend's viewport or wholly below it. Some chip
+    // must be below it at one size at least, or the check proves nothing. It saves no screen, and
+    // it puts the text size back at 1.0.
+    private static void CheckSessionLegendRowsInPortrait(
+        Daqifi.Avalonia.Views.Mobile.LoggedSessionsMobileView list, Window host)
+    {
+        const string name = "session-legend-rows-portrait";
+        var legend = list.FindControl<ScrollViewer>("ViewerLegend");
+        if (legend is null)
+        {
+            _failed = true;
+            Console.WriteLine($"[FAIL] {name}: no ViewerLegend");
+            return;
+        }
+
+        var results = new List<string>();
+        var ok = true;
+        var anyBelow = false;
+        foreach (var (width, height) in new[] { (384, 800), (360, 740) })
+        {
+            Resize(host, width, height);
+            foreach (var scale in new[] { 1.0, 1.3 })
+            {
+                FontScale.ApplyToApplication(scale);
+                Pump();
+                legend.Offset = default;
+                Pump();
+                var chips = legend.GetVisualDescendants().OfType<Border>()
+                    .Where(b => b.Classes.Contains("chip") && b.IsEffectivelyVisible).ToList();
+                var viewport = legend.Bounds.Height;
+                int shown = 0, below = 0, cut = 0;
+                foreach (var chip in chips)
+                {
+                    var top = chip.TranslatePoint(default, legend)?.Y ?? double.NaN;
+                    if (top + chip.Bounds.Height <= viewport) { shown++; }
+                    else if (top >= viewport) { below++; }
+                    else { cut++; }
+                }
+
+                // The all-channels chip and the 16 channel chips.
+                ok &= chips.Count == 17 && cut == 0 && shown > 0;
+                anyBelow |= below > 0;
+                results.Add($"{width}x{height} font {scale}: legend {viewport:0.#}, {shown} shown, {below} below, {cut} cut");
+            }
+        }
+
+        FontScale.ApplyToApplication(1.0);
+        ok &= anyBelow;
+        if (!ok) { _failed = true; }
+        Console.WriteLine($"[{(ok ? "OK" : "FAIL")}]{(ok ? "  " : "")} {name}: {string.Join("; ", results)} " +
+                          "(expected 17 chips, none cut, some below at one size)");
     }
 
     // ---- Mobile: the Logged Data result banner fits with the list still in view (#1123) ----
