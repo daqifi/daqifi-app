@@ -134,6 +134,45 @@ public class TouchPlotControllerTests
     }
 
     /// <summary>
+    /// Review of #1143: a fractional value axis whose view is exactly the data and its margins. Here
+    /// high - low rounds to the span while high - span is one step below low, so a clamp with those
+    /// bounds in that order threw ArgumentException and ended the app.
+    /// </summary>
+    [Fact]
+    public void A_view_as_wide_as_the_data_and_its_margins_does_not_throw()
+    {
+        const double dataMin = -0.0010922561189039715, dataMax = 0.013366390524677602;
+        var margin = TouchPlotController.EmptyMarginShare * (dataMax - dataMin);
+        var low = dataMin - margin;
+        var high = dataMax + margin;
+        var span = high - low;
+        Assert.True(high - span < low, "The case no longer reproduces the rounding; pick other values.");
+
+        var kept = TouchPlotController.KeptViewMinimum(low, span, dataMin, dataMax);
+
+        Assert.InRange(kept, high - span, low);
+    }
+
+    /// <summary>Random views and data never make the clamp throw, and the result keeps data in view.</summary>
+    [Fact]
+    public void Kept_view_minimum_never_throws_and_keeps_data_in_view()
+    {
+        var random = new Random(1143);
+        for (var i = 0; i < 100_000; i++)
+        {
+            var dataMin = (random.NextDouble() - 0.5) * Math.Pow(10, random.Next(-6, 6));
+            var dataMax = dataMin + random.NextDouble() * Math.Pow(10, random.Next(-6, 6));
+            var span = (dataMax - dataMin) * (0.01 + random.NextDouble() * 2) + double.Epsilon;
+            var min = dataMin + (random.NextDouble() - 0.5) * 10 * span;
+
+            var kept = TouchPlotController.KeptViewMinimum(min, span, dataMin, dataMax);
+
+            Assert.True(kept <= dataMax && kept + span >= dataMin - 1e-12 * Math.Abs(dataMin),
+                $"{min}+{span} over {dataMin}..{dataMax} kept {kept}");
+        }
+    }
+
+    /// <summary>
     /// The cause of #1129. If this fails, OxyPlot has fixed its touch binding, and
     /// <see cref="TouchPlotController"/> can go.
     /// </summary>

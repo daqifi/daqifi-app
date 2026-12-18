@@ -74,11 +74,24 @@ public sealed class TouchPlotController : PlotController
             return;
         }
 
+        var newMin = KeptViewMinimum(min, span, dataMin, dataMax);
+        if (newMin != min) { axis.Zoom(newMin, newMin + span); }
+    }
+
+    /// <summary>
+    /// The view minimum <see cref="KeepDataInView"/> moves to: between the lowest start that shows
+    /// no more than the margin before the data and the highest that shows no more than it after.
+    /// When the view is wider than the data and its margins, the two bounds change places.
+    /// </summary>
+    internal static double KeptViewMinimum(double min, double span, double dataMin, double dataMax)
+    {
         var margin = EmptyMarginShare * Math.Min(span, dataMax - dataMin);
         var low = dataMin - margin;
-        var high = dataMax + margin;
-        var newMin = span <= high - low ? Math.Clamp(min, low, high - span) : Math.Clamp(min, high - span, low);
-        if (newMin != min) { axis.Zoom(newMin, newMin + span); }
+        // Compared directly, not through high - low: when the view is exactly as wide as the data and
+        // its margins, rounding can put high - span one step below low (review of #1143), and
+        // Math.Clamp throws when its bounds are reversed.
+        var other = dataMax + margin - span;
+        return Math.Clamp(min, Math.Min(low, other), Math.Max(low, other));
     }
 
     private sealed class PanZoomTrackerManipulator : TouchTrackerManipulator
