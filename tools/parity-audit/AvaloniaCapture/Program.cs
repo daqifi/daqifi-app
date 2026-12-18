@@ -1033,6 +1033,10 @@ internal static partial class AvaloniaCapture
         var resources = Application.Current!.Resources;
         var savedTokens = FontScale.DesignedSizes.Keys.Concat(["LineHeightLabel", "MinHeightStatus", "MinHeightStatusShort"])
             .ToDictionary(key => key, key => resources.TryGetValue(key, out var value) ? value : null);
+        // The system bars, as MobileMainView.ApplySafeArea pads for them (review of PR #1202).
+        var topBar = mobile.FindControl<Border>("TopBar");
+        var bottomNav = mobile.FindControl<Border>("BottomNav");
+        var savedBars = (topBar?.Padding ?? default, bottomNav?.Padding ?? default);
         try
         {
             var buttons = shell.GetVisualDescendants().OfType<Button>().ToList();
@@ -1040,7 +1044,7 @@ internal static partial class AvaloniaCapture
             var disconnect = buttons.FirstOrDefault(b => AutomationProperties.GetName(b) == "Disconnect");
             var rec = buttons.FirstOrDefault(b => b.Classes.Contains("recToggle"));
             var outcomePill = buttons.FirstOrDefault(b => b.Classes.Contains("outcomePill"));
-            foreach (var (width, height, textScale, scrolls) in new[]
+            foreach (var (width, height, textScale, scrolls, barTop, barBottom, withNotice) in new[]
                      {
                          (640, 330, 1.0, false), (642, 334, 1.0, false), (820, 360, 1.0, false),
                          (874, 402, 1.0, false), (384, 800, 1.0, false),
@@ -1052,11 +1056,25 @@ internal static partial class AvaloniaCapture
                          // scrolls to REC and the status line: there they must be in the shell, not
                          // above its fold.
                          (320, 640, 1.3, true), (360, 800, 1.3, false),
-                     })
+                     }.Select(size => (size.Item1, size.Item2, size.Item3, size.Item4, 0.0, 0.0, true)).Concat(
+                     [
+                         // With the status bar and the gesture or button bar of a phone: the tab
+                         // bar and the top bar take them, and the shell has less height. REC went
+                         // under the tab bar with the saved result, at a rate with no notice
+                         // (review of PR #1202).
+                         (384, 800, 1.0, false, 24, 48, false), (384, 800, 1.3, false, 24, 48, false),
+                         (360, 800, 1.3, false, 24, 48, false), (360, 820, 1.3, false, 24, 24, false),
+                         (360, 820, 1.3, false, 24, 24, true),
+                     ]))
             foreach (var state in StreamingRecordStates)
             {
                 FontScale.Apply(resources, textScale);
+                vm.RateNotice = withNotice ? $"{ratePart} by these channels." : "";
                 Resize(host, width, height);
+                // After the resize: MobileMainView.ApplySafeArea sets these on a new size.
+                if (topBar is not null) { topBar.Padding = new Thickness(0, barTop, 0, 0); }
+                if (bottomNav is not null) { bottomNav.Padding = new Thickness(0, 0, 0, barBottom); }
+                Pump();
                 state.Apply(vm);
                 Pump();
                 redrawPlot.Invoke(shell, [true]);
@@ -1077,9 +1095,12 @@ internal static partial class AvaloniaCapture
                 var viewportBottom = (viewport.TranslatePoint(default, host)?.Y ?? double.NaN) + viewport.Bounds.Height;
                 var controlsBottom = scrolls ? bottom : Math.Min(bottom, viewportBottom);
                 var allOnScreen = true;
-                var controls = new List<(string, Control?)> { ("notice", notice), ("Stop", stop), ("DISCONNECT", disconnect), ("REC", rec) };
-                // During a landscape stream the recording result is the pill beside REC (#1144 review).
-                if (width > height && state.HasOutcome) { controls.Add(("result pill", outcomePill)); }
+                var controls = new List<(string, Control?)> { ("Stop", stop), ("DISCONNECT", disconnect), ("REC", rec) };
+                if (withNotice) { controls.Insert(0, ("notice", notice)); }
+                // During a landscape stream the recording result is the pill beside REC (#1144 review),
+                // and in portrait too when the banner would push REC off the page (review of PR #1202).
+                var asPill = width > height || outcomePill is { IsEffectivelyVisible: true };
+                if (state.HasOutcome && asPill) { controls.Add(("result pill", outcomePill)); }
                 foreach (var (name, control) in controls)
                 {
                     var top = control?.TranslatePoint(default, host)?.Y ?? double.NaN;
@@ -1090,9 +1111,11 @@ internal static partial class AvaloniaCapture
                                $"(visible={control?.IsEffectivelyVisible}, top={top.ToString("0.#", CultureInfo.InvariantCulture)}, " +
                                $"bottom={(top + (control?.Bounds.Height ?? 0)).ToString("0.#", CultureInfo.InvariantCulture)} of {controlsBottom.ToString("0.#", CultureInfo.InvariantCulture)})");
                 }
-                // In portrait, the whole saved result in the banner's two lines: the end of the long
-                // text, which says where the session is, was cut (#1194).
-                if (width <= height && state.Saved)
+                // The banner: the whole saved result in its two lines. The end of the long text, which
+                // says where the session is, was cut (#1194). The pill: one line, which the
+                // instruction does not fit at large text. It must still say what was saved, and a tap
+                // opens Logged Data (see CheckSavedResultOpensLoggedData).
+                if (state.Saved && !asPill)
                 {
                     // Looked up here: the text is in the button's template, which a hidden banner
                     // has not applied yet.
@@ -1101,12 +1124,9 @@ internal static partial class AvaloniaCapture
                     var lines = outcomeText is { IsEffectivelyVisible: true } ? LineCount(outcomeText) : 0;
                     var whole = lines is > 0 and <= 2;
                     allOnScreen &= whole;
-                    report.Add($"saved result {(whole ? "whole" : "NOT WHOLE")} ({lines} line(s), at most 2)");
+                    report.Add($"saved result in the banner {(whole ? "whole" : "NOT WHOLE")} ({lines} line(s), at most 2)");
                 }
-                // In landscape the pill has one line, which the instruction does not fit at large
-                // text. It must still say what was saved, and a tap opens Logged Data (see
-                // CheckSavedResultOpensLoggedData).
-                if (width > height && state.Saved)
+                else if (state.Saved)
                 {
                     var pillText = outcomePill?.GetVisualDescendants().OfType<TextBlock>().FirstOrDefault();
                     var savedPart = $"{SavedSessionName} saved.";
@@ -1171,7 +1191,8 @@ internal static partial class AvaloniaCapture
                 vm.StallWarning = stallWarning;
                 if (!allOnScreen) { _failed = true; }
                 Console.WriteLine($"[{(allOnScreen ? "OK" : "FAIL")}]{(allOnScreen ? "  " : "")} rate-notice-while-streaming " +
-                                  $"{width}x{height} @{textScale.ToString("0.0", CultureInfo.InvariantCulture)}x {state.Name}: " +
+                                  $"{width}x{height} @{textScale.ToString("0.0", CultureInfo.InvariantCulture)}x" +
+                                  (barTop + barBottom > 0 ? $" bars {barTop}/{barBottom}" : "") + (withNotice ? "" : " no notice") + $" {state.Name}: " +
                                   string.Join(", ", report));
             }
         }
@@ -1181,6 +1202,8 @@ internal static partial class AvaloniaCapture
             {
                 if (value is null) { resources.Remove(key); } else { resources[key] = value; }
             }
+            if (topBar is not null) { topBar.Padding = savedBars.Item1; }
+            if (bottomNav is not null) { bottomNav.Padding = savedBars.Item2; }
             // Recording off first, so the stream's end does not close a recording that never opened.
             StreamingRecordStates[^1].Apply(vm);
             vm.Series.Clear();

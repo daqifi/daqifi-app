@@ -149,6 +149,8 @@ public partial class MobileShellView : UserControl
         // landscape stream shows one (#1144). Measuring REC alone let the warning run under the result.
         Plot.CaptionEndInset = RecRow.Bounds.Width > 0 ? RecRow.Bounds.Width + RecRow.Margin.Right + 8 : 0;
         Plot.InvalidateVisual();
+        // The plot's legend and axes are known after a render, which no layout pass follows.
+        FitStreamPlotFloor();
         // In the same tick as the plot, so the dot changes only in frames the plot draws anyway.
         PulseRecDot(viewModel.ShowRecordingIndicator);
     }
@@ -235,11 +237,11 @@ public partial class MobileShellView : UserControl
     internal const double PlotFloorMax = 360;
 
     /// <summary>
-    /// The lowest floor that <see cref="FitStreamPlotFloor"/> gives. A plot of 16 inputs at 1.3x text
-    /// still has about 30 px of traces at this height. When REC needs a lower floor, the floor stays
-    /// at <see cref="PlotFloorMax"/> and the page scrolls, as before.
+    /// The trace height that <see cref="FitStreamPlotFloor"/> always leaves. The legend and the axes
+    /// of the plot take a height that does not change with the plot's height, so the lowest floor
+    /// is that height plus this.
     /// </summary>
-    internal const double PlotFloorMin = 300;
+    internal const double MinTracesHeight = 16;
 
     /// <summary>
     /// Lowers the plot's floor in a portrait stream so that the bottom of the plot, where REC is,
@@ -250,15 +252,22 @@ public partial class MobileShellView : UserControl
     /// put REC under the tab bar, so the user had to scroll or close the result to record again.
     /// The floor is now the height from the top of the plot to the bottom of the viewport, at most
     /// <see cref="PlotFloorMax"/>. The plot gives up only that shortfall, so the traces keep the
-    /// rest. The top of the plot does not depend on its height, so the next layout pass settles.
-    /// The landscape style sets its own floor.
+    /// rest. When REC fits only with less than <see cref="MinTracesHeight"/> of traces, the floor
+    /// stays at <see cref="PlotFloorMax"/> and the page scrolls, as before. The lowest floor is the
+    /// plot's own legend and axes (<see cref="LivePlot.ChromeHeight"/>) plus that trace height: a
+    /// fixed 300 px went back to 360 px when 6 px were missing, with the system bars (review of
+    /// PR #1202). The top of the plot does not depend on its height, so the next layout pass
+    /// settles. The landscape style sets its own floor.
     /// </remarks>
     private void FitStreamPlotFloor()
     {
         var viewport = ShellScroll.Viewport.Height;
         if (viewport <= 0 || PlotArea.TranslatePoint(default, ShellColumn) is not { } top) { return; }
+        // The legend and the axes, from the last render. Before any render, no floor below the most.
+        var least = Plot.ChromeHeight > 0 ? Plot.ChromeHeight + MinTracesHeight : PlotFloorMax;
+        // A lower plot that still leaves REC below the page gives the traces away for nothing.
         var room = Math.Floor(viewport - top.Y);
-        var floor = room >= PlotFloorMin ? Math.Min(room, PlotFloorMax) : PlotFloorMax;
+        var floor = room >= least ? Math.Min(room, PlotFloorMax) : PlotFloorMax;
         if (Resources.TryGetValue(StreamPlotFloorKey, out var current) && current is double now && now == floor) { return; }
         Resources[StreamPlotFloorKey] = floor;
     }
