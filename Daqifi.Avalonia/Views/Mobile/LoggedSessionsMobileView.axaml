@@ -4,6 +4,7 @@
              xmlns:oxy="http://oxyplot.org/avalonia"
              xmlns:oxycore="using:OxyPlot"
              xmlns:mobile="using:Daqifi.Avalonia.Views.Mobile"
+             xmlns:views="using:Daqifi.Avalonia.Views"
              x:Class="Daqifi.Avalonia.Views.Mobile.LoggedSessionsMobileView"
              x:DataType="mobile:LoggedSessionsMobileViewModel"
              x:CompileBindings="True">
@@ -384,7 +385,7 @@
           <oxy:PlotView x:Name="SessionPlot" Model="{Binding SessionPlotModel}" Background="Transparent"
                         IsVisible="{Binding !ViewerHasStatus}" DoubleTapped="OnSessionPlotDoubleTapped">
             <oxy:PlotView.Controller>
-              <mobile:TouchPlotController />
+              <views:TouchPlotController />
             </oxy:PlotView.Controller>
             <!-- The desktop Logged Data tracker colours (#1129): OxyPlot's default is white text on
                  a pale yellow box, which is hard to read on the dark theme. -->

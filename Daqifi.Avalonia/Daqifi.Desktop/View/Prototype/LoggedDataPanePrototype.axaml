@@ -8,6 +8,7 @@
              xmlns:logger="using:Daqifi.Desktop.Logger"
              xmlns:vm="using:Daqifi.Desktop.ViewModels"
              xmlns:oxycore="using:OxyPlot"
+             xmlns:views="using:Daqifi.Avalonia.Views"
              x:DataType="vm:DaqifiViewModel"
              x:CompileBindings="True">
 
@@ -586,6 +587,12 @@
                                       Background="{DynamicResource Surface}"
                                       Margin="16,8,16,0"
                                       IsVisible="{Binding DbLogger.HasVisibleChannels}">
+                            <!-- On a Windows touch screen a one-finger drag pans and a pinch zooms
+                                 (#1174); the stock controller only shows the tracker for a finger.
+                                 The mouse, wheel and key gestures stay the stock ones. -->
+                            <oxy:PlotView.Controller>
+                                <views:TouchPlotController KeepsDataInView="False"/>
+                            </oxy:PlotView.Controller>
                             <oxy:PlotView.DefaultTrackerTemplate>
                                 <ControlTemplate x:DataType="oxycore:TrackerHitResult">
                                     <oxy:TrackerControl Position="{Binding Position}"
