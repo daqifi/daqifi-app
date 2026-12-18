@@ -28,21 +28,21 @@ public class MobileTextSelectionTests
 {
     private const string MobileViewsDirectory = "Daqifi.Avalonia/Views";
 
-    public static TheoryData<string> MobileViews()
+    private static List<string> MobileViewPaths()
     {
         var root = BindingFacts.RepoRoot();
-        var views = new TheoryData<string>();
-        foreach (var path in Directory.EnumerateFiles(Path.Combine(root, MobileViewsDirectory), "*.axaml", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
-        {
-            views.Add(Path.GetRelativePath(root, path).Replace(Path.DirectorySeparatorChar, '/'));
-        }
-        return views;
+        return Directory.EnumerateFiles(Path.Combine(root, MobileViewsDirectory), "*.axaml", SearchOption.AllDirectories)
+            .Select(path => Path.GetRelativePath(root, path).Replace(Path.DirectorySeparatorChar, '/'))
+            .Order(StringComparer.Ordinal)
+            .ToList();
     }
+
+    public static TheoryData<string> MobileViews() => new(MobileViewPaths());
 
     [Fact]
     public void The_scan_finds_the_phone_views()
     {
-        var views = MobileViews().Select(row => (string)row[0]).ToList();
+        var views = MobileViewPaths();
 
         Assert.Contains("Daqifi.Avalonia/Views/MobileMainView.axaml", views);
         Assert.Contains("Daqifi.Avalonia/Views/Mobile/DeviceMobileView.axaml", views);
