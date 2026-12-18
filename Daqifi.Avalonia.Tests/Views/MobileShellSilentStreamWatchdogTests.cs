@@ -130,10 +130,13 @@ public sealed class MobileShellSilentStreamWatchdogTests : IDisposable
         Assert.True(_shell.IsStreaming);
         Assert.StartsWith("No data from ", _shell.Status, StringComparison.Ordinal);
         Assert.EndsWith(" for 5 s. Check the WiFi connection.", _shell.Status, StringComparison.Ordinal);
+        // The plot's badge carries it too, for landscape, where the status line is hidden.
+        Assert.Equal(_shell.Status, _shell.StallWarning);
 
         channel.ActiveSample = new DataSample { Value = 2, TimestampTicks = 2 };
         Poll(1);
         Assert.Equal(running, _shell.Status);
+        Assert.Equal("", _shell.StallWarning);
         Assert.True(_shell.IsConnected);
     }
 

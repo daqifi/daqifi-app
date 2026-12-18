@@ -33,7 +33,7 @@ namespace Daqifi.Desktop.Device;
 /// </para>
 /// </remarks>
 // Downstream-only: no upstream counterpart.
-internal sealed class StreamStallWatch(TimeProvider clock)
+internal sealed class StreamStallWatch
 {
     /// <summary>The shortest silence that shows the warning, whatever the rate.</summary>
     public static readonly TimeSpan MinimumWarnAfter = TimeSpan.FromSeconds(5);
@@ -53,8 +53,31 @@ internal sealed class StreamStallWatch(TimeProvider clock)
     /// </summary>
     public static readonly TimeSpan PauseGap = TimeSpan.FromSeconds(4);
 
+    private readonly TimeProvider _clock;
     private readonly Dictionary<IStreamingDevice, Watched> _devices = new(ReferenceEqualityComparer.Instance);
-    private long? _lastPollAt;
+    private long _lastPollAt;
+
+    /// <summary>
+    /// Starts a watch for a stream that is starting, and records the frame count of each of
+    /// <paramref name="devices"/> now.
+    /// </summary>
+    /// <remarks>
+    /// Make it before the devices are told to start (review of PR #1162). The first poll comes a
+    /// second later, and a device can send a burst of frames in that second and then go mute. With
+    /// the count recorded here, the first poll sees that burst as data. A count left from an
+    /// earlier stream is in the recorded value, so it does not count as data of this stream.
+    /// </remarks>
+    /// <param name="clock">The clock silence is measured on.</param>
+    /// <param name="devices">The connected devices.</param>
+    public StreamStallWatch(TimeProvider clock, IEnumerable<IStreamingDevice> devices)
+    {
+        _clock = clock;
+        _lastPollAt = clock.GetTimestamp();
+        foreach (var device in devices)
+        {
+            _devices[device] = new Watched(device.ReceivedStreamFrameCount, _lastPollAt, HasSentFrame: false);
+        }
+    }
 
     /// <summary>
     /// How long a device streaming at <paramref name="rateHz"/> may send nothing before the app
@@ -88,8 +111,8 @@ internal sealed class StreamStallWatch(TimeProvider clock)
     /// <returns>Each judged device and how long since its last frame (zero when one came now).</returns>
     public IReadOnlyList<(IStreamingDevice Device, TimeSpan SilentFor)> Poll(IEnumerable<IStreamingDevice> streaming)
     {
-        var now = clock.GetTimestamp();
-        var paused = _lastPollAt is { } last && clock.GetElapsedTime(last, now) >= PauseGap;
+        var now = _clock.GetTimestamp();
+        var paused = _clock.GetElapsedTime(_lastPollAt, now) >= PauseGap;
         _lastPollAt = now;
 
         var seen = new HashSet<IStreamingDevice>(ReferenceEqualityComparer.Instance);
@@ -120,11 +143,14 @@ internal sealed class StreamStallWatch(TimeProvider clock)
             _devices[device] = watched;
             if (watched.HasSentFrame)
             {
-                judged.Add((device, clock.GetElapsedTime(watched.HeardAt, now)));
+                judged.Add((device, _clock.GetElapsedTime(watched.HeardAt, now)));
             }
         }
 
-        foreach (var gone in _devices.Keys.Where(device => !seen.Contains(device)).ToList())
+        // Not for a device that has not sent a frame: one recorded at the start can join the list
+        // after the first poll (its first input comes on later), and its burst must still count.
+        foreach (var gone in _devices.Where(pair => pair.Value.HasSentFrame && !seen.Contains(pair.Key))
+                     .Select(pair => pair.Key).ToList())
         {
             _devices.Remove(gone);
         }

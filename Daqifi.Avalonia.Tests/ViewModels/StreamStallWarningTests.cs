@@ -95,6 +95,8 @@ public sealed class StreamStallWarningTests : IDisposable
         var (device, reason) = Assert.Single(_declaredLost);
         Assert.Same(_device, device);
         Assert.Equal($"{Label} sent no data for 30 s, so the app treats its connection as lost.", reason);
+        // Until the teardown removes the device, the Live Graph keeps saying why.
+        Assert.True(_viewModel.IsStreamStalled);
     }
 
     /// <summary>At 1 Hz the warning time is 20 s, so the 1 s between two samples never shows it.</summary>
@@ -114,6 +116,29 @@ public sealed class StreamStallWarningTests : IDisposable
         Assert.False(_viewModel.IsStreamStalled);
         SilentSeconds(1);
         Assert.True(_viewModel.IsStreamStalled);
+    }
+
+    /// <summary>
+    /// Review of PR #1162: the device sends a burst before the first tick of the elapsed clock and
+    /// then goes mute. The burst puts data on the plot, so the first-sample hint does not show, and
+    /// the stall warning must.
+    /// </summary>
+    [Fact]
+    public void A_burst_before_the_first_tick_and_then_silence_shows_the_warning_and_is_declared_lost()
+    {
+        _device.ReceivedStreamFrameCount = 1000;   // an earlier stream
+        _viewModel.IsLogging = true;
+        _device.ReceivedStreamFrameCount += 50;
+
+        SilentSeconds(1);
+        Assert.False(_viewModel.IsStreamStalled);
+        SilentSeconds(5);
+        Assert.True(_viewModel.IsStreamStalled, "A burst before the first tick hid the stall.");
+
+        SilentSeconds(24);
+        Assert.Empty(_declaredLost);
+        SilentSeconds(1);
+        Assert.Same(_device, Assert.Single(_declaredLost).Device);
     }
 
     /// <summary>

@@ -3706,15 +3706,19 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         foreach (var (device, silentFor) in _stallWatch.Poll(DevicesThatMustSendData()))
         {
             var rate = device.StreamingFrequency;
+            if (silentFor < StreamStallWatch.WarnAfter(rate))
+            {
+                continue;
+            }
+
+            // The warning stays for a lost device too, in case the teardown leaves it connected
+            // (a firmware update holds it).
             var label = DeviceLabels.For(device);
+            warnings.Add(StreamStallWatch.Describe(label, device.ConnectionType, silentFor));
             if (silentFor >= StreamStallWatch.LostAfter(rate))
             {
                 lost.Add((device, $"{label} sent no data for {(int)silentFor.TotalSeconds} s, so the app " +
                                   "treats its connection as lost."));
-            }
-            else if (silentFor >= StreamStallWatch.WarnAfter(rate))
-            {
-                warnings.Add(StreamStallWatch.Describe(label, device.ConnectionType, silentFor));
             }
         }
 
@@ -3822,7 +3826,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             _loggingStartedAt = LoggingClock.GetTimestamp();
             _elapsedCountsStream = _isLogging && LoggingManager.Instance.CurrentMode == LoggingMode.Stream;
             _elapsedCountsRecording = IsRecording;
-            _stallWatch = _elapsedCountsStream ? new StreamStallWatch(LoggingClock) : null;
+            // Here, before the start commands the devices (ShowRunOn announces IsLogging first).
+            _stallWatch = _elapsedCountsStream ? new StreamStallWatch(LoggingClock, ConnectedDevices) : null;
             _loggingElapsedTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
             _loggingElapsedTimer.Tick += OnLoggingElapsedTimerTick;
             _loggingElapsedTimer.Start();

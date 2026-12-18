@@ -14,7 +14,7 @@ public sealed class StreamStallWatchTests
     private readonly StreamStallWatch _watch;
     private readonly RecordingStreamingDevice _device = new("SN-1", ConnectionType.Wifi);
 
-    public StreamStallWatchTests() => _watch = new StreamStallWatch(_clock);
+    public StreamStallWatchTests() => _watch = new StreamStallWatch(_clock, []);
 
     [Theory]
     [InlineData(1, 20)]
@@ -44,6 +44,33 @@ public sealed class StreamStallWatchTests
             var (_, silentFor) = Assert.Single(_watch.Poll([_device]));
             Assert.True(silentFor < StreamStallWatch.WarnAfter(1), $"Silent for {silentFor} at second {second}.");
         }
+    }
+
+    /// <summary>
+    /// Review of PR #1162: a device that sends a burst before the first poll and then goes mute.
+    /// The count recorded when the watch starts makes the burst count as data, and a count left
+    /// from an earlier stream does not.
+    /// </summary>
+    [Fact]
+    public void A_burst_before_the_first_poll_counts_as_data_and_an_earlier_count_does_not()
+    {
+        _device.ReceivedStreamFrameCount = 500;   // from an earlier stream
+        var other = new RecordingStreamingDevice("SN-2") { ReceivedStreamFrameCount = 500 };
+        var watch = new StreamStallWatch(_clock, [_device, other]);
+        _device.ReceivedStreamFrameCount += 50;   // the burst, then nothing
+
+        _clock.Advance(TimeSpan.FromSeconds(1));
+        var first = watch.Poll([_device, other]);
+        Assert.Equal(TimeSpan.Zero, Assert.Single(first, j => j.Device == _device).SilentFor);
+        Assert.DoesNotContain(first, j => j.Device == other);
+
+        for (var i = 0; i < 6; i++)
+        {
+            _clock.Advance(TimeSpan.FromSeconds(1));
+            first = watch.Poll([_device, other]);
+        }
+
+        Assert.Equal(TimeSpan.FromSeconds(6), Assert.Single(first).SilentFor);
     }
 
     [Fact]

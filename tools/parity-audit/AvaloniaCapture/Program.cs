@@ -972,11 +972,12 @@ internal static partial class AvaloniaCapture
     {
         var shell = mobile.FindControl<MobileShellView>("StreamView");
         var notice = shell?.FindControl<TextBlock>("RateNoticeText");
+        var stall = shell?.FindControl<TextBlock>("StallWarningText");
         var plot = shell?.FindControl<LivePlot>("Plot");
-        if (shell?.DataContext is not MobileShellViewModel vm || notice is null || plot is null)
+        if (shell?.DataContext is not MobileShellViewModel vm || notice is null || stall is null || plot is null)
         {
             _failed = true;
-            Console.WriteLine("[FAIL] rate-notice-while-streaming: no StreamView view model, RateNoticeText or Plot");
+            Console.WriteLine("[FAIL] rate-notice-while-streaming: no StreamView view model, RateNoticeText, StallWarningText or Plot");
             return;
         }
 
@@ -999,6 +1000,9 @@ internal static partial class AvaloniaCapture
         var pickedRate = vm.SampleRate;
         showRateOnPicker.Invoke(vm, [10000]);
         vm.RateNotice = $"{ratePart} by these channels.";
+        // And a silent stream (#1152): the no-data warning must show in landscape too, where the
+        // status line is hidden while streaming (review of PR #1162).
+        vm.StallWarning = "No data from Nyquist 1 E898 for 6 s. Check the WiFi connection.";
         for (var channel = 0; channel < 16; channel++)
         {
             var series = new Daqifi.Avalonia.Services.ChannelSeries($"AI{channel}", 0xFF3B82F6u, 600);
@@ -1036,7 +1040,7 @@ internal static partial class AvaloniaCapture
                 }
                 var report = new List<string>();
                 var allOnScreen = true;
-                foreach (var (name, control) in new (string, Control?)[] { ("notice", notice), ("Stop", stop), ("DISCONNECT", disconnect) })
+                foreach (var (name, control) in new (string, Control?)[] { ("notice", notice), ("no-data warning", stall), ("Stop", stop), ("DISCONNECT", disconnect) })
                 {
                     var top = control?.TranslatePoint(default, host)?.Y ?? double.NaN;
                     var onScreen = control is { IsEffectivelyVisible: true } && control.Bounds.Height > 0
@@ -1077,6 +1081,7 @@ internal static partial class AvaloniaCapture
             // Recording off first, so the stream's end does not close a recording that never opened.
             vm.Series.Clear();
             vm.RateNotice = "";
+            vm.StallWarning = "";
             showRateOnPicker.Invoke(vm, [pickedRate]);
             vm.IsRecording = false;
             vm.IsStreaming = false;

@@ -2229,6 +2229,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             var generation = Interlocked.Increment(ref _countingGeneration);
             var watchdog = _watchdog;
             _stallWarningShown = false;
+            StallWarning = "";
             // Every published sample goes into its channel's series, at its DEVICE time since the
             // first sample of this stream (#799). Device time, not arrival time: WiFi delivers in
             // bursts, and a UI stall delays nothing here, so the plot's gap rule sees the real
@@ -2325,6 +2326,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             // the ones the detach below cannot reach.
             Interlocked.Increment(ref _countingGeneration);
             _watchdog.Stop();
+            StallWarning = "";
             var handler = _sampleHandler;
             var plotHandler = _plotHandler;
             _sampleHandler = null;
@@ -2415,6 +2417,15 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         HandleConnectionLost(afterPause ? "sent no data after the app came back from the background" : null);
     }
 
+    /// <summary>
+    /// The no-data warning while the stream is silent (#1152), for example "No data from Nyquist 1
+    /// E898 for 6 s. Check the WiFi connection."; empty otherwise. The plot shows it as a badge, so
+    /// it shows in landscape too, where the status line is hidden while streaming (review of PR
+    /// #1162).
+    /// </summary>
+    [ObservableProperty]
+    private string _stallWarning = "";
+
     // Whether the status line shows the no-data warning now (#1152).
     private bool _stallWarningShown;
 
@@ -2432,12 +2443,14 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
 
         if (silentFor >= StreamStallWatch.WarnAfter(device.StreamingFrequency))
         {
-            Status = StreamStallWatch.Describe(device.ShortLabel, device.ConnectionType, silentFor);
+            StallWarning = StreamStallWatch.Describe(device.ShortLabel, device.ConnectionType, silentFor);
+            Status = StallWarning;
             _stallWarningShown = true;
         }
         else if (_stallWarningShown)
         {
             _stallWarningShown = false;
+            StallWarning = "";
             Status = RunStatus(device);
         }
     }
