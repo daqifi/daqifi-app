@@ -382,6 +382,45 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
         Assert.False(vm.IsBusy);
     }
 
+    /// <summary>
+    /// Review of PR #1189: on the bench, one download of a 1.5 MB bucket log in ten came short
+    /// (1,415,869 of 1,500,218 bytes), and Core refused it. The dialog then said the card may be
+    /// corrupt and to reformat it, which erases every log on the card. A short download now says
+    /// that only part of the file came and to try again, alone and in a batch, and the next try
+    /// asks for the same path and gives no failure.
+    /// </summary>
+    [Fact]
+    public async Task A_short_download_says_try_again_and_never_reformat()
+    {
+        var (vm, importer) = await PaneWithBucketFiles();
+        var file = vm.DeviceFiles.Single(f => f.RelativePath == "P001/" + Bucketed);
+        importer.Failures[file.RelativePath] = new SdCardTruncatedTransferException(file.RelativePath, 1_500_218L, 1_415_869L);
+
+        await vm.ImportFileCommand.ExecuteAsync(file);
+
+        var failed = Assert.Single(_dialogs.Shown, d => d.Caption == "Import Failed");
+        Assert.StartsWith($"Could not import {Bucketed} (P001).", failed.Text);
+        Assert.Contains(SdCardFailureClassifier.SHORT_TRANSFER_GUIDANCE, failed.Text);
+        Assert.DoesNotContain("reformat", failed.Text, StringComparison.OrdinalIgnoreCase);
+
+        _dialogs.Shown.Clear();
+        await vm.ImportAllFilesCommand.ExecuteAsync(null);
+
+        var summary = ImportAllSummary();
+        Assert.Contains($"• {Bucketed} (P001)", summary);
+        Assert.Contains(SdCardFailureClassifier.SHORT_TRANSFER_GUIDANCE, summary);
+        Assert.DoesNotContain("reformat", summary, StringComparison.OrdinalIgnoreCase);
+        // Per file: the batch went on to the log after it.
+        Assert.Equal("P002/" + Bucketed, importer.Requested[^1]);
+
+        importer.Failures.Clear();
+        _dialogs.Shown.Clear();
+        await vm.ImportFileCommand.ExecuteAsync(file);
+
+        Assert.Equal("P001/" + Bucketed, importer.Requested[^1]);
+        Assert.DoesNotContain(_dialogs.Shown, d => d.Caption == "Import Failed");
+    }
+
     private async Task<(DeviceLogsViewModel Vm, RecordingSessionImporter Importer)> PaneWithBucketFiles()
     {
         var device = new RecordingStreamingDevice("AAAA1085")
