@@ -2355,7 +2355,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// The recording banner when a save is not confirmed and the stream still runs (review of PR
     /// #1191). It holds in the banner's two lines at 1.3x text, with the next step.
     /// </summary>
-    public const string UnconfirmedSaveWhileStreaming = "The save is not confirmed. See Logged Data.";
+    public const string UnconfirmedSaveWhileStreaming = "Save not confirmed. See Logged Data.";
 
     private void ShowRecordingResult(RecordingResult result)
     {
