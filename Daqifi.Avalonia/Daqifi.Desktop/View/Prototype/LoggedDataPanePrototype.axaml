@@ -308,15 +308,26 @@
              minimum window size it is about 240 px: the overview is hidden, and the statistics
              card starts closed (the code-behind tells DatabaseLogger) with its toggle still there.
              The thresholds sit between those sizes and the 1280x800 the window opens at, where
-             nothing changes. PlotAreaShortHeight in the code-behind must match max-height:300. -->
+             nothing changes. But a 1080p screen at 150 % clamps the window to about 1280x690, which
+             is inside max-height:420 (#1148). PlotAreaShortHeight in the code-behind must match
+             max-height:300. -->
         <Style Selector="Border#SessionHeader">
             <Setter Property="Padding" Value="20,10,20,8"/>
         </Style>
         <Style Selector="Border#RangeCard">
             <Setter Property="Margin" Value="16,0,16,10"/>
         </Style>
+        <!-- #1148: each statistics row is 18 px high (the row Grid's Height, not the font's), so
+             every StatsScroll MaxHeight here is a whole number of rows: 6, 2 and 1. A box between
+             two multiples cut the last row through its text. -->
         <Style Selector="ScrollViewer#StatsScroll">
-            <Setter Property="MaxHeight" Value="110"/>
+            <Setter Property="MaxHeight" Value="108"/>
+        </Style>
+        <!-- The scroll bar always shows when rows are out of view (AllowAutoHide is off), as the
+             only sign that they are there. Without the arrows, a 2-row or 1-row box still has
+             room for the thumb. -->
+        <Style Selector="ScrollViewer#StatsScroll /template/ ScrollBar /template/ RepeatButton#PART_LineUpButton, ScrollViewer#StatsScroll /template/ ScrollBar /template/ RepeatButton#PART_LineDownButton">
+            <Setter Property="IsVisible" Value="False"/>
         </Style>
         <Style Selector="oxy|PlotView#OverviewPlot">
             <Setter Property="Margin" Value="16,0,16,8"/>
@@ -326,7 +337,7 @@
                 <Setter Property="MaxHeight" Value="40"/>
             </Style>
             <Style Selector="ScrollViewer#StatsScroll">
-                <Setter Property="MaxHeight" Value="40"/>
+                <Setter Property="MaxHeight" Value="36"/>
             </Style>
         </ContainerQuery>
         <ContainerQuery Name="loggedPlotArea" Query="max-height:300">
@@ -344,7 +355,7 @@
                 <Setter Property="Margin" Value="16,0,16,3"/>
             </Style>
             <Style Selector="ScrollViewer#StatsScroll">
-                <Setter Property="MaxHeight" Value="20"/>
+                <Setter Property="MaxHeight" Value="18"/>
             </Style>
             <Style Selector="oxy|PlotView#OverviewPlot">
                 <Setter Property="MaxHeight" Value="0"/>
@@ -752,8 +763,13 @@
                                         <TextBlock Grid.Column="3" Text="MEAN" Classes="statCaption"/>
                                         <TextBlock Grid.Column="4" Text="PEAK-TO-PEAK" Classes="statCaption"/>
                                     </Grid>
+                                    <!-- Snap points stop the mouse wheel on a row edge, so a scrolled
+                                         list shows whole rows too (#1148). -->
                                     <ScrollViewer x:Name="StatsScroll"
                                                   VerticalScrollBarVisibility="Auto"
+                                                  AllowAutoHide="False"
+                                                  VerticalSnapPointsType="Mandatory"
+                                                  VerticalSnapPointsAlignment="Near"
                                                   HorizontalScrollBarVisibility="Disabled">
                                         <ItemsControl ItemsSource="{Binding DbLogger.LegendItems}">
                                             <ItemsControl.ItemTemplate>
@@ -761,7 +777,7 @@
                                                     <!-- A hidden channel's row is hidden with it. -->
                                                     <Grid IsVisible="{Binding IsVisible}"
                                                           Background="Transparent"
-                                                          Margin="0,1"
+                                                          Height="18"
                                                           ToolTip.Tip="{Binding VisibleStats.SourceDescription}">
                                                         <Grid.ColumnDefinitions>
                                                             <ColumnDefinition Width="Auto" SharedSizeGroup="StatsChannel" MinWidth="96"/>

@@ -1,0 +1,153 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
+using Avalonia.Controls.Primitives;
+using Avalonia.Headless;
+using Avalonia.Layout;
+using Avalonia.VisualTree;
+using Daqifi.Desktop.Channel;
+using Daqifi.Desktop.Logger;
+using Daqifi.Desktop.ViewModels;
+using EFCore.BulkExtensions;
+
+// The Logged Data VISIBLE RANGE card (issue #1148), kept out of Program.cs like LegendChipTrim.cs.
+// It runs in the legend-chip-trim state, which seeds this second, 16-channel session for it.
+//
+// Before #1148 was fixed, a short plot area gave the statistics a 40 px or 20 px box. Neither is a
+// whole number of rows, so the last row showed cut through its text, and the scroll bar hid until
+// the pointer was on the card. At 1920x1080 and 150 % (a 1280x690 window) that was the first view.
+// The row height came from the fonts, so it differed by platform (13 px in this headless rig, more on
+// Windows); it is now a fixed 18 px, and each box is a whole number of rows on every platform.
+
+internal static partial class HeadlessBench
+{
+    private const int StatsFitSessionId = 2;
+    private const int StatsFitChannels = 16;
+
+    /// <summary>Window sizes to check: the common laptop sizes at their scaling (1920x1080 at
+    /// 150 % is 1280x690 after the taskbar, 1366x768 at 100 % is 1366x728), two more small ones,
+    /// the 1280x800 default, the rig's 1440x900, and MainWindow's 720x480 minimum.</summary>
+    private static readonly (int Width, int Height)[] StatsFitSizes =
+        [(1280, 690), (1366, 728), (1280, 720), (1024, 640), (1280, 800), (1440, 900), (720, 480)];
+
+    private static long SeedStatsCardFit(LoggingContext db, DateTime start)
+    {
+        db.Sessions.Add(NewSession(StatsFitSessionId, start.AddMinutes(5), "Sixteen channels", LegendSeedSamples * StatsFitChannels));
+        db.SessionDeviceMetadata.Add(NewMetadata(StatsFitSessionId));
+        db.SaveChanges();
+        db.BulkInsert(Enumerable.Range(0, LegendSeedSamples)
+            .SelectMany(i => Enumerable.Range(0, StatsFitChannels).Select(ch =>
+            {
+                var sample = NewSample(StatsFitSessionId, start.AddMinutes(5).AddSeconds(i), ch + i * 0.01);
+                return new DataSample
+                {
+                    LoggingSessionID = sample.LoggingSessionID,
+                    DeviceName = sample.DeviceName,
+                    DeviceSerialNo = sample.DeviceSerialNo,
+                    ChannelName = $"AI{ch}",
+                    Type = sample.Type,
+                    Color = sample.Color,
+                    Value = sample.Value,
+                    TimestampTicks = sample.TimestampTicks,
+                };
+            }))
+            .ToList());
+        return (long)LegendSeedSamples * StatsFitChannels;
+    }
+
+    /// <summary>
+    /// LOGGED-LEGEND/stats-fit: with 16 channels and the card open, at each size in
+    /// <see cref="StatsFitSizes"/> no statistics row is cut by the top or bottom of its box, also
+    /// after one mouse-wheel notch, and when rows are out of view the scroll bar and its thumb show
+    /// without a pointer on them (#1148).
+    /// </summary>
+    private static void RunStatsCardFitCheck(Window main, DaqifiViewModel shell)
+    {
+        var session = shell.LoggingSessions.FirstOrDefault(s => s.ID == StatsFitSessionId);
+        if (session is null)
+        {
+            Step(1, "LOGGED-LEGEND", "stats-fit", false, "the 16-channel session did not survive startup", null);
+            return;
+        }
+
+        var plotting = shell.DisplayLoggingSessionCommand.ExecuteAsync(session);
+        // Never block: headless, Dispatcher.UIThread is this thread, and the load marshals onto it.
+        PumpUntil(() => plotting.IsCompleted, TimeSpan.FromMinutes(1));
+        PumpUntil(() => !shell.DbLogger.IsRefiningData, TimeSpan.FromSeconds(30));
+
+        var pass = shell.DbLogger.LegendItems.Count == StatsFitChannels;
+        var evidence = new List<string> { $"{shell.DbLogger.LegendItems.Count} channel(s)" };
+        string? firstShot = null;
+        foreach (var (width, height) in StatsFitSizes)
+        {
+            main.Width = width;
+            main.Height = height;
+            PumpFor(TimeSpan.FromMilliseconds(400));
+            // A short plot area closes the card when it opens; the check is of the card open.
+            shell.DbLogger.IsStatsPanelVisible = true;
+            PumpFor(TimeSpan.FromMilliseconds(400));
+            var shot = Capture(main, $"t1-logged-stats-{width}x{height}");
+            firstShot ??= shot;
+            var scroll = main.GetVisualDescendants().OfType<ScrollViewer>().FirstOrDefault(s => s.Name == "StatsScroll");
+            if (scroll is null || !scroll.IsEffectivelyVisible)
+            {
+                pass = false;
+                evidence.Add($"{width}x{height}: no StatsScroll shows");
+                continue;
+            }
+            var (ok, text) = ReadStatsCard(scroll);
+            // One wheel notch down over the rows: the list must stop on a row edge, not mid-row.
+            if (scroll.TranslatePoint(new Point(scroll.Bounds.Width / 2, scroll.Bounds.Height / 2), main) is { } middle)
+            {
+                main.MouseWheel(middle, new Vector(0, -1));
+                PumpFor(TimeSpan.FromMilliseconds(400));
+                var (wheeled, wheelText) = ReadStatsCard(scroll);
+                ok &= wheeled && scroll.Offset.Y > 0;
+                text += $"; after one wheel notch, offset {scroll.Offset.Y:F1} px: {wheelText}";
+                scroll.Offset = default;
+            }
+            pass &= ok;
+            evidence.Add($"{width}x{height}: {text}");
+        }
+        main.Width = 1440; main.Height = 900;
+        Pump();
+
+        Step(1, "LOGGED-LEGEND", "stats-fit", pass, string.Join(" | ", evidence), firstShot);
+    }
+
+    private static (bool Pass, string Evidence) ReadStatsCard(ScrollViewer scroll)
+    {
+        // Each row is the DataTemplate's Grid; a hidden channel's row has no height.
+        var rows = scroll.GetVisualDescendants().OfType<Grid>()
+            .Where(g => g.DataContext is LoggedSeriesLegendItem && g.Bounds.Height > 0 && g.GetVisualParent() is ContentPresenter)
+            .ToList();
+        var view = scroll.Viewport.Height;
+        var shown = 0;
+        var cut = new List<string>();
+        foreach (var row in rows)
+        {
+            if (row.TranslatePoint(default, scroll) is not { } at)
+            {
+                continue;
+            }
+            var (top, bottom) = (at.Y, at.Y + row.Bounds.Height);
+            if ((top < -0.5 && bottom > 0.5) || (top < view - 0.5 && bottom > view + 0.5))
+            {
+                cut.Add($"{((LoggedSeriesLegendItem)row.DataContext!).ChannelName} {top:F1}-{bottom:F1}");
+            }
+            else if (top >= -0.5 && bottom <= view + 0.5)
+            {
+                shown++;
+            }
+        }
+
+        // The cue: the scroll bar shows its thumb without a pointer on it.
+        var bar = scroll.GetVisualDescendants().OfType<ScrollBar>().FirstOrDefault(b => b.Orientation == Orientation.Vertical);
+        var thumb = bar?.GetVisualDescendants().OfType<Thumb>().FirstOrDefault();
+        var more = scroll.Extent.Height > view + 0.5;
+        var cue = bar is { IsEffectivelyVisible: true, IsExpanded: true } && thumb is { IsEffectivelyVisible: true, Bounds.Height: > 0 };
+        return (cut.Count == 0 && shown > 0 && (!more || cue),
+                $"box {view:F1} px, {shown} of {rows.Count} row(s) whole, row {rows.FirstOrDefault()?.Bounds.Height:F1} px, " +
+                $"cut [{string.Join(", ", cut)}], more rows={more}, scroll bar and thumb shown={cue}");
+    }
+}
