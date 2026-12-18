@@ -101,6 +101,20 @@ Two changes in `CanvasRenderContext.cs`. Neither changes what is drawn.
 
 If upstream is re-synced, re-apply both, or check that upstream fixed them.
 
+### Cancelled touch (applied 2026-12-17, issue #1174)
+
+`PlotBase.Events.cs` adds an `OnPointerCaptureLost` override. Upstream removes a
+finger from `TouchPositions` only in `OnPointerReleased`. When the system
+cancels a touch, or another element takes the capture, Avalonia raises only
+`PointerCaptureLost`, so the finger stayed in the list and the next one-finger
+drag counted as a pinch. The override removes the touch pointer and, when no
+finger is left, calls `HandleTouchCompleted`. `OnPointerReleased` now releases a
+touch pointer's capture after it removes the finger (upstream released it first),
+so that the override does not end the same touch a second time. The mouse path
+is unchanged.
+
+If upstream is re-synced, re-apply this, or check that upstream fixed it.
+
 ## Retire when
 
 An official `OxyPlot.Avalonia` NuGet release targets the Avalonia version this
