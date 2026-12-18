@@ -216,6 +216,24 @@
             <Setter Property="Padding"         Value="0"/>
             <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled"/>
         </Style>
+
+        <!-- ── "Connecting to …" busy row, left of each Connect button (#1134) ── -->
+        <Style Selector="StackPanel.connecting">
+            <Setter Property="Orientation"       Value="Horizontal"/>
+            <Setter Property="Spacing"           Value="10"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Margin"            Value="0,0,12,0"/>
+        </Style>
+        <Style Selector="StackPanel.connecting > ProgressBar">
+            <Setter Property="MinWidth"          Value="0"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style Selector="StackPanel.connecting > TextBlock">
+            <Setter Property="FontSize"          Value="11"/>
+            <Setter Property="Foreground"        Value="{StaticResource TextSecondary}"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="TextTrimming"      Value="CharacterEllipsis"/>
+        </Style>
     </Window.Styles>
 
     <Grid Background="{StaticResource Surface}">
@@ -295,26 +313,41 @@
                         </StackPanel>
                     </Grid>
 
-                    <!-- Why discovery stopped. Above the action bar rather than inside the overlay
-                         above, so it is still shown when a device was found before discovery gave
-                         up — the case where the stale list is the only thing left (#290). -->
-                    <TextBlock Grid.Row="1"
-                               Text="{Binding WiFiDiscoveryError}"
-                               AutomationProperties.AutomationId="WiFiDiscoveryError"
-                               FontSize="11" Foreground="{StaticResource StatusRed}"
-                               Margin="0,8,0,0" TextWrapping="Wrap"
-                               IsVisible="{Binding WiFiDiscoveryError, Converter={StaticResource NotNullToVis}}"/>
+                    <!-- The connect failure (#1131) and, below it, why discovery stopped. Above the
+                         action bar rather than inside the overlay above, so both still show while
+                         devices are listed — for the discovery message, the case where the stale
+                         list is the only thing left (#290). -->
+                    <StackPanel Grid.Row="1">
+                        <TextBlock Text="{Binding WiFiConnectError}"
+                                   AutomationProperties.AutomationId="WiFiConnectError"
+                                   FontSize="11" Foreground="{StaticResource StatusRed}"
+                                   Margin="0,8,0,0" TextWrapping="Wrap"
+                                   IsVisible="{Binding WiFiConnectError, Converter={StaticResource NotNullToVis}}"/>
+                        <TextBlock Text="{Binding WiFiDiscoveryError}"
+                                   AutomationProperties.AutomationId="WiFiDiscoveryError"
+                                   FontSize="11" Foreground="{StaticResource StatusRed}"
+                                   Margin="0,8,0,0" TextWrapping="Wrap"
+                                   IsVisible="{Binding WiFiDiscoveryError, Converter={StaticResource NotNullToVis}}"/>
+                    </StackPanel>
 
                     <!-- Action bar -->
                     <Border Grid.Row="2"
                             BorderBrush="{StaticResource BorderDim}" BorderThickness="0,1,0,0"
                             Padding="0,12,0,0" Margin="0,12,0,0">
-                        <Button HorizontalAlignment="Right"
-                                AutomationProperties.AutomationId="ConnectButton_Wifi"
-                                Theme="{StaticResource AccentPillButton}"
-                                CommandParameter="{Binding SelectedWiFiDevices}"
-                                Command="{Binding ConnectCommand}"
-                                Content="Connect"/>
+                        <Grid ColumnDefinitions="*,Auto">
+                            <StackPanel Classes="connecting"
+                                        IsVisible="{Binding ConnectingText, Converter={StaticResource NotNullToVis}}">
+                                <ProgressBar IsIndeterminate="True" Width="48" Height="4"
+                                             Foreground="{StaticResource Accent}"/>
+                                <TextBlock Text="{Binding ConnectingText}"/>
+                            </StackPanel>
+                            <Button Grid.Column="1"
+                                    AutomationProperties.AutomationId="ConnectButton_Wifi"
+                                    Theme="{StaticResource AccentPillButton}"
+                                    CommandParameter="{Binding SelectedWiFiDevices}"
+                                    Command="{Binding ConnectCommand}"
+                                    Content="Connect"/>
+                        </Grid>
                     </Border>
                 </Grid>
             </TabItem>
@@ -346,11 +379,19 @@
                     <Border Grid.Row="1"
                             BorderBrush="{StaticResource BorderDim}" BorderThickness="0,1,0,0"
                             Padding="0,12,0,0" Margin="0,12,0,0">
-                        <Button HorizontalAlignment="Right"
-                                AutomationProperties.AutomationId="ConnectButton_Manual"
-                                Theme="{StaticResource AccentPillButton}"
-                                Command="{Binding ConnectManualWifiCommand}"
-                                Content="Connect"/>
+                        <Grid ColumnDefinitions="*,Auto">
+                            <StackPanel Classes="connecting"
+                                        IsVisible="{Binding ConnectingText, Converter={StaticResource NotNullToVis}}">
+                                <ProgressBar IsIndeterminate="True" Width="48" Height="4"
+                                             Foreground="{StaticResource Accent}"/>
+                                <TextBlock Text="{Binding ConnectingText}"/>
+                            </StackPanel>
+                            <Button Grid.Column="1"
+                                    AutomationProperties.AutomationId="ConnectButton_Manual"
+                                    Theme="{StaticResource AccentPillButton}"
+                                    Command="{Binding ConnectManualWifiCommand}"
+                                    Content="Connect"/>
+                        </Grid>
                     </Border>
                 </Grid>
             </TabItem>
@@ -469,12 +510,20 @@
                     <Border Grid.Row="2"
                             BorderBrush="{StaticResource BorderDim}" BorderThickness="0,1,0,0"
                             Padding="0,12,0,0" Margin="0,12,0,0">
-                        <Button HorizontalAlignment="Right"
-                                AutomationProperties.AutomationId="ConnectButton_Serial"
-                                Theme="{StaticResource AccentPillButton}"
-                                CommandParameter="{Binding SelectedSerialDevices}"
-                                Command="{Binding ConnectSerialCommand}"
-                                Content="Connect"/>
+                        <Grid ColumnDefinitions="*,Auto">
+                            <StackPanel Classes="connecting"
+                                        IsVisible="{Binding ConnectingText, Converter={StaticResource NotNullToVis}}">
+                                <ProgressBar IsIndeterminate="True" Width="48" Height="4"
+                                             Foreground="{StaticResource Accent}"/>
+                                <TextBlock Text="{Binding ConnectingText}"/>
+                            </StackPanel>
+                            <Button Grid.Column="1"
+                                    AutomationProperties.AutomationId="ConnectButton_Serial"
+                                    Theme="{StaticResource AccentPillButton}"
+                                    CommandParameter="{Binding SelectedSerialDevices}"
+                                    Command="{Binding ConnectSerialCommand}"
+                                    Content="Connect"/>
+                        </Grid>
                     </Border>
                 </Grid>
             </TabItem>
@@ -508,11 +557,19 @@
                     <Border Grid.Row="1"
                             BorderBrush="{StaticResource BorderDim}" BorderThickness="0,1,0,0"
                             Padding="0,12,0,0" Margin="0,12,0,0">
-                        <Button HorizontalAlignment="Right"
-                                AutomationProperties.AutomationId="ConnectButton_ManualSerial"
-                                Theme="{StaticResource AccentPillButton}"
-                                Command="{Binding ConnectManualSerialCommand}"
-                                Content="Connect"/>
+                        <Grid ColumnDefinitions="*,Auto">
+                            <StackPanel Classes="connecting"
+                                        IsVisible="{Binding ConnectingText, Converter={StaticResource NotNullToVis}}">
+                                <ProgressBar IsIndeterminate="True" Width="48" Height="4"
+                                             Foreground="{StaticResource Accent}"/>
+                                <TextBlock Text="{Binding ConnectingText}"/>
+                            </StackPanel>
+                            <Button Grid.Column="1"
+                                    AutomationProperties.AutomationId="ConnectButton_ManualSerial"
+                                    Theme="{StaticResource AccentPillButton}"
+                                    Command="{Binding ConnectManualSerialCommand}"
+                                    Content="Connect"/>
+                        </Grid>
                     </Border>
                 </Grid>
             </TabItem>

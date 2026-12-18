@@ -247,6 +247,10 @@ public static class App
         // So an export or the Logged Data pane can read while the logger writes. Never throws.
         DatabaseMigrator.EnableWriteAheadLog(DatabasePath);
 
+        // Goes on with the removal of deleted sessions' samples that a quit stopped (#1138). In the
+        // background; never throws.
+        DeletedSamplePurge.Request(ServiceProvider.GetRequiredService<IDbContextFactory<LoggingContext>>(), AppLogger.Instance);
+
         // The MainWindow ctor constructs DaqifiViewModel, whose one-time init is gated on the
         // host having started (upstream: Application.Current as App != null).
         IsStarted = true;
@@ -477,6 +481,7 @@ public static class App
 
             // Same as the desktop path. Never throws.
             DatabaseMigrator.EnableWriteAheadLog(DatabasePath);
+            DeletedSamplePurge.Request(contexts, AppLogger.Instance);
             StartupTimeline.Mark("database migrated");
         }
         catch (Exception ex)

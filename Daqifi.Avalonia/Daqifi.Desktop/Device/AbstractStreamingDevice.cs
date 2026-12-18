@@ -426,6 +426,13 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     private bool _hasSeenStreamFrameCounter;
     private uint _lastStreamFrameCounter;
 
+    // Every raw stream frame, never reset: a cursor for the stall watch (#1152). Written on the
+    // receive thread, read on the UI thread.
+    private long _receivedStreamFrameCount;
+
+    /// <inheritdoc />
+    public long ReceivedStreamFrameCount => Interlocked.Read(ref _receivedStreamFrameCount);
+
     // The last raw stream frame of this session and whether the device counter wrapped on it. Core
     // raises the raw frame before it decodes the frame, and StreamFrameDecoded after, on the same
     // thread, so OnCoreStreamFrameDecoded finds the raw frame of the frame it completes here.
@@ -1731,6 +1738,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             return;
         }
 
+        Interlocked.Increment(ref _receivedStreamFrameCount);
         var rollover = _hasSeenStreamFrameCounter && message.MsgTimeStamp < _lastStreamFrameCounter;
         _lastStreamFrameCounter = message.MsgTimeStamp;
         _hasSeenStreamFrameCounter = true;

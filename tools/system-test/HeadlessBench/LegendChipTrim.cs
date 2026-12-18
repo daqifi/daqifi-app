@@ -10,7 +10,8 @@ using EFCore.BulkExtensions;
 // rows other PRs edit there do not collide with this one.
 //
 //   * --scripted legend-chip-trim: no board. Seeds one session whose first channel has a
-//     31-character name, opens it, and reads the legend chip the real pane renders for it.
+//     31-character name, opens it, and reads the legend chip the real pane renders for it. It also
+//     seeds the 16-channel session of StatsCardFit.cs and runs that check last.
 //
 // Before #824 was fixed, the chip's name sat in a horizontal StackPanel with no width limit, so
 // the name was never trimmed: the chip either grew the legend or was cut at an edge with no "…".
@@ -37,7 +38,7 @@ internal static partial class HeadlessBench
                 NewSample(1, start.AddSeconds(i), i * 0.02),
             })
             .ToList());
-        return (1, LegendSeedSamples * 2);
+        return (2, LegendSeedSamples * 2 + SeedStatsCardFit(db, start));
     }
 
     /// <summary>As <see cref="NewSample"/>, on the long-named channel (ChannelName is init-only).</summary>
@@ -63,7 +64,7 @@ internal static partial class HeadlessBench
     /// </summary>
     private static void RunLegendChipTrimRow(Window main, DaqifiViewModel shell)
     {
-        var session = shell.LoggingSessions.FirstOrDefault();
+        var session = shell.LoggingSessions.FirstOrDefault(s => s.ID == 1);
         if (session is null)
         {
             Step(1, "LOGGED-LEGEND", "trim", false, "the seeded session did not survive startup", null);
@@ -120,6 +121,8 @@ internal static partial class HeadlessBench
         Step(1, "LOGGED-LEGEND", "visibility", two && one && hidden && restored && cleared,
              $"two visible={two}, one visible={one}, hidden with restore and no export={hidden}, " +
              $"restored={restored}, cleared={cleared}", shot);
+
+        RunStatsCardFitCheck(main, shell);
     }
 
     private static (bool Pass, string Evidence, string? Shot) ReadLegendChip(Window main, string shotName)

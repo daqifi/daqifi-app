@@ -139,6 +139,10 @@ public partial class MobileShellView : UserControl
         Plot.SampleCount = viewModel.TotalSamples;
         // Every sample is plotted at its device time (#799), so points are one sample apart.
         Plot.PointPeriod = viewModel.PlotPointPeriod;
+        // The no-data warning (#1152) in the plot's bottom strip, in landscape only: there the
+        // status line, which says it in portrait, is hidden while streaming (reviews of PR #1162).
+        Plot.Notice = Classes.Contains("wide") ? viewModel.StallWarning : null;
+        Plot.CaptionEndInset = RecBadge.IsVisible ? RecBadge.Bounds.Width + RecBadge.Margin.Right + 8 : 0;
         Plot.InvalidateVisual();
         // In the same tick as the plot, so the dot changes only in frames the plot draws anyway.
         PulseRecDot(viewModel.ShowRecordingIndicator);

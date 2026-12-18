@@ -359,6 +359,71 @@ public class ConnectionDialogDiscoveryFailureTests
         Assert.True(sawHint, "Arrangement: the first pass, with no device, did not set the hint.");
     }
 
+    /// <summary>
+    /// What Core's pass report says on Windows when another program or another DAQiFi window has the
+    /// board's port open: the open was refused, and the holder is not named (#1145).
+    /// </summary>
+    private static IReadOnlyList<BusySerialPort> SomethingHoldsCom5() =>
+        [new BusySerialPort { PortName = "COM5" }];
+
+    /// <summary>
+    /// On Windows the tab used to scan for ever with no hint, because Core cannot name the holder
+    /// (#1145). A pass with no device must name the port.
+    /// </summary>
+    [Fact]
+    public async Task A_pass_with_no_device_names_a_busy_port_whose_holder_is_not_known()
+    {
+        using var viewModel = CreateViewModel(SilentScript(), busyPorts: SomethingHoldsCom5);
+        StartSerialDiscovery(viewModel.Value);
+
+        await WaitUntil(
+            viewModel.Value,
+            vm => vm.SerialPortBusyHint ==
+                  "Another program has COM5 open. If your DAQiFi device is on this port, close that program to find the device.",
+            "A pass with no device must name a busy port even when its holder is not known.");
+    }
+
+    /// <summary>A second DAQiFi window is the likely holder, so the hint says so in plain words.</summary>
+    [Fact]
+    public async Task A_busy_port_whose_holder_is_not_known_names_another_daqifi_window()
+    {
+        using var viewModel = CreateViewModel(
+            SilentScript(), busyPorts: SomethingHoldsCom5, anotherWindowIsOpen: true);
+        StartSerialDiscovery(viewModel.Value);
+
+        await WaitUntil(
+            viewModel.Value,
+            vm => vm.SerialPortBusyHint?.StartsWith(
+                "Another DAQiFi window or another program has COM5 open.", StringComparison.Ordinal) == true,
+            "With another DAQiFi window open, the hint must name it.");
+    }
+
+    /// <summary>
+    /// On Windows the port of a device this app has connected is busy too, with no holder. The tab
+    /// must not tell the user to close this app.
+    /// </summary>
+    [Fact]
+    public async Task A_busy_port_that_this_app_has_connected_gives_no_hint()
+    {
+        var script = SilentScript();
+        using var viewModel = CreateViewModel(script, busyPorts: SomethingHoldsCom5, connectedPorts: ["COM5"]);
+        var sawHint = false;
+        viewModel.Value.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(ConnectionDialogViewModel.SerialPortBusyHint) &&
+                viewModel.Value.SerialPortBusyHint is not null)
+            {
+                sawHint = true;
+            }
+        };
+
+        StartSerialDiscovery(viewModel.Value);
+        await WaitFor(() => script.Sweeps >= 3, "The scan stopped before the third pass.");
+
+        Assert.Null(viewModel.Value.SerialPortBusyHint);
+        Assert.False(sawHint, "The port of a device this app has connected must give no hint.");
+    }
+
     /// <summary>Starting discovery again starts with no hint, like the give-up message.</summary>
     [Fact]
     public void Starting_serial_discovery_again_clears_the_busy_port_hint()
@@ -779,7 +844,9 @@ public class ConnectionDialogDiscoveryFailureTests
         SweepScript script,
         SweepScript? wifiScript = null,
         Action<ScriptedSerialFinder>? onSerialFinderCreated = null,
-        Func<IReadOnlyList<BusySerialPort>>? busyPorts = null)
+        Func<IReadOnlyList<BusySerialPort>>? busyPorts = null,
+        IReadOnlyCollection<string>? connectedPorts = null,
+        bool anotherWindowIsOpen = false)
     {
         var viewModel = new ConnectionDialogViewModel(null!, null);
         SetPrivateField(viewModel, "_marshalToUiThread", (Action<Action>)(action => action()));
@@ -787,6 +854,11 @@ public class ConnectionDialogDiscoveryFailureTests
             viewModel,
             "_busyPortsOf",
             (Func<DiscoveryPassReport, IReadOnlyList<BusySerialPort>>)(_ => busyPorts?.Invoke() ?? []));
+        SetPrivateField(
+            viewModel,
+            "_connectedSerialPorts",
+            (Func<IReadOnlyCollection<string>>)(() => connectedPorts ?? []));
+        SetPrivateField(viewModel, "_isAnotherWindowOpen", (Func<bool>)(() => anotherWindowIsOpen));
         SetPrivateField(
             viewModel,
             "_createSerialFinder",

@@ -277,16 +277,12 @@
                             </Border>
                         </Grid>
 
-                        <!-- Identity -->
+                        <!-- Identity. The port or address is in the drawer only (issue #1150): a raw
+                             port path such as /dev/cu.usbmodem1101 tells the user nothing on the tile. -->
                         <StackPanel Grid.Row="1" Margin="0,6,0,0">
-                            <TextBlock Text="{Binding Identifier}"
-                                       FontFamily="Consolas"
-                                       FontSize="11"
-                                       Foreground="{DynamicResource TextSecondary}"/>
                             <TextBlock Text="{Binding SerialNumber, Converter={StaticResource SerialDisplay}}"
                                        FontFamily="Consolas"
                                        FontSize="11"
-                                       Margin="0,2,0,0"
                                        Foreground="{DynamicResource TextTertiary}"/>
                         </StackPanel>
 
@@ -582,7 +578,7 @@
                                                              Classes="infoValue"/>
                                     </StackPanel>
                                     <StackPanel Grid.Column="1" Grid.Row="0" Margin="0,0,0,10">
-                                        <TextBlock Text="IDENTIFIER" Classes="infoLabel"/>
+                                        <TextBlock Text="{Binding SelectedTile.IdentifierLabel}" Classes="infoLabel"/>
                                         <SelectableTextBlock Text="{Binding SelectedTile.Identifier}"
                                                              Classes="infoValue"/>
                                     </StackPanel>
@@ -635,12 +631,20 @@
 
                             <!-- NAME -->
                             <TextBlock Text="NAME" Classes="infoLabel" Margin="0,16,0,6"/>
+                            <!-- Issue #1150: a device with no name stored left an empty box. The
+                                 placeholder is the name the app shows for the device now. -->
                             <Border Classes="drawerTextField">
                                 <TextBox Classes="drawerTextBox"
                                          AutomationProperties.Name="Device name"
                                          MaxLength="{x:Static device:FriendlyNameRule.MaxLength}"
+                                         PlaceholderText="{Binding SelectedTile.Name}"
                                          Text="{Binding Shell.PendingFriendlyName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
                             </Border>
+                            <TextBlock Text="Give this device a name. It is saved on the device."
+                                       FontSize="11"
+                                       Margin="0,6,0,0"
+                                       Foreground="{DynamicResource TextSecondary}"
+                                       TextWrapping="Wrap"/>
 
                             <Button Theme="{StaticResource AccentPillButton}"
                                     Content="SAVE NAME"
@@ -977,9 +981,14 @@
 
                             <!-- USB: update button, then the optional file picker -->
                             <StackPanel IsVisible="{Binding SelectedDeviceSupportsFirmwareUpdate}">
-                                <TextBlock Text="PROGRESS" Classes="infoLabel" Margin="0,0,0,6"/>
+                                <!-- Issue #1150: PROGRESS and its bar show only while an update runs. An
+                                     empty bar beside "Firmware is up to date" looked unfinished. A failed
+                                     run resets the bar to 0, and its dialog gives the result. -->
+                                <TextBlock Text="PROGRESS" Classes="infoLabel" Margin="0,0,0,6"
+                                           IsVisible="{Binding Shell.IsFirmwareUploading}"/>
                                 <Grid ColumnDefinitions="*,Auto">
                                     <ProgressBar Grid.Column="0"
+                                                 IsVisible="{Binding Shell.IsFirmwareUploading}"
                                                  Height="10"
                                                  VerticalAlignment="Center"
                                                  Minimum="0" Maximum="100"

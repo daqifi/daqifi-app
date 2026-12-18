@@ -14,7 +14,7 @@
         (hal: flyout_host). MahApps Flyout chrome lives on the host.
 
         Compiled bindings (#327). The root declares x:DataType + x:CompileBindings, which puts
-        all 32 bindings in front of the XAML compiler; before that they resolved by reflection,
+        every binding in front of the XAML compiler; before that they resolved by reflection,
         so a renamed member rendered blank and every head still built green. The declared type
         is DaqifiViewModel because this pane has no DataContext of its own — MainWindow hosts it
         in the shared SplitView pane and it meets whatever the window is bound to.
@@ -82,23 +82,23 @@
                     "Stopped" ran under Reset (#228). Reset is an action on the whole box rather
                     than a third field, so it sits on its own row instead of competing for that
                     width.
-                -->
-                <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto,Auto"
-                      ColumnSpacing="8" RowSpacing="10">
-                    <TextBlock Grid.Row="0" Grid.Column="0" Classes="cellHeader" Text="Log Session"/>
-                    <TextBlock Grid.Row="0" Grid.Column="1" Classes="cell"
-                               Text="{Binding SelectedLoggingSession.Name}" TextAlignment="Right"/>
 
+                    No "Log Session" row (#1154). It showed the session picked in Logged Data, which
+                    has no relation to these figures: they count the live stream from the moment
+                    Status turns on, with or without a recording. During a recording it was blank.
+                -->
+                <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto"
+                      ColumnSpacing="8" RowSpacing="10">
                     <!-- Refresh cadence, not a window size: the measurement window itself runs until
                          Reset. Core's AcquisitionStatistics accumulates continuously, so this only
                          decides how often the figures below are re-read. -->
-                    <TextBlock Grid.Row="1" Grid.Column="0" Classes="cellHeader" Text="Refresh Every (msgs)"/>
+                    <TextBlock Grid.Row="0" Grid.Column="0" Classes="cellHeader" Text="Refresh Every (msgs)"/>
                     <!-- Spinners hidden, matching the export dialog's "Average Every N Samples"
                          box, which is the app's other type-a-number field. They were the only
                          square-cornered chrome in the pane, and stepping a four-digit message
                          count by one was never the way this value gets changed; arrow keys still
                          spin it, since AllowSpin is untouched. -->
-                    <NumericUpDown Grid.Row="1" Grid.Column="1"
+                    <NumericUpDown Grid.Row="0" Grid.Column="1"
                                    AutomationProperties.Name="Refresh every (messages)"
                                    Value="{Binding SummaryLogger.SampleSize}"
                                    Minimum="1" Increment="1"
@@ -106,14 +106,14 @@
                                    Classes="drawerNumber"
                                    HorizontalAlignment="Right" Width="110"/>
 
-                    <TextBlock Grid.Row="2" Grid.Column="0" Classes="cellHeader" Text="Status"/>
-                    <ToggleSwitch Grid.Row="2" Grid.Column="1"
+                    <TextBlock Grid.Row="1" Grid.Column="0" Classes="cellHeader" Text="Status"/>
+                    <ToggleSwitch Grid.Row="1" Grid.Column="1"
                                   AutomationProperties.Name="Summary logging"
                                   Command="{Binding SummaryLogger.ToggleEnabledCommand}"
                                   IsChecked="{Binding SummaryLogger.Enabled, Mode=OneWay}"
                                   Classes="drawerToggle"
                                   OffContent="Stopped" OnContent="Running" HorizontalAlignment="Right"/>
-                    <Button Grid.Row="3" Grid.Column="1" Content="Reset" HorizontalAlignment="Right"
+                    <Button Grid.Row="2" Grid.Column="1" Content="Reset" HorizontalAlignment="Right"
                             Theme="{StaticResource PillButton}"
                             Command="{Binding SummaryLogger.ResetCommand}"/>
                 </Grid>
@@ -127,6 +127,9 @@
             are fixed for all three flyouts — so the region is filled deliberately instead, on the
             app-wide emptyTitle/emptyBody classes in Resources/Components.axaml that the mobile
             channels, devices, profiles and sessions panes already use for this state.
+
+            The text follows the Status switch (#1154). While it is off the logger admits no sample,
+            so "no devices reporting" was wrong for a board that streams; it says to turn Status on.
         -->
         <StackPanel Grid.Row="2"
                     IsVisible="{Binding !SummaryLogger.HasDevices}"
@@ -140,10 +143,10 @@
                     Foreground="{DynamicResource TextTertiary}"/>
             <TextBlock Classes="emptyTitle"
                        AutomationProperties.AutomationId="SummaryEmptyTitle"
-                       Text="NO DEVICES REPORTING"/>
+                       Text="{Binding SummaryLogger.EmptyStateTitle}"/>
             <TextBlock Classes="emptyBody"
                        AutomationProperties.AutomationId="SummaryEmptyBody"
-                       Text="Sample counts, rates and latencies appear here once a connected device starts streaming."/>
+                       Text="{Binding SummaryLogger.EmptyStateBody}"/>
         </StackPanel>
 
         <!--

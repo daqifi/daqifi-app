@@ -2453,9 +2453,13 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// <summary>
     /// SAVE NAME is enabled only for a name the device will accept, so an invalid name cannot be
     /// submitted. The device checks stay in <see cref="SetFriendlyName"/>, which explains them.
+    /// It is also disabled while the box holds the name the device already has (issue #1150): a
+    /// save would change nothing.
     /// </summary>
     private bool CanSetFriendlyName() =>
-        CanUseDeviceCommands() && FriendlyNameRule.Describe(TrimmedPendingFriendlyName) is null;
+        CanUseDeviceCommands()
+        && FriendlyNameRule.Describe(TrimmedPendingFriendlyName) is null
+        && TrimmedPendingFriendlyName != (SelectedDevice?.FriendlyName?.Trim() ?? string.Empty);
 
     /// <summary>
     /// Condition of the drawer commands that talk to the device — APPLY NETWORK SETTINGS, SAVE NAME
@@ -2672,9 +2676,24 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         {
             return;
         }
-        // Don't clobber an in-progress edit, and ignore stale events from a device that is no
-        // longer selected (unsubscription races with the async inbound-message pipeline).
-        if (_pendingFriendlyNameDirty || sender != SelectedDevice)
+        // Ignore stale events from a device that is no longer selected (unsubscription races with
+        // the async inbound-message pipeline).
+        if (sender != SelectedDevice)
+        {
+            return;
+        }
+        // SAVE NAME compares the box with the stored name (#1150), so a new stored name can enable
+        // or disable it, also during an edit. The event can come on a device thread.
+        if (Dispatcher.UIThread.CheckAccess())
+        {
+            SetFriendlyNameCommand.NotifyCanExecuteChanged();
+        }
+        else
+        {
+            Dispatcher.UIThread.Post(SetFriendlyNameCommand.NotifyCanExecuteChanged);
+        }
+        // Don't clobber an in-progress edit.
+        if (_pendingFriendlyNameDirty)
         {
             return;
         }
@@ -3637,6 +3656,107 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         && Plotter?.HasPlotData != true;
 
     /// <summary>
+    /// What the Live Graph says while a streaming device sends no data (#1152), for example "No data
+    /// from Nq1 E898 for 8 s. Check the WiFi connection." One line for each silent device; empty
+    /// when every device sends data.
+    /// </summary>
+    /// <remarks>
+    /// The board's WiFi can go mute in the middle of a stream with the TCP connection open, and
+    /// before this the graph kept its last 10 s of trace and REC ran on as if the data still came.
+    /// The warning does not stop the recording: the samples received stay in it, and the warning
+    /// clears when data comes again. After <see cref="StreamStallWatch.LostAfter"/> the device is
+    /// treated as lost (<see cref="DeclareDeviceLost"/>). Read again on each tick of the elapsed
+    /// clock, so it needs no timer of its own.
+    /// </remarks>
+    public string StreamStallMessage
+    {
+        get => _streamStallMessage;
+        private set
+        {
+            if (_streamStallMessage == value)
+            {
+                return;
+            }
+
+            if (value.Length > 0 && _streamStallMessage.Length == 0)
+            {
+                _appLogger.Warning($"Stream stalled: {value.ReplaceLineEndings(" ")}");
+            }
+            else if (value.Length == 0 && _streamStallMessage.Length > 0)
+            {
+                _appLogger.Information("Stream data comes again, or the stream stopped.");
+            }
+
+            _streamStallMessage = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(IsStreamStalled));
+        }
+    }
+
+    private string _streamStallMessage = "";
+
+    /// <summary>Whether <see cref="StreamStallMessage"/> has a warning. The header shows NO DATA then.</summary>
+    public bool IsStreamStalled => _streamStallMessage.Length > 0;
+
+    /// <summary>
+    /// What the desktop does with a device that sent no data for
+    /// <see cref="StreamStallWatch.LostAfter"/>: the drop teardown and notice. A seam so the tests
+    /// can see the call without the connection manager's device list.
+    /// </summary>
+    internal Action<IStreamingDevice, string> DeclareDeviceLost =
+        (device, reason) => ConnectionManager.Instance.DeclareSilentDeviceLost(device, reason);
+
+    // Set while a stream to the app runs; null otherwise.
+    private StreamStallWatch? _stallWatch;
+
+    /// <summary>
+    /// Judges each streaming device for silence: sets <see cref="StreamStallMessage"/>, and treats a
+    /// device as lost after <see cref="StreamStallWatch.LostAfter"/>. Runs on the elapsed clock's tick.
+    /// </summary>
+    private void CheckForStalledStream()
+    {
+        if (_stallWatch is null)
+        {
+            return;
+        }
+
+        var warnings = new List<string>();
+        var lost = new List<(IStreamingDevice Device, string Reason)>();
+        foreach (var (device, silentFor) in _stallWatch.Poll(DevicesThatMustSendData()))
+        {
+            var rate = device.StreamingFrequency;
+            if (silentFor < StreamStallWatch.WarnAfter(rate))
+            {
+                continue;
+            }
+
+            // The warning stays for a lost device too, in case the teardown leaves it connected
+            // (a firmware update holds it).
+            var label = DeviceLabels.For(device);
+            warnings.Add(StreamStallWatch.Describe(label, device.ConnectionType, silentFor));
+            if (silentFor >= StreamStallWatch.LostAfter(rate))
+            {
+                lost.Add((device, $"{label} sent no data for {(int)silentFor.TotalSeconds} s, so the app " +
+                                  "treats its connection as lost."));
+            }
+        }
+
+        StreamStallMessage = string.Join(Environment.NewLine, warnings);
+        foreach (var (device, reason) in lost)
+        {
+            DeclareDeviceLost(device, reason);
+        }
+    }
+
+    /// <summary>
+    /// The devices that stream to the app with at least one input on the Live Graph. A device with
+    /// no input on has nothing to send, so its silence says nothing about the connection.
+    /// </summary>
+    private IEnumerable<IStreamingDevice> DevicesThatMustSendData() =>
+        ConnectedDevices.Where(device => device.Mode == DeviceMode.StreamToApp
+            && ActiveInputChannels.Any(channel => channel.DeviceSerialNo == device.DeviceSerialNo));
+
+    /// <summary>
     /// Starts the legend's value timer while a session streams, and stops it after. A stop reads the
     /// values once more, so the legend keeps the last value the session saw.
     /// </summary>
@@ -3725,6 +3845,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             _loggingStartedAt = LoggingClock.GetTimestamp();
             _elapsedCountsStream = _isLogging && LoggingManager.Instance.CurrentMode == LoggingMode.Stream;
             _elapsedCountsRecording = IsRecording;
+            // Here, before the start commands the devices (ShowRunOn announces IsLogging first).
+            _stallWatch = _elapsedCountsStream ? new StreamStallWatch(LoggingClock, ConnectedDevices) : null;
             _loggingElapsedTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
             _loggingElapsedTimer.Tick += OnLoggingElapsedTimerTick;
             _loggingElapsedTimer.Start();
@@ -3747,6 +3869,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                 OnPropertyChanged(nameof(LastStreamStopTime));
             }
             StopLoggingElapsedTimer();
+            _stallWatch = null;
+            StreamStallMessage = "";
             OnPropertyChanged(nameof(LoggingElapsed));
             OnPropertyChanged(nameof(IsFirstSampleOverdue));
         }
@@ -3770,6 +3894,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     {
         OnPropertyChanged(nameof(LoggingElapsed));
         OnPropertyChanged(nameof(IsFirstSampleOverdue));
+        CheckForStalledStream();
     }
 
     private void UnwatchChannelDirections()

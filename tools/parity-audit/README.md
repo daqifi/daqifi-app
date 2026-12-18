@@ -564,6 +564,13 @@ captures once and verifies against the one for the current host, failing on a ch
 screen, a missing one, and one the baseline does not list (`shasum -c` only checks the
 names it was given, so the extra-file direction is checked separately).
 
+`desktop-9-summary-flyout` and `desktop-min-9-summary-flyout` were re-recorded 2026-12-17 (macOS
+26.5, Apple silicon, .NET SDK 10.0.303) for #1154. With Status off, the Log Summary empty state now
+reads SUMMARY STOPPED and says to turn on Status, and the "Log Session" row is gone. The other
+thirty-eight hashes did not move. Three local `--determinism` runs agreed on all forty, and the
+hashes are from run 1. PR #1135 also re-records these two screens; whichever PR merges second must
+capture them again on the merged tree.
+
 `devicelogs-2-no-files` to `devicelogs-5-sd-card-error` were re-recorded 2026-12-17 (macOS 26.5,
 Apple silicon, .NET SDK 10.0.303) for #1119. DEVICE BUSY and SD CARD ERROR now use the round badge,
 title and body of the other states. The status line names each fact once: `USB connected · SD card
