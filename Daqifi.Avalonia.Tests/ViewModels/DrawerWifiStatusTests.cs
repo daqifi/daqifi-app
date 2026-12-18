@@ -5,6 +5,8 @@ using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Desktop;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Device.SerialDevice;
+using DaqifiStreamingDevice = Daqifi.Desktop.Device.WiFiDevice.DaqifiStreamingDevice;
+using Daqifi.Desktop.Models;
 using Daqifi.Desktop.ViewModels;
 using Xunit;
 using ConnectionType = Daqifi.Desktop.Device.ConnectionType;
@@ -330,7 +332,7 @@ public class DrawerWifiStatusTests
         var probed = new List<IPAddress>();
         using var pane = new DevicesPaneViewModel(shell: null)
         {
-            ProbeReachableAsync = (ip, _) => { probed.Add(ip); return Task.FromResult(true); },
+            ProbeReachableAsync = (ip, _) => { probed.Add(ip); return Task.FromResult<int?>(9760); },
         };
 
         pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(device));
@@ -351,7 +353,7 @@ public class DrawerWifiStatusTests
         var device = new ScriptedWifiDevice(WifiLinkState.Connected) { IpAddress = Address };
         using var pane = new DevicesPaneViewModel(shell: null)
         {
-            ProbeReachableAsync = (_, _) => Task.FromResult(false),
+            ProbeReachableAsync = (_, _) => Task.FromResult<int?>(null),
         };
         var raised = new List<string?>();
         pane.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
@@ -373,7 +375,7 @@ public class DrawerWifiStatusTests
         var calls = 0;
         using var pane = new DevicesPaneViewModel(shell: null)
         {
-            ProbeReachableAsync = (_, _) => { calls++; return Task.FromException<bool>(new System.Net.Sockets.SocketException()); },
+            ProbeReachableAsync = (_, _) => { calls++; return Task.FromException<int?>(new System.Net.Sockets.SocketException()); },
         };
 
         pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(device));
@@ -396,7 +398,7 @@ public class DrawerWifiStatusTests
         var calls = 0;
         using var pane = new DevicesPaneViewModel(shell: null)
         {
-            ProbeReachableAsync = (_, _) => { calls++; return Task.FromResult(true); },
+            ProbeReachableAsync = (_, _) => { calls++; return Task.FromResult<int?>(9760); },
         };
 
         pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(device));
@@ -420,9 +422,114 @@ public class DrawerWifiStatusTests
     }
     #endregion
 
+    #region A confirmed address becomes a recent WiFi device (issue #1132)
+    private const string Serial = "9090539562006014104";
+
+    /// <summary>
+    /// The first setup over USB: the drawer reads the joined address and the probe confirms it.
+    /// The address must be kept, so the WiFi tab of ADD DEVICE asks it by unicast on the next scan
+    /// and finds the board also when broadcast gets no reply. It must still be there after a
+    /// restart.
+    /// </summary>
+    [Fact]
+    public async Task A_joined_device_that_answers_the_probe_is_remembered_as_a_recent_wifi_device()
+    {
+        using var directory = new TempDirectory();
+        var settings = new DaqifiSettings(directory.SettingsPath);
+        var device = new ScriptedWifiDevice(WifiLinkState.Connected) { IpAddress = Address, DeviceSerialNo = Serial };
+        using var pane = new DevicesPaneViewModel(shell: null)
+        {
+            ProbeReachableAsync = (_, _) => Task.FromResult<int?>(9761),
+            RecentWifiDeviceMemory = () => settings,
+        };
+
+        pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(device));
+        await WaitFor(() => settings.RecentWifiDevices.Count == 1, "A confirmed address must be remembered.");
+
+        var entry = Assert.Single(new DaqifiSettings(directory.SettingsPath).RecentWifiDevices);
+        Assert.Equal((Serial, Address, 9761), (entry.SerialNumber, entry.IpAddress, entry.Port));
+    }
+
+    /// <summary>
+    /// The device's own report is not proof: the bench board once reported an address that
+    /// answered nothing (real-device check of PR #786). An address the probe did not confirm, or a
+    /// probe that faulted, must not be kept.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_address_that_the_probe_does_not_confirm_is_not_remembered(bool faults)
+    {
+        using var directory = new TempDirectory();
+        var settings = new DaqifiSettings(directory.SettingsPath);
+        var device = new ScriptedWifiDevice(WifiLinkState.Connected) { IpAddress = Address, DeviceSerialNo = Serial };
+        var calls = 0;
+        using var pane = new DevicesPaneViewModel(shell: null)
+        {
+            ProbeReachableAsync = (_, _) =>
+            {
+                Interlocked.Increment(ref calls);
+                return faults
+                    ? Task.FromException<int?>(new System.Net.Sockets.SocketException())
+                    : Task.FromResult<int?>(null);
+            },
+            RecentWifiDeviceMemory = () => settings,
+        };
+
+        pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(device));
+        await WaitFor(() => Volatile.Read(ref calls) == 1, "The probe must run.");
+        await WaitFor(
+            () => faults || pane.WifiStatusText?.EndsWith("Not confirmed by WiFi discovery from this computer") == true,
+            "The probe answer must show on the line.");
+
+        Assert.Empty(settings.RecentWifiDevices);
+    }
+
+    /// <summary>
+    /// A later WiFi connect to the same board replaces the entry that the drawer made: one entry
+    /// for each serial number, with the address of the connect.
+    /// </summary>
+    [Fact]
+    public async Task A_later_wifi_connect_to_the_same_board_replaces_the_entry()
+    {
+        using var directory = new TempDirectory();
+        var settings = new DaqifiSettings(directory.SettingsPath);
+        var device = new ScriptedWifiDevice(WifiLinkState.Connected) { IpAddress = Address, DeviceSerialNo = Serial };
+        using var pane = new DevicesPaneViewModel(shell: null)
+        {
+            ProbeReachableAsync = (_, _) => Task.FromResult<int?>(9760),
+            RecentWifiDeviceMemory = () => settings,
+        };
+        pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(device));
+        await WaitFor(() => settings.RecentWifiDevices.Count == 1, "A confirmed address must be remembered.");
+
+        var wifi = new DaqifiStreamingDevice(IPAddress.Parse("192.168.1.77"), 9760, "Nyquist") { DeviceSerialNo = Serial };
+        ConnectionManager.RememberWifiDevice(wifi, settings);
+
+        var entry = Assert.Single(settings.RecentWifiDevices);
+        Assert.Equal((Serial, "192.168.1.77"), (entry.SerialNumber, entry.IpAddress));
+    }
+
+    /// <summary>A throwaway folder for one settings file.</summary>
+    private sealed class TempDirectory : IDisposable
+    {
+        private readonly string _path =
+            Path.Combine(Path.GetTempPath(), "daqifi-avalonia-tests", "drawer-wifi-" + Guid.NewGuid().ToString("N"));
+
+        public TempDirectory() => Directory.CreateDirectory(_path);
+
+        public string SettingsPath => Path.Combine(_path, "DAQifiConfiguration.xml");
+
+        public void Dispose()
+        {
+            try { Directory.Delete(_path, recursive: true); } catch { /* best-effort cleanup */ }
+        }
+    }
+    #endregion
+
     /// <summary>A probe that never answers, so the tests above send no packet.</summary>
-    private static Task<bool> NoAnswer(IPAddress address, CancellationToken token) =>
-        Task.FromException<bool>(new InvalidOperationException("No network in unit tests."));
+    private static Task<int?> NoAnswer(IPAddress address, CancellationToken token) =>
+        Task.FromException<int?>(new InvalidOperationException("No network in unit tests."));
 
     private static async Task WaitFor(Func<bool> reached, string because)
     {
