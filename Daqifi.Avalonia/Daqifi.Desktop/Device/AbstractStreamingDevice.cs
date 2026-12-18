@@ -2322,6 +2322,10 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         return files.Select(file => new SdCardFile
             {
                 FileName = file.FileName,
+                // The path the device opens the file by. Core 2.2.0 keeps the bucket folder in it
+                // (daqifi-core#1185); the bare name alone is "File name not found" for a file in
+                // P001/ (#1085), and is ambiguous when two folders hold it.
+                RelativePath = file.RelativePath,
                 CreatedDate = file.CreatedDate ?? DateTime.MinValue,
                 // Carried through, not dropped: a zero-byte log is the one file on a card that
                 // cannot import, and without the size the list gave no sign of which one that was

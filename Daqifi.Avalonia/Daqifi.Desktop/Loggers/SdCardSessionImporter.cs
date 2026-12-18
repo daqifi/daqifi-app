@@ -29,6 +29,14 @@ public interface ISdCardSessionImporter
     /// <summary>
     /// Downloads an SD card log file from a connected USB device and imports it.
     /// </summary>
+    /// <param name="device">The connected device the log is on.</param>
+    /// <param name="fileName">
+    /// The log's path on the device, <see cref="Models.SdCardFile.RelativePath"/>: <c>P001/log_….bin</c>
+    /// for a log in a bucket folder, which the device does not find by its bare name (#1085). The
+    /// session is named from the file name alone.
+    /// </param>
+    /// <param name="progress">Optional import progress.</param>
+    /// <param name="ct">Cancels the import.</param>
     /// <exception cref="SdCardTransferStalledException">
     /// Thrown when the device stops sending data mid-transfer (see
     /// <see cref="SdCardSessionImporter.DOWNLOAD_STALL_TIMEOUT"/>). Core's own typed stalls — a

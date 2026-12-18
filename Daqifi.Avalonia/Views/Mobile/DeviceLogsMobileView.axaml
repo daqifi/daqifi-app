@@ -267,7 +267,7 @@
               <Border Classes="listRow">
                 <Grid ColumnDefinitions="*,Auto">
                   <StackPanel Grid.Column="0" Spacing="6">
-                    <TextBlock Text="{Binding FileName}" Classes="mono"
+                    <TextBlock Text="{Binding DisplayName}" Classes="mono"
                                FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold"
                                Foreground="{DynamicResource TextPrimary}"
                                TextTrimming="CharacterEllipsis" />

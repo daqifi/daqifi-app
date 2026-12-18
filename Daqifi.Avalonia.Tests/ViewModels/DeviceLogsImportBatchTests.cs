@@ -336,6 +336,74 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
     }
     #endregion
 
+    #region Bucket folders (#1085)
+    private const string Bucketed = "log_20261212_102426.bin";
+
+    /// <summary>
+    /// A card past about 65 logs: an older log at the top, and two folders that each hold a log of
+    /// the same name. Each import asks for the path the device finds the log by, never the bare
+    /// name, which is "could not find this file" for a bucket log and ambiguous for these two.
+    /// </summary>
+    [Fact]
+    public async Task Import_all_asks_for_each_log_by_its_device_path()
+    {
+        var (vm, importer) = await PaneWithBucketFiles();
+
+        await vm.ImportAllFilesCommand.ExecuteAsync(null);
+
+        Assert.Equal([FileA, "P001/" + Bucketed, "P002/" + Bucketed], importer.Requested);
+
+        // The summary names the two same-named logs apart, by their display names.
+        var summary = ImportAllSummary();
+        Assert.Contains($"• {Bucketed} (P001)", summary);
+        Assert.Contains($"• {Bucketed} (P002)", summary);
+    }
+
+    /// <summary>
+    /// One log on its own, and a retry after a failure: the second IMPORT of the same row asks for
+    /// the same path again, and the failure dialog names the log as the row shows it.
+    /// </summary>
+    [Fact]
+    public async Task A_single_bucket_import_asks_by_path_and_a_retry_asks_again()
+    {
+        var (vm, importer) = await PaneWithBucketFiles();
+        var file = vm.DeviceFiles.Single(f => f.RelativePath == "P002/" + Bucketed);
+        importer.Failures[file.RelativePath] = new SdCardTransferErrorException(file.RelativePath, bytesReceived: 4096);
+
+        await vm.ImportFileCommand.ExecuteAsync(file);
+
+        var failed = Assert.Single(_dialogs.Shown, d => d.Caption == "Import Failed");
+        Assert.StartsWith($"Could not import {Bucketed} (P002).", failed.Text);
+
+        importer.Failures.Clear();
+        await vm.ImportFileCommand.ExecuteAsync(file);
+
+        Assert.Equal(["P002/" + Bucketed, "P002/" + Bucketed], importer.Requested);
+        Assert.False(vm.IsBusy);
+    }
+
+    private async Task<(DeviceLogsViewModel Vm, RecordingSessionImporter Importer)> PaneWithBucketFiles()
+    {
+        var device = new RecordingStreamingDevice("AAAA1085")
+        {
+            SdCardFiles =
+            [
+                new SdCardFile { FileName = FileA },
+                new SdCardFile { FileName = Bucketed, RelativePath = "P001/" + Bucketed },
+                new SdCardFile { FileName = Bucketed, RelativePath = "P002/" + Bucketed },
+            ],
+        };
+        Register(device);
+
+        var importer = new RecordingSessionImporter();
+        var vm = OpenPane(importer);
+        await Settle(vm);
+        Assert.Same(device, vm.SelectedDevice);
+        Assert.Equal(3, vm.DeviceFiles.Count);
+        return (vm, importer);
+    }
+    #endregion
+
     #region Helpers
     /// <summary>One connected device listing three log files, with the pane settled on it.</summary>
     private async Task<(DeviceLogsViewModel Vm, RecordingStreamingDevice Device, RecordingSessionImporter Importer)>
