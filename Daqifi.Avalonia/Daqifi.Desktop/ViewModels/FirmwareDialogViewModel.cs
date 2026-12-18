@@ -117,7 +117,7 @@ public partial class FirmwareDialogViewModel : ObservableObject
     private int _uploadFirmwareProgress;
 
     // @port: Daqifi.Desktop.ViewModels.FirmwareDialogViewModel.UploadFirmwareProgressText
-    public string UploadFirmwareProgressText => $"Upload Progress: {UploadFirmwareProgress}%";
+    public string UploadFirmwareProgressText => $"{UploadFirmwareProgress}%";
 
     /// <summary>
     /// Creates the bootloader firmware dialog view-model for a HID bootloader session and kicks off

@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Daqifi.Desktop.Models;
 using Daqifi.Desktop.ViewModels;
@@ -147,6 +148,36 @@ public class FirmwareDialogBindingTests
             $"{{Binding {nameof(FirmwareDialogViewModel.IsFirmwareUploading)}}}",
             button.Parent?.Attribute("IsVisible")?.Value);
     }
+
+    /// <summary>
+    /// Issue #1122: the upload overlay used the 80 % <c>Scrim</c>, so the file text box, the Browse
+    /// button and the group box borders showed through it, under the progress text. The overlay must
+    /// hide the form, so its brush must be fully opaque in every theme dictionary that defines it.
+    /// </summary>
+    [Fact]
+    public void The_upload_overlay_hides_the_form_under_it()
+    {
+        var overlay = Root().Descendants()
+            .Single(element => element.Attribute("IsVisible")?.Value
+                               == $"{{Binding {nameof(FirmwareDialogViewModel.IsFirmwareUploading)}}}");
+
+        var background = overlay.Attribute("Background")?.Value ?? "";
+        var key = Regex.Match(background, @"^\{StaticResource (\w+)\}$").Groups[1].Value;
+        Assert.False(string.IsNullOrEmpty(key), $"{View}: the upload overlay background '{background}' is not a design token.");
+
+        var colors = XDocument.Parse(BindingFacts.Source(Tokens)).Descendants()
+            .Where(element => element.Name.LocalName == "SolidColorBrush"
+                              && element.Attributes().Any(attribute => attribute.Name.LocalName == "Key" && attribute.Value == key))
+            .Select(element => element.Attribute("Color")?.Value ?? "")
+            .ToList();
+
+        Assert.NotEmpty(colors);
+        Assert.All(colors, color => Assert.True(
+            color.Length == 7 || (color.Length == 9 && color.StartsWith("#FF", StringComparison.OrdinalIgnoreCase)),
+            $"{Tokens}: '{key}' is {color}, which is not opaque, so the form shows through the upload overlay."));
+    }
+
+    private const string Tokens = "Daqifi.Avalonia/Daqifi.Desktop/Resources/DesignTokens.axaml";
 
     /// <summary>
     /// Gap 4, last: the error line is shown when an error <b>has</b> occurred, and it shows the error's
