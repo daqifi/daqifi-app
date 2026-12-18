@@ -1072,6 +1072,38 @@ public sealed class SessionDataRepository
 
     #region Delete
     /// <summary>
+    /// Waits for a background removal of deleted sessions' samples that starts after this call
+    /// (<see cref="DeletedSamplePurge"/>). For tests, and for a caller that needs the samples gone.
+    /// </summary>
+    internal Task WhenDeletedSamplesRemoved() => DeletedSamplePurge.Request(_loggingContext, _appLogger);
+
+    /// <summary>
+    /// Turns foreign keys off on <paramref name="connection"/> until the result is disposed, then puts
+    /// back the state it had. With foreign keys on, a <c>Sessions</c> delete cascades into
+    /// <c>Samples</c>. The pragma has no effect inside a transaction, so dispose the result after the
+    /// transaction, before the pooled connection goes back to the pool.
+    /// </summary>
+    private static IDisposable ForeignKeysOff(DbConnection connection)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = "PRAGMA foreign_keys";
+        var wasOn = command.ExecuteScalar() is long on && on != 0;
+        command.CommandText = "PRAGMA foreign_keys = OFF";
+        command.ExecuteNonQuery();
+        return new Restore(() =>
+        {
+            using var restore = connection.CreateCommand();
+            restore.CommandText = $"PRAGMA foreign_keys = {(wasOn ? "ON" : "OFF")}";
+            restore.ExecuteNonQuery();
+        });
+    }
+
+    private sealed class Restore(Action restore) : IDisposable
+    {
+        public void Dispose() => restore();
+    }
+
+    /// <summary>
     /// Deletes a session: its row and its device metadata in one short transaction, then its samples
     /// in the background (<see cref="DeletedSamplePurge"/>, #1138). On failure the transaction is
     /// rolled back, the error is logged, and the exception is rethrown so the caller can keep the
@@ -1101,19 +1133,52 @@ public sealed class SessionDataRepository
             var connection = context.Database.GetDbConnection();
             connection.Open();
 
-            // With foreign keys on, the Sessions delete cascades into Samples, which is the slow
-            // delete this method must not do. The pragma has no effect inside a transaction, so it
-            // is set before it, and put back after it for the next user of the pooled connection.
-            var foreignKeys = ExecuteScalar(connection, "PRAGMA foreign_keys");
-            ExecuteScalar(connection, "PRAGMA foreign_keys = OFF");
-            try
+            // Off, so that the Sessions delete does not cascade into Samples: that is the slow delete
+            // (#1138). Declared before the transaction, so it is disposed after it.
+            using var foreignKeys = ForeignKeysOff(connection);
+            using var transaction = connection.BeginTransaction();
+
+            // The stored row with this ID must still be the recording the caller holds (#680 review).
+            // A deleted session's ID goes to the next session, and another writer (a second DAQiFi
+            // instance, say) can delete this recording and store a new one at its ID while the
+            // confirmation is open; a delete by ID alone would then remove the new recording.
+            // RecordingId tells the two apart: a GUID given once, when the row is created. The start
+            // does not (second review: two boards' files with the same name get the same start). The
+            // read is in the delete's transaction, which takes the write lock at BEGIN, so the row
+            // cannot change between this check and the deletes below. A missing identity on either
+            // side is never a match (third review): the database gives every inserted row one (the
+            // migration's trigger), so a missing one means something unexpected, and a destructive
+            // delete does not guess.
+            using (var cmd = connection.CreateCommand())
             {
-                DeleteSessionRow(connection, session);
+                cmd.Transaction = transaction;
+                cmd.CommandText = "SELECT RecordingId FROM Sessions WHERE ID = @id";
+                AddParameter(cmd, "@id", session.ID);
+                using var reader = cmd.ExecuteReader();
+                var stored = reader.Read() && !reader.IsDBNull(0) ? reader.GetGuid(0) : (Guid?)null;
+                if (stored is null || session.RecordingId is null || stored != session.RecordingId)
+                {
+                    throw new SessionReplacedException(session.ID);
+                }
             }
-            finally
+
+            using (var cmd = connection.CreateCommand())
             {
-                ExecuteScalar(connection, $"PRAGMA foreign_keys = {(foreignKeys is long on && on != 0 ? "ON" : "OFF")}");
+                cmd.Transaction = transaction;
+                cmd.CommandText = "DELETE FROM SessionDeviceMetadata WHERE LoggingSessionID = @id";
+                AddParameter(cmd, "@id", session.ID);
+                cmd.ExecuteNonQuery();
             }
+
+            using (var cmd = connection.CreateCommand())
+            {
+                cmd.Transaction = transaction;
+                cmd.CommandText = "DELETE FROM Sessions WHERE ID = @id";
+                AddParameter(cmd, "@id", session.ID);
+                cmd.ExecuteNonQuery();
+            }
+
+            transaction.Commit();
         }
         catch (SessionReplacedException)
         {
@@ -1136,70 +1201,6 @@ public sealed class SessionDataRepository
         }
 
         DeletedSamplePurge.Request(_loggingContext, _appLogger);
-    }
-
-    /// <summary>
-    /// Waits for a background removal of deleted sessions' samples that starts after this call
-    /// (<see cref="DeletedSamplePurge"/>). For tests, and for a caller that needs the samples gone.
-    /// </summary>
-    internal Task WhenDeletedSamplesRemoved() => DeletedSamplePurge.Request(_loggingContext, _appLogger);
-
-    /// <summary>
-    /// The transaction of <see cref="DeleteSession"/>: the identity check, then the metadata and the
-    /// session row. Its samples are left for <see cref="DeletedSamplePurge"/>.
-    /// </summary>
-    private static void DeleteSessionRow(DbConnection connection, LoggingSession session)
-    {
-        using var transaction = connection.BeginTransaction();
-
-        // The stored row with this ID must still be the recording the caller holds (#680 review).
-        // A deleted session's ID goes to the next session, and another writer (a second DAQiFi
-        // instance, say) can delete this recording and store a new one at its ID while the
-        // confirmation is open; a delete by ID alone would then remove the new recording.
-        // RecordingId tells the two apart: a GUID given once, when the row is created. The start
-        // does not (second review: two boards' files with the same name get the same start). The
-        // read is in the delete's transaction, which takes the write lock at BEGIN, so the row
-        // cannot change between this check and the deletes below. A missing identity on either
-        // side is never a match (third review): the database gives every inserted row one (the
-        // migration's trigger), so a missing one means something unexpected, and a destructive
-        // delete does not guess.
-        using (var cmd = connection.CreateCommand())
-        {
-            cmd.Transaction = transaction;
-            cmd.CommandText = "SELECT RecordingId FROM Sessions WHERE ID = @id";
-            AddParameter(cmd, "@id", session.ID);
-            using var reader = cmd.ExecuteReader();
-            var stored = reader.Read() && !reader.IsDBNull(0) ? reader.GetGuid(0) : (Guid?)null;
-            if (stored is null || session.RecordingId is null || stored != session.RecordingId)
-            {
-                throw new SessionReplacedException(session.ID);
-            }
-        }
-
-        using (var cmd = connection.CreateCommand())
-        {
-            cmd.Transaction = transaction;
-            cmd.CommandText = "DELETE FROM SessionDeviceMetadata WHERE LoggingSessionID = @id";
-            AddParameter(cmd, "@id", session.ID);
-            cmd.ExecuteNonQuery();
-        }
-
-        using (var cmd = connection.CreateCommand())
-        {
-            cmd.Transaction = transaction;
-            cmd.CommandText = "DELETE FROM Sessions WHERE ID = @id";
-            AddParameter(cmd, "@id", session.ID);
-            cmd.ExecuteNonQuery();
-        }
-
-        transaction.Commit();
-    }
-
-    private static object? ExecuteScalar(DbConnection connection, string sql)
-    {
-        using var command = connection.CreateCommand();
-        command.CommandText = sql;
-        return command.ExecuteScalar();
     }
     #endregion
 }
