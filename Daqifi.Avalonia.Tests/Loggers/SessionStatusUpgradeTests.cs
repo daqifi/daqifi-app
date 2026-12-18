@@ -204,4 +204,19 @@ public sealed class SessionStatusUpgradeTests : IDisposable
     }
 
     #endregion
+
+    /// <summary>
+    /// A16 check on PR #1189: after a retry the incomplete session stayed beside the complete one,
+    /// though the chip said "Import the file again to replace it". A new import adds a session and
+    /// replaces nothing (see SdCardSessionImporter.CreateSession), so the text must not promise it.
+    /// </summary>
+    [Fact]
+    public void The_incomplete_chip_does_not_promise_that_a_new_import_replaces_the_session()
+    {
+        var session = new LoggingSession(1, "SD Import - log_20261218_073052") { Status = SessionStatus.ImportFailed };
+
+        Assert.True(session.IsIncompleteImport);
+        Assert.DoesNotContain("replace", session.IncompleteImportTooltip, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("does not remove this one", session.IncompleteImportTooltip, StringComparison.Ordinal);
+    }
 }
