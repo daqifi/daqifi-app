@@ -412,11 +412,16 @@ public sealed class ParkedChannelChangeTests
 
         await holds[3].Release();
         Assert.True(SpinWait.SpinUntil(() => ai0.IsActive, Patience), "The re-enable never went out.");
-        Assert.True(SpinWait.SpinUntil(() =>
-        {
-            RunTheUi();
-            return seen.Count > 0 && seen[^1];
-        }, TimeSpan.FromSeconds(3)), $"The tile last read AI0 as [{string.Join(", ", seen)}].");
+
+        // Await the follow-ups; do not spin for them (#1170). This test runs on a thread-pool
+        // thread, and the release of the hold above queues the next follow-up step from it. A spin
+        // keeps the thread, and on a busy pool (the full suite on CI) that step can wait behind it:
+        // with the pool kept busy, the follow-ups did not finish in 30 s while this thread spun, and
+        // finished within 2 ms once it awaited. Each follow-up queues its announcement before it
+        // finishes, so the queue holds the last one once this returns.
+        await device.WhenChannelChangesSentAsync().WaitAsync(Patience);
+        RunTheUi();
+        Assert.True(seen.Count > 0 && seen[^1], $"The tile last read AI0 as [{string.Join(", ", seen)}].");
         Assert.Equal("1", device.LastAdcMask());
     }
 

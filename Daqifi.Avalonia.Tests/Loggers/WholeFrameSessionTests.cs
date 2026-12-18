@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Reflection;
 using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Avalonia.Views;
@@ -178,24 +179,49 @@ public sealed class WholeFrameSessionTests : IDisposable
     /// The race itself: frames stream on another thread while the test thread switches Record on and
     /// off. Whatever point each switch lands at, every saved timestamp has all 16 channels.
     /// </summary>
+    /// <remarks>
+    /// Each Record-on window stays open until a frame that started after Record on has been fed
+    /// whole, so every window records, however late the scheduler runs the feeder. Fixed 3 ms
+    /// windows recorded nothing on a busy CI runner (#1170). The feeder has its own thread, as a
+    /// device's consumer has, and the test thread awaits between checks instead of blocking.
+    /// </remarks>
     [Fact]
     public async Task Record_on_and_off_while_frames_stream_saves_whole_frames_only()
     {
         StartPreview();
         using var stop = new CancellationTokenSource();
-        // Below the device counter's wrap (2^32 ticks is about 10,000 frames at 100 Hz).
-        var feeder = Task.Run(() =>
+        using var firstRecordOn = new ManualResetEventSlim();
+        var fed = 0;
+        // Below the device counter's wrap (2^32 ticks is about 10,000 frames at 100 Hz). From the
+        // first Record on, so the frames cannot all go by in the preview.
+        var feeder = Task.Factory.StartNew(() =>
         {
+            if (!firstRecordOn.Wait(TimeSpan.FromSeconds(60)))
+            {
+                return;
+            }
+
             for (var frame = 0; frame < 9_000 && !stop.IsCancellationRequested; frame++)
             {
                 Feed(frame);
+                Volatile.Write(ref fed, frame + 1);
             }
-        });
+        }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
 
+        var stalled = Stopwatch.StartNew();
         for (var i = 0; i < 8 && !feeder.IsCompleted; i++)
         {
             _manager.IsPreview = false;
-            await Task.Delay(3);
+            firstRecordOn.Set();
+
+            // The frame being fed now can have started before Record on; the one after it cannot.
+            var wholeFrameFed = Volatile.Read(ref fed) + 2;
+            while (Volatile.Read(ref fed) < wholeFrameFed && !feeder.IsCompleted)
+            {
+                Assert.True(stalled.Elapsed < TimeSpan.FromSeconds(60), "The feeder stalled.");
+                await Task.Delay(1);
+            }
+
             _manager.IsPreview = true;
             await Task.Delay(1);
         }
