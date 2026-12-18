@@ -1,6 +1,7 @@
 using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Desktop;
 using Daqifi.Desktop.Channel;
+using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels;
 using Xunit;
 using ChannelDirection = Daqifi.Core.Channel.ChannelDirection;
@@ -183,6 +184,14 @@ public sealed class ChannelsPaneRebuildTests : IDisposable
         Assert.Equal(1, pane.TotalDigitalOutCount);
         Assert.Equal(0, pane.ActiveDigitalOutCount);
         Assert.Equal(2, pane.TotalActive);
+        Assert.Equal("2 CHANNELS ACTIVE", pane.ActiveChannelSummary);
+    }
+
+    [Fact]
+    public void One_selected_output_uses_the_singular_in_the_shared_footer()
+    {
+        Connect("AAAA0001", Digital("DIO0", ChannelDirection.Output, isActive: true));
+        Assert.Equal("1 CHANNEL ACTIVE", OpenPane().ActiveChannelSummary);
     }
 
     #endregion
@@ -211,6 +220,60 @@ public sealed class ChannelsPaneRebuildTests : IDisposable
                 "Device 0002/AI0", "Device 0002/AI2", "Device 0002/AI10",
             },
             pane.AnalogInputs.Select(t => $"{t.DeviceName}/{t.Name}"));
+    }
+
+    /// <summary>
+    /// Issue #1038: a renamed channel keeps its hardware place. Sorted by name, "Alpha" (AI10) came
+    /// first and "Zeta" (AI2) last; the phone Live Graph showed them by input number.
+    /// </summary>
+    [Fact]
+    public void A_renamed_channel_keeps_its_hardware_place()
+    {
+        var zeta = Analog("AI2");
+        var alpha = Analog("AI10");
+        Connect("ORDR1038", Analog("AI0"), alpha, zeta, Analog("AI5"), Digital("DIO1"), Digital("DIO0"));
+        zeta.Name = "Zeta";
+        alpha.Name = "Alpha";
+
+        var pane = OpenPane();
+
+        Assert.Equal(["AI0", "Zeta", "AI5", "Alpha"], Names(pane.AnalogInputs));
+        Assert.Equal(["DIO0", "DIO1"], Names(pane.DigitalInputs));
+    }
+
+    /// <summary>
+    /// Issue #1038: the desktop Live Graph legend lists the streamed inputs in the same hardware
+    /// order as the Channels pane and the phone.
+    /// </summary>
+    [Fact]
+    public void The_live_legend_lists_a_renamed_channel_in_its_hardware_place()
+    {
+        var zeta = Analog("AI2");
+        var alpha = Analog("AI10");
+        var ai0 = Analog("AI0");
+        Connect("ORDR1039", alpha, zeta, ai0);
+        zeta.Name = "Zeta";
+        alpha.Name = "Alpha";
+        var shell = new DaqifiViewModel(new NullDialogService());
+        IChannel[] subscribed = [alpha, zeta, ai0];
+        try
+        {
+            foreach (var channel in subscribed)
+            {
+                LoggingManager.Instance.Subscribe(channel);
+            }
+
+            shell.UpdateUi(null, new System.ComponentModel.PropertyChangedEventArgs("SubscribedChannels"));
+
+            Assert.Equal(["AI0", "Zeta", "Alpha"], shell.ActiveInputChannels.Select(c => c.Name));
+        }
+        finally
+        {
+            foreach (var channel in subscribed)
+            {
+                LoggingManager.Instance.Unsubscribe(channel);
+            }
+        }
     }
 
     /// <summary>
@@ -333,6 +396,9 @@ internal sealed class PaneTestChannel : AbstractChannel
         _direction = direction;
         _isActive = isActive;
         Type = type;
+        // The input of the pin the name gives ("AI10" is input 10), as a real channel with its
+        // default name has. A rename later does not change it.
+        Index = ChannelOrder.InputNumber(name) ?? 0;
         DeviceName = "";
         DeviceSerialNo = "";
     }
@@ -361,7 +427,7 @@ internal sealed class PaneTestChannel : AbstractChannel
         set => _isActive = value;
     }
 
-    public override int Index => 0;
+    public override int Index { get; }
     public override string PhysicalName => Daqifi.Avalonia.Tests.Channels.TestChannelNames.Physical(Type, Index);
 
     public override ChannelType Type { get; }
@@ -372,9 +438,11 @@ internal sealed class PaneTestChannel : AbstractChannel
 
     public override bool IsPwmCapable => IsDigital;
 
+    internal int PwmWrites { get; private set; }
+
     public override bool IsPwmEnabled
     {
         get => PwmOn;
-        set { }
+        set => PwmWrites++;
     }
 }

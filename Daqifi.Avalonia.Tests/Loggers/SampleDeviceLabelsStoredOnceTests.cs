@@ -83,7 +83,8 @@ public sealed class SampleDeviceLabelsStoredOnceTests : IDisposable
 
         Assert.Equal(4, earlier.Channels.Count);
         Assert.Equal(earlier.Channels, current.Channels);
-        Assert.Equal(earlier.TotalSampleCount, current.TotalSampleCount);
+        Assert.Equal(earlier.ReadWholeSession, current.ReadWholeSession);
+        Assert.Equal(repository.CountReadableSamples(EarlierForm), repository.CountReadableSamples(NewForm));
         Assert.Equal(earlier.Points.Keys.Order(), current.Points.Keys.Order());
         foreach (var key in earlier.Points.Keys)
         {
@@ -123,10 +124,12 @@ public sealed class SampleDeviceLabelsStoredOnceTests : IDisposable
             context.SessionDeviceMetadata.Where(m => m.LoggingSessionID == NewForm).ExecuteDelete();
         }
 
-        var load = new SessionDataRepository(_contexts, new RecordingAppLogger()).LoadInitialSession(NewForm);
+        var repository = new SessionDataRepository(_contexts, new RecordingAppLogger());
+        var load = repository.LoadInitialSession(NewForm);
 
         Assert.Equal(4, load.Channels.Count);
-        Assert.Equal(12, load.TotalSampleCount);
+        Assert.True(load.ReadWholeSession);
+        Assert.Equal(12, repository.CountReadableSamples(NewForm));
         Assert.All(load.Channels, c => Assert.Equal(string.Empty, c.DeviceName));
         Assert.Equal(
             ["#ffd32f2f", "#ff1976d2"],

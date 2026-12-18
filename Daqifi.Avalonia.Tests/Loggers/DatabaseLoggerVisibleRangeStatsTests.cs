@@ -3,6 +3,7 @@ using Daqifi.Desktop.Logger;
 using Microsoft.Data.Sqlite;
 using OxyPlot;
 using OxyPlot.Axes;
+using OxyPlot.Series;
 using Xunit;
 using ChannelType = Daqifi.Core.Channel.ChannelType;
 
@@ -166,7 +167,57 @@ public sealed class DatabaseLoggerVisibleRangeStatsTests : IDisposable
         Assert.EndsWith(" mV", Item(logger, "AI0").VisibleStats.MaxText);
         Assert.Null(Item(logger, "Temp").VisibleStats.Unit);
         Assert.Equal(RecordedChannel.DIGITAL_UNIT, Item(logger, "DIO0").VisibleStats.Unit);
+        Assert.Equal("Analog", AnalogTitle(logger));
     }
+
+    [Theory]
+    [InlineData("Probe", true, "Analog")]
+    [InlineData("Probe", false, "Analog (V)")]
+    [InlineData("Other", false, "Analog")] // Missing metadata for a channel on a listed device (#1003).
+    public void The_recorded_axis_does_not_claim_volts_for_unknown_units(string recordedName, bool scaled, string title)
+    {
+        SeedSession();
+        SeedSamples("Probe", count: 10, value: i => 100 + i);
+        SeedRecordedChannels(new RecordedChannel(recordedName, "AI0", scaled));
+
+        using var logger = Logger();
+        logger.DisplayLoggingSession(new LoggingSession(SessionId, "Session"));
+        Assert.Equal(title, AnalogTitle(logger));
+        logger.ClearPlot();
+        Assert.Equal("Analog (V)", AnalogTitle(logger));
+    }
+
+    [Theory]
+    [InlineData(false, false, false, "Analog (V)")]
+    [InlineData(false, true, false, "Analog")]
+    [InlineData(false, true, true, "Analog")]
+    [InlineData(true, false, false, "Analog (raw counts)")]
+    public void Mobile_replay_uses_the_session_and_recorded_channel_units(
+        bool rawCounts, bool scaled, bool mixed, string title)
+    {
+        SeedSession();
+        SeedSamples("Probe", count: 10, value: i => i + 1);
+        if (mixed) { SeedSamples("AI1", count: 10, value: i => i / 10.0); }
+        if (!rawCounts)
+        {
+            SeedRecordedChannels(new RecordedChannel("Probe", "AI0", scaled), new RecordedChannel("AI1", "AI1", false));
+        }
+
+        var repo = new SessionDataRepository(TestDatabase.Contexts(DatabasePath), new RecordingAppLogger());
+        var viewer = new Daqifi.Avalonia.Views.Mobile.LoggedSessionsMobileViewModel(
+            () => [], action => { action(); return Task.CompletedTask; });
+        var session = new LoggingSession(SessionId, "Session") { AnalogValuesAreRawCounts = rawCounts };
+        var plot = viewer.BuildSessionPlot(repo, session, CancellationToken.None);
+
+        Assert.NotNull(plot);
+        Assert.Equal(mixed ? 2 : 1, plot.Value.channels.Count);
+        // Each chip controls its own plotted trace (#1137).
+        Assert.Equal(plot.Value.model.Series, plot.Value.channels.Select(c => c.ActualSeries));
+        Assert.Equal(title, plot.Value.model.Axes.Single(a => a.Key == PlotModelFactory.ANALOG_AXIS_KEY).Title);
+    }
+
+    private static string AnalogTitle(DatabaseLogger logger) =>
+        logger.PlotModel.Axes.Single(a => a.Key == PlotModelFactory.ANALOG_AXIS_KEY).Title;
 
     /// <summary>A session recorded before the channels were stored is taken as volts, as the plot takes it.</summary>
     [Fact]
@@ -196,11 +247,115 @@ public sealed class DatabaseLoggerVisibleRangeStatsTests : IDisposable
 
         Assert.Equal(DatabaseLogger.RAW_COUNTS_STATS_UNIT, Item(logger, "AI0").VisibleStats.Unit);
         Assert.EndsWith(" counts", Item(logger, "AI0").VisibleStats.MaxText);
+        Assert.Equal("Analog (raw counts)", AnalogTitle(logger));
+    }
+
+    [Fact]
+    public void Recording_gaps_break_the_detail_overview_and_zoom_but_not_the_statistics()
+    {
+        SeedSession();
+        SeedRecordedChannels();
+        // The four 1 kHz bursts recorded on a Nyquist 1 in #1065, rounded to ms.
+        SeedSamples("AI0", 505, i => i, atMs: i => i switch
+        {
+            < 198 => i,
+            < 300 => i + 5_052,
+            < 403 => i + 20_104,
+            _ => i + 25_155
+        });
+        using var logger = Logger();
+        logger.DisplayLoggingSession(new LoggingSession(SessionId, "Session"));
+
+        static DataPoint[] Displayed(PlotModel model) =>
+            Assert.IsAssignableFrom<IEnumerable<DataPoint>>(Assert.IsType<LineSeries>(Assert.Single(model.Series)).ItemsSource).ToArray();
+        var detail = Displayed(logger.PlotModel);
+        Assert.Equal(505 + 3, detail.Length);
+        Assert.Equal(detail, Displayed(logger.MinimapPlotModel));
+        Assert.Equal([197, 5_351, 20_506], Edges(-1));
+        Assert.Equal([5_250, 20_404, 25_558], Edges(1));
+        double[] Edges(int offset) => Enumerable.Range(0, detail.Length)
+            .Where(i => double.IsNaN(detail[i].X)).Select(i => detail[i + offset].X).ToArray();
+
+        ZoomTime(logger, 0, 25_659);
+        logger.RefreshVisibleRangeStats();
+        var stats = Item(logger, "AI0").VisibleStats;
+        Assert.Equal(505, logger.CurrentSessionSampleCount);
+        Assert.Equal(505, stats.Count);
+        Assert.Equal(0, stats.NonFiniteCount);
+        Assert.Equal(252, stats.Mean);
+
+        // Range lookup pads the viewport with a point on either side for continuity. Those
+        // two real points must never form a line across a viewport wholly inside the hole.
+        ZoomTime(logger, 6_000, 18_000);
+        logger.OnMinimapViewportChanged();
+        var zoom = Displayed(logger.PlotModel);
+        Assert.Equal(3, zoom.Length);
+        Assert.True(double.IsNaN(zoom[1].X));
+        logger.RefreshVisibleRangeStats();
+        Assert.Equal(0, Item(logger, "AI0").VisibleStats.Count);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(15_000)]
+    public void Min_max_reduction_preserves_real_breaks_without_inventing_them(int holeMs)
+    {
+        SeedSession();
+        SeedRecordedChannels();
+        const int count = SessionDataRepository.INITIAL_LOAD_POINTS + 10;
+        SeedSamples("AI0", count, i => i % 7, atMs: i => i < count / 2 ? i : i + holeMs);
+        using var logger = Logger();
+        logger.DisplayLoggingSession(new LoggingSession(SessionId, "Session"));
+
+        foreach (var plot in new[] { logger.PlotModel, logger.MinimapPlotModel })
+        {
+            var points = Assert.IsAssignableFrom<IEnumerable<DataPoint>>(Assert.IsType<LineSeries>(Assert.Single(plot.Series)).ItemsSource).ToList();
+            Assert.InRange(points.Count, 2, 4001);
+            Assert.Equal(holeMs == 0 ? 0 : 1, points.Count(p => double.IsNaN(p.X)));
+            if (holeMs > 0)
+            {
+                var i = points.FindIndex(p => double.IsNaN(p.X));
+                Assert.True(points[i - 1].X < count / 2 && points[i + 1].X >= count / 2 + holeMs);
+            }
+        }
+        ZoomTime(logger, 0, count + holeMs);
+        logger.RefreshVisibleRangeStats();
+        var stats = Item(logger, "AI0").VisibleStats;
+        Assert.False(stats.IsExact);
+        Assert.Equal(0, stats.NonFiniteCount);
+    }
+
+    [Theory]
+    [InlineData(505)]
+    [InlineData(320_000)] // Above the Phase 1 cap, with >100 rows per nonempty seek window.
+    public void A_legacy_requested_rate_above_the_actual_rate_preserves_the_trace_and_the_hole(int count)
+    {
+        SeedSession();
+        SeedMetadata(22_000);
+        // #980: the device actually ran at 3518 Hz. The requested rate would flag every pair.
+        const double period = 1000.0 / 3518;
+        const int holeMs = 15_000;
+        SeedSamples("AI0", count, i => i % 7, atMs: i => i * period + (i < count / 2 ? 0 : holeMs));
+        using var logger = Logger();
+        logger.DisplayLoggingSession(new LoggingSession(SessionId, "Session"));
+
+        foreach (var plot in new[] { logger.PlotModel, logger.MinimapPlotModel })
+        {
+            var line = Assert.IsType<LineSeries>(Assert.Single(plot.Series));
+            var points = Assert.IsAssignableFrom<IEnumerable<DataPoint>>(line.ItemsSource).ToList();
+            var split = points.FindIndex(p => double.IsNaN(p.X));
+            Assert.Equal(1, points.Count(p => double.IsNaN(p.X)));
+            Assert.InRange(split, 2, points.Count - 3);
+            Assert.True(points[split - 1].X < count / 2 * period);
+            Assert.True(points[split + 1].X >= count / 2 * period + holeMs - 0.0001);
+        }
     }
 
     #region Helpers
 
-    private void SeedRecordedChannels(params RecordedChannel[] channels)
+    private void SeedRecordedChannels(params RecordedChannel[] channels) => SeedMetadata(1000, channels);
+
+    private void SeedMetadata(int frequencyHz, params RecordedChannel[] channels)
     {
         using var context = TestDatabase.Contexts(DatabasePath).CreateDbContext();
         context.SessionDeviceMetadata.Add(new SessionDeviceMetadata
@@ -208,7 +363,7 @@ public sealed class DatabaseLoggerVisibleRangeStatsTests : IDisposable
             LoggingSessionID = SessionId,
             DeviceSerialNo = "SERIAL-A",
             DeviceName = "Nq1",
-            SamplingFrequencyHz = 1000,
+            SamplingFrequencyHz = frequencyHz,
             Channels = SessionDeviceMetadata.SerializeChannels(channels)
         });
         context.SaveChanges();
@@ -254,8 +409,9 @@ public sealed class DatabaseLoggerVisibleRangeStatsTests : IDisposable
         insert.ExecuteNonQuery();
     }
 
-    /// <summary>One sample per millisecond for <paramref name="count"/> ms, starting at the session origin.</summary>
-    private void SeedSamples(string channel, int count, Func<int, double> value, ChannelType type = ChannelType.Analog)
+    /// <summary>One sample per millisecond from the session origin unless explicit times are supplied.</summary>
+    private void SeedSamples(string channel, int count, Func<int, double> value, ChannelType type = ChannelType.Analog,
+        Func<int, double>? atMs = null)
     {
         using var connection = new SqliteConnection(TestDatabase.ConnectionString(DatabasePath));
         connection.Open();
@@ -273,7 +429,7 @@ public sealed class DatabaseLoggerVisibleRangeStatsTests : IDisposable
         for (var i = 0; i < count; i++)
         {
             valueParam.Value = value(i);
-            ticksParam.Value = T0 + i * TimeSpan.TicksPerMillisecond;
+            ticksParam.Value = T0 + (long)Math.Round((atMs?.Invoke(i) ?? i) * TimeSpan.TicksPerMillisecond);
             insert.ExecuteNonQuery();
         }
 

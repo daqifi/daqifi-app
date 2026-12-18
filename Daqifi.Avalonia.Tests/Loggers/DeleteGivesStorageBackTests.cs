@@ -45,7 +45,7 @@ public sealed class DeleteGivesStorageBackTests : IDisposable
     /// auto-vacuum: the file and the WAL shrink by most of the deleted session.
     /// </summary>
     [Fact]
-    public void ADelete_FromADatabaseWithIncrementalAutoVacuum_GivesItsSpaceBack()
+    public async Task ADelete_FromADatabaseWithIncrementalAutoVacuum_GivesItsSpaceBack()
     {
         StorageTestData.Execute(DatabasePath, "PRAGMA auto_vacuum = INCREMENTAL; VACUUM;");
         StorageTestData.StoreSession(DatabasePath, id: 1, samples: 1_000);
@@ -56,7 +56,11 @@ public sealed class DeleteGivesStorageBackTests : IDisposable
 
         using (StorageTestData.KeepOpen(DatabasePath))
         {
-            Repository().DeleteSession(StorageTestData.LoadListed(DatabasePath, 2));
+            var repository = Repository();
+            repository.DeleteSession(StorageTestData.LoadListed(DatabasePath, 2));
+
+            // The samples go in the background (#1138), and each purge batch gives its pages back.
+            await repository.WhenDeletedSamplesRemoved().WaitAsync(TimeSpan.FromMinutes(1));
 
             AssertGaveBack(withLarge, largeBytes);
         }
@@ -197,7 +201,9 @@ public sealed class DeleteGivesStorageBackTests : IDisposable
 
     private static LoggingSessionListViewModel ListViewModel(Host host) =>
         new(host,
-            () => throw new InvalidOperationException("a single delete must not resolve the logging context factory"),
+            // The one-time switch of an older database waits for the background purge, which needs
+            // the context factory (#1138).
+            () => TestDatabase.Contexts(host.DatabasePath),
             host.DatabasePath,
             new RecordingAppLogger());
 

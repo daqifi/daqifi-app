@@ -563,6 +563,38 @@ captures once and verifies against the one for the current host, failing on a ch
 screen, a missing one, and one the baseline does not list (`shasum -c` only checks the
 names it was given, so the extra-file direction is checked separately).
 
+`desktop-9-summary-flyout` and `desktop-min-9-summary-flyout` were re-recorded 2026-12-17 (macOS
+26.5, Apple silicon, .NET SDK 10.0.303) for #1154. With Status off, the Log Summary empty state now
+reads SUMMARY STOPPED and says to turn on Status, and the "Log Session" row is gone. The other
+thirty-eight hashes did not move. Three local `--determinism` runs agreed on all forty, and the
+hashes are from run 1. PR #1135 also re-records these two screens; whichever PR merges second must
+capture them again on the merged tree.
+
+`devicelogs-2-no-files` to `devicelogs-5-sd-card-error` were re-recorded 2026-12-17 (macOS 26.5,
+Apple silicon, .NET SDK 10.0.303) for #1119. DEVICE BUSY and SD CARD ERROR now use the round badge,
+title and body of the other states. The status line names each fact once: `USB connected · SD card
+OK · 0 files`, and `USB connected · SD card error` without the detail, which the error panel shows.
+The busy panel's STOP STREAMING button shows only while the app runs a stream, so the capture, which
+runs none, does not show it. The other thirty-six hashes did not move. Three local `--determinism`
+runs agreed on all forty, and the hashes are from run 1.
+
+The two mobile Logged Data screens, both desktop Logged Data sizes and the five desktop
+`devicelogs-*` captures were re-recorded 2026-12-12 (macOS 26.5, Apple silicon, .NET SDK
+10.0.303) for #1100. The tabs now read `IN THIS APP` and `DAQiFi SD CARD` on phones
+and tablets. The empty state names both `Record in this app` and `Start recording`. Three
+`--determinism` runs agreed on all forty screens. The hashes are from run 1. The other
+thirty-one hashes were unchanged from `dbe0d728`. Desktop retains `ON THIS COMPUTER` for
+local sessions and uses the same `DAQiFi SD CARD` as mobile for the board.
+
+The two mobile Live Graph screens and `mobile-portrait-5-settings` were re-recorded
+2026-12-12 (macOS 26.5, Apple silicon, .NET SDK 10.0.303) for #1049 and #1050.
+Short screens show the scan status and first result before manual entry. Narrow screens
+give the address its own row, also visible behind the Settings drawer. The status
+reserves enough lines at the current scale to keep the IP row still during a failed
+connection, including the longer device-setup error in the review of #1064. Five runs of
+`--determinism` agreed on all forty screens, and the other thirty-seven hashes were
+unchanged from `d0e7e813`. The hashes are from run 1.
+
 `mobile-portrait-5-settings` was re-recorded 2026-12-11 (macOS 26.5, Apple silicon, .NET SDK
 10.0.303) for the phone ABOUT section (#1004). The Settings drawer has a new ABOUT section below
 EXPORT: VERSION, which reads `4.0.2 (capture)`, then the Privacy policy, Open-source licenses and
@@ -691,6 +723,18 @@ stream screen behind its drawer. The other thirty-seven hashes did not move. On 
 runs of the branch (merged with `main` at `895bc088`) agreed on all forty, and the hashes are from
 run 1. The mobile phase also runs `ip-row-holds-still`, which saves no screen: it fails the run
 when the IP box moves between the idle, scanning, no-device and connect-error status texts.
+
+Before it, `rate-notice-while-streaming` (#980) also saves no screen. It runs after
+`rate-row-follows-text-size`, and puts the Stream screen in a recording stream with the
+lowered-rate notice set, 10000 Hz on the picker and 16 plotted series, at 640x330, 642x334,
+820x360, 874x402 and 384x800 with 1.0x text, and at 640x368, 820x360, 874x402 and 384x800 with
+1.3x text (the largest `FontScale`). It fails the run unless the notice, Stop and DISCONNECT are
+all on screen and the plot keeps a trace area (`LivePlot.TracesHeight`) of at least 1 px. In
+landscape it also fails when the notice takes more than one line, or when the ellipsis trims
+"Limited to 3518 Hz". A landscape stream hides the status line, so the notice is in the rate row,
+in the place of the "Stop recording" hint. Before the side legend (#982), a notice on a line of its
+own took all the trace height at 640x330, and a notice that wrapped took it at 640x368 with 1.3x
+text.
 
 The mobile phase ends with `devicelogs-no-device-connect` (#819), which also saves no screen. It
 opens Logged Data → DEVICE LOGS with no device, and fails the run when the device picker shows or

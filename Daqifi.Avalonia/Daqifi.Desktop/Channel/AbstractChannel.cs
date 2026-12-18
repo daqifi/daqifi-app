@@ -104,9 +104,11 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
     }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowsScaleExpressionError))]
     private bool _isScalingActive;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowsScaleExpressionError))]
     private bool _hasValidExpression;
 
     /// <summary>
@@ -262,69 +264,83 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
             // A new expression starts a new count: the samples the old one dropped say nothing
             // about this one.
             ResetRejectedScaleResults();
-
-            if (string.IsNullOrWhiteSpace(_scaledExpression))
-            {
-                Reject(InvalidExpressionMessage);
-                OnPropertyChanged();
-                return;
-            }
-
-            // Bound the text BEFORE it reaches NCalc. This is the one place user-entered
-            // expression text enters the parser, and the parser cannot be made safe from the
-            // outside: an exponential parse never throws, so the catch below never sees it, and
-            // a StackOverflowException cannot be caught at all — the runtime fails fast and the
-            // process dies with the logging session in it. Both bounds are pure functions of the
-            // text, so the same expression is accepted or refused identically on an idle laptop
-            // and a thrashing one (#311).
-            if (_scaledExpression.Length > MaxScaleExpressionLength)
-            {
-                Reject($"EXPRESSION TOO LONG (LIMIT {MaxScaleExpressionLength} CHARACTERS)");
-                OnPropertyChanged();
-                return;
-            }
-
-            if (DeepestParenthesisNesting(_scaledExpression) > MaxScaleExpressionDepth)
-            {
-                Reject($"TOO MANY NESTED PARENTHESES (LIMIT {MaxScaleExpressionDepth})");
-                OnPropertyChanged();
-                return;
-            }
-
-            // Built and checked in a local, and published only once it has passed. The device
-            // reader thread scales every sample with whatever Expression holds, so publishing first
-            // let it evaluate text nobody had checked: typing "x*2" passes through "x*", and a
-            // sample landing in that window threw, was dropped and counted as rejected after the
-            // count above was reset. Validating the published instance also had both threads
-            // writing its Parameters at once. Now the UI thread is done with the instance before
-            // the reader can see it.
-            var expression = new Expression(_scaledExpression)
-            {
-                Parameters = { ["x"] = 1 }
-            };
-
-            // No wall-clock deadline around this parse, deliberately. An earlier revision of this
-            // PR wrapped it in a 250 ms CancellationTokenSource as a backstop against the depth
-            // counting disagreeing with NCalc's grammar a third time. That made the guard
-            // load-dependent, and it misfired on exactly the input it was never meant to touch:
-            // measured here, a cold `x / 0` — five characters — was refused in 19 of 30 starved
-            // runs and told the user it was TOO COMPLEX, because the budget is charged from before
-            // the parse and so pays for scheduling delay, GC and JIT out of the user's allowance.
-            // A guard that refuses valid input is a worse defect than the freeze it was insuring
-            // against, and the insurance was never load-bearing: see MaxScaleExpressionDepth for
-            // why the caps bound a contiguous run of '(' lexically, whatever the grammar does.
-            try
-            {
-                expression.Evaluate();
-                Expression = expression;
-                HasValidExpression = true;
-                ScaleExpressionError = InvalidExpressionMessage;
-            }
-            catch (Exception)
-            {
-                Reject(InvalidExpressionMessage);
-            }
+            ValidateScaleExpression();
             OnPropertyChanged();
+            OnPropertyChanged(nameof(ShowsScaleExpressionError));
+        }
+    }
+
+    /// <summary>
+    /// Whether the red label under the scaling box shows: scaling is on and the text the user
+    /// typed is refused. An empty box is not an error the user made, so it shows nothing; with no
+    /// expression the channel keeps its raw values (#1034).
+    /// </summary>
+    public bool ShowsScaleExpressionError =>
+        IsScalingActive && !HasValidExpression && !string.IsNullOrWhiteSpace(_scaledExpression);
+
+    /// <summary>
+    /// Checks <see cref="ScaleExpression"/> and publishes it as <see cref="Expression"/> only when
+    /// it is safe to evaluate; otherwise says why in <see cref="ScaleExpressionError"/>.
+    /// </summary>
+    private void ValidateScaleExpression()
+    {
+        if (string.IsNullOrWhiteSpace(_scaledExpression))
+        {
+            Reject(InvalidExpressionMessage);
+            return;
+        }
+
+        // Bound the text BEFORE it reaches NCalc. This is the one place user-entered
+        // expression text enters the parser, and the parser cannot be made safe from the
+        // outside: an exponential parse never throws, so the catch below never sees it, and
+        // a StackOverflowException cannot be caught at all — the runtime fails fast and the
+        // process dies with the logging session in it. Both bounds are pure functions of the
+        // text, so the same expression is accepted or refused identically on an idle laptop
+        // and a thrashing one (#311).
+        if (_scaledExpression.Length > MaxScaleExpressionLength)
+        {
+            Reject($"EXPRESSION TOO LONG (LIMIT {MaxScaleExpressionLength} CHARACTERS)");
+            return;
+        }
+
+        if (DeepestParenthesisNesting(_scaledExpression) > MaxScaleExpressionDepth)
+        {
+            Reject($"TOO MANY NESTED PARENTHESES (LIMIT {MaxScaleExpressionDepth})");
+            return;
+        }
+
+        // Built and checked in a local, and published only once it has passed. The device
+        // reader thread scales every sample with whatever Expression holds, so publishing first
+        // let it evaluate text nobody had checked: typing "x*2" passes through "x*", and a
+        // sample landing in that window threw, was dropped and counted as rejected after the
+        // count above was reset. Validating the published instance also had both threads
+        // writing its Parameters at once. Now the UI thread is done with the instance before
+        // the reader can see it.
+        var expression = new Expression(_scaledExpression)
+        {
+            Parameters = { ["x"] = 1 }
+        };
+
+        // No wall-clock deadline around this parse, deliberately. An earlier revision of this
+        // PR wrapped it in a 250 ms CancellationTokenSource as a backstop against the depth
+        // counting disagreeing with NCalc's grammar a third time. That made the guard
+        // load-dependent, and it misfired on exactly the input it was never meant to touch:
+        // measured here, a cold `x / 0` — five characters — was refused in 19 of 30 starved
+        // runs and told the user it was TOO COMPLEX, because the budget is charged from before
+        // the parse and so pays for scheduling delay, GC and JIT out of the user's allowance.
+        // A guard that refuses valid input is a worse defect than the freeze it was insuring
+        // against, and the insurance was never load-bearing: see MaxScaleExpressionDepth for
+        // why the caps bound a contiguous run of '(' lexically, whatever the grammar does.
+        try
+        {
+            expression.Evaluate();
+            Expression = expression;
+            HasValidExpression = true;
+            ScaleExpressionError = InvalidExpressionMessage;
+        }
+        catch (Exception)
+        {
+            Reject(InvalidExpressionMessage);
         }
     }
 

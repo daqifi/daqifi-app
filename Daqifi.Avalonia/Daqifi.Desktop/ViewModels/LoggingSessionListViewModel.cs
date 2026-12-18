@@ -158,7 +158,9 @@ public class LoggingSessionListViewModel
     /// <summary>
     /// Deletes a single session after confirmation. The blocking <c>DbLogger</c> delete runs off the
     /// UI thread under the busy flag (replacing the legacy <c>BackgroundWorker</c>); the session is
-    /// removed from the bound collection only when the database delete succeeds.
+    /// removed from the bound collection only when the database delete succeeds. The delete removes the
+    /// session row and leaves the samples to a background purge, so the busy flag is up for
+    /// milliseconds, not for the many seconds a large session's samples take (#1138).
     /// </summary>
     /// <remarks>
     /// A delete that fails keeps the row and tells the user — the same rule
@@ -206,7 +208,9 @@ public class LoggingSessionListViewModel
             }
 
             _host.IsLoggedDataBusy = true;
-            _host.LoggedDataBusyReason = $"Deleting Logging Session #{session.ID}";
+            // The name the list shows (#1138). The ID is an internal key from 0 that the user never
+            // sees, so "Deleting Logging Session #0" named nothing on screen.
+            _host.LoggedDataBusyReason = $"Deleting {session.Name}...";
             try
             {
                 // Remove the bound row only when the database delete reports success — the gating is
@@ -437,10 +441,24 @@ public class LoggingSessionListViewModel
             return;
         }
 
+        // A database that already uses it: the delete's background purge gives the space back (#1138),
+        // so this returns at once and the delete does not wait for the purge.
+        if (await Task.Run(() => DatabaseMigrator.UsesIncrementalVacuum(_databasePath)))
+        {
+            return;
+        }
+
         using var store = _host.SessionStore.TryBeginPurge();
         if (store is not null)
         {
-            await Task.Run(() => DatabaseMigrator.EnableIncrementalVacuum(_databasePath));
+            var contexts = _loggingContextFactoryResolver();
+            await Task.Run(async () =>
+            {
+                // Let the purge remove the deleted samples first, so the one-time rewrite does not
+                // copy them and does not meet a purge batch that holds the write lock.
+                await DeletedSamplePurge.Request(contexts, _appLogger);
+                DatabaseMigrator.EnableIncrementalVacuum(_databasePath);
+            });
         }
     }
 
@@ -487,6 +505,10 @@ public class LoggingSessionListViewModel
         try
         {
             _host.ClearBuffer();
+
+            // A single delete leaves its samples to a background purge (#1138). Its connection must
+            // not be open while the file is moved, and the empty database has nothing for it to do.
+            DeletedSamplePurge.Stop(_databasePath);
 
             // Move the old database and every journal sidecar aside, build the empty replacement,
             // and only then delete what was moved. Deleting first — which is what this did, and it

@@ -60,18 +60,27 @@ public sealed class StreamPreviewTests : IDisposable
         try { Directory.Delete(_directory, recursive: true); } catch { /* best-effort cleanup */ }
     }
 
-    /// <summary>A sample as the device path delivers it: through the channel's update event.</summary>
-    private void Sample(double value) =>
+    /// <summary>
+    /// A one-channel frame as the device path delivers it: the sample through the channel's update
+    /// event, then the device message that ends the frame (#1037).
+    /// </summary>
+    private void Sample(double value) => Sample(value, DateTime.UtcNow.Ticks);
+
+    /// <inheritdoc cref="Sample(double)"/>
+    private void Sample(double value, long ticks)
+    {
         _channel.Publish(new DataSample
         {
             Value = value,
-            TimestampTicks = DateTime.UtcNow.Ticks,
+            TimestampTicks = ticks,
             DeviceName = "Nq1",
             ChannelName = _channel.Name,
             DeviceSerialNo = Serial,
             Color = "#FF0000",
             Type = ChannelType.Analog,
         });
+        _manager.HandleDeviceMessage(_channel, new DeviceMessage { DeviceName = "Nq1", DeviceSerialNo = Serial });
+    }
 
     private (int Sessions, int Samples) Rows()
     {
@@ -234,9 +243,14 @@ public sealed class StreamPreviewTests : IDisposable
     /// <summary>
     /// Review of PR #848, P1: a display logger that is slow with a sample (the plot, under load) must
     /// not let REC off finalise the session before that sample reaches the database. The pausing
-    /// logger is FIRST in the list, as the plot is in the app, and holds the first sample while the
-    /// UI thread switches REC off.
+    /// logger is FIRST in the list, as the plot is in the app, and holds the second frame's sample
+    /// while the UI thread switches REC off.
     /// </summary>
+    /// <remarks>
+    /// Since #1037 the database takes a frame at its end, the device message after its last sample.
+    /// The held frame has not ended when REC goes off, so it is not saved; the first frame is. The
+    /// count must still equal the rows.
+    /// </remarks>
     [Fact]
     public async Task Rec_off_while_a_display_logger_holds_a_sample_still_counts_every_stored_row()
     {
@@ -254,16 +268,23 @@ public sealed class StreamPreviewTests : IDisposable
         manager.IsPreview = false; // REC on
         var session = manager.Session;
 
-        var publish = Task.Run(() => channel.Publish(new DataSample
+        void Frame(double value)
         {
-            Value = 1,
-            TimestampTicks = DateTime.UtcNow.Ticks,
-            DeviceName = "Nq1",
-            ChannelName = channel.Name,
-            DeviceSerialNo = Serial,
-            Color = "#FF0000",
-            Type = ChannelType.Analog,
-        }));
+            channel.Publish(new DataSample
+            {
+                Value = value,
+                TimestampTicks = DateTime.UtcNow.Ticks,
+                DeviceName = "Nq1",
+                ChannelName = channel.Name,
+                DeviceSerialNo = Serial,
+                Color = "#FF0000",
+                Type = ChannelType.Analog,
+            });
+            manager.HandleDeviceMessage(channel, new DeviceMessage { DeviceName = "Nq1", DeviceSerialNo = Serial });
+        }
+
+        Frame(1);
+        var publish = Task.Run(() => Frame(2));
         Assert.True(pausing.Entered.Wait(TimeSpan.FromSeconds(10)), "The sample never reached the display logger.");
 
         manager.IsPreview = true; // REC off while the sample is still being routed
@@ -453,17 +474,6 @@ public sealed class StreamPreviewTests : IDisposable
         Assert.Equal(string.Empty, session.DurationDisplay);
     }
 
-    private void Sample(double value, long ticks) =>
-        _channel.Publish(new DataSample
-        {
-            Value = value,
-            TimestampTicks = ticks,
-            DeviceName = "Nq1",
-            ChannelName = _channel.Name,
-            DeviceSerialNo = Serial,
-            Color = "#FF0000",
-            Type = ChannelType.Analog,
-        });
     #endregion
 
     /// <summary>
@@ -507,7 +517,7 @@ public sealed class StreamPreviewTests : IDisposable
         public void Log(DeviceMessage dataSample) => Interlocked.Increment(ref _messages);
     }
 
-    /// <summary>Holds the first sample it is given until the test releases it.</summary>
+    /// <summary>Holds the second sample it is given until the test releases it.</summary>
     private sealed class PausingLogger : ILogger
     {
         private int _seen;
@@ -516,7 +526,7 @@ public sealed class StreamPreviewTests : IDisposable
 
         public void Log(DataSample dataSample)
         {
-            if (Interlocked.Increment(ref _seen) != 1) { return; }
+            if (Interlocked.Increment(ref _seen) != 2) { return; }
             Entered.Set();
             Release.Wait(TimeSpan.FromSeconds(10));
         }

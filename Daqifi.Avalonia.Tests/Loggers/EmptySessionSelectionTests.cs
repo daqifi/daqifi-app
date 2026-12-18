@@ -82,7 +82,7 @@ public sealed class EmptySessionSelectionTests : IDisposable
         var load = Repository().LoadInitialSession(SessionId);
 
         Assert.True(load.IsEmpty);
-        Assert.Equal(0, load.TotalSampleCount);
+        Assert.Equal(0, Repository().CountReadableSamples(SessionId));
         Assert.Null(load.FirstTime);
     }
 
@@ -108,7 +108,7 @@ public sealed class EmptySessionSelectionTests : IDisposable
         var load = Repository().LoadInitialSession(SessionId);
 
         Assert.True(load.IsEmpty);
-        Assert.Equal(0, load.TotalSampleCount);
+        Assert.Equal(0, Repository().CountReadableSamples(SessionId));
 
         // The rows are still there — this is a populated session by every other measure, which is
         // why nothing upstream of the plot treats it as empty.
@@ -128,7 +128,7 @@ public sealed class EmptySessionSelectionTests : IDisposable
         var load = Repository().LoadInitialSession(SessionId);
 
         Assert.False(load.IsEmpty);
-        Assert.Equal(1, load.TotalSampleCount);
+        Assert.Equal(1, Repository().CountReadableSamples(SessionId));
     }
 
     /// <summary>

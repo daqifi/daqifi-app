@@ -1,6 +1,8 @@
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using Daqifi.Desktop.Exporter;
 
@@ -12,6 +14,13 @@ public partial class LoggedSessionsMobileView : UserControl
     {
         InitializeComponent();
         DataContextChanged += (_, _) => WireResolver();
+
+        // Where the last tap went up, for the iPad share popover (#1019). Tunnel + handledEventsToo:
+        // the Share button handles the release itself, and this must still see it.
+        AddHandler(PointerReleasedEvent, (_, e) =>
+        {
+            if (TopLevel.GetTopLevel(this) is { } top) { _lastTap = e.GetPosition(top); }
+        }, RoutingStrategies.Tunnel, handledEventsToo: true);
 
         // Detach fires only when the shell reassigns the content host (Storage → Channels/Profiles);
         // release the viewer + pending confirm immediately on that path. The IsVisible-only exit paths
@@ -26,6 +35,15 @@ public partial class LoggedSessionsMobileView : UserControl
             }
         };
     }
+
+    /// <summary>The part of the viewer's height that the portrait legend can take (#1137).</summary>
+    internal const double PortraitLegendShare = 0.35;
+
+    /// <summary>
+    /// The portrait legend's height limit. A 384 x 646 viewer (a 384 x 800 phone) holds 5 rows of
+    /// 44 dp chips (the all-channels chip and 16 default channel names) with no scroll.
+    /// </summary>
+    internal static double PortraitLegendMaxHeight(Size size) => size.Height * PortraitLegendShare;
 
     /// <summary>
     /// Sets the "wide" class in landscape, the same test <see cref="MobileMainView"/> uses for its
@@ -42,6 +60,9 @@ public partial class LoggedSessionsMobileView : UserControl
         var sideColumn = wide ? e.NewSize.Width * LivePlot.MaximumSideLegendShare : double.PositiveInfinity;
         ViewerHeader.MaxWidth = sideColumn;
         ViewerLegend.MaxWidth = sideColumn;
+        // In portrait the chips cannot take the plot's height: 16 long names at a large text size
+        // filled the whole view (#1137). The rest of the chips scroll.
+        ViewerLegend.MaxHeight = wide ? double.PositiveInfinity : PortraitLegendMaxHeight(e.NewSize);
     }
 
     internal static bool IsWide(Size size) => size.Width > size.Height;
@@ -57,8 +78,11 @@ public partial class LoggedSessionsMobileView : UserControl
         {
             vm.SaveFileResolver = SaveFileAsync;
             vm.SaveFolderResolver = SaveFolderAsync;
+            vm.ShareAnchorResolver = () => _lastTap is { } tap ? new Rect(tap, new Size(1, 1)) : null;
         }
     }
+
+    private Point? _lastTap;
 
     // Both resolvers return the storage ITEM, never TryGetLocalPath(): on Android every pick
     // is a content:// URI with no path, and the old path-only resolvers returned null for it,

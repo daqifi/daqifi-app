@@ -144,6 +144,13 @@ public interface IChannel
     string ScaleExpressionError { get; }
 
     /// <summary>
+    /// Whether the red label under the scaling box shows: scaling is on and non-empty text is
+    /// refused (#1034). Declared here for the same <c>SelectedChannel</c> reason as
+    /// <see cref="ScaleExpressionError"/>.
+    /// </summary>
+    bool ShowsScaleExpressionError { get; }
+
+    /// <summary>
     /// Whether the scale expression had no valid result for any sample this session, so the app
     /// dropped it (#540). Declared here for the same <c>SelectedChannel</c> reason as
     /// <see cref="ScaleExpressionError"/>.
@@ -173,4 +180,13 @@ public interface IChannel
 
     // @port: Daqifi.Desktop.Channel.IChannel.NotifyChannelUpdated
     void NotifyChannelUpdated(object sender, DataSample e);
+}
+
+/// <summary>Which active channels can supply measurements to a live stream (#1075).</summary>
+internal static class StreamedInputs
+{
+    // A pin driving PWM is an output even when its stored direction is input.
+    internal static bool IsStreamedInput(IChannel channel) =>
+        !channel.IsOutput
+        && (channel.Type == ChannelType.Analog || (channel.Type == ChannelType.Digital && !channel.IsPwmEnabled));
 }

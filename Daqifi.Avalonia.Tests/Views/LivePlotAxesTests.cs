@@ -116,12 +116,12 @@ public class LivePlotAxesTests
     {
         double[] values = [1, 2, double.NaN, double.PositiveInfinity, 3, 4, 5, 99];
 
-        Assert.Equal(new[] { (0, 2), (4, 7) }, LivePlot.Runs(values, SampleTimes(8), 7, double.PositiveInfinity));
+        Assert.Equal(new[] { (0, 2), (4, 7) }, LivePlotRuns.Of(values, SampleTimes(8), 7, double.PositiveInfinity));
     }
 
     [Fact]
     public void A_trace_with_no_finite_sample_has_no_run() =>
-        Assert.Empty(LivePlot.Runs([double.NaN, double.NaN], SampleTimes(2), 2, double.PositiveInfinity));
+        Assert.Empty(LivePlotRuns.Of([double.NaN, double.NaN], SampleTimes(2), 2, double.PositiveInfinity));
 
     /// <summary>
     /// Issue #799: no sample in device time for 1 s at 100 Hz. The points on each side of the pause
@@ -133,12 +133,12 @@ public class LivePlotAxesTests
         var times = SampleTimes(40);
         for (var i = 20; i < times.Length; i++) { times[i] += 1.0; }
 
-        Assert.Equal(new[] { (0, 20), (20, 40) }, LivePlot.Runs(new double[40], times, 40, MaxGapAt100Hz));
+        Assert.Equal(new[] { (0, 20), (20, 40) }, LivePlotRuns.Of(new double[40], times, 40, MaxGapAt100Hz));
     }
 
     [Fact]
     public void A_steady_100_Hz_stream_is_one_run() =>
-        Assert.Equal(new[] { (0, 40) }, LivePlot.Runs(new double[40], SampleTimes(40), 40, MaxGapAt100Hz));
+        Assert.Equal(new[] { (0, 40) }, LivePlotRuns.Of(new double[40], SampleTimes(40), 40, MaxGapAt100Hz));
 
     /// <summary>A gap under five periods is joined (jitter); a gap over five periods is not.</summary>
     [Fact]
@@ -146,10 +146,10 @@ public class LivePlotAxesTests
     {
         var times = SampleTimes(10);
         for (var i = 5; i < times.Length; i++) { times[i] += 0.035; }
-        Assert.Equal(new[] { (0, 10) }, LivePlot.Runs(new double[10], times, 10, MaxGapAt100Hz));
+        Assert.Equal(new[] { (0, 10) }, LivePlotRuns.Of(new double[10], times, 10, MaxGapAt100Hz));
 
         for (var i = 5; i < times.Length; i++) { times[i] += 0.015; }
-        Assert.Equal(new[] { (0, 5), (5, 10) }, LivePlot.Runs(new double[10], times, 10, MaxGapAt100Hz));
+        Assert.Equal(new[] { (0, 5), (5, 10) }, LivePlotRuns.Of(new double[10], times, 10, MaxGapAt100Hz));
     }
 
     [Fact]
@@ -159,7 +159,7 @@ public class LivePlotAxesTests
         var times = SampleTimes(8);
         for (var i = 6; i < times.Length; i++) { times[i] += 2.0; }
 
-        Assert.Equal(new[] { (0, 3), (4, 6), (6, 8) }, LivePlot.Runs(values, times, 8, MaxGapAt100Hz));
+        Assert.Equal(new[] { (0, 3), (4, 6), (6, 8) }, LivePlotRuns.Of(values, times, 8, MaxGapAt100Hz));
     }
 
     /// <summary>
@@ -173,12 +173,9 @@ public class LivePlotAxesTests
         var rng = new Random(7);
         var values = Enumerable.Range(0, n).Select(_ => rng.NextDouble()).ToArray();
         var xs = Enumerable.Range(0, n).Select(i => 20.0 * i / n).ToArray();
-        var kept = new int[n];
+        var indices = LivePlotRuns.Decimate(values, xs);
 
-        var count = LivePlot.Decimate(values, xs, 0, n, kept);
-
-        Assert.Equal(20, count);
-        var indices = kept.Take(count).ToArray();
+        Assert.Equal(20, indices.Length);
         Assert.Equal(indices.OrderBy(i => i).Distinct(), indices);
         for (var column = 0; column < 10; column++)
         {
@@ -193,11 +190,64 @@ public class LivePlotAxesTests
     {
         double[] values = [3, 1, 2, 5];
         double[] xs = [0, 10, 20, 30];
-        var kept = new int[4];
-
-        Assert.Equal(4, LivePlot.Decimate(values, xs, 0, 4, kept));
-        Assert.Equal(new[] { 0, 1, 2, 3 }, kept);
+        Assert.Equal(new[] { 0, 1, 2, 3 }, LivePlotRuns.Decimate(values, xs));
     }
+
+    /// <summary>
+    /// A point on a column's right edge starts the next column (#1016: the column now ends at the
+    /// first x at or past its edge, where it was a floor of each x).
+    /// </summary>
+    [Fact]
+    public void Decimation_starts_a_new_column_at_the_column_edge()
+    {
+        double[] values = [5, 1, 9, 3, 4, 8];
+        double[] xs = [0, 1, 1.999, 2, 3.5, 3.999];
+        Assert.Equal(new[] { 1, 2, 3, 5 }, LivePlotRuns.Decimate(values, xs));
+    }
+
+    /// <summary>
+    /// The one-pass <see cref="LivePlot.DecimateRuns"/> keeps the same samples, and starts the same
+    /// figures, as the three passes it replaced (#1016): the x of each sample, the runs, and the
+    /// decimation of each run. 200 random traces of 16 channels' worth of points, with non-finite
+    /// samples, pauses in time, steps back in time, spikes and flat stretches.
+    /// </summary>
+    [Fact]
+    public void The_one_pass_decimation_keeps_what_the_three_passes_kept()
+    {
+        var rng = new Random(1016);
+        for (var trace = 0; trace < 200; trace++)
+        {
+            var n = rng.Next(2, 3000);
+            var values = new double[n];
+            var times = new double[n];
+            var t = 0.0;
+            for (var i = 0; i < n; i++)
+            {
+                // Now and then a pause, and now and then a step back in time (an out-of-order frame).
+                t += rng.Next(50) switch { 0 => 0.01 * rng.Next(2, 20), 1 => -0.01 * rng.Next(1, 4), _ => 0.01 };
+                times[i] = t;
+                values[i] = rng.Next(40) switch
+                {
+                    0 => double.NaN,
+                    1 => double.PositiveInfinity,
+                    2 => 100 * rng.NextDouble(),
+                    3 or 4 => 1.0,
+                    _ => rng.NextDouble(),
+                };
+            }
+            var width = 20 + rng.Next(600);
+            var scale = width / Math.Max(0.01, times.Max() - times[0]);
+            var maxGap = 5 * 0.01;
+
+            var expected = LivePlotRuns.Reference(values, times, n, maxGap, times[0], 7.5, scale);
+            var kept = new int[2 * n];
+            var starts = new bool[2 * n];
+            var count = LivePlot.DecimateRuns(values, times, times, n, maxGap, times[0], 7.5, scale, kept, starts);
+
+            Assert.Equal(expected, Enumerable.Range(0, count).Select(k => (kept[k], starts[k])).ToArray());
+        }
+    }
+
 
     /// <summary>The gap the plot allows at 100 Hz: five sample periods.</summary>
     private const double MaxGapAt100Hz = 5 * 0.01;

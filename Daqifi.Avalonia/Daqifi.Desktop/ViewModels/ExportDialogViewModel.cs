@@ -122,13 +122,17 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
         get => _exportFilePath;
         set
         {
-            _exportFilePath = value;
+            _exportFilePath = value ?? string.Empty;
+            ExportLocationError = ExportFileNamer.DestinationNameError(_exportFilePath);
             OnPropertyChanged();
+            OnPropertyChanged(nameof(ExportLocationError));
             // WPF CommandManager.InvalidateRequerySuggested() has no Avalonia analog;
             // toolkit commands re-query via NotifyCanExecuteChanged() above.
             ExportLoggingSessionsCommand.NotifyCanExecuteChanged();
         }
     }
+
+    public string? ExportLocationError { get; private set; }
 
     // @port: Daqifi.Desktop.ViewModels.ExportDialogViewModel.ExportProgress
     public int ExportProgress
@@ -427,7 +431,7 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
         return new FilePickerSaveOptions
         {
             Title = "Export logged data",
-            SuggestedFileName = Path.GetExtension(ExportFilePath).Equals(".csv", StringComparison.OrdinalIgnoreCase)
+            SuggestedFileName = ExportLocationError is null && Path.GetExtension(ExportFilePath).Equals(".csv", StringComparison.OrdinalIgnoreCase)
                 ? Path.GetFileName(ExportFilePath)
                 : SuggestedFileNames.SessionCsv(_sessionNameLookup(sessionId), sessionId),
             DefaultExtension = "csv",
@@ -476,7 +480,7 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     // @port: Daqifi.Desktop.ViewModels.ExportDialogViewModel.ExportLoggingSessions
     private async Task ExportLoggingSessions()
     {
-        if (string.IsNullOrWhiteSpace(ExportFilePath)) { return; }
+        if (string.IsNullOrWhiteSpace(ExportFilePath) || ExportLocationError is not null) { return; }
 
         IsExporting = true;
         IsExportComplete = false;
@@ -700,7 +704,8 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     }
 
     // @port: Daqifi.Desktop.ViewModels.ExportDialogViewModel.CanExport
-    private bool CanExport => !string.IsNullOrWhiteSpace(ExportFilePath) && IsAverageQuantityValid;
+    private bool CanExport =>
+        !string.IsNullOrWhiteSpace(ExportFilePath) && ExportLocationError is null && IsAverageQuantityValid;
 
     /// <summary>
     /// Opens the export destination in the platform's file manager: the folder itself for a

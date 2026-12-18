@@ -147,7 +147,8 @@ public sealed class SessionTimestampRangeTests : IDisposable
         var load = Repository().LoadInitialSession(SessionId);
 
         Assert.Equal(new DateTime(HealthyTicks), load.FirstTime);
-        Assert.Equal(1, load.TotalSampleCount);
+        Assert.True(load.ReadWholeSession);
+        Assert.Equal(1, Repository().CountReadableSamples(SessionId));
         Assert.Single(Assert.Single(load.Points).Value);
     }
 
@@ -165,7 +166,7 @@ public sealed class SessionTimestampRangeTests : IDisposable
 
         var load = Repository().LoadInitialSession(SessionId);
 
-        Assert.Equal(2, load.TotalSampleCount);
+        Assert.Equal(2, Repository().CountReadableSamples(SessionId));
         Assert.Equal(new DateTime(edgeTicks), load.FirstTime);
         Assert.Empty(_logger.Warnings);
     }
@@ -233,20 +234,46 @@ public sealed class SessionTimestampRangeTests : IDisposable
 
         Assert.True(load.IsEmpty);
         Assert.Null(load.FirstTime);
-        Assert.Equal(0, load.TotalSampleCount);
+        Assert.Equal(0, Repository().CountReadableSamples(SessionId));
     }
 
     /// <summary>
-    /// The sample count decides whether the caller runs the expensive Phase-2 load, so it has to count
-    /// rows that will actually be drawn — a session of a million unreadable rows must not be treated
-    /// as a million-point session.
+    /// The header shows this count for a session that has no stored count, so it has to count rows
+    /// that will actually be drawn.
     /// </summary>
     [Fact]
     public void The_sample_count_covers_only_rows_that_can_be_drawn()
     {
         Seed(-1L, HealthyTicks, HealthyTicks + 10_000L, long.MaxValue);
 
-        Assert.Equal(2, Repository().LoadInitialSession(SessionId).TotalSampleCount);
+        Assert.Equal(2, Repository().CountReadableSamples(SessionId));
+    }
+
+    /// <summary>
+    /// <see cref="InitialSessionLoad.ReadWholeSession"/> decides whether the caller runs the expensive
+    /// Phase-2 load, so only rows that will actually be drawn may cause it: a full batch followed by
+    /// unreadable rows is the whole session. One more readable row is not. The check looks one row past
+    /// the batch, not at a COUNT of the session (#1136).
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Only_a_readable_row_after_a_full_batch_makes_the_load_partial(bool readableRowAfterBatch)
+    {
+        SeedSession();
+        SeedManyRows(SessionDataRepository.INITIAL_LOAD_POINTS, HealthyTicks, value: 1.0);
+        if (readableRowAfterBatch)
+        {
+            SeedRow(HealthyTicks + 10_000L, value: 2.0);
+        }
+
+        SeedRow(long.MaxValue);
+        SeedRow(long.MaxValue - 1);
+
+        var load = Repository().LoadInitialSession(SessionId);
+
+        Assert.Equal(!readableRowAfterBatch, load.ReadWholeSession);
+        Assert.Equal(SessionDataRepository.INITIAL_LOAD_POINTS, Assert.Single(load.Points).Value.Count);
     }
 
     #endregion
@@ -345,7 +372,7 @@ public sealed class SessionTimestampRangeTests : IDisposable
         var load = repository.LoadInitialSession(SessionId);
 
         // The caller's gate: without this the fallback is never reached and the test proves nothing.
-        Assert.True(load.TotalSampleCount > SessionDataRepository.INITIAL_LOAD_POINTS);
+        Assert.False(load.ReadWholeSession);
 
         // And the branch: every readable row shares one timestamp, so there is no range to sample.
         Assert.Null(repository.LoadSampledData(SessionId, load.Channels.Count, Seeded()));

@@ -41,13 +41,13 @@ public class ChannelOrderingTests
     private static readonly string[] SixteenAnalogInputs =
         [.. Enumerable.Range(0, 16).Select(i => $"AI{i}")];
 
-    private static DataSample Sample(string channelName, string device = DeviceName, string serial = Serial) =>
+    private static DataSample Sample(string channelName, string device = DeviceName, string serial = Serial, ChannelType type = ChannelType.Analog) =>
         new()
         {
             DeviceName = device,
             DeviceSerialNo = serial,
             ChannelName = channelName,
-            Type = ChannelType.Analog,
+            Type = type,
             Color = "#FF000000",
         };
 
@@ -266,6 +266,62 @@ public class ChannelOrderingTests
 
         Assert.Equal(plotted, exported);
     }
+
+    #endregion
+
+    #region A renamed channel keeps its hardware place (#1038)
+
+    /// <summary>The names of a session where AI2 is "Zeta" and AI10 is "Alpha", in byte-wise order.</summary>
+    private static readonly string[] RenamedNames = ["AI0", "AI5", "Alpha", "DIO0", "DIO1", "Zeta"];
+
+    /// <summary>The channel list such a session stores (<see cref="SessionDeviceMetadata.Channels"/>).</summary>
+    private static SessionDeviceMetadata RenamedSessionList() => new()
+    {
+        DeviceSerialNo = Serial,
+        DeviceName = DeviceName,
+        Channels = SessionDeviceMetadata.SerializeChannels(
+        [
+            new RecordedChannel("AI0", "AI0", false), new RecordedChannel("Zeta", "AI2", false),
+            new RecordedChannel("AI5", "AI5", false), new RecordedChannel("Alpha", "AI10", false),
+            new RecordedChannel("DIO0", "DIO0", false), new RecordedChannel("DIO1", "DIO1", false),
+        ]),
+    };
+
+    private static ChannelType TypeOf(string name) => name.StartsWith("DIO", StringComparison.Ordinal)
+        ? ChannelType.Digital
+        : ChannelType.Analog;
+
+    [Fact]
+    public void The_CSV_columns_follow_the_stored_input_and_not_the_name()
+    {
+        var session = new LoggingSession { ID = 1, DeviceMetadata = [RenamedSessionList()] };
+        var source = new LoggingSessionSampleSource(
+            session, Enumerable.Reverse(RenamedNames).Select(n => Sample(n, type: TypeOf(n))).ToList());
+
+        Assert.Equal(["AI0", "Zeta", "AI5", "Alpha", "DIO0", "DIO1"], source.Channels.Select(c => c.ChannelName));
+    }
+
+    [Fact]
+    public void The_Logged_Data_series_follow_the_stored_input_and_not_the_name()
+    {
+        var recorded = RenamedSessionList().ReadChannels()
+            .ToDictionary(c => (Serial, c.Name));
+
+        var rows = RenamedNames.Select(n => new SessionChannelInfo(n, Serial, TypeOf(n), "#FF000000"));
+
+        Assert.Equal(
+            ["AI0", "Zeta", "AI5", "Alpha", "DIO0", "DIO1"],
+            SessionDataRepository.DeduplicateChannelInfo(rows, recorded).Select(r => r.ChannelName));
+    }
+
+    [Theory]
+    [InlineData("AI5", 5)]
+    [InlineData("DIO10", 10)]
+    [InlineData("AI", null)]
+    [InlineData("", null)]
+    [InlineData(null, null)]
+    public void The_input_number_is_the_number_at_the_end_of_the_input(string? input, int? expected) =>
+        Assert.Equal(expected, Daqifi.Desktop.Channel.ChannelOrder.InputNumber(input));
 
     #endregion
 }

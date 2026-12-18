@@ -56,6 +56,39 @@ public sealed class ConnectionDialogManualEntryMemoryTests : IDisposable
         Assert.Null(viewModel.Value.ManualPortName);
     }
 
+    [Theory]
+    [InlineData("127.0.0.010")]
+    [InlineData("127.1")]
+    [InlineData("127.0.1")]
+    [InlineData("127.0.0.00")]
+    [InlineData("127.0.0.256")]
+    [InlineData("127..0.1")]
+    [InlineData("127.0.0.1.")]
+    [InlineData("2130706433")]
+    [InlineData("0x7f000001")]
+    [InlineData("0x7f.0.0.1")]
+    public async Task Ambiguous_or_invalid_ipv4_never_reaches_connect(string input)
+    {
+        using var viewModel = CreateViewModel(new ManualConnectionMemory(MemoryPath));
+        var attempts = 0;
+        SetPrivateField(viewModel.Value, "_connectDevice", (Func<IStreamingDevice, Task<ConnectionAttemptResult>>)(device =>
+        {
+            attempts++;
+            return Task.FromResult(new ConnectionAttemptResult(device, DAQiFiConnectionStatus.Error));
+        }));
+        viewModel.Value.ManualIpAddress = input;
+        await viewModel.Value.ConnectManualWifiCommand.ExecuteAsync(null);
+
+        Assert.Equal(0, attempts);
+        Assert.Contains("0 to 255", viewModel.Value.ManualWifiError);
+        Assert.Contains("no leading zeros", viewModel.Value.ManualWifiError);
+        Assert.Null(new ManualConnectionMemory(MemoryPath).IpAddress);
+        viewModel.Value.ManualIpAddress = "127.0.0.1";
+        Assert.Null(viewModel.Value.ManualWifiError);
+        await viewModel.Value.ConnectManualWifiCommand.ExecuteAsync(null);
+        Assert.Equal(1, attempts);
+    }
+
     [Fact]
     public async Task A_manual_wifi_connect_that_succeeds_remembers_the_address()
     {

@@ -1,15 +1,17 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-using Avalonia.Media;
-using Avalonia.Media.Immutable;
+using Avalonia;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Daqifi.Avalonia.Services;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Exporter;
 using Daqifi.Desktop.Logger;
@@ -53,6 +55,21 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     /// (one CSV per session) and returns the picked folder, or null if cancelled.</summary>
     public Func<Task<IStorageFolder?>>? SaveFolderResolver { get; set; }
 
+    /// <summary>Set by the view: where the user last tapped, in top-level coordinates, so an iPad
+    /// can point the share popover at the Share button (#1019). Null gives a centred sheet.</summary>
+    public Func<Rect?>? ShareAnchorResolver { get; set; }
+
+    /// <summary>The platform share sheet, or null where the head registers none (desktop). Settable
+    /// for the tests, which have no phone head.</summary>
+    internal IFileSharer? Sharer { get; set; } = FileSharer.Current;
+
+    /// <summary>True when this head can open a share sheet. The Share buttons show only then.</summary>
+    public bool CanShare => Sharer is not null;
+
+    /// <summary>Makes the exporter for one export or share. Settable for the tests, which give it
+    /// their own database instead of the app's.</summary>
+    internal Func<OptimizedLoggingSessionExporter> NewExporter { get; set; } = static () => new OptimizedLoggingSessionExporter();
+
     public ObservableCollection<LoggingSession> Sessions { get; } = new();
 
     [ObservableProperty]
@@ -76,11 +93,37 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     public bool LoadFailed => LoadFailedFlag;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowBusyOverlay))]
     private bool _isBusy;
 
-    /// <summary>The status line: the result of the last export, delete or load.</summary>
+    /// <summary>True while a share prepares its CSV. A share can start from the session viewer,
+    /// so its progress must show above the viewer (review of PR #1031).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowBusyOverlay))]
+    private bool _isSharing;
+
+    /// <summary>
+    /// Whether the busy overlay shows. It is above the session viewer, so it does not show for a
+    /// list reload while the viewer is open: that reload is not the user's action, and the viewer
+    /// would flash under a scrim. A share from the viewer is the user's action, so it shows.
+    /// </summary>
+    public bool ShowBusyOverlay => IsBusy && (!IsViewerOpen || IsSharing);
+
+    /// <summary>The status banner: the result of the last export, share, delete or load. It is pinned
+    /// below the list, so it shows without a scroll (#1123).</summary>
     [ObservableProperty]
     private string _statusMessage = string.Empty;
+
+    /// <summary>The status banner's close button.</summary>
+    [RelayCommand]
+    private void DismissStatus() => StatusMessage = string.Empty;
+
+    /// <summary>
+    /// What to do after an export that failed. The phone app has no place to read the logs, so a
+    /// failure must not say "see logs" (#1123). An export fails when the picked place refuses the
+    /// write or the storage is full.
+    /// </summary>
+    internal const string ExportRetryHint = "Pick a different folder, or free some storage, and try again.";
 
     /// <summary>
     /// The busy overlay's text while an operation runs. It is not <see cref="StatusMessage"/>: the
@@ -98,9 +141,22 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     /// resolves when the user taps DELETE or cancels.</summary>
     public ConfirmOverlayViewModel ConfirmOverlay { get; } = new();
 
-    /// <summary>Per-channel legend chips (name + colour swatch) for the currently-viewed session,
-    /// mirroring the desktop's custom legend (the plot's own legend stays disabled).</summary>
-    public ObservableCollection<ViewerChannel> ViewerChannels { get; } = new();
+    /// <summary>Per-channel legend chips for the currently-viewed session. They are the desktop
+    /// legend's own <see cref="LoggedSeriesLegendItem"/>s, so a tap shows or hides the channel's
+    /// trace the same way (#1137). The plot's own legend stays disabled.</summary>
+    public ObservableCollection<LoggedSeriesLegendItem> ViewerChannels { get; } = new();
+
+    /// <summary>True when the session has two or more channels, so "Hide all" / "Show all" shows.</summary>
+    public bool ViewerHasManyChannels => ViewerChannels.Count > 1;
+
+    /// <summary>True when one or more channels are hidden. The all-channels button then shows them.</summary>
+    public bool ViewerAnyChannelHidden => ViewerChannels.Any(channel => !channel.IsVisible);
+
+    /// <summary>True when the session has channels and all of them are hidden.</summary>
+    public bool ViewerAllChannelsHidden => ViewerChannels.Count > 0 && !ViewerChannels.Any(channel => channel.IsVisible);
+
+    /// <summary>The text of the all-channels button.</summary>
+    public string ViewerAllChannelsLabel => ViewerAnyChannelHidden ? "Show all" : "Hide all";
 
     /// <summary>The OxyPlot model for the viewed session, or null while loading / when it has no data.</summary>
     [ObservableProperty]
@@ -108,7 +164,16 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
 
     /// <summary>True while the session-viewer overlay is open.</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowBusyOverlay))]
     private bool _isViewerOpen;
+
+    /// <summary>A share failure while the viewer is open. The viewer covers the list's status
+    /// line, so it shows this itself (review of PR #1031). Empty when there is nothing to say.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ViewerHasNotice))]
+    private string _viewerNotice = string.Empty;
+
+    public bool ViewerHasNotice => !string.IsNullOrEmpty(ViewerNotice);
 
     /// <summary>True while the viewer is loading the session's samples off the UI thread.</summary>
     [ObservableProperty]
@@ -181,6 +246,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         _loadSnapshot = loadSnapshot;
         _invokeOnUiAsync = invokeOnUiAsync;
         _sessionStore = sessionStore ?? new SessionStoreGate();
+        ViewerChannels.CollectionChanged += (_, _) => OnViewerChannelVisibilityChanged();
         // Fire-and-forget: Reload hydrates off the UI thread and handles its own
         // errors, so there is nothing to await at construction.
         _ = Reload();
@@ -319,13 +385,17 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     /// user-picked folder (one <c>{session}.csv</c> per session). Non-destructive; failures
     /// are logged and surfaced on the status line, never thrown.</summary>
     /// <summary>The status line after a one-session export into a picked file (#943).</summary>
-    internal static string SingleExportStatus(StorageExportWriter.ReplaceOutcome outcome, string fileName) => outcome switch
+    internal static string SingleExportStatus(StorageExportWriter.ReplaceOutcome outcome, string fileName)
     {
-        StorageExportWriter.ReplaceOutcome.Written => $"Exported 1 session to {fileName}.",
-        StorageExportWriter.ReplaceOutcome.EarlierContentLost =>
-            $"Couldn't export to {fileName}, and its earlier content could not be put back — see logs.",
-        _ => $"Couldn't export to {fileName}. Nothing was saved — see logs.",
-    };
+        fileName = ShownName(fileName);
+        return outcome switch
+        {
+            StorageExportWriter.ReplaceOutcome.Written => $"Exported 1 session to {fileName}.",
+            StorageExportWriter.ReplaceOutcome.EarlierContentLost =>
+                $"Couldn't export to {fileName}, and its earlier content could not be put back. {ExportRetryHint}",
+            _ => $"Couldn't export to {fileName}. Nothing was saved. {ExportRetryHint}",
+        };
+    }
 
     private async Task ExportSessionsAsync(LoggingSession? single)
     {
@@ -365,9 +435,10 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
                     // One exporter for the operation captures the CSV delimiter ONCE (its ctor
                     // reads DaqifiSettings.CsvDelimiter), so toggling the delimiter in Settings
                     // mid-export can't change it under us.
-                    var exporter = new OptimizedLoggingSessionExporter();
+                    var exporter = NewExporter();
+                    var progress = BusyProgress("Exporting…");
                     var outcome = await writer.WriteAsync(file,
-                        staging => ExportOne(exporter, single, staging, sessionIndex: 0, totalSessions: 1));
+                        staging => ExportOne(exporter, single, staging, sessionIndex: 0, totalSessions: 1, progress));
                     // A listed session always has samples, so NotWritten here means the export
                     // FAILED (unwritable destination, disk full) — not that it was "empty". The
                     // picked file is then as it was, earlier content included (#943).
@@ -397,7 +468,8 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
                     // One exporter for the WHOLE batch captures the CSV delimiter once (its ctor
                     // reads DaqifiSettings.CsvDelimiter), so toggling the delimiter in Settings
                     // mid-"Export all" can't produce a folder of mixed-delimiter CSVs.
-                    var exporter = new OptimizedLoggingSessionExporter();
+                    var exporter = NewExporter();
+                    var progress = BusyProgress("Exporting…");
                     // Disambiguate duplicate / sanitization-colliding names so two sessions never
                     // target the same file. Shared with the desktop Export dialog, which has to
                     // make the same promise.
@@ -408,7 +480,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
                         var session = toExport[i];
                         var index = i;
                         var name = await writer.WriteNewAsync(folder, namer.NextCsvName(session.Name, session.ID),
-                            staging => ExportOne(exporter, session, staging, sessionIndex: index, totalSessions: toExport.Length));
+                            staging => ExportOne(exporter, session, staging, sessionIndex: index, totalSessions: toExport.Length, progress));
                         if (name is not null) { written.Add(name); }
                     }
 
@@ -419,13 +491,127 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         catch (Exception ex)
         {
             _appLogger.Error(ex, "Mobile: session export failed");
-            StatusMessage = "Export failed — see logs.";
+            StatusMessage = $"Export failed. {ExportRetryHint}";
         }
         finally
         {
             IsBusy = false;
         }
     }
+
+    // ---- Share (#1019): one session to the system share sheet ----
+
+    [RelayCommand]
+    private Task ShareSession(LoggingSession? session) => ShareSessionAsync(session);
+
+    /// <summary>Shares the session the viewer shows, from the viewer's header.</summary>
+    [RelayCommand]
+    private Task ShareViewedSession() =>
+        ShareSessionAsync(Sessions.FirstOrDefault(s => s.ID == _viewedSessionId));
+
+    /// <summary>
+    /// Writes the session's CSV into the share folder, with the same exporter and options as Export,
+    /// and opens the system share sheet with it. Failures are logged and shown on the status line,
+    /// never thrown.
+    /// </summary>
+    private async Task ShareSessionAsync(LoggingSession? session)
+    {
+        if (session is null || IsBusy || Sharer is not { } sharer) { return; }
+
+        // Read before the export: the tap is what the popover must point at.
+        var anchor = ShareAnchorResolver?.Invoke();
+        IsSharing = true;
+        IsBusy = true;
+        BusyMessage = PreparingToShare;
+        try
+        {
+            StatusMessage = string.Empty;
+            ViewerNotice = string.Empty;
+            string? path;
+            try
+            {
+                var exporter = NewExporter();
+                var progress = BusyProgress(PreparingToShare);
+                var directory = sharer.ShareDirectory;
+                path = await Task.Run(() => WriteShareFile(exporter, directory, session, progress, _appLogger));
+            }
+            catch (Exception ex)
+            {
+                _appLogger.Error(ex, "Mobile: could not write the session to share");
+                path = null;
+            }
+
+            if (path is null)
+            {
+                ReportShareFailure("Couldn't prepare the session to share. Nothing was shared. Try again, or use Export.");
+                return;
+            }
+
+            try
+            {
+                await sharer.ShareAsync(path, "text/csv", anchor);
+            }
+            catch (Exception ex)
+            {
+                _appLogger.Error(ex, "Mobile: could not open the share sheet");
+                ReportShareFailure("Couldn't open the share sheet. Try again, or use Export.");
+            }
+        }
+        finally
+        {
+            IsBusy = false;
+            IsSharing = false;
+        }
+    }
+
+    /// <summary>Shows a share failure on the status line, and in the viewer when it is open.</summary>
+    private void ReportShareFailure(string message)
+    {
+        StatusMessage = message;
+        if (IsViewerOpen) { ViewerNotice = message; }
+    }
+
+    private const string PreparingToShare = "Preparing to share…";
+
+    /// <summary>
+    /// Writes one session's CSV for the share sheet into a new folder of its own under
+    /// <paramref name="shareRoot"/>, after it deletes the shares that have expired
+    /// (<see cref="FileSharer.DeleteExpiredShares"/>). The file name is the session's safe file name,
+    /// so the receiving app shows the name Export suggests.
+    /// </summary>
+    /// <remarks>
+    /// A folder per share, because the sheet returns before the receiving app reads the file. Two
+    /// sessions can have the same safe name ("Bench:1" and "Bench_1"), and a later share must not
+    /// replace or delete a file that an earlier receiver has not read yet (review of PR #1031).
+    /// </remarks>
+    /// <returns>The CSV's path, or null when the export wrote nothing.</returns>
+    internal static string? WriteShareFile(OptimizedLoggingSessionExporter exporter, string shareRoot,
+        LoggingSession session, IProgress<int> progress, IAppLogger logger)
+    {
+        if (!FileSharer.DeleteExpiredShares(shareRoot, DateTime.UtcNow))
+        {
+            logger.Warning($"Mobile share: could not delete every expired share in {shareRoot}");
+        }
+
+        var directory = Path.Combine(shareRoot, Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        var path = Path.Combine(directory,
+            ExportFileNamer.SafeName(session.Name, session.ID) + "." + ExportFileNamer.CsvExtension);
+        if (ExportOne(exporter, session, path, sessionIndex: 0, totalSessions: 1, progress)) { return path; }
+
+        // Nothing to share: do not leave an empty folder until it expires.
+        try { Directory.Delete(directory, recursive: true); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* the expiry deletes it */ }
+        return null;
+    }
+
+    /// <summary>
+    /// Shows an export's percentage in the busy overlay, so a long export of a large session shows
+    /// that it moves. Made on the UI thread, so its reports come back to the UI thread. A late
+    /// report after the operation ends changes nothing.
+    /// </summary>
+    private IProgress<int> BusyProgress(string action) =>
+        new Progress<int>(percent => { if (IsBusy) { BusyMessage = $"{action} {percent}%"; } });
 
     // ---- Session viewer (#7 phase-2): tap a session → plot its logged data ----
 
@@ -471,6 +657,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         ViewerChannels.Clear();
         SessionPlotModel = null;
         ViewerStatus = "Loading…";
+        ViewerNotice = string.Empty;
         IsViewerOpen = true;
         IsViewerLoading = true;
         try
@@ -478,11 +665,11 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             var repo = Repo();
             if (repo is null)
             {
-                ViewerStatus = "Logged data isn't available on this device.";
+                ViewerStatus = "Logged data isn't available in this app.";
                 return;
             }
 
-            var built = await Task.Run(() => BuildSessionPlot(repo, session.ID, cts.Token), cts.Token);
+            var built = await Task.Run(() => BuildSessionPlot(repo, session, cts.Token), cts.Token);
             // Marshal the plot-model + legend assignment onto the UI thread: SessionPlotModel is
             // bound to the PlotView and ViewerChannels to the legend, and the await may not resume
             // on the UI thread.
@@ -511,7 +698,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         {
             _appLogger.Error(ex, "Mobile: failed to load session plot");
             // Marshalled: the post-await catch may run off the UI thread, and ViewerStatus is UI-bound.
-            OnUi(() => { if (token == _viewToken) { ViewerStatus = "Couldn't load this session's data. See logs."; } });
+            OnUi(() => { if (token == _viewToken) { ViewerStatus = "Couldn't load this session's data. Close it and open it again."; } });
         }
         finally
         {
@@ -547,23 +734,27 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         SessionPlotModel = null;
         ViewerChannels.Clear();
         ViewerStatus = string.Empty;
+        ViewerNotice = string.Empty;
     }
 
     /// <summary>Builds a styled OxyPlot model (analog/digital/time axes, dark theme) with one line
     /// series per channel from a session's samples, plus the matching legend chips. Runs entirely on
     /// a background thread — the OxyPlot objects are unattached POCOs until assigned to the bound
     /// property. Returns null for a session that yields no plottable channel. </summary>
-    private (PlotModel model, List<ViewerChannel> channels)? BuildSessionPlot(SessionDataRepository repo, int sessionId, CancellationToken ct)
+    internal (PlotModel model, List<LoggedSeriesLegendItem> channels)? BuildSessionPlot(
+        SessionDataRepository repo, LoggingSession session, CancellationToken ct)
     {
+        var sessionId = session.ID;
         var initial = repo.LoadInitialSession(sessionId);
         ct.ThrowIfCancellationRequested();
         if (initial.IsEmpty) { return null; }
 
         var points = initial.Points;
+        SessionDataRepository.SeekCoverage? coverage = null;
         // The Phase-1 initial batch is capped and only covers the START of a large session, so for
         // sessions past the cap pull a uniformly-sampled full-range view instead (same two-phase
         // strategy the desktop uses). Keep the initial batch if the full-range load found nothing.
-        if (initial.TotalSampleCount > SessionDataRepository.INITIAL_LOAD_POINTS)
+        if (!initial.ReadWholeSession)
         {
             // Skip the expensive multi-query full-range load if a newer view/close already superseded us.
             ct.ThrowIfCancellationRequested();
@@ -573,7 +764,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
                 seeded[(channel.DeviceSerialNo, channel.ChannelName)] = new List<DataPoint>();
             }
 
-            var firstTime = repo.LoadSampledData(sessionId, initial.Channels.Count, seeded);
+            var firstTime = repo.LoadSampledData(sessionId, initial.Channels.Count, seeded, out coverage);
             if (firstTime is not null && seeded.Values.Any(p => p.Count > 0))
             {
                 points = seeded;
@@ -593,9 +784,13 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         }
 
         ct.ThrowIfCancellationRequested();
+        var gaps = LoggedPlotGaps.Find(points, repo.LoadSessionDeviceFrequency(sessionId), coverage);
         var factory = new PlotModelFactory();
         var model = factory.CreateMainPlotModel();
-        var legend = new List<ViewerChannel>();
+        var legend = new List<LoggedSeriesLegendItem>();
+        var recorded = repo.LoadRecordedChannels(sessionId);
+        var analogUnit = session.AnalogValuesAreRawCounts ? DatabaseLogger.RAW_COUNTS_STATS_UNIT : null;
+        var unknownAnalogUnit = false;
         foreach (var channel in initial.Channels)
         {
             if (!points.TryGetValue((channel.DeviceSerialNo, channel.ChannelName), out var channelPoints)
@@ -605,16 +800,67 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             }
 
             // databaseLogger: null → no minimap sync (there is no minimap on mobile); the series
-            // still gets the correct Analog/Digital Y axis + colour from the channel.
-            var (series, _) = factory.CreateChannelSeries(
+            // still gets the correct Analog/Digital Y axis + colour from the channel. The legend
+            // item is the chip: it shows and hides this series (#1137).
+            var (series, legendItem) = factory.CreateChannelSeries(
                 channel.ChannelName, channel.DeviceSerialNo, channel.Type, channel.Color, model, null);
-            series.ItemsSource = channelPoints;
+            series.ItemsSource = gaps.Apply((channel.DeviceSerialNo, channel.ChannelName), channelPoints);
+            unknownAnalogUnit |= series.YAxisKey == PlotModelFactory.ANALOG_AXIS_KEY
+                && channel.RecordedUnit(recorded, analogUnit) is null;
             model.Series.Add(series);
-            legend.Add(new ViewerChannel(channel.ChannelName, channel.Color));
+            legend.Add(legendItem);
         }
 
+        PlotModelFactory.LabelAnalogAxis(model, session.AnalogValuesAreRawCounts, unknownAnalogUnit);
         PlotModelFactory.ShowDigitalAxisOnlyWhenUsed(model);
         return model.Series.Count == 0 ? null : (model, legend);
+    }
+
+    // ---- Legend chips (#1137): show and hide channels, as the desktop legend does ----
+
+    /// <summary>Shows or hides one channel's trace, as a click on a desktop legend chip does.</summary>
+    [RelayCommand]
+    private void ToggleViewerChannel(LoggedSeriesLegendItem? channel)
+    {
+        if (channel is null) { return; }
+        channel.IsVisible = !channel.IsVisible;
+        FitValueAxesToVisibleChannels();
+    }
+
+    /// <summary>
+    /// Shows all channels when one or more are hidden, else hides all. With 16 channels, "Hide all"
+    /// and then a tap on one chip shows that channel only.
+    /// </summary>
+    [RelayCommand]
+    private void ToggleAllViewerChannels()
+    {
+        var show = ViewerAnyChannelHidden;
+        foreach (var channel in ViewerChannels) { channel.IsVisible = show; }
+        FitValueAxesToVisibleChannels();
+    }
+
+    /// <summary>
+    /// Fits the value axes to the traces that show, so one channel fills the plot. OxyPlot sizes an
+    /// axis from its visible series only, but a pinch or a pan on an axis keeps that axis's range
+    /// until it is reset. The time axis keeps its zoom.
+    /// </summary>
+    private void FitValueAxesToVisibleChannels()
+    {
+        if (SessionPlotModel is { } model)
+        {
+            foreach (var axis in model.Axes.Where(axis => axis.IsVertical())) { axis.Reset(); }
+            model.InvalidatePlot(true);
+        }
+
+        OnViewerChannelVisibilityChanged();
+    }
+
+    private void OnViewerChannelVisibilityChanged()
+    {
+        OnPropertyChanged(nameof(ViewerHasManyChannels));
+        OnPropertyChanged(nameof(ViewerAnyChannelHidden));
+        OnPropertyChanged(nameof(ViewerAllChannelsHidden));
+        OnPropertyChanged(nameof(ViewerAllChannelsLabel));
     }
 
     // ---- Delete (#7 phase-2): per-session + delete-all, each behind a confirm ----
@@ -644,7 +890,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         if (RefusedWhileLogging()) { return; }
 
         var repo = Repo();
-        if (repo is null) { StatusMessage = "Delete isn't available on this device."; return; }
+        if (repo is null) { StatusMessage = "Delete isn't available in this app."; return; }
 
         IsBusy = true;
         BusyMessage = "Deleting…";
@@ -671,7 +917,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         catch (Exception ex)
         {
             _appLogger.Error(ex, "Mobile: failed to delete session");
-            StatusMessage = "Couldn't delete that session — see logs.";
+            StatusMessage = "Couldn't delete that session. Tap Refresh and try again.";
         }
         finally
         {
@@ -761,7 +1007,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         }
 
         var repo = Repo();
-        if (repo is null) { StatusMessage = "Delete isn't available on this device."; return; }
+        if (repo is null) { StatusMessage = "Delete isn't available in this app."; return; }
 
         IsBusy = true;
         BusyMessage = "Deleting…";
@@ -792,12 +1038,12 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
 
             StatusMessage = deleted.Count == total
                 ? $"Deleted {total} session{(total == 1 ? "" : "s")}."
-                : $"Deleted {deleted.Count} of {total}; some couldn't be removed — see logs.";
+                : $"Deleted {deleted.Count} of {total}; some couldn't be removed. Tap Delete all to try again.";
         }
         catch (Exception ex)
         {
             _appLogger.Error(ex, "Mobile: delete-all failed");
-            StatusMessage = "Delete all failed — see logs.";
+            StatusMessage = "Delete all failed. Tap Refresh to see what is left, and try again.";
         }
         finally
         {
@@ -858,46 +1104,44 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     /// folder in every case, so the user knows where to look.</summary>
     internal static string ExportAllStatus(IReadOnlyList<string> written, int total, string folderName)
     {
+        folderName = ShownName(folderName);
         if (written.Count == 0)
         {
-            return $"Couldn't export to {folderName}. Nothing was saved — see logs.";
+            return $"Couldn't export to {folderName}. Nothing was saved. {ExportRetryHint}";
         }
 
-        var what = written.Count == 1 ? written[0] : $"{written.Count} files";
+        var what = written.Count == 1 ? ShownName(written[0]) : $"{written.Count} files";
         return written.Count == total
             ? $"Exported {total} {(total == 1 ? "session" : "sessions")} to {folderName}: {what}."
-            : $"Exported {written.Count} of {total} sessions to {folderName}: {what}. The others failed — see logs.";
+            : $"Exported {written.Count} of {total} sessions to {folderName}: {what}. The others failed. {ExportRetryHint}";
     }
 
-    private static bool ExportOne(OptimizedLoggingSessionExporter exporter, LoggingSession session, string filepath, int sessionIndex, int totalSessions) =>
+    /// <summary>The longest file or folder name a status message shows, in text elements.</summary>
+    internal const int MaxShownNameLength = 40;
+
+    /// <summary>
+    /// A picked file or folder name, cut in the middle to <see cref="MaxShownNameLength"/> when it is
+    /// longer. The status banner cannot scroll, and a 240-character name pushed the recovery text
+    /// below a landscape phone screen (review of PR #1133). The start and the end (with the
+    /// extension) stay, so the user can still find the file. Cut by text element, so an emoji or
+    /// an accented letter is never split.
+    /// </summary>
+    internal static string ShownName(string name)
+    {
+        var info = new StringInfo(name);
+        var length = info.LengthInTextElements;
+        if (length <= MaxShownNameLength) { return name; }
+
+        const int tail = 12;
+        var head = MaxShownNameLength - tail - 1;
+        return info.SubstringByTextElements(0, head) + "…" + info.SubstringByTextElements(length - tail, tail);
+    }
+
+    private static bool ExportOne(OptimizedLoggingSessionExporter exporter, LoggingSession session, string filepath,
+        int sessionIndex, int totalSessions, IProgress<int> progress) =>
         exporter.TryExportLoggingSession(
             session, filepath, exportRelativeTime: false,
-            new Progress<int>(), CancellationToken.None,
+            progress, CancellationToken.None,
             sessionIndex, totalSessions);
 
-}
-
-/// <summary>A single entry in the session viewer's legend: the channel name and a colour swatch
-/// matching its plotted line. The colour string is the same one stored with the samples and used by
-/// <see cref="PlotModelFactory.CreateChannelSeries"/> (an ARGB hex like <c>#FFD32F2F</c>), so the
-/// chip and the line always agree; an unparseable value falls back to grey rather than throwing.</summary>
-public sealed class ViewerChannel
-{
-    public string Name { get; }
-
-    public IBrush Swatch { get; }
-
-    public ViewerChannel(string name, string colorHex)
-    {
-        Name = name;
-        // Use ImmutableSolidColorBrush, NOT SolidColorBrush: this runs inside BuildSessionPlot on a
-        // Task.Run background thread, and SolidColorBrush is an AvaloniaObject whose ctor calls
-        // Dispatcher.UIThread.VerifyAccess() → throws off the UI thread, which the catch would then
-        // silently mask as grey (making every legend swatch grey). ImmutableSolidColorBrush is a plain
-        // immutable IBrush with no thread affinity, so it's safe to build off-thread.
-        IBrush swatch;
-        try { swatch = new ImmutableSolidColorBrush(Color.Parse(colorHex)); }
-        catch { swatch = new ImmutableSolidColorBrush(Colors.Gray); }
-        Swatch = swatch;
-    }
 }

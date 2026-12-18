@@ -15,9 +15,9 @@
       },
       "OxyPlot.Core": {
         "type": "Direct",
-        "requested": "[2.2.0, )",
-        "resolved": "2.2.0",
-        "contentHash": "QhXNdXR5FPpro/VoLx3BOp6AhQo7YrbfmWEZ9cgY+pnYM7RYORZjnu+aDMA8ka9A1r8hLkX//NbCPZNUv+l8qA=="
+        "requested": "[2.2.1, )",
+        "resolved": "2.2.1",
+        "contentHash": "jCDg26kQzOvEhFZeegqcKc3fhBgB6fE8iBZs64ccP76VlIKukJzI6LVMDRdaPxiylf7YUYdPS0gUmRnd9+0qNQ=="
       },
       "Avalonia.BuildServices": {
         "type": "Transitive",

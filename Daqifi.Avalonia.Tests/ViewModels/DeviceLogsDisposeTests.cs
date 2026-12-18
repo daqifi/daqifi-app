@@ -109,7 +109,6 @@ public sealed class DeviceLogsDisposeTests : IDisposable
         var pane = OpenPane(queued.Enqueue);
         RunAll(queued);
         await pane.InitialRefreshTask!;
-        pane.SetViewVisible(true);
         var before = device.SdCardListings;
 
         device.Announce(nameof(IStreamingDevice.IsLoggingToSdCard));
@@ -137,7 +136,6 @@ public sealed class DeviceLogsDisposeTests : IDisposable
         RunAll(queued);
         Assert.Same(a, pane.SelectedDevice);
         await pane.InitialRefreshTask!;
-        pane.SetViewVisible(true);
 
         a.Announce(nameof(IStreamingDevice.IsLoggingToSdCard));
         Assert.NotEmpty(queued);
@@ -162,6 +160,7 @@ public sealed class DeviceLogsDisposeTests : IDisposable
     {
         var vm = new DeviceLogsViewModel(new RecordingAppLogger(), null, marshal ?? (update => update()));
         _panes.Add(vm);
+        vm.SetViewVisible(true);
         return vm;
     }
 

@@ -60,6 +60,13 @@ public sealed class DeviceTileViewModel : ObservableObject, IDisposable
     // @port: Daqifi.Desktop.ViewModels.DeviceTileViewModel.Identifier
     public string Identifier => Device.DisplayIdentifier;
 
+    /// <summary>
+    /// The label of <see cref="Identifier"/> in the drawer: "PORT" for USB, "ADDRESS" for WiFi
+    /// (issue #1150). "IDENTIFIER" did not say what the value is.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    public string IdentifierLabel => IsUsb ? "PORT" : "ADDRESS";
+
     /// <summary>"USB" or "WIFI" label for the connection chip.</summary>
     // @port: Daqifi.Desktop.ViewModels.DeviceTileViewModel.ConnectionLabel
     public string ConnectionLabel => Device.ConnectionType == ConnectionType.Usb ? "USB" : "WIFI";

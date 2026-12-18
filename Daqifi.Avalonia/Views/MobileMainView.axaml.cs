@@ -42,6 +42,8 @@ public partial class MobileMainView : UserControl
     private Button[] _railButtons = Array.Empty<Button>();
     private IActivatableLifetime? _activatable;
     private IInputPane? _inputPane;
+    private IInsetsManager? _insets;
+    private bool _keyboardRefreshPending;
 
     // Standalone, WPF-free notifications VM (like the mobile SettingsViewModel). Shared between the
     // top-bar bell badge and the Notifications overlay list (#11).
@@ -65,11 +67,24 @@ public partial class MobileMainView : UserControl
         _railButtons = [RailStream, RailStorage, RailChannels, RailProfiles];
         ShowStream();
         SizeChanged += (_, _) => UpdateOrientation();
+        ContentSlot.SizeChanged += (_, _) => RefreshKeyboardInset();
+        // Discovery can insert a result above a focused IP or port after the keyboard
+        // has settled. Only watch this row, not every layout pass of the live graph.
+        StreamView.ManualConnectRow.PropertyChanged += (_, change) =>
+        {
+            if (change.Property == BoundsProperty && StreamView.ManualConnectRow.IsKeyboardFocusWithin)
+            {
+                RevealKeyboardFocus();
+            }
+        };
         UpdateOrientation();
+        ApplySafeArea();
         // Handled taps too: a tap on a button or a list row must close the keyboard as well.
         AddHandler(TappedEvent, OnTapped, RoutingStrategies.Bubble, handledEventsToo: true);
         // DEVICE LOGS with no device: its button goes to the connect controls on Live Graph (#819).
         AddHandler(Mobile.DeviceLogsMobileView.ConnectDeviceRequestedEvent, (_, _) => ShowStream());
+        // Closing the app stopped a recording: its result is on Live Graph (#1015 review).
+        AddHandler(MobileShellView.RecordingStoppedByCloseEvent, (_, _) => ShowStream());
     }
 
     /// <summary>
@@ -130,6 +145,11 @@ public partial class MobileMainView : UserControl
         // The on-screen keyboard (#589). Only a phone top level has an input pane.
         _inputPane = TopLevel.GetTopLevel(this)?.InputPane;
         if (_inputPane is not null) { _inputPane.StateChanged += OnInputPaneStateChanged; }
+        // The shell draws edge to edge and places the safe area itself (#1124). On Android the
+        // new IME insets can also arrive after the window has already rotated.
+        _insets = _backSource?.InsetsManager;
+        if (_insets is not null) { _insets.SafeAreaChanged += OnSafeAreaChanged; }
+        ApplySafeArea();
         _activatable = Application.Current?.TryGetFeature<IActivatableLifetime>();
         if (_activatable is not null) { _activatable.Deactivated += OnAppDeactivated; }
         if (_activatable is not null) { _activatable.Activated += OnAppActivated; }
@@ -143,6 +163,9 @@ public partial class MobileMainView : UserControl
         AbstractStreamingDevice.StreamGapDetected -= OnStreamGapDetected;
         if (_inputPane is not null) { _inputPane.StateChanged -= OnInputPaneStateChanged; }
         _inputPane = null;
+        if (_insets is not null) { _insets.SafeAreaChanged -= OnSafeAreaChanged; }
+        _insets = null;
+        ContentArea.Margin = default;
         if (_activatable is not null) { _activatable.Deactivated -= OnAppDeactivated; }
         if (_activatable is not null) { _activatable.Activated -= OnAppActivated; }
         _activatable = null;
@@ -164,24 +187,75 @@ public partial class MobileMainView : UserControl
     /// was still on screen, so the scroll viewer had nothing to do at that time. The bottom nav stays
     /// under the keyboard, as in a native app.
     /// </remarks>
-    private void OnInputPaneStateChanged(object? sender, InputPaneStateEventArgs e)
+    private void OnInputPaneStateChanged(object? sender, InputPaneStateEventArgs e) =>
+        ApplyKeyboardInset(e.NewState == InputPaneState.Open ? e.EndRect : default);
+
+    private void OnSafeAreaChanged(object? sender, SafeAreaChangedArgs e)
+    {
+        ApplySafeArea();
+        RefreshKeyboardInset();
+    }
+
+    /// <summary>
+    /// Gives each screen edge's safe-area inset to the part at that edge (#1124), so the top bar,
+    /// the tab bar and the rail fill the screen to its edges and their controls stay clear of the
+    /// status bar, the Dynamic Island and the home indicator. Zero insets when there is no
+    /// top level, or no insets manager (desktop and the capture harness).
+    /// </summary>
+    private void ApplySafeArea()
+    {
+        var safe = _insets?.SafeAreaPadding ?? default;
+        TopBar.Padding = SafeAreaLayout.TopBar(safe);
+        SideNav.Padding = SafeAreaLayout.SideNav(safe);
+        BottomNav.Padding = SafeAreaLayout.BottomNav(safe);
+        ContentSlot.Margin = SafeAreaLayout.Content(safe, landscape: SideNav.IsVisible);
+        SettingsDrawer.Padding = NotificationsDrawer.Padding = SafeAreaLayout.Drawer(safe);
+        SettingsDrawer.Width = NotificationsDrawer.Width = SafeAreaLayout.DrawerWidth + safe.Right;
+        LicensesOverlay.Padding = safe;
+    }
+
+    // The IME can remain open across rotation without a StateChanged event (#1052).
+    // Wait for the new layout, including the switch between bottom tabs and side rail,
+    // then ask for the current keyboard bounds in the new top-level coordinates.
+    private void RefreshKeyboardInset()
+    {
+        if (_inputPane is null || _keyboardRefreshPending) { return; }
+        _keyboardRefreshPending = true;
+        Dispatcher.UIThread.Post(() =>
+        {
+            _keyboardRefreshPending = false;
+            if (_inputPane is not { } pane) { return; }
+            ApplyKeyboardInset(pane.State == InputPaneState.Open ? pane.OccludedRect : default);
+        }, DispatcherPriority.Background);
+    }
+
+    private void ApplyKeyboardInset(Rect keyboard)
     {
         var top = TopLevel.GetTopLevel(this);
         if (top is null) { return; }
 
-        // The slot's bottom edge, not the area's: the margin below moves the area's own bottom edge.
-        var slotBottom = ContentArea.TranslatePoint(
-            new Point(0, ContentArea.Bounds.Height + ContentArea.Margin.Bottom), top);
+        var slotBottom = ContentSlot.TranslatePoint(new Point(0, ContentSlot.Bounds.Height), top);
         if (slotBottom is null) { return; }
 
-        var keyboard = e.NewState == InputPaneState.Open ? e.EndRect : default;
         var overlap = KeyboardInset.Overlap(slotBottom.Value.Y, keyboard);
         ContentArea.Margin = new Thickness(0, 0, 0, overlap);
-        if (overlap <= 0) { return; }
+        RevealKeyboardFocus();
+    }
 
-        // After the layout pass that the new margin starts, so the scroll viewer has its new height.
+    private void RevealKeyboardFocus()
+    {
+        if (ContentArea.Margin.Bottom <= 0) { return; }
+        // Wait for the scroll viewer to have the new viewport and content extent.
         Dispatcher.UIThread.Post(
-            () => (top.FocusManager?.GetFocusedElement() as Control)?.BringIntoView(),
+            () =>
+            {
+                if (ContentArea.Margin.Bottom > 0 &&
+                    TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() is Control focused &&
+                    ContentArea.IsVisualAncestorOf(focused))
+                {
+                    focused.BringIntoView();
+                }
+            },
             DispatcherPriority.Background);
     }
 
@@ -222,6 +296,7 @@ public partial class MobileMainView : UserControl
     /// </remarks>
     private void OnAppActivated(object? sender, ActivatedEventArgs e)
     {
+        StreamView.OnAppActivated();
         if (TopLevel.GetTopLevel(this) is { } top) { ResumeRelayout.ScheduleAfterResume(top, this); }
     }
 
@@ -265,12 +340,14 @@ public partial class MobileMainView : UserControl
         var landscape = b.Width > b.Height;
         SideNav.IsVisible = landscape;
         BottomNav.IsVisible = !landscape;
+        ApplySafeArea();
     }
 
     private void ShowStream()
     {
         SaveProfileEdit();
         StreamView.IsVisible = true;
+        StreamView.RedrawPlot(force: true);
         SecondaryHost.IsVisible = false;
         SetActive(0);
     }
@@ -336,12 +413,23 @@ public partial class MobileMainView : UserControl
 
     /// <summary>
     /// The Android Back gesture or key (#588). Closes the top-most open item and marks the event
-    /// handled. With nothing open on Live Graph the event stays unhandled, and Android moves the app
-    /// to the background, as before.
+    /// handled. With nothing open on Live Graph and a device connected, the app goes to the
+    /// background as Home does (#1015). Otherwise the event stays unhandled and Android decides.
     /// </summary>
+    /// <remarks>
+    /// An unhandled Back can FINISH the activity (measured on a Galaxy A16, Android 16), not only
+    /// move it to the background. A finished activity detaches the stream view, and the detach
+    /// stops the stream and the recording and disconnects the device (#763), with no warning.
+    /// </remarks>
     private void OnBackRequested(object? sender, RoutedEventArgs e)
     {
-        if (CloseTopmost()) { e.Handled = true; }
+        if (CloseTopmost()
+            || MobileBackNavigation.LeaveLikeHome(
+                StreamView.DataContext is MobileShellViewModel { IsConnected: true },
+                () => _activatable?.TryEnterBackground() == true))
+        {
+            e.Handled = true;
+        }
     }
 
     /// <summary>
@@ -508,8 +596,8 @@ public partial class MobileMainView : UserControl
         });
         panel.Children.Add(new TextBlock
         {
-            Text = "This pane is temporarily unavailable — the on-device data layer "
-                 + "didn't initialize. Streaming and Device Storage are unaffected.",
+            Text = "This pane is temporarily unavailable. The app database "
+                 + "didn't open. Streaming and the DAQiFi SD card are unaffected.",
             TextWrapping = TextWrapping.Wrap,
             TextAlignment = TextAlignment.Center,
             HorizontalAlignment = HorizontalAlignment.Center,

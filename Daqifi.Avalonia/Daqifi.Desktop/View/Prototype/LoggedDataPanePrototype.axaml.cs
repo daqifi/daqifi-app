@@ -24,6 +24,7 @@ public partial class LoggedDataPanePrototype : UserControl
 {
     private readonly AppLogger _logger = AppLogger.Instance;
     private CancellationTokenSource? _renameSessionCts;
+    private Control? _focusBeforeConfirm;
 
     /// <summary>The view model whose selected session the NAME box shows. Null while the pane is
     /// not loaded, so an unloaded pane holds no subscription on it.</summary>
@@ -37,6 +38,14 @@ public partial class LoggedDataPanePrototype : UserControl
     /// <summary>The plot area height at or below which it counts as short. Matches the
     /// <c>max-height:300</c> ContainerQuery in the AXAML, which hides the overview.</summary>
     internal const double PlotAreaShortHeight = 300;
+
+    /// <summary>The height of one VISIBLE RANGE statistics row. Matches the row Grid's
+    /// <c>Height="18"</c> in the AXAML, of which each StatsScroll MaxHeight is a multiple (#1148).</summary>
+    internal const double StatsRowHeight = 18;
+
+    /// <summary>The part of a statistics row that small wheel deltas (a touchpad) have moved but
+    /// that has not yet made a whole row.</summary>
+    private double _statsWheelRows;
 
     /// <summary>The height of the plot area's row in the APP LOGS grid (#806). With a session open
     /// the plot gets 3/4 of the height and the list 1/4 (#771). With none open the row is only as
@@ -59,6 +68,34 @@ public partial class LoggedDataPanePrototype : UserControl
         SessionList.AddHandler(KeyDownEvent, OnSessionListKeyDown, RoutingStrategies.Tunnel);
         SessionSearchBox.AddHandler(KeyDownEvent, OnSessionSearchKeyDown, RoutingStrategies.Tunnel);
 
+        SessionDrawer.AddHandler(KeyDownEvent, OnDrawerKeyDown, RoutingStrategies.Tunnel);
+        SessionDrawer.PropertyChanged += (_, e) =>
+        {
+            if (e.Property == IsVisibleProperty && IsLoaded)
+            {
+                // The row may have been filtered out by a rename by the time layout settles.
+                var opening = SessionDrawer.IsVisible;
+                var session = _nameBoxHost?.SelectedLoggingSession;
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (!IsEffectivelyVisible || opening != SessionDrawer.IsVisible || ConfirmOverlayHost.IsVisible)
+                    {
+                        return;
+                    }
+
+                    if (opening)
+                    {
+                        SessionNameTextBox.Focus();
+                        SessionNameTextBox.SelectAll();
+                    }
+                    else
+                    {
+                        FocusSessionOrSearch(session);
+                    }
+                }, DispatcherPriority.Loaded);
+            }
+        };
+
         // #771: a short plot area starts with the VISIBLE RANGE card closed. Not while no session
         // is open: the plot area is then only the empty state's height (#806), which says nothing
         // about the room a plot will get.
@@ -70,6 +107,11 @@ public partial class LoggedDataPanePrototype : UserControl
                 logger.FitStatsPanelToPlotArea(e.NewSize.Height <= PlotAreaShortHeight);
             }
         };
+
+        // #1148: the wheel scrolls the statistics one row per notch. The default 50 px step is not a
+        // whole number of rows and skipped a row in a 2-row box. Tunnelling, so this runs before the
+        // ScrollViewer's own wheel handling, which then sees the event handled.
+        StatsScroll.AddHandler(PointerWheelChangedEvent, OnStatsWheel, RoutingStrategies.Tunnel);
 
         // #806: with no session open, the plot area holds one line of text and the list gets the
         // rest of the height. With a session open, the plot gets 3/4 again (#771). Set once here
@@ -101,6 +143,33 @@ public partial class LoggedDataPanePrototype : UserControl
         Unloaded += (_, _) => FollowNameBoxHost(null);
     }
 
+    private void OnStatsWheel(object? sender, PointerWheelEventArgs e)
+    {
+        var maxOffset = StatsScroll.Extent.Height - StatsScroll.Viewport.Height;
+        if (e.Delta.Y == 0 || maxOffset <= 0)
+        {
+            return;
+        }
+
+        (var offset, _statsWheelRows) = StatsWheelStep(StatsScroll.Offset.Y, maxOffset, e.Delta.Y, _statsWheelRows);
+        StatsScroll.Offset = new Vector(StatsScroll.Offset.X, offset);
+        e.Handled = true;
+    }
+
+    /// <summary>
+    /// The statistics offset after a wheel event of <paramref name="deltaY"/> notches (negative is
+    /// down): one row per notch, always on a row edge, inside 0 to <paramref name="maxOffset"/>.
+    /// A fraction of a notch is kept in the returned remainder until it makes a whole row.
+    /// </summary>
+    internal static (double Offset, double Remainder) StatsWheelStep(double offset, double maxOffset, double deltaY, double remainder)
+    {
+        var rows = remainder - deltaY;
+        var whole = Math.Truncate(rows);
+        var lastRow = Math.Floor(maxOffset / StatsRowHeight + 0.5);
+        var row = Math.Clamp(Math.Round(offset / StatsRowHeight) + whole, 0, lastRow);
+        return (row * StatsRowHeight, rows - whole);
+    }
+
     /// <summary>
     /// Moves keyboard focus to the Cancel button when the confirm overlay becomes visible,
     /// so Enter/Space activates the safe option by default. The TabNavigation="Cycle" on
@@ -109,14 +178,52 @@ public partial class LoggedDataPanePrototype : UserControl
     // @port: Daqifi.Desktop.View.Prototype.LoggedDataPanePrototype.OnConfirmOverlayIsVisibleChanged
     private void OnConfirmOverlayIsVisibleChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
     {
-        if (e.NewValue is true)
+        if (e.Property != IsVisibleProperty || !IsLoaded)
         {
-            // Defer until the visual tree has finished switching states; calling Focus
-            // directly inside the change handler can race the visibility transition.
-            // FindControl: null-tolerant until the pane's axaml port names the button.
-            Dispatcher.UIThread.Post(
-                () => this.FindControl<Button>("ConfirmCancelButton")?.Focus(),
-                DispatcherPriority.Input);
+            return;
+        }
+
+        var opening = e.NewValue is true;
+        var previous = _focusBeforeConfirm;
+        _focusBeforeConfirm = opening ? TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() as Control : null;
+
+        // Wait for the overlay and its underlying controls to finish switching states.
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!IsEffectivelyVisible || opening != ConfirmOverlayHost.IsVisible)
+            {
+                return;
+            }
+
+            if (opening)
+            {
+                ConfirmCancelButton.Focus();
+                return;
+            }
+
+            if (previous is { IsEffectivelyVisible: true, IsEffectivelyEnabled: true }
+                && (!SessionDrawer.IsVisible || SessionDrawer.IsVisualAncestorOf(previous))
+                && previous.Focus(NavigationMethod.Tab))
+            {
+                return;
+            }
+
+            if (SessionDrawer.IsVisible)
+            {
+                SessionNameTextBox.Focus(NavigationMethod.Tab);
+            }
+            else
+            {
+                FocusSessionOrSearch(_nameBoxHost?.SelectedLoggingSession);
+            }
+        }, DispatcherPriority.Input);
+    }
+
+    private void FocusSessionOrSearch(LoggingSession? session)
+    {
+        if (session is null || SessionList.ContainerFromItem(session)?.Focus(NavigationMethod.Tab) != true)
+        {
+            SessionSearchBox.Focus(NavigationMethod.Tab);
         }
     }
 
@@ -171,15 +278,15 @@ public partial class LoggedDataPanePrototype : UserControl
         }
 
         command.Execute(session);
+    }
 
-        if (e.Key == Key.F2)
+    private void OnDrawerKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape && _nameBoxHost is { IsLoggingSessionSettingsOpen: true } host
+            && SessionNameTextBox.ContextFlyout?.IsOpen != true && SessionNameTextBox.ContextMenu?.IsOpen != true)
         {
-            // After the drawer is shown: a hidden TextBox cannot take focus.
-            Dispatcher.UIThread.Post(() =>
-            {
-                SessionNameTextBox.Focus();
-                SessionNameTextBox.SelectAll();
-            }, DispatcherPriority.Loaded);
+            e.Handled = true;
+            host.CloseLoggedSessionSettingsCommand.Execute(null);
         }
     }
 
@@ -315,6 +422,11 @@ public partial class LoggedDataPanePrototype : UserControl
         // from the box when the drawer hides, so LostFocus ends that edit (measured, #681).
         if (e.PropertyName == nameof(DaqifiViewModel.SelectedLoggingSession))
         {
+            if (_nameBoxHost is { IsLoggingSessionSettingsOpen: true, SelectedLoggingSession: null } host)
+            {
+                host.CloseLoggedSessionSettingsCommand.Execute(null);
+            }
+
             ShowSessionName();
         }
     }

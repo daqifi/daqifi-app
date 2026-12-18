@@ -71,7 +71,8 @@ public class SessionDeviceMetadata
     /// <summary>
     /// The channels this device recorded, as JSON written by <see cref="SerializeChannels"/>: each
     /// channel's recorded name, its input ("AI5") and whether a scale expression was on when the
-    /// session started. Null for a session recorded before this column existed, and for an import.
+    /// session started. Null for a session recorded before this column existed, and for an import
+    /// made before #1158. An import writes the channels it wrote rows for, each named as its input.
     /// </summary>
     /// <remarks>
     /// Downstream addition (issue #805), no upstream counterpart. The samples store only the

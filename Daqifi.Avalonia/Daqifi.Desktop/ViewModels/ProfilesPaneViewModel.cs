@@ -9,7 +9,6 @@ using System.Xml;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using Daqifi.Core.Export;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Device;
@@ -75,6 +74,9 @@ public partial class ProfilesPaneViewModel : ObservableObject
 
     /// <summary>The profile currently being edited in the drawer, if any.</summary>
     [ObservableProperty] private Profile? _selectedProfile;
+
+    // Downstream-only: no upstream counterpart.
+    partial void OnSelectedProfileChanged(Profile? value) => RaiseEditCeilings();
 
     /// <summary>Mirrors <see cref="LoggingManager.Active"/> to drive the locked-out UI state.</summary>
     [ObservableProperty] private bool _isLoggingActive;
@@ -475,7 +477,27 @@ public partial class ProfilesPaneViewModel : ObservableObject
     private void OnConnectionManagerPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(ConnectionManager.ConnectedDevices))
-            MarshalToUiThread(ReconcileNewDeviceItems);
+            MarshalToUiThread(() =>
+            {
+                ReconcileNewDeviceItems();
+                RaiseEditCeilings();
+            });
+    }
+
+    /// <summary>
+    /// Raises each entry of the profile in the edit drawer to the advertised maximum of the
+    /// connected board it matches, as the new-profile form offers that board's maximum. Without it
+    /// the editor held a profile to 1000 Hz or its saved rate, so a profile captured at 1000 Hz
+    /// from a 22000 Hz board kept 1000 when 22000 was typed. The ceiling only rises; a rate above
+    /// what a board can run is clamped when the profile is applied. Runs when the drawer gets a
+    /// profile (EDIT, DUPLICATE, an activation refusal) and when a board connects.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    private void RaiseEditCeilings()
+    {
+        if (SelectedProfile is not { } profile) return;
+        foreach (var (entry, device) in MatchProfileToConnected(profile))
+            entry.RaiseMaxSamplingFrequency(device.MaxStreamingFrequency);
     }
 
     /// <summary>
@@ -519,7 +541,8 @@ public partial class ProfilesPaneViewModel : ObservableObject
 
         if (deviceItem.IsSelected)
         {
-            foreach (var ch in deviceItem.Device.DataChannels.OrderBy(c => c.Name, ChannelNameComparer.Default))
+            // By hardware place, not by name, as the Channels pane (#1038).
+            foreach (var ch in ChannelOrder.ByHardwarePlace(deviceItem.Device.DataChannels.ToList()))
             {
                 var channelItem = new NewProfileChannelItem { Channel = ch };
                 channelItem.PropertyChanged += OnNewChannelItemPropertyChanged;
@@ -602,7 +625,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
         DrawerError = ProfileRecoveryNotice();
         SelectedProfile = null;
         IsNewProfile = true;
-        NewProfileName = $"DAQiFi Profile {DateTime.Now:M/d/yyyy h:mm tt}";
+        NewProfileName = NextDefaultProfileName();
 
         foreach (var item in NewDeviceItems)
             item.PropertyChanged -= OnNewDeviceItemPropertyChanged;
@@ -1305,7 +1328,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
 
         var now = DateTime.Now;
         var name = string.IsNullOrWhiteSpace(NewProfileName)
-            ? $"DAQiFi Profile {now:M/d/yyyy h:mm tt}"
+            ? NextDefaultProfileName()
             : NewProfileName.Trim();
         if (ProfileNameProblem(name) is { } nameProblem)
         {
@@ -1338,7 +1361,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
                 DeviceSerialNo = device.DeviceSerialNo,
                 MacAddress = device.MacAddress,
                 SamplingFrequency = device.StreamingFrequency,
-                Channels = device.DataChannels
+                Channels = ChannelOrder.ByHardwarePlace(device.DataChannels.ToList())
                     .Where(c => c.IsActive)
                     .Select(c => new ProfileChannel
                     {
@@ -1435,6 +1458,19 @@ public partial class ProfilesPaneViewModel : ObservableObject
     #endregion
 
     #region Helpers
+    /// <summary>
+    /// The name a new profile gets when the user does not type one: "Profile N", with the lowest N
+    /// that no profile has. The old default, "DAQiFi Profile" and the date and time, did not fit a
+    /// phone row, and the row already shows the date on the line below (#1034).
+    /// </summary>
+    internal string NextDefaultProfileName()
+    {
+        var taken = Profiles.Select(p => p.Name?.Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var number = 1;
+        while (taken.Contains($"Profile {number}")) number++;
+        return $"Profile {number}";
+    }
+
     // @port: Daqifi.Desktop.ViewModels.ProfilesPaneViewModel.RefreshActiveProfileName
     private void RefreshActiveProfileName() =>
         ActiveProfileName = Profiles.FirstOrDefault(p => p.IsProfileActive)?.Name;

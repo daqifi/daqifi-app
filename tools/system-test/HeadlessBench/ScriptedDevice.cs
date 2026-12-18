@@ -5,6 +5,7 @@ using Daqifi.Core.Device.Network;
 using Daqifi.Core.Device.SdCard;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Device;
+using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Models;
 using ChannelDirection = Daqifi.Core.Channel.ChannelDirection;
 using CoreAnalogChannel = Daqifi.Core.Channel.AnalogChannel;
@@ -183,11 +184,22 @@ internal sealed class ScriptedDevice : IStreamingDevice
             .Invoke(channel, null);
     }
 
-    /// <summary>Delivers one reading on <paramref name="channel"/> the way the streaming path
-    /// does — by assigning <c>ActiveSample</c>, which is what raises <c>OnChannelUpdated</c> and
-    /// therefore what feeds <c>LoggingManager</c>, the live plot and the database writer.</summary>
-    public void PushSample(IChannel channel, DateTime timestamp, double value) =>
+    /// <summary>Delivers one reading on <paramref name="channel"/> as a whole one-channel frame, the
+    /// way the streaming path does — by assigning <c>ActiveSample</c>, which is what raises
+    /// <c>OnChannelUpdated</c> and therefore what feeds <c>LoggingManager</c>, the live plot and the
+    /// database writer, then by sending the frame's device message, which ends the frame. The
+    /// database takes a frame only at that end (#1037).</summary>
+    public void PushSample(IChannel channel, DateTime timestamp, double value)
+    {
         channel.ActiveSample = new DataSample(this, channel, timestamp, value);
+        LoggingManager.Instance.HandleDeviceMessage(this, new DeviceMessage
+        {
+            DeviceName = Name,
+            DeviceSerialNo = DeviceSerialNo,
+            TimestampTicks = timestamp.Ticks,
+            AppTicks = DateTime.Now.Ticks,
+        });
+    }
 
     // ------------------------------------------------------------------ the rest of the interface
 

@@ -30,6 +30,15 @@ public class MobileLandscapeStreamingLayoutTests
             root.Descendants(Avalonia + element),
             e => ((string?)e.Attribute("Classes"))?.Split(' ').Contains(cssClass) == true);
 
+    private static IReadOnlyList<XElement> AllWithClass(XElement root, string element, string cssClass)
+    {
+        var all = root.Descendants(Avalonia + element)
+            .Where(e => ((string?)e.Attribute("Classes"))?.Split(' ').Contains(cssClass) == true)
+            .ToList();
+        Assert.NotEmpty(all);
+        return all;
+    }
+
     private static string? Setter(XElement root, string selector, string property) =>
         Assert.Single(root.Descendants(Avalonia + "Style"), s => (string?)s.Attribute("Selector") == selector)
             .Elements(Avalonia + "Setter")
@@ -119,7 +128,10 @@ public class MobileLandscapeStreamingLayoutTests
     public void Streaming_on_a_wide_screen_puts_the_legend_at_the_side() =>
         Assert.Equal("True", Setter(Root(), WideStreaming + "views|LivePlot", "LegendAtSide"));
 
-    /// <summary>A local value beats every style setter, so the wide styles would do nothing.</summary>
+    /// <summary>
+    /// A local value beats every style setter, so the wide styles would do nothing. Every element
+    /// with the class: the lowered-rate notice (#980) is a "rateHint" too, in the hint's place.
+    /// </summary>
     [Theory]
     [InlineData("Grid", "rateRow", "Grid.Row")]
     [InlineData("Grid", "rateRow", "Grid.Column")]
@@ -128,14 +140,20 @@ public class MobileLandscapeStreamingLayoutTests
     [InlineData("TextBlock", "rateHint", "Grid.Column")]
     [InlineData("TextBlock", "rateHint", "Margin")]
     [InlineData("TextBlock", "rateHint", "FontSize")]
+    // A local Wrap let the notice take two lines in landscape at 1.3x text, and the plot lost
+    // all of its trace height (review of PR #1010).
+    [InlineData("TextBlock", "rateNotice", "TextWrapping")]
+    [InlineData("TextBlock", "rateNotice", "TextTrimming")]
     [InlineData("Border", "deviceBar", "Padding")]
     [InlineData("Button", "streamToggle", "MinWidth")]
     [InlineData("Panel", "plotArea", "Margin")]
     public void The_moved_elements_set_no_local_value_the_wide_styles_must_override(
         string element, string cssClass, string property) =>
-        Assert.True(
-            WithClass(Root(), element, cssClass).Attribute(property) is null,
-            $"The {cssClass} {element} sets {property} locally, which beats the wide streaming style.");
+        Assert.All(
+            AllWithClass(Root(), element, cssClass),
+            e => Assert.True(
+                e.Attribute(property) is null,
+                $"A {cssClass} {element} sets {property} locally, which beats the wide streaming style."));
 
     /// <summary>
     /// 16 channels on a 320 px phone in landscape: two columns of eight, not one column that runs

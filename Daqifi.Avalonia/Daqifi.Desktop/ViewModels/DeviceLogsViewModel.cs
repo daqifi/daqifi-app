@@ -69,6 +69,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasWifiRefreshPrompt))]
+    [NotifyCanExecuteChangedFor(nameof(RefreshFilesCommand))]
     private bool _isBusy;
 
     // A refresh, an import and an import-all can overlap (on different devices, say), so busy is a
@@ -112,14 +113,9 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     [NotifyPropertyChangedFor(nameof(SdCardStatusLine))]
     [NotifyPropertyChangedFor(nameof(SdCardStatusCaption))]
     [NotifyPropertyChangedFor(nameof(HasWifiRefreshPrompt))]
-    [NotifyPropertyChangedFor(nameof(ConnectionTypeMessage))]
     private SdCardState _sdCardState = SdCardState.Unknown;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasSdCardError))]
-    [NotifyPropertyChangedFor(nameof(HasSdCardBusy))]
-    [NotifyPropertyChangedFor(nameof(SdCardStatusLine))]
-    [NotifyPropertyChangedFor(nameof(SdCardStatusCaption))]
     private string _sdCardErrorMessage = string.Empty;
 
     /// <summary>
@@ -128,6 +124,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     /// </summary>
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.SdCardErrorGuidance
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(BusyStopLabel))]
     private string _sdCardErrorGuidance = SdCardFailureClassifier.GENERIC_CARD_GUIDANCE;
 
     /// <summary>
@@ -295,22 +292,25 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     /// </summary>
     public bool HasSdCardBusy => CanAccessSdCard && SdCardState == SdCardState.Busy;
 
+    /// <summary>
+    /// The DEVICE BUSY panel's button: STOP LOGGING when the device refused because it logs to its
+    /// card, else STOP STREAMING. It follows the guidance above it, which names the same reason (#1119).
+    /// </summary>
+    public string BusyStopLabel =>
+        SdCardErrorGuidance == SdCardFailureClassifier.STOP_SD_LOGGING_GUIDANCE ? "STOP LOGGING" : "STOP STREAMING";
+
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.ConnectionTypeMessage
-    // Kept consistent with CanAccessSdCard: a selected-but-disconnected device reports the drop
-    // rather than a misleading "SD Card Access Available" (Qodo "Report disconnected devices
-    // accurately"). The switch reads SelectedDevice exactly once (no double-read race).
-    // Kept consistent with the SD state too (#815): "SD Card Access Available" beside an SD card
-    // error, a missing card or a busy device contradicts the status line next to it.
-    // And with the gate (#857): a WiFi device on a firmware with the WiFi SD defect has no access.
+    // Only the connection. The SD card's state is SdCardStatusLine's, beside it: the
+    // " - SD Card Access Available" this carried said "the card is usable" a second time beside
+    // "SD card OK" (#1119), and contradicted the line beside an error (#815). A selected but
+    // disconnected device reports the drop (Qodo "Report disconnected devices accurately"). The
+    // switch reads SelectedDevice exactly once (no double-read race).
     public string ConnectionTypeMessage => SelectedDevice switch
     {
         null => string.Empty,
-        { IsConnected: false } => "Device disconnected - reconnect to access the SD card",
-        { ConnectionType: var type } device =>
-            (type == ConnectionType.Usb ? "USB Connected" : "WiFi Connected") +
-            (CanAccessSdCardOf(device) && SdCardState is SdCardState.Ok or SdCardState.Unknown
-                ? " - SD Card Access Available"
-                : string.Empty),
+        { IsConnected: false } => "Device disconnected. Reconnect to access the SD card.",
+        { ConnectionType: ConnectionType.Usb } => "USB connected",
+        _ => "WiFi connected",
     };
 
     /// <summary>
@@ -336,8 +336,8 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         SdCardState.Ok =>
             $"SD card OK · {DeviceFiles?.Count ?? 0} {(DeviceFiles?.Count == 1 ? "file" : "files")}",
         SdCardState.NotPresent => "No SD card installed",
-        SdCardState.Error =>
-            $"SD card error{(!string.IsNullOrEmpty(SdCardErrorMessage) ? $": {SdCardErrorMessage}" : string.Empty)}",
+        // No detail here: the SD CARD ERROR panel below shows it, once (#1119).
+        SdCardState.Error => "SD card error",
         // No "error" wording here: the card is fine and the guidance panel carries the detail.
         SdCardState.Busy => "SD card unavailable while the device is busy",
         _ => string.Empty
@@ -348,7 +348,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     public IAsyncRelayCommand RefreshFilesCommand { get; }
 
     /// <summary>
-    /// The first refresh kicked off when a device becomes selected. Exposed so a test can await the
+    /// The first visible refresh for the selection. Exposed so a test can await the
     /// initial load; production code fires it and forgets it.
     /// </summary>
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.InitialRefreshTask
@@ -398,7 +398,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         DeviceFiles = new ObservableCollection<SdCardFile>();
         DeviceFiles.CollectionChanged += OnDeviceFilesCollectionChanged;
 
-        RefreshFilesCommand = new AsyncRelayCommand(RefreshFilesAsync, () => CanAccessSdCard);
+        RefreshFilesCommand = new AsyncRelayCommand(RefreshFilesAsync, () => CanAccessSdCard && !IsBusy);
 
         ConnectionManager.Instance.PropertyChanged += OnConnectionManagerPropertyChanged;
         try
@@ -520,21 +520,14 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         SdCardState = SdCardState.Unknown;
         SdCardErrorMessage = string.Empty;
 
-        if (value != null)
-        {
-            if (ListsAutomatically)
-            {
-                InitialRefreshTask = RefreshFilesAsync();
-            }
-            else
-            {
-                DeviceFiles.Clear();
-            }
-        }
-        else
-        {
-            DeviceFiles.Clear();
-        }
+        // Both shells can keep this pane alive behind the Live Graph. A USB listing takes
+        // Core's reader out of protobuf mode for several text exchanges. Starting a recording
+        // during those exchanges loses samples (#1077). Treat the first listing like every
+        // later automatic refresh: wait until the user is looking at this card.
+        DeviceFiles.Clear();
+        InitialRefreshTask = null;
+        _filesStale = ListsAutomatically;
+        RefreshIfStale();
 
         RaiseSdGateChanged();
     }
@@ -726,7 +719,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     /// </remarks>
     private void RefreshIfStale()
     {
-        if (!_filesStale || !_isViewVisible || IsBusy || !CanAccessSdCard)
+        if (_disposed || !_filesStale || !_isViewVisible || IsBusy || !CanAccessSdCard)
         {
             return;
         }
@@ -734,6 +727,16 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         // IsStreaming is not on IStreamingDevice; an SD session sets it as well as IsLoggingToSdCard.
         if (SelectedDevice is { IsLoggingToSdCard: true } or AbstractStreamingDevice { IsStreaming: true })
         {
+            // A first visit mid-stream still needs the same guidance as a refused refresh.
+            // Keep the pending listing for the stop notification, without touching the device.
+            if (ListsAutomatically && SdCardState == SdCardState.Unknown)
+            {
+                var reason = SelectedDevice.IsLoggingToSdCard
+                    ? SdOperationBlockedReason.SdCardLogging
+                    : SdOperationBlockedReason.Streaming;
+                ApplyFailureState(SdCardFailureClassifier.Classify(new SdOperationBlockedException(reason), CanUseUsb));
+            }
+
             return;
         }
 
@@ -748,7 +751,14 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             return;
         }
 
-        StaleRefreshTask = RefreshFilesAsync();
+        if (SdCardState == SdCardState.Unknown)
+        {
+            InitialRefreshTask = RefreshFilesAsync();
+        }
+        else
+        {
+            StaleRefreshTask = RefreshFilesAsync();
+        }
     }
 
     private void RaiseSdGateChanged()
@@ -784,8 +794,10 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.RefreshFilesAsync
     internal async Task RefreshFilesAsync()
     {
+        // An automatic listing runs outside the button command. Also guard direct
+        // ExecuteAsync calls: two lists clearing first and then both appending duplicate rows.
         var device = SelectedDevice;
-        if (!CanAccessSdCardOf(device))
+        if (_disposed || IsBusy || !CanAccessSdCardOf(device))
         {
             return;
         }
@@ -1047,6 +1059,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                     var result = await Task.Run(() =>
                         importer.ImportFromDeviceAsync(device, file.FileName, progress, CancellationToken.None));
 
+                    outcome.RecordIncompleteData(file.FileName, result);
                     if (!result.SessionPersisted)
                     {
                         // Nothing threw, but no finished session came of it — usually an empty log,
@@ -1098,7 +1111,9 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             }
 
             await ReportImportOutcome(new ImportOutcome(
-                "Import Complete", BuildImportAllSummary(outcome), IsFailure: false));
+                outcome.PartialFiles.Count == 0 ? "Import Complete"
+                    : outcome.ImportedCount > 0 ? "Partial Import" : "Incomplete Recordings",
+                BuildImportAllSummary(outcome), IsFailure: false));
         }
         catch (Exception ex)
         {
@@ -1251,6 +1266,12 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             }
 
             // Nothing went wrong, the log held nothing to write, so it is not red (see DescribeImport).
+            if (result is { HasIncompleteData: true })
+            {
+                return new ImportOutcome("Incomplete Recording",
+                    $"{fileName} has no usable readings. No CSV was written.{DescribeIncompleteData(result)}",
+                    IsFailure: false, IsExport: true);
+            }
             var why = result is { ReadingsDropped: > 0 }
                 ? $"Every reading in {fileName} was NaN (it had no numeric value)"
                 : $"{fileName} holds no samples";
@@ -1287,13 +1308,15 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             message += $"\n\n{result.OutcomeGuidance}";
         }
 
+        message += DescribeIncompleteData(result);
         var timestampWarning = result.TimestampQuality.BuildUserWarning();
         if (timestampWarning != null)
         {
             message += $"\n\nWarning: {timestampWarning}";
         }
 
-        return new ImportOutcome("Export Complete", message, IsFailure: false, IsExport: true);
+        return new ImportOutcome(result.HasIncompleteData ? "Partial Export" : "Export Complete",
+            message, IsFailure: false, IsExport: true);
     }
 
     /// <summary>
@@ -1364,6 +1387,36 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
         var message = new StringBuilder();
         message.Append(CultureInfo.CurrentCulture, $"Imported {outcome.ImportedCount} of {outcome.TotalCount} files.");
+
+        if (outcome.PartialFiles.Count > 0)
+        {
+            message.Append("\n\nSome readings were left out. Keep these original files.");
+            foreach (var file in outcome.PartialFiles.Take(MAX_LISTED_SKIPPED_FILES))
+            {
+                message.Append(CultureInfo.CurrentCulture, $"\n  • {file.Name} — ");
+                if (file.Truncated)
+                {
+                    message.Append("incomplete final record");
+                }
+
+                if (file.Skipped > 0)
+                {
+                    if (file.Truncated)
+                    {
+                        message.Append(", ");
+                    }
+
+                    message.Append(CultureInfo.CurrentCulture,
+                        $"{file.Skipped:N0} unreadable {(file.Skipped == 1 ? "row" : "rows")}");
+                }
+            }
+
+            var remaining = outcome.PartialFiles.Count - MAX_LISTED_SKIPPED_FILES;
+            if (remaining > 0)
+            {
+                message.Append(CultureInfo.CurrentCulture, $"\n  • ...and {remaining} more. See the app log for all affected files.");
+            }
+        }
 
         if (outcome.SkippedFiles.Count > 0)
         {
@@ -1527,7 +1580,8 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             // the user with no way to tell a full log from one truncated to a handful of samples,
             // and on mobile this sentence is the ONLY confirmation an import ever produced
             // (issue #521) — the desktop head at least writes a row to its session list in view.
-            message = $"Imported {fileName} — {result.SamplesImported:N0} " +
+            var action = result.HasIncompleteData ? "Partially imported" : "Imported";
+            message = $"{action} {fileName} — {result.SamplesImported:N0} " +
                       $"{(result.SamplesImported == 1 ? "sample" : "samples")}";
 
             // Says what the count counts: one sample per channel per time point (#777).
@@ -1551,6 +1605,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             message = $"{fileName}: {result.OutcomeGuidance}";
         }
 
+        message += DescribeIncompleteData(result);
         var timestampWarning = result.TimestampQuality.BuildUserWarning();
         if (timestampWarning != null)
         {
@@ -1560,7 +1615,30 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         // Not IsFailure even when no session was persisted: nothing went wrong with the device or
         // the app, the log simply had nothing in it. Painting it red would have a card of empty
         // logs — what an interrupted recording leaves behind — read as a card of errors.
-        return new ImportOutcome("Import Complete", message, IsFailure: false);
+        var title = result.HasIncompleteData
+            ? result.SessionPersisted ? "Partial Import" : "Incomplete Recording"
+            : "Import Complete";
+        return new ImportOutcome(title, message, IsFailure: false);
+    }
+
+    private static string DescribeIncompleteData(SdCardImportResult result)
+    {
+        if (!result.HasIncompleteData)
+        {
+            return string.Empty;
+        }
+
+        var warning = result.TruncatedFinalRow
+            ? "The recording ends partway through its final set of readings. That incomplete set was left out. "
+            : string.Empty;
+        if (result.RowsSkipped > 0)
+        {
+            warning += result.RowsSkipped == 1
+                ? "1 row could not be read and was left out. "
+                : $"{result.RowsSkipped:N0} rows could not be read and were left out. ";
+        }
+
+        return $"\n\n{warning}Keep the original file.";
     }
 
     /// <summary>
@@ -1632,6 +1710,18 @@ internal sealed class ImportAllOutcome
     private readonly List<string> _skippedFiles = [];
     private readonly List<string> _skipGuidance = [];
     private readonly List<string> _notices = [];
+    private readonly List<(string Name, bool Truncated, int Skipped)> _partialFiles = [];
+
+    // Independent of whether any samples were recovered. A cut first row is also a skipped file.
+    public IReadOnlyList<(string Name, bool Truncated, int Skipped)> PartialFiles => _partialFiles;
+
+    public void RecordIncompleteData(string fileName, SdCardImportResult result)
+    {
+        if (result.HasIncompleteData)
+        {
+            _partialFiles.Add((fileName, result.TruncatedFinalRow, result.RowsSkipped));
+        }
+    }
 
     /// <summary>How many files the batch started with.</summary>
     // @port: Daqifi.Desktop.ViewModels.ImportAllOutcome.TotalCount

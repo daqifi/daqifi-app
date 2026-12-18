@@ -3,6 +3,7 @@
 // DO NOT manually delete the `// @port:` markers — they link symbols back to
 // the correspondence map.
 
+using Avalonia.Collections;
 using CommunityToolkit.Mvvm.ComponentModel;
 using OxyPlot;
 using OxyPlot.Series;
@@ -85,10 +86,11 @@ public partial class LoggedSeriesLegendItem : ObservableObject
                     _databaseLogger?.SetMinimapSeriesVisibility(DeviceSerialNo, ChannelName, _isVisible);
                 }
 
-                // In the live app this is a UI-thread dispatch as before. In a headless/unit-test
-                // host there is no pumped UI loop; CheckAccess() is true on the calling thread, so
-                // the work runs inline (the WPF Application.Current == null case).
-                if (!Dispatcher.UIThread.CheckAccess())
+                // In the desktop app this is a UI-thread dispatch as before. A host with no started
+                // desktop App (the phone, which toggles from a tap on the UI thread, and the unit
+                // tests, where Invoke never returns) runs the work inline: the WPF
+                // Application.Current == null case.
+                if (App.IsStarted && !Dispatcher.UIThread.CheckAccess())
                 {
                     Dispatcher.UIThread.Invoke(ApplyVisibility);
                 }
@@ -102,6 +104,8 @@ public partial class LoggedSeriesLegendItem : ObservableObject
 
     // @port: Daqifi.Desktop.Logger.LoggedSeriesLegendItem.ActualSeries
     public LineSeries ActualSeries { get; }
+
+    public AvaloniaList<double>? TraceDashes => TraceStyles.LegendDashes(ActualSeries);
     private readonly PlotModel _plotModel;
     private readonly DatabaseLogger? _databaseLogger;
 

@@ -476,6 +476,30 @@ public static class DatabaseMigrator
         }
     }
 
+    /// <summary>
+    /// Whether the database at <paramref name="databasePath"/> uses incremental auto-vacuum already.
+    /// A read of one pragma; <c>false</c> when the file is missing or cannot be read.
+    /// </summary>
+    public static bool UsesIncrementalVacuum(string databasePath)
+    {
+        if (!File.Exists(databasePath))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var connection = new SqliteConnection(UnpooledConnectionString(databasePath));
+            connection.Open();
+            return ReadPragma(connection, "auto_vacuum") == IncrementalAutoVacuum;
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Instance.Warning(ex, $"Could not read the auto-vacuum mode of '{databasePath}'.");
+            return false;
+        }
+    }
+
     /// <summary>The value of <c>PRAGMA auto_vacuum</c> for incremental auto-vacuum.</summary>
     private const long IncrementalAutoVacuum = 2;
 

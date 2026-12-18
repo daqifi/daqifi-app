@@ -3,6 +3,7 @@
 // DO NOT manually delete the `// @port:` markers — they link symbols back to
 // the correspondence map.
 
+using System.Globalization;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Configuration;
@@ -37,7 +38,6 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Daqifi.Core.Device.Network;
 using Daqifi.Core.Device.SdCard;
-using Daqifi.Core.Export;
 using ChannelType = Daqifi.Core.Channel.ChannelType;
 
 namespace Daqifi.Desktop.ViewModels;
@@ -429,7 +429,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                     ShowRunOn();
                     if (OpenRun(warningShown))
                     {
-                        FinishStart(StartDevices(ConnectedDevices.ToList()));
+                        var devices = ConnectedDevices.ToList();
+                        var requested = RatesOf(devices);
+                        FinishStart(StartDevices(devices), requested);
                     }
                 }
 
@@ -567,12 +569,37 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         return start;
     }
 
+    /// <summary>Each device's rate now, before a start can lower it (#980).</summary>
+    private static IReadOnlyList<(IStreamingDevice Device, int RequestedHz)> RatesOf(IEnumerable<IStreamingDevice> devices) =>
+        devices.Select(device => (device, device.StreamingFrequency)).ToList();
+
+    /// <summary>
+    /// Tells the user, in the bell, about each device that started at a lower rate than the one
+    /// they set (#980). A device lowers its rate during its start to what its enabled channels can
+    /// sustain, and before this only the log file said so. The RATE chip shows the lower rate; the
+    /// notice says why. One notice per device and text, removed when the device disconnects.
+    /// </summary>
+    private void ReportLoweredRates(
+        FleetCommandResult start, IReadOnlyList<(IStreamingDevice Device, int RequestedHz)> requestedRates)
+    {
+        foreach (var (device, requestedHz) in requestedRates)
+        {
+            if (device.StreamingFrequency < requestedHz && start.Succeeded.Contains(device))
+            {
+                AddDeviceNoticeOnce(
+                    device.DeviceSerialNo,
+                    $"{device.ShortLabel}: {AbstractStreamingDevice.DescribeLoweredRate(requestedHz, device.StreamingFrequency)}");
+            }
+        }
+    }
+
     /// <summary>
     /// The part of a start that runs on the UI thread after the devices answered: what their
     /// answers mean for the run.
     /// </summary>
     /// <param name="start">What each device did with the start command.</param>
-    private void FinishStart(FleetCommandResult start)
+    /// <param name="requestedRates">Each device's rate before the start, from <see cref="RatesOf"/>.</param>
+    private void FinishStart(FleetCommandResult start, IReadOnlyList<(IStreamingDevice Device, int RequestedHz)> requestedRates)
     {
         // Bookkeeping AFTER the fan-out, never before it. A device that ACCEPTED the start
         // has just told the app what it is doing, so the doubt an earlier failed stop left
@@ -624,6 +651,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                 "Logging started, but these devices are not part of it:"
                 + Environment.NewLine + start.RefusalSummary);
         }
+
+        ReportLoweredRates(start, requestedRates);
 
         OnPropertyChanged(nameof(IsLogging));
         OnPropertyChanged(nameof(IsSdCardLoggingActive));
@@ -709,6 +738,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         _stopAfterStart = false;
         IsStartingRun = true;
         FleetCommandResult? start = null;
+        IReadOnlyList<(IStreamingDevice Device, int RequestedHz)> requested = [];
         try
         {
             if (opensSession)
@@ -720,6 +750,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             {
                 // A snapshot taken here: ConnectedDevices belongs to the UI thread.
                 var devices = ConnectedDevices.ToList();
+                requested = RatesOf(devices);
                 start = await RunDeviceStart(() => StartDevices(devices));
             }
         }
@@ -734,7 +765,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             return;
         }
 
-        FinishStart(start);
+        FinishStart(start, requested);
 
         if (_stopAfterStart && _isLogging)
         {
@@ -1034,8 +1065,12 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         {
             _canToggleLogging = value;
             OnPropertyChanged();
+            OnPropertyChanged(nameof(CanToggleRecording));
         }
     }
+
+    // A preview whose last input changed direction must still offer STOP, but cannot start REC.
+    public bool CanToggleRecording => CanToggleLogging && (!IsPreviewing || ActiveInputChannels.Count > 0);
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(NotificationsButtonName))]
@@ -1480,6 +1515,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             {
                 _isLogToDeviceMode = value;
                 OnPropertyChanged();
+                RefreshCanToggleLogging();
             }
         }
     }
@@ -1626,6 +1662,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                     // The grid lines, precision, time window and time labels the user chose last
                     // run; the defaults (10 s, "Time ago", minor grid lines off) on a new install (#499).
                     Plotter = new PlotLogger(LiveGraphSettingsStore.CreateDefault());
+                    Plotter.PropertyChanged += OnPlotChanged;
                     LoggingManager.Instance.AddLogger(Plotter);
 
                     // Database logging
@@ -1958,7 +1995,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
     private bool _toggleLoggingKeyHeld;
 
-    private bool CanToggleLoggingFromShortcut() => CanUseShortcut() && CanToggleLogging && !_toggleLoggingKeyHeld;
+    private bool CanToggleLoggingFromShortcut() => CanUseShortcut() && CanToggleRecording && !_toggleLoggingKeyHeld;
 
     /// <summary>
     /// MainWindow runs this on every key-up, tunnelling, so a focused control cannot hide it. Any
@@ -2040,7 +2077,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// device can still stream and ignore the change, and the pane would then show a selection the
     /// board does not have (review of #870). When the change leaves no input selected, the run
     /// stays stopped, because a preview with no input shows nothing: the Live Graph plots inputs
-    /// only, the same <c>!IsOutput</c> test as <see cref="ActiveInputChannels"/> (review of #870).
+    /// only, the same set as <see cref="ActiveInputChannels"/> (review of #870).
     /// A selected output stays selected.
     /// </remarks>
     public void RestartPreview(Action applyChange)
@@ -2059,7 +2096,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         }
 
         applyChange();
-        if (LoggingManager.Instance.SubscribedChannels.Any(channel => !channel.IsOutput))
+        if (LoggingManager.Instance.SubscribedChannels.Any(StreamedInputs.IsStreamedInput))
         {
             StartPreview();
         }
@@ -2419,9 +2456,13 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// <summary>
     /// SAVE NAME is enabled only for a name the device will accept, so an invalid name cannot be
     /// submitted. The device checks stay in <see cref="SetFriendlyName"/>, which explains them.
+    /// It is also disabled while the box holds the name the device already has (issue #1150): a
+    /// save would change nothing.
     /// </summary>
     private bool CanSetFriendlyName() =>
-        CanUseDeviceCommands() && FriendlyNameRule.Describe(TrimmedPendingFriendlyName) is null;
+        CanUseDeviceCommands()
+        && FriendlyNameRule.Describe(TrimmedPendingFriendlyName) is null
+        && TrimmedPendingFriendlyName != (SelectedDevice?.FriendlyName?.Trim() ?? string.Empty);
 
     /// <summary>
     /// Condition of the drawer commands that talk to the device — APPLY NETWORK SETTINGS, SAVE NAME
@@ -2638,9 +2679,24 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         {
             return;
         }
-        // Don't clobber an in-progress edit, and ignore stale events from a device that is no
-        // longer selected (unsubscription races with the async inbound-message pipeline).
-        if (_pendingFriendlyNameDirty || sender != SelectedDevice)
+        // Ignore stale events from a device that is no longer selected (unsubscription races with
+        // the async inbound-message pipeline).
+        if (sender != SelectedDevice)
+        {
+            return;
+        }
+        // SAVE NAME compares the box with the stored name (#1150), so a new stored name can enable
+        // or disable it, also during an edit. The event can come on a device thread.
+        if (Dispatcher.UIThread.CheckAccess())
+        {
+            SetFriendlyNameCommand.NotifyCanExecuteChanged();
+        }
+        else
+        {
+            Dispatcher.UIThread.Post(SetFriendlyNameCommand.NotifyCanExecuteChanged);
+        }
+        // Don't clobber an in-progress edit.
+        if (_pendingFriendlyNameDirty)
         {
             return;
         }
@@ -2830,39 +2886,17 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             var result = await Task.Run(() =>
                 importer.ImportFromFileAsync(selectedPath, progress, CancellationToken.None));
 
-            string message;
             if (result.SessionPersisted)
             {
                 Dispatcher.UIThread.Invoke(() =>
                 {
                     LoggingManager.Instance.LoggingSessions.Add(result.Session);
                 });
-
-                message = $"Successfully imported {System.IO.Path.GetFileName(selectedPath)}";
-
-                // A persisted session can still owe the user a word — readings that were NaN
-                // and had to be left out of an otherwise good import (#412).
-                if (result.OutcomeGuidance.Length > 0)
-                {
-                    message += $"\n\n{result.OutcomeGuidance}";
-                }
-            }
-            else
-            {
-                // Nothing threw, but no finished session came of it — an empty log, or samples
-                // that could not be recorded as a completed session. The message must not claim a
-                // session was created; the importer supplies the sentence that says which it was,
-                // so this and the device-import dialogs cannot drift apart.
-                message = $"{System.IO.Path.GetFileName(selectedPath)}: {result.OutcomeGuidance}";
             }
 
-            var timestampWarning = result.TimestampQuality.BuildUserWarning();
-            if (timestampWarning != null)
-            {
-                message += $"\n\nWarning: {timestampWarning}";
-            }
-
-            await ShowMessage("Import Complete", message, MessageBoxButton.OK);
+            // The sample count and any recovery warnings must agree with device imports.
+            var outcome = DeviceLogsViewModel.DescribeImport(System.IO.Path.GetFileName(selectedPath), result);
+            await ShowMessage(outcome.Title, outcome.Message, MessageBoxButton.OK);
         }
         catch (OperationCanceledException)
         {
@@ -3575,8 +3609,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
     /// <summary>
     /// A running session can always be stopped from the toggle that started it, and with no
-    /// session running the toggle needs an active channel to start one. While a start waits for
-    /// the devices, neither (#871).
+    /// session running the app needs a measurement input. Device logging keeps its own active
+    /// channel rule. While a start waits for the devices, neither (#871).
     /// </summary>
     /// <remarks>
     /// Without the <see cref="IsLogging"/> term the toggle could read ON and be disabled at once: a
@@ -3587,7 +3621,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// end of an SD-only run left the toggle enabled with no active channel.
     /// </remarks>
     private void RefreshCanToggleLogging()
-        => CanToggleLogging = !IsStartingRun && (IsLogging || ActiveChannels.Count > 0);
+        => CanToggleLogging = !IsStartingRun &&
+            (IsLogging || (IsLogToDeviceMode ? ActiveChannels.Count : ActiveInputChannels.Count) > 0);
 
     /// <summary>
     /// How long the current logging session has run, as HH:mm:ss, in either logging mode. The
@@ -3622,6 +3657,107 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         _loggingStartedAt is { } start
         && LoggingClock.GetElapsedTime(start) >= FirstSampleHintDelay
         && Plotter?.HasPlotData != true;
+
+    /// <summary>
+    /// What the Live Graph says while a streaming device sends no data (#1152), for example "No data
+    /// from Nq1 E898 for 8 s. Check the WiFi connection." One line for each silent device; empty
+    /// when every device sends data.
+    /// </summary>
+    /// <remarks>
+    /// The board's WiFi can go mute in the middle of a stream with the TCP connection open, and
+    /// before this the graph kept its last 10 s of trace and REC ran on as if the data still came.
+    /// The warning does not stop the recording: the samples received stay in it, and the warning
+    /// clears when data comes again. After <see cref="StreamStallWatch.LostAfter"/> the device is
+    /// treated as lost (<see cref="DeclareDeviceLost"/>). Read again on each tick of the elapsed
+    /// clock, so it needs no timer of its own.
+    /// </remarks>
+    public string StreamStallMessage
+    {
+        get => _streamStallMessage;
+        private set
+        {
+            if (_streamStallMessage == value)
+            {
+                return;
+            }
+
+            if (value.Length > 0 && _streamStallMessage.Length == 0)
+            {
+                _appLogger.Warning($"Stream stalled: {value.ReplaceLineEndings(" ")}");
+            }
+            else if (value.Length == 0 && _streamStallMessage.Length > 0)
+            {
+                _appLogger.Information("Stream data comes again, or the stream stopped.");
+            }
+
+            _streamStallMessage = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(IsStreamStalled));
+        }
+    }
+
+    private string _streamStallMessage = "";
+
+    /// <summary>Whether <see cref="StreamStallMessage"/> has a warning. The header shows NO DATA then.</summary>
+    public bool IsStreamStalled => _streamStallMessage.Length > 0;
+
+    /// <summary>
+    /// What the desktop does with a device that sent no data for
+    /// <see cref="StreamStallWatch.LostAfter"/>: the drop teardown and notice. A seam so the tests
+    /// can see the call without the connection manager's device list.
+    /// </summary>
+    internal Action<IStreamingDevice, string> DeclareDeviceLost =
+        (device, reason) => ConnectionManager.Instance.DeclareSilentDeviceLost(device, reason);
+
+    // Set while a stream to the app runs; null otherwise.
+    private StreamStallWatch? _stallWatch;
+
+    /// <summary>
+    /// Judges each streaming device for silence: sets <see cref="StreamStallMessage"/>, and treats a
+    /// device as lost after <see cref="StreamStallWatch.LostAfter"/>. Runs on the elapsed clock's tick.
+    /// </summary>
+    private void CheckForStalledStream()
+    {
+        if (_stallWatch is null)
+        {
+            return;
+        }
+
+        var warnings = new List<string>();
+        var lost = new List<(IStreamingDevice Device, string Reason)>();
+        foreach (var (device, silentFor) in _stallWatch.Poll(DevicesThatMustSendData()))
+        {
+            var rate = device.StreamingFrequency;
+            if (silentFor < StreamStallWatch.WarnAfter(rate))
+            {
+                continue;
+            }
+
+            // The warning stays for a lost device too, in case the teardown leaves it connected
+            // (a firmware update holds it).
+            var label = DeviceLabels.For(device);
+            warnings.Add(StreamStallWatch.Describe(label, device.ConnectionType, silentFor));
+            if (silentFor >= StreamStallWatch.LostAfter(rate))
+            {
+                lost.Add((device, $"{label} sent no data for {(int)silentFor.TotalSeconds} s, so the app " +
+                                  "treats its connection as lost."));
+            }
+        }
+
+        StreamStallMessage = string.Join(Environment.NewLine, warnings);
+        foreach (var (device, reason) in lost)
+        {
+            DeclareDeviceLost(device, reason);
+        }
+    }
+
+    /// <summary>
+    /// The devices that stream to the app with at least one input on the Live Graph. A device with
+    /// no input on has nothing to send, so its silence says nothing about the connection.
+    /// </summary>
+    private IEnumerable<IStreamingDevice> DevicesThatMustSendData() =>
+        ConnectedDevices.Where(device => device.Mode == DeviceMode.StreamToApp
+            && ActiveInputChannels.Any(channel => channel.DeviceSerialNo == device.DeviceSerialNo));
 
     /// <summary>
     /// Starts the legend's value timer while a session streams, and stops it after. A stop reads the
@@ -3690,12 +3826,18 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         }
         else if (e.PropertyName == nameof(IsRecording))
         {
+            OnPropertyChanged(nameof(CanToggleRecording));
             UpdateLoggingElapsedTimer();
         }
     }
 
     /// <summary>Whether the elapsed clock counts a recording (true) or a preview (false).</summary>
     private bool _elapsedCountsRecording;
+
+    // A device already recording to SD can start the timer on reconnect, without
+    // changing the retained plot. Only a stream to this app dates that trace (#1062).
+    private bool _elapsedCountsStream;
+    public string LastStreamStopTime { get; private set; } = "";
 
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.UpdateSdLoggingTimer
     private void UpdateLoggingElapsedTimer()
@@ -3704,7 +3846,10 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         if (active && _loggingElapsedTimer == null)
         {
             _loggingStartedAt = LoggingClock.GetTimestamp();
+            _elapsedCountsStream = _isLogging && LoggingManager.Instance.CurrentMode == LoggingMode.Stream;
             _elapsedCountsRecording = IsRecording;
+            // Here, before the start commands the devices (ShowRunOn announces IsLogging first).
+            _stallWatch = _elapsedCountsStream ? new StreamStallWatch(LoggingClock, ConnectedDevices) : null;
             _loggingElapsedTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
             _loggingElapsedTimer.Tick += OnLoggingElapsedTimerTick;
             _loggingElapsedTimer.Start();
@@ -3721,7 +3866,14 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         }
         else if (!active && _loggingElapsedTimer != null)
         {
+            if (_elapsedCountsStream)
+            {
+                LastStreamStopTime = LoggingClock.GetLocalNow().ToString("T", CultureInfo.CurrentCulture);
+                OnPropertyChanged(nameof(LastStreamStopTime));
+            }
             StopLoggingElapsedTimer();
+            _stallWatch = null;
+            StreamStallMessage = "";
             OnPropertyChanged(nameof(LoggingElapsed));
             OnPropertyChanged(nameof(IsFirstSampleOverdue));
         }
@@ -3745,6 +3897,80 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     {
         OnPropertyChanged(nameof(LoggingElapsed));
         OnPropertyChanged(nameof(IsFirstSampleOverdue));
+        CheckForStalledStream();
+    }
+
+    private void UnwatchChannelDirections()
+    {
+        foreach (var source in ActiveChannels.OfType<INotifyPropertyChanged>())
+        {
+            source.PropertyChanged -= OnChannelDirectionChanged;
+        }
+    }
+
+    // Changing a selected pin in the drawer does not change the subscription list (#1075).
+    private void OnChannelDirectionChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is not (nameof(IChannel.IsOutput) or nameof(IChannel.IsPwmEnabled)))
+        {
+            return;
+        }
+
+        void Refresh()
+        {
+            // Core can also announce a parked change from a worker. Recheck the current set
+            // when it lands, and skip duplicate announcements during a device state refresh.
+            if (!_disposed && sender is IChannel channel && ActiveChannels.Contains(channel)
+                && ActiveInputChannels.Contains(channel) != StreamedInputs.IsStreamedInput(channel))
+            {
+                RefreshInputChannels();
+                RefreshCanToggleLogging();
+            }
+        }
+
+        if (App.IsStarted && !Dispatcher.UIThread.CheckAccess())
+        {
+            Dispatcher.UIThread.Post(Refresh);
+        }
+        else
+        {
+            Refresh();
+        }
+    }
+
+    private void RefreshInputChannels()
+    {
+        ActiveInputChannels.Clear();
+        foreach (var channel in ActiveChannels.Where(StreamedInputs.IsStreamedInput))
+        {
+            ActiveInputChannels.Add(channel);
+        }
+
+        // A legend row that names its device follows the device's name. Stop that before dropping it.
+        foreach (var row in LegendChannels)
+        {
+            row.Dispose();
+        }
+        LegendChannels.Clear();
+        foreach (var row in LegendChannelViewModel.CreateRows(
+            ActiveInputChannels, ConnectionManager.Instance.ConnectedDevices))
+        {
+            if (Plotter != null) { row.RefreshTraceStyle(Plotter); }
+            LegendChannels.Add(row);
+        }
+    }
+
+    private void OnPlotChanged(object? sender, PropertyChangedEventArgs args)
+    {
+        if (args.PropertyName != nameof(PlotLogger.PlotModel)) { return; }
+        // The render tick runs on the UI thread, but a new acquisition can clear its
+        // predecessor's plot on a worker. The bound collection belongs to the UI.
+        void Refresh()
+        {
+            foreach (var row in LegendChannels) { row.RefreshTraceStyle(Plotter); }
+        }
+        if (App.IsStarted && !Dispatcher.UIThread.CheckAccess()) { Dispatcher.UIThread.Post(Refresh); }
+        else { Refresh(); }
     }
 
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.UpdateUi
@@ -3797,35 +4023,18 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                 // TriggerWifiFirmwareProbe so the task is tracked for the pre-flash quiesce.
                 TriggerWifiFirmwareProbe();
                 break;
-            case "SubscribedChannels":
+            case nameof(LoggingManager.SubscribedChannels):
+                UnwatchChannelDirections();
                 ActiveChannels.Clear();
-                ActiveInputChannels.Clear();
-                // A row that names its device follows the device's name; stop that before dropping it.
-                foreach (var row in LegendChannels)
+                foreach (var channel in ChannelOrder.ByHardwarePlace(LoggingManager.Instance.SubscribedChannels))
                 {
-                    row.Dispose();
-                }
-                LegendChannels.Clear();
-
-                // Sort channels naturally by name before adding to collections
-                var sortedChannels = LoggingManager.Instance.SubscribedChannels
-                    .OrderBy(channel => channel.Name, ChannelNameComparer.Default);
-
-                foreach (var channel in sortedChannels)
-                {
-                    if (!channel.IsOutput) // Condition changed to remove IsVisible filter
-                    {
-                        ActiveInputChannels.Add(channel);
-                    }
                     ActiveChannels.Add(channel);
+                    if (channel is INotifyPropertyChanged source)
+                    {
+                        source.PropertyChanged += OnChannelDirectionChanged;
+                    }
                 }
-
-                // A legend row names its device only when more than one device streams (#776).
-                foreach (var row in LegendChannelViewModel.CreateRows(
-                    ActiveInputChannels, ConnectionManager.Instance.ConnectedDevices))
-                {
-                    LegendChannels.Add(row);
-                }
+                RefreshInputChannels();
                 break;
             case nameof(LoggingManager.Active):
                 UpdateLegendValueTimer(LoggingManager.Instance.Active);
@@ -4906,6 +5115,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         // e.g. in non-window-init construction paths.)
         ConnectionManager.Instance.PropertyChanged -= UpdateUi;
         LoggingManager.Instance.PropertyChanged -= UpdateUi;
+        if (Plotter != null) { Plotter.PropertyChanged -= OnPlotChanged; }
+        UnwatchChannelDirections();
         AbstractChannel.ScaleResultsRejected -= OnScaleResultsRejected;
         AbstractStreamingDevice.StreamGapDetected -= OnStreamGapDetected;
         ConnectedDevices.CollectionChanged -= OnConnectedDevicesCollectionChanged;

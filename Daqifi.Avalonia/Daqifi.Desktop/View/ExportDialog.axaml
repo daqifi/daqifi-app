@@ -41,9 +41,12 @@
 
             <!-- Export Location -->
             <HeaderedContentControl Grid.Row="0" Header="Export Location" Theme="{StaticResource DarkGroupBox}">
-                <Grid ColumnDefinitions="*,Auto">
+                <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto">
                     <TextBox Grid.Column="0" HorizontalAlignment="Stretch" Text="{Binding ExportFilePath, Mode=TwoWay}"/>
                     <Button Grid.Column="1" Content="Browse" Command="{Binding BrowseCommand}" Margin="8,0,0,0" Theme="{StaticResource DarkSecondaryButton}"/>
+                    <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Text="{Binding ExportLocationError}"
+                               Margin="0,6,0,0" Foreground="{StaticResource StatusRed}" TextWrapping="Wrap"
+                               IsVisible="{Binding ExportLocationError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
                 </Grid>
             </HeaderedContentControl>
 

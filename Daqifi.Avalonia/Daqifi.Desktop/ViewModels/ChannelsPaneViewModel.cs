@@ -8,7 +8,6 @@ using System.ComponentModel;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using Daqifi.Core.Export;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Helpers;
@@ -97,7 +96,11 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
     [ObservableProperty] private int _totalDigitalInCount;
     [ObservableProperty] private int _activeDigitalOutCount;
     [ObservableProperty] private int _totalDigitalOutCount;
-    [ObservableProperty] private int _totalActive;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ActiveChannelSummary))]
+    private int _totalActive;
+
+    public string ActiveChannelSummary => TotalActive == 1 ? "1 CHANNEL ACTIVE" : $"{TotalActive} CHANNELS ACTIVE";
 
     [ObservableProperty] private IChannel? _selectedChannel;
 
@@ -131,6 +134,7 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
     /// </summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(SelectionLockedText))]
+    [NotifyPropertyChangedFor(nameof(InputModeHint))]
     private bool _isStreamStarting;
 
     /// <summary>Why the selection is locked, for the phone's banner.</summary>
@@ -229,6 +233,8 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
 
     private void NotifySelectionCommandsChanged()
     {
+        OnPropertyChanged(nameof(IsInputModeLocked));
+        OnPropertyChanged(nameof(InputModeHint));
         ToggleChannelCommand.NotifyCanExecuteChanged();
         SelectAllCommand.NotifyCanExecuteChanged();
         ClearAllCommand.NotifyCanExecuteChanged();
@@ -246,6 +252,54 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
         {
             _marshalToUiThread(NotifySelectionCommandsChanged);
         }
+    }
+
+    // Changing a selected input to output or PWM removes a source from the recording just
+    // like deselecting its tile (#1082). An already open drawer must follow the same lock,
+    // including the interval when the shell is still starting. Existing outputs stay usable.
+    public bool IsInputModeLocked => !CanChangeSelection
+        && SelectedChannel is { IsDigital: true, IsOutput: false, IsPwmEnabled: false } channel
+        && (channel.IsActive || LoggingManager.Instance.SubscribedChannels.Contains(channel));
+
+    public string InputModeHint => IsStreamStarting || _host?.IsStartingRun == true
+        ? "Wait for startup to finish before changing this input."
+        : "Stop recording to change this input’s mode.";
+
+    // Recheck when the binding writes, too. An input event can already be on its way when
+    // the run starts. Reflect the state the device actually accepted back to both drawers.
+    public bool SelectedPinIsOutput
+    {
+        get => SelectedChannel?.IsOutput == true;
+        set
+        {
+            if (!IsInputModeLocked && SelectedChannel is { IsDigital: true } channel)
+            {
+                channel.IsOutput = value;
+            }
+            OnPropertyChanged();
+        }
+    }
+
+    public bool SelectedPinUsesPwm
+    {
+        get => SelectedChannel?.IsPwmEnabled == true;
+        set
+        {
+            if (!IsInputModeLocked && SelectedChannel is { IsPwmCapable: true } channel)
+            {
+                channel.IsPwmEnabled = value;
+            }
+            OnPropertyChanged();
+        }
+    }
+
+    partial void OnSelectedChannelChanged(IChannel? value) => RefreshPinMode();
+
+    private void RefreshPinMode()
+    {
+        OnPropertyChanged(nameof(IsInputModeLocked));
+        OnPropertyChanged(nameof(SelectedPinIsOutput));
+        OnPropertyChanged(nameof(SelectedPinUsesPwm));
     }
 
     /// <summary>A run locks the selection unless it is a preview that the host can restart.</summary>
@@ -388,7 +442,8 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
                 _labelSources.Add(labelSource);
             }
 
-            foreach (var channel in device.DataChannels.OrderBy(c => c.Name, ChannelNameComparer.Default))
+            // By hardware place, not by name: a renamed AI0 stays first (#1038).
+            foreach (var channel in ChannelOrder.ByHardwarePlace(device.DataChannels.ToList()))
             {
                 _channelOwners[channel] = device;
                 var tile = new ChannelTileViewModel(channel, this, device.ShortLabel, HasMultipleDevices);
@@ -458,6 +513,9 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
         ActiveDigitalOutCount = DigitalOutputs.Count(t => t.IsActive);
         TotalDigitalOutCount = DigitalOutputs.Count;
         TotalActive = ActiveAnalogCount + ActiveDigitalInCount + ActiveDigitalOutCount;
+        // Tiles request this recount after an activation or direction change, including
+        // changes that Core reported after the command returned.
+        if (SelectedChannel != null) RefreshPinMode();
     }
 
     // @port: Daqifi.Desktop.ViewModels.ChannelsPaneViewModel.ToggleChannel

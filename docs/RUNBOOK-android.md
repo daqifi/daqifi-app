@@ -224,15 +224,38 @@ adb logcat -d | awk -v p="$PID" '$3==p' | tail -30
 adb logcat -d -b crash            # empty is what you want
 ```
 
-The in-app **Logged Data → ON THIS PHONE** tab is a list of recorded streaming
+The in-app **Logged Data → IN THIS APP** tab is a list of recorded streaming
 sessions, not a diagnostic log. It will not show you any of the above.
 
 ---
 
 ## 6. Checking the Android-specific machinery
 
-These are the parts that only a real phone can prove. All verified working on
-2026-09-12.
+These are the parts that only a real phone can prove.
+
+### Notification choice on Android 13 and later ([#1079](https://github.com/daqifi/daqifi-app/issues/1079))
+
+Verified on a Galaxy A16 5G running Android 16 on 2026-12-12.
+
+Use a fresh test install. Force-stop the app between cold launches. Check the
+screen and the permission state after each choice.
+
+```bash
+adb shell dumpsys package com.daqifi.app | grep 'POST_NOTIFICATIONS: granted='
+```
+
+1. Dismiss the first prompt with Back. The next cold launch should ask again.
+2. Tap **Don’t allow** once. Confirm `granted=false` and `USER_SET`. Cold-launch
+   twice and resume from Home. No prompt should appear. A second denial can
+   make Android suppress prompts independently, hiding a regression.
+3. With notifications still denied, record in the background and check the
+   foreground service as described below. Stop and reopen the saved session.
+4. Enable notifications in Android Settings. Cold-launch and verify
+   `granted=true` without another prompt. Also test **Allow** on a fresh install.
+
+### Discovery and streaming
+
+Verified on 2026-09-12.
 
 **Discovery holds a MulticastLock** — without it Android power-save-filters the
 UDP broadcast replies and discovery silently finds nothing.

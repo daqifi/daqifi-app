@@ -50,6 +50,7 @@ public partial class PlotLogger : ObservableObject, ILogger
     /// faster cadence costs nothing while the device is idle.
     /// </summary>
     private bool _hasNewData;
+    private bool _hasScaledAnalog;
 
     /// <summary>
     /// Samples <see cref="Log(DataSample)"/> has accepted and the render tick has not yet moved into
@@ -587,8 +588,8 @@ public partial class PlotLogger : ObservableObject, ILogger
             PreferredMinimumStep = MinimumStepFor(_precision),
             MinimumAutoSpan = AnalogAxis.LIVE_MINIMUM_SPAN,
             AxisDistance = 5,
-            Key = "Analog",
-            Title = "Analog (V)"
+            Key = PlotModelFactory.ANALOG_AXIS_KEY,
+            Title = PlotModelFactory.ANALOG_AXIS_TITLE
         };
 
         var digitalAxis = new LinearAxis
@@ -700,13 +701,13 @@ public partial class PlotLogger : ObservableObject, ILogger
     internal int DrainPendingSamples()
     {
         int drained;
-        bool addedSeries;
+        bool seriesChanged;
         lock (PlotModel.SyncRoot)
         {
-            drained = DrainPendingSamplesLocked(out addedSeries);
+            drained = DrainPendingSamplesLocked(out seriesChanged);
         }
 
-        RaiseAfterDrain(drained, addedSeries);
+        RaiseAfterDrain(drained, seriesChanged);
         return drained;
     }
 
@@ -714,9 +715,9 @@ public partial class PlotLogger : ObservableObject, ILogger
     /// The change notifications a drain owes, raised after the plot lock is released. Shared by
     /// <see cref="DrainPendingSamples"/> and the render tick, so both drains notify the same way.
     /// </summary>
-    private void RaiseAfterDrain(int drained, bool addedSeries)
+    private void RaiseAfterDrain(int drained, bool seriesChanged)
     {
-        if (addedSeries)
+        if (seriesChanged)
         {
             OnPropertyChanged(nameof(PlotModel));
         }
@@ -730,16 +731,16 @@ public partial class PlotLogger : ObservableObject, ILogger
     /// <summary>
     /// The body of <see cref="DrainPendingSamples"/>. The caller must hold <c>PlotModel.SyncRoot</c>
     /// and must raise the <c>PlotModel</c> change notification after releasing it when
-    /// <paramref name="addedSeries"/> is true.
+    /// <paramref name="seriesChanged"/> is true.
     /// </summary>
     /// <remarks>
     /// The work is bounded: it takes at most the samples that were queued when it started, so a
     /// producer that never pauses cannot keep the UI thread here, and the queue itself never holds
     /// more than <see cref="MAX_PENDING_SAMPLES"/>.
     /// </remarks>
-    private int DrainPendingSamplesLocked(out bool addedSeries)
+    private int DrainPendingSamplesLocked(out bool seriesChanged)
     {
-        addedSeries = false;
+        seriesChanged = false;
 
         if (Interlocked.Exchange(ref _pendingOverflowed, 0) == 1)
         {
@@ -756,8 +757,16 @@ public partial class PlotLogger : ObservableObject, ILogger
         while (drained < budget && _pendingSamples.TryDequeue(out var dataSample))
         {
             Interlocked.Decrement(ref _pendingCount);
-            addedSeries |= AppendSample(dataSample);
+            seriesChanged |= AppendSample(dataSample);
             drained++;
+        }
+
+        // Once per changed batch, before the sweep echoes copy their styles. No work
+        // on a steady stream, and no style decisions on the transport thread.
+        if (seriesChanged)
+        {
+            TraceStyles.Apply(LoggedChannels.Select(pair =>
+                (pair.Key.deviceSerial, pair.Key.channelName, pair.Value)));
         }
 
         if (drained > 0)
@@ -771,19 +780,27 @@ public partial class PlotLogger : ObservableObject, ILogger
 
     /// <summary>
     /// Adds one sample to its channel's point buffer, creating the series on first sight. The caller
-    /// must hold <c>PlotModel.SyncRoot</c>. Returns true when a series was created.
+    /// must hold <c>PlotModel.SyncRoot</c>. Returns true when a series was created or changed colour.
     /// </summary>
     private bool AppendSample(DataSample dataSample)
     {
+        // A preview can change scale on an existing series. Once transformed values have
+        // entered this plot, its history can span multiple units even after scaling is off.
+        if (!_hasScaledAnalog && dataSample.IsScaled && dataSample.Type == ChannelType.Analog)
+        {
+            _hasScaledAnalog = true;
+            PlotModelFactory.LabelAnalogAxis(PlotModel, rawCounts: false, unknownUnit: true);
+        }
+
         var key = (dataSample.DeviceSerialNo, dataSample.ChannelName);
-        var addedSeries = false;
+        var seriesChanged = false;
 
         if (!LoggedChannels.TryGetValue(key, out var series))
         {
             // The series may be absent because this is a new channel, or because ClearPlot()
             // removed it. Either way it is re-created here rather than dropping the sample.
             AddChannelSeries(dataSample.ChannelName, dataSample.DeviceSerialNo, dataSample.Type, dataSample.Color);
-            addedSeries = true;
+            seriesChanged = true;
 
             // Each share of the point budget is now smaller. A channel that went quiet gets no more
             // samples, so TrimLocked would never cut it back: cut every series to its new share here.
@@ -812,6 +829,7 @@ public partial class PlotLogger : ObservableObject, ILogger
             // threw here BEFORE Parse was reached.
             series.Color = ChannelSeriesColor.ParseOrFallback(dataSample.Color);
             _rawSeriesColors[key] = dataSample.Color;
+            seriesChanged = true;
         }
 
         FirstTime ??= new DateTime(dataSample.TimestampTicks);
@@ -839,7 +857,7 @@ public partial class PlotLogger : ObservableObject, ILogger
         ReduceLocked(key, point);
         TrimLocked(points);
 
-        return addedSeries;
+        return seriesChanged;
     }
 
     /// <summary>
@@ -921,6 +939,7 @@ public partial class PlotLogger : ObservableObject, ILogger
         var newLineSeries = new LiveLineSeries
         {
             Title = channelName,
+            Tag = key,
             // While paused the other series draw a copy taken when the pause began, so a series that
             // starts during the pause has nothing to show until Follow live.
             ItemsSource = _isPaused ? new List<DataPoint>() : newDataPoints,
@@ -1004,13 +1023,13 @@ public partial class PlotLogger : ObservableObject, ILogger
         var tickStart = Stopwatch.GetTimestamp();
 
         int drained;
-        bool addedSeries;
+        bool seriesChanged;
         lock (PlotModel.SyncRoot)
         {
             // Move what the transport thread queued since the last redraw into the series. Here, on
             // the UI thread and on the redraw's own cadence, so the transport thread never waits for
             // this lock (issue #595).
-            drained = DrainPendingSamplesLocked(out addedSeries);
+            drained = DrainPendingSamplesLocked(out seriesChanged);
 
             // Mirror each subscribed channel's visibility onto its series. A change here needs a redraw
             // even when no new sample has arrived, e.g. a channel hidden while the device is idle.
@@ -1041,7 +1060,7 @@ public partial class PlotLogger : ObservableObject, ILogger
 
             // A paused view draws a snapshot, so new samples alone need no redraw; a new series
             // still needs its first update.
-            if ((_hasNewData && !_isPaused) || addedSeries || visibilityChanged)
+            if ((_hasNewData && !_isPaused) || seriesChanged || visibilityChanged)
             {
                 _hasNewData = false;
                 PlotModel.InvalidatePlot(true);
@@ -1069,7 +1088,7 @@ public partial class PlotLogger : ObservableObject, ILogger
         _lastTickWorkMs = Stopwatch.GetElapsedTime(tickStart).TotalMilliseconds;
 
         // Raised outside the lock, like every other change notification here.
-        RaiseAfterDrain(drained, addedSeries);
+        RaiseAfterDrain(drained, seriesChanged);
     }
 
     /// <summary>
@@ -1178,6 +1197,8 @@ public partial class PlotLogger : ObservableObject, ILogger
             Volatile.Write(ref _pendingOverflowed, 0);
             LoggedChannels.Clear();
             LoggedPoints.Clear();
+            _hasScaledAnalog = false;
+            PlotModelFactory.LabelAnalogAxis(PlotModel, rawCounts: false);
             _sweepEchoes.Clear();
             _reducers.Clear();
             _rawSeriesColors.Clear();
@@ -1577,6 +1598,7 @@ public partial class PlotLogger : ObservableObject, ILogger
             echo.ItemsSource = series.ItemsSource;
             ((LiveLineSeries)echo).TrackerPoints = (series as LiveLineSeries)?.TrackerPoints;
             echo.Color = series.Color;
+            echo.Dashes = series.Dashes;
             echo.IsVisible = shown && series.IsVisible;
         }
     }

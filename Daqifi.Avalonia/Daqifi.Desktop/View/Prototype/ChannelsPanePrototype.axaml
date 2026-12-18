@@ -611,7 +611,8 @@
                         <TextBlock FontSize="10"
                                    FontWeight="SemiBold"
                                    Foreground="{DynamicResource TextSecondary}"
-                                   VerticalAlignment="Center"><Run Text="{Binding TotalActive, Mode=OneWay}"/><Run Text=" CHANNELS ACTIVE"/></TextBlock>
+                                   VerticalAlignment="Center"
+                                   Text="{Binding ActiveChannelSummary}"/>
                         <Border Background="#2A1A0A"
                                 BorderBrush="#F59E0B"
                                 BorderThickness="1"
@@ -778,15 +779,21 @@
                                         <RadioButton Grid.Column="0"
                                                      Content="INPUT"
                                                      AutomationProperties.AutomationId="DirectionInputRadio"
-                                                     IsChecked="{Binding !SelectedChannel.IsOutput}"
+                                                     IsEnabled="{Binding !IsInputModeLocked}"
+                                                     IsChecked="{Binding !SelectedPinIsOutput}"
                                                      Theme="{StaticResource SegmentedToggle}"/>
                                         <RadioButton Grid.Column="1"
                                                      Content="OUTPUT"
                                                      AutomationProperties.AutomationId="DirectionOutputRadio"
-                                                     IsChecked="{Binding SelectedChannel.IsOutput}"
+                                                     IsEnabled="{Binding !IsInputModeLocked}"
+                                                     IsChecked="{Binding SelectedPinIsOutput}"
                                                      Theme="{StaticResource SegmentedToggle}"/>
                                     </Grid>
                                 </Border>
+                                <TextBlock IsVisible="{Binding IsInputModeLocked}"
+                                           FontSize="11" TextWrapping="Wrap" Margin="0,8,0,0"
+                                           Foreground="{DynamicResource StatusAmber}"
+                                           Text="{Binding InputModeHint}"/>
                                 <TextBlock FontSize="10"
                                            Foreground="{DynamicResource TextTertiary}"
                                            TextWrapping="Wrap"
@@ -834,7 +841,8 @@
                                                Classes="sectionLabel"
                                                VerticalAlignment="Center"/>
                                     <ToggleButton AutomationProperties.Name="PWM output" AutomationProperties.AutomationId="PwmModeToggle"
-                                                  IsChecked="{Binding SelectedChannel.IsPwmEnabled}"
+                                                  IsEnabled="{Binding !IsInputModeLocked}"
+                                                  IsChecked="{Binding SelectedPinUsesPwm}"
                                                   Theme="{StaticResource DarkToggleSwitch}"
                                                   HorizontalAlignment="Right"
                                                   VerticalAlignment="Center"
@@ -911,8 +919,10 @@
                                                   VerticalAlignment="Center"/>
                                 </Grid>
                                 <!-- Delay=300 debounces expression re-validation while typing
-                                     (upstream parity). -->
-                                <Border Background="{DynamicResource Surface}"
+                                     (upstream parity). drawerTextField gives the box its disabled
+                                     look while SCALING is off (Components.axaml, #1151). -->
+                                <Border Classes="drawerTextField"
+                                        Background="{DynamicResource Surface}"
                                         BorderBrush="{DynamicResource BorderDim}"
                                         BorderThickness="1"
                                         CornerRadius="3"
@@ -934,20 +944,15 @@
                                            Foreground="{DynamicResource TextTertiary}"
                                            Margin="0,6,0,0"/>
                                 <!-- Text is bound, not literal: a refusal for length or nesting
-                                     depth says which, instead of the generic wording (#311). -->
+                                     depth says which, instead of the generic wording (#311).
+                                     An empty box shows no error (#1034). -->
                                 <TextBlock Text="{Binding SelectedChannel.ScaleExpressionError}"
                                            FontSize="10"
                                            FontWeight="SemiBold"
                                            Foreground="#F43F5E"
                                            TextWrapping="Wrap"
-                                           Margin="0,6,0,0">
-                                    <TextBlock.IsVisible>
-                                        <MultiBinding Converter="{StaticResource BoolAndToVis}">
-                                            <Binding Path="SelectedChannel.IsScalingActive"/>
-                                            <Binding Path="!SelectedChannel.HasValidExpression"/>
-                                        </MultiBinding>
-                                    </TextBlock.IsVisible>
-                                </TextBlock>
+                                           Margin="0,6,0,0"
+                                           IsVisible="{Binding SelectedChannel.ShowsScaleExpressionError}"/>
                                 <!-- The expression is valid but had no result for some samples,
                                      which the app dropped (#540). Amber, not red: scaling still
                                      runs. Last child of an Auto-height StackPanel and collapsed

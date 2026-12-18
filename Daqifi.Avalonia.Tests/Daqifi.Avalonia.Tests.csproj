@@ -49,6 +49,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Plain C# from the Android head (no Android types), compiled here by link so that the
+         share intent's shape is pinned without a device (#1019). -->
+    <Compile Include="..\Daqifi.Avalonia.Android\Share\AndroidShareIntentSpec.cs" Link="Linked\AndroidShareIntentSpec.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- Real SD card log files the tests parse through Daqifi.Core's own parsers, rather than
          hand-built entry objects. `empty-log.bin` is zero bytes on purpose: it is the artefact an
          interrupted logging session leaves on a FAT card, and the case it pins only exists as a

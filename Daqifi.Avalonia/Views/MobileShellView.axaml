@@ -49,10 +49,16 @@
 		     class pair does — the same shape LiveGraphPane.axaml uses to keep the UIA name
 		     of its LOGGING ON/OFF readout in step with the text a style writes. -->
 		<Style Selector="Button.scanToggle">
+			<Setter Property="Margin" Value="0,20,0,10"/>
 			<Setter Property="(AutomationProperties.Name)" Value="Scan for devices"/>
 		</Style>
 		<Style Selector="Button.scanToggle.scanning">
 			<Setter Property="(AutomationProperties.Name)" Value="Stop scanning"/>
+		</Style>
+		<!-- The device card sets its own accent brushes, so Fluent's disabled foreground
+		     alone still makes the action look tappable while another connection opens. -->
+		<Style Selector="Button:disabled StackPanel.connectAction">
+			<Setter Property="Opacity" Value="0.4"/>
 		</Style>
 		<!-- The stream button has four labels now (#597), so it names itself from the same
 		     StreamButtonText its TextBlock shows, and no class pair is needed for its name. Its
@@ -130,7 +136,7 @@
 		<Style Selector="views|MobileShellView.wide Border.shellRoot.streaming">
 			<Setter Property="Padding" Value="0,0,0,8"/>
 		</Style>
-		<Style Selector="views|MobileShellView.wide Border.shellRoot.streaming StackPanel.belowPlot">
+		<Style Selector="views|MobileShellView.wide Border.shellRoot.streaming Grid.belowPlot">
 			<Setter Property="IsVisible" Value="False"/>
 		</Style>
 		<Style Selector="views|MobileShellView.wide Border.shellRoot.streaming Border.deviceBar">
@@ -144,6 +150,17 @@
 		<Style Selector="views|MobileShellView.wide Border.shellRoot.streaming Button.streamToggle">
 			<Setter Property="Margin" Value="0,6,0,6"/>
 			<Setter Property="MinWidth" Value="180"/>
+		</Style>
+		<!-- The lowered-rate notice beside the rate picker (#980) wraps in portrait, where there is
+		     height to spare, and is one line in landscape at any text size: a second line there takes
+		     the height of the traces (review of PR #1010). In styles, not on the TextBlock: a local
+		     TextWrapping would beat the landscape setter. -->
+		<Style Selector="TextBlock.rateNotice">
+			<Setter Property="TextWrapping" Value="Wrap"/>
+		</Style>
+		<Style Selector="views|MobileShellView.wide TextBlock.rateNotice">
+			<Setter Property="TextWrapping" Value="NoWrap"/>
+			<Setter Property="TextTrimming" Value="CharacterEllipsis"/>
 		</Style>
 		<Style Selector="views|MobileShellView.wide Border.shellRoot.streaming Panel.plotArea">
 			<Setter Property="MinHeight" Value="120"/>
@@ -186,14 +203,66 @@
 		<Style Selector="Panel.plotArea.noDevice">
 			<Setter Property="MinHeight" Value="0"/>
 		</Style>
-		<!-- With no device, the status keeps the height of three lines (3 x LineHeight). The plot
+		<!-- With no device, the status keeps the height of four lines (4 x LineHeight). The plot
 		     card above takes the height that is left, so a status of one, two or three lines
 		     moved the IP row up and down, and a tap aimed at the IP box hit the label or the
-		     status (#783, seen on the Galaxy A16). Three lines hold the longest scan and connect
+		     status (#783, seen on the Galaxy A16). Four lines hold the longest scan and connect
 		     messages on a 360 dp phone. A larger system font needs more lines, which
 		     Services/FontScale.cs writes into MinHeightStatus (#865). -->
 		<Style Selector="TextBlock.status.noDevice">
 			<Setter Property="MinHeight" Value="{DynamicResource MinHeightStatus}"/>
+		</Style>
+
+		<!-- On short screens give Scan, its feedback and the first result priority over the
+		     disconnected plot and logo (#1049). Keep the status space stable while scanning. -->
+		<Style Selector="views|MobileShellView.stackAddress Border.shellRoot.disconnected">
+			<Setter Property="Padding" Value="0,16,0,8"/>
+		</Style>
+		<Style Selector="views|MobileShellView.short Border.shellRoot.disconnected">
+			<Setter Property="Padding" Value="0,0,0,4"/>
+		</Style>
+		<Style Selector="Border.shellRoot.connected StackPanel.brand, views|MobileShellView.short StackPanel.brand, views|MobileShellView.short Panel.plotArea.noDevice">
+			<Setter Property="IsVisible" Value="False"/>
+		</Style>
+		<Style Selector="views|MobileShellView.short Button.scanToggle">
+			<Setter Property="Margin" Value="0,4,0,4"/>
+		</Style>
+		<Style Selector="Grid.belowPlot">
+			<Setter Property="Grid.Row" Value="2"/>
+		</Style>
+		<Style Selector="views|MobileShellView.short Grid.belowPlot.noDevice">
+			<Setter Property="Grid.Row" Value="1"/>
+			<Setter Property="VerticalAlignment" Value="Top"/>
+		</Style>
+		<Style Selector="StackPanel#ManualConnectRow">
+			<Setter Property="Grid.Row" Value="1"/>
+		</Style>
+		<Style Selector="TextBlock.status">
+			<Setter Property="Grid.Row" Value="2"/>
+		</Style>
+		<Style Selector="views|MobileShellView.short TextBlock.status.noDevice">
+			<Setter Property="Grid.Row" Value="0"/>
+		</Style>
+		<!-- In landscape reserve three full lines at the current scale, including
+		     space for a failed connection while a result is already visible. -->
+		<Style Selector="views|MobileShellView.short:not(.stackAddress) TextBlock.status.noDevice">
+			<Setter Property="MinHeight" Value="{DynamicResource MinHeightStatusShort}"/>
+		</Style>
+		<Style Selector="views|MobileShellView.short ScrollViewer.results">
+			<Setter Property="Grid.Row" Value="1"/>
+		</Style>
+		<Style Selector="views|MobileShellView.short StackPanel#ManualConnectRow">
+			<Setter Property="Grid.Row" Value="2"/>
+		</Style>
+		<Style Selector="StackPanel.portAndConnect">
+			<Setter Property="Grid.Column" Value="1"/>
+			<Setter Property="Margin" Value="8,0,0,0"/>
+		</Style>
+		<Style Selector="views|MobileShellView.stackAddress StackPanel.portAndConnect">
+			<Setter Property="Grid.Row" Value="1"/>
+			<Setter Property="Grid.Column" Value="0"/>
+			<Setter Property="HorizontalAlignment" Value="Right"/>
+			<Setter Property="Margin" Value="0,8,0,0"/>
 		</Style>
 
 		<!-- Recording outcome banner: neutral while the samples are being committed, green once
@@ -207,25 +276,10 @@
 		<Style Selector="Border.recordOutcome.saved">
 			<Setter Property="BorderBrush" Value="{DynamicResource StatusGreen}"/>
 		</Style>
-
-		<!-- The REC dot pulses only while a recording runs: the class, not IsVisible, starts and
-		     stops the animation, so a hidden badge costs no frames. -->
-		<Style Selector="Ellipse.recDot.live">
-			<Style.Animations>
-				<Animation Duration="0:0:0.9" IterationCount="Infinite" PlaybackDirection="Alternate">
-					<KeyFrame Cue="0%">
-						<Setter Property="Opacity" Value="1"/>
-					</KeyFrame>
-					<KeyFrame Cue="100%">
-						<Setter Property="Opacity" Value="0.2"/>
-					</KeyFrame>
-				</Animation>
-			</Style.Animations>
-		</Style>
 	</UserControl.Styles>
 
 	<Panel>
-	<Border Classes="shellRoot" Classes.connected="{Binding IsConnected}" Classes.streaming="{Binding IsStreaming}"
+	<Border Classes="shellRoot" Classes.disconnected="{Binding !IsConnected}" Classes.connected="{Binding IsConnected}" Classes.streaming="{Binding IsStreaming}"
 	        Background="{DynamicResource Surface}">
 		<!-- Scroll so the bottom-docked connect actions (IP row + USB-OTG button) stay
 		     reachable when the viewport is short — e.g. phone landscape, where an
@@ -247,17 +301,17 @@
 		     as its widest text: about a third of an iPad, and a different width in every state,
 		     because idle, scanning, connected and streaming each show different text.
 
-		     Rows: the controls (Auto), the plot (*), the device list (Auto), the connect row
-		     (Auto). The ScrollViewer arranges its content at least as tall as the viewport, so
+		     Rows: the controls (Auto), the plot (*) and the connection controls (Auto).
+		     The ScrollViewer arranges its content at least as tall as the viewport, so
 		     the * row takes every pixel that the other rows leave, and the plot fills a tablet
 		     screen instead of staying a 360 px strip. When the rows do not fit (a phone, or the
 		     channel picker on a short screen) the * row falls back to the plot's MinHeight and
 		     the page scrolls, which is what the phone did before. -->
-		<Grid MaxWidth="1100" RowDefinitions="Auto,*,Auto,Auto">
+		<Grid MaxWidth="1100" RowDefinitions="Auto,*,Auto">
 			<StackPanel Grid.Row="0">
 				<!-- The logo and version only while no device is connected (#796). Connected, the
 				     device bar names what the phone holds, and the plot takes this height. -->
-				<StackPanel Spacing="6" IsVisible="{Binding !IsConnected}">
+				<StackPanel Spacing="6" Classes="brand">
 					<TextBlock Text="DAQiFi"
 					           FontSize="{DynamicResource FontSizeDisplay}" FontWeight="Bold"
 					           Foreground="{DynamicResource TextPrimary}" HorizontalAlignment="Center" />
@@ -276,7 +330,7 @@
 				        IsVisible="{Binding !IsConnected}"
 				        HorizontalAlignment="Stretch"
 				        HorizontalContentAlignment="Center"
-				        Margin="0,20,0,10" Padding="0,14"
+				        Padding="0,14"
 				        FontSize="{DynamicResource FontSizeSubtitle}" FontWeight="SemiBold"
 				        Foreground="White" Background="{DynamicResource Accent}"
 				        CornerRadius="10">
@@ -375,11 +429,26 @@
 					          SelectedItem="{Binding SampleRate}"
 					          IsEnabled="{Binding !IsRecording}" />
 					<TextBlock Classes="rateHint" Text="Stop recording to change the rate."
-					           IsVisible="{Binding IsRecording}"
+					           IsVisible="{Binding ShowStopToChangeRateHint}"
 					           VerticalAlignment="Center" TextWrapping="Wrap"
 					           Foreground="{DynamicResource TextTertiary}" />
+					<!-- The rate the device runs at when the start lowered the one picked (#980), in the
+					     place of the hint above, so the row does not grow. Not in the status, because a
+					     landscape stream hides the status. One line in landscape (see the "rateNotice"
+					     styles): a second line there took the height of the traces (review of PR #1010). -->
+					<TextBlock x:Name="RateNoticeText" Classes="rateHint rateNotice"
+					           Text="{Binding RateNotice}"
+					           IsVisible="{Binding RateNotice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+					           VerticalAlignment="Center"
+					           Foreground="{DynamicResource StatusAmber}" />
 				</Grid>
 				</Grid>
+
+				<!-- An empty selection must explain the failed Start above the channel list (#1061). -->
+				<TextBlock IsVisible="{Binding ShowChannelSelectionHint}"
+				           Text="Select at least one input below or on the Channels tab."
+				           FontSize="{DynamicResource FontSizeLabel}" TextWrapping="Wrap"
+				           Foreground="{DynamicResource StatusAmber}" Margin="0,0,0,10" />
 
 				<!-- What the last recording produced (#597): the saved session and where to find it,
 				     or why nothing was kept. Stays until the next stream starts, and through a
@@ -438,7 +507,7 @@
 								         HorizontalAlignment="Center" VerticalAlignment="Center" />
 							</Border>
 							<StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
-								<TextBlock Text="Record on this phone"
+								<TextBlock Text="Record in this app" TextWrapping="Wrap"
 								           FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold"
 								           Foreground="{DynamicResource TextPrimary}" />
 								<TextBlock Text="Keep every sample as a session to plot and export."
@@ -446,29 +515,33 @@
 								           Foreground="{DynamicResource TextTertiary}" TextWrapping="Wrap" />
 							</StackPanel>
 							<ToggleSwitch Grid.Column="2" IsChecked="{Binding RecordStream}"
-							              AutomationProperties.Name="Record on this phone"
+							              AutomationProperties.Name="Record in this app"
 							              OnContent="" OffContent="" MinWidth="0"
 							              VerticalAlignment="Center" />
 						</Grid>
 						<Border Height="1" Background="{DynamicResource BorderDim}"
 						        IsVisible="{Binding !IsLogToDeviceMode}" />
 
-						<Grid ColumnDefinitions="Auto,*,Auto,Auto" VerticalAlignment="Center">
+						<Grid ColumnDefinitions="Auto,*" VerticalAlignment="Center">
 							<TextBlock Grid.Column="0" Text="Rate (Hz):"
 							           VerticalAlignment="Center" FontSize="{DynamicResource FontSizeBody}"
 							           Foreground="{DynamicResource TextSecondary}" Margin="0,0,10,0" />
 							<ComboBox Grid.Column="1" MinWidth="90" HorizontalAlignment="Left"
 							          ItemsSource="{Binding AvailableRates}"
 							          SelectedItem="{Binding SampleRate}" />
+						</Grid>
+						<!-- At larger text sizes the rate and both buttons cannot share a line (#1066). -->
+						<Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+							<TextBlock Text="Channels to stream:" FontSize="{DynamicResource FontSizeCaption}"
+							           VerticalAlignment="Center" TextWrapping="Wrap"
+							           Foreground="{DynamicResource TextTertiary}" />
 							<!-- Neutral, like None: an accent All looked selected when only some of the
 							     channels were (#1020). -->
-							<Button Grid.Column="2" Content="All" Theme="{StaticResource PillButton}"
-							        Command="{Binding SelectAllChannelsCommand}" Margin="0,0,6,0" />
-							<Button Grid.Column="3" Content="None" Theme="{StaticResource PillButton}"
+							<Button Grid.Column="1" Content="All" Theme="{StaticResource PillButton}"
+							        Command="{Binding SelectAllChannelsCommand}" />
+							<Button Grid.Column="2" Content="None" Theme="{StaticResource PillButton}"
 							        Command="{Binding SelectNoChannelsCommand}" />
 						</Grid>
-						<TextBlock Text="Channels to stream:" FontSize="{DynamicResource FontSizeCaption}"
-						           Foreground="{DynamicResource TextTertiary}" />
 						<ScrollViewer MaxHeight="360">
 							<ItemsControl ItemsSource="{Binding Channels}">
 								<ItemsControl.ItemsPanel>
@@ -491,13 +564,8 @@
 				</Border>
 			</StackPanel>
 
-			<!-- Plot area is ALWAYS present (not just while streaming) so the Live Graph
-			     chrome shows in every state — disconnected, connected, streaming — mirroring
-			     the desktop, instead of the pane collapsing to a bare launcher when not
-			     streaming (#10). The live plot shows while streaming; otherwise an empty-state
-			     skeleton (like the desktop "No channels streaming" card). The connect actions
-			     below coexist with it — connect never replaces the plot, and the plot never
-			     hides connect. -->
+			<!-- Keep the Live Graph placeholder (#10) unless a short screen needs its
+			     space for discovery (#1049). The live plot always shows while streaming. -->
 			<Panel Grid.Row="1" Classes="plotArea" Classes.noDevice="{Binding !IsConnected}">
 				<!-- The plot draws its own text, so it takes the sizes from the tokens that follow the
 				     Android font size (#865). -->
@@ -506,19 +574,28 @@
 				                AxisFontSize="{DynamicResource FontSizeFootnote}" />
 				<!-- REC badge (#597), at the right of the plot's bottom strip, beside the sample
 				     count. The legend strip is along the top, and nothing covers the traces (#796). -->
-				<Border IsVisible="{Binding IsRecording}"
+				<Border x:Name="RecBadge" IsVisible="{Binding ShowRecordingIndicator}"
 				        HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,4,1"
 				        Background="{DynamicResource Surface}"
 				        BorderBrush="{DynamicResource StatusRed}" BorderThickness="1"
 				        CornerRadius="10" Padding="9,3">
 					<StackPanel Orientation="Horizontal" Spacing="6">
-						<Ellipse Classes="recDot" Classes.live="{Binding IsRecording}"
+						<!-- The dot pulses from the view's render timer, not from an animation: an infinite
+						     animation drew the whole screen on every display refresh, ~75 fps (#1017). -->
+						<Ellipse x:Name="RecDot"
 						         Width="8" Height="8" VerticalAlignment="Center"
 						         Fill="{DynamicResource StatusRed}" />
 						<TextBlock Text="REC" VerticalAlignment="Center"
 						           FontSize="{DynamicResource FontSizeSmall}" FontWeight="Bold"
 						           Foreground="{DynamicResource StatusRed}" />
 					</StackPanel>
+				</Border>
+				<!-- The footer is hidden in landscape. Keep the wait visible over the empty plot. -->
+				<Border IsVisible="{Binding IsWaitingForFirstSample}"
+				        Background="{DynamicResource SurfaceRaised}" CornerRadius="12">
+					<TextBlock Text="Waiting for the first sample…" TextWrapping="Wrap" TextAlignment="Center"
+					           Foreground="{DynamicResource TextPrimary}" FontSize="{DynamicResource FontSizeBody}"
+					           HorizontalAlignment="Center" VerticalAlignment="Center" />
 				</Border>
 				<Border IsVisible="{Binding !IsStreaming}"
 				        Background="{DynamicResource SurfaceRaised}"
@@ -539,51 +616,51 @@
 				</Border>
 			</Panel>
 
-			<ScrollViewer Grid.Row="2" IsVisible="{Binding ShowDeviceList}">
-				<ItemsControl ItemsSource="{Binding Devices}">
-					<ItemsControl.ItemTemplate>
-						<DataTemplate x:DataType="views:MobileDeviceItem">
-							<Button Command="{Binding ConnectCommand}"
-							        AutomationProperties.Name="{Binding Name}"
-							        HorizontalAlignment="Stretch"
-							        HorizontalContentAlignment="Stretch"
-							        Margin="0,6" Padding="16,12"
-							        Background="{DynamicResource SurfaceRaised}"
-							        BorderBrush="{DynamicResource BorderDim}" BorderThickness="1"
-							        CornerRadius="12">
-								<!-- The call to action has its own column (#867): on a narrow phone the
-								     address ends with an ellipsis, and the call to action stays. -->
-								<Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-									<StackPanel Spacing="4">
-										<TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis"
-										           FontSize="{DynamicResource FontSizeSubtitle}" FontWeight="SemiBold"
-										           Foreground="{DynamicResource TextPrimary}" />
-										<TextBlock Text="{Binding Detail}" TextTrimming="CharacterEllipsis"
-										           FontSize="{DynamicResource FontSizeCaption}"
-										           Foreground="{DynamicResource TextTertiary}" />
-									</StackPanel>
-									<StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2"
-									            VerticalAlignment="Center">
-										<TextBlock Text="Connect" VerticalAlignment="Center"
-										           FontSize="{DynamicResource FontSizeCaption}" FontWeight="SemiBold"
-										           Foreground="{DynamicResource Accent}" />
-										<i:Icon Value="mdi-chevron-right" FontSize="18" VerticalAlignment="Center"
-										        Foreground="{DynamicResource Accent}" />
-									</StackPanel>
-								</Grid>
-							</Button>
-						</DataTemplate>
-					</ItemsControl.ItemTemplate>
-				</ItemsControl>
-			</ScrollViewer>
+			<Grid Classes="belowPlot" Classes.noDevice="{Binding !IsConnected}" RowDefinitions="Auto,Auto,Auto,Auto">
+				<ScrollViewer Classes="results" IsVisible="{Binding ShowDeviceList}">
+					<ItemsControl ItemsSource="{Binding Devices}">
+						<ItemsControl.ItemTemplate>
+							<DataTemplate x:DataType="views:MobileDeviceItem">
+								<Button Command="{Binding ConnectCommand}"
+								        AutomationProperties.Name="{Binding Name}"
+								        HorizontalAlignment="Stretch"
+								        HorizontalContentAlignment="Stretch"
+								        Margin="0,6" Padding="16,12"
+								        Background="{DynamicResource SurfaceRaised}"
+								        BorderBrush="{DynamicResource BorderDim}" BorderThickness="1"
+								        CornerRadius="12">
+									<!-- The call to action has its own column (#867): on a narrow phone the
+									     address ends with an ellipsis, and the call to action stays. -->
+									<Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+										<StackPanel Spacing="4">
+											<TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis"
+											           FontSize="{DynamicResource FontSizeSubtitle}" FontWeight="SemiBold"
+											           Foreground="{DynamicResource TextPrimary}" />
+											<TextBlock Text="{Binding Detail}" TextTrimming="CharacterEllipsis"
+											           FontSize="{DynamicResource FontSizeCaption}"
+											           Foreground="{DynamicResource TextTertiary}" />
+										</StackPanel>
+										<StackPanel Grid.Column="1" Classes="connectAction" Orientation="Horizontal" Spacing="2"
+										            VerticalAlignment="Center">
+											<TextBlock Text="Connect" VerticalAlignment="Center"
+											           FontSize="{DynamicResource FontSizeCaption}" FontWeight="SemiBold"
+											           Foreground="{DynamicResource Accent}" />
+											<i:Icon Value="mdi-chevron-right" FontSize="18" VerticalAlignment="Center"
+											        Foreground="{DynamicResource Accent}" />
+										</StackPanel>
+									</Grid>
+								</Button>
+							</DataTemplate>
+						</ItemsControl.ItemTemplate>
+					</ItemsControl>
+				</ScrollViewer>
 
-			<StackPanel Grid.Row="3" Classes="belowPlot" Spacing="8" Margin="0,12,0,0">
 				<!-- Manual IP: AP client-isolation drops broadcast discovery
 				     on many networks; connect directly like the desktop app.
 				     Only while no device is connected (#799): the phone holds one device (#761), so
 				     a second connect has no use, and in portrait the row took about 230 px from the
 				     plot. -->
-				<StackPanel x:Name="ManualConnectRow" Spacing="8" IsVisible="{Binding !IsConnected}">
+				<StackPanel x:Name="ManualConnectRow" Margin="0,12,0,8" Spacing="8" IsVisible="{Binding !IsConnected}">
 					<TextBlock Text="Or connect by IP (data port 9760):"
 					           FontSize="{DynamicResource FontSizeSmall}"
 					           Foreground="{DynamicResource TextTertiary}" />
@@ -591,37 +668,36 @@
 					     box is as wide on a tablet as it needs to be and no wider. It was a * column in
 					     a left-aligned grid, which sizes to its content, so the box grew with every
 					     digit typed (#783). Both widths are fixed now; only the screen sets them. -->
-					<Grid ColumnSpacing="8">
+					<Grid RowDefinitions="Auto,Auto">
 						<Grid.ColumnDefinitions>
 							<ColumnDefinition Width="*" MaxWidth="380" />
-							<ColumnDefinition Width="90" />
 							<ColumnDefinition Width="Auto" />
 						</Grid.ColumnDefinitions>
-						<!-- Number pad for the address and the port (#589): Number is the pad that has the dot.
+						<!-- Number pad for the address and the port (#589): iOS can send a comma for the dot (#1096).
 						     Enter (the keyboard's Go key, where it has one) connects and closes the keyboard. -->
 						<TextBox x:Name="ManualIpBox" Grid.Column="0" Text="{Binding ManualIp}"
 						         TextInputOptions.ContentType="Number"
 						         TextInputOptions.ReturnKeyType="Go"
 						         KeyDown="OnManualEntryKeyDown"
 						         PlaceholderText="192.168.1.234" FontSize="{DynamicResource FontSizeBody}" />
-						<TextBox Grid.Column="1" Text="{Binding ManualPort}"
-						         TextInputOptions.ContentType="Digits"
-						         TextInputOptions.ReturnKeyType="Go"
-						         KeyDown="OnManualEntryKeyDown"
-						         FontSize="{DynamicResource FontSizeBody}" />
-						<Button Grid.Column="2" Content="Connect" Theme="{StaticResource AccentPillButton}"
-						        Command="{Binding ManualConnectCommand}" />
+						<StackPanel Classes="portAndConnect" Orientation="Horizontal" Spacing="8">
+							<TextBox Width="90" Text="{Binding ManualPort}"
+							         TextInputOptions.ContentType="Digits"
+							         TextInputOptions.ReturnKeyType="Go"
+							         KeyDown="OnManualEntryKeyDown"
+							         FontSize="{DynamicResource FontSizeBody}" />
+							<Button Content="Connect" Theme="{StaticResource AccentPillButton}"
+							        Command="{Binding ManualConnectCommand}" />
+						</StackPanel>
 					</Grid>
 				</StackPanel>
 
-				<!-- Under the IP row, not above it (#783). The status grows to three lines when a scan
-				     or a connect fails, and above the row it pushed Connect under the tab bar, or
-				     under the keyboard while the address was being typed. Here it moves nothing the
-				     user is about to tap, and a connect error shows next to the button that caused it. -->
+				<!-- Under the IP row on tall screens (#783), next to Scan on short screens (#1049). -->
 				<TextBlock Text="{Binding Status}"
 				           Classes="status" Classes.noDevice="{Binding !IsConnected}"
 				           TextWrapping="Wrap" LineHeight="{DynamicResource LineHeightLabel}"
 				           FontSize="{DynamicResource FontSizeLabel}"
+				           IsVisible="{Binding !IsWaitingForFirstSample}"
 				           Foreground="{DynamicResource TextSecondary}" />
 
 				<!-- Experimental USB (OTG) connect — shown only on Android (a
@@ -629,10 +705,9 @@
 				     over USB-CDC and registers it, lighting up SD offload in the
 				     Storage tab. StatusAmber signals the experimental path.
 				     See docs/mobile-usb-feasibility.md. Hidden while a device is connected,
-				     for the same reason as the IP row (#799). The USB gate is on the outer panel:
-				     a visible panel adds the stack's 8 px spacing even when it is empty, and on a
-				     head with no USB connector the disconnected layout must not change. -->
-				<Panel IsVisible="{Binding IsUsbAvailable}">
+				     for the same reason as the IP row (#799). The outer panel hides the 8 px gap
+				     on platforms without USB. -->
+				<Panel Grid.Row="3" Margin="0,8,0,0" IsVisible="{Binding IsUsbAvailable}">
 					<Button x:Name="UsbConnectButton" Content="Connect via USB (OTG)"
 					        Command="{Binding ConnectUsbCommand}"
 					        IsVisible="{Binding !IsConnected}"
@@ -643,7 +718,7 @@
 					        Foreground="{DynamicResource Surface}"
 					        Background="{DynamicResource StatusAmber}" CornerRadius="8" />
 				</Panel>
-			</StackPanel>
+			</Grid>
 		</Grid>
 		</ScrollViewer>
 	</Border>

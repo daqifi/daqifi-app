@@ -166,8 +166,15 @@ internal sealed class StreamSilenceWatchdog(TimeProvider clock) : IDisposable
         var heardFrom = Math.Max(Interlocked.Read(ref _lastSampleArrivedAt), pauseEndedAt);
         _windowStart = Math.Max(_windowStart, heardFrom);
         silentFor = Clock.GetElapsedTime(heardFrom, now);
-        return Clock.GetElapsedTime(_windowStart, now) >= Window || silentFor >= Window * 2;
+        SilenceInWindow = Clock.GetElapsedTime(_windowStart, now);
+        return SilenceInWindow >= Window || silentFor >= Window * 2;
     }
+
+    /// <summary>
+    /// The silence the last <see cref="Poll"/> found in the current window: what counts toward the
+    /// trip, so silence while no channel was active is not in it. The shell warns from it (#1152).
+    /// </summary>
+    public TimeSpan SilenceInWindow { get; private set; }
 
     /// <summary>
     /// Records that the app runs now (a poll or a backstop tick), and that it was paused until now

@@ -43,11 +43,17 @@ public partial class AppDelegate : AvaloniaAppDelegate<App>
         // creates its file without replacing one (review of PR #603). Read only when an export
         // creates its file, so the position here is not load-bearing.
         Daqifi.Avalonia.Services.ScopedFolderAccess.Current = new BookmarkScopedFolderAccess();
+        // The share sheet for a logged session (#1019). Here, before any view exists, because the
+        // Share buttons' visibility is read when the Logged Data view binds.
+        Daqifi.Avalonia.Services.FileSharer.Register(new ActivitySheetFileSharer());
         // Background time for a running stream, so a short switch to another app does not
         // suspend it (#981).
         StreamingBackgroundTime.Attach();
         return base.CustomizeAppBuilder(builder)
             .WithInterFont()
-            .WithMonospaceFallback();
+            .WithMonospaceFallback()
+            // The iOS text size (#1120). After setup, because it writes into the application's
+            // resources, and before the first view, so the first frame already has the size.
+            .AfterSetup(_ => DynamicType.Attach());
     }
 }

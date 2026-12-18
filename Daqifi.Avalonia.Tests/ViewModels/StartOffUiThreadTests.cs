@@ -291,6 +291,12 @@ public sealed class StartOffUiThreadTests : IDisposable
             .GetField("_marshalToUiThread", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
             .SetValue(pane, (Action<Action>)(action => action()));
 
+        var input = new PaneTestChannel("DIO0", Core.Channel.ChannelType.Digital,
+            Core.Channel.ChannelDirection.Input, isActive: true);
+        pane.SelectedChannel = input;
+        Assert.True(pane.IsInputModeLocked);
+        pane.SelectedPinIsOutput = true;
+        Assert.False(input.IsOutput);
         Assert.False(pane.IsSelectionLocked);
         Assert.False(pane.ToggleChannelCommand.CanExecute(null));
         Assert.False(pane.SelectAllCommand.CanExecute("AI"));
@@ -306,6 +312,7 @@ public sealed class StartOffUiThreadTests : IDisposable
         FinishTheRead();
 
         Assert.True(tilesToldToRefresh > 0);
+        Assert.False(pane.IsInputModeLocked);
         Assert.True(_viewModel.IsPreviewing);
         Assert.Equal(["InitializeStreaming"], _device.Commands);
         Assert.True(pane.ToggleChannelCommand.CanExecute(null));

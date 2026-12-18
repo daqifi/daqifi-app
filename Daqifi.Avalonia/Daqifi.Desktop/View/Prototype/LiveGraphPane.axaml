@@ -184,7 +184,7 @@
 
         <!-- Legend item dimming when the channel is hidden on the plot
              (upstream DataTriggers on the item VM's IsVisible). -->
-        <Style Selector="Border.legendStripe.channelHidden">
+        <Style Selector="Line.legendStripe.channelHidden">
             <Setter Property="Opacity" Value="0.25"/>
         </Style>
         <Style Selector="TextBlock.legendName.channelHidden">
@@ -196,7 +196,7 @@
              toolbar. In one row they need about 1000 px with the toolbar in its paused (widest)
              form, and below that they ran under the toolbar, so ELAPSED read "ELAP". -->
         <ContainerQuery Name="liveGraphHeader" Query="max-width:1000">
-            <Style Selector="StackPanel#SessionStatusChips">
+            <Style Selector="StackPanel#SessionStatusChips, StackPanel#StoppedTrace">
                 <Setter Property="(Grid.Row)" Value="1"/>
                 <Setter Property="(Grid.ColumnSpan)" Value="3"/>
                 <Setter Property="Margin" Value="0,0,0,10"/>
@@ -257,6 +257,24 @@
                                    FontSize="10"
                                    FontWeight="SemiBold"
                                    Foreground="{DynamicResource StatusRed}"
+                                   VerticalAlignment="Center"
+                                   Margin="0,0,20,0"/>
+                    </StackPanel>
+                    <!-- A streaming device sends no data (#1152): beside LIVE or REC, so the run
+                         state does not look healthy while nothing arrives. -->
+                    <StackPanel Orientation="Horizontal"
+                                VerticalAlignment="Center"
+                                IsVisible="{Binding IsStreamStalled}"
+                                ToolTip.Tip="{Binding StreamStallMessage}">
+                        <Rectangle Width="7" Height="7"
+                                   Fill="{DynamicResource StatusAmber}"
+                                   Margin="0,0,6,0"
+                                   VerticalAlignment="Center"/>
+                        <TextBlock Text="NO DATA"
+                                   AutomationProperties.AutomationId="RunStateNoDataText"
+                                   FontSize="10"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource StatusAmber}"
                                    VerticalAlignment="Center"
                                    Margin="0,0,20,0"/>
                     </StackPanel>
@@ -323,6 +341,37 @@
                     </StackPanel>
                 </StackPanel>
 
+                <!-- A retained trace uses the idle header space, leaving every plotted point
+                     visible (#1062). Keep the time when the stream ended through reconnection. -->
+                <StackPanel x:Name="StoppedTrace"
+                            Orientation="Horizontal"
+                            VerticalAlignment="Center">
+                    <StackPanel.IsVisible>
+                        <MultiBinding Converter="{StaticResource BoolAndToVis}">
+                            <Binding Path="Plotter.HasPlotData"/>
+                            <Binding Path="!IsLogging"/>
+                        </MultiBinding>
+                    </StackPanel.IsVisible>
+                    <Rectangle Width="7" Height="7" Fill="{DynamicResource StatusAmber}"
+                               VerticalAlignment="Center" Margin="0,0,6,0"/>
+                    <TextBlock Text="STOPPED"
+                               AutomationProperties.AutomationId="StoppedTraceText"
+                               FontSize="10" FontWeight="SemiBold"
+                               Foreground="{DynamicResource StatusAmber}"
+                               VerticalAlignment="Center"/>
+                    <TextBlock Text="{Binding LastStreamStopTime}"
+                               AutomationProperties.AutomationId="StoppedTraceTime"
+                               FontFamily="{DynamicResource MonoFontFamily}" FontSize="11"
+                               Foreground="{DynamicResource TextSecondary}"
+                               VerticalAlignment="Center" Margin="8,0,0,0"/>
+                    <Button Theme="{StaticResource AccentPillButton}"
+                            AutomationProperties.AutomationId="ConnectRetainedTrace"
+                            Content="CONNECT A DEVICE"
+                            Margin="16,0,0,0"
+                            IsVisible="{Binding !ConnectedDevices.Count}"
+                            Command="{Binding ShowConnectionDialogCommand}"/>
+                </StackPanel>
+
                 <!-- Plot toolbar pill -->
                 <Border Grid.Column="1"
                         Background="{DynamicResource SurfaceRaised}"
@@ -333,39 +382,42 @@
                         Padding="2"
                         VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal">
-                        <!-- Pause / Follow live (#499). Paused holds the time axis so an event can
-                             be inspected while samples keep arriving; a pan or zoom of the time
-                             axis pauses too. While paused the button says so, in amber, and is the
-                             way back to the live edge. -->
-                        <Button Theme="{StaticResource PlotIconButton}"
-                                Command="{Binding Plotter.PauseCommand}"
-                                IsVisible="{Binding !Plotter.IsPaused}"
-                                AutomationProperties.Name="Pause live graph"
-                                ToolTip.Tip="Pause: hold the view to inspect it (samples keep recording)">
-                            <i:Icon Value="mdi-pause"
-                                    FontSize="14"
-                                    Foreground="{DynamicResource TextSecondary}"/>
-                        </Button>
-                        <Button Theme="{StaticResource PlotIconButton}"
-                                Command="{Binding Plotter.FollowLiveCommand}"
-                                IsVisible="{Binding Plotter.IsPaused}"
-                                AutomationProperties.Name="Paused. Follow live"
-                                ToolTip.Tip="Return to the live edge">
-                            <StackPanel Orientation="Horizontal" Spacing="5">
-                                <i:Icon Value="mdi-play"
+                        <!-- A stopped trace can still be panned, but has no live edge to follow. -->
+                        <StackPanel Orientation="Horizontal" IsVisible="{Binding !#StoppedTrace.IsVisible}">
+                            <!-- Pause / Follow live (#499). Paused holds the time axis so an event can
+                                 be inspected while samples keep arriving; a pan or zoom of the time
+                                 axis pauses too. While paused the button says so, in amber, and is the
+                                 way back to the live edge. -->
+                            <Button Theme="{StaticResource PlotIconButton}"
+                                    Command="{Binding Plotter.PauseCommand}"
+                                    IsVisible="{Binding !Plotter.IsPaused}"
+                                    AutomationProperties.Name="Pause live graph"
+                                    ToolTip.Tip="Pause: hold the view to inspect it (samples keep recording)">
+                                <i:Icon Value="mdi-pause"
                                         FontSize="14"
-                                        Foreground="{DynamicResource StatusAmber}"/>
-                                <TextBlock Text="Paused — click to follow live"
-                                           FontSize="11"
-                                           FontWeight="SemiBold"
-                                           Foreground="{DynamicResource StatusAmber}"
-                                           VerticalAlignment="Center"/>
-                            </StackPanel>
-                        </Button>
+                                        Foreground="{DynamicResource TextSecondary}"/>
+                            </Button>
+                            <Button Theme="{StaticResource PlotIconButton}"
+                                    Command="{Binding Plotter.FollowLiveCommand}"
+                                    IsVisible="{Binding Plotter.IsPaused}"
+                                    AutomationProperties.Name="Paused. Follow live"
+                                    ToolTip.Tip="Return to the live edge">
+                                <StackPanel Orientation="Horizontal" Spacing="5">
+                                    <i:Icon Value="mdi-play"
+                                            FontSize="14"
+                                            Foreground="{DynamicResource StatusAmber}"/>
+                                    <TextBlock Text="Paused — click to follow live"
+                                               FontSize="11"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource StatusAmber}"
+                                               VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
 
-                        <Rectangle Width="1" Height="16" Margin="2,0"
-                                   Fill="{DynamicResource BorderDim}"
-                                   VerticalAlignment="Center"/>
+                            <Rectangle Width="1" Height="16" Margin="2,0"
+                                       Fill="{DynamicResource BorderDim}"
+                                       VerticalAlignment="Center"/>
+                        </StackPanel>
 
                         <Button Theme="{StaticResource PlotIconButton}"
                                 Command="{Binding Plotter.ZoomOutXCommand}"
@@ -503,7 +555,7 @@
                                Classes.on="{Binding IsRecording}"/>
                     <ToggleButton IsChecked="{Binding IsRecording, Mode=TwoWay}"
                                   AutomationProperties.AutomationId="StartLoggingToggle"
-                                  IsEnabled="{Binding CanToggleLogging, Mode=OneWay}"
+                                  IsEnabled="{Binding CanToggleRecording, Mode=OneWay}"
                                   Theme="{StaticResource LoggingToggle}"
                                   AutomationProperties.Name="Record"
                                   ToolTip.Tip="{OnPlatform 'Record a session (Ctrl+L)', macOS='Record a session (⌘L)'}"/>
@@ -601,7 +653,7 @@
                                 <TextBlock Text="NO CHANNELS STREAMING"
                                            Classes="emptyTitle"
                                            Margin="0,0,0,10"/>
-                                <TextBlock Text="Choose the channels to stream, or start now with AI0."
+                                <TextBlock Text="Choose an analog or digital input, or start now with AI0."
                                            Classes="emptyBody"
                                            Margin="0,0,0,20"/>
                                 <StackPanel Orientation="Horizontal"
@@ -670,6 +722,34 @@
                         </StackPanel>
                     </StackPanel>
                 </StackPanel>
+
+                <!-- No data from a streaming device (#1152). Over the top of the plot: the trace
+                     stays, because the "time ago" axis counts back from the newest sample and so a
+                     stopped stream still fills the window. -->
+                <Border IsVisible="{Binding IsStreamStalled}"
+                        IsHitTestVisible="False"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Top"
+                        Margin="16,12"
+                        Padding="14,8"
+                        MaxWidth="560"
+                        CornerRadius="6"
+                        Background="{DynamicResource SurfaceRaised}"
+                        BorderBrush="{DynamicResource StatusAmber}"
+                        BorderThickness="1">
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <i:Icon Value="mdi-alert-outline"
+                                FontSize="16"
+                                Foreground="{DynamicResource StatusAmber}"
+                                VerticalAlignment="Top"/>
+                        <TextBlock Text="{Binding StreamStallMessage}"
+                                   AutomationProperties.AutomationId="StreamStallText"
+                                   Foreground="{DynamicResource TextPrimary}"
+                                   FontSize="{DynamicResource FontSizeCaption}"
+                                   TextWrapping="Wrap"
+                                   VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Border>
 
                 <!-- SD-card logging overlay: replaces the (necessarily empty)
                      plot when the device is recording to its own SD card. A bare
@@ -801,17 +881,32 @@
                                    Foreground="{DynamicResource TextTertiary}"
                                    TextWrapping="Wrap"
                                    IsVisible="{Binding !ConnectedDevices.Count}"/>
-                        <TextBlock Text="No channels active yet."
+                        <TextBlock Text="No inputs selected."
                                    FontSize="11"
                                    Foreground="{DynamicResource TextTertiary}"
                                    TextWrapping="Wrap"
                                    IsVisible="{Binding !!ConnectedDevices.Count}"/>
+                        <!-- The plot's empty-state actions are hidden when it retains a trace. -->
+                        <Button Theme="{StaticResource PillButton}"
+                                AutomationProperties.AutomationId="ChooseRetainedTraceInput"
+                                Content="CHOOSE INPUTS"
+                                HorizontalAlignment="Left" Margin="0,12,0,0"
+                                Command="{Binding ChooseChannelsCommand}">
+                            <Button.IsVisible>
+                                <MultiBinding Converter="{StaticResource BoolAndToVis}">
+                                    <Binding Path="!!ConnectedDevices.Count"/>
+                                    <Binding Path="Plotter.HasPlotData"/>
+                                    <Binding Path="!IsLogging"/>
+                                </MultiBinding>
+                            </Button.IsVisible>
+                        </Button>
                     </StackPanel>
 
                     <!-- Channel list (divergence: upstream ListView with selection suppressed
                          via a bare-ContentPresenter item template → ScrollViewer + ItemsControl,
                          whose containers are already plain presenters with no selection). -->
                     <ScrollViewer Grid.Row="1"
+                                  IsVisible="{Binding !!ActiveInputChannels.Count}"
                                   HorizontalScrollBarVisibility="Disabled">
                         <ItemsControl ItemsSource="{Binding LegendChannels}"
                                       Background="Transparent"
@@ -834,15 +929,13 @@
 
                                             <!-- Color stripe (dims via channelHidden class
                                                  when the channel is hidden on the plot) -->
-                                            <Border Grid.Column="0"
-                                                    Width="3"
-                                                    Height="34"
-                                                    CornerRadius="1.5"
-                                                    Background="{Binding Channel.ChannelColorBrush}"
-                                                    Margin="0,0,10,0"
-                                                    VerticalAlignment="Center"
-                                                    Classes="legendStripe"
-                                                    Classes.channelHidden="{Binding !Channel.IsVisible}"/>
+                                            <Line Grid.Column="0" StartPoint="1.5,0" EndPoint="1.5,34"
+                                                  Width="3" Height="34" StrokeThickness="3"
+                                                  Stroke="{Binding Channel.ChannelColorBrush}"
+                                                  StrokeDashArray="{Binding TraceDashes}"
+                                                  Margin="0,0,10,0" VerticalAlignment="Center"
+                                                  Classes="legendStripe"
+                                                  Classes.channelHidden="{Binding !Channel.IsVisible}"/>
 
                                             <!-- Channel name, and the short device name only when
                                                  more than one device streams (issue #776). Both end

@@ -1,5 +1,6 @@
 using System.Reflection;
 using Avalonia.Platform.Storage;
+using Daqifi.Avalonia.Services;
 using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Avalonia.Views;
 using Daqifi.Avalonia.Views.Mobile;
@@ -119,6 +120,20 @@ public sealed class MobileShellRecordTests : IDisposable
         Assert.All(_recorder.Channels, channel => Assert.True(channel.IsActive));
         Assert.Equal("Stop recording", _shell.StreamButtonText);
         Assert.True(_shell.ShowRecordStyle);
+        Assert.True(_shell.IsWaitingForFirstSample);
+        Assert.False(_shell.ShowRecordingIndicator);
+        Assert.Equal("Waiting for the first sample…", _shell.Status);
+        var waiting = _shell.BackgroundActivity;
+        Assert.Equal("Waiting for the first sample…", waiting.Title);
+        Assert.DoesNotContain("saved", waiting.Text, StringComparison.Ordinal);
+        Assert.Equal("Stop recording", waiting.StopLabel);
+        Assert.True(waiting.IsRunning);
+
+        PublishFirstSample();
+        Assert.True(_shell.ShowRecordingIndicator);
+        Assert.False(_shell.IsWaitingForFirstSample);
+        Assert.Equal(waiting.RunId, _shell.BackgroundActivity.RunId);
+        Assert.StartsWith("Recording from ", _shell.BackgroundActivity.Title, StringComparison.Ordinal);
         Assert.StartsWith("Recording 16 channels @", _shell.Status, StringComparison.Ordinal);
     }
 
@@ -140,6 +155,49 @@ public sealed class MobileShellRecordTests : IDisposable
         var (rate, deviceWasStreaming) = Assert.Single(_recorder.RecordedRates);
         Assert.True(deviceWasStreaming, "The rate was stored before the device started, so a lowered rate was missed.");
         Assert.Equal(_device.StreamingFrequency, rate);
+    }
+
+    /// <summary>
+    /// #980: a start that lowers the rate the user set says so beside the rate picker, where the
+    /// picker shows the rate asked for. Not in the status: a landscape stream hides the status
+    /// (review of PR #1010). The notice takes the place of the "Stop recording" hint, so the rate
+    /// row does not grow on a short landscape screen. The lowering is played inside the device
+    /// start, where <c>HoldRateToCurrentConfigurationCap</c> does it.
+    /// </summary>
+    [Fact]
+    public void A_start_at_a_lowered_rate_says_so_beside_the_rate_picker()
+    {
+        _shell.RecordStream = true;
+        _shell.SampleRate = 1000;
+        _shell.RunDeviceStart = work =>
+        {
+            var failure = work();
+            _device.StreamingFrequency = 500;
+            return Task.FromResult(failure);
+        };
+
+        StartStream();
+
+        Assert.Equal("Limited to 500 Hz by these channels.", _shell.RateNotice);
+        PublishFirstSample();
+        Assert.Equal("Recording 16 channels @ 500 Hz", _shell.Status);
+        Assert.False(_shell.ShowStopToChangeRateHint);
+    }
+
+    /// <summary>A start at the rate the user set shows no notice, and clears one a start left.</summary>
+    [Fact]
+    public void A_start_at_the_rate_set_shows_no_notice()
+    {
+        _shell.RecordStream = true;
+        _shell.SampleRate = 1000;
+        _shell.RateNotice = "Limited to 500 Hz by these channels.";
+
+        StartStream();
+
+        Assert.Equal("", _shell.RateNotice);
+        PublishFirstSample();
+        Assert.Equal("Recording 16 channels @ 1000 Hz", _shell.Status);
+        Assert.True(_shell.ShowStopToChangeRateHint);
     }
 
     /// <summary>
@@ -168,7 +226,7 @@ public sealed class MobileShellRecordTests : IDisposable
         Assert.False(_shell.IsSavingRecording);
         Assert.True(_shell.RecordingSaved);
         Assert.Equal(
-            $"Session_7 saved: {1_600:N0} samples. To see it, open Logged Data, ON THIS PHONE.",
+            $"Session_7 saved: {1_600:N0} samples. To see it, open Logged Data, IN THIS APP.",
             _shell.RecordingOutcome);
     }
 
@@ -190,6 +248,49 @@ public sealed class MobileShellRecordTests : IDisposable
 
         Assert.False(_shell.HasRecordingOutcome);
         Assert.Equal("", _shell.RecordingOutcome);
+    }
+
+    /// <summary>
+    /// #1015: a swipe in Recents destroys the activity, and the detach disposes the shell while it
+    /// records. The next open has a new shell. It must say that the recording stopped, "saving"
+    /// until the old shell has its result, and then where the session is.
+    /// </summary>
+    [Fact]
+    public async Task The_next_shell_says_that_closing_the_app_stopped_the_recording()
+    {
+        _shell.RecordStream = true;
+        StartStream();
+        _shell.Dispose();
+        Assert.True(_transport.WaitForSentText("SYSTem:StopStreamData", SendTimeout), "Arrangement: the dispose did not stop the stream.");
+        using var next = new MobileShellViewModel { PostToUiThread = action => action() };
+
+        var shown = next.ShowWhyTheRecordingStoppedAsync(_shell);
+
+        Assert.True(next.IsSavingRecording);
+        Assert.Equal($"{MobileShellViewModel.AppClosedRecordingPrefix} Saving the recording…", next.RecordingOutcome);
+
+        _recorder.Complete(new RecordingResult("Session_32", 364_000, null));
+        await shown.WaitAsync(SendTimeout);
+
+        Assert.False(next.IsSavingRecording);
+        Assert.True(next.RecordingSaved);
+        Assert.Equal(
+            $"{MobileShellViewModel.AppClosedRecordingPrefix} Session_32 saved: {364_000:N0} samples. To see it, open Logged Data, IN THIS APP.",
+            next.RecordingOutcome);
+    }
+
+    /// <summary>A stream that did not record, or no stream, leaves nothing to report.</summary>
+    [Fact]
+    public async Task The_next_shell_says_nothing_when_no_recording_was_running()
+    {
+        StartStream();
+        _shell.Dispose();
+        using var next = new MobileShellViewModel { PostToUiThread = action => action() };
+
+        await next.ShowWhyTheRecordingStoppedAsync(_shell).WaitAsync(SendTimeout);
+
+        Assert.False(next.HasRecordingOutcome);
+        Assert.False(next.IsSavingRecording);
     }
 
     [Fact]
@@ -393,7 +494,7 @@ public sealed class MobileShellRecordTests : IDisposable
             await export.WaitAsync(SendTimeout);
             await WaitUntilListedAsync(appLogs, "Session_7");
 
-            Assert.Equal("Couldn't export to Session_6.csv. Nothing was saved — see logs.",
+            Assert.Equal("Couldn't export to Session_6.csv. Nothing was saved. Pick a different folder, or free some storage, and try again.",
                 await _ui.Get(() => appLogs.StatusMessage));
         }
         finally
@@ -473,7 +574,7 @@ public sealed class MobileShellRecordTests : IDisposable
     [Fact]
     public async Task A_commit_during_a_failed_delete_keeps_the_delete_error()
     {
-        const string deleteFailed = "Couldn't delete that session — see logs.";
+        const string deleteFailed = "Couldn't delete that session. Tap Refresh and try again.";
         var database = new CommittedSessions(new LoggingSession(6, "Session_6"));
         var appLogs = await OpenAppLogsAsync(database);
 
@@ -585,7 +686,9 @@ public sealed class MobileShellRecordTests : IDisposable
     [InlineData("Classes.record=\"{Binding ShowRecordStyle}\"")]
     [InlineData("Text=\"{Binding StreamButtonText}\"")]
     [InlineData("AutomationProperties.Name=\"{Binding StreamButtonText}\"")]
-    [InlineData("IsVisible=\"{Binding IsRecording}\"")]
+    [InlineData("IsVisible=\"{Binding IsWaitingForFirstSample}\"")]
+    [InlineData("IsVisible=\"{Binding ShowChannelSelectionHint}\"")]
+    [InlineData("IsVisible=\"{Binding ShowRecordingIndicator}\"")]
     [InlineData("IsVisible=\"{Binding HasRecordingOutcome}\"")]
     [InlineData("Text=\"{Binding RecordingOutcome}\"")]
     [InlineData("Classes.saving=\"{Binding IsSavingRecording}\"")]
@@ -603,7 +706,10 @@ public sealed class MobileShellRecordTests : IDisposable
         var view = BindingFacts.Source("Daqifi.Avalonia/Views/Mobile/LoggedSessionsMobileView.axaml");
 
         Assert.DoesNotContain("Streamed sessions you log on this device appear here.", view, StringComparison.Ordinal);
-        Assert.Contains("turn on Record on this phone", view, StringComparison.Ordinal);
+        const string label = "Record in this app";
+        Assert.Contains($"turn on “{label}” and tap “Start recording”", view, StringComparison.Ordinal);
+        BindingFacts.AssertBinds("Daqifi.Avalonia/Views/MobileShellView.axaml", $"Text=\"{label}\"");
+        BindingFacts.AssertBinds("Daqifi.Avalonia/Views/MobileShellView.axaml", $"AutomationProperties.Name=\"{label}\"");
     }
 
     /// <summary>
@@ -727,6 +833,164 @@ public sealed class MobileShellRecordTests : IDisposable
             count++;
         }
         return count;
+    }
+
+    /// <summary>
+    /// #1018: the Android notification shows what the shell does. A connection names the device;
+    /// a recording says so, with its channels and rate, and counts from the start of the stream.
+    /// </summary>
+    [Fact]
+    public void The_notification_state_follows_the_connection_the_recording_and_the_stop()
+    {
+        var connected = _shell.BackgroundActivity;
+        Assert.Equal(BackgroundActivityKind.Connected, connected.Kind);
+        Assert.Equal(_shell.ConnectedDeviceName, connected.DeviceName);
+
+        _shell.RecordStream = true;
+        var beforeStart = DateTimeOffset.Now;
+        StartStream();
+
+        var recording = _shell.BackgroundActivity;
+        Assert.Equal(BackgroundActivityKind.Recording, recording.Kind);
+        Assert.Equal(AnalogPorts, recording.ChannelCount);
+        Assert.Equal(_device.StreamingFrequency, recording.RateHz);
+        Assert.InRange(recording.Since, beforeStart, DateTimeOffset.Now);
+        // Unchanged state is the same value, so it causes no notification update.
+        Assert.Equal(recording, _shell.BackgroundActivity);
+
+        _shell.StreamToggleCommand.Execute(null);
+
+        var stopped = _shell.BackgroundActivity;
+        Assert.Equal(BackgroundActivityKind.Connected, stopped.Kind);
+        Assert.Equal(0, stopped.ChannelCount);
+        Assert.True(stopped.Since >= recording.Since);
+    }
+
+    [Fact]
+    public void The_notification_state_says_streaming_without_the_record_switch()
+    {
+        StartStream();
+
+        Assert.Equal(BackgroundActivityKind.Streaming, _shell.BackgroundActivity.Kind);
+    }
+
+    [Fact]
+    public void Disconnect_clears_the_notification_state()
+    {
+        _shell.DisconnectCommand.Execute(null);
+
+        Assert.Equal(BackgroundActivity.None, _shell.BackgroundActivity);
+    }
+
+    /// <summary>
+    /// #1018: Stop in the notification stops the recording through the Stop button's path, so the
+    /// session is closed and saved.
+    /// </summary>
+    [Fact]
+    public void Stop_in_the_notification_ends_the_recording_like_the_stop_button()
+    {
+        _shell.RecordStream = true;
+        StartStream();
+
+        _shell.StopRunFromNotification(_shell.BackgroundActivity.RunId);
+
+        Assert.False(_shell.IsStreaming);
+        Assert.False(_shell.IsRecording);
+        Assert.Equal(1, _recorder.Stops);
+        Assert.Equal(BackgroundActivityKind.Connected, _shell.BackgroundActivity.Kind);
+    }
+
+    /// <summary>
+    /// A Stop tap that comes after the run ended must not start a new run, which the toggle
+    /// behind the stream button would do.
+    /// </summary>
+    [Fact]
+    public void Stop_in_the_notification_with_no_run_starts_nothing()
+    {
+        _shell.RecordStream = true;
+
+        _shell.StopRunFromNotification(_shell.BackgroundActivity.RunId);
+
+        Assert.False(_shell.IsStreaming);
+        Assert.False(_shell.IsStartingStream);
+        Assert.Equal(0, _recorder.Starts);
+        Assert.False(_transport.WaitForSentText("SYSTem:StartStreamData", TimeSpan.FromMilliseconds(200)));
+    }
+
+    /// <summary>
+    /// Review of PR #1025: a Stop from the notification of an earlier stream, delivered late, must
+    /// not end the recording the user started after it.
+    /// </summary>
+    [Fact]
+    public void A_late_stop_from_an_earlier_run_does_not_end_the_next_recording()
+    {
+        StartStream();
+        var previewRun = _shell.BackgroundActivity.RunId;
+        _shell.StreamToggleCommand.Execute(null);
+        _shell.RecordStream = true;
+        StartStream();
+
+        _shell.StopRunFromNotification(previewRun);
+
+        Assert.True(_shell.IsStreaming);
+        Assert.True(_shell.IsRecording);
+        Assert.Equal(0, _recorder.Stops);
+    }
+
+    /// <summary>
+    /// Review of PR #1025: a Stop for the run on screen whose callback is still queued while the
+    /// user stops and starts a recording must not end that recording.
+    /// </summary>
+    [Fact]
+    public void A_queued_stop_that_crosses_a_restart_does_not_end_the_new_recording()
+    {
+        StartStream();
+        var queued = new List<Action>();
+        _shell.PostToUiThread = queued.Add;
+        _shell.StopRunFromNotification(_shell.BackgroundActivity.RunId);
+        _shell.PostToUiThread = action => action();
+        _shell.StreamToggleCommand.Execute(null);
+        _shell.RecordStream = true;
+        StartStream();
+
+        Assert.Single(queued)();
+
+        Assert.True(_shell.IsStreaming);
+        Assert.True(_shell.IsRecording);
+        Assert.Equal(0, _recorder.Stops);
+    }
+
+    [Fact]
+    public async Task Stop_while_waiting_saves_nothing_and_a_new_run_needs_its_own_sample()
+    {
+        _shell.RecordStream = true;
+        StartStream();
+        _shell.PollActiveSamples();
+        Assert.True(_shell.IsWaitingForFirstSample);
+
+        _shell.StopRunFromNotification(_shell.BackgroundActivity.RunId);
+        Assert.False(_shell.IsWaitingForFirstSample);
+        Assert.False(_shell.ShowRecordingIndicator);
+        _recorder.Complete(new RecordingResult(null, 0, null));
+        await _shell.RecordingSaveTask.WaitAsync(SendTimeout);
+        Assert.Equal("No samples arrived, so no session was saved.", _shell.RecordingOutcome);
+
+        StartStream();
+        PublishFirstSample();
+        Assert.True(_shell.ShowRecordingIndicator);
+        _shell.StreamToggleCommand.Execute(null);
+        Assert.False(_shell.ShowRecordingIndicator);
+
+        StartStream();
+        _shell.PollActiveSamples();
+        Assert.True(_shell.IsWaitingForFirstSample);
+        Assert.False(_shell.ShowRecordingIndicator);
+    }
+
+    private void PublishFirstSample()
+    {
+        _recorder.Channels[0].ActiveSample = new DataSample { Value = 1, TimestampTicks = 1 };
+        _shell.PollActiveSamples();
     }
 
     private void StartStream()

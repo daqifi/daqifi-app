@@ -121,6 +121,42 @@ public sealed class MobileShellSeriesColorTests : IDisposable
         Assert.Equal(AnalogPorts, _shell.Series.Select(s => s.ColorArgb).Distinct().Count());
     }
 
+    [Fact]
+    public void A_scaled_preview_removes_the_shared_unit_but_not_volts_on_its_neighbour()
+    {
+        StartStreaming();
+        var scaled = AnalogChannels()[0];
+        var volts = AnalogChannels()[1];
+        scaled.ScaleExpression = "x * 100";
+        scaled.IsScalingActive = true;
+        scaled.ActiveSample = new DataSample { Value = 1, TimestampTicks = 1 };
+        volts.ActiveSample = new DataSample { Value = 1, TimestampTicks = 1 };
+
+        Assert.Equal((" 100.000", true), Readout(0));
+        Assert.Equal((" 1.000 V", false), Readout(1));
+
+        // The legend follows the current sample. The axis still describes the whole trace.
+        scaled.IsScalingActive = false;
+        scaled.ActiveSample = new DataSample { Value = 1, TimestampTicks = 2 };
+        Assert.Equal((" 1.000 V", true), Readout(0));
+
+        _shell.StreamToggleCommand.Execute(null);
+        StartStreaming();
+        AnalogChannels()[0].ActiveSample = new DataSample { Value = 1, TimestampTicks = 3 };
+        Assert.Equal((" 1.000 V", false), Readout(0));
+
+        (string Legend, bool HasScaledData) Readout(int index)
+        {
+            var series = _shell.Series[index];
+            double[] values = new double[series.Capacity];
+            var count = series.CopyForPlot(values, new double[series.Capacity],
+                new Daqifi.Avalonia.Services.ChannelSeries.Block[series.BlockCapacity], out _, out var units);
+            Assert.True(count > 0);
+            return (LivePlot.FormatReading(values[count - 1], units.LatestIsScaled,
+                System.Globalization.CultureInfo.InvariantCulture), units.HasScaledData);
+        }
+    }
+
     private void StartStreaming()
     {
         _shell.StreamToggleCommand.Execute(null);

@@ -47,6 +47,7 @@ public class MobileLandscapeSessionViewerLayoutTests
     [InlineData("ScrollViewer.viewerLegend", "Grid.Column", "1")]
     [InlineData("ScrollViewer.viewerLegend", "Grid.ColumnSpan", "1")]
     [InlineData("ScrollViewer.viewerLegend", "HorizontalScrollBarVisibility", "Auto")]
+    [InlineData("ScrollViewer.viewerLegend", "VerticalScrollBarVisibility", "Disabled")]
     [InlineData("ScrollViewer.viewerLegend WrapPanel", "Orientation", "Vertical")]
     public void A_wide_viewer_gives_the_plot_the_full_height_and_puts_the_rest_at_its_side(
         string target, string property, string value) =>
@@ -83,7 +84,7 @@ public class MobileLandscapeSessionViewerLayoutTests
     [InlineData("TextBlock", "viewerTitle", "TextWrapping")]
     [InlineData("TextBlock", "viewerTitle", "MaxLines")]
     [InlineData("TextBlock", "viewerTitle", "Margin")]
-    [InlineData("Button", "viewerClose", "VerticalAlignment")]
+    [InlineData("StackPanel", "viewerActions", "VerticalAlignment")]
     [InlineData("ScrollViewer", "viewerLegend", "Grid.Row")]
     [InlineData("ScrollViewer", "viewerLegend", "Grid.Column")]
     [InlineData("ScrollViewer", "viewerLegend", "Grid.ColumnSpan")]
@@ -118,4 +119,16 @@ public class MobileLandscapeSessionViewerLayoutTests
     public void The_pivot_strip_hides_only_while_a_session_is_open_on_a_wide_pane(
         double width, double height, bool viewerOpen, bool shown) =>
         Assert.Equal(shown, StorageMobileView.ShowsPivotStrip(new global::Avalonia.Size(width, height), viewerOpen));
+
+    /// <summary>
+    /// #1137: in portrait the legend is limited in height and scrolls, so 16 long channel names at a
+    /// large text size cannot take the plot's height or push the last chips behind the tab bar.
+    /// </summary>
+    [Fact]
+    public void A_portrait_legend_scrolls_inside_a_limited_height()
+    {
+        Assert.Equal("Auto", Setter(Root(), "ScrollViewer.viewerLegend", "VerticalScrollBarVisibility"));
+        Assert.Equal(700 * LoggedSessionsMobileView.PortraitLegendShare,
+            LoggedSessionsMobileView.PortraitLegendMaxHeight(new global::Avalonia.Size(384, 700)));
+    }
 }

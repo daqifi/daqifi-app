@@ -264,16 +264,22 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
         Assert.Equal(SdCardState.Ok, vm.SdCardState);
 
         importer.Failures[FileA] = new SdCardNotPresentException(rawDeviceResponse: []);
-        importer.OnImport = _ =>
+        // The user moves to B during A's download. B's automatic listing now waits for
+        // the import to end. Catch even a transient failure painted over B before it lists.
+        var statesOnB = new List<SdCardState>();
+        vm.PropertyChanged += (_, e) =>
         {
-            // The user moves the combo to B while A's download is in flight, and B's card lists
-            // fine. Waited out here so the assertion below cannot race that refresh.
-            vm.SelectedDevice = b;
-            vm.InitialRefreshTask?.GetAwaiter().GetResult();
+            if (e.PropertyName == nameof(vm.SdCardState) && ReferenceEquals(vm.SelectedDevice, b))
+            {
+                statesOnB.Add(vm.SdCardState);
+            }
         };
+        importer.OnImport = _ => vm.SelectedDevice = b;
 
         await vm.ImportFileCommand.ExecuteAsync(new SdCardFile { FileName = FileA });
+        await Settle(vm);
 
+        Assert.DoesNotContain(SdCardState.NotPresent, statesOnB);
         Assert.Same(a, Assert.Single(importer.Devices));
         Assert.Same(b, vm.SelectedDevice);
         Assert.Equal(SdCardState.Ok, vm.SdCardState);
@@ -357,6 +363,7 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
         // Marshal inline. Disposed on teardown, so it ignores later tests' devices.
         var vm = new DeviceLogsViewModel(new RecordingAppLogger(), importer, update => update(), _dialogs, store);
         _panes.Add(vm);
+        vm.SetViewVisible(true);
         return vm;
     }
 

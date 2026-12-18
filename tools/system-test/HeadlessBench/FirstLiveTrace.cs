@@ -37,6 +37,9 @@ internal static partial class HeadlessBench
     /// </remarks>
     private static void RunFirstLiveTraceRow(Window main, DaqifiViewModel shell)
     {
+        shell.SelectedIndex = LiveGraphTabIndex;
+        CheckTraceHeader(main, shell, "LIVE-FIRST", "empty", disconnected: true);
+
         var device = new ScriptedDevice(ScriptedSerial);
         var ai0 = device.AddAnalogInput(0);
         var ai1 = device.AddAnalogInput(1);
@@ -82,6 +85,7 @@ internal static partial class HeadlessBench
             var plotShownStreaming = PlotShown(main, livePlot);
             var streamingButtons = EmptyStateButtons(main);
             var streamingShot = Capture(main, "t1-firsttrace-streaming");
+            CheckGraphExport(livePlot, null, "live");
 
             Step(1, "LIVE-FIRST", "works",
                  noChannel is { Choose: true, StartWithAi0: true, Start: false } && plotShownNoChannel == false
@@ -99,12 +103,16 @@ internal static partial class HeadlessBench
                  $"empty-state buttons while streaming: {streamingButtons}",
                  streamingShot);
 
+            shell.Plotter.PauseCommand.Execute(null);
+            CheckTraceHeader(main, shell, "LIVE-FIRST", "paused", paused: true);
+
             // ---- start: the LOGGING switch stops the session, the channel stays on. The plot
             // keeps the trace it drew, so START WITH AI0 is not the way back; the empty state shows
             // again only when the plot is empty, which a fresh start does. Clear it the way the
             // next session's start does, so the empty state of "channel on, no session" shows.
             shell.IsLogging = false;
             PumpUntil(() => !LoggingManager.Instance.Active, TimeSpan.FromSeconds(10));
+            CheckTraceHeader(main, shell, "LIVE-FIRST", "stopped", stopped: true);
             shell.Plotter.ClearPlot();
             PumpFor(TimeSpan.FromMilliseconds(300));
             var channelOn = EmptyStateButtons(main);

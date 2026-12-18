@@ -156,23 +156,63 @@ public sealed class DeviceLogsWifiListingTests : IDisposable
 
     #region The status line agrees with the SD state
     /// <summary>
-    /// The issue's screen: "WiFi Connected - SD Card Access Available" beside an SD card error. With
-    /// an error the connection half says only that the device is connected.
+    /// #815's screen was "WiFi Connected - SD Card Access Available" beside an SD card error. #1119:
+    /// the connection half names only the connection, in every SD state, and the status line says
+    /// "SD card error" without the detail, which the error panel shows once.
     /// </summary>
     [Fact]
-    public async Task The_connection_message_does_not_offer_SD_access_beside_an_error()
+    public async Task The_status_line_says_each_fact_once_beside_an_error()
     {
         var device = Wifi();
         var vm = OpenPane();
-        Assert.Equal("WiFi Connected - SD Card Access Available", vm.ConnectionTypeMessage);
+        Assert.Equal("WiFi connected", vm.ConnectionTypeMessage);
         device.SdListingRefusal = new SdCardListIncompleteException([]);
 
         await vm.RefreshFilesCommand.ExecuteAsync(null);
 
         Assert.True(vm.HasSdCardError);
-        Assert.Equal("WiFi Connected", vm.ConnectionTypeMessage);
-        Assert.DoesNotContain("lost", vm.SdCardStatusLine, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("WiFi connected", vm.ConnectionTypeMessage);
+        Assert.Equal(" · SD card error", vm.SdCardStatusLine);
+        Assert.NotEqual(string.Empty, vm.SdCardErrorMessage);   // the panel's detail line
         Assert.False(vm.HasFiles);   // IMPORT ALL binds this, so it is disabled
+    }
+
+    /// <summary>
+    /// #1119: with a good card the line read "USB Connected - SD Card Access Available · SD card OK ·
+    /// 0 files": the card is usable, said twice, with two separators and two cases. It is one fact
+    /// per segment now.
+    /// </summary>
+    [Fact]
+    public async Task The_status_line_says_each_fact_once_beside_a_good_card()
+    {
+        Wifi();
+        var vm = OpenPane();
+
+        await vm.RefreshFilesCommand.ExecuteAsync(null);
+
+        Assert.Equal("WiFi connected · SD card OK · 1 file", vm.ConnectionTypeMessage + vm.SdCardStatusLine);
+    }
+
+    /// <summary>
+    /// #1119: the DEVICE BUSY panel's button names what the user stops, the same reason as the
+    /// guidance above it.
+    /// </summary>
+    [Theory]
+    [InlineData(SdOperationBlockedReason.Streaming, "STOP STREAMING")]
+    [InlineData(SdOperationBlockedReason.SdCardLogging, "STOP LOGGING")]
+    public async Task The_busy_panel_button_names_what_to_stop(SdOperationBlockedReason reason, string label)
+    {
+        var device = Wifi();
+        var vm = OpenPane();
+        device.SdListingRefusal = new SdOperationBlockedException(reason);
+        var raised = new List<string?>();
+        vm.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+
+        await vm.RefreshFilesCommand.ExecuteAsync(null);
+
+        Assert.True(vm.HasSdCardBusy);
+        Assert.Equal(label, vm.BusyStopLabel);
+        Assert.Contains(nameof(DeviceLogsViewModel.BusyStopLabel), raised);
     }
 
     /// <summary>
@@ -287,6 +327,7 @@ public sealed class DeviceLogsWifiListingTests : IDisposable
         // Run marshalled work inline on the calling thread.
         var vm = new DeviceLogsViewModel(new RecordingAppLogger(), null, update => update());
         _panes.Add(vm);
+        vm.SetViewVisible(true);
         return vm;
     }
 

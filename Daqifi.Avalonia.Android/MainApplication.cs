@@ -67,6 +67,10 @@ public class MainApplication : AvaloniaAndroidApplication<App>
         // (review of PR #603). Read only when an export creates its file, so the position here is
         // not load-bearing; it sits with the other registrations. Keeps only ApplicationContext.
         ExclusiveFileCreator.Current = new ContentExclusiveFileCreator(this);
+        // The share sheet for a logged session (#1019). Before base.OnCreate() for the reason the USB
+        // connector is: the Share buttons' visibility is read when the Logged Data view binds.
+        // Keeps only ApplicationContext.
+        FileSharer.Register(new Share.AndroidFileSharer(this));
         StartupTimeline.Mark("MainApplication.OnCreate: Avalonia start");
         base.OnCreate();
         StartupTimeline.Mark("MainApplication.OnCreate: Avalonia started");

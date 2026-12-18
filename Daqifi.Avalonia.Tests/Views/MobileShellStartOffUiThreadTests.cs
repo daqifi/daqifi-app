@@ -105,6 +105,63 @@ public sealed class MobileShellStartOffUiThreadTests : IDisposable
         _uiThread.PumpUntil(() => !_shell.IsStartingStream);
     }
 
+    /// <summary>
+    /// Review of PR #1040 (#1015): the app closes while a recording starts. The recording is open,
+    /// but the device is still in its read, so <c>IsStreaming</c> is false. The next shell must get
+    /// this recording's result, also when it opens before the start ends.
+    /// </summary>
+    [Fact]
+    public void A_close_during_a_recording_start_gives_the_next_shell_the_result_when_it_opens_before_the_start_ends()
+    {
+        using var uiThread = _uiThread.MakeCurrent();
+        StartARecordingAndCloseInsideTheRead();
+        using var next = NextShell();
+
+        var shown = next.ShowWhyTheRecordingStoppedAsync(_shell);
+        _uiThread.PumpUntil(() => shown.IsCompleted);
+
+        AssertTheNextShellShowsTheResult(next);
+        FinishTheRead();
+        Assert.Equal(1, _recorder.Stops);
+        AssertTheNextShellShowsTheResult(next);
+    }
+
+    /// <summary>The other order: the start ends first, then the app opens again.</summary>
+    [Fact]
+    public void A_close_during_a_recording_start_gives_the_next_shell_the_result_when_it_opens_after_the_start_ends()
+    {
+        using var uiThread = _uiThread.MakeCurrent();
+        StartARecordingAndCloseInsideTheRead();
+        FinishTheRead();
+        using var next = NextShell();
+
+        var shown = next.ShowWhyTheRecordingStoppedAsync(_shell);
+        _uiThread.PumpUntil(() => shown.IsCompleted);
+
+        Assert.Equal(1, _recorder.Stops);
+        AssertTheNextShellShowsTheResult(next);
+    }
+
+    private void StartARecordingAndCloseInsideTheRead()
+    {
+        _shell.RecordStream = true;
+        _shell.StreamToggleCommand.Execute(null);
+        AssertTheDeviceIsInsideItsRead();
+        Assert.True(_shell.IsRecording, "Arrangement: the recording must be open during the read.");
+        Assert.False(_shell.IsStreaming);
+        _shell.Dispose();
+    }
+
+    private static MobileShellViewModel NextShell() =>
+        new() { StreamingFrequencyMemory = TestSettings.Private(), PostToUiThread = action => action() };
+
+    private void AssertTheNextShellShowsTheResult(MobileShellViewModel next)
+    {
+        Assert.False(next.IsSavingRecording);
+        Assert.NotEqual("", _shell.RecordingOutcome);
+        Assert.Equal($"{MobileShellViewModel.AppClosedRecordingPrefix} {_shell.RecordingOutcome}", next.RecordingOutcome);
+    }
+
     [Fact]
     public void Start_returns_to_the_ui_thread_while_the_device_reads_its_capabilities()
     {

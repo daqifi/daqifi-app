@@ -43,7 +43,7 @@ internal static class DestinationFailureClassifier
         UnauthorizedAccessException => true,
         DirectoryNotFoundException => true,
         PathTooLongException => true,
-        IOException io => IsSharingViolation(io),
+        IOException io => IsSharingViolation(io) || IsInvalidName(io),
         _ => false,
     };
 
@@ -97,6 +97,8 @@ internal static class DestinationFailureClassifier
                 $"Could not write {name} — that folder no longer exists. Choose a different location and try again.",
             PathTooLongException =>
                 $"Could not write {name} — its name or its folder path is too long. Choose a folder with a shorter path.",
+            IOException io when IsInvalidName(io) =>
+                $"Could not write {name} — Windows rejected the file or folder name. Choose another name and try again.",
             IOException io when IsSharingViolation(io) =>
                 $"Could not write {name} — it is open in another program. Close it and try again.",
             _ when IsDiskFull(ex) =>
@@ -105,6 +107,10 @@ internal static class DestinationFailureClassifier
                 $"Could not write {name}. {ex.Message}",
         };
     }
+
+    // ERROR_INVALID_NAME may also come from the destination after the dialog has validated it.
+    private static bool IsInvalidName(IOException ex) =>
+        OperatingSystem.IsWindows() && ex.HResult == unchecked((int)0x8007007B);
 
     /// <summary>
     /// True when Windows refused the handle because someone else already holds the file
