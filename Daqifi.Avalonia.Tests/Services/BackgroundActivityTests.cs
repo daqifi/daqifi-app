@@ -22,6 +22,23 @@ public class BackgroundActivityTests
         Assert.True(activity.IsRunning);
     }
 
+    /// <summary>
+    /// #1144 review: Stop in the notification stops the stream. For a recording that REC started
+    /// during a stream it says so, as the app's stream button does; the recording is still named.
+    /// </summary>
+    [Fact]
+    public void A_recording_that_REC_started_during_a_stream_offers_Stop_streaming()
+    {
+        var activity = new BackgroundActivity(BackgroundActivityKind.Recording, "Nyquist 1", 8, 100, Start, 1)
+        {
+            RecordingStartedDuringStream = true,
+        };
+
+        Assert.Equal("Recording from Nyquist 1", activity.Title);
+        Assert.Equal("Stop streaming", activity.StopLabel);
+        Assert.NotEqual(activity, activity with { RecordingStartedDuringStream = false });
+    }
+
     [Fact]
     public void A_stream_says_streaming()
     {

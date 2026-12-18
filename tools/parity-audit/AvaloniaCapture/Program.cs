@@ -965,8 +965,12 @@ internal static partial class AvaloniaCapture
     // side legend (#982), a notice that added a line took it all at 640x330 and 642x334, and a
     // notice that wrapped took it at 640x368 with 1.3x text (reviews of PR #1010). So in landscape
     // the notice must be one line, and it must still show the rate the device runs at. The plot is
-    // fed 16 series of 200 points, as a 16-input recording. It saves no screen, and it puts the
-    // shell and the text scale back as it found them.
+    // fed 16 series of 200 points, as a 16-input recording. Since REC can end a recording while
+    // the stream continues (#1144), each size is also checked with the recording result shown
+    // (saving, saved, and a failed REC): REC must stay on screen, and in landscape the result pill
+    // too, with traces left, and the sample count (with the no-data warning cleared) must end before
+    // the REC row (reviews of PR #1156). It saves no screen, and it puts the shell and the text scale
+    // back as it found them.
     private const double MinimumTraceHeight = 1;
 
     private static void CheckRateNoticeShowsWhileStreaming(MobileMainView mobile, Window host)
@@ -974,15 +978,15 @@ internal static partial class AvaloniaCapture
         var shell = mobile.FindControl<MobileShellView>("StreamView");
         var notice = shell?.FindControl<TextBlock>("RateNoticeText");
         var plot = shell?.FindControl<LivePlot>("Plot");
-        var recBadge = shell?.FindControl<Border>("RecBadge");
+        var recRow = shell?.FindControl<StackPanel>("RecRow");
         var status = shell?.GetVisualDescendants().OfType<TextBlock>().FirstOrDefault(t => t.Classes.Contains("status"));
         var redrawPlot = typeof(MobileShellView).GetMethod("RedrawPlot", BindingFlags.Instance | BindingFlags.NonPublic);
-        if (shell?.DataContext is not MobileShellViewModel vm || notice is null || plot is null || recBadge is null
+        if (shell?.DataContext is not MobileShellViewModel vm || notice is null || plot is null || recRow is null
             || status is null || redrawPlot is null)
         {
             _failed = true;
             Console.WriteLine("[FAIL] rate-notice-while-streaming: no StreamView view model, RateNoticeText, Plot, " +
-                              "RecBadge, status line or MobileShellView.RedrawPlot");
+                              "RecRow, status line or MobileShellView.RedrawPlot");
             return;
         }
 
@@ -1034,14 +1038,26 @@ internal static partial class AvaloniaCapture
             var buttons = shell.GetVisualDescendants().OfType<Button>().ToList();
             var stop = buttons.FirstOrDefault(b => b.Classes.Contains("streamToggle"));
             var disconnect = buttons.FirstOrDefault(b => AutomationProperties.GetName(b) == "Disconnect");
-            foreach (var (width, height, textScale) in new[]
+            var rec = buttons.FirstOrDefault(b => b.Classes.Contains("recToggle"));
+            var outcomePill = buttons.FirstOrDefault(b => b.Classes.Contains("outcomePill"));
+            foreach (var (width, height, textScale, scrolls) in new[]
                      {
-                         (640, 330, 1.0), (642, 334, 1.0), (820, 360, 1.0), (874, 402, 1.0), (384, 800, 1.0),
-                         (640, 368, 1.3), (820, 360, 1.3), (874, 402, 1.3), (384, 800, 1.3),
+                         (640, 330, 1.0, false), (642, 334, 1.0, false), (820, 360, 1.0, false),
+                         (874, 402, 1.0, false), (384, 800, 1.0, false),
+                         (640, 368, 1.3, false), (820, 360, 1.3, false), (874, 402, 1.3, false),
+                         (384, 800, 1.3, false),
+                         // Narrow phones at 1.3x text, where REC with its elapsed time covered the
+                         // sample count (review of PR #1156). At 320x640 the portrait shell is
+                         // taller than the screen with or without a recording, and its ScrollViewer
+                         // scrolls to REC and the status line: there they must be in the shell, not
+                         // above its fold.
+                         (320, 640, 1.3, true), (360, 800, 1.3, false),
                      })
+            foreach (var state in StreamingRecordStates)
             {
                 FontScale.Apply(resources, textScale);
                 Resize(host, width, height);
+                state.Apply(vm);
                 Pump();
                 redrawPlot.Invoke(shell, [true]);
                 // Rendering the plot is what measures its trace area (LivePlot.TracesHeight).
@@ -1052,12 +1068,17 @@ internal static partial class AvaloniaCapture
                     frame.Render(plot);
                 }
                 var report = new List<string>();
+                if (scrolls) { report.Add("shell scrolls"); }
+                var bottom = scrolls ? double.PositiveInfinity : height;
                 var allOnScreen = true;
-                foreach (var (name, control) in new (string, Control?)[] { ("notice", notice), ("Stop", stop), ("DISCONNECT", disconnect) })
+                var controls = new List<(string, Control?)> { ("notice", notice), ("Stop", stop), ("DISCONNECT", disconnect), ("REC", rec) };
+                // During a landscape stream the recording result is the pill beside REC (#1144 review).
+                if (width > height && state.HasOutcome) { controls.Add(("result pill", outcomePill)); }
+                foreach (var (name, control) in controls)
                 {
                     var top = control?.TranslatePoint(default, host)?.Y ?? double.NaN;
                     var onScreen = control is { IsEffectivelyVisible: true } && control.Bounds.Height > 0
-                                   && top >= 0 && top + control.Bounds.Height <= height;
+                                   && top >= 0 && top + control.Bounds.Height <= bottom;
                     allOnScreen &= onScreen;
                     report.Add($"{name} {(onScreen ? "on screen" : "NOT on screen")} " +
                                $"(visible={control?.IsEffectivelyVisible}, top={top.ToString("0.#", CultureInfo.InvariantCulture)})");
@@ -1079,29 +1100,47 @@ internal static partial class AvaloniaCapture
                                $"({notice.Bounds.Height.ToString("0.#", CultureInfo.InvariantCulture)} px), " +
                                $"\"{ratePart}\" {(rateShown ? "shown" : "TRIMMED")}");
                 }
-                // The no-data warning: in the plot's strip, clear of REC, in landscape; on the status
-                // line, and not in the plot, in portrait.
+                // The no-data warning: in the plot's strip, clear of the whole REC row (REC with its
+                // elapsed time, and the recording result in landscape, review of PR #1156), in
+                // landscape; on the status line, and not in the plot, in portrait.
                 if (width > height)
                 {
-                    var recLeft = recBadge.TranslatePoint(default, plot)?.X ?? double.NaN;
+                    var recLeft = recRow.TranslatePoint(default, plot)?.X ?? double.NaN;
                     var warningShown = plot.DrawnNotice == stallWarning && !status.IsEffectivelyVisible
                                        && 6 + plot.DrawnCaptionWidth <= recLeft;
                     allOnScreen &= warningShown;
-                    report.Add($"no-data warning {(warningShown ? "in the plot strip, clear of REC" : "NOT shown clear of REC")} " +
+                    report.Add($"no-data warning {(warningShown ? "in the plot strip, clear of the REC row" : "NOT shown clear of the REC row")} " +
                                $"(drawn={plot.DrawnNotice != null}, ends {(6 + plot.DrawnCaptionWidth).ToString("0.#", CultureInfo.InvariantCulture)}, " +
-                               $"REC at {recLeft.ToString("0.#", CultureInfo.InvariantCulture)})");
+                               $"REC row at {recLeft.ToString("0.#", CultureInfo.InvariantCulture)})");
                 }
                 else
                 {
                     var top = status.TranslatePoint(default, host)?.Y ?? double.NaN;
-                    var warningShown = plot.DrawnNotice is null && status.IsEffectivelyVisible && top + status.Bounds.Height <= height;
+                    var warningShown = plot.DrawnNotice is null && status.IsEffectivelyVisible && top + status.Bounds.Height <= bottom;
                     allOnScreen &= warningShown;
                     report.Add($"no-data warning {(warningShown ? "on the status line only" : "NOT on the status line alone")} " +
                                $"(in plot={plot.DrawnNotice != null}, status top={top.ToString("0.#", CultureInfo.InvariantCulture)})");
                 }
+                // With no warning, the sample count is in the strip, and it must end before the REC
+                // row too: REC with its elapsed time covered it at 1.3x text (review of PR #1156).
+                vm.StallWarning = "";
+                redrawPlot.Invoke(shell, [true]);
+                if (plot.Bounds.Width >= 1 && plot.Bounds.Height >= 1)
+                {
+                    using var frame = new RenderTargetBitmap(
+                        new PixelSize((int)plot.Bounds.Width, (int)plot.Bounds.Height));
+                    frame.Render(plot);
+                }
+                var rowLeft = recRow.TranslatePoint(default, plot)?.X ?? double.NaN;
+                var countClear = plot.DrawnNotice is null && 6 + plot.DrawnCaptionWidth <= rowLeft;
+                allOnScreen &= countClear;
+                report.Add($"sample count {(countClear ? "clear of the REC row" : "NOT clear of the REC row")} " +
+                           $"(ends {(6 + plot.DrawnCaptionWidth).ToString("0.#", CultureInfo.InvariantCulture)}, " +
+                           $"REC row at {rowLeft.ToString("0.#", CultureInfo.InvariantCulture)})");
+                vm.StallWarning = stallWarning;
                 if (!allOnScreen) { _failed = true; }
                 Console.WriteLine($"[{(allOnScreen ? "OK" : "FAIL")}]{(allOnScreen ? "  " : "")} rate-notice-while-streaming " +
-                                  $"{width}x{height} @{textScale.ToString("0.0", CultureInfo.InvariantCulture)}x: " +
+                                  $"{width}x{height} @{textScale.ToString("0.0", CultureInfo.InvariantCulture)}x {state.Name}: " +
                                   string.Join(", ", report));
             }
         }
@@ -1112,6 +1151,7 @@ internal static partial class AvaloniaCapture
                 if (value is null) { resources.Remove(key); } else { resources[key] = value; }
             }
             // Recording off first, so the stream's end does not close a recording that never opened.
+            StreamingRecordStates[^1].Apply(vm);
             vm.Series.Clear();
             vm.RateNotice = "";
             vm.StallWarning = "";
@@ -1125,6 +1165,35 @@ internal static partial class AvaloniaCapture
             Pump();
         }
     }
+
+    /// <summary>
+    /// The recording states that a stream can show (#1144): a recording, and after REC ends one
+    /// while the stream continues, the result banner while it saves, once saved, and a failed REC.
+    /// The last one puts the shell back to no recording and no result.
+    /// </summary>
+    private sealed record StreamingRecordState(string Name, bool Recording, bool Saving, bool Saved, string Outcome)
+    {
+        public bool HasOutcome => Outcome.Length > 0;
+
+        public void Apply(MobileShellViewModel vm)
+        {
+            vm.IsRecording = Recording;
+            vm.IsSavingRecording = Saving;
+            vm.RecordingSaved = Saved;
+            vm.RecordingOutcome = Outcome;
+        }
+    }
+
+    private static readonly StreamingRecordState[] StreamingRecordStates =
+    [
+        new("recording", Recording: true, Saving: false, Saved: false, ""),
+        new("saving", Recording: false, Saving: true, Saved: false, "Saving the recording…"),
+        new("saved", Recording: false, Saving: false, Saved: true,
+            $"Session 12 saved: {1_234_567:N0} samples. To see it, open Logged Data, IN THIS APP."),
+        new("REC failed", Recording: false, Saving: false, Saved: false,
+            "Recording could not start: the app could not write to its logged-data database. Free some storage space and try again. The stream continues."),
+        new("no recording", Recording: false, Saving: false, Saved: false, ""),
+    ];
 
     // The unconstrained size of text in the font of the given TextBlock.
     private static Size Measure(TextBlock like, string text)

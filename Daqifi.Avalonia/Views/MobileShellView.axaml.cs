@@ -142,7 +142,9 @@ public partial class MobileShellView : UserControl
         // The no-data warning (#1152) in the plot's bottom strip, in landscape only: there the
         // status line, which says it in portrait, is hidden while streaming (reviews of PR #1162).
         Plot.Notice = Classes.Contains("wide") ? viewModel.StallWarning : null;
-        Plot.CaptionEndInset = RecBadge.IsVisible ? RecBadge.Bounds.Width + RecBadge.Margin.Right + 8 : 0;
+        // The whole REC row: REC with its elapsed time, and the recording result beside it while a
+        // landscape stream shows one (#1144). Measuring REC alone let the warning run under the result.
+        Plot.CaptionEndInset = RecRow.Bounds.Width > 0 ? RecRow.Bounds.Width + RecRow.Margin.Right + 8 : 0;
         Plot.InvalidateVisual();
         // In the same tick as the plot, so the dot changes only in frames the plot draws anyway.
         PulseRecDot(viewModel.ShowRecordingIndicator);
