@@ -2363,6 +2363,12 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         RecordingSaved = result.IsSaved;
         RecordingOutcome = result switch
         {
+            // REC ended the recording and the stream continues (#1144): the portrait banner then
+            // has two lines, and landscape a one-line pill. The long text below was cut there, and
+            // the cut removed where the session is (#1194). This text is whole in two lines on a
+            // 320 dp phone at 1.3x text; with the sample count it was not. A tap opens Logged Data.
+            { IsSaved: true } when IsStreaming =>
+                $"{result.SessionName} saved. Open Logged Data.",
             { IsSaved: true } =>
                 $"{result.SessionName} saved: {result.CommittedSamples:N0} samples. To see it, open Logged Data, IN THIS APP.",
             // Short while the stream runs: the banner has two lines then, and the next step was cut

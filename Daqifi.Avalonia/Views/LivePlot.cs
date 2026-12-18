@@ -210,6 +210,13 @@ public sealed class LivePlot : Control
     /// </summary>
     public double TracesHeight { get; private set; }
 
+    /// <summary>
+    /// The height that the legend, the axes and the bottom strip took in the last render: the
+    /// control's height less <see cref="TracesHeight"/>. It does not change with the control's
+    /// height while traces are drawn. The phone shell keeps it out of the plot's floor (#1194).
+    /// </summary>
+    public double ChromeHeight { get; private set; }
+
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
@@ -367,6 +374,7 @@ public sealed class LivePlot : Control
         var plotBottom = Math.Max(plotTop, h - captionHeight - timeLabelHeight);
         var plotHeight = plotBottom - plotTop;
         TracesHeight = plotHeight;
+        ChromeHeight = h - plotHeight;
 
         // Samples acquired — every sample the device has delivered, not the subset this control
         // drew (see the SampleCount remarks, and #120). "acquired" is spelled out because the trace
