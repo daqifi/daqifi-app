@@ -139,9 +139,14 @@
          high; the "Hide all" row and 6 rows of 44 need 308, so 16 channels took a fourth column,
          and AI15 showed cut at the edge of the column. With 40, 7 rows need 280: 16 channels fit
          in 3 columns, with 27 dp to spare. A 40 dp target is more than the 24 dp minimum of
-         WCAG 2.2 (2.5.8). Portrait keeps 44. After the chip style above, so that it wins. -->
+         WCAG 2.2 (2.5.8). The chips also have 4 dp at each side, not 8, so 3 columns of chips
+         with the 24 dp dash swatches (#1178) fit in the A16's 220 dp column. Portrait keeps 44 and
+         8. After the chip styles above, so that these win. -->
     <Style Selector="mobile|LoggedSessionsMobileView.wide Button.legendChip, mobile|LoggedSessionsMobileView.wide Button.legendAll">
       <Setter Property="MinHeight" Value="40"/>
+    </Style>
+    <Style Selector="mobile|LoggedSessionsMobileView.wide Button.legendChip Border.chip, mobile|LoggedSessionsMobileView.wide Button.legendAll Border.chip">
+      <Setter Property="Padding" Value="4,0"/>
     </Style>
   </UserControl.Styles>
 

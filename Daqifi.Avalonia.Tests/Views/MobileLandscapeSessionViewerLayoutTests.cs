@@ -121,6 +121,24 @@ public class MobileLandscapeSessionViewerLayoutTests
     }
 
     /// <summary>
+    /// Review of #1207: with the 24 dp dash swatches of #1178, 3 columns of chips were 237 dp, more
+    /// than the A16's 220 dp column. In landscape a chip has 4 dp at each side, not 8. The
+    /// capture harness checks the drawn width.
+    /// </summary>
+    [Fact]
+    public void A_wide_legend_chip_has_less_side_padding()
+    {
+        var root = Root();
+        const string chip = "Button.legendChip Border.chip, Button.legendAll Border.chip";
+        var wide = $"{Wide}Button.legendChip Border.chip, {Wide}Button.legendAll Border.chip";
+
+        Assert.Equal("8,0", Setter(root, chip, "Padding"));
+        Assert.Equal("4,0", Setter(root, wide, "Padding"));
+        var selectors = root.Descendants(Avalonia + "Style").Select(e => (string?)e.Attribute("Selector")).ToList();
+        Assert.True(selectors.IndexOf(chip) < selectors.IndexOf(wide));
+    }
+
+    /// <summary>
     /// #1201: the title is one line in landscape; a long name ends in an ellipsis. It wrapped to
     /// two lines next to the buttons.
     /// </summary>
