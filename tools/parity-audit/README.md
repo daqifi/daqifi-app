@@ -339,6 +339,7 @@ desktop and mobile phases, and captures one PNG per seeded state:
 | `dialog-connect-wifi-scanning` | the empty state every open of the connect dialog starts in |
 | `dialog-connect-usb-idle` | USB tab with one discovered device, no error |
 | `dialog-connect-usb-error` | the same, plus `SerialConnectError` (#207/#209) |
+| `dialog-connect-usb-nothing` | USB tab still scanning after a pass found nothing, with the help text (#1118) |
 | `dialog-connect-manual-usb-error` | Manual USB tab with `ManualPortError` |
 | `dialog-export-configure` | the export dialog's configuration form |
 | `dialog-export-failed` | its result state with `ExportSucceeded` false |
@@ -563,6 +564,13 @@ captures once and verifies against the one for the current host, failing on a ch
 screen, a missing one, and one the baseline does not list (`shasum -c` only checks the
 names it was given, so the extra-file direction is checked separately).
 
+`desktop-2-loggeddata` and `desktop-min-2-loggeddata` were re-recorded 2026-12-18 (macOS, Apple
+silicon, .NET SDK 10.0.303) for #1195. The status-bar import button reads `IMPORT FILE`, not
+`IMPORT SD LOG`, because it also imports a CSV export of this app. The empty state ends `or import an
+SD card log or a CSV export.` The hashes are from run 1 of the PR's own CI `--determinism` artifact,
+where all five runs agreed on all forty screens, and a local capture gave the same two hashes. The
+other thirty-eight hashes did not move.
+
 Twenty-three screens were re-recorded 2026-12-17 (macOS 26.5, Apple silicon, .NET SDK
 10.0.303) for #1121: all eighteen `desktop-*` screens and the five `devicelogs-*` screens. The
 top bar has no DEBUG toggle now, so it reads SETTINGS, HELP and the bell. Debug mode is the
@@ -596,6 +604,13 @@ opaque `Surface`, so the form no longer shows through it, and the text reads `In
 firmware. This can take a few minutes.` and `42%`. Three `--determinism` runs agreed on all
 forty screens. The hashes are from run 1. The other thirty-eight hashes were
 unchanged from `a29e4b83`.
+
+`dialog-connect-usb-nothing` was recorded 2026-12-17 (macOS 26.5, Apple silicon, .NET SDK
+10.0.303) for #1118. Three `--determinism` runs agreed on all forty-one screens. The hash is
+from run 1. The other forty hashes were unchanged from `a06e4388`. After the merge of `main` at
+`a29e4b83` (with #1126), and again after the merge of `main` at `62744fd6` (with #1130,
+#1135, #1156, #1157 and #1169), three `--determinism` runs agreed on all forty-one screens,
+every hash matched the manifest, and this hash did not move.
 
 The two mobile Logged Data screens, both desktop Logged Data sizes and the five desktop
 `devicelogs-*` captures were re-recorded 2026-12-12 (macOS 26.5, Apple silicon, .NET SDK

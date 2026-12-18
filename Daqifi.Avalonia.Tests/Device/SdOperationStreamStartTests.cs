@@ -21,8 +21,9 @@ public sealed class SdOperationStreamStartTests
         Action start = mode == DeviceMode.StreamToApp ? device.InitializeStreaming : device.StartSdCardLogging;
         device.OnFirstRequest = () =>
         {
-            var refusal = Assert.Throws<InvalidOperationException>(start);
-            Assert.Contains("SD card", refusal.Message);
+            // A typed refusal, so the phone keeps its wait-and-retry words (review of PR #1191).
+            var refusal = Assert.Throws<CaptureStartBlockedException>(start);
+            Assert.Equal("Wait for the SD card operation to finish, then try again.", refusal.Message);
         };
 
         Assert.Throws<DeviceNotConnectedException>(device.RefreshSdCardFiles);

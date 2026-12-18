@@ -564,7 +564,7 @@
                     <DataGridTemplateColumn Header="NAME" Width="*" MinWidth="160">
                         <DataGridTemplateColumn.CellTemplate>
                             <DataTemplate>
-                                <TextBlock Text="{Binding FileName}"
+                                <TextBlock Text="{Binding DisplayName}"
                                            AutomationProperties.AutomationId="SdCardFileNameText"
                                            FontFamily="Consolas"
                                            FontSize="13"

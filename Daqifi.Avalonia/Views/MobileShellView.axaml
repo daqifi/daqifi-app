@@ -239,6 +239,18 @@
 		</Style>
 		<Style Selector="TextBlock.status">
 			<Setter Property="Grid.Row" Value="2"/>
+			<Setter Property="Foreground" Value="{DynamicResource TextSecondary}"/>
+		</Style>
+		<!-- The no-data warning (#1152) is amber in portrait too, as in the landscape plot strip and
+		     on the desktop (#1183). While streaming, the status keeps the height of two lines, which
+		     hold the warning on a 320 dp phone at 1.3x text, so the plot card above does not get
+		     shorter when the warning shows and taller when it clears. In a style, not on the
+		     TextBlock: a local Foreground would beat the amber setter. -->
+		<Style Selector="TextBlock.status.stallWarning">
+			<Setter Property="Foreground" Value="{DynamicResource StatusAmber}"/>
+		</Style>
+		<Style Selector="TextBlock.status.streaming">
+			<Setter Property="MinHeight" Value="{DynamicResource MinHeightStatusStreaming}"/>
 		</Style>
 		<Style Selector="views|MobileShellView.short TextBlock.status.noDevice">
 			<Setter Property="Grid.Row" Value="0"/>
@@ -686,12 +698,21 @@
 					</StackPanel>
 				</Button>
 				</StackPanel>
-				<!-- The footer is hidden in landscape. Keep the wait visible over the empty plot. -->
+				<!-- The footer is hidden in landscape. Keep the wait visible over the empty plot. The
+				     no-data warning shows under it in amber when the wait is long: the status line is
+				     hidden while the recording waits (review of PR #1191). -->
 				<Border IsVisible="{Binding IsWaitingForFirstSample}"
 				        Background="{DynamicResource SurfaceRaised}" CornerRadius="12">
-					<TextBlock Text="Waiting for the first sample…" TextWrapping="Wrap" TextAlignment="Center"
-					           Foreground="{DynamicResource TextPrimary}" FontSize="{DynamicResource FontSizeBody}"
-					           HorizontalAlignment="Center" VerticalAlignment="Center" />
+					<StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8" Margin="16,0">
+						<TextBlock Text="Waiting for the first sample…" TextWrapping="Wrap" TextAlignment="Center"
+						           Foreground="{DynamicResource TextPrimary}" FontSize="{DynamicResource FontSizeBody}"
+						           HorizontalAlignment="Center" />
+						<TextBlock Classes="waitingStallWarning" Text="{Binding StallWarning}"
+						           IsVisible="{Binding StallWarning, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+						           TextWrapping="Wrap" TextAlignment="Center"
+						           Foreground="{DynamicResource StatusAmber}" FontSize="{DynamicResource FontSizeLabel}"
+						           HorizontalAlignment="Center" />
+					</StackPanel>
 				</Border>
 				<Border IsVisible="{Binding !IsStreaming}"
 				        Background="{DynamicResource SurfaceRaised}"
@@ -791,10 +812,11 @@
 				<!-- Under the IP row on tall screens (#783), next to Scan on short screens (#1049). -->
 				<TextBlock Text="{Binding Status}"
 				           Classes="status" Classes.noDevice="{Binding !IsConnected}"
+				           Classes.streaming="{Binding IsStreaming}"
+				           Classes.stallWarning="{Binding StatusIsStallWarning}"
 				           TextWrapping="Wrap" LineHeight="{DynamicResource LineHeightLabel}"
 				           FontSize="{DynamicResource FontSizeLabel}"
-				           IsVisible="{Binding !IsWaitingForFirstSample}"
-				           Foreground="{DynamicResource TextSecondary}" />
+				           IsVisible="{Binding !IsWaitingForFirstSample}" />
 
 				<!-- Experimental USB (OTG) connect — shown only on Android (a
 				     USB-host connector is registered). Connects the attached DAQiFi

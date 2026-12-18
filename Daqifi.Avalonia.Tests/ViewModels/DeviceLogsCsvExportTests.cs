@@ -81,6 +81,35 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
     }
 
     /// <summary>
+    /// #1085: a log in a bucket folder. The download asks for its device path, the picker suggests a
+    /// local name made from the file name alone, and the notice names the log as the row shows it.
+    /// </summary>
+    [Fact]
+    public async Task A_bucket_log_is_downloaded_by_its_path_and_named_by_its_file_name()
+    {
+        var device = Usb(relativePath: "P001/" + TheFile);
+        var requested = new List<string>();
+        var download = device.OnDownload!;
+        device.OnDownload = (name, ct) =>
+        {
+            requested.Add(name);
+            return download(name, ct);
+        };
+        var vm = await OpenPane();
+        var destination = Path.Combine(_directory, "picked.csv");
+        File.WriteAllText(destination, string.Empty);
+        vm.PickCsvFile = name => Pick(name, destination);
+        vm.LocalPathOf = _ => null;
+
+        await vm.ExportFileToCsvCommand.ExecuteAsync(vm.DeviceFiles.Single());
+
+        Assert.Equal(["P001/" + TheFile], requested);
+        Assert.Equal(["log_20261207_101500"], _picked);
+        Assert.StartsWith($"Exported {TheFile} (P001) to picked.csv — 12 samples from 1 channel.", vm.ImportOutcomeMessage);
+        Assert.Equal(13, File.ReadLines(destination).Count(line => line.Length > 0));
+    }
+
+    /// <summary>
     /// On the desktop the CSV replaces a picked file only once it is complete, by the exporter's
     /// rename (#236), never through the picked file's stream, which truncates the file before the
     /// first byte and lost it when a later write failed (review of PR #939). The stream here fails
@@ -320,11 +349,11 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
         }
     }
 
-    private RecordingStreamingDevice Usb(ConnectionType connectionType = ConnectionType.Usb)
+    private RecordingStreamingDevice Usb(ConnectionType connectionType = ConnectionType.Usb, string? relativePath = null)
     {
         var device = new RecordingStreamingDevice(Serial, connectionType)
         {
-            SdCardFiles = [new SdCardFile { FileName = TheFile }],
+            SdCardFiles = [new SdCardFile { FileName = TheFile, RelativePath = relativePath ?? TheFile }],
             SdCardConfiguration = new SdCardDeviceConfiguration
             {
                 AnalogPortCount = 16,

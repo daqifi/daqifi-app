@@ -273,7 +273,8 @@ public class DeviceLogsViewBindingTests
     [InlineData("SdCardStatusText", "Text", "{Binding SdCardStatusLine}")]
     [InlineData("SdCardStatusText", "Classes.sdError", "{Binding HasSdCardError}")]
     [InlineData("SdCardFileList", "ItemsSource", "{Binding DeviceFiles}")]
-    [InlineData("SdCardFileNameText", "Text", "{Binding FileName}")]
+    // #1085: the name with its bucket folder, so two files of one name in two folders differ.
+    [InlineData("SdCardFileNameText", "Text", "{Binding DisplayName}")]
     [InlineData("ImportSdCardFileButton", "CommandParameter", "{Binding}")]
     [InlineData("ImportSdCardFileButton", "Command", "{Binding $parent[DataGrid].DataContext.ImportFileCommand}")]
     // #334: the row's CSV button, in the IMPORT button's scopes.

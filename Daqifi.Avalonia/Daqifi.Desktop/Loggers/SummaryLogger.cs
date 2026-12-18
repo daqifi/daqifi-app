@@ -65,6 +65,44 @@ public partial class SummaryLogger : ObservableObject, ILogger
     /// display cadence: the measurement window itself runs until <see cref="Reset"/>.
     /// </summary>
     private const int DEFAULT_REFRESH_INTERVAL_MESSAGES = 1000;
+
+    /// <summary>
+    /// The longest time between refreshes while messages arrive (#1182). At the default 1000
+    /// messages, a 100 Hz stream refreshed every 10 s and a 10 Hz stream every 100 s.
+    /// </summary>
+    internal static readonly TimeSpan MaximumRefreshInterval = TimeSpan.FromSeconds(1);
+
+    /// <summary>
+    /// How long a device must stream before its rates and latencies show (#1182). One frame gives
+    /// no interval, so its rate is 0, and its one latency is the minimum, the mean and the maximum.
+    /// </summary>
+    internal static readonly TimeSpan MeasuringTime = TimeSpan.FromSeconds(1);
+
+    /// <summary>
+    /// How early a message can come and still count as one <see cref="MaximumRefreshInterval"/> or
+    /// one <see cref="MeasuringTime"/> later. At 1 Hz the messages came a few ms less than 1 s
+    /// apart, so a strict test skipped every second one: the figures refreshed every 2 s, and the
+    /// first one came after 2.4 s (#1182, measured on a Nyquist).
+    /// </summary>
+    internal static readonly TimeSpan TimingTolerance = TimeSpan.FromMilliseconds(50);
+
+    /// <summary>
+    /// The format of a rate or a latency: three decimals, as "Gap interval (s)". The raw double
+    /// showed as "400.38524558175664".
+    /// </summary>
+    internal const string FigureFormat = "F3";
+
+    /// <summary>What a figure shows while its device is still measuring.</summary>
+    internal const string MeasuringText = "Measuring…";
+
+    /// <summary>What a latency cell shows while its device is still measuring.</summary>
+    internal const string NoFigureText = "—";
+
+    /// <summary>
+    /// What a latency cell shows for a latency below zero (#1182). A sample cannot arrive before it
+    /// was taken: below zero means that the device clock is ahead of the host clock.
+    /// </summary>
+    internal const string BelowZeroLatencyText = "< 0";
     #endregion
 
     #region Nested Types
@@ -79,9 +117,15 @@ public partial class SummaryLogger : ObservableObject, ILogger
     public sealed class DeviceSummary
     {
         internal DeviceSummary(
-            string name, string serialNumber, CoreStatisticsSnapshot snapshot, string statuses, LiveLosses losses = default)
+            string name,
+            string serialNumber,
+            CoreStatisticsSnapshot snapshot,
+            string statuses,
+            LiveLosses losses = default,
+            bool isMeasuring = false)
         {
             Name = name;
+            IsMeasuring = isMeasuring;
             SerialNumber = serialNumber;
             Snapshot = snapshot;
             StatusList = statuses;
@@ -137,6 +181,27 @@ public partial class SummaryLogger : ObservableObject, ILogger
         /// added up the per-channel rates itself.
         /// </remarks>
         public double SampleRate => Snapshot.MeasuredSampleRateHz;
+
+        /// <summary>
+        /// True until this device has streamed for <see cref="MeasuringTime"/> (#1182). Until then
+        /// the rates and latencies are not figures yet: the first frame alone read "0" samples/s and
+        /// a latency below zero.
+        /// </summary>
+        public bool IsMeasuring { get; }
+
+        /// <summary>The Total Samples/s cell: <see cref="SampleRate"/>, or "Measuring…".</summary>
+        public string SampleRateText => IsMeasuring
+            ? MeasuringText
+            : SampleRate.ToString(FigureFormat, CultureInfo.CurrentCulture);
+
+        /// <summary>The Min latency cell, in ms. See <see cref="FormatLatency"/>.</summary>
+        public string MinimumLatencyText => FormatLatency(Snapshot.MinimumLatency, IsMeasuring);
+
+        /// <summary>The Avg latency cell, in ms. See <see cref="FormatLatency"/>.</summary>
+        public string MeanLatencyText => FormatLatency(Snapshot.MeanLatency, IsMeasuring);
+
+        /// <summary>The Max latency cell, in ms. See <see cref="FormatLatency"/>.</summary>
+        public string MaximumLatencyText => FormatLatency(Snapshot.MaximumLatency, IsMeasuring);
 
         /// <summary>
         /// The distinct status codes this device reported in the current window, or "-" if none.
@@ -202,6 +267,13 @@ public partial class SummaryLogger : ObservableObject, ILogger
 
         /// <summary>The device's name for the section header: the latest one it reported.</summary>
         internal string DisplayName = string.Empty;
+
+        /// <summary>
+        /// The clock timestamps of the first and the latest device message in the window. The
+        /// device is measuring until they are <see cref="MeasuringTime"/> apart (#1182).
+        /// </summary>
+        internal long? FirstMessageAt;
+        internal long LastMessageAt;
     }
     #endregion
 
@@ -239,6 +311,9 @@ public partial class SummaryLogger : ObservableObject, ILogger
     /// </summary>
     private int _messagesSinceRefresh;
 
+    /// <summary>The clock timestamp of the last publish from a device message (#1182).</summary>
+    private long _lastRefreshAt;
+
     [ObservableProperty]
     private int _sampleSize = DEFAULT_REFRESH_INTERVAL_MESSAGES;
 
@@ -249,6 +324,11 @@ public partial class SummaryLogger : ObservableObject, ILogger
     #endregion
 
     #region Properties
+    /// <summary>
+    /// The clock that times the refresh and the measuring time. A test replaces it.
+    /// </summary>
+    internal TimeProvider Clock { get; init; } = TimeProvider.System;
+
     /// <summary>
     /// One section per reporting device, each carrying its own totals and channel rows.
     /// </summary>
@@ -329,7 +409,8 @@ public partial class SummaryLogger : ObservableObject, ILogger
 
     /// <summary>
     /// Consumes a device message: records its status code against its device and, every
-    /// <see cref="SampleSize"/> messages, republishes the reading the flyout is bound to.
+    /// <see cref="SampleSize"/> messages or <see cref="MaximumRefreshInterval"/>, whichever comes
+    /// first, republishes the reading the flyout is bound to.
     /// </summary>
     // @port: Daqifi.Desktop.Logger.SummaryLogger.Log
     public void Log(DeviceMessage dataSample)
@@ -350,6 +431,10 @@ public partial class SummaryLogger : ObservableObject, ILogger
             state.Statuses.Add(dataSample.DeviceStatus);
             state.Losses = state.Losses.Add(dataSample);
 
+            var now = Clock.GetTimestamp();
+            state.FirstMessageAt ??= now;
+            state.LastMessageAt = now;
+
             // SampleSize is live-editable from the flyout and can drop below the count already
             // accumulated, so this compares with >= rather than == — an equality test would sail
             // past the new threshold and stop refreshing until the counter wrapped all the way
@@ -359,12 +444,18 @@ public partial class SummaryLogger : ObservableObject, ILogger
             // says no device reports while one streams: at the default 1000 messages that is ten
             // seconds at 100 Hz, and over sixteen minutes at 1 Hz. The device message ends its
             // frame, so the frame's samples are already recorded and the first section has figures.
-            if (++_messagesSinceRefresh < Math.Max(1, SampleSize) && _summaries.Count > 0)
+            //
+            // A refresh also comes at least once a second (#1182). Otherwise a slow stream kept the
+            // first reading, which says "Measuring…", for minutes: 100 s at 10 Hz.
+            if (++_messagesSinceRefresh < Math.Max(1, SampleSize)
+                && _summaries.Count > 0
+                && !HasElapsed(Clock.GetElapsedTime(_lastRefreshAt, now), MaximumRefreshInterval))
             {
                 return;
             }
 
             _messagesSinceRefresh = 0;
+            _lastRefreshAt = now;
         }
 
         PublishSnapshot();
@@ -487,7 +578,8 @@ public partial class SummaryLogger : ObservableObject, ILogger
                     state.SerialNumber,
                     state.Statistics.Snapshot(),
                     FormatStatuses(state.Statuses),
-                    state.Losses));
+                    state.Losses,
+                    StillMeasuring(state)));
             }
 
             // Stable order so the sections do not shuffle between refreshes. Two devices can share
@@ -516,6 +608,38 @@ public partial class SummaryLogger : ObservableObject, ILogger
             ? "-"
             : string.Join(", ", statuses.Select(status => status.ToString(CultureInfo.CurrentCulture)));
     }
+
+    /// <summary>
+    /// A latency cell, in ms (#1182): "—" while the device is measuring, and "&lt; 0" for a
+    /// latency below zero.
+    /// </summary>
+    /// <remarks>
+    /// Core measures latency as host arrival time minus the device timestamp, and allows a value
+    /// below zero when the device clock is ahead of the host clock. A negative number of
+    /// milliseconds looked like a defect in the measurement, so the cell says what it means.
+    /// </remarks>
+    internal static string FormatLatency(TimeSpan latency, bool isMeasuring)
+    {
+        if (isMeasuring)
+        {
+            return NoFigureText;
+        }
+
+        return latency < TimeSpan.Zero
+            ? BelowZeroLatencyText
+            : latency.TotalMilliseconds.ToString(FigureFormat, CultureInfo.CurrentCulture);
+    }
+
+    /// <summary>
+    /// True until the device's first and latest device messages are <see cref="MeasuringTime"/>
+    /// apart. Must be called under <see cref="_gate"/>.
+    /// </summary>
+    private bool StillMeasuring(DeviceState state) =>
+        state.FirstMessageAt is not { } first
+        || !HasElapsed(Clock.GetElapsedTime(first, state.LastMessageAt), MeasuringTime);
+
+    /// <summary>True when <paramref name="elapsed"/> is <paramref name="period"/>, less <see cref="TimingTolerance"/>, or more.</summary>
+    private static bool HasElapsed(TimeSpan elapsed, TimeSpan period) => elapsed >= period - TimingTolerance;
 
     /// <summary>
     /// Discards everything accumulated so far and begins a new measurement window.

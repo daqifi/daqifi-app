@@ -294,6 +294,39 @@ public sealed class DatabaseLoggerVisibleRangeStatsTests : IDisposable
         Assert.StartsWith(expected, ((LineSeries)ai0).TrackerFormatString);
     }
 
+    /// <summary>
+    /// #1178: the phone viewer drew same-colour traces all solid. It now gives them the dash
+    /// patterns of the desktop Logged Data plot (#1090), across two devices too, and each chip
+    /// shows the pattern of its own trace. Every seeded sample has the same colour.
+    /// </summary>
+    [Fact]
+    public void Mobile_viewer_dashes_same_colour_traces_as_the_desktop_does()
+    {
+        SeedSession();
+        SeedSamples("AI0", count: 10, value: i => i);
+        SeedSamples("AI1", count: 10, value: i => i);
+        SeedSamples("AI0", count: 10, value: i => i, serial: "SERIAL-B");
+
+        var repo = new SessionDataRepository(TestDatabase.Contexts(DatabasePath), new RecordingAppLogger());
+        var viewer = new Daqifi.Avalonia.Views.Mobile.LoggedSessionsMobileViewModel(
+            () => [], action => { action(); return Task.CompletedTask; });
+        var plot = viewer.BuildSessionPlot(repo, new LoggingSession(SessionId, "Session"), CancellationToken.None);
+        using var logger = Logger();
+        logger.DisplayLoggingSession(new LoggingSession(SessionId, "Session"));
+
+        Assert.NotNull(plot);
+        var phone = plot.Value.channels;
+        Assert.Equal(3, phone.Count);
+        Assert.Equal(3, phone.Select(c => string.Join(",", c.ActualSeries.Dashes ?? [])).Distinct().Count());
+        foreach (var chip in phone)
+        {
+            var desktop = logger.LegendItems.Single(i => i.DeviceSerialNo == chip.DeviceSerialNo && i.ChannelName == chip.ChannelName);
+            Assert.Equal(desktop.ActualSeries.Dashes, chip.ActualSeries.Dashes);
+            Assert.Equal(chip.ActualSeries.Dashes, chip.TraceDashes?.ToArray());
+        }
+        Assert.Null(phone.Single(c => c.DeviceSerialNo == "SERIAL-A" && c.ChannelName == "AI0").ActualSeries.Dashes);
+    }
+
     private static string AnalogTitle(DatabaseLogger logger) =>
         logger.PlotModel.Axes.Single(a => a.Key == PlotModelFactory.ANALOG_AXIS_KEY).Title;
 
