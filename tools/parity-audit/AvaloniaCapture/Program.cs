@@ -1246,6 +1246,89 @@ internal static partial class AvaloniaCapture
         return probe.DesiredSize;
     }
 
+    // ---- Mobile: a tap on a saved recording result opens Logged Data, IN THIS APP (#1194) ----
+    //
+    // During a stream the result has two lines in portrait and a one-line pill in landscape, so its
+    // text says "Open Logged Data." and a tap on it must do that. The tap crosses the shell and
+    // MobileMainView, which the test project does not build. This check shows a saved result in a
+    // stream at the A16 portrait and landscape sizes, with the Storage pane on DAQiFi SD CARD, taps
+    // the result, and checks that Logged Data shows IN THIS APP and that the result is closed. A
+    // result that is not saved (a failed REC) must not open Logged Data: the landscape pill closes
+    // it, and the portrait text is not a button. It saves no screen, and it puts the shell, the
+    // window size and the tab back as it found them.
+    private static void CheckSavedResultOpensLoggedData(MobileMainView mobile, Window host)
+    {
+        const string name = "saved-result-opens-logged-data";
+        var shell = mobile.FindControl<MobileShellView>("StreamView");
+        var secondary = mobile.FindControl<ContentControl>("SecondaryHost");
+        if (shell?.DataContext is not MobileShellViewModel vm || secondary is null)
+        {
+            _failed = true;
+            Console.WriteLine($"[FAIL] {name}: no StreamView view model or no SecondaryHost");
+            return;
+        }
+
+        var (savedWidth, savedHeight) = ((int)host.Width, (int)host.Height);
+        vm.IsConnected = true;
+        vm.IsStreaming = true;
+        try
+        {
+            foreach (var (width, height) in new[] { (384, 800), (874, 402) })
+            foreach (var state in StreamingRecordStates.Where(s => s.Name is "saved" or "REC failed"))
+            {
+                // From DAQiFi SD CARD, so the tap must also change the Storage pane's half.
+                if (secondary.Content is Daqifi.Avalonia.Views.Mobile.StorageMobileView before
+                    && before.FindControl<RadioButton>("DeviceLogsTab") is { } sdTab)
+                {
+                    sdTab.IsChecked = true;
+                    sdTab.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                }
+                if (!NavClick(mobile, "NavStream")) { return; }
+                Resize(host, width, height);
+                state.Apply(vm);
+                Pump();
+
+                var landscape = width > height;
+                var target = shell.GetVisualDescendants().OfType<Button>().FirstOrDefault(
+                    b => b.IsEffectivelyVisible && b.Classes.Contains(landscape ? "outcomePill" : "outcomeOpen"));
+                bool ok;
+                string result;
+                if (target is null)
+                {
+                    ok = false;
+                    result = "no visible result to tap";
+                }
+                else if (!landscape && !state.Saved)
+                {
+                    ok = !target.IsEffectivelyEnabled;
+                    result = $"text is {(ok ? "not a button" : "A BUTTON")}";
+                }
+                else
+                {
+                    target.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Pump();
+                    var storage = secondary.IsVisible ? secondary.Content as Daqifi.Avalonia.Views.Mobile.StorageMobileView : null;
+                    var appLogs = storage?.FindControl<Control>("AppLogsHost") is { IsVisible: true }
+                                  && storage.FindControl<RadioButton>("AppLogsTab") is { IsChecked: true };
+                    ok = !vm.HasRecordingOutcome && (state.Saved ? appLogs : !secondary.IsVisible);
+                    result = $"tap {(state.Saved ? "opens" : "does not open")} Logged Data: " +
+                             $"Logged Data shown={storage is not null}, IN THIS APP={appLogs}, " +
+                             $"result closed={!vm.HasRecordingOutcome}";
+                }
+                if (!ok) { _failed = true; }
+                Console.WriteLine($"[{(ok ? "OK" : "FAIL")}]{(ok ? "  " : "")} {name} {width}x{height} {state.Name}: {result}");
+            }
+        }
+        finally
+        {
+            StreamingRecordStates[^1].Apply(vm);
+            vm.IsStreaming = false;
+            vm.IsConnected = false;
+            NavClick(mobile, "NavStream");
+            Resize(host, savedWidth, savedHeight);
+        }
+    }
+
     // How many lines the text of the given TextBlock takes at its width with no line limit.
     private static int LineCount(TextBlock like)
     {
@@ -1350,13 +1433,13 @@ internal static partial class AvaloniaCapture
         {
             CheckRateRowFollowsTextSize(mobile, host);
             CheckRateNoticeShowsWhileStreaming(mobile, host);
+            CheckSavedResultOpensLoggedData(mobile, host);
         }
 
         // Last in the mobile phase: it leaves the Storage pane on DEVICE LOGS, and no mobile
         // screen is captured after it.
         CheckOffscreenPlot(mobile);
         CheckDeviceLogsConnectGoesToLiveGraph(mobile);
-        CheckSavedResultOpensLoggedData(mobile, host);
         CheckRecordingStoppedByCloseShowsOnReopen(mobile, host);
         // In its own window, with its own view-model: see ChannelSettingsInView.cs (#1022).
         CheckChannelSettingsInView();
@@ -1464,86 +1547,6 @@ internal static partial class AvaloniaCapture
         if (!onStream) { _failed = true; }
         Console.WriteLine($"[{(onStream ? "OK" : "FAIL")}]{(onStream ? "  " : "")} {name}: " +
                           $"Connect a device {(onStream ? "shows" : "did not show")} Live Graph");
-    }
-
-    // ---- Mobile: a tap on a saved recording result opens Logged Data, IN THIS APP (#1194) ----
-    //
-    // During a stream the result has two lines in portrait and a one-line pill in landscape, so its
-    // text says "Open Logged Data." and a tap on it must do that. The tap crosses the shell and
-    // MobileMainView, which the test project does not build. This check shows a saved result in a
-    // stream at the A16 portrait and landscape sizes, with the Storage pane on DAQiFi SD CARD (where
-    // the check before it leaves it), taps the result, and checks that Logged Data shows IN THIS APP
-    // and that the result is closed. A result that is not saved (a failed REC) must not open Logged
-    // Data: the landscape pill closes it, and the portrait text is not a button. It saves no screen.
-    private static void CheckSavedResultOpensLoggedData(MobileMainView mobile, Window host)
-    {
-        const string name = "saved-result-opens-logged-data";
-        var shell = mobile.FindControl<MobileShellView>("StreamView");
-        var secondary = mobile.FindControl<ContentControl>("SecondaryHost");
-        if (shell?.DataContext is not MobileShellViewModel vm || secondary is null)
-        {
-            _failed = true;
-            Console.WriteLine($"[FAIL] {name}: no StreamView view model or no SecondaryHost");
-            return;
-        }
-
-        vm.IsConnected = true;
-        vm.IsStreaming = true;
-        try
-        {
-            foreach (var (width, height) in new[] { (384, 800), (874, 402) })
-            foreach (var state in StreamingRecordStates.Where(s => s.Name is "saved" or "REC failed"))
-            {
-                // From DAQiFi SD CARD, so the tap must also change the Storage pane's half.
-                if (secondary.Content is Daqifi.Avalonia.Views.Mobile.StorageMobileView before
-                    && before.FindControl<RadioButton>("DeviceLogsTab") is { } sdTab)
-                {
-                    sdTab.IsChecked = true;
-                    sdTab.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                }
-                if (!NavClick(mobile, "NavStream")) { return; }
-                Resize(host, width, height);
-                state.Apply(vm);
-                Pump();
-
-                var landscape = width > height;
-                var target = shell.GetVisualDescendants().OfType<Button>().FirstOrDefault(
-                    b => b.IsEffectivelyVisible && b.Classes.Contains(landscape ? "outcomePill" : "outcomeOpen"));
-                bool ok;
-                string result;
-                if (target is null)
-                {
-                    ok = false;
-                    result = "no visible result to tap";
-                }
-                else if (!landscape && !state.Saved)
-                {
-                    ok = !target.IsEffectivelyEnabled;
-                    result = $"text is {(ok ? "not a button" : "A BUTTON")}";
-                }
-                else
-                {
-                    target.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                    Pump();
-                    var storage = secondary.IsVisible ? secondary.Content as Daqifi.Avalonia.Views.Mobile.StorageMobileView : null;
-                    var appLogs = storage?.FindControl<Control>("AppLogsHost") is { IsVisible: true }
-                                  && storage.FindControl<RadioButton>("AppLogsTab") is { IsChecked: true };
-                    ok = !vm.HasRecordingOutcome && (state.Saved ? appLogs : !secondary.IsVisible);
-                    result = $"tap {(state.Saved ? "opens" : "does not open")} Logged Data: " +
-                             $"Logged Data shown={storage is not null}, IN THIS APP={appLogs}, " +
-                             $"result closed={!vm.HasRecordingOutcome}";
-                }
-                if (!ok) { _failed = true; }
-                Console.WriteLine($"[{(ok ? "OK" : "FAIL")}]{(ok ? "  " : "")} {name} {width}x{height} {state.Name}: {result}");
-            }
-        }
-        finally
-        {
-            StreamingRecordStates[^1].Apply(vm);
-            vm.IsStreaming = false;
-            vm.IsConnected = false;
-            NavClick(mobile, "NavStream");
-        }
     }
 
     // ---- Mobile: closing the app while it records says so on the next open, on any tab (#1015) ----
