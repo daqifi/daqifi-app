@@ -78,6 +78,20 @@ public partial class SummaryLogger : ObservableObject, ILogger
     /// </summary>
     internal static readonly TimeSpan MeasuringTime = TimeSpan.FromSeconds(1);
 
+    /// <summary>
+    /// How early a message can come and still count as one <see cref="MaximumRefreshInterval"/> or
+    /// one <see cref="MeasuringTime"/> later. At 1 Hz the messages came a few ms less than 1 s
+    /// apart, so a strict test skipped every second one: the figures refreshed every 2 s, and the
+    /// first one came after 2.4 s (#1182, measured on a Nyquist).
+    /// </summary>
+    internal static readonly TimeSpan TimingTolerance = TimeSpan.FromMilliseconds(50);
+
+    /// <summary>
+    /// The format of a rate or a latency: three decimals, as "Gap interval (s)". The raw double
+    /// showed as "400.38524558175664".
+    /// </summary>
+    internal const string FigureFormat = "F3";
+
     /// <summary>What a figure shows while its device is still measuring.</summary>
     internal const string MeasuringText = "Measuring…";
 
@@ -178,7 +192,7 @@ public partial class SummaryLogger : ObservableObject, ILogger
         /// <summary>The Total Samples/s cell: <see cref="SampleRate"/>, or "Measuring…".</summary>
         public string SampleRateText => IsMeasuring
             ? MeasuringText
-            : SampleRate.ToString(CultureInfo.CurrentCulture);
+            : SampleRate.ToString(FigureFormat, CultureInfo.CurrentCulture);
 
         /// <summary>The Min latency cell, in ms. See <see cref="FormatLatency"/>.</summary>
         public string MinimumLatencyText => FormatLatency(Snapshot.MinimumLatency, IsMeasuring);
@@ -435,7 +449,7 @@ public partial class SummaryLogger : ObservableObject, ILogger
             // first reading, which says "Measuring…", for minutes: 100 s at 10 Hz.
             if (++_messagesSinceRefresh < Math.Max(1, SampleSize)
                 && _summaries.Count > 0
-                && Clock.GetElapsedTime(_lastRefreshAt, now) < MaximumRefreshInterval)
+                && !HasElapsed(Clock.GetElapsedTime(_lastRefreshAt, now), MaximumRefreshInterval))
             {
                 return;
             }
@@ -613,7 +627,7 @@ public partial class SummaryLogger : ObservableObject, ILogger
 
         return latency < TimeSpan.Zero
             ? BelowZeroLatencyText
-            : latency.TotalMilliseconds.ToString(CultureInfo.CurrentCulture);
+            : latency.TotalMilliseconds.ToString(FigureFormat, CultureInfo.CurrentCulture);
     }
 
     /// <summary>
@@ -622,7 +636,10 @@ public partial class SummaryLogger : ObservableObject, ILogger
     /// </summary>
     private bool StillMeasuring(DeviceState state) =>
         state.FirstMessageAt is not { } first
-        || Clock.GetElapsedTime(first, state.LastMessageAt) < MeasuringTime;
+        || !HasElapsed(Clock.GetElapsedTime(first, state.LastMessageAt), MeasuringTime);
+
+    /// <summary>True when <paramref name="elapsed"/> is <paramref name="period"/>, less <see cref="TimingTolerance"/>, or more.</summary>
+    private static bool HasElapsed(TimeSpan elapsed, TimeSpan period) => elapsed >= period - TimingTolerance;
 
     /// <summary>
     /// Discards everything accumulated so far and begins a new measurement window.

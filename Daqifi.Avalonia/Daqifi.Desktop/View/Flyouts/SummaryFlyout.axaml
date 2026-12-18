@@ -257,11 +257,15 @@
                                         <TextBlock Grid.Row="1" Grid.Column="3" Classes="cellHeader"
                                                    Text="Device clock" TextAlignment="Right"/>
 
+                                        <!-- Fixed decimals (#1182): the raw doubles ("100.05517...",
+                                             "0.0085449...") were wider than their column and were
+                                             clipped. F3 as the device section; F4 for a value,
+                                             so that a signal of a few mV keeps its figures. -->
                                         <TextBlock Grid.Row="2" Grid.Column="0" Classes="cellHeader" Text="Sample Rate (Hz)"/>
                                         <TextBlock Grid.Row="2" Grid.Column="2" Classes="cell"
-                                                   Text="{Binding MeasuredSampleRateHz}" TextAlignment="Right"/>
+                                                   Text="{Binding MeasuredSampleRateHz, StringFormat=F3}" TextAlignment="Right"/>
                                         <TextBlock Grid.Row="2" Grid.Column="3" Classes="cell"
-                                                   Text="{Binding DeviceClockSampleRateHz}" TextAlignment="Right"/>
+                                                   Text="{Binding DeviceClockSampleRateHz, StringFormat=F3}" TextAlignment="Right"/>
 
                                         <TextBlock Grid.Row="3" Grid.Column="1" Classes="cellHeader" Text="Min" TextAlignment="Right"/>
                                         <TextBlock Grid.Row="3" Grid.Column="2" Classes="cellHeader" Text="Avg" TextAlignment="Right"/>
@@ -269,19 +273,19 @@
 
                                         <TextBlock Grid.Row="4" Grid.Column="0" Classes="cellHeader" Text="Interval (ms)"/>
                                         <TextBlock Grid.Row="4" Grid.Column="1" Classes="cell"
-                                                   Text="{Binding MinimumSampleInterval.TotalMilliseconds}" TextAlignment="Right"/>
+                                                   Text="{Binding MinimumSampleInterval.TotalMilliseconds, StringFormat=F3}" TextAlignment="Right"/>
                                         <TextBlock Grid.Row="4" Grid.Column="2" Classes="cell"
-                                                   Text="{Binding MeanSampleInterval.TotalMilliseconds}" TextAlignment="Right"/>
+                                                   Text="{Binding MeanSampleInterval.TotalMilliseconds, StringFormat=F3}" TextAlignment="Right"/>
                                         <TextBlock Grid.Row="4" Grid.Column="3" Classes="cell"
-                                                   Text="{Binding MaximumSampleInterval.TotalMilliseconds}" TextAlignment="Right"/>
+                                                   Text="{Binding MaximumSampleInterval.TotalMilliseconds, StringFormat=F3}" TextAlignment="Right"/>
 
                                         <TextBlock Grid.Row="5" Grid.Column="0" Classes="cellHeader" Text="Value"/>
                                         <TextBlock Grid.Row="5" Grid.Column="1" Classes="cell"
-                                                   Text="{Binding MinimumValue}" TextAlignment="Right"/>
+                                                   Text="{Binding MinimumValue, StringFormat=F4}" TextAlignment="Right"/>
                                         <TextBlock Grid.Row="5" Grid.Column="2" Classes="cell"
-                                                   Text="{Binding MeanValue}" TextAlignment="Right"/>
+                                                   Text="{Binding MeanValue, StringFormat=F4}" TextAlignment="Right"/>
                                         <TextBlock Grid.Row="5" Grid.Column="3" Classes="cell"
-                                                   Text="{Binding MaximumValue}" TextAlignment="Right"/>
+                                                   Text="{Binding MaximumValue, StringFormat=F4}" TextAlignment="Right"/>
 
                                         <TextBlock Grid.Row="6" Grid.Column="0" Classes="cellHeader" Text="Out of order"
                                                    ToolTip.Tip="Samples that arrived stamped behind one already seen on this channel."/>

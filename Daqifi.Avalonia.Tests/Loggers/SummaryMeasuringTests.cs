@@ -52,13 +52,17 @@ public class SummaryMeasuringTests
         Assert.Equal("—", device.MaximumLatencyText);
     }
 
+    /// <summary>
+    /// The tolerance is 50 ms (<see cref="SummaryLogger.TimingTolerance"/>): 949 ms is still less
+    /// than one second.
+    /// </summary>
     [Fact]
     public void Less_than_one_second_of_messages_is_still_measuring()
     {
         var logger = ALogger(sampleSize: 1);
 
         logger.Log(AMessage());
-        _clock.Advance(TimeSpan.FromMilliseconds(999));
+        _clock.Advance(TimeSpan.FromMilliseconds(949));
         logger.Log(AMessage());
 
         Assert.True(Assert.Single(logger.Devices).IsMeasuring);
@@ -102,6 +106,64 @@ public class SummaryMeasuringTests
 
         // The first message, then one each at 1, 2, 3, 4 and 5 s.
         Assert.Equal(6, publishes());
+    }
+
+    /// <summary>
+    /// At 1 Hz on a Nyquist the messages came a few ms less than 1 s apart, and a strict "1 s or
+    /// more" skipped every second one: a refresh every 2 s, and figures only after 2.4 s. Each
+    /// message now refreshes, and the second one ends the measuring time.
+    /// </summary>
+    [Theory]
+    [InlineData(1000)]
+    [InlineData(995)]
+    public void A_1_Hz_stream_refreshes_at_each_message_and_measures_for_one_message(int spacingMs)
+    {
+        var logger = ALogger();
+        var publishes = CountPublishes(logger);
+
+        logger.Log(AMessage());
+        Assert.True(Assert.Single(logger.Devices).IsMeasuring);
+
+        _clock.Advance(TimeSpan.FromMilliseconds(spacingMs));
+        logger.Log(AMessage());
+        Assert.False(Assert.Single(logger.Devices).IsMeasuring);
+
+        for (var i = 0; i < 3; i++)
+        {
+            _clock.Advance(TimeSpan.FromMilliseconds(spacingMs));
+            logger.Log(AMessage());
+        }
+
+        // Five messages, five publishes.
+        Assert.Equal(5, publishes());
+    }
+
+    /// <summary>The tolerance is small: a message 0.9 s after the last refresh does not refresh.</summary>
+    [Fact]
+    public void A_message_well_before_one_second_does_not_refresh()
+    {
+        var logger = ALogger();
+        var publishes = CountPublishes(logger);
+
+        logger.Log(AMessage());
+        _clock.Advance(TimeSpan.FromMilliseconds(900));
+        logger.Log(AMessage());
+
+        Assert.Equal(1, publishes());
+        Assert.True(Assert.Single(logger.Devices).IsMeasuring);
+    }
+
+    /// <summary>The rate shows three decimals, as its neighbours. It showed "400.38524558175664".</summary>
+    [Fact]
+    public void The_rate_shows_three_decimals()
+    {
+        var logger = ALogger();
+        logger.Log(AMessage());
+        _clock.Advance(TimeSpan.FromSeconds(1));
+        logger.Log(AMessage());
+
+        var device = Assert.Single(logger.Devices);
+        Assert.Equal(device.SampleRate.ToString("F3", CultureInfo.CurrentCulture), device.SampleRateText);
     }
 
     /// <summary>A fast stream still refreshes at the message threshold, before a second goes by.</summary>
@@ -152,7 +214,7 @@ public class SummaryMeasuringTests
     [InlineData(2.5)]
     public void A_latency_of_zero_or_more_shows_in_milliseconds(double milliseconds) =>
         Assert.Equal(
-            milliseconds.ToString(CultureInfo.CurrentCulture),
+            milliseconds.ToString("F3", CultureInfo.CurrentCulture),
             SummaryLogger.FormatLatency(TimeSpan.FromMilliseconds(milliseconds), isMeasuring: false));
 
     [Fact]

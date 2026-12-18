@@ -287,6 +287,23 @@ public class SummaryFlyoutBindingTests
         Assert.Equal("{Binding SummaryLogger.ResetCommand}", button.Attribute("Command")?.Value);
     }
 
+    /// <summary>
+    /// #1182: the channel figures showed raw doubles ("100.05517...", "0.0085449..."), which were
+    /// wider than their column and were clipped. Each one has fixed decimals.
+    /// </summary>
+    [Theory]
+    [InlineData("MeasuredSampleRateHz", "F3")]
+    [InlineData("DeviceClockSampleRateHz", "F3")]
+    [InlineData("MinimumSampleInterval.TotalMilliseconds", "F3")]
+    [InlineData("MeanSampleInterval.TotalMilliseconds", "F3")]
+    [InlineData("MaximumSampleInterval.TotalMilliseconds", "F3")]
+    [InlineData("MinimumValue", "F4")]
+    [InlineData("MeanValue", "F4")]
+    [InlineData("MaximumValue", "F4")]
+    public void A_channel_figure_has_fixed_decimals(string path, string format) =>
+        Assert.Single(Root().Descendants(), element =>
+            element.Attribute("Text")?.Value == $"{{Binding {path}, StringFormat={format}}}");
+
     [Fact]
     public void The_pane_has_no_toggle_button() =>
         Assert.DoesNotContain(Root().Descendants(), element => element.Name.LocalName == "ToggleButton");
