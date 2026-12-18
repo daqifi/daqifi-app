@@ -62,6 +62,20 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
     };
 
     /// <summary>
+    /// Runs an action later on the UI thread, after the work that is running now. A field so a test
+    /// can pump it, for the same reason as <see cref="_marshalToUiThread"/>.
+    /// </summary>
+    private Action<Action> _postToUiThread = static action => Dispatcher.UIThread.Post(action);
+
+    /// <summary>
+    /// The channel changes taken while the phone starts a live preview (#1168): for each channel, the
+    /// active state the user asked for. The tiles show it at once, and
+    /// <see cref="ApplyQueuedChanges"/> applies it in one restart when the start ends. Keyed by
+    /// reference, as <see cref="_channelOwners"/> is, so a rebuild during the start keeps it.
+    /// </summary>
+    private readonly Dictionary<IChannel, bool> _queuedActive = new(ReferenceComparer<IChannel>.Instance);
+
+    /// <summary>
     /// Fires at the refresh cadence so tiles can re-read their live value
     /// without each tile owning its own timer.
     /// </summary>
@@ -126,6 +140,7 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanStopRecording))]
     [NotifyPropertyChangedFor(nameof(SelectionLockedText))]
+    [NotifyPropertyChangedFor(nameof(ShowSelectionLockNotice))]
     private bool _isSelectionLocked;
 
     /// <summary>
@@ -135,7 +150,16 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(SelectionLockedText))]
     [NotifyPropertyChangedFor(nameof(InputModeHint))]
+    [NotifyPropertyChangedFor(nameof(ShowSelectionLockNotice))]
     private bool _isStreamStarting;
+
+    /// <summary>
+    /// The phone shows its lock banner: the selection is locked, and the pane does not keep the
+    /// taps for later. During the start of a live preview the tiles still take taps (#1168), so the
+    /// banner would say something false and push the list down for the half second of the start.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    public bool ShowSelectionLockNotice => IsSelectionLocked && !CanQueueChange;
 
     /// <summary>Why the selection is locked, for the phone's banner.</summary>
     // Downstream-only: no upstream counterpart.
@@ -200,9 +224,9 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
     {
         _host = host;
         ToggleChannelCommand = new RelayCommand<ChannelTileViewModel>(
-            tile => ApplyChannelChange(tile == null ? [] : [tile]), _ => CanChangeSelection);
-        SelectAllCommand = new RelayCommand<string>(SelectAll, _ => CanChangeSelection);
-        ClearAllCommand = new RelayCommand(ClearAll, () => CanChangeSelection);
+            tile => ChangeSelection(tile == null ? [] : [tile]), _ => CanTakeChange);
+        SelectAllCommand = new RelayCommand<string>(SelectAll, _ => CanTakeChange);
+        ClearAllCommand = new RelayCommand(ClearAll, () => CanTakeChange);
         StopRecordingCommand = new RelayCommand(() => _host?.StopRecording(), () => CanStopRecording);
         OpenSettingsCommand = new RelayCommand<ChannelTileViewModel>(OpenSettings);
         CloseSettingsCommand = new RelayCommand(CloseSettings);
@@ -245,6 +269,18 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
     /// shell is not still starting a run (#871), which it could not restart for the change.
     /// </summary>
     private bool CanChangeSelection => !IsSelectionLocked && _host?.IsStartingRun != true;
+
+    /// <summary>
+    /// The phone starts a live preview: a change cannot go to the device now, but it can wait for
+    /// the start to end (#1168). Without this the tiles were disabled for the start, and a second
+    /// quick tap was lost. A recording or a device log start keeps the lock.
+    /// </summary>
+    private bool CanQueueChange => IsStreamStarting && _host?.IsStartingPreview == true;
+
+    /// <summary>The tiles, SELECT ALL and CLEAR ALL take a tap: now, or when the start ends.</summary>
+    private bool CanTakeChange => CanChangeSelection || CanQueueChange;
+
+    partial void OnIsStreamStartingChanged(bool value) => NotifySelectionCommandsChanged();
 
     private void OnHostPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
@@ -314,6 +350,12 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
         {
             IsStreamStarting = StreamStartInProgress.IsActive;
             IsSelectionLocked = ReadSelectionLocked();
+            if (!IsStreamStarting && _queuedActive.Count > 0)
+            {
+                // Posted: the shell completes the start (IsStreaming) after the start ends, and the
+                // change must see the preview running to restart it.
+                _postToUiThread(ApplyQueuedChanges);
+            }
         });
 
     // @port: Daqifi.Desktop.ViewModels.ChannelsPaneViewModel.OnLoggingManagerPropertyChanged
@@ -552,18 +594,68 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
             "DO" => DigitalOutputs,
             _ => [],
         };
-        ApplyChannelChange(tiles.Where(t => !t.IsActive).ToList());
+        ChangeSelection(tiles.Where(t => !t.IsActive).ToList());
     }
 
     // @port: Daqifi.Desktop.ViewModels.ChannelsPaneViewModel.ClearAll
     private void ClearAll()
     {
-        var active = AnalogInputs
-            .Concat(DigitalInputs)
-            .Concat(DigitalOutputs)
-            .Where(t => t.IsActive)
-            .ToList();
-        ApplyChannelChange(active);
+        ChangeSelection(AllTiles.Where(t => t.IsActive).ToList());
+    }
+
+    private IEnumerable<ChannelTileViewModel> AllTiles => AnalogInputs.Concat(DigitalInputs).Concat(DigitalOutputs);
+
+    /// <summary>The active state the user asked for during a preview start, or null (#1168).</summary>
+    internal bool? QueuedActive(IChannel channel) =>
+        _queuedActive.TryGetValue(channel, out var active) ? active : null;
+
+    /// <summary>
+    /// Toggles <paramref name="tiles"/>: now, or, while the phone starts a live preview, when the
+    /// start ends (#1168). A queued tap shows on its tile at once, and a second tap on the same tile
+    /// takes the first one back.
+    /// </summary>
+    private void ChangeSelection(IReadOnlyList<ChannelTileViewModel> tiles)
+    {
+        if (!CanQueueChange)
+        {
+            ApplyChannelChange(tiles);
+            return;
+        }
+
+        foreach (var tile in tiles)
+        {
+            var wanted = !tile.IsActive;
+            if (wanted == tile.Channel.IsActive)
+            {
+                _queuedActive.Remove(tile.Channel);
+            }
+            else
+            {
+                _queuedActive[tile.Channel] = wanted;
+            }
+            tile.NotifyActiveChanged();
+        }
+        RecomputeCounts();
+    }
+
+    /// <summary>
+    /// Applies the taps taken during a preview start, in one restart (#1168). Waits for a later start
+    /// if one began. Drops them if the run that started locks the selection.
+    /// </summary>
+    private void ApplyQueuedChanges()
+    {
+        if (_disposed || _queuedActive.Count == 0 || CanQueueChange) return;
+
+        var queued = AllTiles.Where(t => _queuedActive.ContainsKey(t.Channel)).ToList();
+        var changed = queued.Where(t => _queuedActive[t.Channel] != t.Channel.IsActive).ToList();
+        _queuedActive.Clear();
+        foreach (var tile in queued) tile.NotifyActiveChanged();
+
+        if (CanChangeSelection)
+        {
+            ApplyChannelChange(changed);
+        }
+        RecomputeCounts();
     }
 
     /// <summary>
@@ -652,6 +744,7 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        _queuedActive.Clear();
 
         _valueRefreshTimer.Stop();
         _valueRefreshTimer.Tick -= OnValueRefreshTick;
