@@ -109,6 +109,35 @@ public sealed class MobileShellSilentStreamWatchdogTests : IDisposable
     }
 
     /// <summary>
+    /// Issue #1152: before the watchdog drops the connection, the status line says that no data
+    /// arrives, with the desktop's rule and words, and the run status comes back with the data.
+    /// </summary>
+    [Fact]
+    public void A_stream_that_stops_shows_the_no_data_warning_before_the_trip_and_clears_when_data_resumes()
+    {
+        StartStreaming();
+        Assert.Equal(TimeSpan.FromSeconds(5), Daqifi.Desktop.Device.StreamStallWatch.WarnAfter(_device.StreamingFrequency));
+        var channel = ActiveAnalogChannels().First();
+        channel.ActiveSample = new DataSample { Value = 1, TimestampTicks = 1 };
+        Poll(1);
+        var running = _shell.Status;
+        Assert.StartsWith("Streaming", running, StringComparison.Ordinal);
+
+        Poll(98);   // 4.95 s after the sample
+        Assert.Equal(running, _shell.Status);
+
+        Poll(1);    // 5 s
+        Assert.True(_shell.IsStreaming);
+        Assert.StartsWith("No data from ", _shell.Status, StringComparison.Ordinal);
+        Assert.EndsWith(" for 5 s. Check the WiFi connection.", _shell.Status, StringComparison.Ordinal);
+
+        channel.ActiveSample = new DataSample { Value = 2, TimestampTicks = 2 };
+        Poll(1);
+        Assert.Equal(running, _shell.Status);
+        Assert.True(_shell.IsConnected);
+    }
+
+    /// <summary>
     /// #540 review: a scale expression with no valid result for any input (<c>x / 0</c>, or
     /// <c>Sqrt(x)</c> on a negative input) makes the channel drop every sample. The device is still
     /// sending data, so the watchdog must still see it arrive. It used to count only the samples

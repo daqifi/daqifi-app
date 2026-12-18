@@ -578,4 +578,44 @@ public class ConnectionManagerTeardownTests
         Assert.Equal(2, kept.DataChannels.Count);
         Assert.All(subs.Released, channel => Assert.Equal("SN-A", channel.DeviceSerialNo));
     }
+
+    /// <summary>
+    /// Issue #1152: a device that sends no stream data while its connection stays open is torn
+    /// down like a drop Core reports, with the reason the Live Graph gave, so the notice and the
+    /// end of the run are the same.
+    /// </summary>
+    [Fact]
+    public void A_silent_device_declared_lost_is_torn_down_like_a_drop()
+    {
+        var subs = new FakeSubscriptions();
+        var manager = NewManager(subs);
+        var silent = ConnectedWifiDevice(manager, subs, serial: "SN-A", channelCount: 2);
+        var kept = ConnectedWifiDevice(manager, subs, serial: "SN-B", channelCount: 2);
+        const string reason = "Nq1 sent no data for 30 s, so the app treats its connection as lost.";
+
+        manager.DeclareSilentDeviceLost(silent, reason);
+
+        Assert.DoesNotContain(silent, manager.ConnectedDevices);
+        Assert.Contains(kept, manager.ConnectedDevices);
+        Assert.Equal(2, subs.Released.Count);
+        Assert.All(subs.Released, channel => Assert.Equal("SN-A", channel.DeviceSerialNo));
+        Assert.Equal(reason, manager.LastDisconnectReason);
+        Assert.Same(silent, manager.LastDroppedDevice);
+        Assert.True(manager.NotifyConnection);
+    }
+
+    /// <summary>A device that already left (the user disconnected it) gets no second teardown or notice.</summary>
+    [Fact]
+    public void Declaring_a_device_lost_that_is_not_connected_does_nothing()
+    {
+        var subs = new FakeSubscriptions();
+        var manager = NewManager(subs);
+        var device = new DroppableTestDevice("SN-GONE");
+
+        manager.DeclareSilentDeviceLost(device, "gone");
+
+        Assert.Empty(subs.Released);
+        Assert.False(manager.NotifyConnection);
+        Assert.Equal(string.Empty, manager.LastDisconnectReason);
+    }
 }

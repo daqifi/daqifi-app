@@ -2228,6 +2228,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         {
             var generation = Interlocked.Increment(ref _countingGeneration);
             var watchdog = _watchdog;
+            _stallWarningShown = false;
             // Every published sample goes into its channel's series, at its DEVICE time since the
             // first sample of this stream (#799). Device time, not arrival time: WiFi delivers in
             // bursts, and a UI stall delays nothing here, so the plot's gap rule sees the real
@@ -2382,7 +2383,11 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// <param name="monitoredChannels">Active analog input channels seen by this poll.</param>
     private void CheckForSilentStream(int monitoredChannels)
     {
-        if (!_watchdog.Poll(monitoredChannels > 0, out var silentSinceLastSample)) { return; }
+        if (!_watchdog.Poll(monitoredChannels > 0, out var silentSinceLastSample))
+        {
+            ShowStallWarning(monitoredChannels > 0 ? _watchdog.SilenceInWindow : TimeSpan.Zero);
+            return;
+        }
 
         var silentSeconds = (int)silentSinceLastSample.TotalSeconds;
         if (monitoredChannels == 0)
@@ -2408,6 +2413,33 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         // just fail silently and re-arm this watchdog. Returning to the device list gives the user
         // the one action that does work: reconnect, which builds a fresh transport.
         HandleConnectionLost(afterPause ? "sent no data after the app came back from the background" : null);
+    }
+
+    // Whether the status line shows the no-data warning now (#1152).
+    private bool _stallWarningShown;
+
+    /// <summary>
+    /// Says in the status line that no data arrives, before the watchdog drops the connection, and
+    /// puts the run status back when data comes again (#1152). The rule and the words are the
+    /// desktop's (<see cref="StreamStallWatch"/>), so both apps warn alike.
+    /// </summary>
+    /// <param name="silentFor">
+    /// The silence in the watchdog's current window; zero when no channel is active.
+    /// </param>
+    private void ShowStallWarning(TimeSpan silentFor)
+    {
+        if (_connected is not { } device || IsWaitingForFirstSample) { return; }
+
+        if (silentFor >= StreamStallWatch.WarnAfter(device.StreamingFrequency))
+        {
+            Status = StreamStallWatch.Describe(device.ShortLabel, device.ConnectionType, silentFor);
+            _stallWarningShown = true;
+        }
+        else if (_stallWarningShown)
+        {
+            _stallWarningShown = false;
+            Status = RunStatus(device);
+        }
     }
 
     // The channels of the run on now, for the notification (#1018). Set when a stream or an SD log

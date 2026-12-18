@@ -1,0 +1,168 @@
+using Daqifi.Avalonia.Tests.Views;
+using Daqifi.Desktop.Device;
+using Xunit;
+
+namespace Daqifi.Avalonia.Tests.Device;
+
+/// <summary>
+/// Issue #1152: <see cref="StreamStallWatch"/> finds a device that stopped sending stream frames
+/// while its connection stays open. The clock and the frame counts are the test's; nothing sleeps.
+/// </summary>
+public sealed class StreamStallWatchTests
+{
+    private readonly ManualClock _clock = new();
+    private readonly StreamStallWatch _watch;
+    private readonly RecordingStreamingDevice _device = new("SN-1", ConnectionType.Wifi);
+
+    public StreamStallWatchTests() => _watch = new StreamStallWatch(_clock);
+
+    [Theory]
+    [InlineData(1, 20)]
+    [InlineData(2, 10)]
+    [InlineData(4, 5)]
+    [InlineData(100, 5)]
+    [InlineData(10000, 5)]
+    public void The_warning_comes_after_five_seconds_or_twenty_sample_periods(int rateHz, int seconds) =>
+        Assert.Equal(TimeSpan.FromSeconds(seconds), StreamStallWatch.WarnAfter(rateHz));
+
+    [Theory]
+    [InlineData(1, 40)]
+    [InlineData(2, 30)]
+    [InlineData(100, 30)]
+    public void The_connection_is_lost_after_thirty_seconds_or_two_warning_times(int rateHz, int seconds) =>
+        Assert.Equal(TimeSpan.FromSeconds(seconds), StreamStallWatch.LostAfter(rateHz));
+
+    /// <summary>At 1 Hz a sample comes each second, so the warning time is far past any gap between two.</summary>
+    [Fact]
+    public void A_one_hertz_stream_is_never_judged_silent_between_two_samples()
+    {
+        _watch.Poll([_device]);
+        for (var second = 0; second < 120; second++)
+        {
+            _device.ReceivedStreamFrameCount++;
+            _clock.Advance(TimeSpan.FromSeconds(1));
+            var (_, silentFor) = Assert.Single(_watch.Poll([_device]));
+            Assert.True(silentFor < StreamStallWatch.WarnAfter(1), $"Silent for {silentFor} at second {second}.");
+        }
+    }
+
+    [Fact]
+    public void A_device_that_never_sent_a_frame_is_not_judged()
+    {
+        _watch.Poll([_device]);
+        _clock.Advance(TimeSpan.FromMinutes(2));
+
+        Assert.Empty(PollEachSecond(5));
+    }
+
+    [Fact]
+    public void Silence_is_measured_from_the_last_frame_and_a_new_frame_ends_it()
+    {
+        _watch.Poll([_device]);
+        _device.ReceivedStreamFrameCount = 7;
+        _clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(TimeSpan.Zero, Assert.Single(_watch.Poll([_device])).SilentFor);
+
+        var judged = PollEachSecond(8);
+        Assert.Equal(TimeSpan.FromSeconds(8), Assert.Single(judged).SilentFor);
+
+        _device.ReceivedStreamFrameCount++;
+        _clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(TimeSpan.Zero, Assert.Single(_watch.Poll([_device])).SilentFor);
+    }
+
+    /// <summary>
+    /// A computer that slept runs no poll. The time it slept is not the device's silence: the
+    /// watch counts again from the first poll after the pause.
+    /// </summary>
+    [Fact]
+    public void A_pause_of_the_polls_is_not_counted_as_silence()
+    {
+        _watch.Poll([_device]);
+        _device.ReceivedStreamFrameCount = 1;
+        _clock.Advance(TimeSpan.FromSeconds(1));
+        _watch.Poll([_device]);
+
+        _clock.Advance(TimeSpan.FromMinutes(10));
+        Assert.Equal(TimeSpan.Zero, Assert.Single(_watch.Poll([_device])).SilentFor);
+        Assert.Equal(TimeSpan.FromSeconds(3), Assert.Single(PollEachSecond(3)).SilentFor);
+    }
+
+    /// <summary>
+    /// A device that leaves the list (its last input was switched off) is forgotten, so it is not
+    /// judged on the silence of the time it had nothing to send.
+    /// </summary>
+    [Fact]
+    public void A_device_that_leaves_the_list_is_judged_again_only_after_its_next_frame()
+    {
+        _watch.Poll([_device]);
+        _device.ReceivedStreamFrameCount = 1;
+        _clock.Advance(TimeSpan.FromSeconds(1));
+        _watch.Poll([_device]);
+
+        _clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.Empty(_watch.Poll([]));
+        _clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.Empty(_watch.Poll([_device]));
+
+        _device.ReceivedStreamFrameCount++;
+        _clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(TimeSpan.Zero, Assert.Single(_watch.Poll([_device])).SilentFor);
+    }
+
+    [Fact]
+    public void Each_device_is_judged_on_its_own_frames()
+    {
+        var other = new RecordingStreamingDevice("SN-2");
+        _watch.Poll([_device, other]);
+        _device.ReceivedStreamFrameCount = 1;
+        other.ReceivedStreamFrameCount = 1;
+
+        for (var second = 0; second < 6; second++)
+        {
+            other.ReceivedStreamFrameCount++;
+            _clock.Advance(TimeSpan.FromSeconds(1));
+            _watch.Poll([_device, other]);
+        }
+
+        var judged = _watch.Poll([_device, other]).ToDictionary(j => j.Device, j => j.SilentFor);
+        Assert.Equal(TimeSpan.FromSeconds(5), judged[_device]);
+        Assert.Equal(TimeSpan.Zero, judged[other]);
+    }
+
+    [Theory]
+    [InlineData(ConnectionType.Wifi, "No data from Nq1 E898 for 8 s. Check the WiFi connection.")]
+    [InlineData(ConnectionType.Usb, "No data from Nq1 E898 for 8 s. Check the USB cable.")]
+    public void The_warning_names_the_device_the_time_and_what_to_check(ConnectionType type, string expected) =>
+        Assert.Equal(expected, StreamStallWatch.Describe("Nq1 E898", type, TimeSpan.FromSeconds(8.7)));
+
+    /// <summary>The real device counts every stream frame Core hands it while it streams to the app.</summary>
+    [Fact]
+    public void A_real_device_counts_the_stream_frames_it_receives()
+    {
+        using var harness = CoreDecodingHarness.Create();
+        harness.EnableAnalog(0);
+        Assert.Equal(0, harness.Device.ReceivedStreamFrameCount);
+
+        harness.Device.InitializeStreaming();
+        for (uint i = 0; i < 3; i++)
+        {
+            harness.Core.Feed(CoreDecodingHarness.FloatFrame(CoreDecodingHarness.FirstCounter + i * harness.TicksPerSample, 1f));
+        }
+
+        Assert.Equal(3, harness.Device.ReceivedStreamFrameCount);
+    }
+
+    /// <summary>Advances the clock a second at a time, polling each second, and returns the last poll.</summary>
+    private IReadOnlyList<(IStreamingDevice Device, TimeSpan SilentFor)> PollEachSecond(int seconds)
+    {
+        IReadOnlyList<(IStreamingDevice, TimeSpan)> last = [];
+        for (var i = 0; i < seconds; i++)
+        {
+            _clock.Advance(TimeSpan.FromSeconds(1));
+            last = _watch.Poll([_device]);
+        }
+
+        return last;
+    }
+}

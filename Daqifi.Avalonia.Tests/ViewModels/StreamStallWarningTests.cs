@@ -1,0 +1,209 @@
+using System.Reflection;
+using Avalonia.Threading;
+using Daqifi.Avalonia.Tests.Device;
+using Daqifi.Avalonia.Tests.Views;
+using Daqifi.Desktop.DialogService;
+using Daqifi.Desktop.Logger;
+using Daqifi.Desktop.Models;
+using Daqifi.Desktop.ViewModels;
+using Xunit;
+using ConnectionType = Daqifi.Desktop.Device.ConnectionType;
+using DeviceLabels = Daqifi.Desktop.Device.DeviceLabels;
+using DeviceMode = Daqifi.Desktop.Device.DeviceMode;
+using IStreamingDevice = Daqifi.Desktop.Device.IStreamingDevice;
+using StreamStallWatch = Daqifi.Desktop.Device.StreamStallWatch;
+
+namespace Daqifi.Avalonia.Tests.ViewModels;
+
+/// <summary>
+/// Issue #1152: the board's WiFi went mute in the middle of a recording, and for 74 s the Live
+/// Graph kept a full window of trace while REC and ELAPSED ran on. Now the elapsed clock's tick
+/// judges each streaming device: a warning after <see cref="StreamStallWatch.WarnAfter"/> with no
+/// frame, cleared when frames come again, and the drop teardown after
+/// <see cref="StreamStallWatch.LostAfter"/>.
+/// </summary>
+/// <remarks>
+/// In <see cref="AppHostCollection"/> because the <see cref="DaqifiViewModel.IsLogging"/> setter
+/// writes through <c>LoggingManager.Instance</c>. The 1 Hz <see cref="DispatcherTimer"/> never fires
+/// without a running dispatcher, so the tests move the clock and raise the tick by hand.
+/// </remarks>
+[Collection(AppHostCollection.Name)]
+public sealed class StreamStallWarningTests : IDisposable
+{
+    private const int RateHz = 100;
+
+    private readonly ManualClock _clock = new();
+    private readonly DaqifiViewModel _viewModel;
+    private readonly RecordingStreamingDevice _device = new("Nq1-WIFI", ConnectionType.Wifi) { StreamingFrequency = RateHz };
+    private readonly List<(IStreamingDevice Device, string Reason)> _declaredLost = [];
+
+    public StreamStallWarningTests()
+    {
+        Daqifi.Desktop.App.InitializeMobile();
+        LoggingManager.Instance.CurrentMode = LoggingMode.Stream;
+        _viewModel = new DaqifiViewModel(new NullDialogService()) { LoggingClock = _clock };
+        _viewModel.DeclareDeviceLost = (device, reason) => _declaredLost.Add((device, reason));
+        _viewModel.ConnectedDevices.Add(_device);
+        _viewModel.ActiveInputChannels.Add(new FakeChannel("AI0", _device.DeviceSerialNo));
+    }
+
+    /// <summary>The name the app shows for the device.</summary>
+    private string Label => DeviceLabels.For(_device);
+
+    public void Dispose()
+    {
+        try { LoggingManager.Instance.Active = false; } catch { /* best-effort cleanup */ }
+        LoggingManager.Instance.CurrentMode = LoggingMode.Stream;
+        _viewModel.Dispose();
+    }
+
+    [Fact]
+    public void A_stream_that_stops_shows_the_warning_after_the_threshold_and_it_clears_when_data_resumes()
+    {
+        StartStreamWithFrames();
+
+        SilentSeconds(4);
+        Assert.False(_viewModel.IsStreamStalled);
+        Assert.Equal("", _viewModel.StreamStallMessage);
+
+        var announced = AnnouncementsOf(nameof(DaqifiViewModel.IsStreamStalled));
+        SilentSeconds(1);
+        Assert.True(_viewModel.IsStreamStalled);
+        Assert.Equal($"No data from {Label} for 5 s. Check the WiFi connection.", _viewModel.StreamStallMessage);
+        Assert.NotEmpty(announced);
+
+        SilentSeconds(3);
+        Assert.Equal($"No data from {Label} for 8 s. Check the WiFi connection.", _viewModel.StreamStallMessage);
+
+        FrameSecond();
+        Assert.False(_viewModel.IsStreamStalled);
+        Assert.Equal("", _viewModel.StreamStallMessage);
+        Assert.True(_viewModel.IsLogging, "The warning must not stop the session.");
+        Assert.Empty(_declaredLost);
+    }
+
+    [Fact]
+    public void A_stream_silent_for_the_lost_time_is_declared_lost_with_a_reason_that_names_the_device()
+    {
+        StartStreamWithFrames();
+
+        SilentSeconds((int)StreamStallWatch.LostAfter(RateHz).TotalSeconds - 1);
+        Assert.Empty(_declaredLost);
+        Assert.True(_viewModel.IsStreamStalled);
+
+        SilentSeconds(1);
+        var (device, reason) = Assert.Single(_declaredLost);
+        Assert.Same(_device, device);
+        Assert.Equal($"{Label} sent no data for 30 s, so the app treats its connection as lost.", reason);
+    }
+
+    /// <summary>At 1 Hz the warning time is 20 s, so the 1 s between two samples never shows it.</summary>
+    [Fact]
+    public void A_one_hertz_stream_shows_no_warning_between_samples()
+    {
+        _device.StreamingFrequency = 1;
+        StartStreamWithFrames();
+
+        for (var i = 0; i < 60; i++)
+        {
+            FrameSecond();
+            Assert.False(_viewModel.IsStreamStalled, $"Warned at second {i}: {_viewModel.StreamStallMessage}");
+        }
+
+        SilentSeconds(19);
+        Assert.False(_viewModel.IsStreamStalled);
+        SilentSeconds(1);
+        Assert.True(_viewModel.IsStreamStalled);
+    }
+
+    /// <summary>
+    /// The STARTING STREAM state speaks for a stream with no first frame yet (#860), so the warning
+    /// waits for the first frame.
+    /// </summary>
+    [Fact]
+    public void A_stream_with_no_first_frame_shows_no_stall_warning()
+    {
+        _viewModel.IsLogging = true;
+
+        SilentSeconds(60);
+
+        Assert.False(_viewModel.IsStreamStalled);
+        Assert.Empty(_declaredLost);
+    }
+
+    /// <summary>A device with no input on has nothing to send.</summary>
+    [Fact]
+    public void A_device_with_no_input_on_is_not_judged()
+    {
+        StartStreamWithFrames();
+        _viewModel.ActiveInputChannels.Clear();
+
+        SilentSeconds(60);
+
+        Assert.False(_viewModel.IsStreamStalled);
+        Assert.Empty(_declaredLost);
+    }
+
+    [Fact]
+    public void Stopping_the_stream_clears_the_warning()
+    {
+        StartStreamWithFrames();
+        SilentSeconds(6);
+        Assert.True(_viewModel.IsStreamStalled);
+
+        _viewModel.IsLogging = false;
+
+        Assert.False(_viewModel.IsStreamStalled);
+        Assert.Equal("", _viewModel.StreamStallMessage);
+    }
+
+    /// <summary>Starts a stream and has the device send frames for 2 s.</summary>
+    private void StartStreamWithFrames()
+    {
+        _viewModel.IsLogging = true;
+        Assert.Equal(DeviceMode.StreamToApp, _device.Mode);
+        Tick();
+        FrameSecond();
+        FrameSecond();
+    }
+
+    /// <summary>One second in which the device sends frames, then the tick.</summary>
+    private void FrameSecond()
+    {
+        _device.ReceivedStreamFrameCount += _device.StreamingFrequency;
+        _clock.Advance(TimeSpan.FromSeconds(1));
+        Tick();
+    }
+
+    /// <summary>Seconds in which the device sends nothing, with a tick at the end of each.</summary>
+    private void SilentSeconds(int seconds)
+    {
+        for (var i = 0; i < seconds; i++)
+        {
+            _clock.Advance(TimeSpan.FromSeconds(1));
+            Tick();
+        }
+    }
+
+    /// <summary>Raises the elapsed clock's 1 Hz tick through its handler.</summary>
+    private void Tick()
+    {
+        var timer = (DispatcherTimer?)typeof(DaqifiViewModel)
+            .GetField("_loggingElapsedTimer", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .GetValue(_viewModel);
+        Assert.NotNull(timer);
+        typeof(DaqifiViewModel)
+            .GetMethod("OnLoggingElapsedTimerTick", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(_viewModel, [timer, EventArgs.Empty]);
+    }
+
+    private List<string> AnnouncementsOf(string propertyName)
+    {
+        var seen = new List<string>();
+        _viewModel.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == propertyName) { seen.Add(propertyName); }
+        };
+        return seen;
+    }
+}
