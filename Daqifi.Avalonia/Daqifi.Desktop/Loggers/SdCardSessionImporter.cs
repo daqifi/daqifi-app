@@ -981,6 +981,12 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                             && analogChannels != null
                             && allValuesAreRawCodes;
 
+        // What the Sessions row says now. The row is created in volts; each batch that changes the
+        // answer writes it in the transaction that commits the batch, so a session whose import
+        // stops (a crash, or a failed final update) never shows raw counts as volts (review of
+        // PR #1189). The final update writes it again.
+        var persistedRawCounts = false;
+
         // The colour text of each channel that gets a sample, rendered once on first use.
         var channelColors = new Dictionary<string, string>();
 
@@ -1021,7 +1027,9 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                 return;
             }
 
-            await FlushBatchAsync(batch, ct);
+            var rawCounts = RawCounts();
+            await FlushBatchAsync(batch, ct, rawCounts == persistedRawCounts ? null : (session.ID, rawCounts));
+            persistedRawCounts = rawCounts;
             // Only a committed row puts its channel in the list (#1158): a channel whose rows are
             // still in the buffer when an import stops has no row, and a listed channel with no row
             // makes Logged Data search the whole session for it. A colour is given when a sample is
@@ -1474,12 +1482,22 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
     }
 
     // @port: Daqifi.Desktop.Loggers.SdCardSessionImporter.FlushBatchAsync
-    private async Task FlushBatchAsync(List<DataSample> batch, CancellationToken ct)
+    /// <param name="units">
+    /// When set, the session whose <c>AnalogValuesAreRawCounts</c> is written in the same
+    /// transaction as the batch, so the batch is never committed under the wrong unit (#801).
+    /// </param>
+    private async Task FlushBatchAsync(
+        List<DataSample> batch, CancellationToken ct, (int SessionId, bool RawCounts)? units = null)
     {
         ct.ThrowIfCancellationRequested();
 
         using var context = _loggingContext.CreateDbContext();
         using var transaction = context.Database.BeginTransaction();
+        if (units is { } u)
+        {
+            context.Sessions.Where(s => s.ID == u.SessionId)
+                .ExecuteUpdate(set => set.SetProperty(s => s.AnalogValuesAreRawCounts, u.RawCounts));
+        }
         context.BulkInsert(batch);
         transaction.Commit();
     }

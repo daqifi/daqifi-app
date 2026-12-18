@@ -471,6 +471,72 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
     }
 
     /// <summary>
+    /// Review 3 on PR #1189: the import stops after the samples are committed and before the last
+    /// update of the session (a SQLite trigger refuses it, as a crash would leave it). The row must
+    /// already say raw counts, so that after the startup recovery (Importing to ImportFailed) the
+    /// session still exports counts and not "2048 V".
+    /// </summary>
+    [Fact]
+    public async Task An_import_that_stops_before_its_last_update_already_says_counts()
+    {
+        _store.Record(Serial, FileName, new SdCardLogChannels([5], []));
+        var device = Nyquist(enabledAnalog: [5], configure: DifferentAi0AndAi5);
+        device.SdCardFiles =
+        [
+            new SdCardFile { FileName = FileName, RelativePath = "P001/" + FileName },
+            new SdCardFile { FileName = FileName, RelativePath = "P002/" + FileName },
+        ];
+        using (var context = Factory().CreateDbContext())
+        {
+            // NEW.Status = 0 is SessionStatus.Complete.
+            Assert.Equal(0, (int)SessionStatus.Complete);
+            context.Database.ExecuteSqlRaw(
+                "CREATE TRIGGER stop_the_last_update BEFORE UPDATE OF Status ON Sessions " +
+                "WHEN NEW.Status = 0 BEGIN SELECT RAISE(ABORT, 'stopped by the test'); END;");
+        }
+
+        var result = await Importer().ImportFromDeviceAsync(device, "P001/" + FileName);
+
+        Assert.False(result.SessionPersisted);
+        using (var context = Factory().CreateDbContext())
+        {
+            context.Database.ExecuteSqlRaw("DROP TRIGGER stop_the_last_update;");
+            // The startup recovery: a row left Importing becomes ImportFailed, and nothing else.
+            context.Sessions.Where(s => s.Status == SessionStatus.Importing)
+                .ExecuteUpdate(set => set.SetProperty(s => s.Status, SessionStatus.ImportFailed));
+        }
+
+        var saved = StoredSession(result.Session.ID);
+        Assert.NotEqual(SessionStatus.Complete, saved.Status);
+        Assert.True(saved.AnalogValuesAreRawCounts);
+        var csv = await ExportThroughTheDialog(saved.ID);
+        Assert.Contains($"AI0 ({LoggingSessionSampleSource.RAW_COUNTS_UNIT})", csv[0], StringComparison.Ordinal);
+        Assert.DoesNotContain("(V)", csv[0], StringComparison.Ordinal);
+        Assert.Equal("2048", csv[1].Split(',')[^1]);
+    }
+
+    /// <summary>
+    /// A float log is in volts. A batch never marks it as counts, so an import of it that stops
+    /// early leaves it in volts too.
+    /// </summary>
+    [Fact]
+    public async Task A_float_log_is_never_marked_as_counts_by_a_batch()
+    {
+        var device = Nyquist(enabledAnalog: [5], configure: DifferentAi0AndAi5);
+        device.OnDownload = (name, _) => Task.FromResult(WriteOneChannelLog(name, floatVolts: 2.0f));
+        device.SdCardFiles =
+        [
+            new SdCardFile { FileName = FileName, RelativePath = "P001/" + FileName },
+            new SdCardFile { FileName = FileName, RelativePath = "P002/" + FileName },
+        ];
+
+        var result = await Importer().ImportFromDeviceAsync(device, "P001/" + FileName);
+
+        Assert.False(StoredSession(result.Session.ID).AnalogValuesAreRawCounts);
+        Assert.All(ValuesOf(result.Session.ID, "AI0"), v => Assert.Equal(2.0, v, precision: 6));
+    }
+
+    /// <summary>
     /// The guard is for an unknown channel set only. A log of every channel the device has needs
     /// no record (the position is the channel number), so it keeps its volts with two folders too.
     /// </summary>
