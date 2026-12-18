@@ -20,12 +20,13 @@ namespace Daqifi.Desktop.Exporter;
 /// <para>The time column keeps Core's header: <c>Time</c>, or <c>Relative Time (s)</c>. Each absolute
 /// time carries its own UTC offset (<see cref="CsvExportOptions.TimeZone"/>), so every row of the file
 /// says which zone it uses, and the header does not have to.</para>
-/// <para>Nothing reads the old header back: no import path parses an exported CSV.</para>
+/// <para>IMPORT SD LOG reads these headers back (<c>CsvExportFile</c>, issue #1125): a change here
+/// must keep that reader in step.</para>
 /// </remarks>
 internal static class CsvColumnHeaders
 {
     /// <summary>Between the device label and the channel, as the Device Logs picker writes it.</summary>
-    private const string DeviceSeparator = " · ";
+    internal const string DeviceSeparator = " · ";
 
     /// <summary>
     /// The <see cref="CsvExportOptions.ColumnHeader"/> function: the header of each of
