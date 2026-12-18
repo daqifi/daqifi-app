@@ -1075,7 +1075,7 @@ internal static partial class AvaloniaCapture
                 // (review of PR #1202).
                 var viewport = shell.GetVisualDescendants().OfType<ScrollViewer>().First();
                 var viewportBottom = (viewport.TranslatePoint(default, host)?.Y ?? double.NaN) + viewport.Bounds.Height;
-                var controlsBottom = Math.Min(bottom, viewportBottom);
+                var controlsBottom = scrolls ? bottom : Math.Min(bottom, viewportBottom);
                 var allOnScreen = true;
                 var controls = new List<(string, Control?)> { ("notice", notice), ("Stop", stop), ("DISCONNECT", disconnect), ("REC", rec) };
                 // During a landscape stream the recording result is the pill beside REC (#1144 review).
