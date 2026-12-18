@@ -81,6 +81,49 @@
       <Setter Property="Grid.RowSpan" Value="3"/>
       <Setter Property="Grid.ColumnSpan" Value="1"/>
     </Style>
+
+    <!-- Legend chips (#1137). A tap shows or hides the channel, as on the desktop legend. The chip
+         is 32 high, and its button is 44 high, so the tap target meets the 44 to 48 dp minimum.
+         A hidden channel's chip dims and strikes its name, as the desktop legend does. "Hide all"
+         or "Show all" goes first, at the left in portrait and at the top in landscape. -->
+    <Style Selector="Button.legendChip, Button.legendAll">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="Padding" Value="0"/>
+      <Setter Property="MinHeight" Value="44"/>
+      <Setter Property="Margin" Value="0,0,6,0"/>
+      <Setter Property="VerticalAlignment" Value="Top"/>
+      <Setter Property="Template">
+        <ControlTemplate>
+          <ContentPresenter Background="{TemplateBinding Background}"
+                            Content="{TemplateBinding Content}"
+                            Padding="{TemplateBinding Padding}"
+                            VerticalContentAlignment="Center"/>
+        </ControlTemplate>
+      </Setter>
+    </Style>
+    <Style Selector="Button.legendAll">
+      <Setter Property="DockPanel.Dock" Value="Left"/>
+    </Style>
+    <!-- After the style above: of two matching styles, the later one wins. -->
+    <Style Selector="mobile|LoggedSessionsMobileView.wide ScrollViewer.viewerLegend Button.legendAll">
+      <Setter Property="DockPanel.Dock" Value="Top"/>
+    </Style>
+    <Style Selector="Button.legendChip Border.chip, Button.legendAll Border.chip">
+      <Setter Property="MinHeight" Value="32"/>
+      <Setter Property="Padding" Value="8,0"/>
+      <Setter Property="Margin" Value="0"/>
+    </Style>
+    <Style Selector="Button.legendChip:pressed Border.chip, Button.legendAll:pressed Border.chip">
+      <Setter Property="Background" Value="{DynamicResource SurfaceRaised}"/>
+    </Style>
+    <Style Selector="Button.seriesHidden Border.legendSwatch">
+      <Setter Property="Opacity" Value="0.3"/>
+    </Style>
+    <Style Selector="Button.seriesHidden TextBlock">
+      <Setter Property="Opacity" Value="0.4"/>
+      <Setter Property="TextDecorations" Value="Strikethrough"/>
+    </Style>
   </UserControl.Styles>
 
   <Grid Background="{DynamicResource Surface}">
@@ -263,24 +306,41 @@
           </StackPanel>
         </Grid>
 
-        <!-- Legend chips (name + colour swatch matching each plotted line) -->
+        <!-- Legend chips (name + colour swatch matching each plotted line). A tap shows or hides
+             the channel (#1137). -->
         <ScrollViewer x:Name="ViewerLegend" Classes="viewerLegend" IsVisible="{Binding !ViewerHasStatus}">
-          <ItemsControl ItemsSource="{Binding ViewerChannels}">
-            <ItemsControl.ItemsPanel>
-              <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
-            </ItemsControl.ItemsPanel>
-            <ItemsControl.ItemTemplate>
-              <DataTemplate>
-                <Border Classes="chip" Margin="0,0,6,6">
-                  <StackPanel Orientation="Horizontal" Spacing="6">
-                    <Border Width="12" Height="12" CornerRadius="3"
-                            Background="{Binding Swatch}" VerticalAlignment="Center" />
-                    <TextBlock Text="{Binding Name}" VerticalAlignment="Center" />
-                  </StackPanel>
-                </Border>
-              </DataTemplate>
-            </ItemsControl.ItemTemplate>
-          </ItemsControl>
+          <DockPanel>
+            <Button Classes="legendAll" Command="{Binding ToggleAllViewerChannelsCommand}"
+                    IsVisible="{Binding ViewerHasManyChannels}"
+                    AutomationProperties.Name="{Binding ViewerAllChannelsLabel}">
+              <Border Classes="chip">
+                <TextBlock Text="{Binding ViewerAllChannelsLabel}" VerticalAlignment="Center"
+                           FontWeight="SemiBold" Foreground="{DynamicResource TextPrimary}" />
+              </Border>
+            </Button>
+            <ItemsControl ItemsSource="{Binding ViewerChannels}">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <Button Classes="legendChip" Classes.seriesHidden="{Binding !IsVisible}"
+                          Command="{Binding $parent[ItemsControl].DataContext.ToggleViewerChannelCommand}"
+                          CommandParameter="{Binding}"
+                          AutomationProperties.Name="{Binding ChannelName}">
+                    <Border Classes="chip">
+                      <StackPanel Orientation="Horizontal" Spacing="6">
+                        <Border Classes="legendSwatch" Width="12" Height="12" CornerRadius="3"
+                                Background="{Binding SeriesColor, Converter={StaticResource OxyColorToBrushConverter}}"
+                                VerticalAlignment="Center" />
+                        <TextBlock Text="{Binding ChannelName}" VerticalAlignment="Center" />
+                      </StackPanel>
+                    </Border>
+                  </Button>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </DockPanel>
         </ScrollViewer>
 
         <!-- Plot, with a centered status/loading overlay for the loading / empty / error states -->
@@ -294,8 +354,22 @@
                        FontSize="{DynamicResource FontSizeCaption}"
                        Foreground="{DynamicResource TextPrimary}" />
           </Border>
-          <oxy:PlotView Model="{Binding SessionPlotModel}" Background="Transparent"
-                        IsVisible="{Binding !ViewerHasStatus}" />
+          <oxy:PlotView Model="{Binding SessionPlotModel}" Background="Transparent">
+            <!-- With every channel hidden, the empty axes go too, as on the desktop (#1063). -->
+            <oxy:PlotView.IsVisible>
+              <MultiBinding Converter="{x:Static BoolConverters.And}">
+                <Binding Path="!ViewerHasStatus" />
+                <Binding Path="!ViewerAllChannelsHidden" />
+              </MultiBinding>
+            </oxy:PlotView.IsVisible>
+          </oxy:PlotView>
+          <!-- Every channel is hidden: say how to bring one back, as the desktop does. -->
+          <TextBlock IsVisible="{Binding ViewerAllChannelsHidden}"
+                     Text="All channels are hidden. Tap a channel to show it."
+                     TextWrapping="Wrap" MaxWidth="280" TextAlignment="Center"
+                     VerticalAlignment="Center" HorizontalAlignment="Center"
+                     Foreground="{DynamicResource TextSecondary}"
+                     FontSize="{DynamicResource FontSizeBody}" />
           <StackPanel IsVisible="{Binding ViewerHasStatus}" Spacing="12"
                       VerticalAlignment="Center" HorizontalAlignment="Center">
             <ProgressBar IsIndeterminate="{Binding IsViewerLoading}"
