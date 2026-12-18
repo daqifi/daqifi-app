@@ -237,8 +237,10 @@ public sealed class LivePlot : Control
 
     /// <summary>
     /// A warning drawn in amber in the bottom strip in place of the sample count while it is not
-    /// empty, for example the no-data warning (#1152). It is one line, and it ends in an ellipsis
-    /// before <see cref="CaptionEndInset"/>. The sample count and a notice share the strip, so they
+    /// empty, for example the no-data warning (#1152). It is one line, and it ends before
+    /// <see cref="CaptionEndInset"/>: when the whole text does not fit, the strip draws its first
+    /// sentence ("No data for 21 s."), and an ellipsis only when that does not fit either. An
+    /// ellipsis in the middle of the time hid how long the stream was silent (review of PR #1191). The sample count and a notice share the strip, so they
     /// are never drawn over each other (review of PR #1162).
     /// </summary>
     public string? Notice { get; set; }
@@ -249,8 +251,14 @@ public sealed class LivePlot : Control
     /// </summary>
     public double CaptionEndInset { get; set; }
 
-    /// <summary>The <see cref="Notice"/> the last render drew; null when it drew the sample count.</summary>
+    /// <summary>
+    /// The text of the <see cref="Notice"/> that the last render drew: all of it, or its first
+    /// sentence. Null when it drew the sample count.
+    /// </summary>
     public string? DrawnNotice { get; private set; }
+
+    /// <summary>The last render cut <see cref="DrawnNotice"/> with an ellipsis.</summary>
+    public bool DrawnNoticeCut { get; private set; }
 
     /// <summary>The width of the bottom strip's text in the last render.</summary>
     public double DrawnCaptionWidth { get; private set; }
@@ -371,6 +379,11 @@ public sealed class LivePlot : Control
         }
         DrawnNotice = string.IsNullOrEmpty(Notice) ? null : Notice;
         var captionRoom = Math.Max(1, w - 2 * Inset - CaptionEndInset);
+        if (DrawnNotice is not null && Text(DrawnNotice, axisSize, NoticeText).WidthIncludingTrailingWhitespace > captionRoom)
+        {
+            var firstSentenceEnd = DrawnNotice.IndexOf(". ", StringComparison.Ordinal);
+            if (firstSentenceEnd > 0) { DrawnNotice = DrawnNotice[..(firstSentenceEnd + 1)]; }
+        }
         FormattedText caption;
         if (DrawnNotice is null)
         {
@@ -386,6 +399,9 @@ public sealed class LivePlot : Control
         {
             caption = Text(DrawnNotice, axisSize, NoticeText, captionRoom);
         }
+        DrawnNoticeCut = DrawnNotice is not null
+                         && caption.WidthIncludingTrailingWhitespace + 0.5
+                            < Text(DrawnNotice, axisSize, NoticeText).WidthIncludingTrailingWhitespace;
         DrawnCaptionWidth = caption.WidthIncludingTrailingWhitespace;
         DrawText(ctx, caption, new Point(Inset, h - captionHeight + (captionHeight - caption.Height) / 2));
 

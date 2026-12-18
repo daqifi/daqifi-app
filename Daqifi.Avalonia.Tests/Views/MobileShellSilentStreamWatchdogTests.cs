@@ -111,6 +111,7 @@ public sealed class MobileShellSilentStreamWatchdogTests : IDisposable
     /// <summary>
     /// Issue #1152: before the watchdog drops the connection, the status line says that no data
     /// arrives, with the desktop's rule and words, and the run status comes back with the data.
+    /// Issue #1183: the status line is amber while it says the warning, and grey again after.
     /// </summary>
     [Fact]
     public void A_stream_that_stops_shows_the_no_data_warning_before_the_trip_and_clears_when_data_resumes()
@@ -125,19 +126,54 @@ public sealed class MobileShellSilentStreamWatchdogTests : IDisposable
 
         Poll(98);   // 4.95 s after the sample
         Assert.Equal(running, _shell.Status);
+        Assert.False(_shell.StatusIsStallWarning);
 
         Poll(1);    // 5 s
         Assert.True(_shell.IsStreaming);
-        Assert.StartsWith("No data from ", _shell.Status, StringComparison.Ordinal);
+        // Without the device name, which the device bar shows (review of PR #1191).
+        Assert.StartsWith("No data for ", _shell.Status, StringComparison.Ordinal);
         Assert.EndsWith(" for 5 s. Check the WiFi connection.", _shell.Status, StringComparison.Ordinal);
         // The plot's badge carries it too, for landscape, where the status line is hidden.
         Assert.Equal(_shell.Status, _shell.StallWarning);
+        Assert.True(_shell.StatusIsStallWarning);
 
         channel.ActiveSample = new DataSample { Value = 2, TimestampTicks = 2 };
         Poll(1);
         Assert.Equal(running, _shell.Status);
         Assert.Equal("", _shell.StallWarning);
+        Assert.False(_shell.StatusIsStallWarning);
         Assert.True(_shell.IsConnected);
+    }
+
+    /// <summary>
+    /// Issue #1183: a profile can set 1 or 2 Hz, where the no-data warning comes after 20 or 10 s.
+    /// The phone dropped the connection after 8 s, so the user was never warned. Now the warning
+    /// shows first, and the drop comes at the window for the rate.
+    /// </summary>
+    [Theory]
+    [InlineData(1, 20, 23)]
+    [InlineData(2, 10, 13)]
+    public void At_a_low_rate_the_no_data_warning_shows_before_the_connection_is_dropped(int rateHz, int warnS, int dropS)
+    {
+        // As a profile does: the device rate changes while no stream runs, and the start asks for it.
+        _device.StreamingFrequency = rateHz;
+        StartStreaming();
+        Assert.Equal(rateHz, _device.StreamingFrequency);
+        var channel = ActiveAnalogChannels().First();
+        channel.ActiveSample = new DataSample { Value = 1, TimestampTicks = 1 };
+        Poll(1);
+
+        Poll(warnS - 1, TimeSpan.FromSeconds(1));
+        Assert.Equal("", _shell.StallWarning);
+        Poll(1, TimeSpan.FromSeconds(1));
+        Assert.True(_shell.IsConnected, $"Dropped before the warning at {rateHz} Hz ({_shell.Status}).");
+        Assert.EndsWith($" for {warnS} s. Check the WiFi connection.", _shell.StallWarning, StringComparison.Ordinal);
+
+        Poll(dropS - warnS - 1, TimeSpan.FromSeconds(1));
+        Assert.True(_shell.IsConnected, $"Dropped before {dropS} s at {rateHz} Hz ({_shell.Status}).");
+        Poll(1, TimeSpan.FromSeconds(1));
+        Assert.False(_shell.IsConnected);
+        Assert.StartsWith("Lost connection to", _shell.Status, StringComparison.Ordinal);
     }
 
     /// <summary>

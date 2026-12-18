@@ -2379,12 +2379,12 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             if (target == DeviceMode.StreamToApp && IsStreaming) return;
             if (_startingCapture != null)
             {
-                throw new InvalidOperationException("The device is already starting a recording or stream.");
+                throw new CaptureStartBlockedException("The device is already starting a recording or stream. Try again.");
             }
 
             if (Volatile.Read(ref _sdOperationsInFlight) != 0)
             {
-                throw new InvalidOperationException("Wait for the SD card operation to finish, then try again.");
+                throw new CaptureStartBlockedException("Wait for the SD card operation to finish, then try again.");
             }
 
             _startingCapture = target;

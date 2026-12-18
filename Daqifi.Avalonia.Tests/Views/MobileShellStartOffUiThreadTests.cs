@@ -528,7 +528,9 @@ public sealed class MobileShellStartOffUiThreadTests : IDisposable
         Assert.False(_shell.IsStreaming);
         Assert.False(_shell.IsRecording);
         Assert.Equal(1, _recorder.Stops);
-        Assert.StartsWith("Start streaming failed:", _shell.Status, StringComparison.Ordinal);
+        // The app writes DeviceBusyException for a person, so its words and next step stay (#1177).
+        Assert.StartsWith("Could not start the stream. The device did not answer within", _shell.Status, StringComparison.Ordinal);
+        Assert.EndsWith("Try again when that operation ends.", _shell.Status, StringComparison.Ordinal);
         Assert.True(_shell.StreamToggleCommand.CanExecute(null));
         Assert.Equal("Start recording", _shell.StreamButtonText);
         Assert.DoesNotContain("SYSTem:StartStreamData", _transport.SentText, StringComparison.Ordinal);

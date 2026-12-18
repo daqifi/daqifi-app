@@ -276,7 +276,11 @@ public sealed class MobileShellStreamChangeRestartTests : IDisposable
             ChannelsTab.ToggleChannelCommand.Execute(AnalogTile(1));
 
             Assert.True(_shell.IsStreaming);
-            Assert.StartsWith("The channels did not change, because the stream did not stop.", _shell.Status, StringComparison.Ordinal);
+            // In plain words with a next step, never the exception's own text (#1177).
+            Assert.Equal(
+                "The channels did not change, because the stream did not stop. " +
+                "The connection to the device closed. Connect to the device again.",
+                _shell.Status);
             Assert.Equal("AI0", Assert.Single(_shell.Series).Name);
         }
         finally

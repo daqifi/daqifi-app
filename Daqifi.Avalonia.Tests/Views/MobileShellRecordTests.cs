@@ -323,6 +323,28 @@ public sealed class MobileShellRecordTests : IDisposable
         Assert.StartsWith("The recording could not be confirmed as saved", _shell.RecordingOutcome, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// Issue #1177: a recording stop that threw put the exception's own text in the banner. The
+    /// banner says it in plain words, with the next step, and the log keeps the exception.
+    /// </summary>
+    [Fact]
+    public async Task A_save_that_throws_says_so_in_plain_words_with_a_next_step()
+    {
+        _shell.RecordStream = true;
+        StartStream();
+
+        _shell.StreamToggleCommand.Execute(null);
+        _recorder.Fail(new InvalidOperationException("internal text"));
+        await _shell.RecordingSaveTask.WaitAsync(SendTimeout);
+
+        Assert.False(_shell.RecordingSaved);
+        Assert.True(_shell.ShowRecordingWarning);
+        Assert.Equal(
+            "The recording could not be confirmed as saved: an unexpected error occurred. " +
+            "To check it, open Logged Data, IN THIS APP.",
+            _shell.RecordingOutcome);
+    }
+
     [Fact]
     public async Task A_late_confirmation_does_not_overwrite_the_next_stream()
     {
@@ -1292,6 +1314,93 @@ public sealed class MobileShellRecordTests : IDisposable
         Assert.True(_shell.ShowRecordToggle);
     }
 
+    /// <summary>
+    /// Review of PR #1191: at 1 or 2 Hz the watchdog waits 23 or 13 s (#1183). A recording that
+    /// never gets its first sample said only "Waiting for the first sample…" for all that time, with
+    /// no warning and no next step. Now the waiting panel shows the no-data warning before the drop.
+    /// </summary>
+    [Theory]
+    [InlineData(1, 20, 23)]
+    [InlineData(2, 10, 13)]
+    public void A_recording_that_never_gets_a_first_sample_warns_before_the_drop(int rateHz, int warnS, int dropS)
+    {
+        var clock = new ManualClock();
+        _shell.WatchdogClock = clock;
+        _shell.RecordStream = true;
+        _device.StreamingFrequency = rateHz;
+        StartStream();
+        Assert.True(_shell.IsWaitingForFirstSample);
+
+        PollEvery50Ms(clock, TimeSpan.FromSeconds(warnS) - TimeSpan.FromMilliseconds(50));
+        Assert.Equal("", _shell.StallWarning);
+        PollEvery50Ms(clock, TimeSpan.FromMilliseconds(50));
+        Assert.True(_shell.IsConnected, $"Dropped before the warning at {rateHz} Hz ({_shell.Status}).");
+        Assert.True(_shell.IsWaitingForFirstSample);
+        Assert.StartsWith($"No data for {warnS} s. Check the ", _shell.StallWarning, StringComparison.Ordinal);
+        // The status line is hidden while the recording waits; the waiting panel shows the warning.
+        Assert.Equal("Waiting for the first sample…", _shell.Status);
+
+        PollEvery50Ms(clock, TimeSpan.FromSeconds(dropS - warnS) - TimeSpan.FromMilliseconds(50));
+        Assert.True(_shell.IsConnected, $"Dropped before {dropS} s at {rateHz} Hz ({_shell.Status}).");
+        PollEvery50Ms(clock, TimeSpan.FromMilliseconds(50));
+        Assert.False(_shell.IsConnected);
+    }
+
+    /// <summary>
+    /// Review of PR #1191: the first sample comes while the waiting panel shows the no-data warning.
+    /// The wait ends, the warning goes, and the status line has the run status, not the warning.
+    /// </summary>
+    [Fact]
+    public void A_first_sample_during_the_no_data_warning_clears_it()
+    {
+        var clock = new ManualClock();
+        _shell.WatchdogClock = clock;
+        _shell.RecordStream = true;
+        _device.StreamingFrequency = 1;
+        StartStream();
+        PollEvery50Ms(clock, TimeSpan.FromSeconds(21));
+        Assert.StartsWith("No data for 21 s.", _shell.StallWarning, StringComparison.Ordinal);
+
+        clock.Advance(TimeSpan.FromMilliseconds(50));
+        PublishFirstSample();
+
+        Assert.False(_shell.IsWaitingForFirstSample);
+        Assert.Equal("", _shell.StallWarning);
+        Assert.False(_shell.StatusIsStallWarning);
+        Assert.StartsWith("Recording ", _shell.Status, StringComparison.Ordinal);
+        Assert.True(_shell.IsConnected);
+    }
+
+    /// <summary>
+    /// Review of PR #1191: REC stops during a stream, and the save is not confirmed. While the stream
+    /// runs the banner has two lines, so it gets the short text with the next step.
+    /// </summary>
+    [Fact]
+    public async Task An_unconfirmed_save_during_a_stream_gets_the_short_text()
+    {
+        StartStream();
+        PublishStreamSample();
+        _shell.ToggleRecordingCommand.Execute(null);
+        Assert.True(_shell.IsRecording);
+
+        _shell.ToggleRecordingCommand.Execute(null);
+        _recorder.Complete(new RecordingResult("Session_7", 0, "the database could not be read to confirm it"));
+        await _shell.RecordingSaveTask.WaitAsync(SendTimeout);
+
+        Assert.True(_shell.IsStreaming);
+        Assert.True(_shell.ShowRecordingWarning);
+        Assert.Equal(MobileShellViewModel.UnconfirmedSaveWhileStreaming, _shell.RecordingOutcome);
+    }
+
+    private void PollEvery50Ms(ManualClock clock, TimeSpan duration)
+    {
+        for (var at = TimeSpan.Zero; at < duration; at += TimeSpan.FromMilliseconds(50))
+        {
+            clock.Advance(TimeSpan.FromMilliseconds(50));
+            _shell.PollActiveSamples();
+        }
+    }
+
     /// <summary>#1144: the time beside REC counts from the tap, and goes when REC goes out.</summary>
     [Fact]
     public void REC_shows_the_elapsed_time_from_the_tap()
@@ -1490,6 +1599,9 @@ public sealed class MobileShellRecordTests : IDisposable
 
         /// <summary>Plays the writer finishing: the last stopped recording's outcome becomes known.</summary>
         public void Complete(RecordingResult result) => Assert.True(_pending?.TrySetResult(result));
+
+        /// <summary>Plays the writer throwing while it finishes the last stopped recording.</summary>
+        public void Fail(Exception error) => Assert.True(_pending?.TrySetException(error));
 
         public string? Start(IReadOnlyList<IChannel> channels)
         {
