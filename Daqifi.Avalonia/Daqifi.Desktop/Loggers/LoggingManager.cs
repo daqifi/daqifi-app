@@ -1837,13 +1837,12 @@ public partial class LoggingManager : ObservableObject
 
     /// <summary>
     /// Lazily backfills <see cref="LoggingSession.SampleCount"/> for any
-    /// session whose count is null. Uses a single GROUP BY query covering all
-    /// missing sessions at once, then issues UPDATEs in one transaction. Runs
-    /// at most once per session over the lifetime of the database.
+    /// session whose count is null, with one UPDATE that counts each session's
+    /// samples. Runs at most once per session over the lifetime of the database.
     /// </summary>
     /// <remarks>
-    /// A session counted here must have no writer left, because a count is written only once: a
-    /// count taken too early stays too low. So two kinds of row wait (#1181). A row that this
+    /// A session counted here must have no writer left: a count taken while samples still arrive
+    /// is too low, and nothing repairs a low count. So two kinds of row wait (#1181). A row that this
     /// process created for a recording gets its count from this process when the recording stops.
     /// A row that an import writes (<see cref="SessionStatus.Importing"/>) gets its count when the
     /// import ends. What is left is a row whose writer has ended, for example a recording that a
@@ -1856,27 +1855,26 @@ public partial class LoggingManager : ObservableObject
         {
             // Read the rows first and our own identities second: a row that this process creates
             // has its identity recorded before it is saved, so any row this query sees is checked.
-            var trackedSessions = context.Sessions
+            var sessionsMissingCount = context.Sessions
+                .AsNoTracking()
                 .Where(s => s.SampleCount == null && s.Status != SessionStatus.Importing)
+                .Select(s => new { s.ID, s.RecordingId })
                 .ToList()
                 .Where(s => s.RecordingId is not { } id || !_recordingsCreatedHere.ContainsKey(id))
+                .Select(s => s.ID)
                 .ToList();
 
-            if (trackedSessions.Count == 0) { return; }
+            if (sessionsMissingCount.Count == 0) { return; }
 
-            var sessionsMissingCount = trackedSessions.Select(s => s.ID).ToList();
-            var countsBySession = context.Samples
-                .Where(sample => sessionsMissingCount.Contains(sample.LoggingSessionID))
-                .GroupBy(sample => sample.LoggingSessionID)
-                .Select(g => new { SessionId = g.Key, Count = g.LongCount() })
-                .ToDictionary(g => g.SessionId, g => g.Count);
-
-            foreach (var tracked in trackedSessions)
-            {
-                tracked.SampleCount = countsBySession.TryGetValue(tracked.ID, out var c) ? c : 0;
-            }
-
-            context.SaveChanges();
+            // One UPDATE that counts and writes together, and only while the row still has no count
+            // and no import owns it. A count that another writer saved after the read above stays.
+            context.Sessions
+                .Where(s => sessionsMissingCount.Contains(s.ID)
+                            && s.SampleCount == null
+                            && s.Status != SessionStatus.Importing)
+                .ExecuteUpdate(setters => setters.SetProperty(
+                    s => s.SampleCount,
+                    s => context.Samples.LongCount(sample => sample.LoggingSessionID == s.ID)));
         }
         catch (Exception ex)
         {

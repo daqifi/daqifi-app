@@ -85,7 +85,7 @@ public sealed class SessionSaveConfirmationTests : IDisposable
     }
 
     [Fact]
-    public async Task A_commit_that_completes_after_the_wait_leaves_the_count_unset_until_the_next_load()
+    public async Task A_commit_that_completes_after_the_wait_leaves_the_count_unset_until_the_next_start()
     {
         _manager.IsPreview = false;
         _manager.Active = true;
