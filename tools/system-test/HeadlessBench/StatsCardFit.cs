@@ -105,6 +105,8 @@ internal static partial class HeadlessBench
                 ok &= wheeled && scroll.Offset.Y > 0;
                 text += $"; after one wheel notch, offset {scroll.Offset.Y:F1} px: {wheelText}";
                 scroll.Offset = default;
+                // Off the card, so no tooltip shows in the next size's capture.
+                main.MouseMove(default);
             }
             pass &= ok;
             evidence.Add($"{width}x{height}: {text}");
