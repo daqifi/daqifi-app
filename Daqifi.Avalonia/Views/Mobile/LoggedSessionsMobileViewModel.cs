@@ -726,7 +726,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         // The Phase-1 initial batch is capped and only covers the START of a large session, so for
         // sessions past the cap pull a uniformly-sampled full-range view instead (same two-phase
         // strategy the desktop uses). Keep the initial batch if the full-range load found nothing.
-        if (initial.TotalSampleCount > SessionDataRepository.INITIAL_LOAD_POINTS)
+        if (!initial.ReadWholeSession)
         {
             // Skip the expensive multi-query full-range load if a newer view/close already superseded us.
             ct.ThrowIfCancellationRequested();

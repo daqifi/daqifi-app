@@ -40,24 +40,25 @@ internal sealed record SessionChannelInfo(
 
 /// <summary>
 /// Result of the fast Phase-1 session load: the channels of the session, an
-/// initial point batch for each of them, the session's first timestamp, and the total sample
-/// count. <see cref="IsEmpty"/> is true for a session with no samples.
+/// initial point batch for each of them, the session's first timestamp, and whether the batch holds
+/// the whole session. <see cref="IsEmpty"/> is true for a session with no samples.
 /// </summary>
 /// <param name="Channels">Channels that have a row in the session, in hardware order (#1038) and de-duplicated.</param>
 /// <param name="Points">One point list per discovered channel, filled with its rows in the initial batch (empty for a channel that starts after it).</param>
 /// <param name="FirstTime">The session's earliest readable timestamp (the delta-time origin), or null for an empty session.</param>
-/// <param name="TotalSampleCount">
-/// Count of the session's sample rows that can be placed on a time axis. Rows whose stored tick value
-/// is not a representable date are excluded, because this count is what the caller compares against
-/// <see cref="SessionDataRepository.INITIAL_LOAD_POINTS"/> to decide whether a full-range load is
-/// needed, and rows that will never be drawn must not drive that decision (#237).
+/// <param name="ReadWholeSession">
+/// True when <paramref name="Points"/> holds every sample row of the session that can be placed on a
+/// time axis. When it is false, the caller must do a full-range load. Rows whose stored tick value is
+/// not a representable date do not count, because rows that will never be drawn must not cause that
+/// load (#237). This is not a COUNT of the session: a COUNT of a 9.6 million row session takes
+/// 1.5 s or more, and the decision needs one more row only (#1136).
 /// </param>
 // @port: Daqifi.Desktop.Logger.InitialSessionLoad
 internal sealed record InitialSessionLoad(
     IReadOnlyList<SessionChannelInfo> Channels,
     Dictionary<(string deviceSerial, string channelName), List<DataPoint>> Points,
     DateTime? FirstTime,
-    int TotalSampleCount)
+    bool ReadWholeSession)
 {
     /// <summary>True when the session had no samples to discover channels from.</summary>
     // @port: Daqifi.Desktop.Logger.InitialSessionLoad.IsEmpty
@@ -69,7 +70,7 @@ internal sealed record InitialSessionLoad(
     /// loads (a cached singleton would leak any accidental mutation into every later empty-session load).
     /// </summary>
     // @port: Daqifi.Desktop.Logger.InitialSessionLoad.Empty
-    public static InitialSessionLoad Empty => new([], new(), null, 0);
+    public static InitialSessionLoad Empty => new([], new(), null, true);
 }
 
 /// <summary>
@@ -158,8 +159,8 @@ public sealed class SessionDataRepository
     #region Channel discovery + initial load
     /// <summary>
     /// Phase 1 of a session display (&lt;1s): loads a small initial batch of points for immediate
-    /// display, discovers the session's channels, and counts the session's
-    /// total samples. Designed to be called from a background thread; performs no UI or plot work.
+    /// display, discovers the session's channels, and finds whether the batch holds the whole
+    /// session. Designed to be called from a background thread; performs no UI or plot work.
     /// Returns <see cref="InitialSessionLoad.Empty"/> for a session with no samples.
     /// <para>
     /// Every (serial, channel) key with a row in the session is a channel, whatever timestamp its first
@@ -182,7 +183,7 @@ public sealed class SessionDataRepository
     /// </para>
     /// </summary>
     /// <param name="sessionId">The session to load.</param>
-    /// <returns>The discovered channels, their seeded-and-filled point lists, the first timestamp, and the total sample count.</returns>
+    /// <returns>The discovered channels, their seeded-and-filled point lists, the first timestamp, and whether the batch holds the whole session.</returns>
     // @port: Daqifi.Desktop.Logger.SessionDataRepository.LoadInitialSession
     internal InitialSessionLoad LoadInitialSession(int sessionId)
     {
@@ -297,9 +298,24 @@ public sealed class SessionDataRepository
 
         var channels = WithSessionDeviceNames(sessionId, DeduplicateChannelInfo(discovered, LoadRecordedChannels(sessionId)));
 
-        var totalSampleCount = readableQuery.Count();
+        // A batch that is not full holds every readable row. A full one holds them all only when no
+        // readable row comes after it: one step past the batch on the composite index, not a COUNT.
+        var readWholeSession = rowsRead < INITIAL_LOAD_POINTS
+            || !readableQuery.OrderBy(s => s.TimestampTicks).Skip(INITIAL_LOAD_POINTS).Any();
 
-        return new InitialSessionLoad(channels, points, firstTime, totalSampleCount);
+        return new InitialSessionLoad(channels, points, firstTime, readWholeSession);
+    }
+
+    /// <summary>
+    /// The number of the session's sample rows that can be placed on a time axis (#237). This reads
+    /// the whole session index (about 1.5 s for 9.6 million rows), so a caller must use the stored
+    /// <see cref="LoggingSession.SampleCount"/> when it has one (#1136).
+    /// </summary>
+    internal int CountReadableSamples(int sessionId)
+    {
+        using var context = _loggingContext.CreateDbContext();
+        return context.Samples.AsNoTracking().Count(s => s.LoggingSessionID == sessionId
+            && s.TimestampTicks >= MIN_READABLE_TICKS && s.TimestampTicks <= MAX_READABLE_TICKS);
     }
 
     /// <summary>
@@ -515,7 +531,7 @@ public sealed class SessionDataRepository
     /// divides the time range into <see cref="SAMPLED_POINTS_PER_CHANNEL"/> segments and
     /// seeks to each segment boundary via the composite index. Each seek
     /// reads one batch of interleaved channel data (~channelCount rows).
-    /// Result: ~3000 points per channel in ~1-3 seconds regardless of total dataset size.
+    /// Result: 3000 or more points per channel in less than 1 s, whatever the size of the session (#1136).
     /// <para>
     /// Samples outside <see cref="MIN_READABLE_TICKS"/>..<see cref="MAX_READABLE_TICKS"/> are excluded
     /// from both the bounds query and the seeks, the same skip <see cref="LoadInitialSession"/> applies
@@ -549,14 +565,19 @@ public sealed class SessionDataRepository
         // `new DateTime(minTicks)` below from throwing, and it also settles the seek arithmetic: with
         // minTicks and maxTicks both inside the DateTime range, `minTicks + i * tickStep` stays below
         // maxTicks by construction and cannot leave `long`.
+        //
+        // Two subqueries, not MIN() and MAX() in one SELECT: SQLite reads a lone MIN or MAX as one
+        // index lookup, but the pair scans every sample of the session. On a 10-minute 16-channel
+        // session (9.6 million rows) the pair took 1.2 to 2.7 s, most of the time to open it (#1136).
         long minTicks, maxTicks;
         using (var boundsCmd = connection.CreateCommand())
         {
             boundsCmd.CommandText = @"
-                SELECT MIN(TimestampTicks), MAX(TimestampTicks)
-                FROM Samples
-                WHERE LoggingSessionID = @id
-                  AND TimestampTicks BETWEEN @minReadable AND @maxReadable";
+                SELECT
+                    (SELECT MIN(TimestampTicks) FROM Samples
+                     WHERE LoggingSessionID = @id AND TimestampTicks BETWEEN @minReadable AND @maxReadable),
+                    (SELECT MAX(TimestampTicks) FROM Samples
+                     WHERE LoggingSessionID = @id AND TimestampTicks BETWEEN @minReadable AND @maxReadable)";
             AddParameter(boundsCmd, "@id", sessionId);
             AddParameter(boundsCmd, "@minReadable", MIN_READABLE_TICKS);
             AddParameter(boundsCmd, "@maxReadable", MAX_READABLE_TICKS);

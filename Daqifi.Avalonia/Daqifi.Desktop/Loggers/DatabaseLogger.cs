@@ -494,14 +494,14 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
 
             // ── Phase 1: Fast initial load (<1s) ──────────────────────────
             // Load a small initial batch for immediate display, discover the session's channels (#677),
-            // and count the session's samples. The EF/ADO read work (including the #572
+            // and find whether the batch holds the whole session. The EF/ADO read work (including the #572
             // duplicate-channel collapse) lives in SessionDataRepository; here we build the plot
             // series/legend around the points it returns, then swap them to shared state on the UI
             // thread atomically so there is no shared mutable state between threads.
             var initial = _sessionDataRepository.LoadInitialSession(session.ID);
             var localPoints = initial.Points;
             var localFirstTime = initial.FirstTime;
-            var totalSamplesCount = initial.TotalSampleCount;
+            var readWholeSession = initial.ReadWholeSession;
 
             if (initial.IsEmpty)
             {
@@ -543,6 +543,11 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             // becomes UI-owned and must not be accessed from this background thread.
             var channelKeys = localPoints.Keys.ToList();
 
+            // The header shows the stored count of a finished session. Only a session that has none
+            // (one that is still recording, or one that did not stop cleanly) pays for a COUNT of
+            // its rows, which takes 1.5 s or more on a 10-minute 16-channel session (#1136).
+            var sampleCount = session.SampleCount ?? _sessionDataRepository.CountReadableSamples(session.ID);
+
             // Show the initial data immediately — swap local data to shared state on UI thread
             var initialGaps = LoggedPlotGaps.Find(localPoints, localDeviceFrequency);
             var initialMinimapData = PrepareMinimapData(tempSeriesList, localPoints, initialGaps);
@@ -550,7 +555,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             {
                 _allSessionPoints = localPoints;
                 _plotGaps = initialGaps;
-                _sessionPointsComplete = totalSamplesCount <= SessionDataRepository.INITIAL_LOAD_POINTS;
+                _sessionPointsComplete = readWholeSession;
                 _firstTime = localFirstTime;
                 _sessionDeviceFrequencyHz = localDeviceFrequency;
 
@@ -560,13 +565,8 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
                 // The load finished, so the header strip has a session to name.
                 CurrentSession = session;
                 PlotModelFactory.LabelAnalogAxis(PlotModel, session.AnalogValuesAreRawCounts, unknownAnalogUnit);
-                PlotModel.Subtitle = totalSamplesCount > SessionDataRepository.INITIAL_LOAD_POINTS
-                    ? "\nLoading full dataset..."
-                    : string.Empty;
-                // Prefer the persisted SampleCount when available; fall back to
-                // the live count computed during this load for sessions that
-                // haven't been finalized yet.
-                CurrentSessionSampleCount = session.SampleCount ?? totalSamplesCount;
+                PlotModel.Subtitle = readWholeSession ? string.Empty : "\nLoading full dataset...";
+                CurrentSessionSampleCount = sampleCount;
 
                 SetupUiCollections(tempSeriesList, tempLegendItemsList);
                 SetupMinimapSeries(initialMinimapData);
@@ -574,12 +574,13 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
                 PlotModel.InvalidatePlot(true);
             });
 
-            // ── Phase 2: Load sampled data covering full time range (~1-3s) ──
+            // ── Phase 2: Load sampled data covering full time range (<1s) ──
             // Instead of streaming all 10M+ rows (30s), do N targeted index
             // seeks spread across the time range. Each seek reads one batch
             // of interleaved channel data at that timestamp position.
-            // Result: ~96K rows covering the full range in ~1-3 seconds.
-            if (totalSamplesCount > SessionDataRepository.INITIAL_LOAD_POINTS)
+            // Result: about 300K rows covering the full range, in 0.2-0.6 s for a 9.6M-row
+            // session (#1136).
+            if (!readWholeSession)
             {
                 // Build Phase 2 data in a fresh local dictionary using the
                 // snapshotted keys (not localPoints, which is now UI-owned)
