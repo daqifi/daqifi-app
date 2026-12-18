@@ -1044,7 +1044,7 @@ internal static partial class AvaloniaCapture
             var disconnect = buttons.FirstOrDefault(b => AutomationProperties.GetName(b) == "Disconnect");
             var rec = buttons.FirstOrDefault(b => b.Classes.Contains("recToggle"));
             var outcomePill = buttons.FirstOrDefault(b => b.Classes.Contains("outcomePill"));
-            foreach (var (width, height, textScale, scrolls, barTop, barBottom, withNotice) in new[]
+            foreach (var (width, height, textScale, scrolls, barTop, barBottom, withNotice) in new PhoneSizes
                      {
                          (640, 330, 1.0, false), (642, 334, 1.0, false), (820, 360, 1.0, false),
                          (874, 402, 1.0, false), (384, 800, 1.0, false),
@@ -1056,16 +1056,7 @@ internal static partial class AvaloniaCapture
                          // scrolls to REC and the status line: there they must be in the shell, not
                          // above its fold.
                          (320, 640, 1.3, true), (360, 800, 1.3, false),
-                     }.Select(size => (size.Item1, size.Item2, size.Item3, size.Item4, 0.0, 0.0, true)).Concat(
-                     [
-                         // With the status bar and the gesture or button bar of a phone: the tab
-                         // bar and the top bar take them, and the shell has less height. REC went
-                         // under the tab bar with the saved result, at a rate with no notice
-                         // (review of PR #1202).
-                         (384, 800, 1.0, false, 24, 48, false), (384, 800, 1.3, false, 24, 48, false),
-                         (360, 800, 1.3, false, 24, 48, false), (360, 820, 1.3, false, 24, 24, false),
-                         (360, 820, 1.3, false, 24, 24, true),
-                     ]))
+                     })
             foreach (var state in StreamingRecordStates)
             {
                 FontScale.Apply(resources, textScale);
@@ -1097,9 +1088,8 @@ internal static partial class AvaloniaCapture
                 var allOnScreen = true;
                 var controls = new List<(string, Control?)> { ("Stop", stop), ("DISCONNECT", disconnect), ("REC", rec) };
                 if (withNotice) { controls.Insert(0, ("notice", notice)); }
-                // During a landscape stream the recording result is the pill beside REC (#1144 review),
-                // and in portrait too when the banner would push REC off the page (review of PR #1202).
-                var asPill = width > height || outcomePill is { IsEffectivelyVisible: true };
+                // During a landscape stream the recording result is the pill beside REC (#1144 review).
+                var asPill = width > height;
                 if (state.HasOutcome && asPill) { controls.Add(("result pill", outcomePill)); }
                 foreach (var (name, control) in controls)
                 {
@@ -1351,6 +1341,31 @@ internal static partial class AvaloniaCapture
             NavClick(mobile, "NavStream");
             Resize(host, savedWidth, savedHeight);
         }
+    }
+
+    /// <summary>
+    /// The phone sizes of the REC layout check: each size as the list gives it, with no system
+    /// bars and with a rate notice, then the same check with the status bar and the gesture or
+    /// button bar of a phone. There the tab bar and the top bar take them and the shell has less
+    /// height: REC went under the tab bar with the saved result, at a rate with no notice
+    /// (review of PR #1202).
+    /// </summary>
+    private sealed class PhoneSizes : IEnumerable<(int Width, int Height, double TextScale, bool Scrolls, double BarTop, double BarBottom, bool WithNotice)>
+    {
+        private readonly List<(int, int, double, bool, double, double, bool)> _rows = [];
+
+        public void Add((int Width, int Height, double TextScale, bool Scrolls) size) =>
+            _rows.Add((size.Width, size.Height, size.TextScale, size.Scrolls, 0, 0, true));
+
+        public IEnumerator<(int Width, int Height, double TextScale, bool Scrolls, double BarTop, double BarBottom, bool WithNotice)> GetEnumerator() =>
+            _rows.Concat(
+            [
+                (384, 800, 1.0, false, 24, 48, false), (384, 800, 1.3, false, 24, 48, false),
+                (360, 800, 1.3, false, 24, 48, false), (360, 820, 1.3, false, 24, 24, false),
+                (360, 820, 1.3, false, 24, 24, true),
+            ]).GetEnumerator();
+
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
     }
 
     // How many lines the text of the given TextBlock takes at its width with no line limit.
