@@ -26,8 +26,8 @@
          plot about 11% of the screen height. Then the header was in the side column too, but the
          title and three buttons made that column as wide as its limit, the title wrapped, and the
          plot got about 40% of the width (#1201). Now only the chips set the column width. They flow
-         down the full height of the column and then into a new column; the column cannot be wider
-         than the Live Graph's side legend may be (code-behind), and if the chips need more, the
+         down the full height of the column and then into a new column; the column cannot take more
+         than leaves the plot 60% of the width (code-behind), and if the chips need more, the
          column scrolls sideways. The positions are set here and not on the elements, because a
          local value beats every style. The view sets the "wide" class itself, with the same
          width-greater-than-height test MobileMainView uses for its side rail. -->

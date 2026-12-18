@@ -76,6 +76,31 @@ public class MobileLandscapeSessionViewerLayoutTests
     }
 
     /// <summary>
+    /// Review of #1205: with a status bar and a navigation bar, 16 channels need a fourth chip
+    /// column on a 360 dp phone, and a 40% column limit left the plot about 54% of the width. The
+    /// limit now keeps the plot at 60% or more at every width. The margins in the code-behind are
+    /// the ones in the wide styles.
+    /// </summary>
+    [Theory]
+    [InlineData(664)]   // 800 x 360 with a 48 dp navigation bar at the right
+    [InlineData(711)]
+    [InlineData(843)]
+    [InlineData(1044)]
+    public void A_wide_viewer_keeps_the_plot_at_least_60_percent_of_the_width(double width)
+    {
+        var root = Root();
+        static double[] Sides(string? margin) =>
+            (margin ?? throw new InvalidOperationException("no margin")).Split(',').Select(double.Parse).ToArray();
+        var body = Sides(Setter(root, Wide + "Grid.viewerBody", "Margin"));
+        var legend = Sides(Setter(root, Wide + "ScrollViewer.viewerLegend", "Margin"));
+        Assert.Equal(LoggedSessionsMobileView.LandscapeSideMargins, body[0] + body[2] + legend[0]);
+
+        var plot = width - LoggedSessionsMobileView.LandscapeSideMargins
+                   - LoggedSessionsMobileView.LandscapeLegendMaxWidth(width);
+        Assert.Equal(0.6, plot / width, 6);
+    }
+
+    /// <summary>
     /// #1201: the title is one line in landscape; a long name ends in an ellipsis. It wrapped to
     /// two lines next to the buttons.
     /// </summary>

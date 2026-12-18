@@ -54,17 +54,33 @@ public partial class LoggedSessionsMobileView : UserControl
         base.OnSizeChanged(e);
         var wide = IsWide(e.NewSize);
         Classes.Set("wide", wide);
-        // The chips column is only as wide as the chips (#1201), and not wider than the Live Graph's
-        // side legend may be (#982); the plot keeps the rest, and chips that need more scroll
-        // sideways. An Auto grid column measures its cells with no width limit, so the limit goes
-        // on the cell.
-        ViewerLegend.MaxWidth = wide ? e.NewSize.Width * LivePlot.MaximumSideLegendShare : double.PositiveInfinity;
+        // The chips column is only as wide as the chips (#1201), and the plot keeps at least its
+        // share; chips that need more scroll sideways. An Auto grid column measures its cells with
+        // no width limit, so the limit goes on the cell.
+        ViewerLegend.MaxWidth = wide ? LandscapeLegendMaxWidth(e.NewSize.Width) : double.PositiveInfinity;
         // In portrait the chips cannot take the plot's height: 16 long names at a large text size
         // filled the whole view (#1137). The rest of the chips scroll.
         ViewerLegend.MaxHeight = wide ? double.PositiveInfinity : PortraitLegendMaxHeight(e.NewSize);
     }
 
     internal static bool IsWide(Size size) => size.Width > size.Height;
+
+    /// <summary>The least part of a wide viewer's width that the plot keeps (#1201).</summary>
+    internal const double MinimumLandscapePlotShare = 0.6;
+
+    /// <summary>
+    /// The rest of a wide viewer's width: its left and right margins and the gap left of the chips
+    /// column (the "wide" styles in the markup).
+    /// </summary>
+    internal const double LandscapeSideMargins = 16 + 16 + 12;
+
+    /// <summary>
+    /// The chips column's width limit on a wide viewer. With a status bar and a navigation bar, a
+    /// 360 dp phone has room for only 5 rows of chips, and 16 channels need a fourth column; the
+    /// Live Graph's 40% limit then left the plot about 54% of the width (review of #1205).
+    /// </summary>
+    internal static double LandscapeLegendMaxWidth(double width) =>
+        Math.Max(0, width * (1 - MinimumLandscapePlotShare) - LandscapeSideMargins);
 
     // After a pinch or a drag, a double tap or the Reset zoom button shows the whole session
     // again (#1129).
