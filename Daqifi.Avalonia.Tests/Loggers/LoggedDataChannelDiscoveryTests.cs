@@ -218,7 +218,8 @@ public sealed class LoggedDataChannelDiscoveryTests : IDisposable
 
             var load = repository.LoadInitialSession(id);
 
-            Assert.Equal(rows.Count, load.TotalSampleCount);
+            Assert.True(load.ReadWholeSession);
+            Assert.Equal(rows.Count, repository.CountReadableSamples(id));
             Assert.Equal(
                 expected.Keys.OrderBy(k => k).ToList(),
                 load.Channels.Select(c => (c.DeviceSerialNo, c.ChannelName)).OrderBy(k => k).ToList());
@@ -267,7 +268,7 @@ public sealed class LoggedDataChannelDiscoveryTests : IDisposable
 
         var repository = new SessionDataRepository(contexts, new RecordingAppLogger());
         var load = repository.LoadInitialSession(1);
-        Assert.True(load.TotalSampleCount > SessionDataRepository.INITIAL_LOAD_POINTS);
+        Assert.False(load.ReadWholeSession);
         Assert.Equal(
             [("S1", "AI0"), ("S2", "AI0")],
             load.Channels.Select(c => (c.DeviceSerialNo, c.ChannelName)).OrderBy(k => k).ToList());
@@ -311,7 +312,7 @@ public sealed class LoggedDataChannelDiscoveryTests : IDisposable
         }
 
         var load = new SessionDataRepository(contexts, new RecordingAppLogger()).LoadInitialSession(1);
-        Assert.Equal(rows.Count, load.TotalSampleCount);
+        Assert.False(load.ReadWholeSession);
         Assert.Equal(
             [("S1", "AI0"), ("S2", "AI0")],
             load.Channels.Select(c => (c.DeviceSerialNo, c.ChannelName)).OrderBy(k => k).ToList());
@@ -370,7 +371,7 @@ public sealed class LoggedDataChannelDiscoveryTests : IDisposable
         contexts.Commands.Clear();
         var load = repository.LoadInitialSession(1);
 
-        Assert.Equal(rows.Count, load.TotalSampleCount);
+        Assert.False(load.ReadWholeSession);
         Assert.Equal(
             [("S1", "AI0"), ("S2", "AI0"), ("S2", "AI1")],
             load.Channels.Select(c => (c.DeviceSerialNo, c.ChannelName)).OrderBy(k => k).ToList());

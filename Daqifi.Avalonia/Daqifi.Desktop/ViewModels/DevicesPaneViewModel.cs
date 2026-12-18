@@ -12,7 +12,9 @@ using CommunityToolkit.Mvvm.Input;
 using WifiDeviceFinder = Daqifi.Core.Device.Discovery.WifiDeviceFinder;
 using Daqifi.Core.Device.Network;
 using Daqifi.Core.Firmware;
+using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Device;
+using Daqifi.Desktop.Models;
 
 namespace Daqifi.Desktop.ViewModels;
 
@@ -272,21 +274,26 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
     private static readonly TimeSpan ReachabilityProbeTimeout = TimeSpan.FromSeconds(2);
 
     /// <summary>
-    /// Asks the address a USB device reports whether it answers this computer. The default sends
-    /// one unicast UDP discovery query (Daqifi.Core <c>WifiDeviceFinder.ProbeTcpDataPortAsync</c>,
-    /// port 30303) and waits for the reply. It does not open TCP 9760: the device accepts one TCP
-    /// client only. Settable so tests send no packet.
+    /// Asks the address a USB device reports whether it answers this computer, and gives the TCP
+    /// data port of the answer. The default sends one unicast UDP discovery query (Daqifi.Core
+    /// <c>WifiDeviceFinder.ProbeTcpDataPortAsync</c>, port 30303) and waits for the reply. It does
+    /// not open TCP 9760: the device accepts one TCP client only. Settable so tests send no packet.
     /// </summary>
     /// <remarks>
-    /// False means only that discovery did not confirm the address: Core returns no port for a lost
+    /// Null means only that discovery did not confirm the address: Core returns no port for a lost
     /// UDP reply, and for a reply without a usable port, and the firmware on the bench board
     /// accepts connections only some of the time. A manual connect to the address can still work,
     /// so the line names the discovery result and does not call the board unreachable (review of
     /// PR #786).
     /// </remarks>
-    internal Func<IPAddress, CancellationToken, Task<bool>> ProbeReachableAsync { get; set; } =
-        static async (address, token) =>
-            await WifiDeviceFinder.ProbeTcpDataPortAsync(address, ReachabilityProbeTimeout, token) is not null;
+    internal Func<IPAddress, CancellationToken, Task<int?>> ProbeReachableAsync { get; set; } =
+        static (address, token) => WifiDeviceFinder.ProbeTcpDataPortAsync(address, ReachabilityProbeTimeout, token);
+
+    /// <summary>
+    /// Where an address that the probe confirmed is remembered as a recent WiFi device (issue
+    /// #1132); <c>null</c> for nowhere. Settable so tests use their own file.
+    /// </summary>
+    internal Func<DaqifiSettings?> RecentWifiDeviceMemory { get; set; } = static () => DaqifiSettings.Instance;
 
     /// <summary>The answer of the last reachability probe, for one device and one address.</summary>
     private (IStreamingDevice Device, string Address, bool Reachable)? _reachability;
@@ -442,10 +449,10 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
             return;
         }
 
-        bool reachable;
+        int? port;
         try
         {
-            reachable = await ProbeReachableAsync(ip, token);
+            port = await ProbeReachableAsync(ip, token);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -453,8 +460,45 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
         }
 
         token.ThrowIfCancellationRequested();
-        _reachability = (device, address, reachable);
+        _reachability = (device, address, port is not null);
         OnPropertyChanged(nameof(WifiStatusText));
+
+        if (port is { } tcpPort)
+        {
+            RememberConfirmedAddress(device, address, tcpPort);
+        }
+    }
+
+    /// <summary>
+    /// Remembers a USB device whose reported address answered the probe as a recent WiFi device, so
+    /// the WiFi tab of ADD DEVICE asks that address by unicast and finds the board also on a
+    /// network that drops broadcast (issue #1132). Only a WiFi connect added one before, so on a new
+    /// install the WiFi tab found nothing until the user typed the address.
+    /// </summary>
+    /// <remarks>
+    /// Only an address that the probe confirmed is kept, never the device's own report (a board
+    /// once reported an address that answered nothing, real-device check of PR #786). The WiFi tab
+    /// still lists the board only when it answers there. A device without a serial number is not
+    /// kept: the serial number is what a later WiFi connect replaces the entry by. Best effort: a
+    /// failure is logged, and the drawer goes on.
+    /// </remarks>
+    private void RememberConfirmedAddress(IStreamingDevice device, string address, int port)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(device.DeviceSerialNo)
+                || RecentWifiDeviceMemory() is not { } settings)
+            {
+                return;
+            }
+
+            settings.RememberRecentWifiDevice(new RecentWifiDevice(
+                device.DeviceSerialNo, device.ShortLabel, address, port, DateTime.UtcNow));
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Instance.Warning(ex, $"Could not remember {device.DeviceDisplayName} as a recent WiFi device.");
+        }
     }
     #endregion
 

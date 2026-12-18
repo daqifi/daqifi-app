@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -110,9 +111,21 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     /// </summary>
     public bool ShowBusyOverlay => IsBusy && (!IsViewerOpen || IsSharing);
 
-    /// <summary>The status line: the result of the last export, delete or load.</summary>
+    /// <summary>The status banner: the result of the last export, share, delete or load. It is pinned
+    /// below the list, so it shows without a scroll (#1123).</summary>
     [ObservableProperty]
     private string _statusMessage = string.Empty;
+
+    /// <summary>The status banner's close button.</summary>
+    [RelayCommand]
+    private void DismissStatus() => StatusMessage = string.Empty;
+
+    /// <summary>
+    /// What to do after an export that failed. The phone app has no place to read the logs, so a
+    /// failure must not say "see logs" (#1123). An export fails when the picked place refuses the
+    /// write or the storage is full.
+    /// </summary>
+    internal const string ExportRetryHint = "Pick a different folder, or free some storage, and try again.";
 
     /// <summary>
     /// The busy overlay's text while an operation runs. It is not <see cref="StatusMessage"/>: the
@@ -344,13 +357,17 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     /// user-picked folder (one <c>{session}.csv</c> per session). Non-destructive; failures
     /// are logged and surfaced on the status line, never thrown.</summary>
     /// <summary>The status line after a one-session export into a picked file (#943).</summary>
-    internal static string SingleExportStatus(StorageExportWriter.ReplaceOutcome outcome, string fileName) => outcome switch
+    internal static string SingleExportStatus(StorageExportWriter.ReplaceOutcome outcome, string fileName)
     {
-        StorageExportWriter.ReplaceOutcome.Written => $"Exported 1 session to {fileName}.",
-        StorageExportWriter.ReplaceOutcome.EarlierContentLost =>
-            $"Couldn't export to {fileName}, and its earlier content could not be put back — see logs.",
-        _ => $"Couldn't export to {fileName}. Nothing was saved — see logs.",
-    };
+        fileName = ShownName(fileName);
+        return outcome switch
+        {
+            StorageExportWriter.ReplaceOutcome.Written => $"Exported 1 session to {fileName}.",
+            StorageExportWriter.ReplaceOutcome.EarlierContentLost =>
+                $"Couldn't export to {fileName}, and its earlier content could not be put back. {ExportRetryHint}",
+            _ => $"Couldn't export to {fileName}. Nothing was saved. {ExportRetryHint}",
+        };
+    }
 
     private async Task ExportSessionsAsync(LoggingSession? single)
     {
@@ -446,7 +463,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         catch (Exception ex)
         {
             _appLogger.Error(ex, "Mobile: session export failed");
-            StatusMessage = "Export failed — see logs.";
+            StatusMessage = $"Export failed. {ExportRetryHint}";
         }
         finally
         {
@@ -498,7 +515,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
 
             if (path is null)
             {
-                ReportShareFailure("Couldn't prepare the session to share. Nothing was shared — see logs.");
+                ReportShareFailure("Couldn't prepare the session to share. Nothing was shared. Try again, or use Export.");
                 return;
             }
 
@@ -509,7 +526,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             catch (Exception ex)
             {
                 _appLogger.Error(ex, "Mobile: could not open the share sheet");
-                ReportShareFailure("Couldn't open the share sheet — see logs.");
+                ReportShareFailure("Couldn't open the share sheet. Try again, or use Export.");
             }
         }
         finally
@@ -653,7 +670,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         {
             _appLogger.Error(ex, "Mobile: failed to load session plot");
             // Marshalled: the post-await catch may run off the UI thread, and ViewerStatus is UI-bound.
-            OnUi(() => { if (token == _viewToken) { ViewerStatus = "Couldn't load this session's data. See logs."; } });
+            OnUi(() => { if (token == _viewToken) { ViewerStatus = "Couldn't load this session's data. Close it and open it again."; } });
         }
         finally
         {
@@ -709,7 +726,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         // The Phase-1 initial batch is capped and only covers the START of a large session, so for
         // sessions past the cap pull a uniformly-sampled full-range view instead (same two-phase
         // strategy the desktop uses). Keep the initial batch if the full-range load found nothing.
-        if (initial.TotalSampleCount > SessionDataRepository.INITIAL_LOAD_POINTS)
+        if (!initial.ReadWholeSession)
         {
             // Skip the expensive multi-query full-range load if a newer view/close already superseded us.
             ct.ThrowIfCancellationRequested();
@@ -820,7 +837,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         catch (Exception ex)
         {
             _appLogger.Error(ex, "Mobile: failed to delete session");
-            StatusMessage = "Couldn't delete that session — see logs.";
+            StatusMessage = "Couldn't delete that session. Tap Refresh and try again.";
         }
         finally
         {
@@ -917,12 +934,12 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
 
             StatusMessage = deleted.Count == total
                 ? $"Deleted {total} session{(total == 1 ? "" : "s")}."
-                : $"Deleted {deleted.Count} of {total}; some couldn't be removed — see logs.";
+                : $"Deleted {deleted.Count} of {total}; some couldn't be removed. Tap Delete all to try again.";
         }
         catch (Exception ex)
         {
             _appLogger.Error(ex, "Mobile: delete-all failed");
-            StatusMessage = "Delete all failed — see logs.";
+            StatusMessage = "Delete all failed. Tap Refresh to see what is left, and try again.";
         }
         finally
         {
@@ -983,15 +1000,37 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     /// folder in every case, so the user knows where to look.</summary>
     internal static string ExportAllStatus(IReadOnlyList<string> written, int total, string folderName)
     {
+        folderName = ShownName(folderName);
         if (written.Count == 0)
         {
-            return $"Couldn't export to {folderName}. Nothing was saved — see logs.";
+            return $"Couldn't export to {folderName}. Nothing was saved. {ExportRetryHint}";
         }
 
-        var what = written.Count == 1 ? written[0] : $"{written.Count} files";
+        var what = written.Count == 1 ? ShownName(written[0]) : $"{written.Count} files";
         return written.Count == total
             ? $"Exported {total} {(total == 1 ? "session" : "sessions")} to {folderName}: {what}."
-            : $"Exported {written.Count} of {total} sessions to {folderName}: {what}. The others failed — see logs.";
+            : $"Exported {written.Count} of {total} sessions to {folderName}: {what}. The others failed. {ExportRetryHint}";
+    }
+
+    /// <summary>The longest file or folder name a status message shows, in text elements.</summary>
+    internal const int MaxShownNameLength = 40;
+
+    /// <summary>
+    /// A picked file or folder name, cut in the middle to <see cref="MaxShownNameLength"/> when it is
+    /// longer. The status banner cannot scroll, and a 240-character name pushed the recovery text
+    /// below a landscape phone screen (review of PR #1133). The start and the end (with the
+    /// extension) stay, so the user can still find the file. Cut by text element, so an emoji or
+    /// an accented letter is never split.
+    /// </summary>
+    internal static string ShownName(string name)
+    {
+        var info = new StringInfo(name);
+        var length = info.LengthInTextElements;
+        if (length <= MaxShownNameLength) { return name; }
+
+        const int tail = 12;
+        var head = MaxShownNameLength - tail - 1;
+        return info.SubstringByTextElements(0, head) + "…" + info.SubstringByTextElements(length - tail, tail);
     }
 
     private static bool ExportOne(OptimizedLoggingSessionExporter exporter, LoggingSession session, string filepath,

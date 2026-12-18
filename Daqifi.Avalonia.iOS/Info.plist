@@ -32,13 +32,20 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
-	<!-- Empty dict = the system-generated launch screen. Without a launch screen
-	     of some kind iOS letterboxes the app to a legacy screen size, which reads
-	     as a layout bug rather than a missing asset. App Store Connect accepts
-	     this key only when MinimumOSVersion is 14 or higher (ITMS-90475), which
-	     is one reason SupportedOSPlatformVersion in the csproj is 15.0. -->
+	<!-- The system-generated launch screen. Without a launch screen of some kind
+	     iOS letterboxes the app to a legacy screen size, which reads as a layout
+	     bug rather than a missing asset. App Store Connect accepts this key only
+	     when MinimumOSVersion is 14 or higher (ITMS-90475), which is one reason
+	     SupportedOSPlatformVersion in the csproj is 15.0.
+	     UIColorName (#1124): an empty dict draws the system background, which is
+	     white in light mode, so every cold start flashed white before the dark
+	     app. LaunchBackground (Assets.xcassets) is the app's Surface colour
+	     #0D0F12, the same colour as Android's daqifi_surface splash (#1033). -->
 	<key>UILaunchScreen</key>
-	<dict/>
+	<dict>
+		<key>UIColorName</key>
+		<string>LaunchBackground</string>
+	</dict>
 	<!-- DAQiFi discovery is a UDP sweep on port 30303 (WiFiDeviceFinder). iOS
 	     will not deliver those replies until the user grants Local Network
 	     access, and the prompt is only shown if this key is present — an app

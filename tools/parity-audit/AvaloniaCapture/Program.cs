@@ -883,6 +883,75 @@ internal static partial class AvaloniaCapture
                           $"pivot strip after Close {(strip.IsVisible ? "shown" : "hidden")}");
     }
 
+    // ---- Mobile: the Logged Data result banner fits with the list still in view (#1123) ----
+    //
+    // The result of an export is pinned below the session list, outside its ScrollViewer, so it
+    // shows without a scroll. The banner cannot scroll, so its longest message must fit: a failed
+    // export that also lost the earlier file content, to a 240-character file name (review of
+    // PR #1133, where that name took the whole pane at 640 x 330 with 1.3x text). The view model
+    // cuts a long name, and this check fails the run unless the whole banner is on screen and the
+    // list keeps a usable part of the pane, at landscape phone sizes and a small portrait one, at
+    // 1.0 and 1.3x text. The message comes from the view model itself (SingleExportStatus is
+    // internal, so by reflection). It saves no screen, and it puts the text scale, the status and
+    // the window size back as it found them.
+    private const double MinimumListShareWithBanner = 0.35;
+
+    private static void CheckStatusBannerFits(MobileMainView mobile, Window host)
+    {
+        const string name = "logged-data-status-banner";
+        var storage = mobile.FindControl<ContentControl>("SecondaryHost")?.Content
+            as Daqifi.Avalonia.Views.Mobile.StorageMobileView;
+        var view = storage?.FindControl<Daqifi.Avalonia.Views.Mobile.LoggedSessionsMobileView>("AppLogsHost");
+        var banner = view?.FindControl<Border>("StatusBanner");
+        var list = view?.FindControl<ScrollViewer>("SessionList");
+        var status = typeof(Daqifi.Avalonia.Views.Mobile.LoggedSessionsMobileViewModel)
+            .GetMethod("SingleExportStatus", BindingFlags.NonPublic | BindingFlags.Static);
+        if (view?.DataContext is not Daqifi.Avalonia.Views.Mobile.LoggedSessionsMobileViewModel vm
+            || banner is null || list is null || status is null)
+        {
+            _failed = true;
+            Console.WriteLine($"[FAIL] {name}: no APP LOGS view model, StatusBanner, SessionList or SingleExportStatus");
+            return;
+        }
+
+        var outcome = Enum.Parse(status.GetParameters()[0].ParameterType, "EarlierContentLost");
+        var message = (string)status.Invoke(null, [outcome, new string('W', 240) + ".csv"])!;
+        var results = new List<string>();
+        var ok = true;
+        try
+        {
+            vm.StatusMessage = message;
+            foreach (var (width, height) in new[] { (640, 330), (820, 360), (874, 402), (320, 640) })
+            {
+                Resize(host, width, height);
+                foreach (var scale in new[] { 1.0, 1.3 })
+                {
+                    FontScale.ApplyToApplication(scale);
+                    Pump();
+                    var top = banner.TranslatePoint(default, view)?.Y ?? double.NaN;
+                    var whole = banner.IsEffectivelyVisible
+                                && banner.Bounds.Height >= banner.DesiredSize.Height - banner.Margin.Top - banner.Margin.Bottom - 0.5
+                                && top + banner.Bounds.Height <= view.Bounds.Height + 0.5;
+                    var share = list.Bounds.Height / view.Bounds.Height;
+                    var fits = whole && share >= MinimumListShareWithBanner;
+                    ok &= fits;
+                    results.Add($"{width}x{height}@{scale}: list {share:P0} of {view.Bounds.Height:0} px{(whole ? "" : ", banner cut")}");
+                }
+            }
+        }
+        finally
+        {
+            vm.StatusMessage = string.Empty;
+            FontScale.ApplyToApplication(1.0);
+            Resize(host, 820, 360);
+            Pump();
+        }
+
+        if (!ok) { _failed = true; }
+        Console.WriteLine($"[{(ok ? "OK" : "FAIL")}]{(ok ? "  " : "")} {name}: {string.Join(", ", results)} " +
+                          $"(expected the whole banner, list at least {MinimumListShareWithBanner:P0})");
+    }
+
     // ---- Mobile: the lowered-rate notice shows while streaming, in landscape too (#980) ----
     //
     // A start can lower the rate the user picked to what the enabled channels can sustain. The
@@ -1152,6 +1221,7 @@ internal static partial class AvaloniaCapture
         {
             Capture("mobile-landscape-3-storage", host, StorageLoaded(mobile));
             CheckSessionPlotHeightInLandscape(mobile, host);
+            CheckStatusBannerFits(mobile, host);
         }
         if (NavClick(mobile, "RailProfiles")) { Capture("mobile-landscape-4-profiles", host); }
         if (NavClick(mobile, "RailStream"))
