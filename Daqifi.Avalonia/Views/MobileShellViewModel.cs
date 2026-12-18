@@ -2419,9 +2419,9 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
 
     /// <summary>
     /// The no-data warning while the stream is silent (#1152), for example "No data from Nyquist 1
-    /// E898 for 6 s. Check the WiFi connection."; empty otherwise. The plot shows it as a badge, so
-    /// it shows in landscape too, where the status line is hidden while streaming (review of PR
-    /// #1162).
+    /// E898 for 6 s. Check the WiFi connection."; empty otherwise. The status line shows it too, and
+    /// in landscape, where the status line is hidden while streaming, the plot's bottom strip shows
+    /// it in place of the sample count (reviews of PR #1162).
     /// </summary>
     [ObservableProperty]
     private string _stallWarning = "";

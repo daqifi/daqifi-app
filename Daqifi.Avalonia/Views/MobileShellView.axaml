@@ -574,7 +574,7 @@
 				                AxisFontSize="{DynamicResource FontSizeFootnote}" />
 				<!-- REC badge (#597), at the right of the plot's bottom strip, beside the sample
 				     count. The legend strip is along the top, and nothing covers the traces (#796). -->
-				<Border IsVisible="{Binding ShowRecordingIndicator}"
+				<Border x:Name="RecBadge" IsVisible="{Binding ShowRecordingIndicator}"
 				        HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,4,1"
 				        Background="{DynamicResource Surface}"
 				        BorderBrush="{DynamicResource StatusRed}" BorderThickness="1"
@@ -589,19 +589,6 @@
 						           FontSize="{DynamicResource FontSizeSmall}" FontWeight="Bold"
 						           Foreground="{DynamicResource StatusRed}" />
 					</StackPanel>
-				</Border>
-				<!-- No data arrives (#1152): in the bottom strip, between the sample count at the left
-				     and REC at the right, so it shows in landscape too, where the status line is hidden
-				     while streaming. One line, so the traces keep their height. -->
-				<Border IsVisible="{Binding StallWarning, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
-				        HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="96,0,80,1"
-				        Background="{DynamicResource Surface}"
-				        BorderBrush="{DynamicResource StatusAmber}" BorderThickness="1"
-				        CornerRadius="10" Padding="9,3">
-					<TextBlock x:Name="StallWarningText" Text="{Binding StallWarning}"
-					           TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
-					           FontSize="{DynamicResource FontSizeSmall}" FontWeight="SemiBold"
-					           Foreground="{DynamicResource StatusAmber}" />
 				</Border>
 				<!-- The footer is hidden in landscape. Keep the wait visible over the empty plot. -->
 				<Border IsVisible="{Binding IsWaitingForFirstSample}"
