@@ -1,0 +1,297 @@
+// Avalonia-only: no upstream counterpart, so no @port marker.
+
+using System.Globalization;
+using System.IO;
+using System.Text.RegularExpressions;
+using Daqifi.Desktop.Exporter;
+using Daqifi.Desktop.Logger;
+using ChannelType = Daqifi.Core.Channel.ChannelType;
+
+namespace Daqifi.Desktop.Loggers;
+
+/// <summary>
+/// Reads a CSV file that the Export of this app wrote, so that IMPORT SD LOG can import it as a
+/// session (issue #1125). Before, the app gave every picked file to the SD card parser, which
+/// skipped every row of an export and said "Incomplete Recording".
+/// </summary>
+/// <remarks>
+/// <para>The layout is the one Core's <c>CsvExporter</c> writes with the headers of
+/// <see cref="CsvColumnHeaders"/>: a <c>Time</c> or <c>Relative Time (s)</c> column, then one column
+/// per channel, <c>AI0 (V)</c>, <c>Light sensor [AI5] (V)</c>, <c>DIO0 (0/1)</c>, and with two or more
+/// devices <c>Nyquist 1 E898 · AI0 (V)</c>. The delimiter is the user's setting, a comma or a
+/// semicolon. An absolute time is ISO 8601 with its UTC offset, a relative time is seconds since the
+/// first row, and a time out of range is <c>INVALID(ticks)</c>. An empty cell is a channel with no
+/// reading at that time.</para>
+/// <para>A firmware SD card CSV starts with <c>#</c> comment lines or <c>ain0_ts</c>, so the two
+/// layouts cannot be confused.</para>
+/// </remarks>
+internal sealed class CsvExportFile
+{
+    /// <summary>Core's header of an absolute time column.</summary>
+    internal const string AbsoluteTimeHeader = "Time";
+
+    /// <summary>Core's header of a relative time column.</summary>
+    internal const string RelativeTimeHeader = "Relative Time (s)";
+
+    /// <summary>The units <see cref="CsvColumnHeaders"/> writes after a channel name.</summary>
+    private static readonly string[] KnownUnits =
+        [RecordedChannel.VOLTS, RecordedChannel.DIGITAL_UNIT, LoggingSessionSampleSource.RAW_COUNTS_UNIT];
+
+    /// <summary>The input after a renamed channel: <c>Light sensor [AI5]</c>.</summary>
+    private static readonly Regex InputSuffix = new(@"^(?<name>.+) \[(?<input>[^\[\]]+)\]$", RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// An input with no brackets: the name itself (<c>AI0</c>, the export writes no input when the name
+    /// is the input), or the input at the end of a repeated name (<c>Temp (AI3)</c>).
+    /// </summary>
+    private static readonly Regex InputInName = new(
+        @"^(?<input>[A-Za-z]+[0-9]+)$|^.+ \((?<input>[A-Za-z]+[0-9]+)\)$", RegexOptions.CultureInvariant);
+
+    /// <summary>One channel column of the file.</summary>
+    /// <param name="Device">The device label in front of the header, or <c>null</c> for a file of one device.</param>
+    /// <param name="Name">The channel name the samples carry.</param>
+    /// <param name="Input">The input of the channel ("AI5"), or empty when the header does not say it.</param>
+    /// <param name="Type">Digital for a <c>(0/1)</c> column, otherwise analog.</param>
+    /// <param name="Unit">The unit in the header, or <c>null</c> when it states none (a scaled channel).</param>
+    internal sealed record Column(string? Device, string Name, string Input, ChannelType Type, string? Unit);
+
+    private CsvExportFile(char delimiter, bool relativeTime, IReadOnlyList<Column> columns)
+    {
+        Delimiter = delimiter;
+        RelativeTime = relativeTime;
+        Columns = columns;
+    }
+
+    /// <summary>The delimiter of the file.</summary>
+    public char Delimiter { get; }
+
+    /// <summary>Whether the time column holds seconds since the first row rather than an instant.</summary>
+    public bool RelativeTime { get; }
+
+    /// <summary>The channel columns, in the order of the file.</summary>
+    public IReadOnlyList<Column> Columns { get; }
+
+    /// <summary>
+    /// The header of the file at <paramref name="path"/>, or <c>null</c> when the file is not an
+    /// export of this app. Reads the first line only, and at most <see cref="MaxHeaderLength"/>
+    /// characters of it, so a binary log with no line break is not read whole.
+    /// </summary>
+    public static CsvExportFile? TryOpen(string path)
+    {
+        using var reader = new StreamReader(path, detectEncodingFromByteOrderMarks: true);
+        var buffer = new char[MaxHeaderLength];
+        var length = reader.ReadBlock(buffer, 0, buffer.Length);
+        var end = Array.IndexOf(buffer, '\n', 0, length);
+        if (end < 0 && length == buffer.Length)
+        {
+            return null;
+        }
+
+        return FromHeader(new string(buffer, 0, end < 0 ? length : end).TrimEnd('\r'));
+    }
+
+    /// <summary>The longest header line <see cref="TryOpen"/> reads.</summary>
+    internal const int MaxHeaderLength = 64 * 1024;
+
+    /// <summary>The header in <paramref name="line"/>, or <c>null</c> when it is not the header of an export.</summary>
+    internal static CsvExportFile? FromHeader(string? line)
+    {
+        if (line == null)
+        {
+            return null;
+        }
+
+        var relative = line.StartsWith(RelativeTimeHeader, StringComparison.Ordinal);
+        var timeHeader = relative ? RelativeTimeHeader : AbsoluteTimeHeader;
+        if (line.Length <= timeHeader.Length
+            || !line.StartsWith(timeHeader, StringComparison.Ordinal)
+            || line[timeHeader.Length] is not (',' or ';'))
+        {
+            return null;
+        }
+
+        var delimiter = line[timeHeader.Length];
+        var headers = Split(line, delimiter);
+        if (headers is not { Count: > 1 })
+        {
+            return null;
+        }
+
+        var labels = headers.Skip(1).Select(Unescape).ToList();
+
+        // The device label is in front of every header only when the channels come from two or more
+        // devices, so a single " · " in a channel name does not make a device of it.
+        var split = labels.Select(l => l.Split(CsvColumnHeaders.DeviceSeparator, 2)).ToList();
+        var multiDevice = split.All(parts => parts.Length == 2)
+                          && split.Select(parts => parts[0]).Distinct(StringComparer.Ordinal).Count() > 1;
+
+        var columns = new List<Column>(labels.Count);
+        for (var i = 0; i < labels.Count; i++)
+        {
+            var device = multiDevice ? split[i][0] : null;
+            columns.Add(ParseColumn(device, multiDevice ? split[i][1] : labels[i]));
+        }
+
+        return new CsvExportFile(delimiter, relative, columns);
+    }
+
+    /// <summary>One channel header without its device label: the name, the input and the unit.</summary>
+    private static Column ParseColumn(string? device, string text)
+    {
+        // Only the units the export writes: a name such as "Temp (AI3)" keeps its brackets.
+        var unit = KnownUnits.FirstOrDefault(u => text.EndsWith($" ({u})", StringComparison.Ordinal));
+        if (unit != null)
+        {
+            text = text[..^(unit.Length + 3)];
+        }
+
+        string input;
+        if (InputSuffix.Match(text) is { Success: true } match)
+        {
+            text = match.Groups["name"].Value;
+            input = match.Groups["input"].Value;
+        }
+        else
+        {
+            // Without it, a channel whose name is its input would sort after the renamed ones.
+            var inName = InputInName.Match(text);
+            input = inName.Success ? inName.Groups["input"].Value : string.Empty;
+        }
+
+        var type = unit == RecordedChannel.DIGITAL_UNIT ? ChannelType.Digital : ChannelType.Analog;
+        return new Column(device, text, input, type, unit);
+    }
+
+    /// <summary>
+    /// Undoes Core's formula guard: a header that starts with <c>=</c>, <c>+</c>, <c>-</c> or
+    /// <c>@</c> is written with a <c>'</c> in front, so a spreadsheet does not run it.
+    /// </summary>
+    private static string Unescape(string header)
+    {
+        if (header.Length > 1 && header[0] == '\'')
+        {
+            var rest = header.AsSpan(1).TrimStart();
+            if (rest.Length > 0 && "=+-@".Contains(rest[0]))
+            {
+                return header[1..];
+            }
+        }
+
+        return header;
+    }
+
+    /// <summary>
+    /// The fields of one line, with RFC 4180 quotes removed, or <c>null</c> when a quote is not
+    /// closed on the line. Core quotes a header that holds the delimiter, a quote or space at an end.
+    /// </summary>
+    internal static List<string>? Split(string line, char delimiter)
+    {
+        var fields = new List<string>();
+        var field = new System.Text.StringBuilder();
+        var quoted = false;
+        for (var i = 0; i < line.Length; i++)
+        {
+            var c = line[i];
+            if (quoted)
+            {
+                if (c != '"')
+                {
+                    field.Append(c);
+                }
+                else if (i + 1 < line.Length && line[i + 1] == '"')
+                {
+                    field.Append('"');
+                    i++;
+                }
+                else
+                {
+                    quoted = false;
+                }
+            }
+            else if (c == '"')
+            {
+                quoted = true;
+            }
+            else if (c == delimiter)
+            {
+                fields.Add(field.ToString());
+                field.Clear();
+            }
+            else
+            {
+                field.Append(c);
+            }
+        }
+
+        if (quoted)
+        {
+            return null;
+        }
+
+        fields.Add(field.ToString());
+        return fields;
+    }
+
+    /// <summary>
+    /// Reads one time cell: the ticks of the clock time in <paramref name="zone"/> for an absolute
+    /// time, or the ticks since the first row for a relative time. <c>INVALID(ticks)</c> gives the
+    /// ticks it holds.
+    /// </summary>
+    /// <param name="cell">The time cell.</param>
+    /// <param name="zone">The zone the app stores clock times in: the zone the export wrote them from.</param>
+    /// <param name="ticks">The ticks.</param>
+    /// <remarks>
+    /// The app stores a sample's time as a clock time of this computer, and the export writes it
+    /// with the UTC offset of that zone, so an export read back on the same computer gives the same
+    /// ticks. On a computer in another zone the instant stays the same. A time Core wrote without
+    /// an offset (one too near the end of the calendar for an offset) keeps its clock reading.
+    /// </remarks>
+    internal bool TryParseTime(string cell, TimeZoneInfo zone, out long ticks)
+    {
+        if (cell.StartsWith("INVALID(", StringComparison.Ordinal) && cell.EndsWith(')'))
+        {
+            return long.TryParse(cell.AsSpan(8, cell.Length - 9), NumberStyles.AllowLeadingSign,
+                CultureInfo.InvariantCulture, out ticks);
+        }
+
+        ticks = 0;
+        if (RelativeTime)
+        {
+            // Decimal, not double, so every digit Core writes gives an exact tick.
+            if (!decimal.TryParse(cell, NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds)
+                || Math.Abs(seconds) >= TimeSpan.MaxValue.Ticks / TimeSpan.TicksPerSecond)
+            {
+                return false;
+            }
+
+            ticks = (long)Math.Round(seconds * TimeSpan.TicksPerSecond);
+            return true;
+        }
+
+        if (!DateTime.TryParse(cell, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var clock))
+        {
+            return false;
+        }
+
+        if (clock.Kind == DateTimeKind.Unspecified)
+        {
+            ticks = clock.Ticks;
+            return true;
+        }
+
+        if (!DateTimeOffset.TryParse(cell, CultureInfo.InvariantCulture, DateTimeStyles.None, out var instant))
+        {
+            return false;
+        }
+
+        try
+        {
+            ticks = TimeZoneInfo.ConvertTime(instant, zone).DateTime.Ticks;
+            return true;
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            return false;
+        }
+    }
+}
