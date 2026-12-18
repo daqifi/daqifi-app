@@ -2,6 +2,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:i="https://github.com/projektanker/icons.avalonia"
              xmlns:oxy="http://oxyplot.org/avalonia"
+             xmlns:oxycore="using:OxyPlot"
              xmlns:mobile="using:Daqifi.Avalonia.Views.Mobile"
              x:Class="Daqifi.Avalonia.Views.Mobile.LoggedSessionsMobileView"
              x:DataType="mobile:LoggedSessionsMobileViewModel"
@@ -300,7 +301,8 @@
 
     <!-- Session plot viewer (#7 phase-2): full-screen OxyPlot of a tapped session's logged data.
          The OxyPlot theme StyleInclude is wired app-wide in App.axaml, so PlotView renders on
-         mobile too; pan/zoom work by touch. -->
+         mobile too. TouchPlotController makes a drag pan and a pinch zoom (the stock controller
+         does neither, #1129); a double tap shows all of the data again. -->
     <Grid Grid.RowSpan="2" IsVisible="{Binding IsViewerOpen}" ZIndex="30" Background="{DynamicResource Surface}">
       <Grid Classes="viewerBody" RowDefinitions="Auto,Auto,*" ColumnDefinitions="*,Auto">
         <!-- Header: session name + Share (#1019) + Close -->
@@ -310,6 +312,14 @@
                      Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center"
                      TextTrimming="CharacterEllipsis" />
           <StackPanel Grid.Column="1" Classes="viewerActions" Orientation="Horizontal" Spacing="8">
+            <!-- Reset zoom (#1129): the visible way back after a pinch or a drag. The double tap
+                 on the plot does the same. Not "Show all": that is the legend's show-hidden-channels
+                 action (#1137), and the two do different things. -->
+            <Button x:Name="ResetZoomButton" Theme="{StaticResource PillButton}"
+                    AutomationProperties.Name="Reset zoom"
+                    Click="OnResetZoom"
+                    IsVisible="{Binding !ViewerHasStatus}"
+                    Content="Reset zoom" MinHeight="36" ToolTip.Tip="Reset zoom" />
             <Button Theme="{StaticResource PillButton}"
                     AutomationProperties.Name="Share session"
                     Command="{Binding ShareViewedSessionCommand}"
@@ -371,8 +381,30 @@
                        FontSize="{DynamicResource FontSizeCaption}"
                        Foreground="{DynamicResource TextPrimary}" />
           </Border>
-          <oxy:PlotView Model="{Binding SessionPlotModel}" Background="Transparent"
-                        IsVisible="{Binding !ViewerHasStatus}" />
+          <oxy:PlotView x:Name="SessionPlot" Model="{Binding SessionPlotModel}" Background="Transparent"
+                        IsVisible="{Binding !ViewerHasStatus}" DoubleTapped="OnSessionPlotDoubleTapped">
+            <oxy:PlotView.Controller>
+              <mobile:TouchPlotController />
+            </oxy:PlotView.Controller>
+            <!-- The desktop Logged Data tracker colours (#1129): OxyPlot's default is white text on
+                 a pale yellow box, which is hard to read on the dark theme. -->
+            <oxy:PlotView.DefaultTrackerTemplate>
+              <ControlTemplate x:DataType="oxycore:TrackerHitResult">
+                <oxy:TrackerControl Position="{Binding Position}"
+                                    LineExtents="{Binding PlotModel.PlotArea}"
+                                    Background="{DynamicResource SurfaceActive}"
+                                    BorderBrush="{DynamicResource BorderBright}"
+                                    BorderThickness="1"
+                                    LineStroke="{DynamicResource BorderBright}"
+                                    CornerRadius="4">
+                  <TextBlock Text="{Binding Text}"
+                             Foreground="{DynamicResource TextPrimary}"
+                             FontSize="{DynamicResource FontSizeCaption}"
+                             Margin="10,7" />
+                </oxy:TrackerControl>
+              </ControlTemplate>
+            </oxy:PlotView.DefaultTrackerTemplate>
+          </oxy:PlotView>
           <StackPanel IsVisible="{Binding ViewerHasStatus}" Spacing="12"
                       VerticalAlignment="Center" HorizontalAlignment="Center">
             <ProgressBar IsIndeterminate="{Binding IsViewerLoading}"
