@@ -1297,8 +1297,11 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
                 // The reason, not "see device log": the phone has no log screen, and DEVICE LOGS
                 // lists the SD card (#593).
                 var reason = DescribeConnectFailure(device.LastConnectError);
+                var detail = device.LastConnectError is SocketException socket
+                    ? $"SocketException {socket.SocketErrorCode}"
+                    : device.LastConnectError?.GetType().Name ?? "no exception";
                 AppLogger.Instance.AddBreadcrumb(
-                    "device", $"Connect refused by {label}: {reason}", BreadcrumbLevel.Warning);
+                    "device", $"Connect refused by {label}: {reason} ({detail})", BreadcrumbLevel.Warning);
                 Status = $"Could not connect to {label} — {reason}. " +
                          "Make sure that both devices are on the same WiFi network.";
             }
@@ -1338,9 +1341,15 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
                         SocketError.ConnectionRefused => "connection refused",
                         SocketError.HostUnreachable or SocketError.HostDown => "the address cannot be reached",
                         SocketError.NetworkUnreachable or SocketError.NetworkDown => "the network cannot be reached",
-                        _ => $"network error ({socket.SocketErrorCode})",
+                        SocketError.ConnectionReset or SocketError.ConnectionAborted or SocketError.Shutdown =>
+                            "the connection closed during setup",
+                        // The code is for a developer; the breadcrumb has it (review of PR #1191).
+                        _ => "a network error occurred",
                     };
-                case TransportNotConnectedException:
+                // Core's DeviceNotConnectedException: the TCP connect was accepted and the peer
+                // closed it at once, for example a port forward with nothing behind it (A16 check
+                // of PR #1191, through adb reverse).
+                case TransportNotConnectedException or Daqifi.Core.Device.DeviceNotConnectedException:
                     return "the connection closed during setup";
                 case Daqifi.Core.Device.ScpiInitializationErrorException:
                     return "the device returned an error during setup";

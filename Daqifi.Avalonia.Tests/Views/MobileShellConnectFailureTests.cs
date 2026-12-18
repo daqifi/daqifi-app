@@ -100,7 +100,10 @@ public sealed class MobileShellConnectFailureTests : IDisposable
     [InlineData(SocketError.HostUnreachable, "the address cannot be reached")]
     [InlineData(SocketError.HostDown, "the address cannot be reached")]
     [InlineData(SocketError.NetworkUnreachable, "the network cannot be reached")]
-    [InlineData(SocketError.AddressNotAvailable, "network error (AddressNotAvailable)")]
+    [InlineData(SocketError.ConnectionReset, "the connection closed during setup")]
+    [InlineData(SocketError.ConnectionAborted, "the connection closed during setup")]
+    // Any other code: plain words, never the code, which is for a developer (review of PR #1191).
+    [InlineData(SocketError.AddressNotAvailable, "a network error occurred")]
     public void A_socket_error_is_described_by_its_code(SocketError code, string expected)
     {
         Assert.Equal(expected, MobileShellViewModel.DescribeConnectFailure(new SocketException((int)code)));
@@ -129,6 +132,51 @@ public sealed class MobileShellConnectFailureTests : IDisposable
         Assert.Equal(
             "the connection closed during setup",
             MobileShellViewModel.DescribeConnectFailure(new TransportNotConnectedException("gone")));
+    }
+
+    /// <summary>
+    /// The A16 check of PR #1191: a port forward with nothing behind it accepts the TCP connect and
+    /// closes it at once. Core then reports DeviceNotConnectedException, which read "an unexpected
+    /// error occurred". A real listener that accepts and closes plays it here.
+    /// </summary>
+    [Fact]
+    public async Task A_device_that_accepts_and_closes_at_once_says_the_connection_closed()
+    {
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        using var stop = new CancellationTokenSource();
+        var accept = Task.Run(async () =>
+        {
+            try
+            {
+                while (true)
+                {
+                    using var client = await listener.AcceptTcpClientAsync(stop.Token);
+                    client.Close();
+                }
+            }
+            catch (OperationCanceledException) { }
+        });
+        try
+        {
+            _shell.ManualIp = "127.0.0.1";
+            _shell.ManualPort = port.ToString();
+
+            await _shell.ManualConnectCommand.ExecuteAsync(null);
+
+            Assert.False(_shell.IsConnected);
+            Assert.Equal(
+                $"Could not connect to 127.0.0.1:{port} — the connection closed during setup. " +
+                "Make sure that both devices are on the same WiFi network.",
+                _shell.Status);
+        }
+        finally
+        {
+            stop.Cancel();
+            listener.Stop();
+            await accept;
+        }
     }
 
     [Fact]
