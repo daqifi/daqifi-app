@@ -4,6 +4,7 @@ using System.Reflection;
 using Daqifi.Core.Device.Discovery;
 using Daqifi.Desktop;
 using Daqifi.Desktop.Device.Firmware;
+using Daqifi.Desktop.Models;
 using Daqifi.Desktop.ViewModels;
 using Xunit;
 
@@ -31,6 +32,14 @@ namespace Daqifi.Avalonia.Tests.ViewModels;
 /// In the <c>ConnectionManager</c> singleton collection because the view model's constructor
 /// subscribes to that singleton and the discovery starts read its firmware gate. Nothing here opens a
 /// port or binds a socket: both finder seams are replaced by finders that report nothing.
+/// </para>
+///
+/// <para>
+/// No WiFi pass ends while a test runs (#1179). The marshal runs inline here, so a pass report runs
+/// its UI work on the scan thread, at the same time as the test thread. In 5 to 10 % of idle runs
+/// the report set <c>WiFiScanFoundNothing</c> while the test thread was in <c>RaiseWifiDiscovery</c>,
+/// and both threads wrote to the same unlocked list of raised names. Such a write can lose the name
+/// that the test looks for. The app never does this: its marshal posts to the one UI thread.
 /// </para>
 /// </summary>
 [Collection(ConnectionManagerSingletonCollection.Name)]
@@ -247,7 +256,7 @@ public class ConnectionDialogScanningOverlayListTests
     /// <summary>
     /// A view model with its UI marshal run inline (the test host never pumps
     /// <c>Dispatcher.UIThread</c>) and both finders replaced by ones that report nothing and touch no
-    /// hardware.
+    /// hardware. A WiFi pass lasts an hour, so no pass report runs on the scan thread during a test.
     /// </summary>
     private static ClosingViewModel CreateViewModel(IBootloaderWatcher? watcher = null)
     {
@@ -256,6 +265,10 @@ public class ConnectionDialogScanningOverlayListTests
         SetPrivateField(viewModel, "_createSerialFinder", (Func<SerialDeviceFinder>)(() => new SilentSerialFinder()));
         SetPrivateField(viewModel, "_createWifiFinder", (Func<WifiDeviceFinder>)(() => new SilentWiFiFinder()));
         SetPrivateField(viewModel, "_createMdnsFinder", (Func<Daqifi.Core.Device.Discovery.IDeviceFinder?>)(static () => null));
+        // The silent finder replaces the whole pass, unicast too, so this sends nothing either way;
+        // it keeps the harness off the shared settings, as the other dialog tests do.
+        SetPrivateField(viewModel, "_recentWifiDevices", (Func<IReadOnlyList<RecentWifiDevice>>)(static () => []));
+        SetPrivateField(viewModel, "_wifiPassTimeout", TimeSpan.FromHours(1));
         return new ClosingViewModel(viewModel);
     }
 
@@ -272,10 +285,14 @@ public class ConnectionDialogScanningOverlayListTests
             Task.FromResult<IReadOnlyList<IDeviceInfo>>([]);
     }
 
+    /// <summary>A WiFi pass listens until its window ends, as Core's does. This one hears nothing.</summary>
     private sealed class SilentWiFiFinder : WifiDeviceFinder
     {
-        protected override Task<IReadOnlyList<IDeviceInfo>> RunPassAsync(CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlyList<IDeviceInfo>>([]);
+        protected override async Task<IReadOnlyList<IDeviceInfo>> RunPassAsync(CancellationToken cancellationToken)
+        {
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            return [];
+        }
     }
 
     private static void InvokePrivate(ConnectionDialogViewModel viewModel, string methodName, params object?[] args)

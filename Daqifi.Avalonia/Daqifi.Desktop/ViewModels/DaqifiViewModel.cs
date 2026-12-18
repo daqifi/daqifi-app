@@ -3019,15 +3019,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     {
         try
         {
-            const string url = "https://www.daqifi.com/support";
-
-            var processStartInfo = new System.Diagnostics.ProcessStartInfo
-            {
-                FileName = url,
-                UseShellExecute = true
-            };
-
-            System.Diagnostics.Process.Start(processStartInfo);
+            Daqifi.Desktop.Helpers.ExternalLaunch.OpenUri("https://www.daqifi.com/support");
         }
         catch (Exception ex)
         {

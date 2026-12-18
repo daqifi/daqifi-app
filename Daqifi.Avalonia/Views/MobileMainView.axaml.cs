@@ -85,6 +85,8 @@ public partial class MobileMainView : UserControl
         AddHandler(Mobile.DeviceLogsMobileView.ConnectDeviceRequestedEvent, (_, _) => ShowStream());
         // Closing the app stopped a recording: its result is on Live Graph (#1015 review).
         AddHandler(MobileShellView.RecordingStoppedByCloseEvent, (_, _) => ShowStream());
+        // A tap on a saved recording result on Live Graph: the session is in IN THIS APP (#1194).
+        AddHandler(MobileShellView.OpenLoggedDataRequestedEvent, (_, _) => ShowAppLogs());
     }
 
     /// <summary>
@@ -372,6 +374,18 @@ public partial class MobileMainView : UserControl
 
     private void OnSupport(object? sender, RoutedEventArgs e) => _ = LaunchAsync(MobileAboutViewModel.SupportUri);
 
+    /// <summary>
+    /// Opens the share sheet with the app log (#1176). On an iPad the popover points at the item.
+    /// </summary>
+    private void OnShareLogs(object? sender, RoutedEventArgs e)
+    {
+        Rect? anchor = TopLevel.GetTopLevel(ShareLogsButton) is { } top
+                       && ShareLogsButton.TranslatePoint(default, top) is { } origin
+            ? new Rect(origin, ShareLogsButton.Bounds.Size)
+            : null;
+        _ = _about.ShareLogsAsync(anchor);
+    }
+
     /// <summary>Opens the Open-source licenses page over Settings (#1004).</summary>
     private void OnLicenses(object? sender, RoutedEventArgs e)
     {
@@ -524,6 +538,13 @@ public partial class MobileMainView : UserControl
         // otherwise stay hidden until a manual Refresh.
         if (_storagePage is Mobile.StorageMobileView storage) { storage.Refresh(); }
         ShowSecondary(_storagePage, 1);
+    }
+
+    /// <summary>Logged Data on its IN THIS APP half, where a recording on the phone is (#1194).</summary>
+    private void ShowAppLogs()
+    {
+        OnStorage(this, new RoutedEventArgs());
+        (_storagePage as Mobile.StorageMobileView)?.ShowAppLogs();
     }
 
     private void OnChannels(object? sender, RoutedEventArgs e) =>

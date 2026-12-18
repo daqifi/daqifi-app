@@ -4,6 +4,7 @@
              xmlns:oxy="http://oxyplot.org/avalonia"
              xmlns:oxycore="using:OxyPlot"
              xmlns:mobile="using:Daqifi.Avalonia.Views.Mobile"
+             xmlns:views="using:Daqifi.Avalonia.Views"
              x:Class="Daqifi.Avalonia.Views.Mobile.LoggedSessionsMobileView"
              x:DataType="mobile:LoggedSessionsMobileViewModel"
              x:CompileBindings="True">
@@ -20,14 +21,17 @@
        the row buttons' $parent[ItemsControl].DataContext reaches back out to the view model. -->
   <UserControl.Styles>
     <!-- The session viewer's layout (#1021). In portrait the title, the channel chips and the plot
-         are three rows, one above the other. On a wide (landscape) view the plot gets the full
-         height of the viewer, and the title and the chips go into a column at its right. Before,
-         on a phone in landscape, the title and two rows of chips left the plot about 11% of the
-         screen height. The chips flow down that column and then into a new column; the column
-         cannot be wider than the Live Graph's side legend may be (code-behind), and if the chips need
-         more, the column scrolls sideways. The positions are set here and not on the elements,
-         because a local value beats every style. The view sets the "wide" class itself, with the
-         same width-greater-than-height test MobileMainView uses for its side rail. -->
+         are three rows, one above the other. On a wide (landscape) view the chips go into a column
+         at the right of the plot, and the header (the title and the buttons) is one line on top of
+         the plot only. Before, on a phone in landscape, the title and two rows of chips left the
+         plot about 11% of the screen height. Then the header was in the side column too, but the
+         title and three buttons made that column as wide as its limit, the title wrapped, and the
+         plot got about 40% of the width (#1201). Now only the chips set the column width. They flow
+         down the full height of the column and then into a new column; the column cannot take more
+         than leaves the plot 60% of the width (code-behind), and if the chips need more, the
+         column scrolls sideways. The positions are set here and not on the elements, because a
+         local value beats every style. The view sets the "wide" class itself, with the same
+         width-greater-than-height test MobileMainView uses for its side rail. -->
     <Style Selector="Grid.viewerBody">
       <Setter Property="Margin" Value="16,20"/>
     </Style>
@@ -36,6 +40,9 @@
     </Style>
     <Style Selector="TextBlock.viewerTitle">
       <Setter Property="FontSize" Value="{DynamicResource FontSizeTitle}"/>
+    </Style>
+    <Style Selector="StackPanel.viewerActions > Button">
+      <Setter Property="MinHeight" Value="36"/>
     </Style>
     <Style Selector="ScrollViewer.viewerLegend">
       <Setter Property="Grid.Row" Value="1"/>
@@ -50,28 +57,35 @@
       <Setter Property="Grid.ColumnSpan" Value="2"/>
     </Style>
 
+    <!-- Wide: all three parts are in the star row (2), and the header sits at the top of the plot's
+         cell. A header in an Auto row of the star column would be measured with no width limit,
+         and a long title would then set the plot column's minimum width and push the chips off the
+         view. In the star row it gets the plot column's width, and a long title ends in an
+         ellipsis (TextTrimming on the element). The plot's top margin is the header's height: the
+         44 dp buttons, and 8 more. There is no bottom margin: on a 360 dp phone (the viewer is
+         321 high) the chips column then holds the all-channels chip and 6 rows, so 16 channels
+         need 3 columns, not 4. -->
     <Style Selector="mobile|LoggedSessionsMobileView.wide Grid.viewerBody">
-      <Setter Property="Margin" Value="16,8,16,8"/>
+      <Setter Property="Margin" Value="16,8,16,0"/>
     </Style>
     <Style Selector="mobile|LoggedSessionsMobileView.wide Grid.viewerHeader">
-      <Setter Property="Grid.Column" Value="1"/>
+      <Setter Property="Grid.Row" Value="2"/>
       <Setter Property="Grid.ColumnSpan" Value="1"/>
-      <Setter Property="Margin" Value="12,0,0,0"/>
+      <Setter Property="VerticalAlignment" Value="Top"/>
     </Style>
     <Style Selector="mobile|LoggedSessionsMobileView.wide TextBlock.viewerTitle">
-      <Setter Property="TextWrapping" Value="Wrap"/>
-      <Setter Property="MaxLines" Value="2"/>
       <Setter Property="FontSize" Value="{DynamicResource FontSizeSubtitle}"/>
       <Setter Property="Margin" Value="0,0,8,0"/>
     </Style>
-    <Style Selector="mobile|LoggedSessionsMobileView.wide StackPanel.viewerActions">
-      <Setter Property="VerticalAlignment" Value="Top"/>
+    <!-- A 44 dp touch target on a phone in landscape (#1201). -->
+    <Style Selector="mobile|LoggedSessionsMobileView.wide StackPanel.viewerActions > Button">
+      <Setter Property="MinHeight" Value="44"/>
     </Style>
     <Style Selector="mobile|LoggedSessionsMobileView.wide ScrollViewer.viewerLegend">
       <Setter Property="Grid.Row" Value="2"/>
       <Setter Property="Grid.Column" Value="1"/>
       <Setter Property="Grid.ColumnSpan" Value="1"/>
-      <Setter Property="Margin" Value="12,10,0,0"/>
+      <Setter Property="Margin" Value="12,0,0,0"/>
       <Setter Property="HorizontalScrollBarVisibility" Value="Auto"/>
       <!-- The chips flow in columns, so the column height must stay limited. -->
       <Setter Property="VerticalScrollBarVisibility" Value="Disabled"/>
@@ -81,9 +95,8 @@
       <Setter Property="Orientation" Value="Vertical"/>
     </Style>
     <Style Selector="mobile|LoggedSessionsMobileView.wide Panel.viewerPlot">
-      <Setter Property="Grid.Row" Value="0"/>
-      <Setter Property="Grid.RowSpan" Value="3"/>
       <Setter Property="Grid.ColumnSpan" Value="1"/>
+      <Setter Property="Margin" Value="0,52,0,0"/>
     </Style>
 
     <!-- Legend chips (#1137). A tap shows or hides the channel, as on the desktop legend. The chip
@@ -305,7 +318,8 @@
          does neither, #1129); a double tap shows all of the data again. -->
     <Grid Grid.RowSpan="2" IsVisible="{Binding IsViewerOpen}" ZIndex="30" Background="{DynamicResource Surface}">
       <Grid Classes="viewerBody" RowDefinitions="Auto,Auto,*" ColumnDefinitions="*,Auto">
-        <!-- Header: session name + Share (#1019) + Close -->
+        <!-- Header: session name + Reset zoom + Share (#1019) + Close. The buttons' MinHeight is in
+             the styles: 44 in landscape (#1201). -->
         <Grid x:Name="ViewerHeader" Classes="viewerHeader" ColumnDefinitions="*,Auto">
           <TextBlock Grid.Column="0" Classes="viewerTitle" Text="{Binding ViewerTitle}"
                      FontWeight="Bold"
@@ -319,16 +333,16 @@
                     AutomationProperties.Name="Reset zoom"
                     Click="OnResetZoom"
                     IsVisible="{Binding !ViewerHasStatus}"
-                    Content="Reset zoom" MinHeight="36" ToolTip.Tip="Reset zoom" />
+                    Content="Reset zoom" ToolTip.Tip="Reset zoom" />
             <Button Theme="{StaticResource PillButton}"
                     AutomationProperties.Name="Share session"
                     Command="{Binding ShareViewedSessionCommand}"
                     IsVisible="{Binding CanShare}"
-                    MinHeight="36" MinWidth="44" ToolTip.Tip="Share session">
+                    MinWidth="44" ToolTip.Tip="Share session">
               <i:Icon Value="mdi-share-variant" FontSize="16" />
             </Button>
             <Button Classes="viewerClose" Content="Close" Theme="{StaticResource PillButton}"
-                    Command="{Binding CloseViewerCommand}" MinHeight="36" />
+                    Command="{Binding CloseViewerCommand}" />
           </StackPanel>
         </Grid>
 
@@ -387,7 +401,7 @@
           <oxy:PlotView x:Name="SessionPlot" Model="{Binding SessionPlotModel}" Background="Transparent"
                         IsVisible="{Binding !ViewerHasStatus}" DoubleTapped="OnSessionPlotDoubleTapped">
             <oxy:PlotView.Controller>
-              <mobile:TouchPlotController />
+              <views:TouchPlotController />
             </oxy:PlotView.Controller>
             <!-- The desktop Logged Data tracker colours (#1129): OxyPlot's default is white text on
                  a pale yellow box, which is hard to read on the dark theme. -->

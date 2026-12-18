@@ -76,13 +76,18 @@ public class ReleaseNotesLinkTests
         }
     }
 
-    /// <summary>The flyout starts a process in one place, behind the scheme check, so every link wired to its handler gets that check.</summary>
+    /// <summary>
+    /// The flyout opens a link in one place, behind the scheme check, so every link wired to its
+    /// handler gets that check. It opens it through <c>ExternalLaunch</c>, so the browser does not
+    /// keep the install folder open (#1165).
+    /// </summary>
     [Fact]
     public void The_flyouts_handler_starts_the_browser_only_behind_the_scheme_check()
     {
         var source = BindingFacts.Source(Flyout);
 
-        Assert.Equal(1, Count(source, "Process.Start("));
+        Assert.Equal(0, Count(source, "Process.Start("));
+        Assert.Equal(1, Count(source, "ExternalLaunch.OpenUri"));
         Assert.Contains("Navigate((sender as Control)?.Tag);", source, StringComparison.Ordinal);
     }
 }

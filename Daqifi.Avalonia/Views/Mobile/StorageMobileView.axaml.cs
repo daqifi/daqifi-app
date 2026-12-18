@@ -102,6 +102,14 @@ public partial class StorageMobileView : UserControl
     internal LoggedSessionsMobileViewModel? VisibleAppLogs =>
         AppLogsHost.IsVisible ? AppLogsHost.DataContext as LoggedSessionsMobileViewModel : null;
 
+    /// <summary>Shows the APP LOGS half, as a tap on IN THIS APP does (#1194).</summary>
+    internal void ShowAppLogs()
+    {
+        if (AppLogsHost.IsVisible) { return; }
+        AppLogsTab.IsChecked = true;
+        OnAppLogs(AppLogsTab, new RoutedEventArgs());
+    }
+
     private void OnAppLogs(object? sender, RoutedEventArgs e)
     {
         AppLogsHost.IsVisible = true;
@@ -113,7 +121,7 @@ public partial class StorageMobileView : UserControl
         // own DataContext, and nothing bridges the two (#463). Without this the user comes back to
         // "NO LOGGED SESSIONS" and is told the import produced nothing, when it produced a session
         // that is already persisted. Reload is safe to re-run — it reads GetLoggingSessionsSnapshot,
-        // which only SELECTs and purges nothing — and it is also what drops a viewer or confirm
+        // which purges nothing — and it is also what drops a viewer or confirm
         // overlay left open before the pivot, which LoggedSessionsMobileViewModel.Reload's own
         // comment already assumes happens on this path.
         Refresh();

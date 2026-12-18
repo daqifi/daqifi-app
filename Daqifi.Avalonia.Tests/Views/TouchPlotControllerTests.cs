@@ -1,5 +1,5 @@
 using System.Xml.Linq;
-using Daqifi.Avalonia.Views.Mobile;
+using Daqifi.Avalonia.Views;
 using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Logger;
 using OxyPlot;
@@ -312,7 +312,7 @@ public class TouchPlotControllerTests
     public void The_session_plot_uses_the_touch_controller_and_resets_on_a_double_tap()
     {
         XNamespace oxy = "http://oxyplot.org/avalonia";
-        XNamespace mobile = "using:Daqifi.Avalonia.Views.Mobile";
+        XNamespace views = "using:Daqifi.Avalonia.Views";
         XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
         var root = XDocument.Parse(BindingFacts.Source(View)).Root!;
 
@@ -320,7 +320,8 @@ public class TouchPlotControllerTests
         Assert.Equal("SessionPlot", (string?)plot.Attribute(x + "Name"));
         Assert.Equal("OnSessionPlotDoubleTapped", (string?)plot.Attribute("DoubleTapped"));
         var controller = Assert.Single(plot.Elements(oxy + "PlotView.Controller"));
-        Assert.Single(controller.Elements(mobile + nameof(TouchPlotController)));
+        var touch = Assert.Single(controller.Elements(views + nameof(TouchPlotController)));
+        Assert.Null(touch.Attribute(nameof(TouchPlotController.KeepsDataInView)));
 
         // The visible way back (the double tap is not discoverable). Its caption must not be the
         // legend's "Show all" / "Hide all" (#1137), which shows hidden channels and keeps the zoom.
@@ -340,6 +341,84 @@ public class TouchPlotControllerTests
         Assert.Equal("{DynamicResource TextPrimary}",
             (string?)tracker.Descendants(Avalonia + "TextBlock").Single().Attribute("Foreground"));
     }
+
+    /// <summary>
+    /// #1174: on a Windows touch screen the desktop plots did not pan or zoom by touch, because they
+    /// used the stock controller. They now use the touch controller, with no data clamp, as the mouse.
+    /// </summary>
+    [Theory]
+    [InlineData(DesktopView, "{Binding DbLogger.PlotModel}")]
+    [InlineData(LiveGraphView, "{Binding Plotter.PlotModel}")]
+    public void The_desktop_plots_use_the_touch_controller_with_no_data_clamp(string view, string model)
+    {
+        XNamespace oxy = "http://oxyplot.org/avalonia";
+        XNamespace views = "using:Daqifi.Avalonia.Views";
+        var root = XDocument.Parse(BindingFacts.Source(view)).Root!;
+
+        var plot = Assert.Single(root.Descendants(oxy + "PlotView"), p => (string?)p.Attribute("Model") == model);
+        var controller = Assert.Single(plot.Elements(oxy + "PlotView.Controller"));
+        var touch = Assert.Single(controller.Elements(views + nameof(TouchPlotController)));
+        Assert.Equal("False", (string?)touch.Attribute(nameof(TouchPlotController.KeepsDataInView)));
+    }
+
+    [Fact]
+    public void The_logged_data_overview_keeps_its_own_pointer_handling()
+    {
+        XNamespace oxy = "http://oxyplot.org/avalonia";
+        XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
+        var root = XDocument.Parse(BindingFacts.Source(DesktopView)).Root!;
+
+        var overview = Assert.Single(root.Descendants(oxy + "PlotView"),
+            p => (string?)p.Attribute(x + "Name") == "OverviewPlot");
+        Assert.Empty(overview.Elements(oxy + "PlotView.Controller"));
+    }
+
+    [Fact]
+    public void On_the_desktop_plot_a_one_finger_drag_pans_and_a_pinch_zooms()
+    {
+        var view = new FakePlotView(new TouchPlotController { KeepsDataInView = false });
+        var full = view.TimeRange();
+        var c = view.Center();
+
+        view.Pinch(c + new ScreenVector(-50, 0), c + new ScreenVector(50, 0), c + new ScreenVector(150, 0));
+        var zoomed = view.TimeRange();
+        Assert.True(zoomed.Max - zoomed.Min < (full.Max - full.Min) * 0.8,
+            $"The time axis did not zoom in: {full} -> {zoomed}.");
+
+        var from = view.Center();
+        var to = from + new ScreenVector(-100, 0);
+        var timeUnderFinger = view.TimeAxis.InverseTransform(from.X);
+        view.Drag(from, to);
+
+        var panned = view.TimeRange();
+        Assert.True(panned.Min > zoomed.Min, $"The time axis did not pan: {zoomed} -> {panned}.");
+        Assert.Equal(zoomed.Max - zoomed.Min, panned.Max - panned.Min, 6);
+        Assert.Equal(timeUnderFinger, view.TimeAxis.InverseTransform(to.X), 6);
+    }
+
+    /// <summary>
+    /// The desktop series hold only the points of the visible time range (DatabaseLogger
+    /// UpdateSeriesFromMemory), so the axis data range is the view. With the phone's clamp, a fast
+    /// drag stopped 10 % past the view and the plot fell behind the finger.
+    /// </summary>
+    [Fact]
+    public void On_the_desktop_plot_a_fast_drag_is_not_held_at_the_edge_of_the_visible_points()
+    {
+        var view = new FakePlotView(new TouchPlotController { KeepsDataInView = false });
+        var c = view.Center();
+        view.Pinch(c + new ScreenVector(-50, 0), c + new ScreenVector(50, 0), c + new ScreenVector(150, 0));
+        view.KeepOnlyVisiblePoints();
+
+        var from = view.Center();
+        var to = from + new ScreenVector(-150, 0);
+        var timeUnderFinger = view.TimeAxis.InverseTransform(from.X);
+        view.Drag(from, to);
+
+        Assert.Equal(timeUnderFinger, view.TimeAxis.InverseTransform(to.X), 6);
+    }
+
+    private const string DesktopView = "Daqifi.Avalonia/Daqifi.Desktop/View/Prototype/LoggedDataPanePrototype.axaml";
+    private const string LiveGraphView = "Daqifi.Avalonia/Daqifi.Desktop/View/Prototype/LiveGraphPane.axaml";
 
     private static readonly XNamespace Avalonia = "https://github.com/avaloniaui";
 
@@ -413,6 +492,14 @@ public class TouchPlotControllerTests
             Controller.HandleTouchDelta(this, new OxyTouchEventArgs([still, to], [still, from]));
             Render();
             Controller.HandleTouchCompleted(this, Still(still));
+        }
+
+        /// <summary>Drops the points outside the time axis view, as the desktop Logged Data plot does.</summary>
+        public void KeepOnlyVisiblePoints()
+        {
+            var (min, max) = TimeRange();
+            Series.Points.RemoveAll(p => p.X < min || p.X > max);
+            Render();
         }
 
         public void HideTracker() => Tracker = null;

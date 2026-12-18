@@ -141,8 +141,6 @@ namespace OxyPlot.Avalonia
                 return;
             }
 
-            e.Pointer.Capture(null);
-
             if (e.Pointer.Type == PointerType.Touch)
             {
                 var position = e.GetPosition(this).ToScreenPoint();
@@ -161,9 +159,16 @@ namespace OxyPlot.Avalonia
                 {
                     e.Handled = ActualController.HandleTouchCompleted(this, touchEventArgs);
                 }
+
+                // Local change (#1174): release the capture after the finger is out of TouchPositions.
+                // The release raises PointerCaptureLost, and OnPointerCaptureLost must not end the touch
+                // a second time.
+                e.Pointer.Capture(null);
             }
             else
             {
+                e.Pointer.Capture(null);
+
                 e.Handled = ActualController.HandleMouseUp(this, e.ToMouseReleasedEventArgs(this));
 
                 // Open the context menu
@@ -182,6 +187,34 @@ namespace OxyPlot.Avalonia
                         ContextMenu.IsVisible = false;
                     }
                 }
+            }
+        }
+
+        /// <summary>
+        /// Local change (#1174): removes a touch pointer that ends with no release (only touch
+        /// pointers are in <see cref="TouchPositions"/>, so the mouse path is unchanged). When the system
+        /// cancels a touch (an edge swipe, an incoming call) or another element takes the capture,
+        /// Avalonia raises only PointerCaptureLost. Before, the finger stayed in
+        /// <see cref="TouchPositions"/>, and the next one-finger drag counted as a pinch.
+        /// </summary>
+        /// <param name="e">The data for the event.</param>
+        protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
+        {
+            base.OnPointerCaptureLost(e);
+            if (!TouchPositions.TryGetValue(e.Pointer.Id, out var position))
+            {
+                return;
+            }
+
+            TouchPositions.Remove(e.Pointer.Id);
+            if (TouchPositions.Count == 0)
+            {
+                ActualController.HandleTouchCompleted(this, new OxyTouchEventArgs
+                {
+                    Position = position,
+                    DeltaTranslation = new ScreenVector(0, 0),
+                    DeltaScale = new ScreenVector(1, 1),
+                });
             }
         }
 

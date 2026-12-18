@@ -231,7 +231,19 @@ public static class AppDataPaths
     private static string? ResolveTestExportPath()
     {
         var raw = Environment.GetEnvironmentVariable("DAQIFI_TEST_EXPORT_PATH");
-        return string.IsNullOrWhiteSpace(raw) ? null : raw.Trim();
+        if (string.IsNullOrWhiteSpace(raw)) { return null; }
+
+        // Absolute-ised here, against the folder the app started in, like DAQIFI_DATA_DIR: on
+        // Windows the app then leaves that folder (#1165, ExternalLaunch.LeaveInstallFolder). A
+        // path the runtime cannot parse stays as written and fails where the export uses it.
+        try
+        {
+            return Path.GetFullPath(raw.Trim());
+        }
+        catch (Exception)
+        {
+            return raw.Trim();
+        }
     }
 
     // @port: Daqifi.Desktop.Common.AppDataPaths.ComputeIsElevated

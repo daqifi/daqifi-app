@@ -4,6 +4,7 @@
              xmlns:i="https://github.com/projektanker/icons.avalonia"
              xmlns:vm="using:Daqifi.Desktop.ViewModels"
              xmlns:oxycore="using:OxyPlot"
+             xmlns:views="using:Daqifi.Avalonia.Views"
              x:DataType="vm:DaqifiViewModel"
              x:CompileBindings="True"
              x:Class="Daqifi.Desktop.View.Prototype.LiveGraphPane">
@@ -585,6 +586,13 @@
                             <Binding Path="!IsSdCardLoggingActive"/>
                         </MultiBinding>
                     </oxy:PlotView.IsVisible>
+                    <!-- On a Windows touch screen a one-finger drag pans and a pinch zooms (#1174),
+                         and like a mouse pan it holds the live view (#499). The stock controller only
+                         shows the tracker for a finger. The mouse, wheel and key gestures stay the
+                         stock ones. -->
+                    <oxy:PlotView.Controller>
+                        <views:TouchPlotController KeepsDataInView="False"/>
+                    </oxy:PlotView.Controller>
                     <oxy:PlotView.DefaultTrackerTemplate>
                         <ControlTemplate x:DataType="oxycore:TrackerHitResult">
                             <oxy:TrackerControl Position="{Binding Position}"

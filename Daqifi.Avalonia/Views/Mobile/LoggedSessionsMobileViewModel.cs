@@ -311,12 +311,12 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         IsBusy = true;
         try
         {
-            // Hydrate straight from the DB, OFF the UI thread. Use the PURE-READ snapshot
-            // (not LoadPersistedLoggingSessions): this pane re-reads on every Storage visit,
-            // and LoadPersistedLoggingSessions PURGES empty-session rows as a side effect —
+            // Hydrate straight from the DB, OFF the UI thread. Use the snapshot, which deletes
+            // nothing (not LoadPersistedLoggingSessions): this pane re-reads on every Storage
+            // visit, and LoadPersistedLoggingSessions PURGES empty-session rows as a side effect —
             // which would race the SD-card importer and delete its in-flight (0-sample)
-            // session. GetLoggingSessionsSnapshot only SELECTs (the in-flight row is excluded
-            // by the Samples.Any filter until it has data), so a refresh can't destroy it.
+            // session. GetLoggingSessionsSnapshot only reads, apart from the sample count of a
+            // session whose writer has ended (#1181), so a refresh can't destroy it.
             // It returns a fresh list without touching the shared singleton collection, and
             // the EF Core query runs on a background thread so opening Storage never blocks.
             var loaded = await Task.Run(_loadSnapshot);

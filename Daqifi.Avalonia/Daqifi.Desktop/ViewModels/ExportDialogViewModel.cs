@@ -5,6 +5,7 @@
 
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Exporter;
+using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Logger;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -759,7 +760,7 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
             // Explorer's /select takes one comma-joined argument and rejects the escaping
             // ArgumentList would apply, so this one keeps the raw argument string.
             var arguments = selectTarget ? $"/select,\"{path}\"" : $"\"{path}\"";
-            Process.Start(new ProcessStartInfo("explorer.exe", arguments) { UseShellExecute = true });
+            ExternalLaunch.Start(new ProcessStartInfo("explorer.exe", arguments) { UseShellExecute = true })?.Dispose();
             return;
         }
 
@@ -781,7 +782,7 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
             startInfo.ArgumentList.Add(selectTarget ? Path.GetDirectoryName(path) ?? path : path);
         }
 
-        Process.Start(startInfo);
+        ExternalLaunch.Start(startInfo)?.Dispose();
     }
 
     /// <returns>Whether the CSV was written; see <see cref="OptimizedLoggingSessionExporter.ExportLoggingSession"/>.</returns>

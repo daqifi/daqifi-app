@@ -213,7 +213,8 @@ public class LoggingSession : ObservableObject
     /// addition (mirrors <see cref="HasFrequencyDisplay"/>): the mobile session-list chip
     /// hides on false, so a legacy/crash-orphaned row with a null SampleCount doesn't show a
     /// blank "SAMPLES" chip (the desktop DataGrid renders a blank cell there, which is fine;
-    /// a labelled chip is not). Mobile never runs the desktop's count-backfill.</summary>
+    /// a labelled chip is not). The phone's list read counts such a row too (#1181), so the chip is
+    /// hidden only while a writer still owns the row.</summary>
     [NotMapped]
     public bool HasSampleCountDisplay => !string.IsNullOrEmpty(SampleCountDisplay);
 

@@ -1,0 +1,103 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+
+namespace Daqifi.Avalonia.Services;
+
+/// <summary>
+/// Packs the app's own log for the share sheet (#1176): the current <c>DAQifiAppLog.log</c> and the
+/// newest archive that NLog rolled out of it, in one zip, so support gets the lines from before a
+/// roll-over too.
+/// </summary>
+/// <remarks>
+/// Only the files that the app's logger writes (<c>AppLogger</c>: <c>DAQifiAppLog.log</c> and
+/// <c>DAQifiAppLog.{#}.log</c> in the log folder) go in, byte for byte. Nothing is added to them.
+/// One zip, not two files, because <see cref="IFileSharer"/> shares one file, and the log compresses
+/// well: an archive rolls at 10 MB, which is too large for some mail servers as text.
+/// </remarks>
+public static class AppLogShare
+{
+    /// <summary>The current log's name, as <c>AppLogger</c> sets it.</summary>
+    internal const string CurrentLogName = "DAQifiAppLog.log";
+
+    private const string LogNamePrefix = "DAQifiAppLog";
+    private const string LogExtension = ".log";
+
+    /// <summary>The MIME type of the file that <see cref="WriteShareFile"/> writes.</summary>
+    public const string MimeType = "application/zip";
+
+    /// <summary>
+    /// The logs to share: the current log and the newest archive, the oldest first. A file that is
+    /// not there is left out.
+    /// </summary>
+    internal static IReadOnlyList<FileInfo> PickLogs(string logDirectory)
+    {
+        if (!Directory.Exists(logDirectory)) { return []; }
+
+        var logs = new DirectoryInfo(logDirectory).EnumerateFiles()
+            .Where(file => file.Name.StartsWith(LogNamePrefix, StringComparison.Ordinal)
+                           && file.Name.EndsWith(LogExtension, StringComparison.Ordinal))
+            .ToList();
+        var current = logs.FirstOrDefault(file => file.Name == CurrentLogName);
+        var previous = logs.Where(file => file.Name != CurrentLogName)
+            .OrderByDescending(file => file.LastWriteTimeUtc)
+            .FirstOrDefault();
+
+        return new[] { previous, current }.OfType<FileInfo>().ToList();
+    }
+
+    /// <summary>
+    /// Writes the zip of <see cref="PickLogs"/> into a new folder of its own under
+    /// <paramref name="shareRoot"/>, after it deletes the shares that have expired, as the session
+    /// share does (<see cref="FileSharer.DeleteExpiredShares"/>).
+    /// </summary>
+    /// <remarks>
+    /// The logger can write while this reads: each log is opened for shared read and write, and the
+    /// zip gets the bytes that are there at that time. A log that goes before it is read (a roll-over)
+    /// is left out.
+    /// </remarks>
+    /// <returns>The zip's path, or null when there is no log to share.</returns>
+    internal static string? WriteShareFile(string logDirectory, string shareRoot, DateTime now)
+    {
+        FileSharer.DeleteExpiredShares(shareRoot, DateTime.UtcNow);
+
+        var logs = PickLogs(logDirectory);
+        if (logs.Count == 0) { return null; }
+
+        var directory = Path.Combine(shareRoot, Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        var path = Path.Combine(directory, $"DAQiFi-app-log-{now:yyyyMMdd-HHmmss}.zip");
+        var added = 0;
+        using (var zip = ZipFile.Open(path, ZipArchiveMode.Create))
+        {
+            foreach (var log in logs)
+            {
+                FileStream source;
+                try
+                {
+                    source = new FileStream(log.FullName, FileMode.Open, FileAccess.Read,
+                        FileShare.ReadWrite | FileShare.Delete);
+                }
+                catch (FileNotFoundException) { continue; }
+
+                using (source)
+                {
+                    var entry = zip.CreateEntry(log.Name, CompressionLevel.Optimal);
+                    entry.LastWriteTime = log.LastWriteTime;
+                    using var target = entry.Open();
+                    source.CopyTo(target);
+                }
+                added++;
+            }
+        }
+
+        if (added > 0) { return path; }
+
+        // Nothing to share: do not leave an empty zip until it expires.
+        try { Directory.Delete(directory, recursive: true); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* the expiry deletes it */ }
+        return null;
+    }
+}
