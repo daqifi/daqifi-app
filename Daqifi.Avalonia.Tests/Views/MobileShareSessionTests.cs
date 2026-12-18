@@ -118,7 +118,7 @@ public sealed class MobileShareSessionTests : IDisposable
 
         Assert.Empty(_sharer.Shares);
         Assert.Empty(Directory.GetFileSystemEntries(_sharer.ShareDirectory));
-        Assert.Equal("Couldn't prepare the session to share. Nothing was shared — see logs.", appLogs.StatusMessage);
+        Assert.Equal("Couldn't prepare the session to share. Nothing was shared. Try again, or use Export.", appLogs.StatusMessage);
         Assert.False(appLogs.IsBusy);
     }
 
@@ -131,7 +131,7 @@ public sealed class MobileShareSessionTests : IDisposable
 
         await appLogs.ShareSessionCommand.ExecuteAsync(session);
 
-        Assert.Equal("Couldn't open the share sheet — see logs.", appLogs.StatusMessage);
+        Assert.Equal("Couldn't open the share sheet. Try again, or use Export.", appLogs.StatusMessage);
         Assert.False(appLogs.IsBusy);
     }
 
@@ -184,7 +184,7 @@ public sealed class MobileShareSessionTests : IDisposable
 
         Assert.Contains(true, overlay);
         Assert.False(appLogs.ShowBusyOverlay);
-        Assert.Equal("Couldn't open the share sheet — see logs.", appLogs.ViewerNotice);
+        Assert.Equal("Couldn't open the share sheet. Try again, or use Export.", appLogs.ViewerNotice);
         Assert.True(appLogs.ViewerHasNotice);
     }
 
