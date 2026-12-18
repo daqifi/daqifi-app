@@ -563,6 +563,13 @@ captures once and verifies against the one for the current host, failing on a ch
 screen, a missing one, and one the baseline does not list (`shasum -c` only checks the
 names it was given, so the extra-file direction is checked separately).
 
+`desktop-2-loggeddata` and `desktop-min-2-loggeddata` were re-recorded 2026-12-18 (macOS, Apple
+silicon, .NET SDK 10.0.303) for #1195. The status-bar import button reads `IMPORT FILE`, not
+`IMPORT SD LOG`, because it also imports a CSV export of this app. The empty state ends `or import an
+SD card log or a CSV export.` The hashes are from run 1 of the PR's own CI `--determinism` artifact,
+where all five runs agreed on all forty screens, and a local capture gave the same two hashes. The
+other thirty-eight hashes did not move.
+
 Twenty-three screens were re-recorded 2026-12-17 (macOS 26.5, Apple silicon, .NET SDK
 10.0.303) for #1121: all eighteen `desktop-*` screens and the five `devicelogs-*` screens. The
 top bar has no DEBUG toggle now, so it reads SETTINGS, HELP and the bell. Debug mode is the
