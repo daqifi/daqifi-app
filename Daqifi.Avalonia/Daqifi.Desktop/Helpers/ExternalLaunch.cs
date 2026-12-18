@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
+using Daqifi.Desktop.Common;
 
 namespace Daqifi.Desktop.Helpers;
 
@@ -37,6 +39,24 @@ public static class ExternalLaunch
     /// <summary>Opens <paramref name="uri"/> with its default program, normally the browser.</summary>
     public static void OpenUri(string uri) =>
         Start(new ProcessStartInfo(uri) { UseShellExecute = true })?.Dispose();
+
+    /// <summary>
+    /// Changes this process's working directory to <see cref="NeutralDirectory"/> when it is in
+    /// <paramref name="installRoot"/>; see <see cref="WorkingDirectoryOutside"/>. First it resolves
+    /// the paths that a relative <c>DAQIFI_DATA_DIR</c> or <c>DAQIFI_TEST_EXPORT_PATH</c> names,
+    /// against the folder the app started in, so that an override keeps its meaning.
+    /// </summary>
+    /// <param name="installRoot">The folder that an update or an uninstall moves or deletes, or <c>null</c> when it is not known.</param>
+    public static void LeaveInstallFolder(string? installRoot)
+    {
+        // Runs every AppDataPaths initializer now. A read of one property could be optimised away.
+        RuntimeHelpers.RunClassConstructor(typeof(AppDataPaths).TypeHandle);
+
+        if (WorkingDirectoryOutside(Environment.CurrentDirectory, installRoot) is { } outside)
+        {
+            Environment.CurrentDirectory = outside;
+        }
+    }
 
     /// <summary>
     /// The directory this process must change to at start, or <c>null</c> when

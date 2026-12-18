@@ -93,7 +93,8 @@ internal static class Program
     // inherits that working directory and keeps the folder open, and Windows then cannot move it,
     // so an update fails while, say, the browser that Help opened is still open (#1165). The app
     // opens its own links through ExternalLaunch; this covers what Avalonia and libraries start.
-    // After Velopack's hooks, so that they run as before. Windows only: no other platform locks a
+    // After Velopack's hooks, so that they run as before, and after the update service read its
+    // feed override, which Velopack resolves at once. Windows only: no other platform locks a
     // folder that a process uses, and macOS starts an app in "/".
     private static void LeaveInstallFolder()
     {
@@ -101,10 +102,7 @@ internal static class Program
 
         try
         {
-            if (ExternalLaunch.WorkingDirectoryOutside(Environment.CurrentDirectory, VelopackAppUpdateService.InstallRoot()) is { } outside)
-            {
-                Environment.CurrentDirectory = outside;
-            }
+            ExternalLaunch.LeaveInstallFolder(VelopackAppUpdateService.InstallRoot());
         }
         catch (Exception ex)
         {

@@ -29,6 +29,9 @@
          that an analyzer added by a future SDK bump fails this job rather than warning; the
          fix is then a NoWarn with a reason, not switching this off. -->
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- ChildProcessEntry.cs is the entry point instead of the test SDK's empty one, so that a
+         test can run this assembly again in a new process (#1165). -->
+    <GenerateProgramFile>false</GenerateProgramFile>
   </PropertyGroup>
 
   <ItemGroup>

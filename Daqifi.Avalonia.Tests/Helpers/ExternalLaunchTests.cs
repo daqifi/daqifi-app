@@ -87,6 +87,49 @@ public class ExternalLaunchTests
     }
 
     /// <summary>
+    /// A relative <c>DAQIFI_DATA_DIR</c> and <c>DAQIFI_TEST_EXPORT_PATH</c> keep the meaning they
+    /// had in the folder the app started in, after the app leaves that folder (Codex on PR #1167).
+    /// In a new process, because <c>AppDataPaths</c> reads them once per process. On Linux and
+    /// macOS the child's profile folder is a temporary one, so a wrong result cannot write to the
+    /// real profile, and a folder made there is seen.
+    /// </summary>
+    [Fact]
+    public void A_relative_data_override_resolves_against_the_folder_the_app_started_in()
+    {
+        using var install = new ScratchInstall();
+        var store = install.Name("qa-store");
+        var exports = install.Name("qa-exports");
+
+        var lines = ChildProcess.Run(ChildProcess.LeaveInstallFolder, install.Current, install.Variables(store, exports));
+
+        Assert.Equal(5, lines.Length);
+        var (started, after, dataDirectory, fault, exportPath) = (lines[0], lines[1], lines[2], lines[3], lines[4]);
+        Assert.False(IsUnder(after, Path.GetDirectoryName(started)!), $"The child stayed in the install folder: {after}");
+        Assert.Equal(Path.Combine(started, store), dataDirectory);
+        Assert.Equal("no fault", fault);
+        Assert.True(Directory.Exists(Path.Combine(install.Current, store)));
+        Assert.Equal(Path.Combine(started, exports), exportPath);
+        install.AssertProfileUntouched(store);
+    }
+
+    /// <summary>
+    /// An override that names a file in the start folder stays unusable. Resolved in the profile
+    /// folder instead, it would make a new folder there and seem to work.
+    /// </summary>
+    [Fact]
+    public void A_relative_data_override_that_names_a_file_still_fails()
+    {
+        using var install = new ScratchInstall();
+        var blocker = install.Name("blocker");
+        File.WriteAllText(Path.Combine(install.Current, blocker), "a file, not a folder");
+
+        var lines = ChildProcess.Run(ChildProcess.LeaveInstallFolder, install.Current, install.Variables(blocker, null));
+
+        Assert.Equal("fault", lines[3]);
+        install.AssertProfileUntouched(blocker);
+    }
+
+    /// <summary>
     /// Every program that the app starts goes through <see cref="ExternalLaunch"/>, so a new link or
     /// file-manager call cannot bring #1165 back. The one exception is the serial-port check, which
     /// runs <c>lsof</c> on macOS and Linux only and waits for it to exit.
@@ -106,6 +149,66 @@ public class ExternalLaunchTests
 
         Assert.Contains("ExternalLaunch.cs", starts);
         Assert.All(starts, file => Assert.Contains(file, allowed));
+    }
+
+    /// <summary>
+    /// <c>{root}\current</c> in a new temporary folder, and on Linux and macOS a temporary profile
+    /// folder for the child. Windows reads the profile folder from the system, not from a variable,
+    /// so there the names are unique and anything made under the real profile is removed.
+    /// </summary>
+    private sealed class ScratchInstall : IDisposable
+    {
+        private readonly string _scratch = Path.Combine(Path.GetTempPath(), "daqifi-1165-" + Guid.NewGuid().ToString("N"));
+        private readonly string _suffix = Guid.NewGuid().ToString("N")[..8];
+
+        public ScratchInstall()
+        {
+            Directory.CreateDirectory(Current);
+            Directory.CreateDirectory(Profile);
+        }
+
+        public string Current => Path.Combine(_scratch, "Daqifi.App", "current");
+
+        private string Profile => OperatingSystem.IsWindows()
+            ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
+            : Path.Combine(_scratch, "home");
+
+        public string Name(string stem) => $"{stem}-{_suffix}";
+
+        public IReadOnlyDictionary<string, string?> Variables(string dataDirectory, string? exportPath)
+        {
+            var environment = new Dictionary<string, string?>
+            {
+                ["DAQIFI_DATA_DIR"] = dataDirectory,
+                ["DAQIFI_TEST_EXPORT_PATH"] = exportPath,
+            };
+            if (!OperatingSystem.IsWindows()) { environment["HOME"] = Profile; }
+            return environment;
+        }
+
+        public void AssertProfileUntouched(string name) =>
+            Assert.False(Path.Exists(Path.Combine(Profile, name)), $"The override was resolved in the profile folder: {name}");
+
+        public void Dispose()
+        {
+            try
+            {
+                if (OperatingSystem.IsWindows())
+                {
+                    foreach (var stem in new[] { "qa-store", "qa-exports", "blocker" })
+                    {
+                        var made = Path.Combine(Profile, Name(stem));
+                        if (Directory.Exists(made)) { Directory.Delete(made, recursive: true); }
+                    }
+                }
+
+                Directory.Delete(_scratch, recursive: true);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Best effort: a temporary folder.
+            }
+        }
     }
 
     private static string Normal(string path) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
