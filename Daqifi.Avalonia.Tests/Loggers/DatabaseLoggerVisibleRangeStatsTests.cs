@@ -217,6 +217,45 @@ public sealed class DatabaseLoggerVisibleRangeStatsTests : IDisposable
     }
 
     /// <summary>
+    /// Issue #1193: both session plots round the tracker time to the stored sample rate. The real
+    /// 1 kHz times of a USB recording are 55.0079999 s and 768.7899992 s (the board clock is not
+    /// exact); they read to the millisecond, and the plotted points keep every digit. A session with
+    /// no stored rate keeps all the digits, and closing a session forgets its rate.
+    /// </summary>
+    [Theory]
+    [InlineData(1000, "0:55.008", "12:48.790")]
+    [InlineData(20000, "0:55.008", "12:48.790")]
+    [InlineData(0, "0:55.0079999", "12:48.7899992")]
+    public void Session_tracker_time_reads_to_the_stored_sample_rate(int frequencyHz, string first, string second)
+    {
+        double[] times = [0, 55_007.9999, 768_789.9992];
+        SeedSession();
+        SeedSamples("AI0", count: times.Length, value: _ => 40 / 4096.0, atMs: i => times[i]);
+        if (frequencyHz > 0) { SeedMetadata(frequencyHz); }
+
+        var repo = new SessionDataRepository(TestDatabase.Contexts(DatabasePath), new RecordingAppLogger());
+        var viewer = new Daqifi.Avalonia.Views.Mobile.LoggedSessionsMobileViewModel(
+            () => [], action => { action(); return Task.CompletedTask; });
+        var plot = viewer.BuildSessionPlot(repo, new LoggingSession(SessionId, "Session"), CancellationToken.None);
+        using var logger = Logger();
+        logger.DisplayLoggingSession(new LoggingSession(SessionId, "Session"));
+
+        Assert.NotNull(plot);
+        var series = plot.Value.model.Series.OfType<LineSeries>().Single();
+        Assert.Equal(times, series.ItemsSource.Cast<DataPoint>().Select(p => p.X).Where(double.IsFinite));
+        foreach (var model in new[] { plot.Value.model, logger.PlotModel })
+        {
+            var timeAxis = model.Axes.Single(a => a.Key == PlotModelFactory.TIME_AXIS_KEY);
+            Assert.Equal(first, timeAxis.GetValue(times[1]));
+            Assert.Equal(second, timeAxis.GetValue(times[2]));
+        }
+
+        logger.ClearPlot();
+        Assert.Equal("0:55.0079999",
+            logger.PlotModel.Axes.Single(a => a.Key == PlotModelFactory.TIME_AXIS_KEY).GetValue(times[1]));
+    }
+
+    /// <summary>
     /// The phone viewer's tracker (#1129): with one device, the channel name alone (the A16 run showed
     /// "AI1 (Device E898)"); with two, the device label the desktop pane uses (#836). A legend chip
     /// (#1137) still hides its own trace, and the other trace keeps its tracker text.

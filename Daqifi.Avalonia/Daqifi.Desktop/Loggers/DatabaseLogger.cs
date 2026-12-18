@@ -434,6 +434,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             _downsampledCache.Clear();
             _minimapSeries.Clear();
             _sessionDeviceFrequencyHz = new Dictionary<string, int>();
+            PlotModelFactory.SetTrackerSampleRate(PlotModel, _sessionDeviceFrequencyHz);
             CurrentSession = null;
             CurrentSessionSampleCount = 0;
             PlotModel.Series.Clear();
@@ -558,6 +559,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
                 _sessionPointsComplete = readWholeSession;
                 _firstTime = localFirstTime;
                 _sessionDeviceFrequencyHz = localDeviceFrequency;
+                PlotModelFactory.SetTrackerSampleRate(PlotModel, localDeviceFrequency);
 
                 // Session name is rendered in the WPF header strip; keep the
                 // OxyPlot title clear so we don't double up on it.

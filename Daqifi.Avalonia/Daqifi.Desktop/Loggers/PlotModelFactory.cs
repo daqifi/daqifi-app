@@ -169,6 +169,20 @@ public sealed class PlotModelFactory
     }
 
     /// <summary>
+    /// Rounds the tracker time of a session plot to the fastest stored sample rate (issue #1193):
+    /// <c>0:55.008</c> at 1 kHz, not the board clock's <c>0:55.0079999</c>. With no stored rate (an
+    /// empty map, or a session from before the rate was stored), the tracker shows every digit.
+    /// </summary>
+    public static void SetTrackerSampleRate(PlotModel plotModel, IReadOnlyDictionary<string, int> frequencyHz)
+    {
+        if (plotModel.Axes.FirstOrDefault(axis => axis.Key == TIME_AXIS_KEY) is ElapsedTimeAxis timeAxis)
+        {
+            var fastestHz = frequencyHz.Values.DefaultIfEmpty(0).Max();
+            timeAxis.TrackerSampleIntervalMs = fastestHz > 0 ? ElapsedTimeFormat.MS_PER_SECOND / fastestHz : double.NaN;
+        }
+    }
+
+    /// <summary>
     /// Builds a channel's main-plot <see cref="LineSeries"/> and its paired
     /// <see cref="LoggedSeriesLegendItem"/>, selecting the Analog or Digital Y axis from the channel
     /// type. The series carries a <c>(deviceSerialNo, channelName)</c> tag the viewport code keys on,
