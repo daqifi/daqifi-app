@@ -36,7 +36,10 @@ internal interface IMobileStreamRecorder
     /// Opens a session that records every sample of <paramref name="channels"/> until
     /// <see cref="StopAsync"/>. Call it before the device starts to stream, so no sample is lost.
     /// </summary>
-    /// <returns><c>null</c> when the session is open, or a sentence for the user that says why not.</returns>
+    /// <returns>
+    /// <c>null</c> when the session is open, or a sentence for the user that says why not. The caller
+    /// adds what happened to the stream: a start streams nothing, and REC during a stream keeps it (#1144).
+    /// </returns>
     string? Start(IReadOnlyList<IChannel> channels);
 
     /// <summary>
@@ -138,7 +141,7 @@ internal sealed class LoggingManagerStreamRecorder : IMobileStreamRecorder
             {
                 manager.Active = false;
                 return "Recording could not start: the app could not write to its logged-data database. "
-                       + "Nothing was streamed. Free some storage space and try again.";
+                       + "Free some storage space and try again.";
             }
 
             return null;
@@ -146,7 +149,7 @@ internal sealed class LoggingManagerStreamRecorder : IMobileStreamRecorder
         catch (Exception ex)
         {
             AppLogger.Instance.Error(ex, "Mobile: could not start recording the stream");
-            return "Recording could not start, so nothing was streamed. See the app log.";
+            return "Recording could not start. See the app log.";
         }
     }
 
