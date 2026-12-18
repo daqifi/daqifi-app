@@ -1069,7 +1069,12 @@ internal static partial class AvaloniaCapture
                 }
                 var report = new List<string>();
                 if (scrolls) { report.Add("shell scrolls"); }
-                var bottom = scrolls ? double.PositiveInfinity : height;
+                // The bottom of the shell's own scroll viewport, above the tab bar. The window's
+                // height let REC count as on screen under the tab bar (review of PR #1202).
+                var viewport = shell.GetVisualDescendants().OfType<ScrollViewer>().First();
+                var viewportBottom = (viewport.TranslatePoint(default, host)?.Y ?? double.NaN) + viewport.Bounds.Height;
+                var windowBottom = scrolls ? double.PositiveInfinity : height;
+                var bottom = scrolls ? double.PositiveInfinity : Math.Min(height, viewportBottom);
                 var allOnScreen = true;
                 var controls = new List<(string, Control?)> { ("notice", notice), ("Stop", stop), ("DISCONNECT", disconnect), ("REC", rec) };
                 // During a landscape stream the recording result is the pill beside REC (#1144 review).
@@ -1081,7 +1086,8 @@ internal static partial class AvaloniaCapture
                                    && top >= 0 && top + control.Bounds.Height <= bottom;
                     allOnScreen &= onScreen;
                     report.Add($"{name} {(onScreen ? "on screen" : "NOT on screen")} " +
-                               $"(visible={control?.IsEffectivelyVisible}, top={top.ToString("0.#", CultureInfo.InvariantCulture)})");
+                               $"(visible={control?.IsEffectivelyVisible}, top={top.ToString("0.#", CultureInfo.InvariantCulture)}, " +
+                               $"bottom={(top + (control?.Bounds.Height ?? 0)).ToString("0.#", CultureInfo.InvariantCulture)} of {bottom.ToString("0.#", CultureInfo.InvariantCulture)})");
                 }
                 // In portrait, the whole saved result in the banner's two lines: the end of the long
                 // text, which says where the session is, was cut (#1194).
@@ -1107,16 +1113,6 @@ internal static partial class AvaloniaCapture
                     allOnScreen &= named;
                     report.Add($"result pill \"{savedPart}\" {(named ? "shown" : "TRIMMED")}");
                 }
-                var cands = new[] {
-                        "Session 123 saved. Tap to open Logged Data.",
-                        "Session 123 saved. See Logged Data.",
-                        "Session 123 saved. Tap to see it.",
-                        "Session 123 saved. Open Logged Data.",
-                        "Session 12 saved. Tap to open Logged Data.",
-                        "Session 123 saved: tap to open Logged Data.",
-                    };
-                if (state.Saved && width <= height) { var ot = shell.GetVisualDescendants().OfType<TextBlock>().First(t => t.Classes.Contains("recordOutcomeText")); foreach (var cand in cands) { var t0 = ot.Text; ot.Text = cand; Console.WriteLine($"  CAND {width}x{textScale}: {LineCount(ot)} '{cand}'"); ot.Text = t0; } }
-                if (state.Saved && width > height && outcomePill is not null) { var pt = outcomePill.GetVisualDescendants().OfType<TextBlock>().First(); foreach (var cand in cands) Console.WriteLine($"  PILL {width}x{textScale}: room {pt.Bounds.Width:0} need {Measure(pt, cand).Width:0} '{cand}'"); }
                 // LivePlot draws no trace below 1 px; MinimumTraceHeight asks for a visible band.
                 var traces = plot.Bounds.Height >= 1 && plot.TracesHeight >= MinimumTraceHeight;
                 allOnScreen &= traces;
@@ -1150,7 +1146,7 @@ internal static partial class AvaloniaCapture
                 else
                 {
                     var top = status.TranslatePoint(default, host)?.Y ?? double.NaN;
-                    var warningShown = plot.DrawnNotice is null && status.IsEffectivelyVisible && top + status.Bounds.Height <= bottom;
+                    var warningShown = plot.DrawnNotice is null && status.IsEffectivelyVisible && top + status.Bounds.Height <= windowBottom;
                     allOnScreen &= warningShown;
                     report.Add($"no-data warning {(warningShown ? "on the status line only" : "NOT on the status line alone")} " +
                                $"(in plot={plot.DrawnNotice != null}, status top={top.ToString("0.#", CultureInfo.InvariantCulture)})");

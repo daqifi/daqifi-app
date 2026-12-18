@@ -83,6 +83,9 @@ public partial class MobileShellView : UserControl
 #endif
         VersionText.Text = $"v{semver}{sha}";
 
+        Resources[StreamPlotFloorKey] = PlotFloorMax;
+        LayoutUpdated += (_, _) => FitStreamPlotFloor();
+
         // Poll the device about 30 times a second while streaming — decoupled from the sample rate so
         // the UI thread isn't flooded — and redraw the strip-chart on each poll the budget allows.
         _renderTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(RenderTimerIntervalMs) };
@@ -223,6 +226,41 @@ public partial class MobileShellView : UserControl
         var now = Environment.TickCount64;
         _recPulseStartMs ??= now;
         RecDot.Opacity = RecPulseOpacity(now - _recPulseStartMs.Value);
+    }
+
+    /// <summary>The resource that the plot's floor in a portrait stream comes from.</summary>
+    private const string StreamPlotFloorKey = "StreamPlotFloor";
+
+    /// <summary>The plot's floor in a portrait stream when the screen has the height for it (#783).</summary>
+    internal const double PlotFloorMax = 360;
+
+    /// <summary>
+    /// The lowest floor that <see cref="FitStreamPlotFloor"/> gives. A plot of 16 inputs at 1.3x text
+    /// still has about 30 px of traces at this height. When REC needs a lower floor, the floor stays
+    /// at <see cref="PlotFloorMax"/> and the page scrolls, as before.
+    /// </summary>
+    internal const double PlotFloorMin = 300;
+
+    /// <summary>
+    /// Lowers the plot's floor in a portrait stream so that the bottom of the plot, where REC is,
+    /// stays inside the visible part of the page (review of PR #1202).
+    /// </summary>
+    /// <remarks>
+    /// With the rate notice and the recording result above the plot at 1.3x text, the 360 px floor
+    /// put REC under the tab bar, so the user had to scroll or close the result to record again.
+    /// The floor is now the height from the top of the plot to the bottom of the viewport, at most
+    /// <see cref="PlotFloorMax"/>. The plot gives up only that shortfall, so the traces keep the
+    /// rest. The top of the plot does not depend on its height, so the next layout pass settles.
+    /// The landscape style sets its own floor.
+    /// </remarks>
+    private void FitStreamPlotFloor()
+    {
+        var viewport = ShellScroll.Viewport.Height;
+        if (viewport <= 0 || PlotArea.TranslatePoint(default, ShellColumn) is not { } top) { return; }
+        var room = Math.Floor(viewport - top.Y);
+        var floor = room >= PlotFloorMin ? Math.Min(room, PlotFloorMax) : PlotFloorMax;
+        if (Resources.TryGetValue(StreamPlotFloorKey, out var current) && current is double now && now == floor) { return; }
+        Resources[StreamPlotFloorKey] = floor;
     }
 
     /// <summary>

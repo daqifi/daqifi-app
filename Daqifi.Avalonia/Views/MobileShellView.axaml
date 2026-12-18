@@ -128,6 +128,13 @@
 			<Setter Property="MinHeight" Value="360"/>
 			<Setter Property="Margin" Value="0,0,0,10"/>
 		</Style>
+		<!-- Streaming in portrait, the floor is less than 360 px when 360 px put the bottom of the
+		     plot, where REC is, under the tab bar: the recording result above the plot did that at
+		     1.3x text (review of PR #1202). The code-behind sets StreamPlotFloor; see
+		     FitStreamPlotFloor. Before the landscape style below, which must win in landscape. -->
+		<Style Selector="Border.shellRoot.streaming Panel.plotArea">
+			<Setter Property="MinHeight" Value="{DynamicResource StreamPlotFloor}"/>
+		</Style>
 		<!-- Streaming in landscape, the plot fills the screen under the device row (#797 review).
 		     A phone in landscape is about 320 px high under the top bar, so the 360 px floor put
 		     the time axis below the fold. The status and the connect-by-IP row go, the margins
@@ -367,7 +374,7 @@
 		     scroll bar is at its right edge, so the bar is in the margin. As the Border's Padding,
 		     the bar was on the right edge of the device card, the stream button and the channel
 		     card (#984). -->
-		<ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+		<ScrollViewer x:Name="ShellScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
 		              Padding="20,0">
 		<!-- Cap the content column so a wide landscape/tablet window shows a centered
 		     column (like the desktop) instead of edge-to-edge-stretched buttons; more
@@ -385,7 +392,7 @@
 		     screen instead of staying a 360 px strip. When the rows do not fit (a phone, or the
 		     channel picker on a short screen) the * row falls back to the plot's MinHeight and
 		     the page scrolls, which is what the phone did before. -->
-		<Grid MaxWidth="1100" RowDefinitions="Auto,*,Auto">
+		<Grid x:Name="ShellColumn" MaxWidth="1100" RowDefinitions="Auto,*,Auto">
 			<StackPanel Grid.Row="0">
 				<!-- The logo and version only while no device is connected (#796). Connected, the
 				     device bar names what the phone holds, and the plot takes this height. -->
@@ -652,7 +659,7 @@
 
 			<!-- Keep the Live Graph placeholder (#10) unless a short screen needs its
 			     space for discovery (#1049). The live plot always shows while streaming. -->
-			<Panel Grid.Row="1" Classes="plotArea" Classes.noDevice="{Binding !IsConnected}">
+			<Panel x:Name="PlotArea" Grid.Row="1" Classes="plotArea" Classes.noDevice="{Binding !IsConnected}">
 				<!-- The plot draws its own text, so it takes the sizes from the tokens that follow the
 				     Android font size (#865). -->
 				<views:LivePlot x:Name="Plot" IsVisible="{Binding IsStreaming}"
