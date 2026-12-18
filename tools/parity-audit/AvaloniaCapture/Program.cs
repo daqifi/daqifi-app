@@ -1053,8 +1053,10 @@ internal static partial class AvaloniaCapture
                          // above its fold.
                          (320, 640, 1.3, true), (360, 800, 1.3, false),
                          // The size that #1183 asks for, where the status line is below the
-                         // visible part of the page at 1.3x text (review of PR #1191).
-                         (360, 740, 1.0, false), (360, 740, 1.3, false),
+                         // visible part of the page at 1.3x text (review of PR #1191). At 1.3x
+                         // with a recording result the plot keeps its least height and the page
+                         // scrolls, as at 320x640.
+                         (360, 740, 1.0, false), (360, 740, 1.3, true),
                      })
             foreach (var state in StreamingRecordStates)
             {
@@ -1115,13 +1117,13 @@ internal static partial class AvaloniaCapture
                     allOnScreen &= warningShown;
                     // Where the strip is in the page's visible part. Where it is not, REC is not
                     // either, which is PR #1202's fix; reported, not judged, here.
-                    var viewer = plot.GetVisualAncestors().OfType<ScrollViewer>().FirstOrDefault();
-                    var viewportBottom = viewer?.TranslatePoint(new Point(0, viewer.Bounds.Height), host)?.Y ?? height;
+                    var stripViewer = plot.GetVisualAncestors().OfType<ScrollViewer>().FirstOrDefault();
+                    var stripViewportBottom = stripViewer?.TranslatePoint(new Point(0, stripViewer.Bounds.Height), host)?.Y ?? height;
                     var stripBottom = plot.TranslatePoint(new Point(0, plot.Bounds.Height), host)?.Y ?? double.NaN;
                     report.Add($"no-data warning {(warningShown ? "in the plot strip, whole, clear of the REC row" : "NOT whole in the plot strip clear of the REC row")} " +
                                $"(drawn=\"{plot.DrawnNotice}\", cut={plot.DrawnNoticeCut}, ends {(6 + plot.DrawnCaptionWidth).ToString("0.#", CultureInfo.InvariantCulture)}, " +
                                $"REC row at {recLeft.ToString("0.#", CultureInfo.InvariantCulture)}, strip bottom {stripBottom.ToString("0.#", CultureInfo.InvariantCulture)} " +
-                               $"of viewport {viewportBottom.ToString("0.#", CultureInfo.InvariantCulture)})");
+                               $"of viewport {stripViewportBottom.ToString("0.#", CultureInfo.InvariantCulture)})");
                     if (width > height)
                     {
                         allOnScreen &= !status.IsEffectivelyVisible;
@@ -1139,7 +1141,7 @@ internal static partial class AvaloniaCapture
                         report.Add($"status line {(statusOk ? "amber, in its reserved height" : "NOT amber in its reserved height")} " +
                                    $"(amber={amber}, top {top.ToString("0.#", CultureInfo.InvariantCulture)}, " +
                                    $"height {status.Bounds.Height.ToString("0.#", CultureInfo.InvariantCulture)} of {status.MinHeight.ToString("0.#", CultureInfo.InvariantCulture)} px, " +
-                                   $"{(top + status.Bounds.Height <= viewportBottom ? "in" : "BELOW")} the visible part)");
+                                   $"{(top + status.Bounds.Height <= stripViewportBottom ? "in" : "BELOW")} the visible part)");
                     }
                 }
                 // With no warning, the sample count is in the strip, and it must end before the REC
