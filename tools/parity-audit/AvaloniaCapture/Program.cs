@@ -1040,8 +1040,6 @@ internal static partial class AvaloniaCapture
             var disconnect = buttons.FirstOrDefault(b => AutomationProperties.GetName(b) == "Disconnect");
             var rec = buttons.FirstOrDefault(b => b.Classes.Contains("recToggle"));
             var outcomePill = buttons.FirstOrDefault(b => b.Classes.Contains("outcomePill"));
-            var outcomeText = shell.GetVisualDescendants().OfType<TextBlock>()
-                .FirstOrDefault(t => t.Classes.Contains("recordOutcomeText"));
             foreach (var (width, height, textScale, scrolls) in new[]
                      {
                          (640, 330, 1.0, false), (642, 334, 1.0, false), (820, 360, 1.0, false),
@@ -1089,11 +1087,36 @@ internal static partial class AvaloniaCapture
                 // text, which says where the session is, was cut (#1194).
                 if (width <= height && state.Saved)
                 {
+                    // Looked up here: the text is in the button's template, which a hidden banner
+                    // has not applied yet.
+                    var outcomeText = shell.GetVisualDescendants().OfType<TextBlock>()
+                        .FirstOrDefault(t => t.Classes.Contains("recordOutcomeText"));
                     var lines = outcomeText is { IsEffectivelyVisible: true } ? LineCount(outcomeText) : 0;
                     var whole = lines is > 0 and <= 2;
                     allOnScreen &= whole;
                     report.Add($"saved result {(whole ? "whole" : "NOT WHOLE")} ({lines} line(s), at most 2)");
                 }
+                // In landscape the pill has one line, which the instruction does not fit at large
+                // text. It must still say what was saved, and a tap opens Logged Data (see
+                // CheckSavedResultOpensLoggedData).
+                if (width > height && state.Saved)
+                {
+                    var pillText = outcomePill?.GetVisualDescendants().OfType<TextBlock>().FirstOrDefault();
+                    var savedPart = $"{SavedSessionName} saved.";
+                    var named = pillText is not null && pillText.Bounds.Width >= Measure(pillText, savedPart).Width;
+                    allOnScreen &= named;
+                    report.Add($"result pill \"{savedPart}\" {(named ? "shown" : "TRIMMED")}");
+                }
+                var cands = new[] {
+                        "Session 123 saved. Tap to open Logged Data.",
+                        "Session 123 saved. See Logged Data.",
+                        "Session 123 saved. Tap to see it.",
+                        "Session 123 saved. Open Logged Data.",
+                        "Session 12 saved. Tap to open Logged Data.",
+                        "Session 123 saved: tap to open Logged Data.",
+                    };
+                if (state.Saved && width <= height) { var ot = shell.GetVisualDescendants().OfType<TextBlock>().First(t => t.Classes.Contains("recordOutcomeText")); foreach (var cand in cands) { var t0 = ot.Text; ot.Text = cand; Console.WriteLine($"  CAND {width}x{textScale}: {LineCount(ot)} '{cand}'"); ot.Text = t0; } }
+                if (state.Saved && width > height && outcomePill is not null) { var pt = outcomePill.GetVisualDescendants().OfType<TextBlock>().First(); foreach (var cand in cands) Console.WriteLine($"  PILL {width}x{textScale}: room {pt.Bounds.Width:0} need {Measure(pt, cand).Width:0} '{cand}'"); }
                 // LivePlot draws no trace below 1 px; MinimumTraceHeight asks for a visible band.
                 var traces = plot.Bounds.Height >= 1 && plot.TracesHeight >= MinimumTraceHeight;
                 allOnScreen &= traces;
@@ -1195,14 +1218,14 @@ internal static partial class AvaloniaCapture
         }
     }
 
+    private const string SavedSessionName = "Session 123";
+
     private static readonly StreamingRecordState[] StreamingRecordStates =
     [
         new("recording", Recording: true, Saving: false, Saved: false, ""),
         new("saving", Recording: false, Saving: true, Saved: false, "Saving the recording…"),
-        // The text ShowRecordingResult writes while the stream continues (#1194), with a long name
-        // and count: an hour of 16 inputs at 1000 Hz is 57,600,000 samples.
-        new("saved", Recording: false, Saving: false, Saved: true,
-            $"Session 123 saved: {57_600_000:N0} samples. Tap to open Logged Data."),
+        // The text ShowRecordingResult writes while the stream continues (#1194), with a long name.
+        new("saved", Recording: false, Saving: false, Saved: true, $"{SavedSessionName} saved. Open Logged Data."),
         new("REC failed", Recording: false, Saving: false, Saved: false,
             "Recording could not start: the app could not write to its logged-data database. Free some storage space and try again. The stream continues."),
         new("no recording", Recording: false, Saving: false, Saved: false, ""),
@@ -1443,20 +1466,10 @@ internal static partial class AvaloniaCapture
                           $"Connect a device {(onStream ? "shows" : "did not show")} Live Graph");
     }
 
-    // ---- Mobile: closing the app while it records says so on the next open, on any tab (#1015) ----
-    //
-    // A swipe in Recents destroys the activity: the stream view detaches, its view model is
-    // disposed, and that stops the recording. The next open attaches the same views with a new
-    // view model, which shows the old recording's result on Live Graph. The app can reopen on
-    // another tab, where Live Graph is hidden (review of PR #1040), so the shell then shows Live
-    // Graph. No unit test can see that: it needs the real views, a detach and an attach. This check
-    // selects Channels, marks the stream view model as recording, takes the shell out of the window
-    // and puts it back, and reads the banner on screen. No device and no recorder session are open,
-    // so the result is "no samples". It saves no screen, and it closes the banner after.
     // ---- Mobile: a tap on a saved recording result opens Logged Data, IN THIS APP (#1194) ----
     //
     // During a stream the result has two lines in portrait and a one-line pill in landscape, so its
-    // text says "Tap to open Logged Data." and the tap must do that. The tap crosses the shell and
+    // text says "Open Logged Data." and a tap on it must do that. The tap crosses the shell and
     // MobileMainView, which the test project does not build. This check shows a saved result in a
     // stream at the A16 portrait and landscape sizes, with the Storage pane on DAQiFi SD CARD (where
     // the check before it leaves it), taps the result, and checks that Logged Data shows IN THIS APP
@@ -1533,6 +1546,16 @@ internal static partial class AvaloniaCapture
         }
     }
 
+    // ---- Mobile: closing the app while it records says so on the next open, on any tab (#1015) ----
+    //
+    // A swipe in Recents destroys the activity: the stream view detaches, its view model is
+    // disposed, and that stops the recording. The next open attaches the same views with a new
+    // view model, which shows the old recording's result on Live Graph. The app can reopen on
+    // another tab, where Live Graph is hidden (review of PR #1040), so the shell then shows Live
+    // Graph. No unit test can see that: it needs the real views, a detach and an attach. This check
+    // selects Channels, marks the stream view model as recording, takes the shell out of the window
+    // and puts it back, and reads the banner on screen. No device and no recorder session are open,
+    // so the result is "no samples". It saves no screen, and it closes the banner after.
     private static void CheckRecordingStoppedByCloseShowsOnReopen(MobileMainView mobile, Window host)
     {
         const string name = "recording-stopped-by-close-shows-on-reopen";

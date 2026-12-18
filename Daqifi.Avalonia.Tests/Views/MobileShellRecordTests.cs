@@ -1063,8 +1063,8 @@ public sealed class MobileShellRecordTests : IDisposable
         await _shell.RecordingSaveTask.WaitAsync(SendTimeout);
         Assert.True(_shell.RecordingSaved);
         // Short, so that it is whole in the two lines of the portrait banner during a stream, and
-        // the tap that it names opens Logged Data (#1194). The capture checks the fit.
-        Assert.Equal($"Session 3 saved: {2_000:N0} samples. Tap to open Logged Data.", _shell.RecordingOutcome);
+        // a tap on it opens Logged Data (#1194). AvaloniaCapture checks the fit.
+        Assert.Equal("Session 3 saved. Open Logged Data.", _shell.RecordingOutcome);
         Assert.True(_shell.IsStreaming);
 
         // A second recording in the same stream opens a new session.
