@@ -9,6 +9,7 @@ using Daqifi.Desktop.Models;
 using Daqifi.Desktop.ViewModels;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
+using ChannelType = Daqifi.Core.Channel.ChannelType;
 using CoreStreamingDevice = Daqifi.Core.Device.DaqifiStreamingDevice;
 
 namespace Daqifi.Avalonia.Tests.Views;
@@ -29,6 +30,7 @@ namespace Daqifi.Avalonia.Tests.Views;
 public sealed class MobileShellReconnectChannelSetTests : IDisposable
 {
     private const int AnalogPorts = 4;
+    private const int DigitalPorts = 2;
     private const string Serial = "SHELL-1200";
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
 
@@ -37,6 +39,7 @@ public sealed class MobileShellReconnectChannelSetTests : IDisposable
     private readonly ChannelSetMemory _memory = new();
     private readonly MobileShellViewModel _shell;
     private ProfilesPaneViewModel? _profilesTab;
+    private ShellTestDevice? _connected;
 
     public MobileShellReconnectChannelSetTests()
     {
@@ -191,6 +194,64 @@ public sealed class MobileShellReconnectChannelSetTests : IDisposable
         Assert.Equal(["AI1", "AI2"], _shell.Series.Select(s => s.Name));
     }
 
+    /// <summary>
+    /// Review of PR #1204: a digital input alone, held by Core at the reconnect. Start waits for it
+    /// although no picker box changes (DI0 has none, and AI0 has the same number), and streams it
+    /// when it lands.
+    /// </summary>
+    [Fact]
+    public async Task Start_tapped_before_a_held_digital_input_lands_streams_it()
+    {
+        Connect(NewDevice(out _));
+        SelectDigitalOnly(0);
+        _shell.DisconnectCommand.Execute(null);
+
+        var held = NewDevice(out var heldCore);
+        var release = await HoldTheDeviceAsync(heldCore);
+        try
+        {
+            Connect(held);
+            _shell.StreamToggleCommand.Execute(null);
+            Assert.False(_shell.IsStreaming, "Start streamed a set the restore had not turned on yet.");
+            Assert.Equal("Turning on the channels. Streaming starts when they are on.", _shell.Status);
+        }
+        finally
+        {
+            await release();
+        }
+
+        await WaitUntil(() => _shell.IsStreaming);
+        Assert.StartsWith("Streaming 1 channel @", _shell.Status, StringComparison.Ordinal);
+        Assert.Equal([(ChannelType.Digital, 0)], ActiveChannels(held));
+    }
+
+    /// <summary>Review of PR #1204: a board that leaves while Core holds a digital input keeps that input.</summary>
+    [Fact]
+    public async Task A_board_that_leaves_while_a_digital_input_is_held_keeps_it()
+    {
+        Connect(NewDevice(out _));
+        SelectDigitalOnly(0);
+        _shell.DisconnectCommand.Execute(null);
+
+        var held = NewDevice(out var heldCore);
+        var release = await HoldTheDeviceAsync(heldCore);
+        try
+        {
+            Connect(held);
+            Assert.Empty(ActiveChannels(held));
+            _shell.DisconnectCommand.Execute(null);
+        }
+        finally
+        {
+            await release();
+        }
+
+        var third = NewDevice(out _);
+        Connect(third);
+        await WaitUntil(() => ActiveChannels(third).Length == 1);
+        Assert.Equal([(ChannelType.Digital, 0)], ActiveChannels(third));
+    }
+
     /// <summary>An active profile that applies when the board connects again (#829) wins over the remembered set.</summary>
     [Fact]
     public async Task An_active_profile_wins_over_the_remembered_set()
@@ -236,6 +297,7 @@ public sealed class MobileShellReconnectChannelSetTests : IDisposable
         {
             AnalogInPortNum = AnalogPorts,
             AnalogInRes = 65535,
+            DigitalPortNum = DigitalPorts,
         });
 
         var device = new ShellTestDevice("Reconnect test device");
@@ -252,6 +314,7 @@ public sealed class MobileShellReconnectChannelSetTests : IDisposable
     private CapturingTransport Connect(ShellTestDevice device)
     {
         device.AdoptInto(_shell);
+        _connected = device;
         Assert.Equal(AnalogPorts, _shell.Channels.Count);
         return _cores[^1].Transport;
     }
@@ -262,6 +325,18 @@ public sealed class MobileShellReconnectChannelSetTests : IDisposable
         foreach (var index in indexes) { _shell.Channels[index].IsSelected = true; }
         Assert.Equal(indexes, SelectedInPicker());
     }
+
+    /// <summary>Turns every analog input off and digital input <paramref name="index"/> on, as the Channels tab does.</summary>
+    private void SelectDigitalOnly(int index)
+    {
+        _shell.SelectNoChannelsCommand.Execute(null);
+        var device = _connected!;
+        device.AddChannel(device.DataChannels.Single(c => c.Type == ChannelType.Digital && c.Index == index));
+        Assert.Equal([(ChannelType.Digital, index)], ActiveChannels(device));
+    }
+
+    private static (ChannelType Type, int Index)[] ActiveChannels(ShellTestDevice device) =>
+        device.DataChannels.ToList().Where(c => c.IsActive).Select(c => (c.Type, c.Index)).ToArray();
 
     private int[] SelectedInPicker() =>
         _shell.Channels.Where(t => t.IsSelected).Select(t => t.Index).ToArray();

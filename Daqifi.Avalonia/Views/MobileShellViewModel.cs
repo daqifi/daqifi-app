@@ -1444,8 +1444,14 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// </summary>
     internal static readonly TimeSpan ConnectDefaultWindow = TimeSpan.FromSeconds(5);
 
-    /// <summary>The analog input numbers the connect default turned on that the device has not recorded yet.</summary>
-    private readonly HashSet<int> _connectDefaultPending = [];
+    /// <summary>The channels (type and number) the connect default turned on that the device has not recorded yet.</summary>
+    private readonly HashSet<(ChannelType Type, int Index)> _connectDefaultPending = [];
+
+    /// <summary>
+    /// The channels of the connect default that have no box in the picker (a restored digital
+    /// input, #1200). Their own change tells a queued Start that they landed.
+    /// </summary>
+    private readonly List<IChannel> _connectDefaultWatched = [];
     private long _connectDefaultRequestedAt;
     private bool _startWhenConnectDefaultLands;
 
@@ -1463,6 +1469,11 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     {
         _connectDefaultGeneration++;
         _connectDefaultPending.Clear();
+        foreach (var channel in _connectDefaultWatched)
+        {
+            if (channel is INotifyPropertyChanged source) { source.PropertyChanged -= OnConnectDefaultChannelChanged; }
+        }
+        _connectDefaultWatched.Clear();
         _startWhenConnectDefaultLands = false;
         _connectDefaultDeadline?.Dispose();
         _connectDefaultDeadline = null;
@@ -1509,9 +1520,14 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
 
         // Core may hold the enable behind another operation and record it later (see
         // AbstractStreamingDevice.SetChannelsEnabled). Until it lands, Start waits for it.
-        foreach (var channel in inactive.Where(c => c.Type == ChannelType.Analog && !c.IsOutput && !c.IsActive))
+        foreach (var channel in inactive.Where(c => IsConnectDefaultKind(c) && !c.IsActive))
         {
-            _connectDefaultPending.Add(channel.Index);
+            _connectDefaultPending.Add((channel.Type, channel.Index));
+            if (channel.Type != ChannelType.Analog && channel is INotifyPropertyChanged source)
+            {
+                source.PropertyChanged += OnConnectDefaultChannelChanged;
+                _connectDefaultWatched.Add(channel);
+            }
         }
         if (_connectDefaultPending.Count == 0) { return; }
         _connectDefaultRequestedAt = WatchdogClock.GetTimestamp();
@@ -1564,7 +1580,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     {
         if (_connectDefaultPending.Count == 0) { return false; }
         var landed = device.DataChannels.ToList()
-            .Where(c => c.Type == ChannelType.Analog && !c.IsOutput && _connectDefaultPending.Contains(c.Index))
+            .Where(c => IsConnectDefaultKind(c) && _connectDefaultPending.Contains((c.Type, c.Index)))
             .All(c => c.IsActive);
         if (landed || WatchdogClock.GetElapsedTime(_connectDefaultRequestedAt) >= ConnectDefaultWindow)
         {
@@ -1576,6 +1592,12 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         return true;
     }
 
+    /// <summary>
+    /// Whether the connect default can wait for <paramref name="channel"/>: any channel but an
+    /// analog output, which shares its type and number with an analog input.
+    /// </summary>
+    private static bool IsConnectDefaultKind(IChannel channel) => !(channel.Type == ChannelType.Analog && channel.IsOutput);
+
     /// <summary>A box the user changed replaces the connect default, so Start no longer waits for it.</summary>
     private void OnChannelPickedByHand() => CancelConnectDefault();
 
@@ -1584,6 +1606,18 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     {
         if (e.PropertyName != nameof(ChannelToggle.IsSelected)) { return; }
         RefreshChannelSelectionHint();
+        StartIfConnectDefaultLanded();
+    }
+
+    /// <summary>A restored channel with no box in the picker changed: a queued Start may run now (#1200).</summary>
+    private void OnConnectDefaultChannelChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(IChannel.IsActive)) { StartIfConnectDefaultLanded(); }
+    }
+
+    /// <summary>Runs the Start that was queued behind the connect default, once every channel of it is on.</summary>
+    private void StartIfConnectDefaultLanded()
+    {
         if (!_startWhenConnectDefaultLands) { return; }
         var device = _connected;
         if (device == null || ConnectDefaultStillLanding(device)) { return; }
@@ -2992,7 +3026,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             ChannelSets.Remember(
                 device.DeviceSerialNo,
                 channels.Where(c => c.IsActive).Select(c => (c.Type, c.Index))
-                    .Concat(_connectDefaultPending.Select(index => (ChannelType.Analog, index))));
+                    .Concat(_connectDefaultPending));
         }
         catch (Exception ex)
         {
