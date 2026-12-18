@@ -763,8 +763,9 @@
                                         <TextBlock Grid.Column="3" Text="MEAN" Classes="statCaption"/>
                                         <TextBlock Grid.Column="4" Text="PEAK-TO-PEAK" Classes="statCaption"/>
                                     </Grid>
-                                    <!-- Snap points stop the mouse wheel on a row edge, so a scrolled
-                                         list shows whole rows too (#1148). -->
+                                    <!-- The wheel moves one row per notch (OnStatsWheel in the
+                                         code-behind). Snap points stop a touch pan on a row edge, so a
+                                         scrolled list shows whole rows too (#1148). -->
                                     <ScrollViewer x:Name="StatsScroll"
                                                   VerticalScrollBarVisibility="Auto"
                                                   AllowAutoHide="False"

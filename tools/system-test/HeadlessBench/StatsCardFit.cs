@@ -57,8 +57,8 @@ internal static partial class HeadlessBench
 
     /// <summary>
     /// LOGGED-LEGEND/stats-fit: with 16 channels and the card open, at each size in
-    /// <see cref="StatsFitSizes"/> no statistics row is cut by the top or bottom of its box, also
-    /// after one mouse-wheel notch, and when rows are out of view the scroll bar and its thumb show
+    /// <see cref="StatsFitSizes"/> no statistics row is cut by the top or bottom of its box, also at
+    /// each stop of single mouse-wheel notches, those stops show all 16 rows, and when rows are out of view the scroll bar and its thumb show
     /// without a pointer on them (#1148).
     /// </summary>
     private static void RunStatsCardFitCheck(Window main, DaqifiViewModel shell)
@@ -95,15 +95,28 @@ internal static partial class HeadlessBench
                 evidence.Add($"{width}x{height}: no StatsScroll shows");
                 continue;
             }
-            var (ok, text) = ReadStatsCard(scroll);
-            // One wheel notch down over the rows: the list must stop on a row edge, not mid-row.
+            var seen = new HashSet<string>();
+            var (ok, text) = ReadStatsCard(scroll, seen);
+            // Single wheel notches down over the rows, to the end: each stop must show whole rows
+            // only, and together the stops must show every row, none skipped.
             if (scroll.TranslatePoint(new Point(scroll.Bounds.Width / 2, scroll.Bounds.Height / 2), main) is { } middle)
             {
-                main.MouseWheel(middle, new Vector(0, -1));
-                PumpFor(TimeSpan.FromMilliseconds(400));
-                var (wheeled, wheelText) = ReadStatsCard(scroll);
-                ok &= wheeled && scroll.Offset.Y > 0;
-                text += $"; after one wheel notch, offset {scroll.Offset.Y:F1} px: {wheelText}";
+                var stops = new List<string>();
+                for (var notch = 0; notch < StatsFitChannels + 4; notch++)
+                {
+                    var before = scroll.Offset.Y;
+                    main.MouseWheel(middle, new Vector(0, -1));
+                    PumpFor(TimeSpan.FromMilliseconds(150));
+                    if (scroll.Offset.Y == before)
+                    {
+                        break;
+                    }
+                    var (whole, stopText) = ReadStatsCard(scroll, seen);
+                    ok &= whole;
+                    stops.Add(whole ? $"{scroll.Offset.Y:F0}" : $"{scroll.Offset.Y:F0} ({stopText})");
+                }
+                ok &= seen.Count == StatsFitChannels;
+                text += $"; wheel stops at offsets [{string.Join(", ", stops)}] px, {seen.Count} of {StatsFitChannels} rows seen whole";
                 scroll.Offset = default;
                 // Off the card, so no tooltip shows in the next size's capture.
                 main.MouseMove(default);
@@ -117,7 +130,7 @@ internal static partial class HeadlessBench
         Step(1, "LOGGED-LEGEND", "stats-fit", pass, string.Join(" | ", evidence), firstShot);
     }
 
-    private static (bool Pass, string Evidence) ReadStatsCard(ScrollViewer scroll)
+    private static (bool Pass, string Evidence) ReadStatsCard(ScrollViewer scroll, HashSet<string> seen)
     {
         // Each row is the DataTemplate's Grid; a hidden channel's row has no height.
         var rows = scroll.GetVisualDescendants().OfType<Grid>()
@@ -140,6 +153,7 @@ internal static partial class HeadlessBench
             else if (top >= -0.5 && bottom <= view + 0.5)
             {
                 shown++;
+                seen.Add(((LoggedSeriesLegendItem)row.DataContext!).ChannelName);
             }
         }
 
