@@ -118,7 +118,7 @@ internal sealed class VelopackAppUpdateService : IAppUpdateService
     /// Velopack installs to <c>{root}\current\</c>; this exe runs from <c>current</c>, and updates
     /// replace it from <c>{root}</c>. An install for all users puts <c>{root}</c> in Program Files.
     /// </summary>
-    private static string? InstallRoot() =>
+    internal static string? InstallRoot() =>
         Directory.GetParent(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar))?.FullName;
 
     /// <summary>

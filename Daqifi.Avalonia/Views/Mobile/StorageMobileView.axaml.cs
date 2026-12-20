@@ -111,6 +111,20 @@ public partial class StorageMobileView : UserControl
         OnAppLogs(AppLogsTab, new RoutedEventArgs());
     }
 
+    /// <summary>
+    /// Open session on an SD import's notice (#1214): shows IN THIS APP and opens the new session
+    /// in its viewer, once the list that the pivot reloads has it (see
+    /// <see cref="LoggedSessionsMobileViewModel.OpenImportedSessionAsync"/>).
+    /// </summary>
+    private void OpenImportedSession(LoggingSession session)
+    {
+        ShowAppLogs();
+        if (AppLogsHost.DataContext is LoggedSessionsMobileViewModel vm)
+        {
+            _ = vm.OpenImportedSessionAsync(session);
+        }
+    }
+
     private void OnAppLogs(object? sender, RoutedEventArgs e)
     {
         AppLogsHost.IsVisible = true;
@@ -122,7 +136,7 @@ public partial class StorageMobileView : UserControl
         // own DataContext, and nothing bridges the two (#463). Without this the user comes back to
         // "NO LOGGED SESSIONS" and is told the import produced nothing, when it produced a session
         // that is already persisted. Reload is safe to re-run — it reads GetLoggingSessionsSnapshot,
-        // which only SELECTs and purges nothing — and it is also what drops a viewer or confirm
+        // which purges nothing — and it is also what drops a viewer or confirm
         // overlay left open before the pivot, which LoggedSessionsMobileViewModel.Reload's own
         // comment already assumes happens on this path.
         Refresh();
@@ -143,6 +157,7 @@ public partial class StorageMobileView : UserControl
                 // An iPhone cannot connect a device by USB (#983): only a head with a USB connector can.
                 // The phone's one gate (#1039): a delete's rewrite and an import must not overlap.
                 var viewModel = new DeviceLogsViewModel(SessionStoreGate.Phone) { CanUseUsb = MobileUsbConnector.IsAvailable };
+                viewModel.OpenSessionRequested += OpenImportedSession;
                 DeviceLogsHost.Content = new DeviceLogsMobileView { DataContext = viewModel };
                 _deviceLogsReady = true;
             }

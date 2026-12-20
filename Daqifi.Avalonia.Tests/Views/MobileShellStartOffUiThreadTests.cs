@@ -46,7 +46,7 @@ public sealed class MobileShellStartOffUiThreadTests : IDisposable
     private readonly CapturingTransport _transport = new();
     private readonly GatedCapabilityCoreDevice _core;
     private readonly ShellTestDevice _device;
-    private readonly MobileShellViewModel _shell = new() { StreamingFrequencyMemory = TestSettings.Private() };
+    private readonly MobileShellViewModel _shell = new() { StreamingFrequencyMemory = TestSettings.Private(), ChannelSets = new() };
     private readonly CountingRecorder _recorder = new();
     private readonly HandPumpedContext _uiThread = new();
     private ProfilesPaneViewModel? _profilesTab;
@@ -177,7 +177,7 @@ public sealed class MobileShellStartOffUiThreadTests : IDisposable
         Assert.DoesNotContain("SYSTem:StartStreamData", _transport.SentText, StringComparison.Ordinal);
         // One instruction while the device starts, not the idle "tap Start" (review of PR #891).
         Assert.Equal("Starting the stream…", _shell.Status);
-        Assert.Equal("Starting the stream", _shell.PlotPlaceholderTitle);
+        Assert.Equal("STARTING THE STREAM", _shell.PlotPlaceholderTitle);
         Assert.StartsWith("Waiting for the device.", _shell.PlotPlaceholderDetail, StringComparison.Ordinal);
 
         FinishTheRead();
@@ -187,7 +187,7 @@ public sealed class MobileShellStartOffUiThreadTests : IDisposable
         Assert.True(_shell.StreamToggleCommand.CanExecute(null));
         Assert.Equal("Stop streaming", _shell.StreamButtonText);
         Assert.StartsWith($"Streaming {AnalogPorts} channels @ ", _shell.Status, StringComparison.Ordinal);
-        Assert.Equal("No channels streaming", _shell.PlotPlaceholderTitle);
+        Assert.Equal("NO CHANNELS STREAMING", _shell.PlotPlaceholderTitle);
         Assert.True(
             _transport.WaitForSentText("SYSTem:StartStreamData", HangGuard),
             "the device was never told to stream");

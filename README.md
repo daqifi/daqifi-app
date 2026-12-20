@@ -186,6 +186,27 @@ administrator password through `pkexec`. This update path is new. Each build is
 tested by updating an older copy in a folder its user owns, but an update in a folder
 such as `/opt` and an update on a real Linux desktop are not yet proven (#352).
 
+Linux lets only the members of one group open a USB serial port. On most distributions
+the group is `dialout`. On Arch it is `uucp`. A new user is not a member, so the app
+cannot open the device and the USB tab says that Linux does not let you open the port
+(#1240). To get access, run this command once, then log out of all sessions or restart
+the computer:
+
+```bash
+sudo usermod -aG dialout $USER   # on Arch: sudo usermod -aG uucp $USER
+```
+
+If you do not want to change your groups, a udev rule can give the user at the desktop
+access to the device instead. Put these lines in `/etc/udev/rules.d/70-daqifi.rules`, run
+`sudo udevadm control --reload && sudo udevadm trigger`, then plug the device in again.
+No new login is necessary:
+
+```text
+# DAQiFi Nyquist (USB serial) and its PIC32 bootloader (USB HID).
+SUBSYSTEM=="tty", ATTRS{idVendor}=="04d8", ATTRS{idProduct}=="f794", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="04d8", ATTRS{idProduct}=="003c", TAG+="uaccess"
+```
+
 Your data is not stored beside the AppImage. It is in `~/.local/share/DAQiFi` (or
 `$XDG_DATA_HOME/DAQiFi`), so you can move or rename the file and the app still finds
 your settings and recordings.

@@ -172,7 +172,7 @@ public sealed class MobileShellRecordTests : IDisposable
         _shell.RunDeviceStart = work =>
         {
             var failure = work();
-            _device.StreamingFrequency = 500;
+            _device.RunAtLoweredRate(500);
             return Task.FromResult(failure);
         };
 
@@ -706,7 +706,7 @@ public sealed class MobileShellRecordTests : IDisposable
     [Theory]
     [InlineData("IsChecked=\"{Binding RecordStream}\"")]
     [InlineData("Classes.record=\"{Binding ShowRecordStyle}\"")]
-    [InlineData("Text=\"{Binding StreamButtonText}\"")]
+    [InlineData("Text=\"{Binding StreamButtonText, Converter={x:Static converters:UpperCaseConverter.Instance}}\"")]
     [InlineData("AutomationProperties.Name=\"{Binding StreamButtonText}\"")]
     [InlineData("IsVisible=\"{Binding IsWaitingForFirstSample}\"")]
     [InlineData("IsVisible=\"{Binding ShowChannelSelectionHint}\"")]

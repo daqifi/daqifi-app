@@ -69,6 +69,15 @@ public partial class LoggingManager : ObservableObject
     private int _sessionEpoch;
 
     /// <summary>
+    /// The identity of each session row that this process created for a recording (#1181). This
+    /// process writes the sample count of those rows when the recording stops
+    /// (<see cref="PersistSessionSampleCount"/>), so <see cref="BackfillMissingSampleCounts"/>
+    /// does not count them: a count taken while the writer still adds samples is too low, and the
+    /// backfill repairs only a missing count, not a low one.
+    /// </summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, byte> _recordingsCreatedHere = new();
+
+    /// <summary>
     /// The frame that the calling thread delivers now (#1037). See <see cref="FrameInProgress"/>.
     /// </summary>
     private readonly ThreadLocal<FrameInProgress> _frameInProgress = new(static () => new FrameInProgress());
@@ -548,12 +557,12 @@ public partial class LoggingManager : ObservableObject
             {
                 var device = rates.FirstOrDefault(d => string.Equals(
                     d.DeviceSerialNo ?? string.Empty, metadata.DeviceSerialNo, StringComparison.Ordinal));
-                if (device is null || device.StreamingFrequency == metadata.SamplingFrequencyHz)
+                if (device is null || device.RunningStreamingFrequency == metadata.SamplingFrequencyHz)
                 {
                     continue;
                 }
 
-                var rate = device.StreamingFrequency;
+                var rate = device.RunningStreamingFrequency;
                 context.SessionDeviceMetadata
                     .Where(m => m.LoggingSessionID == session.ID && m.DeviceSerialNo == metadata.DeviceSerialNo)
                     .ExecuteUpdate(setters => setters.SetProperty(m => m.SamplingFrequencyHz, rate));
@@ -587,6 +596,8 @@ public partial class LoggingManager : ObservableObject
                 // previous run's object instead would attach that run's metadata, which collides
                 // with this run's when a stopped-empty run's ID is reused.
                 var session = new LoggingSession(newId, name);
+                // Before the save, so the backfill cannot see the row before it knows the row is ours.
+                _recordingsCreatedHere.TryAdd(session.RecordingId!.Value, 0);
                 context.Sessions.Add(session);
                 var channelNames = NamesForNewSession();
 
@@ -1359,7 +1370,10 @@ public partial class LoggingManager : ObservableObject
                 DeviceName = device.Name ?? string.Empty,
                 // The name the live screens show, kept for Logged Data (issue #836).
                 DeviceLabel = device.ShortLabel,
-                SamplingFrequencyHz = device.StreamingFrequency,
+                // The rate the device runs at: a REC during a preview opens this row without a new
+                // start, so no later correction comes (review of #1258). Before a start it is the
+                // rate that was set, and RecordStreamingRates corrects it after the start.
+                SamplingFrequencyHz = device.RunningStreamingFrequency,
                 // The name this device's samples will carry, also for a row saved before the start
                 // fixes the names (#1003).
                 Channels = SessionDeviceMetadata.SerializeChannels(subscribedChannelsSnapshot
@@ -1568,13 +1582,14 @@ public partial class LoggingManager : ObservableObject
         // GROUP BY query, then UPDATEd. Subsequent loads pay no cost.
         BackfillMissingSampleCounts(context);
 
-        return new ObservableCollection<LoggingSession>(
-            context.Sessions
-                .AsNoTracking()
-                .Include(session => session.DeviceMetadata)
-                .Where(session => context.Samples.Any(sample => sample.LoggingSessionID == session.ID))
-                .OrderBy(session => session.ID)
-                .ToList());
+        var sessions = context.Sessions
+            .AsNoTracking()
+            .Include(session => session.DeviceMetadata)
+            .Where(session => context.Samples.Any(sample => sample.LoggingSessionID == session.ID))
+            .OrderBy(session => session.ID)
+            .ToList();
+        SetDurations(context, sessions);
+        return new ObservableCollection<LoggingSession>(sessions);
     }
 
     /// <summary>
@@ -1639,34 +1654,73 @@ public partial class LoggingManager : ObservableObject
     }
 
     /// <summary>
-    /// PURE read of the persisted sessions-with-samples list — no purge, no orphan sweep,
-    /// no backfill (unlike <see cref="LoadPersistedLoggingSessions"/>). Safe to call
-    /// repeatedly and concurrently with a live writer, and used by the mobile Storage pane,
-    /// which re-reads on every visit.
+    /// Read of the persisted sessions-with-samples list — no purge, no orphan sweep (unlike
+    /// <see cref="LoadPersistedLoggingSessions"/>). Safe to call repeatedly and concurrently with
+    /// a live writer, and used by the mobile Storage pane, which re-reads on every visit.
     /// </summary>
     /// <remarks>
-    /// An in-flight SD card import commits its <c>Sessions</c> row with zero samples before it
-    /// parses any, and this variant only SELECTs, so a refresh can never destroy it. The purge in
+    /// <para>An in-flight SD card import commits its <c>Sessions</c> row with zero samples before it
+    /// parses any, and this variant deletes nothing, so a refresh can never destroy it. The purge in
     /// <see cref="LoadPersistedLoggingSessions"/> no longer would either — it exempts
-    /// <see cref="SessionStatus.Importing"/> rows — but a read that cannot write is still the
-    /// right thing for a pane that refreshes on every visit.
+    /// <see cref="SessionStatus.Importing"/> rows — but a read that cannot delete is still the
+    /// right thing for a pane that refreshes on every visit.</para>
+    /// <para>Its one write is <see cref="BackfillMissingSampleCounts"/> (#1181). A recording that
+    /// ends with the process (a force-stop, a crash, or Android killing the app) never writes its
+    /// count, so the phone listed it with no SAMPLES chip. The backfill counts only rows that no
+    /// writer can still add to, so a count it writes is final.</para>
     /// </remarks>
     public ObservableCollection<LoggingSession> GetLoggingSessionsSnapshot()
     {
         using var context = _loggingContext.CreateDbContext();
+        BackfillMissingSampleCounts(context);
         var sessions = context.Sessions
             .AsNoTracking()
             .Include(session => session.DeviceMetadata)
             .Where(session => context.Samples.Any(sample => sample.LoggingSessionID == session.ID))
             .OrderBy(session => session.ID)
             .ToList();
+        SetDurations(context, sessions);
+        return new ObservableCollection<LoggingSession>(sessions);
+    }
 
-        // The first and the last sample time of each session, for the phone's DURATION chip (#1008).
-        // Each MIN and MAX is one seek on IX_Samples_SessionTime (LoggingSessionID, TimestampTicks),
-        // so the cost grows with the number of sessions, not of samples. A value no DateTime can
-        // hold is left out, as the plot leaves it out (#237).
+    /// <summary>
+    /// Gives each session its <see cref="LoggingSession.Duration"/> for the DURATION chip of both
+    /// session lists (#1008, #1220). The session that records now gets
+    /// <see cref="LoggingSession.IsRecording"/> instead: its duration still grows.
+    /// </summary>
+    private void SetDurations(LoggingContext context, IReadOnlyCollection<LoggingSession> sessions)
+    {
+        var durations = LoadDurations(context, sessions.Select(session => session.ID).ToList());
+        var recording = RecordingSessionId();
+        foreach (var session in sessions)
+        {
+            if (recording != null && session.RecordingId == recording)
+            {
+                session.IsRecording = true;
+            }
+            else if (durations.TryGetValue(session.ID, out var duration))
+            {
+                session.Duration = duration;
+            }
+        }
+    }
+
+    /// <summary>
+    /// The time from the first to the last stored sample of each session that has samples.
+    /// Each MIN and MAX is one seek on IX_Samples_SessionTime (LoggingSessionID, TimestampTicks),
+    /// so the cost grows with the number of sessions, not of samples. A value no DateTime can
+    /// hold is left out, as the plot leaves it out (#237).
+    /// </summary>
+    private static Dictionary<int, TimeSpan> LoadDurations(LoggingContext context, IReadOnlyCollection<int> sessionIds)
+    {
+        if (sessionIds.Count == 0)
+        {
+            return [];
+        }
+
         long lowest = DateTime.MinValue.Ticks, highest = DateTime.MaxValue.Ticks;
-        var bounds = context.Sessions
+        return context.Sessions
+            .Where(session => sessionIds.Contains(session.ID))
             .Select(session => new
             {
                 session.ID,
@@ -1677,22 +1731,39 @@ public partial class LoggingManager : ObservableObject
                     .Where(s => s.LoggingSessionID == session.ID && s.TimestampTicks >= lowest && s.TimestampTicks <= highest)
                     .Max(s => (long?)s.TimestampTicks),
             })
-            .ToDictionary(b => b.ID);
+            .AsEnumerable()
+            .Where(b => b.First.HasValue && b.Last.HasValue)
+            .ToDictionary(b => b.ID, b => TimeSpan.FromTicks(b.Last!.Value - b.First!.Value));
+    }
 
-        var recording = RecordingSessionId();
-        foreach (var session in sessions)
+    /// <summary>
+    /// Adds a session that an import has finished to <see cref="LoggingSessions"/>, with its
+    /// duration and, when the object has none, its device metadata, as a load of the list gives
+    /// them. The importer writes the metadata in a context of its own, so its object has none.
+    /// Call on the UI thread. Downstream addition (#1220).
+    /// </summary>
+    public void AddImportedSession(LoggingSession session)
+    {
+        try
         {
-            if (recording != null && session.RecordingId == recording)
+            using var context = _loggingContext.CreateDbContext();
+            if (session.DeviceMetadata.Count == 0)
             {
-                session.IsRecording = true;
+                session.DeviceMetadata = context.SessionDeviceMetadata
+                    .AsNoTracking()
+                    .Where(m => m.LoggingSessionID == session.ID)
+                    .ToList();
             }
-            else if (bounds.TryGetValue(session.ID, out var b) && b.First is { } first && b.Last is { } last)
-            {
-                session.Duration = TimeSpan.FromTicks(last - first);
-            }
+
+            SetDurations(context, [session]);
+        }
+        catch (Exception ex)
+        {
+            // The row is still worth listing without its duration.
+            AppLogger.Error(ex, $"Failed to read the duration of imported session {session.ID}");
         }
 
-        return new ObservableCollection<LoggingSession>(sessions);
+        LoggingSessions.Add(session);
     }
 
     /// <summary>The identity of the session open now, or null when no session is open.</summary>
@@ -1746,7 +1817,8 @@ public partial class LoggingManager : ObservableObject
     /// <returns>
     /// The committed count, or null when it is not confirmed: the writer still held samples after
     /// the wait (slow or failing writes), or the count itself failed. A null result writes no
-    /// count, so <see cref="BackfillMissingSampleCounts"/> repairs it on the next load.
+    /// count, so <see cref="BackfillMissingSampleCounts"/> repairs it at the next start of the app
+    /// (not before: it does not count a recording of this process, see #1181).
     /// </returns>
     private long? PersistSessionSampleCount(LoggingSession session)
     {
@@ -1761,7 +1833,7 @@ public partial class LoggingManager : ObservableObject
             {
                 // The writer did not drain within the wait (slow or failing writes). A count now would be an
                 // undercount, and the backfill only repairs a null count. So the count stays null:
-                // the next load of the session list counts the rows that were committed by then.
+                // the session list at the next start of the app counts the rows committed by then.
                 AppLogger.Warning(
                     $"Sample count for session {session.ID} left unset: the database writer did not drain within {SessionSaveWait.TotalSeconds:0.#} s.");
                 return null;
@@ -1776,6 +1848,9 @@ public partial class LoggingManager : ObservableObject
                 tracked.SampleCount = count;
                 context.SaveChanges();
             }
+
+            // The desktop list shows the row from the stop on, so it reads the duration here (#1220).
+            TimeSpan? duration = LoadDurations(context, [session.ID]).TryGetValue(session.ID, out var d) ? d : null;
 
             // Surface the finalized count so a session end is observable out-of-process
             // (the UI-test harness reads this line to learn the persisted sample count it
@@ -1806,11 +1881,16 @@ public partial class LoggingManager : ObservableObject
             // bindings update safely (WPF Application.Current.Dispatcher -> Dispatcher.UIThread).
             if (!Dispatcher.UIThread.CheckAccess())
             {
-                Dispatcher.UIThread.Invoke(() => session.SampleCount = count);
+                Dispatcher.UIThread.Invoke(() =>
+                {
+                    session.SampleCount = count;
+                    session.Duration = duration;
+                });
             }
             else
             {
                 session.SampleCount = count;
+                session.Duration = duration;
             }
 
             return count;
@@ -1824,38 +1904,44 @@ public partial class LoggingManager : ObservableObject
 
     /// <summary>
     /// Lazily backfills <see cref="LoggingSession.SampleCount"/> for any
-    /// session whose count is null. Uses a single GROUP BY query covering all
-    /// missing sessions at once, then issues UPDATEs in one transaction. Runs
-    /// at most once per session over the lifetime of the database.
+    /// session whose count is null, with one UPDATE that counts each session's
+    /// samples. Runs at most once per session over the lifetime of the database.
     /// </summary>
+    /// <remarks>
+    /// A session counted here must have no writer left: a count taken while samples still arrive
+    /// is too low, and nothing repairs a low count. So two kinds of row wait (#1181). A row that this
+    /// process created for a recording gets its count from this process when the recording stops.
+    /// A row that an import writes (<see cref="SessionStatus.Importing"/>) gets its count when the
+    /// import ends. What is left is a row whose writer has ended, for example a recording that a
+    /// force-stop or a crash cut.
+    /// </remarks>
     // @port: Daqifi.Desktop.Logger.LoggingManager.BackfillMissingSampleCounts
     private void BackfillMissingSampleCounts(LoggingContext context)
     {
         try
         {
+            // Read the rows first and our own identities second: a row that this process creates
+            // has its identity recorded before it is saved, so any row this query sees is checked.
             var sessionsMissingCount = context.Sessions
-                .Where(s => s.SampleCount == null)
+                .AsNoTracking()
+                .Where(s => s.SampleCount == null && s.Status != SessionStatus.Importing)
+                .Select(s => new { s.ID, s.RecordingId })
+                .ToList()
+                .Where(s => s.RecordingId is not { } id || !_recordingsCreatedHere.ContainsKey(id))
                 .Select(s => s.ID)
                 .ToList();
 
             if (sessionsMissingCount.Count == 0) { return; }
 
-            var countsBySession = context.Samples
-                .Where(sample => sessionsMissingCount.Contains(sample.LoggingSessionID))
-                .GroupBy(sample => sample.LoggingSessionID)
-                .Select(g => new { SessionId = g.Key, Count = g.LongCount() })
-                .ToDictionary(g => g.SessionId, g => g.Count);
-
-            var trackedSessions = context.Sessions
-                .Where(s => sessionsMissingCount.Contains(s.ID))
-                .ToList();
-
-            foreach (var tracked in trackedSessions)
-            {
-                tracked.SampleCount = countsBySession.TryGetValue(tracked.ID, out var c) ? c : 0;
-            }
-
-            context.SaveChanges();
+            // One UPDATE that counts and writes together, and only while the row still has no count
+            // and no import owns it. A count that another writer saved after the read above stays.
+            context.Sessions
+                .Where(s => sessionsMissingCount.Contains(s.ID)
+                            && s.SampleCount == null
+                            && s.Status != SessionStatus.Importing)
+                .ExecuteUpdate(setters => setters.SetProperty(
+                    s => s.SampleCount,
+                    s => context.Samples.LongCount(sample => sample.LoggingSessionID == s.ID)));
         }
         catch (Exception ex)
         {
@@ -1904,6 +1990,7 @@ public partial class LoggingManager : ObservableObject
             .Where(session => writtenIds.Contains(session.ID))
             .OrderBy(session => session.ID)
             .ToList();
+        SetDurations(context, written);
 
         foreach (var session in written)
         {

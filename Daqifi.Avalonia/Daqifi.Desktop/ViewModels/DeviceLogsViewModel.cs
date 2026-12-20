@@ -174,6 +174,28 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     /// <summary>True when there is an import outcome to show.</summary>
     public bool HasImportOutcome => !string.IsNullOrEmpty(ImportOutcomeMessage);
 
+    /// <summary>
+    /// The session that the last single-file import made, which the outcome's Open session action
+    /// opens (#1214). Null after a failure, an Import All summary or an export, and when the notice
+    /// is dismissed.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanOpenImportedSession))]
+    private LoggingSession? _importedSession;
+
+    /// <summary>True when the import outcome can open the session that the import made.</summary>
+    public bool CanOpenImportedSession => ImportedSession is not null;
+
+    /// <summary>The label of the action that opens an imported session, on the dialog and the notice.</summary>
+    internal const string OpenSessionLabel = "Open session";
+
+    /// <summary>
+    /// Raised when the user asks to see the session that an import made (#1214). The host shows its
+    /// list of the sessions on this computer and opens the session there: the desktop Logged Data
+    /// pane switches to ON THIS COMPUTER, the phone to IN THIS APP.
+    /// </summary>
+    public event Action<LoggingSession>? OpenSessionRequested;
+
     private ObservableCollection<SdCardFile> _deviceFiles;
 
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.DeviceFiles
@@ -973,7 +995,8 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                 AddImportedSession(result.Session);
             }
 
-            await ReportImportOutcome(DescribeImport(file.DisplayName, result));
+            await ReportImportOutcome(
+                DescribeImport(file.DisplayName, result), importedSession: result.SessionPersisted ? result.Session : null);
         }
         catch (OperationCanceledException)
         {
@@ -1499,11 +1522,11 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     {
         if (!Dispatcher.UIThread.CheckAccess())
         {
-            Dispatcher.UIThread.Invoke(() => LoggingManager.Instance.LoggingSessions.Add(session));
+            Dispatcher.UIThread.Invoke(() => LoggingManager.Instance.AddImportedSession(session));
         }
         else
         {
-            LoggingManager.Instance.LoggingSessions.Add(session);
+            LoggingManager.Instance.AddImportedSession(session);
         }
     }
 
@@ -1669,19 +1692,52 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     /// </remarks>
     /// <param name="outcome">What to report.</param>
     /// <param name="showDialog">False when another dialog already reports the same event (#890).</param>
-    private async Task ReportImportOutcome(ImportOutcome outcome, bool showDialog = true)
+    /// <param name="importedSession">The session the import made, which both surfaces then offer to
+    /// open (#1214); null when there is none to open.</param>
+    internal async Task ReportImportOutcome(
+        ImportOutcome outcome, bool showDialog = true, LoggingSession? importedSession = null)
     {
         // The flag before the message: HasImportOutcome — what the notice's visibility binds to —
         // changes with the message, so setting the message last means the notice is never shown for
         // an instant carrying the previous outcome's colour and heading.
         ImportOutcomeIsFailure = outcome.IsFailure;
         ImportOutcomeIsExport = outcome.IsExport;
+        ImportedSession = importedSession;
         ImportOutcomeMessage = outcome.Message;
 
-        if (showDialog)
+        if (!showDialog)
+        {
+            return;
+        }
+
+        if (importedSession is null)
         {
             await ShowMessage(outcome.Title, outcome.Message, MessageBoxButton.OK);
+            return;
         }
+
+        var choice = await _messageBoxService.ShowWithActionAsync(
+            outcome.Message, outcome.Title, OpenSessionLabel, MessageBoxImage.Information);
+        if (choice == MessageBoxResult.Yes)
+        {
+            OpenImportedSession();
+        }
+    }
+
+    /// <summary>
+    /// Opens the session that the last import made (#1214): the dialog's Open session button on the
+    /// desktop, the notice's on the phone. The notice is dismissed, because its session is now open.
+    /// </summary>
+    [RelayCommand]
+    private void OpenImportedSession()
+    {
+        if (ImportedSession is not { } session)
+        {
+            return;
+        }
+
+        ClearImportOutcome();
+        OpenSessionRequested?.Invoke(session);
     }
 
     /// <summary>Dismisses the inline import notice. The desktop dialog has its own OK button.</summary>
@@ -1691,6 +1747,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         ImportOutcomeMessage = string.Empty;
         ImportOutcomeIsFailure = false;
         ImportOutcomeIsExport = false;
+        ImportedSession = null;
     }
 
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.ShowMessage

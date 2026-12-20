@@ -2,14 +2,15 @@ using System;
 using OxyPlot;
 using OxyPlot.Axes;
 
-namespace Daqifi.Avalonia.Views.Mobile;
+namespace Daqifi.Avalonia.Views;
 
 /// <summary>
 /// The plot controller for a plot that the user moves with a finger (issue #1129): a one-finger drag
 /// pans, a pinch zooms, and a touch on a line shows the nearest recorded sample until the finger moves
-/// more than <see cref="TouchSlop"/>. A drag or a pinch cannot move the data out of view
+/// more than <see cref="TouchSlop"/>. On the phone, a drag or a pinch cannot move the data out of view
 /// (<see cref="KeepDataInView"/>). The mouse, wheel and key bindings are the stock
-/// <see cref="PlotController"/> bindings.
+/// <see cref="PlotController"/> bindings, so the desktop Live Graph and Logged Data plots (#1174)
+/// keep their mouse gestures and get the touch gestures of a Windows touch screen.
 /// </summary>
 /// <remarks>
 /// The stock controller cannot pan or zoom by touch in OxyPlot 2.2.1. Its constructor binds the touch
@@ -20,8 +21,8 @@ namespace Daqifi.Avalonia.Views.Mobile;
 /// gesture to a manipulator that keeps the flag on.
 /// <para>The stock touch tracker also gives a point between two samples when no sample is within 20 px
 /// of the finger (issue #1193). The ADC values are steps, so on a dense trace the samples are rows
-/// with gaps between them, and a finger in a gap read <c>0:55.0079999</c> and a value that the device
-/// did not record. This manipulator always shows the nearest sample (<see cref="ShowNearestSample"/>).</para>
+/// with gaps between them, and a finger in a gap got a time and a value that the device did not
+/// record. This manipulator always shows the nearest sample (<see cref="ShowNearestSample"/>).</para>
 /// </remarks>
 // Downstream-only: upstream (WPF) has no touch plot.
 public sealed class TouchPlotController : PlotController
@@ -29,12 +30,23 @@ public sealed class TouchPlotController : PlotController
     /// <summary>Pan and zoom with the finger, and show the value under the finger at touch-down.</summary>
     internal static readonly IViewCommand<OxyTouchEventArgs> PanZoomTrackTouch =
         new DelegatePlotCommand<OxyTouchEventArgs>((view, controller, args) =>
-            controller.AddTouchManipulator(view, new PanZoomTrackerManipulator(view), args));
+            controller.AddTouchManipulator(view,
+                new PanZoomTrackerManipulator(view, controller is TouchPlotController { KeepsDataInView: true }),
+                args));
 
     public TouchPlotController()
     {
         this.BindTouchDown(PanZoomTrackTouch);
     }
+
+    /// <summary>
+    /// True (the default): a drag or a pinch cannot move the data out of view
+    /// (<see cref="KeepDataInView"/>). The desktop plots set it false (#1174), so that a finger moves
+    /// them as the mouse does, with no clamp; each has a Reset zoom button. On the Logged Data plot the
+    /// clamp is also wrong: its series hold only the points of the visible time range, so the data
+    /// range there is the view and not the session, and the clamp would hold a drag at the view edge.
+    /// </summary>
+    public bool KeepsDataInView { get; set; } = true;
 
     /// <summary>
     /// Shows all of the data again (the double tap on the session plot): resets every axis to its full
@@ -130,11 +142,13 @@ public sealed class TouchPlotController : PlotController
     /// </summary>
     private sealed class PanZoomTrackerManipulator : TouchManipulator
     {
+        private readonly bool _keepDataInView;
         private ScreenPoint _start;
         private bool _moving;
 
-        public PanZoomTrackerManipulator(IPlotView view) : base(view)
+        public PanZoomTrackerManipulator(IPlotView view, bool keepDataInView) : base(view)
         {
+            _keepDataInView = keepDataInView;
         }
 
         public override void Started(OxyTouchEventArgs e)
@@ -163,6 +177,8 @@ public sealed class TouchPlotController : PlotController
 
             base.Delta(e);
             PlotView.HideTracker();
+            if (!_keepDataInView) { return; }
+
             KeepDataInView(XAxis);
             KeepDataInView(YAxis);
         }

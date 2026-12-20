@@ -68,6 +68,13 @@ public partial class MobileMainView : UserControl
         ShowStream();
         SizeChanged += (_, _) => UpdateOrientation();
         ContentSlot.SizeChanged += (_, _) => RefreshKeyboardInset();
+        // A turn or an inset changes the rail's height. Android changes the system font size in
+        // place, with no resize, so the tabs' height changes with the label's size (#1232).
+        RailScroll.SizeChanged += (_, _) => UpdateRailDensity();
+        RailStreamLabel.PropertyChanged += (_, change) =>
+        {
+            if (change.Property == TextBlock.FontSizeProperty) { UpdateRailDensity(); }
+        };
         // Discovery can insert a result above a focused IP or port after the keyboard
         // has settled. Only watch this row, not every layout pass of the live graph.
         StreamView.ManualConnectRow.PropertyChanged += (_, change) =>
@@ -81,8 +88,8 @@ public partial class MobileMainView : UserControl
         ApplySafeArea();
         // Handled taps too: a tap on a button or a list row must close the keyboard as well.
         AddHandler(TappedEvent, OnTapped, RoutingStrategies.Bubble, handledEventsToo: true);
-        // DEVICE LOGS with no device: its button goes to the connect controls on Live Graph (#819).
-        AddHandler(Mobile.DeviceLogsMobileView.ConnectDeviceRequestedEvent, (_, _) => ShowStream());
+        // A tab with no device: its Scan for devices button goes to Live Graph and scans (#819, #1217).
+        AddHandler(Mobile.MobileEmptyState.ScanRequestedEvent, (_, _) => ShowStreamAndScan());
         // Closing the app stopped a recording: its result is on Live Graph (#1015 review).
         AddHandler(MobileShellView.RecordingStoppedByCloseEvent, (_, _) => ShowStream());
         // A tap on a saved recording result on Live Graph: the session is in IN THIS APP (#1194).
@@ -345,6 +352,26 @@ public partial class MobileMainView : UserControl
         ApplySafeArea();
     }
 
+    /// <summary>
+    /// The height of the four rail tabs at the designed text size: 308 px, measured headless, and
+    /// 4 px to spare.
+    /// </summary>
+    internal const double RailTabsHeight = 312;
+
+    /// <summary>
+    /// Whether the rail tabs must be compact to fit (#1232): when the rail is shorter than the tabs
+    /// at this text size. The text grows with the system font, so the height does too; at 1.3x
+    /// "Logged Data" also takes two lines, and the tabs measured 343 px, less than 1.3 x 312.
+    /// </summary>
+    internal static bool CompactsRail(double railHeight, double textScale) =>
+        railHeight < RailTabsHeight * Math.Max(1, textScale);
+
+    private void UpdateRailDensity()
+    {
+        var scale = RailStreamLabel.FontSize / Services.FontScale.DesignedSizes["FontSizeSmall"];
+        SideNav.Classes.Set("compact", CompactsRail(RailScroll.Bounds.Height, scale));
+    }
+
     private void ShowStream()
     {
         SaveProfileEdit();
@@ -352,6 +379,20 @@ public partial class MobileMainView : UserControl
         StreamView.RedrawPlot(force: true);
         SecondaryHost.IsVisible = false;
         SetActive(0);
+    }
+
+    /// <summary>
+    /// The Scan for devices button of an empty state on another tab (#1217): Live Graph holds the
+    /// scan, the device list and connect-by-IP. A scan that runs already goes on, because a second
+    /// Scan command stops it.
+    /// </summary>
+    private void ShowStreamAndScan()
+    {
+        ShowStream();
+        if (StreamView.DataContext is MobileShellViewModel { IsConnected: false, IsScanning: false } shell)
+        {
+            shell.ScanCommand.Execute(null);
+        }
     }
 
     private void ShowSecondary(Control page, int index)
@@ -373,6 +414,18 @@ public partial class MobileMainView : UserControl
     private void OnPrivacyPolicy(object? sender, RoutedEventArgs e) => _ = LaunchAsync(MobileAboutViewModel.PrivacyPolicyUri);
 
     private void OnSupport(object? sender, RoutedEventArgs e) => _ = LaunchAsync(MobileAboutViewModel.SupportUri);
+
+    /// <summary>
+    /// Opens the share sheet with the app log (#1176). On an iPad the popover points at the item.
+    /// </summary>
+    private void OnShareLogs(object? sender, RoutedEventArgs e)
+    {
+        Rect? anchor = TopLevel.GetTopLevel(ShareLogsButton) is { } top
+                       && ShareLogsButton.TranslatePoint(default, top) is { } origin
+            ? new Rect(origin, ShareLogsButton.Bounds.Size)
+            : null;
+        _ = _about.ShareLogsAsync(anchor);
+    }
 
     /// <summary>Opens the Open-source licenses page over Settings (#1004).</summary>
     private void OnLicenses(object? sender, RoutedEventArgs e)

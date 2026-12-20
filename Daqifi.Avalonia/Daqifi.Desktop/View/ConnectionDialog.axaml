@@ -5,6 +5,7 @@
         xmlns:wifiDevice="using:Daqifi.Desktop.Device.WiFiDevice"
         xmlns:serialDevice="using:Daqifi.Desktop.Device.SerialDevice"
         xmlns:firmware="using:Daqifi.Desktop.Device.Firmware"
+        xmlns:converters="using:Daqifi.Desktop.Converters"
         x:Class="Daqifi.Desktop.View.ConnectionDialog"
         x:DataType="vm:ConnectionDialogViewModel"
         x:CompileBindings="True"
@@ -151,7 +152,7 @@
             <Setter Property="Background"       Value="{StaticResource Accent}"/>
             <Setter Property="BorderBrush"      Value="{StaticResource Accent}"/>
             <Setter Property="BorderThickness"  Value="1"/>
-            <Setter Property="Foreground"       Value="White"/>
+            <Setter Property="Foreground"       Value="{StaticResource OnAccent}"/>
             <Setter Property="Padding"          Value="24,8"/>
             <Setter Property="FontSize"         Value="11"/>
             <Setter Property="FontWeight"       Value="SemiBold"/>
@@ -164,7 +165,9 @@
                             BorderThickness="{TemplateBinding BorderThickness}"
                             CornerRadius="14"
                             Padding="{TemplateBinding Padding}">
-                        <ContentPresenter Content="{TemplateBinding Content}"
+                        <!-- Capitals, as on every button (#1216; the rule is beside PillButton in
+                             Shell.axaml). This dialog has its own pill, so it applies the converter too. -->
+                        <ContentPresenter Content="{TemplateBinding Content, Converter={x:Static converters:UpperCaseConverter.Instance}}"
                                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
                     </Border>
                 </ControlTemplate>
@@ -467,8 +470,10 @@
                                        FontSize="11" Margin="0,10,0,0"
                                        HorizontalAlignment="Center"/>
                             <!-- Another program has a USB modem port open, so the search
-                                 cannot read the device on it reliably (#885). -->
-                            <TextBlock Text="{Binding SerialPortBusyHint}"
+                                 cannot read the device on it reliably (#885). On Linux it can
+                                 also give a command to run, so the user can select and copy
+                                 the text (#1240). -->
+                            <SelectableTextBlock Text="{Binding SerialPortBusyHint}"
                                        AutomationProperties.AutomationId="SerialPortBusyHint"
                                        IsVisible="{Binding SerialPortBusyHint, Converter={StaticResource NotNullToVis}}"
                                        Foreground="{StaticResource StatusAmber}"
@@ -495,7 +500,7 @@
                          shown when a device was found before discovery gave up — the case where
                          the stale list is the only thing left (#290). -->
                     <StackPanel Grid.Row="1">
-                        <TextBlock Text="{Binding SerialConnectError}"
+                        <SelectableTextBlock Text="{Binding SerialConnectError}"
                                    AutomationProperties.AutomationId="SerialConnectError"
                                    FontSize="11" Foreground="{StaticResource StatusRed}"
                                    Margin="0,8,0,0" TextWrapping="Wrap"
@@ -547,7 +552,7 @@
                         <TextBlock Text="{Binding ManualPortHint}"
                                    FontSize="10" Foreground="{StaticResource TextTertiary}"
                                    Margin="0,6,0,0" TextWrapping="Wrap"/>
-                        <TextBlock Text="{Binding ManualPortError}"
+                        <SelectableTextBlock Text="{Binding ManualPortError}"
                                    AutomationProperties.AutomationId="ManualPortError"
                                    FontSize="11" Foreground="{StaticResource StatusRed}"
                                    Margin="0,8,0,0" TextWrapping="Wrap"
@@ -632,7 +637,7 @@
                                 Theme="{StaticResource AccentPillButton}"
                                 CommandParameter="{Binding SelectedHidDevices}"
                                 Command="{Binding ConnectHidCommand}"
-                                Content="Open Firmware"/>
+                                Content="Open firmware"/>
                     </Border>
                 </Grid>
             </TabItem>

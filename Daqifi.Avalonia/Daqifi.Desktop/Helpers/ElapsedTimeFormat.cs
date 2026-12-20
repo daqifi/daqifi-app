@@ -247,14 +247,23 @@ public static class ElapsedTimeFormat
     /// recording reads <c>0:01.234</c>, and two samples of a 20 kHz recording read <c>0:00.00005</c>
     /// and <c>0:00.0001</c> rather than the same millisecond. The tracker names a point, so it shows
     /// the point's own precision rather than the axis's tick precision.
+    /// <para>With <paramref name="sampleIntervalMs"/>, the instant is rounded to the digits that tell
+    /// two samples that far apart from each other, and never fewer than three (issue #1193). The board
+    /// clock is not exact, so a 1 kHz sample can be at 55007.9999 ms; that reads <c>0:55.008</c>, not
+    /// <c>0:55.0079999</c>. A 20 kHz recording keeps five digits.</para>
     /// </summary>
     /// <param name="valueMs">The instant, in milliseconds.</param>
     /// <param name="provider">The culture that gives the decimal separator.</param>
     /// <param name="alwaysShowHours">True to write the hour field below an hour too, as a time of day needs.</param>
-    public static string FormatPrecise(double valueMs, IFormatProvider? provider = null, bool alwaysShowHours = false)
+    /// <param name="sampleIntervalMs">The time between two samples, or NaN for all the digits the instant has.</param>
+    public static string FormatPrecise(
+        double valueMs, IFormatProvider? provider = null, bool alwaysShowHours = false, double sampleIntervalMs = double.NaN)
     {
+        var digits = double.IsFinite(sampleIntervalMs) && sampleIntervalMs > 0
+            ? Math.Max(3, FractionDigitsFor(sampleIntervalMs))
+            : MAX_FRACTION_DIGITS;
         var text = FormatWithDigits(
-            valueMs, MAX_FRACTION_DIGITS, alwaysShowHours || Math.Abs(valueMs) >= MS_PER_HOUR, provider);
+            valueMs, digits, alwaysShowHours || Math.Abs(valueMs) >= MS_PER_HOUR, provider);
 
         // Trim zeros past the millisecond; the separator and three digits always stay.
         var separator = NumberFormatInfo.GetInstance(provider ?? CultureInfo.CurrentCulture).NumberDecimalSeparator;

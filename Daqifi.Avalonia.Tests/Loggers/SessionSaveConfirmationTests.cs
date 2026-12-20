@@ -85,7 +85,7 @@ public sealed class SessionSaveConfirmationTests : IDisposable
     }
 
     [Fact]
-    public async Task A_commit_that_completes_after_the_wait_leaves_the_count_unset_until_the_next_load()
+    public async Task A_commit_that_completes_after_the_wait_leaves_the_count_unset_until_the_next_start()
     {
         _manager.IsPreview = false;
         _manager.Active = true;
@@ -111,7 +111,13 @@ public sealed class SessionSaveConfirmationTests : IDisposable
         Assert.False(_writer.HasUnsavedSamples, "The writer did not commit after it recovered.");
         Assert.Null(StoredCount(session.ID));
 
-        _manager.LoadPersistedLoggingSessions();
+        // This process does not count its own recording after the stop (#1181): it cannot know
+        // that its writer has no more rows to commit. The phone's list read leaves it, too.
+        _manager.GetLoggingSessionsSnapshot();
+        Assert.Null(StoredCount(session.ID));
+
+        // The next load is the next start: a new process, so a new manager.
+        new LoggingManager(_contexts, Path.Combine(_directory, "profiles.xml")).LoadPersistedLoggingSessions();
 
         Assert.Equal(3, StoredCount(session.ID));
     }

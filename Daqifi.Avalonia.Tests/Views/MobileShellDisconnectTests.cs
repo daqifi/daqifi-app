@@ -36,7 +36,7 @@ public sealed class MobileShellDisconnectTests : IDisposable
     private readonly CapturingTransport _transport = new();
     private readonly CoreStreamingDevice _core;
     private readonly ShellTestDevice _device;
-    private readonly MobileShellViewModel _shell = new();
+    private readonly MobileShellViewModel _shell = new() { ChannelSets = new() };
 
     public MobileShellDisconnectTests()
     {

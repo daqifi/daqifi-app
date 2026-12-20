@@ -1,0 +1,372 @@
+using Daqifi.Avalonia.Tests.Device;
+using Daqifi.Avalonia.Views;
+using Daqifi.Core.Communication.Messages;
+using Daqifi.Core.Device;
+using Daqifi.Desktop;
+using Daqifi.Desktop.Device;
+using Daqifi.Desktop.Logger;
+using Daqifi.Desktop.Models;
+using Daqifi.Desktop.ViewModels;
+using Microsoft.Extensions.Logging.Abstractions;
+using Xunit;
+using ChannelType = Daqifi.Core.Channel.ChannelType;
+using CoreStreamingDevice = Daqifi.Core.Device.DaqifiStreamingDevice;
+
+namespace Daqifi.Avalonia.Tests.Views;
+
+/// <summary>
+/// #1200: on the phone, a connect of the same board again in the same run turned every analog
+/// input on again (the #838 default), so the set the user chose was lost after a WiFi drop or a
+/// Disconnect. The phone now keeps the set in the desktop's per-serial memory (#878) and gives it
+/// back at the next connect of that board.
+/// </summary>
+/// <remarks>
+/// Built as <c>MobileShellOneChannelSelectionTests</c>: the app's device wrapper over a real Core
+/// device on a capturing transport, so the active state and the enable mask on the wire are Core's
+/// own. Each connect is a new device object with the same serial number, as a reconnect on the
+/// phone is. Each test has its own <see cref="ChannelSetMemory"/>, so no other test sees its sets.
+/// </remarks>
+[Collection(ConnectionManagerSingletonCollection.Name)]
+public sealed class MobileShellReconnectChannelSetTests : IDisposable
+{
+    private const int AnalogPorts = 4;
+    private const int DigitalPorts = 2;
+    private const string Serial = "SHELL-1200";
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
+
+    private readonly List<(CapturingTransport Transport, CoreStreamingDevice Core)> _cores = [];
+    private readonly List<MobileShellViewModel> _shells = [];
+    private readonly ChannelSetMemory _memory = new();
+    private readonly MobileShellViewModel _shell;
+    private ProfilesPaneViewModel? _profilesTab;
+    private ShellTestDevice? _connected;
+
+    public MobileShellReconnectChannelSetTests()
+    {
+        Daqifi.Desktop.App.InitializeMobile();
+        _shell = NewShell();
+    }
+
+    public void Dispose()
+    {
+        // The profiles live in the process-wide LoggingManager; leave none for the next test.
+        foreach (var profile in LoggingManager.Instance.SubscribedProfiles.ToList())
+        {
+            profile.IsProfileActive = false;
+            try { LoggingManager.Instance.UnsubscribeProfile(profile); } catch { /* best-effort cleanup */ }
+        }
+        _profilesTab?.Cleanup();
+        foreach (var shell in _shells) { shell.Dispose(); }
+        foreach (var (transport, core) in _cores)
+        {
+            transport.CloseStream();
+            core.Dispose();
+            transport.Dispose();
+        }
+    }
+
+    /// <summary>The issue's steps: AI0 and AI3, Disconnect, Connect. The same two come back, and only they go to the board.</summary>
+    [Fact]
+    public void After_Disconnect_the_same_board_gets_its_inputs_back()
+    {
+        Connect(NewDevice(out _));
+        Select(0, 3);
+
+        _shell.DisconnectCommand.Execute(null);
+        var transport = Connect(NewDevice(out _));
+
+        Assert.Equal([0, 3], SelectedInPicker());
+        Assert.True(transport.WaitForSentText("ENAble:VOLTage:DC 9", Patience), transport.SentText);
+        Assert.DoesNotContain("ENAble:VOLTage:DC 15", transport.SentText, StringComparison.Ordinal);
+    }
+
+    /// <summary>The WiFi drop: the device reports the connection gone, and the next connect gets the set back.</summary>
+    [Fact]
+    public void After_a_drop_the_same_board_gets_its_inputs_back()
+    {
+        var first = NewDevice(out _);
+        Connect(first);
+        Select(0);
+
+        first.DetachCore();
+        first.RaisePropertyChanged(nameof(AbstractStreamingDevice.IsConnected));
+        Assert.StartsWith("Lost connection to", _shell.Status, StringComparison.Ordinal);
+
+        Connect(NewDevice(out _));
+
+        Assert.Equal([0], SelectedInPicker());
+    }
+
+    /// <summary>Back destroys the shell on Android, and the process stays: the next shell gets the set too.</summary>
+    [Fact]
+    public void A_new_shell_gets_the_set_that_the_old_shell_kept()
+    {
+        Connect(NewDevice(out _));
+        Select(1);
+        _shell.Dispose();
+
+        var next = NewShell();
+        NewDevice(out _).AdoptInto(next);
+
+        Assert.Equal([1], next.Channels.Where(t => t.IsSelected).Select(t => t.Index));
+    }
+
+    /// <summary>A board that the user cleared comes back cleared, as on the desktop.</summary>
+    [Fact]
+    public void A_board_that_left_with_no_input_comes_back_with_none()
+    {
+        Connect(NewDevice(out _));
+        _shell.SelectNoChannelsCommand.Execute(null);
+
+        _shell.DisconnectCommand.Execute(null);
+        Connect(NewDevice(out _));
+
+        Assert.Empty(SelectedInPicker());
+    }
+
+    /// <summary>The first connect of a board in a run, and a different board, keep the all-inputs default (#838).</summary>
+    [Fact]
+    public void A_different_board_gets_the_default()
+    {
+        Connect(NewDevice(out _));
+        Select(0);
+        _shell.DisconnectCommand.Execute(null);
+
+        Connect(NewDevice(out _, serial: "SHELL-1200-OTHER"));
+
+        Assert.Equal([0, 1, 2, 3], SelectedInPicker());
+    }
+
+    /// <summary>
+    /// Core holds the restore behind another operation, so the inputs are not active yet. A board
+    /// that leaves in that window keeps the set it was getting, not an empty one.
+    /// </summary>
+    [Fact]
+    public async Task A_board_that_leaves_while_its_restore_is_held_keeps_the_set()
+    {
+        Connect(NewDevice(out _));
+        Select(2);
+        _shell.DisconnectCommand.Execute(null);
+
+        var held = NewDevice(out var heldCore);
+        var release = await HoldTheDeviceAsync(heldCore);
+        try
+        {
+            Connect(held);
+            Assert.Empty(SelectedInPicker());
+            _shell.DisconnectCommand.Execute(null);
+        }
+        finally
+        {
+            await release();
+        }
+
+        Connect(NewDevice(out _));
+
+        Assert.Equal([2], SelectedInPicker());
+    }
+
+    /// <summary>
+    /// Start tapped while the restore is held waits for it, as for the default, and then streams
+    /// the restored set only.
+    /// </summary>
+    [Fact]
+    public async Task Start_tapped_before_the_restore_lands_streams_the_restored_set()
+    {
+        Connect(NewDevice(out _));
+        Select(1, 2);
+        _shell.DisconnectCommand.Execute(null);
+
+        var held = NewDevice(out var heldCore);
+        var release = await HoldTheDeviceAsync(heldCore);
+        try
+        {
+            Connect(held);
+            _shell.StreamToggleCommand.Execute(null);
+            Assert.False(_shell.IsStreaming, "Start streamed a set the restore had not turned on yet.");
+        }
+        finally
+        {
+            await release();
+        }
+
+        await WaitUntil(() => _shell.IsStreaming);
+        Assert.Equal(["AI1", "AI2"], _shell.Series.Select(s => s.Name));
+    }
+
+    /// <summary>
+    /// Review of PR #1204: a digital input alone, held by Core at the reconnect. Start waits for it
+    /// although no picker box changes (DI0 has none, and AI0 has the same number), and streams it
+    /// when it lands.
+    /// </summary>
+    [Fact]
+    public async Task Start_tapped_before_a_held_digital_input_lands_streams_it()
+    {
+        Connect(NewDevice(out _));
+        SelectDigitalOnly(0);
+        _shell.DisconnectCommand.Execute(null);
+
+        var held = NewDevice(out var heldCore);
+        var release = await HoldTheDeviceAsync(heldCore);
+        try
+        {
+            Connect(held);
+            _shell.StreamToggleCommand.Execute(null);
+            Assert.False(_shell.IsStreaming, "Start streamed a set the restore had not turned on yet.");
+            Assert.Equal("Turning on the channels. Streaming starts when they are on.", _shell.Status);
+        }
+        finally
+        {
+            await release();
+        }
+
+        await WaitUntil(() => _shell.IsStreaming);
+        Assert.StartsWith("Streaming 1 channel @", _shell.Status, StringComparison.Ordinal);
+        Assert.Equal([(ChannelType.Digital, 0)], ActiveChannels(held));
+    }
+
+    /// <summary>Review of PR #1204: a board that leaves while Core holds a digital input keeps that input.</summary>
+    [Fact]
+    public async Task A_board_that_leaves_while_a_digital_input_is_held_keeps_it()
+    {
+        Connect(NewDevice(out _));
+        SelectDigitalOnly(0);
+        _shell.DisconnectCommand.Execute(null);
+
+        var held = NewDevice(out var heldCore);
+        var release = await HoldTheDeviceAsync(heldCore);
+        try
+        {
+            Connect(held);
+            Assert.Empty(ActiveChannels(held));
+            _shell.DisconnectCommand.Execute(null);
+        }
+        finally
+        {
+            await release();
+        }
+
+        var third = NewDevice(out _);
+        Connect(third);
+        await WaitUntil(() => ActiveChannels(third).Length == 1);
+        Assert.Equal([(ChannelType.Digital, 0)], ActiveChannels(third));
+    }
+
+    /// <summary>An active profile that applies when the board connects again (#829) wins over the remembered set.</summary>
+    [Fact]
+    public async Task An_active_profile_wins_over_the_remembered_set()
+    {
+        Connect(NewDevice(out _));
+        Select(0, 1);
+        _shell.SampleRate = 10;
+        var before = LoggingManager.Instance.SubscribedProfiles.ToList();
+        ProfilesTab.NewProfileName = "AI0 and AI1";
+        ProfilesTab.SaveCurrentSettingsCommand.Execute(null);
+        var profile = LoggingManager.Instance.SubscribedProfiles.Except(before).Single();
+        await ProfilesTab.ActivateProfileCommand.ExecuteAsync(profile);
+
+        Select(3);
+        _shell.DisconnectCommand.Execute(null);
+        Connect(NewDevice(out _));
+
+        Assert.Equal([0, 1], SelectedInPicker());
+    }
+
+    private ProfilesPaneViewModel ProfilesTab => _profilesTab ??= new ProfilesPaneViewModel();
+
+    private MobileShellViewModel NewShell()
+    {
+        var shell = new MobileShellViewModel
+        {
+            StreamingFrequencyMemory = TestSettings.Private(),
+            ChannelSets = _memory,
+            PostToUiThread = action => action(),
+            WatchdogClock = new ManualClock(),
+        };
+        _shells.Add(shell);
+        return shell;
+    }
+
+    private ShellTestDevice NewDevice(out CoreStreamingDevice core, string serial = Serial)
+    {
+        var transport = new CapturingTransport();
+        core = new TestCoreDevice("core", transport, NullLogger.Instance);
+        _cores.Add((transport, core));
+        core.Connect();
+        core.PopulateChannelsFromStatus(new DaqifiOutMessage
+        {
+            AnalogInPortNum = AnalogPorts,
+            AnalogInRes = 65535,
+            DigitalPortNum = DigitalPorts,
+        });
+
+        var device = new ShellTestDevice("Reconnect test device");
+        device.Metadata = device.Metadata with { Capabilities = new DeviceCapabilities { MaximumSampleRateHz = 1000 } };
+        device.AttachCore(core);
+        device.SyncFromCore(core);
+        device.DeviceSerialNo = serial;   // after the sync, which takes Core's (empty) serial
+        // No dispatcher runs in the test project: announce each channel change inline.
+        device.MarshalChannelNotification = notify => notify();
+        return device;
+    }
+
+    /// <summary>Connects <paramref name="device"/> and returns its own transport.</summary>
+    private CapturingTransport Connect(ShellTestDevice device)
+    {
+        device.AdoptInto(_shell);
+        _connected = device;
+        Assert.Equal(AnalogPorts, _shell.Channels.Count);
+        return _cores[^1].Transport;
+    }
+
+    private void Select(params int[] indexes)
+    {
+        _shell.SelectNoChannelsCommand.Execute(null);
+        foreach (var index in indexes) { _shell.Channels[index].IsSelected = true; }
+        Assert.Equal(indexes, SelectedInPicker());
+    }
+
+    /// <summary>Turns every analog input off and digital input <paramref name="index"/> on, as the Channels tab does.</summary>
+    private void SelectDigitalOnly(int index)
+    {
+        _shell.SelectNoChannelsCommand.Execute(null);
+        var device = _connected!;
+        device.AddChannel(device.DataChannels.Single(c => c.Type == ChannelType.Digital && c.Index == index));
+        Assert.Equal([(ChannelType.Digital, index)], ActiveChannels(device));
+    }
+
+    private static (ChannelType Type, int Index)[] ActiveChannels(ShellTestDevice device) =>
+        device.DataChannels.ToList().Where(c => c.IsActive).Select(c => (c.Type, c.Index)).ToArray();
+
+    private int[] SelectedInPicker() =>
+        _shell.Channels.Where(t => t.IsSelected).Select(t => t.Index).ToArray();
+
+    /// <summary>Holds <paramref name="core"/> with an exclusive operation, the kind Core parks other commands behind.</summary>
+    /// <returns>A call that ends the hold and waits for the operation to finish.</returns>
+    private static async Task<Func<Task>> HoldTheDeviceAsync(CoreStreamingDevice core)
+    {
+        var holding = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var operation = core.RunExclusiveAsync(async _ =>
+        {
+            holding.TrySetResult();
+            await release.Task.ConfigureAwait(false);
+        });
+        await holding.Task.WaitAsync(Patience);
+        return async () =>
+        {
+            release.TrySetResult();
+            await operation.WaitAsync(Patience);
+        };
+    }
+
+    private static async Task WaitUntil(Func<bool> condition)
+    {
+        var deadline = DateTime.UtcNow + Patience;
+        while (!condition())
+        {
+            Assert.True(DateTime.UtcNow < deadline, "Timed out waiting for the condition.");
+            await Task.Delay(20);
+        }
+    }
+}

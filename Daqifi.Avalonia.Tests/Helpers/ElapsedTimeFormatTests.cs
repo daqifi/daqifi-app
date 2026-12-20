@@ -115,6 +115,29 @@ public class ElapsedTimeFormatTests
         Assert.Equal(expected, ElapsedTimeFormat.FormatPrecise(valueMs, CultureInfo.InvariantCulture));
     }
 
+    /// <summary>
+    /// Issue #1193: the board clock is not exact, so real 1 kHz samples of a 20-minute USB recording
+    /// are at 55.0079999 s and 768.7899992 s. With the sample interval known, the tracker rounds to
+    /// it: three digits at 1 kHz, five at 20 kHz, and never fewer than three.
+    /// </summary>
+    [Theory]
+    [InlineData(550_079_999 / 10_000.0, 1.0, "0:55.008")]
+    [InlineData(7_687_899_992 / 10_000.0, 1.0, "12:48.790")]
+    [InlineData(12_001_539_988 / 10_000.0, 1.0, "20:00.154")]
+    [InlineData(550_079_999 / 10_000.0, 10.0, "0:55.008")]
+    [InlineData(550_079_999 / 10_000.0, 1_000.0 / 3_000, "0:55.008")]
+    [InlineData(0.05 - 0.0001, 0.05, "0:00.00005")]
+    [InlineData(0.10 + 0.0001, 0.05, "0:00.0001")]
+    [InlineData(5 * 3_600_000.0 + 0.0499, 0.05, "5:00:00.00005")]
+    [InlineData(550_079_999 / 10_000.0, double.NaN, "0:55.0079999")]
+    [InlineData(550_079_999 / 10_000.0, 0.0, "0:55.0079999")]
+    public void The_tracker_value_rounds_to_the_sample_interval_when_it_is_known(
+        double valueMs, double sampleIntervalMs, string expected)
+    {
+        Assert.Equal(expected, ElapsedTimeFormat.FormatPrecise(
+            valueMs, CultureInfo.InvariantCulture, sampleIntervalMs: sampleIntervalMs));
+    }
+
     [Theory]
     [InlineData(1_000, 0)]
     [InlineData(500, 1)]

@@ -125,6 +125,63 @@ public class LoggingSessionListViewModel
     }
     #endregion
 
+    #region Order
+    /// <summary>
+    /// The order of both session lists, the desktop one and the phone one: newest first, so the
+    /// recording just made is the top row (#836, #1225). The latest
+    /// <see cref="LoggingSession.SessionStart"/> is first, and of two with the same start the one
+    /// stored last. An SD-card import keeps the start of its log, so a log recorded three days ago
+    /// goes under the recordings made since then, not at the top.
+    /// </summary>
+    public static readonly IComparer<LoggingSession> NewestFirst = Comparer<LoggingSession>.Create((a, b) =>
+    {
+        var byStart = b.SessionStart.CompareTo(a.SessionStart);
+        return byStart != 0 ? byStart : b.ID.CompareTo(a.ID);
+    });
+
+    /// <summary>The sessions in <see cref="NewestFirst"/> order.</summary>
+    public static IEnumerable<LoggingSession> SortNewestFirst(IEnumerable<LoggingSession> sessions) =>
+        sessions.Order(NewestFirst);
+
+    /// <summary>
+    /// Makes <paramref name="shown"/> hold <paramref name="sessions"/> in <see cref="NewestFirst"/>
+    /// order. It removes and inserts only the sessions that changed. A reset would make the ListBox
+    /// lose its selection and scroll to the top, so it clears only when no session is left. A listed
+    /// session keeps its start, so a session that stays also stays in its place.
+    /// </summary>
+    public static void ShowNewestFirst(ObservableCollection<LoggingSession> shown, IEnumerable<LoggingSession> sessions)
+    {
+        // By reference, as LoggingSession has no Equals of its own (#680).
+        var notShown = new HashSet<LoggingSession>(sessions, ReferenceEqualityComparer.Instance);
+        if (notShown.Count == 0)
+        {
+            if (shown.Count > 0)
+            {
+                shown.Clear();
+            }
+            return;
+        }
+
+        for (var i = shown.Count - 1; i >= 0; i--)
+        {
+            if (!notShown.Remove(shown[i]))
+            {
+                shown.RemoveAt(i);
+            }
+        }
+
+        var index = 0;
+        foreach (var session in SortNewestFirst(notShown))
+        {
+            while (index < shown.Count && NewestFirst.Compare(shown[index], session) <= 0)
+            {
+                index++;
+            }
+            shown.Insert(index++, session);
+        }
+    }
+    #endregion
+
     #region Export
     /// <summary>Exports a single session via the export dialog.</summary>
     // @port: Daqifi.Desktop.ViewModels.LoggingSessionListViewModel.ExportSessionAsync

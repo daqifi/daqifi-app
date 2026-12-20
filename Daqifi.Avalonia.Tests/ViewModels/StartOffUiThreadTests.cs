@@ -7,6 +7,8 @@ using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
+using AnalogChannel = Daqifi.Desktop.Channel.AnalogChannel;
+using CoreAnalogChannel = Daqifi.Core.Channel.AnalogChannel;
 
 namespace Daqifi.Avalonia.Tests.ViewModels;
 
@@ -276,11 +278,12 @@ public sealed class StartOffUiThreadTests : IDisposable
 
     /// <summary>
     /// Review of #882, with #870: a channel change while the preview is still starting. The shell
-    /// cannot stop a run that is starting, so it must not take the change, and the Channels pane
-    /// must not offer it until the devices have answered.
+    /// cannot stop a run that is starting, so it must not take the change, and the drawer must not
+    /// change an input's mode. Since #1255 the tiles, SELECT ALL and CLEAR ALL keep a click for
+    /// when the start ends, with no lock shown, so they stay enabled.
     /// </summary>
     [Fact]
-    public void No_channel_change_is_taken_while_the_preview_is_still_starting()
+    public void No_channel_change_reaches_the_shell_while_the_preview_is_still_starting()
     {
         using var uiThread = _uiThread.MakeCurrent();
         _viewModel.ToggleStreamCommand.Execute(null);
@@ -298,9 +301,10 @@ public sealed class StartOffUiThreadTests : IDisposable
         pane.SelectedPinIsOutput = true;
         Assert.False(input.IsOutput);
         Assert.False(pane.IsSelectionLocked);
-        Assert.False(pane.ToggleChannelCommand.CanExecute(null));
-        Assert.False(pane.SelectAllCommand.CanExecute("AI"));
-        Assert.False(pane.ClearAllCommand.CanExecute(null));
+        Assert.False(pane.ShowSelectionLockNotice);
+        Assert.True(pane.ToggleChannelCommand.CanExecute(null));
+        Assert.True(pane.SelectAllCommand.CanExecute("AI"));
+        Assert.True(pane.ClearAllCommand.CanExecute(null));
 
         var changed = false;
         ((IChannelSelectionHost)_viewModel).RestartPreview(() => changed = true);
@@ -317,6 +321,35 @@ public sealed class StartOffUiThreadTests : IDisposable
         Assert.Equal(["InitializeStreaming"], _device.Commands);
         Assert.True(pane.ToggleChannelCommand.CanExecute(null));
         Assert.True(pane.SelectAllCommand.CanExecute("AI"));
+    }
+
+    /// <summary>
+    /// #1255: a recording keeps one channel set, so during its start the pane cannot keep a click
+    /// for later. The tiles refuse it, and the pane shows the lock and says that the run starts.
+    /// </summary>
+    [Fact]
+    public void A_record_start_locks_the_channels_and_shows_the_lock()
+    {
+        using var uiThread = _uiThread.MakeCurrent();
+        _viewModel.IsRecording = true;
+        AssertDeviceIsStartingOnAnotherThread();
+        using var pane = new ChannelsPaneViewModel(_viewModel);
+        typeof(ChannelsPaneViewModel)
+            .GetField("_marshalToUiThread", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .SetValue(pane, (Action<Action>)(action => action()));
+
+        Assert.True(pane.ShowSelectionLockNotice);
+        Assert.Equal("STARTING · SELECTION LOCKED", pane.SelectionLockedText);
+        Assert.False(pane.ToggleChannelCommand.CanExecute(null));
+        Assert.False(pane.SelectAllCommand.CanExecute("AI"));
+        Assert.False(pane.ClearAllCommand.CanExecute(null));
+
+        FinishTheRead();
+
+        Assert.True(_viewModel.IsRecording);
+        Assert.True(pane.ShowSelectionLockNotice);
+        Assert.Equal("RECORDING · SELECTION LOCKED", pane.SelectionLockedText);
+        Assert.False(pane.ToggleChannelCommand.CanExecute(null));
     }
 
     /// <summary>
@@ -645,6 +678,88 @@ public sealed class StartOffUiThreadTests : IDisposable
             Assert.Empty(_device.Commands);
             Assert.Contains(_viewModel.NotificationList, n => n.Message == DaqifiViewModel.RecordingWaitsForDeleteAllMessage);
         }
+    }
+
+    /// <summary>
+    /// Review of #1231 (issue #1218): a quit while a REC during a preview saves its session row. The
+    /// run reads as a preview until the save ends, so the quit must ask again after it waited for
+    /// the start, and Cancel must keep the recording and the device.
+    /// </summary>
+    [Fact]
+    public async Task A_quit_while_a_rec_during_a_preview_saves_its_row_asks_and_cancel_keeps_the_recording()
+    {
+        using var uiThread = _uiThread.MakeCurrent();
+        StartAPreview();
+        _viewModel.QuitSessionSave = () => Task.CompletedTask;
+        using var saveEnds = new ManualResetEventSlim(false);
+        using var saveEntered = new ManualResetEventSlim(false);
+        HoldTheSessionSave(saveEntered, saveEnds);
+        _viewModel.IsRecording = true;
+        Assert.True(saveEntered.Wait(HangGuard), "the session row was not saved through RunSessionSave");
+        Assert.True(_viewModel.IsStartingRun);
+        Assert.False(_viewModel.IsRecording);
+
+        var questions = new List<string>();
+        var quit = _viewModel.PrepareToQuitAsync(question =>
+        {
+            questions.Add(question);
+            return Task.FromResult(false);
+        });
+        Assert.False(quit.IsCompleted);
+        Assert.Empty(questions);
+
+        saveEnds.Set();
+        _uiThread.PumpUntil(() => quit.IsCompleted);
+
+        // Already complete: the await does not leave the hand-pumped thread.
+        Assert.False(await quit);
+        Assert.Equal(["A recording is in progress. Stop the recording and quit?"], questions);
+        Assert.True(_viewModel.IsRecording);
+        Assert.True(LoggingManager.Instance.IsRecording);
+        Assert.DoesNotContain("StopStreaming", _device.Commands);
+        Assert.Null(_device.CommandsBeforeDisconnect);
+        // Cancel gives the controls back.
+        Assert.True(_viewModel.CanToggleLogging);
+    }
+
+    /// <summary>
+    /// Review of #1231 (issue #1218): after Stop and Quit, the quit waits for the session save
+    /// with the window open. START, REC and Ctrl/Cmd+L must not start a new run then, because the
+    /// quit would close the window over it without a question or a save.
+    /// </summary>
+    [Fact]
+    public async Task No_run_can_start_while_a_quit_waits_for_the_last_save()
+    {
+        using var uiThread = _uiThread.MakeCurrent();
+        _readEnds.Set();
+        _viewModel.ActiveInputChannels.Add(new AnalogChannel(_device, new CoreAnalogChannel(0)));
+        _viewModel.IsRecording = true;
+        _uiThread.PumpUntil(() => !_viewModel.IsStartingRun);
+        Assert.True(_viewModel.IsRecording);
+
+        var save = new TaskCompletionSource();
+        _viewModel.QuitSessionSave = () => save.Task;
+        var quit = _viewModel.PrepareToQuitAsync(_ => Task.FromResult(true));
+        Assert.False(quit.IsCompleted);
+        Assert.False(_viewModel.IsLogging);
+        Assert.False(_viewModel.CanToggleLogging);
+        Assert.False(_viewModel.CanToggleRecording);
+        _device.Commands.Clear();
+
+        _viewModel.ToggleStreamCommand.Execute(null);
+        _viewModel.StartLiveViewCommand.Execute(null);
+        _viewModel.IsRecording = true;
+        _viewModel.IsLogging = true;
+        _uiThread.PumpUntil(() => !_viewModel.IsStartingRun);
+
+        Assert.False(_viewModel.IsLogging);
+        Assert.False(LoggingManager.Instance.Active);
+        Assert.Empty(_device.Commands);
+
+        save.SetResult();
+        _uiThread.PumpUntil(() => quit.IsCompleted);
+        Assert.True(await quit);
+        Assert.NotNull(_device.CommandsBeforeDisconnect);
     }
 
     /// <summary>

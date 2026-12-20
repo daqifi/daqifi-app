@@ -44,7 +44,7 @@ public sealed class MobileDeviceSheetTests : IDisposable
     private readonly CapturingTransport _transport = new();
     private readonly CoreStreamingDevice _core;
     private readonly ShellTestDevice _device;
-    private readonly MobileShellViewModel _shell = new();
+    private readonly MobileShellViewModel _shell = new() { ChannelSets = new() };
     private readonly string _directory =
         Path.Combine(Path.GetTempPath(), "daqifi-avalonia-tests", "mobile-device-sheet-" + Guid.NewGuid().ToString("N"));
 

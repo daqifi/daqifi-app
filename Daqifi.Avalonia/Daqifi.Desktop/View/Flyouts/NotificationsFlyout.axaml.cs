@@ -3,7 +3,7 @@
 // DO NOT manually delete the `// @port:` markers — they link symbols back to
 // the correspondence map.
 
-using System.Diagnostics;
+using Daqifi.Desktop.Helpers;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Daqifi.Desktop.UpdateVersion;
@@ -44,10 +44,7 @@ public partial class NotificationsFlyout : UserControl
     {
         if (target is not string uri || !NotesMarkdown.IsWebLink(uri)) { return false; }
 
-        (open ?? OpenInBrowser)(uri);
+        (open ?? ExternalLaunch.OpenUri)(uri);
         return true;
     }
-
-    private static void OpenInBrowser(string uri) =>
-        Process.Start(new ProcessStartInfo(uri) { UseShellExecute = true });
 }

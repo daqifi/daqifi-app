@@ -8,6 +8,7 @@
              xmlns:logger="using:Daqifi.Desktop.Logger"
              xmlns:vm="using:Daqifi.Desktop.ViewModels"
              xmlns:oxycore="using:OxyPlot"
+             xmlns:views="using:Daqifi.Avalonia.Views"
              x:DataType="vm:DaqifiViewModel"
              x:CompileBindings="True">
 
@@ -104,12 +105,12 @@
         <ControlTheme x:Key="AccentPillButton" TargetType="Button" BasedOn="{StaticResource PillButton}">
             <Setter Property="Background" Value="{DynamicResource Accent}"/>
             <Setter Property="BorderBrush" Value="{DynamicResource Accent}"/>
-            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="Foreground" Value="{DynamicResource OnAccent}"/>
             <Setter Property="Padding" Value="16,6"/>
             <Style Selector="^:pointerover">
                 <Setter Property="Background" Value="#1EB3F0"/>
                 <Setter Property="BorderBrush" Value="#1EB3F0"/>
-                <Setter Property="Foreground" Value="White"/>
+                <Setter Property="Foreground" Value="{DynamicResource OnAccent}"/>
             </Style>
         </ControlTheme>
 
@@ -303,14 +304,15 @@
 
         <!-- Short windows (#771). The plot area is the container, so these follow the height the
              plot area actually gets. When it is short, the overview and the statistics give up
-             height first, so the main plot keeps room to draw. At 800x600 the plot area is about
-             350 px high: the overview is 40 px and the statistics show two rows and scroll. At the
-             minimum window size it is about 240 px: the overview is hidden, and the statistics
-             card starts closed (the code-behind tells DatabaseLogger) with its toggle still there.
-             The thresholds sit between those sizes and the 1280x800 the window opens at, where
-             nothing changes. But a 1080p screen at 150 % clamps the window to about 1280x690, which
-             is inside max-height:420 (#1148). PlotAreaShortHeight in the code-behind must match
-             max-height:300. -->
+             height first, so the main plot keeps room to draw. At or below 640 px the overview is
+             40 px and the statistics show two rows and scroll. That includes every laptop window:
+             the 1210x737 first-run window on macOS and the 1280x800 default give a plot area of
+             about 455 and 500 px. With the full 80 px overview and six rows there, the fixed items
+             took about 300 px and left the main plot a third of the plot area, shorter than the
+             overview's own trace (#1213). At the minimum window size the plot area is about 240 px:
+             the overview is hidden, and the statistics card starts closed (the code-behind tells
+             DatabaseLogger) with its toggle still there. PlotAreaShortHeight in the code-behind
+             must match max-height:300. -->
         <Style Selector="Border#SessionHeader">
             <Setter Property="Padding" Value="20,10,20,8"/>
         </Style>
@@ -332,7 +334,7 @@
         <Style Selector="oxy|PlotView#OverviewPlot">
             <Setter Property="Margin" Value="16,0,16,8"/>
         </Style>
-        <ContainerQuery Name="loggedPlotArea" Query="max-height:420">
+        <ContainerQuery Name="loggedPlotArea" Query="max-height:640">
             <Style Selector="oxy|PlotView#OverviewPlot">
                 <Setter Property="MaxHeight" Value="40"/>
             </Style>
@@ -388,15 +390,18 @@
                             <!-- Plain words, not APP LOGS / DEVICE LOGS: a new user reads "app logs" as
                                  the app's diagnostic log (#986). Both desktop and mobile name the card
                                  explicitly (#1100). The names and AutomationIds stay unchanged. -->
+                            <!-- Both two-way with the view model, so the Live Graph's OPEN IN LOGGED
+                                 DATA can come back to this tab (#1224). -->
                             <RadioButton x:Name="AppLogsTab"
                                          AutomationProperties.AutomationId="AppLogsTab"
                                          GroupName="LoggedDataTab"
-                                         IsChecked="True"
+                                         IsChecked="{Binding IsComputerLogsTabSelected, Mode=TwoWay}"
                                          Content="ON THIS COMPUTER"
                                          Theme="{StaticResource SegmentedToggle}"/>
                             <RadioButton x:Name="DeviceLogsTab"
                                          AutomationProperties.AutomationId="DeviceLogsTab"
                                          GroupName="LoggedDataTab"
+                                         IsChecked="{Binding IsDeviceLogsTabSelected, Mode=TwoWay}"
                                          Content="DAQiFi SD CARD"
                                          Theme="{StaticResource SegmentedToggle}"/>
                         </StackPanel>
@@ -466,6 +471,24 @@
                                         <TextBlock Text="{Binding DbLogger.CurrentSession.SessionStartDisplay}"
                                                    FontFamily="Consolas"
                                                    FontSize="11"
+                                                   Foreground="{DynamicResource TextSecondary}"
+                                                   VerticalAlignment="Center"/>
+                                    </StackPanel>
+
+                                    <!-- Duration (#1220): the time from the first to the last sample -->
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center"
+                                                IsVisible="{Binding DbLogger.CurrentSession.HasDurationDisplay}">
+                                        <TextBlock Text="  ·  " FontSize="11" Foreground="{DynamicResource TextTertiary}" VerticalAlignment="Center"/>
+                                        <TextBlock Text="DURATION"
+                                                   FontSize="9"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextTertiary}"
+                                                   VerticalAlignment="Center"
+                                                   Margin="0,1,5,0"/>
+                                        <TextBlock Text="{Binding DbLogger.CurrentSession.DurationDisplay}"
+                                                   FontFamily="Consolas"
+                                                   FontSize="11"
+                                                   FontWeight="SemiBold"
                                                    Foreground="{DynamicResource TextSecondary}"
                                                    VerticalAlignment="Center"/>
                                     </StackPanel>
@@ -586,6 +609,12 @@
                                       Background="{DynamicResource Surface}"
                                       Margin="16,8,16,0"
                                       IsVisible="{Binding DbLogger.HasVisibleChannels}">
+                            <!-- On a Windows touch screen a one-finger drag pans and a pinch zooms
+                                 (#1174); the stock controller only shows the tracker for a finger.
+                                 The mouse, wheel and key gestures stay the stock ones. -->
+                            <oxy:PlotView.Controller>
+                                <views:TouchPlotController KeepsDataInView="False"/>
+                            </oxy:PlotView.Controller>
                             <oxy:PlotView.DefaultTrackerTemplate>
                                 <ControlTemplate x:DataType="oxycore:TrackerHitResult">
                                     <oxy:TrackerControl Position="{Binding Position}"
@@ -1014,18 +1043,41 @@
                                                                    FontSize="14"
                                                                    FontWeight="Medium"
                                                                    Foreground="{DynamicResource TextSecondary}"/>
-                                                        <StackPanel Orientation="Horizontal" Margin="0,3,0,0">
+                                                        <!-- Spacing, not a margin on each chip: the StackPanel puts it only between the
+                                                             parts it shows, so the gaps stay even when a chip is hidden (#1220). -->
+                                                        <StackPanel Orientation="Horizontal" Margin="0,3,0,0" Spacing="6">
                                                             <TextBlock Text="{Binding SessionStartDisplay}"
+                                                                       Margin="0,0,2,0"
                                                                        FontSize="10"
                                                                        Foreground="{DynamicResource TextTertiary}"
                                                                        VerticalAlignment="Center"/>
+                                                            <!-- Duration chip (#1220), as the phone's row has it -->
+                                                            <Border Background="{DynamicResource SurfaceRaised}"
+                                                                    BorderBrush="{DynamicResource BorderDim}"
+                                                                    BorderThickness="1"
+                                                                    CornerRadius="3"
+                                                                    Padding="6,1"
+                                                                    VerticalAlignment="Center"
+                                                                    IsVisible="{Binding HasDurationDisplay}">
+                                                                <StackPanel Orientation="Horizontal">
+                                                                    <TextBlock Text="DURATION  "
+                                                                               FontSize="8"
+                                                                               FontWeight="SemiBold"
+                                                                               Foreground="{DynamicResource TextTertiary}"
+                                                                               VerticalAlignment="Center"/>
+                                                                    <TextBlock Text="{Binding DurationDisplay}"
+                                                                               FontSize="10"
+                                                                               FontWeight="SemiBold"
+                                                                               Foreground="{DynamicResource TextSecondary}"
+                                                                               VerticalAlignment="Center"/>
+                                                                </StackPanel>
+                                                            </Border>
                                                             <!-- Sample count chip -->
                                                             <Border Background="{DynamicResource SurfaceRaised}"
                                                                     BorderBrush="{DynamicResource BorderDim}"
                                                                     BorderThickness="1"
                                                                     CornerRadius="3"
                                                                     Padding="6,1"
-                                                                    Margin="8,0,0,0"
                                                                     VerticalAlignment="Center"
                                                                     ToolTip.Tip="{Binding SampleCountTooltip}"
                                                                     IsVisible="{Binding HasSampleCount}">
@@ -1048,7 +1100,6 @@
                                                                     BorderThickness="1"
                                                                     CornerRadius="3"
                                                                     Padding="6,1"
-                                                                    Margin="6,0,0,0"
                                                                     VerticalAlignment="Center"
                                                                     IsVisible="{Binding HasFrequencyDisplay}">
                                                                 <TextBlock Text="{Binding FrequencyDisplay}"
@@ -1065,7 +1116,6 @@
                                                                     BorderThickness="1"
                                                                     CornerRadius="3"
                                                                     Padding="6,1"
-                                                                    Margin="6,0,0,0"
                                                                     VerticalAlignment="Center"
                                                                     ToolTip.Tip="{Binding IncompleteImportTooltip}"
                                                                     IsVisible="{Binding IsIncompleteImport}">

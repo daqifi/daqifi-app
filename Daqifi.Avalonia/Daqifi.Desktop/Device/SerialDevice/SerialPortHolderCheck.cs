@@ -110,6 +110,11 @@ internal static class SerialPortHolderCheck
     /// open, because a second window is the most likely holder. A port whose holders are known is
     /// named first, because its hint is more specific.
     /// </para>
+    /// <para>
+    /// On Linux a port that this user may not open is reported busy too, with no holders
+    /// (daqifi-core#1210). Its hint says how to get access, not that another program has it open
+    /// (#1240). It comes first: while the user has no access, closing a program does not help.
+    /// </para>
     /// </remarks>
     /// <param name="busyPorts">The busy ports of the pass (<see cref="DiscoveryPassReport.BusyPorts"/>).</param>
     /// <param name="ownProcessId">This process. A port it has open itself gives no hint.</param>
@@ -119,16 +124,24 @@ internal static class SerialPortHolderCheck
     /// </param>
     /// <param name="ownProcessName">The process name of this app, to recognize another DAQiFi window.</param>
     /// <param name="anotherWindowIsOpen">True when another DAQiFi window is open (<see cref="IsAnotherWindowOpen"/>).</param>
+    /// <param name="deniedPorts">
+    /// The busy ports that this user may not open (<see cref="SerialPortPermission.IsDenied"/>).
+    /// Always empty on Windows and macOS.
+    /// </param>
     internal static string? DescribeBusyPorts(
         IReadOnlyList<BusySerialPort> busyPorts,
         int ownProcessId,
         IReadOnlyCollection<string>? ownPorts = null,
         string? ownProcessName = null,
-        bool anotherWindowIsOpen = false)
+        bool anotherWindowIsOpen = false,
+        IReadOnlyCollection<string>? deniedPorts = null)
     {
         var otherPorts = busyPorts
             .Where(port => ownPorts is null || !ownPorts.Contains(port.PortName, StringComparer.OrdinalIgnoreCase))
             .ToList();
+
+        var denied = otherPorts.FirstOrDefault(port => deniedPorts?.Contains(port.PortName) == true);
+        if (denied is not null) { return SerialPortPermission.Describe(denied.PortName); }
 
         foreach (var port in otherPorts)
         {

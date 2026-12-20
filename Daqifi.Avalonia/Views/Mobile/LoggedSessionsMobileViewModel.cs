@@ -184,6 +184,17 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     [ObservableProperty]
     private string _viewerTitle = string.Empty;
 
+    /// <summary>
+    /// The viewed session's sample rate, shown beside its name (review of PR #1229): the viewer
+    /// covers the list row that shows it. Empty when the rate is not known.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasViewerRate))]
+    private string _viewerRate = string.Empty;
+
+    /// <summary>True when the viewed session's rate is known.</summary>
+    public bool HasViewerRate => !string.IsNullOrEmpty(ViewerRate);
+
     /// <summary>Viewer status line (loading / empty / error); empty once the plot is shown.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ViewerHasStatus))]
@@ -197,14 +208,6 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     /// <summary>The DbContext factory the repository was built over, cached for the static
     /// single-timestamp value-spread helper (which takes the factory directly).</summary>
     private IDbContextFactory<LoggingContext>? _factory;
-
-    /// <summary>
-    /// Orders the list newest first, so the recording just made is the top row (issue #836): the
-    /// latest start first, and of two with the same start the one stored last. The snapshot comes
-    /// in ID order, which put the oldest session at the top and the new one under all the others.
-    /// </summary>
-    internal static IEnumerable<LoggingSession> SortNewestFirst(IEnumerable<LoggingSession> sessions) =>
-        sessions.OrderByDescending(s => s.SessionStart).ThenByDescending(s => s.ID);
 
     /// <summary>Reads the committed session list. A pure SELECT; see <see cref="LoadSessionsAsync"/>.</summary>
     private readonly Func<IReadOnlyList<LoggingSession>> _loadSnapshot;
@@ -327,12 +330,12 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         IsBusy = true;
         try
         {
-            // Hydrate straight from the DB, OFF the UI thread. Use the PURE-READ snapshot
-            // (not LoadPersistedLoggingSessions): this pane re-reads on every Storage visit,
-            // and LoadPersistedLoggingSessions PURGES empty-session rows as a side effect —
+            // Hydrate straight from the DB, OFF the UI thread. Use the snapshot, which deletes
+            // nothing (not LoadPersistedLoggingSessions): this pane re-reads on every Storage
+            // visit, and LoadPersistedLoggingSessions PURGES empty-session rows as a side effect —
             // which would race the SD-card importer and delete its in-flight (0-sample)
-            // session. GetLoggingSessionsSnapshot only SELECTs (the in-flight row is excluded
-            // by the Samples.Any filter until it has data), so a refresh can't destroy it.
+            // session. GetLoggingSessionsSnapshot only reads, apart from the sample count of a
+            // session whose writer has ended (#1181), so a refresh can't destroy it.
             // It returns a fresh list without touching the shared singleton collection, and
             // the EF Core query runs on a background thread so opening Storage never blocks.
             var loaded = await Task.Run(_loadSnapshot);
@@ -343,7 +346,8 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             await _invokeOnUiAsync(() =>
             {
                 Sessions.Clear();
-                foreach (var session in SortNewestFirst(loaded))
+                // Newest first, as on the desktop (#836, #1225): the snapshot comes in ID order.
+                foreach (var session in LoggingSessionListViewModel.SortNewestFirst(loaded))
                 {
                     Sessions.Add(session);
                 }
@@ -485,7 +489,9 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
                         if (name is not null) { written.Add(name); }
                     }
 
-                    StatusMessage = ExportAllStatus(written, toExport.Length, folder.Name);
+                    // Off the UI thread for a content:// folder, and never throws (#1234, review of PR #1243).
+                    var folderName = await FolderDisplayName.OfAsync(folder.Path, () => folder.Name);
+                    StatusMessage = ExportAllStatus(written, toExport.Length, folderName);
                 }
             }
         }
@@ -655,6 +661,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         // Open immediately with a loading state; the DB read + plot build run off-thread below.
         _viewedSessionId = session.ID;
         ViewerTitle = session.Name;
+        ViewerRate = session.FrequencyDisplay;
         ViewerChannels.Clear();
         SessionPlotModel = null;
         ViewerStatus = "Loading…";
@@ -712,6 +719,43 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             OnUi(() => { if (token == _viewToken) { IsViewerLoading = false; } });
         }
     }
+
+    /// <summary>The status line when the session that an SD import made is gone (#1214).</summary>
+    internal const string ImportedSessionGone = "That imported session is no longer on this phone.";
+
+    /// <summary>
+    /// Opens the session that an SD import made (#1214), from the list as it is now. The import's
+    /// notice can stay up while the user deletes that session and records a new one with the same
+    /// ID, so the session is found by its ID and its recording, and a session that is gone opens
+    /// nothing and says so.
+    /// </summary>
+    internal async Task OpenImportedSessionAsync(LoggingSession imported)
+    {
+        // The pivot to IN THIS APP has just started a reload; an open with no reload reads one.
+        if (ReloadCommand.ExecutionTask is { IsCompleted: false } reload)
+        {
+            await reload;
+        }
+        else
+        {
+            await LoadSessionsAsync(keepOperationResult: true);
+        }
+
+        if (FindListed(imported) is { } listed)
+        {
+            await ViewSessionCommand.ExecuteAsync(listed);
+        }
+        else
+        {
+            StatusMessage = ImportedSessionGone;
+        }
+    }
+
+    /// <summary>The listed session that is the recording <paramref name="imported"/>, or null.</summary>
+    internal LoggingSession? FindListed(LoggingSession imported) =>
+        imported.RecordingId is { } id
+            ? Sessions.FirstOrDefault(s => s.ID == imported.ID && s.RecordingId == id)
+            : null;
 
     /// <summary>Runs a UI-bound state mutation on the UI thread — inline if already there, else
     /// marshalled. Used by the post-await catch/finally, whose continuation isn't guaranteed to
@@ -785,9 +829,11 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         }
 
         ct.ThrowIfCancellationRequested();
-        var gaps = LoggedPlotGaps.Find(points, repo.LoadSessionDeviceFrequency(sessionId), coverage);
+        var frequencies = repo.LoadSessionDeviceFrequency(sessionId);
+        var gaps = LoggedPlotGaps.Find(points, frequencies, coverage);
         var factory = new PlotModelFactory();
         var model = factory.CreateMainPlotModel();
+        PlotModelFactory.SetTrackerSampleRate(model, frequencies);
         var legend = new List<LoggedSeriesLegendItem>();
         var recorded = repo.LoadRecordedChannels(sessionId);
         // The tracker names the device only when the session has more than one (#1129): a phone
@@ -1113,20 +1159,22 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     internal static string SuggestedSaveName(string? sessionName, int sessionId) =>
         ExportFileNamer.SafeName(sessionName, sessionId);
 
-    /// <summary>The status line after "Export all": names the file when there is one, and the
-    /// folder in every case, so the user knows where to look.</summary>
-    internal static string ExportAllStatus(IReadOnlyList<string> written, int total, string folderName)
+    /// <summary>The status line after "Export all": names the folder, so the user knows where to look,
+    /// and the file when there is exactly one. The count shows one time (#1234).</summary>
+    /// <param name="folderName">The folder's display name, or null when there is none to show (an
+    /// Android folder whose provider gives no name): the message then says "the folder you chose".</param>
+    internal static string ExportAllStatus(IReadOnlyList<string> written, int total, string? folderName)
     {
-        folderName = ShownName(folderName);
+        var folder = folderName is null ? "the folder you chose" : $"the folder {ShownName(folderName)}";
         if (written.Count == 0)
         {
-            return $"Couldn't export to {folderName}. Nothing was saved. {ExportRetryHint}";
+            return $"Couldn't export to {folder}. Nothing was saved. {ExportRetryHint}";
         }
 
-        var what = written.Count == 1 ? ShownName(written[0]) : $"{written.Count} files";
+        var file = written.Count == 1 ? $" as {ShownName(written[0])}" : string.Empty;
         return written.Count == total
-            ? $"Exported {total} {(total == 1 ? "session" : "sessions")} to {folderName}: {what}."
-            : $"Exported {written.Count} of {total} sessions to {folderName}: {what}. The others failed. {ExportRetryHint}";
+            ? $"Exported {total} {(total == 1 ? "session" : "sessions")} to {folder}{file}."
+            : $"Exported {written.Count} of {total} sessions to {folder}{file}. The others failed. {ExportRetryHint}";
     }
 
     /// <summary>The longest file or folder name a status message shows, in text elements.</summary>

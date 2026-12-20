@@ -1,5 +1,6 @@
 using System.Xml.Linq;
-using Daqifi.Avalonia.Views.Mobile;
+using Daqifi.Avalonia.Views;
+using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Logger;
 using OxyPlot;
 using OxyPlot.Axes;
@@ -98,8 +99,8 @@ public class TouchPlotControllerTests
     /// <summary>
     /// Issue #1193: the ADC values are steps, so a dense trace is rows of samples with gaps between
     /// them. A finger in a gap is on the line but more than 20 px from every sample, and the stock
-    /// tracker then showed a point between two samples (<c>0:55.0079999</c>, a value the device did
-    /// not record). Here the samples change between two steps 650 px apart, and the finger is between.
+    /// tracker then showed a point between two samples, with a time and a value the device did not
+    /// record. Here the samples change between two steps 650 px apart, and the finger is between.
     /// </summary>
     [Fact]
     public void A_touch_between_two_value_steps_shows_a_recorded_sample()
@@ -114,6 +115,33 @@ public class TouchPlotControllerTests
         Assert.Equal(view.Series.Transform(hit.DataPoint), hit.Position);
         // The text the box shows: the sample's own time to the millisecond, and its value.
         Assert.Matches(@"^AI0\nElapsed time: 0:\d\d\.\d\d0\n.*: [01]$", hit.Text);
+    }
+
+    /// <summary>
+    /// Issue #1193, the 20-minute USB recording: the board clock is not exact, so recorded 1 kHz
+    /// samples are at 550079999 and 7687899992 ticks, not on whole milliseconds. The box keeps the
+    /// recorded point, and shows its time to the session rate (which the viewer sets on the axis).
+    /// </summary>
+    [Theory]
+    [InlineData(550_079_999L, "0:55.008")]
+    [InlineData(7_687_899_992L, "12:48.790")]
+    public void A_recorded_sample_off_the_whole_millisecond_reads_to_the_millisecond(long ticks, string time)
+    {
+        // 1 kHz samples, each as far off the millisecond as the touched one; X as SessionDataRepository
+        // makes it (ticks / 10000).
+        var view = new FakePlotView(new TouchPlotController(), i => 40 / 4096.0,
+            i => (ticks - 3_000 * 10_000L + i * 10_000L) / 10_000.0, count: 6000);
+        ((ElapsedTimeAxis)view.TimeAxis).TrackerSampleIntervalMs = 1;
+        view.Render();
+        var recorded = view.Series.Points[3000];
+        Assert.Equal(ticks / 10_000.0, recorded.X);
+        Assert.NotEqual(0, ticks % 10_000);
+
+        view.Controller.HandleTouchStarted(view, FakePlotView.Still(view.Series.Transform(recorded)));
+
+        var hit = Assert.IsType<TrackerHitResult>(view.Tracker);
+        Assert.Equal(recorded, hit.DataPoint);
+        Assert.Equal($"AI0\nElapsed time: {time}\nAnalog (V): 0.009766", hit.Text);
     }
 
     [Fact]
@@ -284,7 +312,7 @@ public class TouchPlotControllerTests
     public void The_session_plot_uses_the_touch_controller_and_resets_on_a_double_tap()
     {
         XNamespace oxy = "http://oxyplot.org/avalonia";
-        XNamespace mobile = "using:Daqifi.Avalonia.Views.Mobile";
+        XNamespace views = "using:Daqifi.Avalonia.Views";
         XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
         var root = XDocument.Parse(BindingFacts.Source(View)).Root!;
 
@@ -292,7 +320,8 @@ public class TouchPlotControllerTests
         Assert.Equal("SessionPlot", (string?)plot.Attribute(x + "Name"));
         Assert.Equal("OnSessionPlotDoubleTapped", (string?)plot.Attribute("DoubleTapped"));
         var controller = Assert.Single(plot.Elements(oxy + "PlotView.Controller"));
-        Assert.Single(controller.Elements(mobile + nameof(TouchPlotController)));
+        var touch = Assert.Single(controller.Elements(views + nameof(TouchPlotController)));
+        Assert.Null(touch.Attribute(nameof(TouchPlotController.KeepsDataInView)));
 
         // The visible way back (the double tap is not discoverable). Its caption must not be the
         // legend's "Show all" / "Hide all" (#1137), which shows hidden channels and keeps the zoom.
@@ -313,6 +342,84 @@ public class TouchPlotControllerTests
             (string?)tracker.Descendants(Avalonia + "TextBlock").Single().Attribute("Foreground"));
     }
 
+    /// <summary>
+    /// #1174: on a Windows touch screen the desktop plots did not pan or zoom by touch, because they
+    /// used the stock controller. They now use the touch controller, with no data clamp, as the mouse.
+    /// </summary>
+    [Theory]
+    [InlineData(DesktopView, "{Binding DbLogger.PlotModel}")]
+    [InlineData(LiveGraphView, "{Binding Plotter.PlotModel}")]
+    public void The_desktop_plots_use_the_touch_controller_with_no_data_clamp(string view, string model)
+    {
+        XNamespace oxy = "http://oxyplot.org/avalonia";
+        XNamespace views = "using:Daqifi.Avalonia.Views";
+        var root = XDocument.Parse(BindingFacts.Source(view)).Root!;
+
+        var plot = Assert.Single(root.Descendants(oxy + "PlotView"), p => (string?)p.Attribute("Model") == model);
+        var controller = Assert.Single(plot.Elements(oxy + "PlotView.Controller"));
+        var touch = Assert.Single(controller.Elements(views + nameof(TouchPlotController)));
+        Assert.Equal("False", (string?)touch.Attribute(nameof(TouchPlotController.KeepsDataInView)));
+    }
+
+    [Fact]
+    public void The_logged_data_overview_keeps_its_own_pointer_handling()
+    {
+        XNamespace oxy = "http://oxyplot.org/avalonia";
+        XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
+        var root = XDocument.Parse(BindingFacts.Source(DesktopView)).Root!;
+
+        var overview = Assert.Single(root.Descendants(oxy + "PlotView"),
+            p => (string?)p.Attribute(x + "Name") == "OverviewPlot");
+        Assert.Empty(overview.Elements(oxy + "PlotView.Controller"));
+    }
+
+    [Fact]
+    public void On_the_desktop_plot_a_one_finger_drag_pans_and_a_pinch_zooms()
+    {
+        var view = new FakePlotView(new TouchPlotController { KeepsDataInView = false });
+        var full = view.TimeRange();
+        var c = view.Center();
+
+        view.Pinch(c + new ScreenVector(-50, 0), c + new ScreenVector(50, 0), c + new ScreenVector(150, 0));
+        var zoomed = view.TimeRange();
+        Assert.True(zoomed.Max - zoomed.Min < (full.Max - full.Min) * 0.8,
+            $"The time axis did not zoom in: {full} -> {zoomed}.");
+
+        var from = view.Center();
+        var to = from + new ScreenVector(-100, 0);
+        var timeUnderFinger = view.TimeAxis.InverseTransform(from.X);
+        view.Drag(from, to);
+
+        var panned = view.TimeRange();
+        Assert.True(panned.Min > zoomed.Min, $"The time axis did not pan: {zoomed} -> {panned}.");
+        Assert.Equal(zoomed.Max - zoomed.Min, panned.Max - panned.Min, 6);
+        Assert.Equal(timeUnderFinger, view.TimeAxis.InverseTransform(to.X), 6);
+    }
+
+    /// <summary>
+    /// The desktop series hold only the points of the visible time range (DatabaseLogger
+    /// UpdateSeriesFromMemory), so the axis data range is the view. With the phone's clamp, a fast
+    /// drag stopped 10 % past the view and the plot fell behind the finger.
+    /// </summary>
+    [Fact]
+    public void On_the_desktop_plot_a_fast_drag_is_not_held_at_the_edge_of_the_visible_points()
+    {
+        var view = new FakePlotView(new TouchPlotController { KeepsDataInView = false });
+        var c = view.Center();
+        view.Pinch(c + new ScreenVector(-50, 0), c + new ScreenVector(50, 0), c + new ScreenVector(150, 0));
+        view.KeepOnlyVisiblePoints();
+
+        var from = view.Center();
+        var to = from + new ScreenVector(-150, 0);
+        var timeUnderFinger = view.TimeAxis.InverseTransform(from.X);
+        view.Drag(from, to);
+
+        Assert.Equal(timeUnderFinger, view.TimeAxis.InverseTransform(to.X), 6);
+    }
+
+    private const string DesktopView = "Daqifi.Avalonia/Daqifi.Desktop/View/Prototype/LoggedDataPanePrototype.axaml";
+    private const string LiveGraphView = "Daqifi.Avalonia/Daqifi.Desktop/View/Prototype/LiveGraphPane.axaml";
+
     private static readonly XNamespace Avalonia = "https://github.com/avaloniaui";
 
     private sealed class FakePlotView : IPlotView
@@ -321,7 +428,10 @@ public class TouchPlotControllerTests
 
         /// <param name="controller">The controller under test.</param>
         /// <param name="value">The value of sample <c>i</c>; a sine wave when null.</param>
-        public FakePlotView(IPlotController controller, Func<int, double>? value = null)
+        /// <param name="atMs">The time of sample <c>i</c>, in ms; 100 Hz when null.</param>
+        /// <param name="count">How many samples.</param>
+        public FakePlotView(IPlotController controller, Func<int, double>? value = null,
+            Func<int, double>? atMs = null, int count = 6000)
         {
             Controller = controller;
             ActualModel = new PlotModelFactory().CreateMainPlotModel();
@@ -335,7 +445,8 @@ public class TouchPlotControllerTests
             };
             value ??= i => Math.Sin(i / 100.0);
             // 60 s at 100 Hz, as in the issue's seeded session (time in ms).
-            for (var i = 0; i < 6000; i++) { Series.Points.Add(new DataPoint(i * 10, value(i))); }
+            atMs ??= i => i * 10;
+            for (var i = 0; i < count; i++) { Series.Points.Add(new DataPoint(atMs(i), value(i))); }
             ActualModel.Series.Add(Series);
             Render();
         }
@@ -381,6 +492,14 @@ public class TouchPlotControllerTests
             Controller.HandleTouchDelta(this, new OxyTouchEventArgs([still, to], [still, from]));
             Render();
             Controller.HandleTouchCompleted(this, Still(still));
+        }
+
+        /// <summary>Drops the points outside the time axis view, as the desktop Logged Data plot does.</summary>
+        public void KeepOnlyVisiblePoints()
+        {
+            var (min, max) = TimeRange();
+            Series.Points.RemoveAll(p => p.X < min || p.X > max);
+            Render();
         }
 
         public void HideTracker() => Tracker = null;

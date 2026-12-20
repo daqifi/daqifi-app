@@ -93,7 +93,7 @@
                          Reset. Core's AcquisitionStatistics accumulates continuously, so this only
                          decides how often the figures below are re-read. The figures also refresh
                          at least once a second (#1182). -->
-                    <TextBlock Grid.Row="0" Grid.Column="0" Classes="cellHeader" Text="Refresh Every (msgs)"
+                    <TextBlock Grid.Row="0" Grid.Column="0" Classes="cellHeader" Text="Refresh Every (messages)"
                                ToolTip.Tip="The figures refresh after this number of device messages, or after 1 second, whichever comes first."/>
                     <!-- Spinners hidden, matching the export dialog's "Average Every N Samples"
                          box, which is the app's other type-a-number field. They were the only

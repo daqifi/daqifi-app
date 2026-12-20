@@ -19,7 +19,6 @@ using CoreDeviceErrorEventArgs = Daqifi.Core.Device.DeviceErrorEventArgs;
 using CoreSendFailedEventArgs = Daqifi.Core.Communication.Producers.MessageSendFailedEventArgs<string>;
 using DeviceErrorSource = Daqifi.Core.Device.DeviceErrorSource;
 using DeviceIdentity = Daqifi.Core.Device.DeviceIdentity;
-using ChannelType = Daqifi.Core.Channel.ChannelType;
 
 namespace Daqifi.Desktop;
 
@@ -84,16 +83,11 @@ public partial class ConnectionManager : ObservableObject
 
     /// <summary>
     /// The inputs the app had selected on each board when it last left this run, by serial number
-    /// (#878). <see cref="Connect"/> turns them on again when the same board connects again.
+    /// (#878). <see cref="Connect"/> turns them on again when the same board connects again, after
+    /// the #165 clear, and an active profile is applied again after that (#829), so the profile
+    /// wins. The phone shell keeps its set here too (#1200).
     /// </summary>
-    /// <remarks>
-    /// In memory only, on purpose. The first connect of a board in a run still starts from the
-    /// app's own empty set (#165), so a new run never inherits a set that nobody chose in it. A
-    /// channel set that must survive a restart is a profile, and an active profile is applied again
-    /// after this restore (#829), so the profile wins. Guarded by itself.
-    /// </remarks>
-    private readonly Dictionary<string, List<(ChannelType Type, int Index)>> _channelSetsBySerial =
-        new(StringComparer.OrdinalIgnoreCase);
+    internal ChannelSetMemory ChannelSets { get; } = new();
 
     /// <summary>
     /// The device objects whose set <see cref="RememberChannelSet"/> has recorded since they last
@@ -730,14 +724,7 @@ public partial class ConnectionManager : ObservableObject
             // By serial number, as the drop teardown releases them: the device's own channel list
             // can be empty for a moment while Core rebuilds it (see ChannelsToRelease, review of
             // PR #884).
-            var selected = ChannelsToRelease(device)
-                .Select(c => (c.Type, c.Index))
-                .Distinct()
-                .ToList();
-            lock (_channelSetsBySerial)
-            {
-                _channelSetsBySerial[serial] = selected;
-            }
+            ChannelSets.Remember(serial, ChannelsToRelease(device).Select(c => (c.Type, c.Index)));
             _channelSetRecorded.AddOrUpdate(device, new object());
         }
         catch (Exception ex)
@@ -768,16 +755,7 @@ public partial class ConnectionManager : ObservableObject
 
         try
         {
-            var serial = device.DeviceSerialNo;
-            if (string.IsNullOrWhiteSpace(serial)) { return; }
-
-            List<(ChannelType Type, int Index)>? remembered;
-            lock (_channelSetsBySerial)
-            {
-                _channelSetsBySerial.TryGetValue(serial, out remembered);
-            }
-
-            if (remembered is not { Count: > 0 }) { return; }
+            if (ChannelSets.Recall(device.DeviceSerialNo) is not { Count: > 0 } remembered) { return; }
 
             var channels = device.DataChannels.ToList()
                 .Where(c => remembered.Contains((c.Type, c.Index)))

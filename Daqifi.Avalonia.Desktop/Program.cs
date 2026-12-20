@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Avalonia;
 using Daqifi.Avalonia.Services;
+using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.UpdateVersion;
 using Velopack;
 
@@ -38,6 +39,8 @@ internal static class Program
         {
             return;
         }
+
+        LeaveInstallFolder();
 
         BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
     }
@@ -86,6 +89,27 @@ internal static class Program
         return true;
     }
 
+    // The Start menu shortcut starts DAQiFi in {root}\current. Every program that DAQiFi starts
+    // inherits that working directory and keeps the folder open, and Windows then cannot move it,
+    // so an update fails while, say, the browser that Help opened is still open (#1165). The app
+    // opens its own links through ExternalLaunch; this covers what Avalonia and libraries start.
+    // After Velopack's hooks, so that they run as before, and after the update service read its
+    // feed override, which Velopack resolves at once. Windows only: no other platform locks a
+    // folder that a process uses, and macOS starts an app in "/".
+    private static void LeaveInstallFolder()
+    {
+        if (!OperatingSystem.IsWindows()) { return; }
+
+        try
+        {
+            ExternalLaunch.LeaveInstallFolder(VelopackAppUpdateService.InstallRoot());
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.WriteLine($"Working directory not changed: {ex}");
+        }
+    }
+
     /// <summary>
     /// Why this copy must not start now, or <c>null</c> when it can start (#509). Reads the note and
     /// the process list only. Velopack sets <c>VELOPACK_RESTART</c> when its updater starts the app
@@ -128,11 +152,20 @@ internal static class Program
     [SupportedOSPlatform("windows")]
     private static extern int MessageBoxW(IntPtr owner, string text, string caption, uint type);
 
+    // The class half of every window's X11 WM_CLASS (#1233). It must be the pack ID: vpk writes
+    // the AppImage's desktop entry as <packId>.desktop with StartupWMClass=<packId>, and GNOME 45
+    // and later show the dock and Alt+Tab icon only from a matched entry. Without this, Avalonia
+    // uses the exe name, Daqifi.Avalonia.Desktop, and GNOME shows a gear. The instance half stays
+    // the process name; gnome-shell matches StartupWMClass to the instance, then to the class, so
+    // the class match is enough. Every Linux package (AppImage, AUR, Flathub) must use this class.
+    internal const string LinuxWmClass = "Daqifi.App";
+
     public static AppBuilder BuildAvaloniaApp()
     {
         Daqifi.Avalonia.Services.AppIcons.EnsureRegistered();
         return AppBuilder.Configure<App>()
             .UsePlatformDetect()
+            .With(new X11PlatformOptions { WmClass = LinuxWmClass })
             .WithInterFont()
             .WithMonospaceFallback()
             .LogToTrace();

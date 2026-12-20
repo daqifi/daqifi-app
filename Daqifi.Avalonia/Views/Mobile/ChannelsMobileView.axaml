@@ -70,6 +70,20 @@
     <Style Selector="Button.tileSelection:disabled /template/ ContentPresenter#PART_ContentPresenter">
       <Setter Property="Background" Value="Transparent" />
     </Style>
+    <!-- SCALING, PWM OUTPUT and the tile drive toggle (#1222). The same Fluent switch as
+         "Record in this app" on the Stream tab, with no On/Off text. A bare ToggleButton
+         drew only a grey or blue square. The transparent background makes the whole
+         44 px high row a touch target, not only the 20 px track. The template keeps a
+         12 px gap right of the track for the On/Off text; the negative right margin puts
+         the track on the right edge of the fields below it. -->
+    <Style Selector="ToggleSwitch.mobileSwitch">
+      <Setter Property="OnContent" Value="" />
+      <Setter Property="OffContent" Value="" />
+      <Setter Property="MinWidth" Value="0" />
+      <Setter Property="Margin" Value="0,0,-12,0" />
+      <Setter Property="MinHeight" Value="44" />
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
   </UserControl.Styles>
 
   <UserControl.Resources>
@@ -164,10 +178,12 @@
           </Button>
 
           <!-- Digital-output quick drive toggle (desktop's in-tile DarkToggleSwitch). -->
-          <ToggleButton Grid.Column="2"
+          <ToggleSwitch Grid.Column="2"
+                        Classes="mobileSwitch"
                         IsChecked="{Binding Channel.IsDigitalOn}"
                         IsVisible="{Binding ShowDriveToggle}"
                         AutomationProperties.AutomationId="OutputDriveToggle"
+                        AutomationProperties.Name="Drive output"
                         VerticalAlignment="Center"
                         Margin="4,0" />
 
@@ -374,30 +390,17 @@
         <!-- ============================================================
              EMPTY STATE  (desktop: empty Grid, IsVisible)
              ============================================================ -->
-        <StackPanel IsVisible="{Binding !HasConnectedDevice}"
-                    HorizontalAlignment="Center"
-                    VerticalAlignment="Center"
-                    MaxWidth="420"
-                    Margin="0,60,0,0"
-                    Spacing="14">
-          <!-- Match the desktop Channels empty-state badge (mdi-chip = "connect a
-               device"); the hub glyph is the nav-tab icon, not the empty badge (#13). -->
-          <Border Classes="emptyBadge">
-            <i:Icon Value="mdi-chip" FontSize="{DynamicResource FontSizeDisplay}"
-                    Foreground="{DynamicResource TextTertiary}"
-                    HorizontalAlignment="Center"
-                    VerticalAlignment="Center" />
-          </Border>
-          <TextBlock Text="NO DEVICE CONNECTED" Classes="emptyTitle" />
-          <TextBlock Text="Connect a DAQiFi device to view and activate channels."
-                     Classes="emptyBody" />
-          <!-- Mobile has no Devices tab; scan/connect lives on the Live Graph tab (#8/#9). -->
-          <TextBlock Text="Scan for a device on the Live Graph tab to get started"
-                     FontSize="{DynamicResource FontSizeSmall}"
-                     Foreground="{DynamicResource TextTertiary}"
-                     TextAlignment="Center"
-                     TextWrapping="Wrap" />
-        </StackPanel>
+        <!-- The phone empty state (#1217), with the desktop Channels badge (mdi-chip = "connect a
+             device"); the hub glyph is the nav-tab icon, not the empty badge (#13). Mobile has no
+             Devices tab, so its button goes to the scan on the Live Graph tab (#8/#9). -->
+        <mobile:MobileEmptyState IsVisible="{Binding !HasConnectedDevice}"
+                                 HorizontalAlignment="Center"
+                                 VerticalAlignment="Center"
+                                 Margin="0,60,0,0"
+                                 Icon="mdi-chip"
+                                 Title="NO DEVICE CONNECTED"
+                                 Body="Connect a DAQiFi device to view and activate channels."
+                                 ShowScanButton="True" />
 
       </StackPanel>
     </ScrollViewer>
@@ -556,7 +559,7 @@
                          Foreground="{DynamicResource StatusAmber}"
                          Text="{Binding InputModeHint}" />
               <TextBlock Classes="caption"
-                         Text="Pin numbers are firmware DIO indices — the numbering SCPI and streamed data use. Board terminal labels may differ." />
+                         Text="The app numbers pins from 0. If the board labels start at 1, DIO0 is the terminal labeled DIO 1." />
             </StackPanel>
           </StackPanel>
 
@@ -596,8 +599,10 @@
           <StackPanel Spacing="8" IsVisible="{Binding SelectedChannel.IsPwmCapable}">
             <Grid ColumnDefinitions="*,Auto">
               <TextBlock Grid.Column="0" Text="PWM OUTPUT" Classes="sectionLabel" />
-              <ToggleButton Grid.Column="1"
+              <ToggleSwitch Grid.Column="1"
+                            Classes="mobileSwitch"
                             AutomationProperties.AutomationId="PwmModeToggle"
+                            AutomationProperties.Name="PWM output"
                             IsEnabled="{Binding !IsInputModeLocked}"
                             IsChecked="{Binding SelectedPinUsesPwm}"
                             VerticalAlignment="Center" />
@@ -661,7 +666,10 @@
           <StackPanel Spacing="8" IsVisible="{Binding SelectedChannel.IsAnalog}">
             <Grid ColumnDefinitions="*,Auto">
               <TextBlock Grid.Column="0" Text="SCALING" Classes="sectionLabel" />
-              <ToggleButton Grid.Column="1"
+              <ToggleSwitch Grid.Column="1"
+                            Classes="mobileSwitch"
+                            AutomationProperties.AutomationId="ScalingToggle"
+                            AutomationProperties.Name="Scaling"
                             IsChecked="{Binding SelectedChannel.IsScalingActive}"
                             VerticalAlignment="Center" />
             </Grid>

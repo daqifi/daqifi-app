@@ -1,4 +1,8 @@
+using Avalonia;
+using CommunityToolkit.Mvvm.ComponentModel;
+using Daqifi.Avalonia.Services;
 using Daqifi.Desktop.Common;
+using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.ViewModels;
 
 namespace Daqifi.Avalonia.Views.Mobile;
@@ -6,9 +10,9 @@ namespace Daqifi.Avalonia.Views.Mobile;
 /// <summary>
 /// The ABOUT section of the phone's Settings drawer and its Open-source licenses page (#1004).
 /// The phone had no place that showed the privacy policy, the licenses or, while connected, the
-/// app version.
+/// app version. Share app logs sends the app's log to support (#1176).
 /// </summary>
-public sealed class MobileAboutViewModel
+public sealed partial class MobileAboutViewModel : ObservableObject
 {
     /// <summary>
     /// The privacy policy. The same URL that the Play, App Store and Microsoft Store listings give
@@ -36,6 +40,76 @@ public sealed class MobileAboutViewModel
     /// full license texts. Read on first use, so the start-up path does not read the file.
     /// </summary>
     public IReadOnlyList<LicenseNotice> Licenses => _licenses.Value;
+
+    /// <summary>
+    /// The phone head's share sheet. The desktop registers none, and the item is then hidden.
+    /// </summary>
+    internal IFileSharer? Sharer { get; set; } = FileSharer.Current;
+
+    /// <summary>The folder the app's logger writes to. Null is <see cref="AppDataPaths.LogDirectory"/>,
+    /// read at the share and not when the view is built, so the start-up path does not read it.</summary>
+    internal string? LogDirectory { get; set; }
+
+    /// <summary>Whether Settings shows Share app logs: only a head with a share sheet.</summary>
+    public bool CanShareLogs => Sharer is not null;
+
+    /// <summary>True while the log is packed and the sheet opens; the item is disabled.</summary>
+    [ObservableProperty]
+    private bool _isSharingLogs;
+
+    /// <summary>Why the last share did not open the sheet, below the item; empty when it did.</summary>
+    [ObservableProperty]
+    private string _shareLogsMessage = string.Empty;
+
+    /// <summary>
+    /// Packs the current and the previous app log into one zip in the share folder
+    /// (<see cref="AppLogShare.WriteShareFile"/>) and opens the system share sheet with it, so the
+    /// user can send the log to support by mail or chat (#1176). Failures are logged and shown
+    /// below the item, never thrown.
+    /// </summary>
+    /// <param name="anchor">Where the user tapped, for the iPad popover; see <see cref="IFileSharer.ShareAsync"/>.</param>
+    public async Task ShareLogsAsync(Rect? anchor)
+    {
+        if (IsSharingLogs || Sharer is not { } sharer) { return; }
+
+        IsSharingLogs = true;
+        ShareLogsMessage = string.Empty;
+        try
+        {
+            var logDirectory = LogDirectory ?? AppDataPaths.LogDirectory;
+            string? path;
+            try
+            {
+                path = await Task.Run(() => AppLogShare.WriteShareFile(logDirectory, sharer.ShareDirectory, DateTime.Now));
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Instance.Error(ex, "Mobile: could not write the app log to share");
+                ShareLogsMessage = "Couldn't prepare the app log. Nothing was shared. Try again.";
+                return;
+            }
+
+            if (path is null)
+            {
+                ShareLogsMessage = "There is no app log to share yet.";
+                return;
+            }
+
+            try
+            {
+                await sharer.ShareAsync(path, AppLogShare.MimeType, anchor);
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Instance.Error(ex, "Mobile: could not open the share sheet for the app log");
+                ShareLogsMessage = "Couldn't open the share sheet. Try again.";
+            }
+        }
+        finally
+        {
+            IsSharingLogs = false;
+        }
+    }
 
     private static IReadOnlyList<LicenseNotice> LoadLicenses()
     {

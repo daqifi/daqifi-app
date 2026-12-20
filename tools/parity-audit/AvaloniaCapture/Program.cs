@@ -17,6 +17,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Daqifi.Avalonia.Services;
 using Daqifi.Avalonia.Views;
+using Daqifi.Core.Device.Discovery;
 using Daqifi.Core.Device.SdCard;
 using Daqifi.Core.Firmware;
 using Daqifi.Desktop.Device;
@@ -214,6 +215,8 @@ internal static partial class AvaloniaCapture
             // function of exactly the sequence that produced their baselines — the run order is
             // part of what a byte-identity manifest is measuring.
             CaptureDialogs();
+            // After the dialogs, so that no screen above is downstream of the posed notice.
+            CheckRecordingNoticeFits(desktop.MainWindow);
             VerifyExpectedScreens();
         }
         finally
@@ -783,6 +786,70 @@ internal static partial class AvaloniaCapture
                           "(expected in-row, below, in-row)");
     }
 
+    // ---- Mobile: the landscape rail shows all four tabs at 1.3x text (#1232) ----
+    //
+    // On the Galaxy A16 in landscape at 1.3x text, "Profiles" was below the bottom of the rail and
+    // the rail's scroll bar was on the "Live Graph" label. This check puts the shell at landscape
+    // phone sizes under the status bar: 820 x 360 (the A16), 780 x 336 (a 360 dp phone) and
+    // 844 x 369 (an iPhone with its home indicator), at 1.0x, 1.3x and 1.0x text with no resize
+    // between them. All four rail buttons must be fully in the rail, no label can be cut, and no
+    // scroll bar can show. The rail is
+    // compact only where its tabs do not fit: at 1.3x, and on the 360 dp phone at 1.0x too. At
+    // 1.0x on the A16 and the iPhone the rail must be as before. It saves no screen, and it puts
+    // the text size and the window size back.
+    private static void CheckRailFits(MobileMainView mobile, Window host)
+    {
+        const string name = "rail-fits-landscape";
+        var scroll = mobile.FindControl<ScrollViewer>("RailScroll");
+        var rail = mobile.FindControl<Border>("SideNav");
+        var buttons = new[] { "RailStream", "RailStorage", "RailChannels", "RailProfiles" }
+            .Select(n => mobile.FindControl<Button>(n)).ToList();
+        if (scroll is null || rail is null || buttons.Any(b => b is null))
+        {
+            _failed = true;
+            Console.WriteLine($"[FAIL] {name}: no RailScroll, SideNav or rail button");
+            return;
+        }
+
+        var ok = true;
+        var seen = new List<string>();
+        try
+        {
+            foreach (var (width, height, roomy) in new[] { (820, 360, true), (780, 336, false), (844, 369, true) })
+            {
+                Resize(host, width, height);
+                // 1.0x again: Android changes the font size in place, so the rail must follow it back.
+                foreach (var scale in new[] { 1.0, FontScale.Max, 1.0 })
+                {
+                    FontScale.ApplyToApplication(scale);
+                    Pump();
+                    var bottom = buttons.Max(b => (b!.TranslatePoint(default, scroll)?.Y ?? double.NaN) + b.Bounds.Height);
+                    var inRail = bottom <= scroll.Bounds.Height + 0.5;
+                    var labelsWhole = buttons.SelectMany(b => b!.GetVisualDescendants().OfType<TextBlock>())
+                        .All(t => t.TextLayout.TextLines.All(l => !l.HasCollapsed));
+                    var noBar = !scroll.GetVisualDescendants().OfType<ScrollBar>().Any(s => s.IsEffectivelyVisible);
+                    var compact = rail.Classes.Contains("compact");
+                    var compactAsMeant = compact != (roomy && scale == 1.0);
+                    ok &= inRail && labelsWhole && noBar && compactAsMeant;
+                    seen.Add(string.Create(CultureInfo.InvariantCulture,
+                        $"{width}x{height} {scale:0.0}x {(compact ? "compact" : "roomy")}{(compactAsMeant ? "" : " (not as meant)")}, " +
+                        $"tabs end at {bottom:0.#} of {scroll.Bounds.Height:0.#}" +
+                        $"{(labelsWhole ? "" : ", a label cut")}{(noBar ? "" : ", scroll bar shown")}"));
+                }
+            }
+        }
+        finally
+        {
+            FontScale.ApplyToApplication(1.0);
+            Resize(host, 820, 360);
+        }
+
+        if (!ok) { _failed = true; }
+        Console.WriteLine($"[{(ok ? "OK" : "FAIL")}]{(ok ? "  " : "")} {name}: {string.Join("; ", seen)} " +
+                          "(all four tabs must be in the rail, with whole labels and no scroll bar; " +
+                          "roomy only at 1.0x on 820x360 and 844x369)");
+    }
+
     // #1100: both locations must fit in the strip. Its StackPanel lays the buttons out at
     // their desired width, so even a complete text run can fall off a narrow screen.
     private static void CheckStorageSources(Border strip, Window host)
@@ -804,6 +871,103 @@ internal static partial class AvaloniaCapture
         }
         FontScale.ApplyToApplication(1.0);
         Resize(host, 820, 360);
+    }
+
+    // ---- Mobile: the landscape session plot gets most of the width too (#1201) ----
+    //
+    // With the title and three text buttons (Reset zoom, Share, Close) in the side column, the
+    // header made that column as wide as its limit, the title wrapped, and the plot got about 40%
+    // of the width. With the viewer of the check below open on its 16 channels, at small Android,
+    // A16, iPhone Pro, iPhone Pro Max and iPad mini landscape sizes and with a short and a long
+    // title, the plot must have at least 60% of the view's width, the title one line, each
+    // header button a 44 x 44 target, and every chip in view with no sideways scroll. Share shows
+    // as on a phone. Three rows are measured phones, with the safe area the shell gives (review
+    // of #1205): 749 x 354 gives the viewer of the Galaxy A16 (627.6 x 307.2 dp inside its
+    // margins, where AI15 was cut with 44 dp chip rows); 800 x 360 with an Android status bar
+    // (24 dp) and a navigation bar at the right (48 dp); and the iPhone 17 Pro Max (956 x 440)
+    // with its landscape insets (62 dp at each side, 20 dp at the bottom). It saves no screen.
+    private const double MinimumLandscapeSessionPlotWidthShare = 0.6;
+
+    private static void CheckSessionPlotWidthInLandscape(
+        Daqifi.Avalonia.Views.Mobile.LoggedSessionsMobileView list,
+        Daqifi.Avalonia.Views.Mobile.LoggedSessionsMobileViewModel vm, MobileMainView mobile, Window host)
+    {
+        const string name = "session-plot-width-landscape";
+        var plot = list.FindControl<OxyPlot.Avalonia.PlotView>("SessionPlot");
+        var header = list.FindControl<Grid>("ViewerHeader");
+        var title = header?.GetVisualDescendants().OfType<TextBlock>().FirstOrDefault(t => t.Classes.Contains("viewerTitle"));
+        // The rate chip beside the title (review of PR #1229).
+        var rate = header?.GetVisualDescendants().OfType<Border>().FirstOrDefault(b => AutomationProperties.GetAutomationId(b) == "ViewerRate");
+        var legend = list.FindControl<ScrollViewer>("ViewerLegend");
+        var topBar = mobile.FindControl<Border>("TopBar");
+        var slot = mobile.FindControl<Panel>("ContentSlot");
+        var rail = mobile.FindControl<Border>("SideNav");
+        if (plot is null || header is null || title is null || rate is null || legend is null || topBar is null || slot is null || rail is null)
+        {
+            _failed = true;
+            Console.WriteLine($"[FAIL] {name}: no SessionPlot, ViewerHeader, viewer title, ViewerRate, ViewerLegend, TopBar, ContentSlot or SideNav");
+            return;
+        }
+
+        // A phone head has a share sheet, so it shows Share; the harness has none. Show it here for
+        // the check, above the binding, and take that away after.
+        using var shareShown = header.GetVisualDescendants().OfType<Button>()
+            .Single(b => AutomationProperties.GetName(b) == "Share session")
+            .SetValue(Visual.IsVisibleProperty, true, global::Avalonia.Data.BindingPriority.Animation);
+        var results = new List<string>();
+        var ok = true;
+        vm.ViewerRate = "500 Hz";
+        foreach (var text in new[] { "Session 2", "SD Import - log_20261217_103122.bin" })
+        {
+            vm.ViewerTitle = text;
+            foreach (var (width, height, safe) in new (int, int, Thickness)[]
+                     {
+                         (800, 360, default), (820, 360, default), (749, 354, default), (874, 402, default),
+                         (932, 430, default), (1133, 744, default),
+                         (800, 360, new Thickness(0, 24, 48, 0)), (956, 440, new Thickness(62, 0, 62, 20)),
+                     })
+            {
+                Resize(host, width, height);
+                // After the resize: the shell gives the safe area again on each size change. The
+                // edges each part gets are the ones in SafeAreaLayout.
+                var (topPadding, railPadding, slotMargin) = (topBar.Padding, rail.Padding, slot.Margin);
+                var bars = safe != default;
+                if (bars)
+                {
+                    topBar.Padding = new Thickness(safe.Left, safe.Top, safe.Right, 0);
+                    rail.Padding = new Thickness(safe.Left, 0, 0, safe.Bottom);
+                    slot.Margin = new Thickness(0, 0, safe.Right, safe.Bottom);
+                }
+                Pump();
+                var share = plot.Bounds.Width / list.Bounds.Width;
+                var lines = title.TextLayout.TextLines.Count;
+                var buttons = header.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible).ToList();
+                var targets = buttons.Count == 3 && buttons.All(b => b.Bounds is { Width: >= 44, Height: >= 44 });
+                // The 16 channels fit in the column: no chip is cut at its edge.
+                var chipsFit = legend.Extent.Width <= legend.Viewport.Width + 0.5;
+                // The view rounds the layout to whole pixels, so the plot may be up to 1 dp short of 60%.
+                var plotFits = plot.Bounds.Width + 1 >= MinimumLandscapeSessionPlotWidthShare * list.Bounds.Width;
+                // The rate is whole and left of the buttons: a long name is cut instead.
+                // DesiredSize holds the margin, Bounds does not.
+                var rateFits = rate.IsEffectivelyVisible
+                               && rate.Bounds.Width + rate.Margin.Left + rate.Margin.Right + 0.5 >= rate.DesiredSize.Width
+                               && rate.TranslatePoint(new Point(rate.Bounds.Width, 0), header) is { } rateEnd
+                               && buttons.All(b => b.TranslatePoint(default, header) is { } at && rateEnd.X <= at.X + 0.5);
+                var fits = plotFits && lines == 1 && targets && chipsFit && rateFits;
+                ok &= fits;
+                (topBar.Padding, rail.Padding, slot.Margin) = (topPadding, railPadding, slotMargin);
+                results.Add($"{width}x{height}{(bars ? $" with insets {safe}" : "")} \"{text}\": plot {share:P0}, title {lines} line(s), " +
+                            $"buttons {string.Join("/", buttons.Select(b => $"{b.Bounds.Width:0}x{b.Bounds.Height:0}"))}, " +
+                            $"chips {legend.Extent.Width:0} in {legend.Viewport.Width:0}, rate {(rateFits ? "whole" : "CUT")}");
+            }
+        }
+
+        vm.ViewerTitle = "Session 2";
+        vm.ViewerRate = string.Empty;
+        if (!ok) { _failed = true; }
+        Console.WriteLine($"[{(ok ? "OK" : "FAIL")}]{(ok ? "  " : "")} {name}: {string.Join("; ", results)} " +
+                          $"(expected a plot of at least {MinimumLandscapeSessionPlotWidthShare:P0} of the width, " +
+                          "a one-line title, 3 buttons of 44 x 44 or more, every chip in view, the whole rate left of the buttons)");
     }
 
     // ---- Mobile: the Logged Data session plot gets most of a landscape screen (#1021) ----
@@ -857,6 +1021,7 @@ internal static partial class AvaloniaCapture
             vm.ViewerTitle = "Session 2";
             vm.SessionPlotModel = model;
             vm.IsViewerOpen = true;
+            CheckSessionPlotWidthInLandscape(list, vm, mobile, host);
             foreach (var (width, height) in new[] { (820, 360), (874, 402) })
             {
                 Resize(host, width, height);
@@ -1593,6 +1758,7 @@ internal static partial class AvaloniaCapture
             CheckStatusBannerFits(mobile, host);
         }
         if (NavClick(mobile, "RailProfiles")) { Capture("mobile-landscape-4-profiles", host); }
+        CheckRailFits(mobile, host);
         if (NavClick(mobile, "RailStream"))
         {
             CheckRateRowFollowsTextSize(mobile, host);
@@ -1604,6 +1770,7 @@ internal static partial class AvaloniaCapture
         // screen is captured after it.
         CheckOffscreenPlot(mobile);
         CheckDeviceLogsConnectGoesToLiveGraph(mobile);
+        CheckChannelsScanGoesToLiveGraph(mobile);
         CheckDeviceLogsFolderShows(mobile, host);
         CheckRecordingStoppedByCloseShowsOnReopen(mobile, host);
         // In its own window, with its own view-model: see ChannelSettingsInView.cs (#1022).
@@ -1661,13 +1828,13 @@ internal static partial class AvaloniaCapture
     // ---- Mobile: DEVICE LOGS with no device shows one way to connect, and it works (#819) ----
     //
     // With no device the pane showed an empty device picker, two buttons that did nothing, and an
-    // amber box with no way to connect. It now shows an empty state whose one button raises
-    // DeviceLogsMobileView.ConnectDeviceRequestedEvent, which MobileMainView handles by showing
-    // Live Graph, where the connect controls are. No unit test can see that: the event crosses
-    // two views and the shell, and the test project builds no controls. This check opens DEVICE
-    // LOGS in the real shell, checks what shows, presses the button, and checks that Live Graph is
-    // on screen. It saves no screen. Nothing is connected in this phase, so ConnectedDevices is
-    // empty; nothing here registers a device or starts discovery.
+    // amber box with no way to connect. It now shows the shared phone empty state (#1217), whose
+    // Scan for devices button raises MobileEmptyState.ScanRequestedEvent, which MobileMainView
+    // handles by showing Live Graph, where the connect controls are, and starting a scan. No unit
+    // test can see that: the event crosses two views and the shell, and the test project builds no
+    // controls. This check opens DEVICE LOGS in the real shell, checks what shows, presses the
+    // button, and checks that Live Graph is on screen and scans. It saves no screen. Nothing is
+    // connected in this phase, so ConnectedDevices is empty; the scan it starts is stopped at once.
     private static void CheckDeviceLogsConnectGoesToLiveGraph(MobileMainView mobile)
     {
         const string name = "devicelogs-no-device-connect";
@@ -1689,29 +1856,111 @@ internal static partial class AvaloniaCapture
 
         var logs = storage.FindControl<ContentControl>("DeviceLogsHost")?.Content
             as Daqifi.Avalonia.Views.Mobile.DeviceLogsMobileView;
-        var button = logs?.FindControl<Button>("ConnectDeviceButton");
         var picker = logs?.GetVisualDescendants().OfType<ComboBox>().FirstOrDefault();
-        if (logs is null || button is null || picker is null)
+        if (logs is null || picker is null)
         {
             _failed = true;
-            Console.WriteLine($"[FAIL] {name}: DEVICE LOGS has no view, no ConnectDeviceButton or no device picker");
+            Console.WriteLine($"[FAIL] {name}: DEVICE LOGS has no view or no device picker");
             return;
         }
-        if (!button.IsEffectivelyVisible || picker.IsEffectivelyVisible)
+        if (picker.IsEffectivelyVisible)
         {
             _failed = true;
-            Console.WriteLine($"[FAIL] {name}: with no device, Connect visible={button.IsEffectivelyVisible} " +
-                              $"(want True), device picker visible={picker.IsEffectivelyVisible} (want False)");
+            Console.WriteLine($"[FAIL] {name}: with no device, the device picker is visible");
+            return;
+        }
+        RequireEmptyStateScanGoesToLiveGraph(mobile, logs, name);
+    }
+
+    // ---- Mobile: Channels with no device has the same Scan for devices button (#1217) ----
+    //
+    // It had a dim "Scan for a device on the Live Graph tab" line and no button. The same check as
+    // DEVICE LOGS above, on the Channels tab. It saves no screen.
+    private static void CheckChannelsScanGoesToLiveGraph(MobileMainView mobile)
+    {
+        const string name = "channels-no-device-scan";
+        if (!NavClick(mobile, "NavChannels")) { return; }
+        if (mobile.FindControl<ContentControl>("SecondaryHost")?.Content is not Daqifi.Avalonia.Views.Mobile.ChannelsMobileView channels)
+        {
+            _failed = true;
+            Console.WriteLine($"[FAIL] {name}: no Channels pane");
+            return;
+        }
+        RequireEmptyStateScanGoesToLiveGraph(mobile, channels, name);
+    }
+
+    // The visible empty state in a pane must show its Scan for devices button, and a press of it must
+    // show Live Graph and start a scan. The scan is stopped again, so no later check sees it. The
+    // check stays offline (review of PR #1236): before the press it puts an OfflineWifiFinder in the
+    // shell's WiFi finder seam and no mDNS finder, so the scan opens no socket and sends nothing to
+    // the network, and it checks that the fake pass started and that the stop cancelled it.
+    private static void RequireEmptyStateScanGoesToLiveGraph(MobileMainView mobile, Control pane, string name)
+    {
+        var state = pane.GetVisualDescendants().OfType<Daqifi.Avalonia.Views.Mobile.MobileEmptyState>()
+            .FirstOrDefault(s => s.IsEffectivelyVisible);
+        var button = state?.FindControl<Button>("ScanButton");
+        if (button is not { IsEffectivelyVisible: true })
+        {
+            _failed = true;
+            Console.WriteLine($"[FAIL] {name}: with no device, no visible empty state with a Scan for devices button");
             return;
         }
 
-        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        Pump();
-        var stream = mobile.FindControl<Control>("StreamView");
-        var onStream = stream is { IsVisible: true } && mobile.FindControl<Control>("SecondaryHost") is { IsVisible: false };
-        if (!onStream) { _failed = true; }
-        Console.WriteLine($"[{(onStream ? "OK" : "FAIL")}]{(onStream ? "  " : "")} {name}: " +
-                          $"Connect a device {(onStream ? "shows" : "did not show")} Live Graph");
+        var shell = mobile.FindControl<MobileShellView>("StreamView");
+        var vm = shell?.DataContext as MobileShellViewModel;
+        if (vm is null || vm.IsScanning)
+        {
+            _failed = true;
+            Console.WriteLine($"[FAIL] {name}: no Live Graph view model, or it scans already");
+            return;
+        }
+
+        // Internal seams of the view model (fields, as the unit tests set them).
+        const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance;
+        var wifiSeam = typeof(MobileShellViewModel).GetField("CreateWifiFinder", flags)!;
+        var mdnsSeam = typeof(MobileShellViewModel).GetField("CreateMdnsFinder", flags)!;
+        var (wifi, mdns) = (wifiSeam.GetValue(vm), mdnsSeam.GetValue(vm));
+        var finder = new OfflineWifiFinder();
+        wifiSeam.SetValue(vm, (Func<WifiDeviceFinder>)(() => finder));
+        mdnsSeam.SetValue(vm, (Func<IDeviceFinder?>)(() => null));
+        try
+        {
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Pump();
+            var onStream = shell is { IsVisible: true } && mobile.FindControl<Control>("SecondaryHost") is { IsVisible: false };
+            var scanning = vm.IsScanning;
+            var started = finder.Started.Wait(TimeSpan.FromSeconds(5));
+            if (vm.IsScanning) { vm.ScanCommand.Execute(null); Pump(); }
+            var stopped = finder.Stopped.Wait(TimeSpan.FromSeconds(5));
+            var ok = onStream && scanning && started && stopped && !vm.IsScanning;
+            if (!ok) { _failed = true; }
+            Console.WriteLine($"[{(ok ? "OK" : "FAIL")}]{(ok ? "  " : "")} {name}: Scan for devices " +
+                              $"{(onStream ? "shows" : "did not show")} Live Graph and {(scanning ? "starts" : "did not start")} " +
+                              $"a scan (offline pass started={started}, stopped={stopped})");
+        }
+        finally
+        {
+            wifiSeam.SetValue(vm, wifi);
+            mdnsSeam.SetValue(vm, mdns);
+        }
+    }
+
+    /// <summary>
+    /// A WiFi finder that binds no socket and hears nothing: each pass waits until it is cancelled.
+    /// The unicast queries to recent devices also run in the pass, so none is sent.
+    /// </summary>
+    private sealed class OfflineWifiFinder : WifiDeviceFinder
+    {
+        public ManualResetEventSlim Started { get; } = new();
+        public ManualResetEventSlim Stopped { get; } = new();
+
+        protected override async Task<IReadOnlyList<IDeviceInfo>> RunPassAsync(CancellationToken cancellationToken)
+        {
+            Started.Set();
+            try { await Task.Delay(Timeout.Infinite, cancellationToken).ConfigureAwait(false); }
+            catch (OperationCanceledException) { Stopped.Set(); }
+            return [];
+        }
     }
 
     // ---- Mobile: the bucket folder of a log stays readable on a narrow phone (#1085) ----
@@ -1722,7 +1971,8 @@ internal static partial class AvaloniaCapture
     // A unit test cannot measure text, so this check poses a connected device with the two logs on
     // the real shell, at 384 x 800 and 360 x 740 and at 1.0x and 1.3x text. Each folder chip must
     // show its whole text, and every chip of its row must end before the Import button starts and
-    // on the screen. It saves no screen,
+    // on the screen. It also shows the busy text of an import, an Import all and a CSV export of a
+    // bucket log, with a six-digit count: all of it must show, inside the window. It saves no screen,
     // and it puts the view model, the text size and the window size back.
     private static void CheckDeviceLogsFolderShows(MobileMainView mobile, Window host)
     {
@@ -1794,12 +2044,45 @@ internal static partial class AvaloniaCapture
                                   $"{(clear ? $", {chips.Count} chips clear" : $", {chips.Count} chips, one under Import or off screen")}");
                     }
                     seen.Add(string.Create(CultureInfo.InvariantCulture, $"{width}x{height} {scale:0.0}x {string.Join(", ", parts)}"));
+
+                    // The busy text of a bucket log (review of PR #1189): one line of it was wider
+                    // than the phone, and the sample count, the only sign of progress, was cut. It
+                    // must wrap and show all of its text inside the window. The three messages of
+                    // import, Import all and CSV export, with a six-digit count.
+                    string[] messages =
+                    [
+                        $"Importing {file} (P001)... 145,360 samples",
+                        $"Importing {file} (P002) (12/78)... 145,360 samples",
+                        $"Exporting {file} (P001)... 145,360 samples",
+                    ];
+                    var busyParts = new List<string>();
+                    foreach (var message in messages)
+                    {
+                        logs.IsBusy = true;
+                        logs.BusyMessage = message;
+                        Pump();
+                        var busy = view.GetVisualDescendants().OfType<TextBlock>().FirstOrDefault(b =>
+                            b.IsEffectivelyVisible && AutomationProperties.GetAutomationId(b) == "DeviceLogsBusyMessage");
+                        var lines = busy?.TextLayout.TextLines ?? [];
+                        var allShown = busy is not null
+                            && lines.All(l => !l.HasCollapsed && l.Width <= busy.Bounds.Width + 1)
+                            && string.Concat(ShownText(busy).Where(c => !char.IsWhiteSpace(c)))
+                               == string.Concat(message.Where(c => !char.IsWhiteSpace(c)))
+                            && Bounds(busy) is var r && r.Left >= 0 && r.Right <= width && r.Bottom <= height;
+                        ok &= allShown;
+                        busyParts.Add($"{(allShown ? "whole" : "CUT")} in {lines.Count} line(s)");
+                    }
+                    logs.IsBusy = false;
+                    logs.BusyMessage = string.Empty;
+                    seen.Add(string.Create(CultureInfo.InvariantCulture, $"{width}x{height} {scale:0.0}x busy text {string.Join(", ", busyParts)}"));
                 }
             }
         }
         finally
         {
             Daqifi.Avalonia.Services.FontScale.ApplyToApplication(1.0);
+            logs.IsBusy = false;
+            logs.BusyMessage = string.Empty;
             logs.DeviceFiles = [];
             device.SetConnected(false);
             logs.SelectedDevice = null!;
@@ -1810,7 +2093,8 @@ internal static partial class AvaloniaCapture
 
         if (!ok) { _failed = true; }
         Console.WriteLine($"[{(ok ? "OK" : "FAIL")}]{(ok ? "  " : "")} {name}: {string.Join("; ", seen)} " +
-                          "(each folder chip must be whole, and every chip of its row must end before the Import button and on the screen)");
+                          "(each folder chip must be whole, every chip of its row must end before the Import button and on the screen, " +
+                          "and the busy text must show all its text inside the window)");
     }
 
     // ---- Mobile: closing the app while it records says so on the next open, on any tab (#1015) ----
@@ -2003,6 +2287,113 @@ internal static partial class AvaloniaCapture
         logs.ConnectedDevices.Remove(device);
         tabs[0].IsChecked = false;
         Set(vm, "SelectedIndex", 0);
+    }
+
+    // ---- Desktop: the Live Graph notice after REC off fits (#1224) ----
+    //
+    // Posed through the view model's own ShowRecordingOutcome (internal, so by reflection) with a
+    // save that is already done, so the text is the app's own. The run fails unless the notice
+    // reads that text and the whole notice is on screen, with its OPEN and close buttons, at
+    // 1440x900 and at the window's minimum size. (The desktop has no text scale: FontScale is the
+    // phone's.) Then OPEN, pressed after the user left Logged Data on its SD card tab, must show
+    // the ON THIS COMPUTER tab, and both tabs must still select by a click after it. It saves no
+    // screen: a new screen also needs the count in the workflow. It puts
+    // the notice, the tab and the window size back as it found them.
+    private static void CheckRecordingNoticeFits(Window? main)
+    {
+        const string name = "livegraph-recording-notice";
+        var show = typeof(DaqifiViewModel).GetMethod("ShowRecordingOutcome", BindingFlags.Instance | BindingFlags.NonPublic);
+        if (main?.DataContext is not DaqifiViewModel vm || show is null || MinimumWindowSize(main) is not { } minimum)
+        {
+            _failed = true;
+            Console.WriteLine($"[FAIL] {name}: no MainWindow DaqifiViewModel, ShowRecordingOutcome or minimum size");
+            return;
+        }
+
+        var cut = new List<string>();
+        try
+        {
+            Set(vm, "SelectedIndex", 0);
+            show.Invoke(vm, [new Daqifi.Desktop.Logger.LoggingSession(1, "Session 1"), Task.FromResult<long?>(3824)]);
+            Pump();
+            RequireRenderedText(main, name, "RecordingOutcomeText", "Session 1 saved: 3,824 samples.");
+
+            foreach (var (width, height) in new[] { DesktopSize, minimum })
+            {
+                Resize(main, width, height);
+                foreach (var id in new[] { "RecordingOutcomeNotice", "RecordingOutcomeText", "OpenRecordingOutcomeButton", "DismissRecordingOutcomeButton" })
+                {
+                    var part = main.GetVisualDescendants().OfType<Control>()
+                        .FirstOrDefault(c => c.Name == id || AutomationProperties.GetAutomationId(c) == id);
+                    var at = part?.TranslatePoint(default, main);
+                    var whole = part is not null && at is { } p && part.IsEffectivelyVisible
+                                && part.Bounds.Width > 0 && p.X >= -0.5 && p.Y >= -0.5
+                                && p.X + part.Bounds.Width <= main.Bounds.Width + 0.5
+                                && p.Y + part.Bounds.Height <= main.Bounds.Height + 0.5
+                                && part.Bounds.Height >= part.DesiredSize.Height - part.Margin.Top - part.Margin.Bottom - 0.5;
+                    if (!whole) { cut.Add($"{id} at {width}x{height}"); }
+                }
+            }
+
+            // OPEN from the SD card tab comes back to ON THIS COMPUTER, where the recording is
+            // (review of PR #1244), and the user can still switch tabs after it.
+            // The Logged Data pane is in the visual tree only while its tab is selected, so the
+            // radio buttons are found again after each tab change.
+            RadioButton? Tab(string id) => main.GetVisualDescendants().OfType<RadioButton>()
+                .FirstOrDefault(r => AutomationProperties.GetAutomationId(r) == id);
+            Set(vm, "SelectedIndex", 1);
+            Pump();
+            if (Tab(DeviceLogsTabId) is not { } sdBefore)
+            {
+                cut.Add("DeviceLogsTab not found");
+            }
+            else
+            {
+                sdBefore.IsChecked = true;
+                Pump();
+                Set(vm, "SelectedIndex", 0);
+                Pump();
+                vm.OpenRecordingOutcomeCommand.Execute(null);
+                Pump();
+                if (Tab("AppLogsTab") is not { } computer || Tab(DeviceLogsTabId) is not { } sd)
+                {
+                    cut.Add($"after OPEN, tab {vm.SelectedIndex} shows no AppLogsTab or DeviceLogsTab");
+                }
+                else
+                {
+                    if (vm.SelectedIndex != 1 || computer.IsChecked != true || sd.IsChecked == true)
+                    {
+                        cut.Add($"OPEN from the SD card tab: tab {vm.SelectedIndex}, computer {computer.IsChecked}, SD card {sd.IsChecked}");
+                    }
+
+                    sd.IsChecked = true;
+                    Pump();
+                    if (vm.IsComputerLogsTabSelected || computer.IsChecked == true)
+                    {
+                        cut.Add("the SD card tab does not select after OPEN");
+                    }
+
+                    computer.IsChecked = true;
+                    Pump();
+                    if (!vm.IsComputerLogsTabSelected || sd.IsChecked == true)
+                    {
+                        cut.Add("the computer tab does not select after OPEN");
+                    }
+                }
+            }
+        }
+        finally
+        {
+            vm.DismissRecordingOutcomeCommand.Execute(null);
+            Set(vm, "SelectedIndex", 0);
+            Resize(main, DesktopSize.Width, DesktopSize.Height);
+            Pump();
+        }
+
+        if (cut.Count > 0) { _failed = true; }
+        Console.WriteLine(cut.Count == 0
+            ? $"[OK]   {name}: the whole notice, OPEN and close at {DesktopSize.Width}x{DesktopSize.Height} and {minimum.Width}x{minimum.Height}; OPEN from the SD card tab shows ON THIS COMPUTER"
+            : $"[FAIL] {name}: {string.Join(", ", cut)}");
     }
 
     // LoggedDataPanePrototype.axaml's DEVICE LOGS pivot.
@@ -2368,7 +2759,7 @@ internal static partial class AvaloniaCapture
                 return new FirmwareDialog { DataContext = vm };
             },
             Inspect = w => RequireRenderedText(
-                w, "dialog-firmware-uploading", "FirmwareCancelUpload", "Cancel Upload"),
+                w, "dialog-firmware-uploading", "FirmwareCancelUpload", "Cancel upload"),
         };
 
         // The same dialog after the user tried to close it mid-upload (issue #539). A close used to
