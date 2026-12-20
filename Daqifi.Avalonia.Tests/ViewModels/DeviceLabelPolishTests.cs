@@ -77,7 +77,7 @@ public class DeviceLabelPolishTests
             new(3, "Session 3") { SessionStart = start.AddMinutes(10) },
         ];
 
-        var shown = LoggedSessionsMobileViewModel.SortNewestFirst(stored).Select(s => s.Name);
+        var shown = LoggingSessionListViewModel.SortNewestFirst(stored).Select(s => s.Name);
 
         Assert.Equal(["Session 3", "Session 2", "Session 1", "SD Import - old log"], shown);
     }

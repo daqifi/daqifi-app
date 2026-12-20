@@ -318,12 +318,19 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     private IReadOnlyList<LoggingSession>? _sessionSearchMatches;
 
     /// <summary>
-    /// What the session list shows: <see cref="LoggingSessions"/> itself while the search box is
-    /// blank, so the list is the same live collection as before there was a search; otherwise the
-    /// sessions that match (<see cref="LoggingSessionListViewModel.FilterSessions"/>).
+    /// <see cref="LoggingSessions"/> newest first, as the phone lists them (#1225). One live
+    /// collection that <see cref="RefreshSessionSearch"/> keeps in step one session at a time, so a
+    /// new recording goes in at the top while the selection and the scroll position stay.
+    /// </summary>
+    private readonly ObservableCollection<LoggingSession> _newestFirstSessions = [];
+
+    /// <summary>
+    /// What the session list shows: all the sessions newest first while the search box is blank,
+    /// always the same live collection; otherwise the sessions that match
+    /// (<see cref="LoggingSessionListViewModel.FilterSessions"/>), in the same order.
     /// </summary>
     public IEnumerable<LoggingSession> VisibleLoggingSessions =>
-        (IEnumerable<LoggingSession>?)_sessionSearchMatches ?? LoggingSessions;
+        (IEnumerable<LoggingSession>?)_sessionSearchMatches ?? _newestFirstSessions;
 
     /// <summary>True when there are sessions but none matches the search, so the list shows
     /// <see cref="SessionSearchNoMatchText"/> instead of an empty space.</summary>
@@ -350,9 +357,10 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
     private void RefreshSessionSearch()
     {
+        LoggingSessionListViewModel.ShowNewestFirst(_newestFirstSessions, LoggingSessions);
         _sessionSearchMatches = string.IsNullOrWhiteSpace(SessionSearchText)
             ? null
-            : LoggingSessionListViewModel.FilterSessions(LoggingSessions, SessionSearchText);
+            : LoggingSessionListViewModel.FilterSessions(_newestFirstSessions, SessionSearchText);
         OnPropertyChanged(nameof(VisibleLoggingSessions));
         OnPropertyChanged(nameof(HasNoSessionSearchMatches));
         OnPropertyChanged(nameof(SessionSearchNoMatchText));
@@ -1735,6 +1743,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                 }
             }
         }
+
+        // The sessions already loaded; each later change refreshes the list (NotifyLoggingSessionsChanged).
+        RefreshSessionSearch();
     }
 
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.TryGetLoggingManager

@@ -98,11 +98,14 @@ internal static partial class HeadlessBench
         var reusedOk = true;
 
         // Step 3: delete "Old two" with its row's DELETE. The control: the confirmation names it.
-        var first = ClickRowDelete(main, shell, 2);
+        // Each row is found by where the list puts its session, not by a fixed position: the list
+        // is newest first (#1225), so "Old two" is the top row.
+        var oldTwoRow = RowOf(shell, oldTwo);
+        var first = ClickRowDelete(main, shell, oldTwoRow);
         var firstDeleted = first.Confirmation == $"Are you sure you want to delete {oldTwo.Name}?"
                            && first.Finished && ListIs(shell, oldZero, oldOne) && StoredSessionIds().SequenceEqual([0, 1]);
         reusedOk &= firstDeleted;
-        evidence.Add($"row 3 DELETE asked '{first.Confirmation}', list after: {ListedSessions(shell)}, " +
+        evidence.Add($"row {oldTwoRow + 1} DELETE asked '{first.Confirmation}', list after: {ListedSessions(shell)}, " +
                      $"database IDs: [{string.Join(", ", StoredSessionIds())}]");
 
         // A delete removes the samples later, on a background thread (#1138), and the next session
@@ -121,12 +124,14 @@ internal static partial class HeadlessBench
             : $"imported '{reused.Name}' with {reused.SampleCount} samples got ID {reused.ID} " +
               $"(the deleted session's ID={gotSameId})");
 
-        // Step 5: the third row.
-        var row = ReadRow(main, 2);
+        // Step 5: the row the list gives the new session. Its container must show the new session,
+        // not the deleted one that had the same ID (#680).
+        var reusedRow = RowOf(shell, reused);
+        var row = ReadRow(main, reusedRow);
         var rowOk = reused is not null && row.Name == reused.Name && ReferenceEquals(row.DeleteParameter, reused)
                     && ReferenceEquals(row.Item, reused);
         reusedOk &= rowOk;
-        evidence.Add($"row 3 holds '{(row.Item as LoggingSession)?.Name}', shows '{row.Name}' [{row.Texts}], " +
+        evidence.Add($"row {reusedRow + 1} holds '{(row.Item as LoggingSession)?.Name}', shows '{row.Name}' [{row.Texts}], " +
                      $"its DELETE parameter is '{(row.DeleteParameter as LoggingSession)?.Name}' " +
                      $"(the listed session={ReferenceEquals(row.DeleteParameter, reused)})");
         var reusedShot = Capture(main, "t1-reuse-row");
@@ -134,13 +139,13 @@ internal static partial class HeadlessBench
         // Steps 6 and 7: that row's DELETE names the session it deletes, and deletes only that one.
         if (reused is not null)
         {
-            var second = ClickRowDelete(main, shell, 2);
+            var second = ClickRowDelete(main, shell, reusedRow);
             var secondOk = second.Confirmation == $"Are you sure you want to delete {reused.Name}?"
                            && second.Finished && ListIs(shell, oldZero, oldOne)
                            && StoredSessionIds().SequenceEqual([0, 1])
                            && StoredSampleCount(0) == ReuseSeedSamples && StoredSampleCount(1) == ReuseSeedSamples;
             reusedOk &= secondOk;
-            evidence.Add($"row 3 DELETE asked '{second.Confirmation}', list after: {ListedSessions(shell)}, " +
+            evidence.Add($"row {reusedRow + 1} DELETE asked '{second.Confirmation}', list after: {ListedSessions(shell)}, " +
                          $"database IDs: [{string.Join(", ", StoredSessionIds())}] with " +
                          $"{StoredSampleCount(0)} and {StoredSampleCount(1)} samples in IDs 0 and 1");
         }
@@ -165,9 +170,9 @@ internal static partial class HeadlessBench
         allOk &= restarted;
         allEvidence.Add($"three imports got IDs [{string.Join(", ", ids)}] (start again at 0={restarted})");
 
-        for (var index = 0; index < imported.Length; index++)
+        foreach (var session in imported)
         {
-            var session = imported[index];
+            var index = RowOf(shell, session);
             var shown = ReadRow(main, index);
             var shownOk = session is not null && shown.Name == session.Name
                           && ReferenceEquals(shown.Item, session) && ReferenceEquals(shown.DeleteParameter, session);
@@ -178,10 +183,11 @@ internal static partial class HeadlessBench
 
         Step(1, "LOGGED-DEL", "after-all", allOk, string.Join("; ", allEvidence), Capture(main, "t1-reuse-after-all"));
 
-        // ---- replaced: the confirmation of row 3 stays open while another writer replaces it.
+        // ---- replaced: the confirmation of new_gamma's row stays open while another writer replaces it.
         var gamma = imported.Length == 3 ? imported[2] : null;
+        var gammaRow = RowOf(shell, gamma);
         LoggingSession? replacement = null;
-        var replaced = ClickRowDelete(main, shell, 2, whileConfirmOpen: () =>
+        var replaced = ClickRowDelete(main, shell, gammaRow, whileConfirmOpen: () =>
         {
             ExecuteSql($"DELETE FROM Samples WHERE LoggingSessionID = {gamma?.ID}; " +
                        $"DELETE FROM SessionDeviceMetadata WHERE LoggingSessionID = {gamma?.ID}; " +
@@ -189,7 +195,10 @@ internal static partial class HeadlessBench
             replacement = ImportLog(shell, logs, "independent_writer", addToList: false);
         });
         PumpFor(TimeSpan.FromMilliseconds(300));
-        var after = ReadRow(main, 2);
+        // The list reloads what is stored, so the replacement is listed as a new object: found by ID.
+        var replacementRow = replacement is null ? -1
+            : shell.VisibleLoggingSessions.ToList().FindIndex(s => s.ID == replacement.ID);
+        var after = ReadRow(main, replacementRow);
         var sameId = replacement is not null && gamma is not null && replacement.ID == gamma.ID;
         var survived = replacement is not null && StoredSessionIds().Contains(replacement.ID)
                        && StoredSampleCount(replacement.ID) == ReuseImportSamples;
@@ -197,11 +206,11 @@ internal static partial class HeadlessBench
         var shownNow = replacement is not null && after.Name == replacement.Name
                        && (after.Item as LoggingSession)?.ID == replacement.ID;
         Step(1, "LOGGED-DEL", "replaced", gamma is not null && sameId && replaced.Finished && survived && told && shownNow,
-             $"row 3 DELETE asked '{replaced.Confirmation}'; while it was open, another writer replaced ID {gamma?.ID} with " +
+             $"row {gammaRow + 1} DELETE asked '{replaced.Confirmation}'; while it was open, another writer replaced ID {gamma?.ID} with " +
              $"'{replacement?.Name}' (ID {replacement?.ID}, the same ID={sameId}); after DELETE: the dialog said " +
              $"'{replaced.Dialog}', the database holds IDs [{string.Join(", ", StoredSessionIds())}] with " +
              $"{(replacement is null ? 0 : StoredSampleCount(replacement.ID))} samples in ID {replacement?.ID}, " +
-             $"row 3 shows '{after.Name}' [{after.Texts}]",
+             $"row {replacementRow + 1} shows '{after.Name}' [{after.Texts}]",
              Capture(main, "t1-reuse-replaced"));
     }
 
@@ -268,6 +277,12 @@ internal static partial class HeadlessBench
         }, ReuseStepTimeout);
         return new RowDelete(asked, finished, dialogText);
     }
+
+    /// <summary>The row index the session list gives <paramref name="session"/>, or -1 when it does not
+    /// list it. The ReadRow and ClickRowDelete checks then prove that the container at that index
+    /// holds, shows and deletes that session.</summary>
+    private static int RowOf(DaqifiViewModel shell, LoggingSession? session) =>
+        session is null ? -1 : shell.VisibleLoggingSessions.ToList().FindIndex(s => ReferenceEquals(s, session));
 
     private static ListBox? SessionList(Window main) =>
         main.GetVisualDescendants().OfType<ListBox>().FirstOrDefault(l => l.Name == "SessionList");
