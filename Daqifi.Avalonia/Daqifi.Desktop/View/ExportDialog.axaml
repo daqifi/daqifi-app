@@ -40,7 +40,7 @@
         <Grid IsVisible="{Binding IsConfiguring}" RowDefinitions="Auto,Auto,Auto,*,Auto">
 
             <!-- Export Location -->
-            <HeaderedContentControl Grid.Row="0" Header="Export Location" Theme="{StaticResource DarkGroupBox}">
+            <HeaderedContentControl Grid.Row="0" Header="Export location" Theme="{StaticResource DarkGroupBox}">
                 <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto">
                     <TextBox Grid.Column="0" HorizontalAlignment="Stretch" Text="{Binding ExportFilePath, Mode=TwoWay}"/>
                     <Button Grid.Column="1" Content="Browse" Command="{Binding BrowseCommand}" Margin="8,0,0,0" Theme="{StaticResource DarkSecondaryButton}"/>
@@ -51,10 +51,10 @@
             </HeaderedContentControl>
 
             <!-- Export Type -->
-            <HeaderedContentControl Grid.Row="1" Header="Export Type" Theme="{StaticResource DarkGroupBox}">
+            <HeaderedContentControl Grid.Row="1" Header="Export type" Theme="{StaticResource DarkGroupBox}">
                 <Grid ColumnDefinitions="Auto,Auto" RowDefinitions="Auto,Auto,Auto">
-                    <RadioButton Grid.Column="0" Grid.Row="0" Content="All Samples" IsChecked="{Binding ExportAllSelected}" Margin="0,0,0,8"/>
-                    <RadioButton Grid.Column="0" Grid.Row="1" Content="Average Every &quot;N&quot; Samples" IsChecked="{Binding ExportAverageSelected}" VerticalAlignment="Center"/>
+                    <RadioButton Grid.Column="0" Grid.Row="0" Content="All samples" IsChecked="{Binding ExportAllSelected}" Margin="0,0,0,8"/>
+                    <RadioButton Grid.Column="0" Grid.Row="1" Content="Average every &quot;N&quot; samples" IsChecked="{Binding ExportAverageSelected}" VerticalAlignment="Center"/>
                     <!--
                         Bound to the raw TEXT, not to an int. Against an int, an empty or
                         non-numeric box could not update the property at all: the conversion failed
@@ -81,10 +81,10 @@
             </HeaderedContentControl>
 
             <!-- Timestamp Format -->
-            <HeaderedContentControl Grid.Row="2" Header="Timestamp Format" Theme="{StaticResource DarkGroupBox}">
+            <HeaderedContentControl Grid.Row="2" Header="Timestamp format" Theme="{StaticResource DarkGroupBox}">
                 <StackPanel Orientation="Horizontal">
-                    <RadioButton Content="Absolute Time" IsChecked="True"/>
-                    <RadioButton Content="Relative Time" IsChecked="{Binding ExportRelativeTime}" Margin="24,0,0,0"/>
+                    <RadioButton Content="Absolute time" IsChecked="True"/>
+                    <RadioButton Content="Relative time" IsChecked="{Binding ExportRelativeTime}" Margin="24,0,0,0"/>
                 </StackPanel>
             </HeaderedContentControl>
 
@@ -125,10 +125,10 @@
             <TextBlock Text="{Binding ExportFilePath}" FontSize="11" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap"
                        Foreground="{StaticResource TextSecondary}" Margin="0,0,0,22"/>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-                <Button Content="Open Folder" Command="{Binding OpenExportLocationCommand}" Width="120" Height="32" Margin="0,0,10,0"
+                <Button Content="Open folder" Command="{Binding OpenExportLocationCommand}" Width="120" Height="32" Margin="0,0,10,0"
                         Theme="{StaticResource DarkSecondaryButton}"
                         IsVisible="{Binding ExportSucceeded}"/>
-                <Button Content="Try Again" Command="{Binding RetryExportCommand}" Width="120" Height="32" Margin="0,0,10,0"
+                <Button Content="Try again" Command="{Binding RetryExportCommand}" Width="120" Height="32" Margin="0,0,10,0"
                         Theme="{StaticResource DarkSecondaryButton}"
                         IsVisible="{Binding !ExportSucceeded}"/>
                 <Button Content="Done" Click="btnDone_Click" Width="120" Height="32" Theme="{StaticResource DarkPrimaryButton}"/>

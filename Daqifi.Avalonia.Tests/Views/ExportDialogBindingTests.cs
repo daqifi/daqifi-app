@@ -156,8 +156,8 @@ public class ExportDialogBindingTests
     /// </para>
     /// </summary>
     [Theory]
-    [InlineData("Open Folder", false)]
-    [InlineData("Try Again", true)]
+    [InlineData("Open folder", false)]
+    [InlineData("Try again", true)]
     public void The_result_buttons_follow_the_result(string content, bool shownOnFailure)
     {
         var button = Root().Descendants()
