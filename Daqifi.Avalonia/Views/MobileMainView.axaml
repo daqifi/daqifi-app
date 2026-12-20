@@ -154,6 +154,16 @@
       <Setter Property="FontSize" Value="{DynamicResource FontSizeSmall}" />
       <Setter Property="Margin" Value="0,6,0,0" />
     </Style>
+    <!-- On a short landscape phone at a large system font the four tabs are taller than the rail:
+         at 1.3x text on the Galaxy A16, Profiles was below its bottom edge (#1232). The code-behind
+         sets "compact" then (MobileMainView.CompactsRail). Only the space around the icon and the
+         label gets smaller; the text keeps the user's size, and each tab is still taller than 48 px. -->
+    <Style Selector="Border#SideNav.compact Button.rail /template/ ContentPresenter">
+      <Setter Property="Margin" Value="0,8" />
+    </Style>
+    <Style Selector="Border#SideNav.compact Button.rail TextBlock.railLabel">
+      <Setter Property="Margin" Value="0,2,0,0" />
+    </Style>
 
     <!-- A link row in the Settings drawer's ABOUT section (#1004): the label on the left, an
          icon on the right that says where the tap goes (out to the browser, or on to a page).
@@ -244,14 +254,15 @@
     <Border x:Name="SideNav" Grid.Column="0" Grid.Row="1" Grid.RowSpan="2" IsVisible="False"
             Background="{DynamicResource Surface}"
             BorderBrush="{DynamicResource BorderDim}" BorderThickness="0,0,1,0">
-      <!-- Scrolls when the four items are taller than the screen: at a 1.3 font size the
-           wrapped "Logged Data" pushed "Profiles" below a 384 dp landscape screen (#865). -->
-      <ScrollViewer x:Name="RailScroll" VerticalScrollBarVisibility="Auto">
+      <!-- Still scrolls if the tabs are taller than a screen even when compact. The scroll bar is
+           hidden: it was drawn over the labels of the 88 px rail (#1232), and a touch drag
+           scrolls without it. -->
+      <ScrollViewer x:Name="RailScroll" VerticalScrollBarVisibility="Hidden">
       <StackPanel>
         <Button x:Name="RailStream" Classes="rail" Click="OnStream" AutomationProperties.Name="Live Graph">
           <StackPanel>
             <i:Icon Value="mdi-chart-timeline-variant" FontSize="24" HorizontalAlignment="Center" />
-            <TextBlock Classes="railLabel" Text="Live Graph" />
+            <TextBlock x:Name="RailStreamLabel" Classes="railLabel" Text="Live Graph" />
           </StackPanel>
         </Button>
         <Button x:Name="RailStorage" Classes="rail" Click="OnStorage" AutomationProperties.Name="Logged Data">

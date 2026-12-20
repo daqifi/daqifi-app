@@ -66,7 +66,10 @@ public class MainApplication : AvaloniaAndroidApplication<App>
         // The export writer's non-replacing create for a picked Storage Access Framework folder
         // (review of PR #603). Read only when an export creates its file, so the position here is
         // not load-bearing; it sits with the other registrations. Keeps only ApplicationContext.
-        ExclusiveFileCreator.Current = new ContentExclusiveFileCreator(this);
+        var contentFiles = new ContentExclusiveFileCreator(this);
+        ExclusiveFileCreator.Current = contentFiles;
+        // The folder name the Export all message shows (#1234), read through the same document URI.
+        FolderDisplayName.Resolver = contentFiles.TryGetFolderName;
         // The share sheet for a logged session (#1019). Before base.OnCreate() for the reason the USB
         // connector is: the Share buttons' visibility is read when the Logged Data view binds.
         // Keeps only ApplicationContext.
