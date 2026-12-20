@@ -1,4 +1,6 @@
 using System;
+using System.Threading;
+using System.Threading.Tasks;
 using Daqifi.Avalonia.Services;
 using Daqifi.Avalonia.Views.Mobile;
 using Xunit;
@@ -18,47 +20,77 @@ public class FolderDisplayNameTests
     [Theory]
     [InlineData("file:///Users/me/Documents/", "Documents")] // desktop
     [InlineData("file:///var/mobile/Containers/Data/Application/A/Documents/DAQiFi/", "DAQiFi")] // iOS
-    public void A_folder_with_a_file_path_keeps_its_name(string path, string name) =>
-        Assert.Equal(name, FolderDisplayName.Of(new Uri(path), name));
+    public async Task A_folder_with_a_file_path_keeps_its_name(string path, string name) =>
+        Assert.Equal(name, await FolderDisplayName.OfAsync(new Uri(path), () => name));
 
-    [Theory]
-    [InlineData("primary:qa20261220exp")]
-    [InlineData("1A2B-3C4D:Exports")]
-    public void A_content_folder_never_shows_the_name_avalonia_gives(string documentId)
+    [Fact]
+    public async Task A_name_that_throws_gives_no_name_and_no_exception() =>
+        Assert.Null(await FolderDisplayName.OfAsync(new Uri("file:///Users/me/Documents/"),
+            () => throw new InvalidOperationException("provider gone")));
+
+    [Fact]
+    public async Task A_content_folder_never_reads_or_shows_the_name_avalonia_gives()
     {
-        var before = FolderDisplayName.Resolver;
-        try
-        {
-            FolderDisplayName.Resolver = null;
-            Assert.Null(FolderDisplayName.Of(PickedTree, documentId));
-
-            FolderDisplayName.Resolver = _ => null;
-            Assert.Null(FolderDisplayName.Of(PickedTree, documentId));
-
-            FolderDisplayName.Resolver = _ => " ";
-            Assert.Null(FolderDisplayName.Of(PickedTree, documentId));
-        }
-        finally
-        {
-            FolderDisplayName.Resolver = before;
-        }
+        await WithResolver(null, async () =>
+            Assert.Null(await FolderDisplayName.OfAsync(PickedTree, NameMustNotBeRead)));
+        await WithResolver(_ => null, async () =>
+            Assert.Null(await FolderDisplayName.OfAsync(PickedTree, NameMustNotBeRead)));
+        await WithResolver(_ => " ", async () =>
+            Assert.Null(await FolderDisplayName.OfAsync(PickedTree, NameMustNotBeRead)));
+        await WithResolver(_ => throw new InvalidOperationException("SecurityException"), async () =>
+            Assert.Null(await FolderDisplayName.OfAsync(PickedTree, NameMustNotBeRead)));
+        Assert.Equal(0, _nameReads);
     }
 
     [Fact]
-    public void A_content_folder_shows_the_name_its_provider_gives()
+    public async Task A_content_folder_shows_the_name_its_provider_gives()
+    {
+        await WithResolver(path => path == PickedTree ? "qa20261220exp" : null, async () =>
+            Assert.Equal("qa20261220exp", await FolderDisplayName.OfAsync(PickedTree, NameMustNotBeRead)));
+        Assert.Equal(0, _nameReads);
+    }
+
+    /// <summary>Review of PR #1243: the provider query blocks, so it must not run on the caller's
+    /// (UI) thread, and a provider that does not answer must not hold the export's busy state.</summary>
+    [Fact]
+    public async Task A_slow_provider_does_not_block_the_caller_and_times_out()
+    {
+        var release = new ManualResetEventSlim();
+        var caller = Environment.CurrentManagedThreadId;
+        var queriedOn = 0;
+        await WithResolver(_ =>
+        {
+            queriedOn = Environment.CurrentManagedThreadId;
+            release.Wait(TimeSpan.FromSeconds(30));
+            return "late";
+        }, async () =>
+        {
+            var lookup = FolderDisplayName.OfAsync(PickedTree, NameMustNotBeRead, TimeSpan.FromMilliseconds(200));
+            Assert.False(lookup.IsCompleted);
+            Assert.Null(await lookup);
+            Assert.NotEqual(caller, queriedOn);
+        });
+        Assert.Equal(0, _nameReads);
+        release.Set();
+    }
+
+    /// <summary>Counts reads of the Avalonia name, which for a content:// folder is a provider query
+    /// on the calling thread that can throw or give a document ID.</summary>
+    private int _nameReads;
+
+    private string NameMustNotBeRead()
+    {
+        _nameReads++;
+        throw new InvalidOperationException("Name of a content:// folder must not be read");
+    }
+
+    private static async Task WithResolver(Func<Uri, string?>? resolver, Func<Task> body)
     {
         var before = FolderDisplayName.Resolver;
         try
         {
-            Uri? asked = null;
-            FolderDisplayName.Resolver = path =>
-            {
-                asked = path;
-                return "qa20261220exp";
-            };
-
-            Assert.Equal("qa20261220exp", FolderDisplayName.Of(PickedTree, "primary:qa20261220exp"));
-            Assert.Equal(PickedTree, asked);
+            FolderDisplayName.Resolver = resolver;
+            await body();
         }
         finally
         {

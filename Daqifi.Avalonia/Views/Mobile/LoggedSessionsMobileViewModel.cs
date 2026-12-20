@@ -469,7 +469,9 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
                         if (name is not null) { written.Add(name); }
                     }
 
-                    StatusMessage = ExportAllStatus(written, toExport.Length, FolderDisplayName.Of(folder.Path, folder.Name));
+                    // Off the UI thread for a content:// folder, and never throws (#1234, review of PR #1243).
+                    var folderName = await FolderDisplayName.OfAsync(folder.Path, () => folder.Name);
+                    StatusMessage = ExportAllStatus(written, toExport.Length, folderName);
                 }
             }
         }
