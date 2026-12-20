@@ -3,6 +3,7 @@
              xmlns:oxy="http://oxyplot.org/avalonia"
              xmlns:i="https://github.com/projektanker/icons.avalonia"
              xmlns:vm="using:Daqifi.Desktop.ViewModels"
+             xmlns:conv="using:Daqifi.Desktop.Converters"
              xmlns:oxycore="using:OxyPlot"
              xmlns:views="using:Daqifi.Avalonia.Views"
              x:DataType="vm:DaqifiViewModel"
@@ -818,7 +819,7 @@
                                        Foreground="{DynamicResource TextTertiary}"
                                        VerticalAlignment="Center"
                                        Margin="0,1,5,0"/>
-                            <TextBlock Text="{Binding SelectedSdCardLogFormat}"
+                            <TextBlock Text="{Binding SelectedSdCardLogFormat, Converter={x:Static conv:SdCardLogFormatConverters.DisplayName}}"
                                        FontFamily="{DynamicResource MonoFontFamily}"
                                        FontSize="11"
                                        Foreground="{DynamicResource TextSecondary}"

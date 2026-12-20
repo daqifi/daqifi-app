@@ -4,6 +4,7 @@
              xmlns:device="using:Daqifi.Desktop.Device"
              xmlns:networkDataModel="using:Daqifi.Core.Device.Network"
              xmlns:sdCard="using:Daqifi.Core.Device.SdCard"
+             xmlns:conv="using:Daqifi.Desktop.Converters"
              xmlns:i="https://github.com/projektanker/icons.avalonia"
              xmlns:ia="using:Avalonia.Xaml.Interactivity"
              xmlns:iac="using:Avalonia.Xaml.Interactions.Core"
@@ -788,6 +789,12 @@
                                 <ComboBox AutomationProperties.Name="Data format" Theme="{StaticResource DrawerComboBox}"
                                           AutomationProperties.AutomationId="SdCardFormatSelector"
                                           SelectedItem="{Binding Shell.SelectedSdCardLogFormat, Mode=TwoWay}">
+                                    <!-- User names, not the Core enum names (issue #1226). -->
+                                    <ComboBox.ItemTemplate>
+                                        <DataTemplate x:DataType="sdCard:SdCardLogFormat">
+                                            <TextBlock Text="{Binding Converter={x:Static conv:SdCardLogFormatConverters.ChoiceLabel}}"/>
+                                        </DataTemplate>
+                                    </ComboBox.ItemTemplate>
                                     <sdCard:SdCardLogFormat>Protobuf</sdCard:SdCardLogFormat>
                                     <sdCard:SdCardLogFormat>Json</sdCard:SdCardLogFormat>
                                     <sdCard:SdCardLogFormat>Csv</sdCard:SdCardLogFormat>

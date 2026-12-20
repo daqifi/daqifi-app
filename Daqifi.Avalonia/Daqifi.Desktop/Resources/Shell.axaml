@@ -1,7 +1,8 @@
 <ResourceDictionary xmlns="https://github.com/avaloniaui"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                     xmlns:i="https://github.com/projektanker/icons.avalonia"
-                    xmlns:flyouts="using:Daqifi.Desktop.View.Flyouts">
+                    xmlns:flyouts="using:Daqifi.Desktop.View.Flyouts"
+                    xmlns:converters="using:Daqifi.Desktop.Converters">
     <!--
         Keyed control themes — opt-in, safe to merge app-wide.
     -->
@@ -92,6 +93,14 @@
         </Setter>
     </ControlTheme>
 
+    <!-- Text case rule (#1216). Button labels and section labels are in CAPITALS, on the
+         desktop and on the phone. The pill themes below, and the dialog buttons and the group
+         box header in DarkDialog.axaml, pass their content through UpperCaseConverter. So a
+         view keeps a label in sentence case ("Export all") and the screen shows "EXPORT ALL".
+         A screen reader reads the button's name from its Content, so it gets the sentence-case
+         words. The converter passes content that is not a string (an icon and a TextBlock)
+         through unchanged; a TextBlock inside a button is written in capitals. A button with
+         no such theme is written in capitals too. ButtonLabelCaseTests holds the rule. -->
     <!-- Pill buttons — promoted from the prototype views so desktop + mobile share
          one definition. Ghost (outline) / Accent (filled) / Danger (red). -->
     <ControlTheme x:Key="PillButton" TargetType="Button">
@@ -111,7 +120,7 @@
                         CornerRadius="16"
                         Padding="{TemplateBinding Padding}">
                     <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
-                                      Content="{TemplateBinding Content}"/>
+                                      Content="{TemplateBinding Content, Converter={x:Static converters:UpperCaseConverter.Instance}}"/>
                 </Border>
             </ControlTemplate>
         </Setter>

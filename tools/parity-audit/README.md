@@ -564,6 +564,22 @@ captures once and verifies against the one for the current host, failing on a ch
 screen, a missing one, and one the baseline does not list (`shasum -c` only checks the
 names it was given, so the extra-file direction is checked separately).
 
+`desktop-9-summary-flyout` and `desktop-min-9-summary-flyout` were re-recorded 2026-12-20 (macOS,
+Apple silicon, .NET SDK 10.0.303) for #1226. The Log Summary setting reads `Refresh Every (messages)`,
+not `Refresh Every (msgs)`. The hashes were captured on the tree merged with `main` at `0c568e16`
+(with #1215 and #1216). Three local `--determinism` runs agreed on all forty-one screens, and the hashes are
+from run 1. The other thirty-nine hashes matched `main`'s manifest.
+
+Seventeen screens were re-recorded 2026-12-20 (macOS, Apple silicon, .NET SDK 10.0.303) for #1216,
+on the tree merged with #1215 below: every button and section label is now in capitals.
+`desktop-8/9` and `desktop-min-8/9` (Plot Settings rows, Log Summary RESET), the five
+`dialog-connect-*` screens (the dialog's own `AccentPillButton` now shows CONNECT), the four
+`dialog-export-*` and `dialog-firmware-*` screens, and `mobile-portrait/landscape-1-stream` and
+`-3-storage`. Three local `--determinism` runs agreed on all forty-one screens; the hashes are from
+run 1. Before the merge, the PR's own CI `--determinism` artifact (five runs) gave the same set of
+changed screens against the pre-#1215 manifest. The other twenty-four hashes did not move, which
+shows that the desktop panes whose labels were already in capitals draw exactly as before.
+
 Thirty-seven screens were re-recorded 2026-12-20 (macOS, Apple silicon, .NET SDK 10.0.303) for
 #1215. The TextTertiary token is `#888C94` now (it was `#5A5E66`), so every empty-state title, hint
 and description line is brighter. Every label on an Accent fill is the dark OnAccent token now, not
