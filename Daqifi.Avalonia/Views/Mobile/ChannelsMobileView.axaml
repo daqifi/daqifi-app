@@ -556,7 +556,7 @@
                          Foreground="{DynamicResource StatusAmber}"
                          Text="{Binding InputModeHint}" />
               <TextBlock Classes="caption"
-                         Text="Pin numbers are firmware DIO indices — the numbering SCPI and streamed data use. Board terminal labels may differ." />
+                         Text="The app numbers pins from 0. If the board labels start at 1, DIO0 is the terminal labeled DIO 1." />
             </StackPanel>
           </StackPanel>
 

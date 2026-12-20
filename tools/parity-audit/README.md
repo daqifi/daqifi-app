@@ -564,6 +564,11 @@ captures once and verifies against the one for the current host, failing on a ch
 screen, a missing one, and one the baseline does not list (`shasum -c` only checks the
 names it was given, so the extra-file direction is checked separately).
 
+`desktop-9-summary-flyout` and `desktop-min-9-summary-flyout` were re-recorded 2026-12-20 (macOS,
+Apple silicon, .NET SDK 10.0.303) for #1226. The Log Summary setting reads `Refresh Every (messages)`,
+not `Refresh Every (msgs)`. Three local `--determinism` runs agreed on all forty-one screens, and the
+hashes are from run 1. The other thirty-nine hashes did not move.
+
 `desktop-2-loggeddata` and `desktop-min-2-loggeddata` were re-recorded 2026-12-18 (macOS, Apple
 silicon, .NET SDK 10.0.303) for #1195. The status-bar import button reads `IMPORT FILE`, not
 `IMPORT SD LOG`, because it also imports a CSV export of this app. The empty state ends `or import an
