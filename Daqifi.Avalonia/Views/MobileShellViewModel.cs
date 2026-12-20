@@ -167,6 +167,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     [NotifyPropertyChangedFor(nameof(ShowDeviceList))]
     [NotifyCanExecuteChangedFor(nameof(DisconnectCommand))]
     [NotifyCanExecuteChangedFor(nameof(OpenDeviceSheetCommand))]
+    [NotifyPropertyChangedFor(nameof(PlotPlaceholderTitle))]
     [NotifyPropertyChangedFor(nameof(PlotPlaceholderDetail))]
     [NotifyPropertyChangedFor(nameof(ShowChannelSelectionHint))]
     private bool _isConnected;
@@ -421,11 +422,15 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// <summary>The stream button waits while the device starts (#887).</summary>
     private bool CanToggleStream() => !IsStartingStream && !IsWaitingForChannelChange;
 
-    /// <summary>The plot card's title when no stream is drawn: idle, or waiting for the device.</summary>
+    /// <summary>
+    /// The plot card's CAPS title when no stream is drawn: no device, idle, or waiting for the
+    /// device. With no device it says so, as the desktop Live Graph does (#1217).
+    /// </summary>
     public string PlotPlaceholderTitle => IsStartingStream
-        ? (IsLogToDeviceMode ? "Starting the log" : "Starting the stream")
-        : IsLoggingToDevice ? "Logging to the device"
-        : "No channels streaming";
+        ? (IsLogToDeviceMode ? "STARTING THE LOG" : "STARTING THE STREAM")
+        : IsLoggingToDevice ? "LOGGING TO THE DEVICE"
+        : IsConnected ? "NO CHANNELS STREAMING"
+        : "NO DEVICE CONNECTED";
 
     /// <summary>The plot card's second line, under <see cref="PlotPlaceholderTitle"/>.</summary>
     public string PlotPlaceholderDetail => IsStartingStream
@@ -435,7 +440,10 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         : IsLoggingToDevice ? LoggingToDeviceDetail
         : IsLogToDeviceMode ? "Log to device is on: the samples go to the device's SD card, not to this screen."
         : IsConnected ? "Select your inputs and start streaming to see live data."
-        : "Connect a device and start streaming to see live data.";
+        : NoDevicePlotDetail;
+
+    /// <summary>The plot card's body with no device: it names the button above the card (#1217).</summary>
+    internal const string NoDevicePlotDetail = "Tap Scan for devices to connect a DAQiFi device and see live data.";
 
     /// <summary>What the plot card says while the device logs to its SD card (#628).</summary>
     internal const string LoggingToDeviceDetail =

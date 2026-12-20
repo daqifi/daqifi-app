@@ -88,8 +88,8 @@ public partial class MobileMainView : UserControl
         ApplySafeArea();
         // Handled taps too: a tap on a button or a list row must close the keyboard as well.
         AddHandler(TappedEvent, OnTapped, RoutingStrategies.Bubble, handledEventsToo: true);
-        // DEVICE LOGS with no device: its button goes to the connect controls on Live Graph (#819).
-        AddHandler(Mobile.DeviceLogsMobileView.ConnectDeviceRequestedEvent, (_, _) => ShowStream());
+        // A tab with no device: its Scan for devices button goes to Live Graph and scans (#819, #1217).
+        AddHandler(Mobile.MobileEmptyState.ScanRequestedEvent, (_, _) => ShowStreamAndScan());
         // Closing the app stopped a recording: its result is on Live Graph (#1015 review).
         AddHandler(MobileShellView.RecordingStoppedByCloseEvent, (_, _) => ShowStream());
         // A tap on a saved recording result on Live Graph: the session is in IN THIS APP (#1194).
@@ -379,6 +379,20 @@ public partial class MobileMainView : UserControl
         StreamView.RedrawPlot(force: true);
         SecondaryHost.IsVisible = false;
         SetActive(0);
+    }
+
+    /// <summary>
+    /// The Scan for devices button of an empty state on another tab (#1217): Live Graph holds the
+    /// scan, the device list and connect-by-IP. A scan that runs already goes on, because a second
+    /// Scan command stops it.
+    /// </summary>
+    private void ShowStreamAndScan()
+    {
+        ShowStream();
+        if (StreamView.DataContext is MobileShellViewModel { IsConnected: false, IsScanning: false } shell)
+        {
+            shell.ScanCommand.Execute(null);
+        }
     }
 
     private void ShowSecondary(Control page, int index)
