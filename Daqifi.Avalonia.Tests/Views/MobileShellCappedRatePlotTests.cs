@@ -29,6 +29,7 @@ public sealed class MobileShellCappedRatePlotTests : IDisposable
 {
     private const int BoardCeilingHz = 22000;
     private const int CappedHz = 3518;
+    private const int OneChannelCapHz = 7746;
 
     private readonly CapturingTransport _transport = new();
     private readonly CappingCoreDevice _core;
@@ -70,7 +71,9 @@ public sealed class MobileShellCappedRatePlotTests : IDisposable
     {
         Start(BoardCeilingHz);
         Assert.Equal(BoardCeilingHz, _shell.SampleRate);
-        Assert.Equal(CappedHz, _device.StreamingFrequency);
+        Assert.Equal(CappedHz, _device.RunningStreamingFrequency);
+        // The device keeps the rate that was set; only the start runs at less (#1254).
+        Assert.Equal(BoardCeilingHz, _device.StreamingFrequency);
 
         for (var i = 0; i < 200; i++) { Publish(i, CappedHz); }
 
@@ -91,6 +94,29 @@ public sealed class MobileShellCappedRatePlotTests : IDisposable
 
         var (values, times, count) = Snapshot();
         Assert.Equal(new[] { (0, 100), (100, 200) }, LivePlotRuns.Of(values, times, count, 5 * _shell.PlotPointPeriod));
+    }
+
+    /// <summary>
+    /// #1254 on the phone: a stop, fewer channels, and a new start with the same 22000 Hz asked.
+    /// The new start runs at the cap of its own channels, and the notice beside the picker names
+    /// that rate, not the rate of the start before.
+    /// </summary>
+    [Fact]
+    public void A_later_start_runs_at_the_cap_of_its_own_channels()
+    {
+        Start(BoardCeilingHz);
+        Assert.Equal("Limited to 3518 Hz by these channels.", _shell.RateNotice);
+        _shell.StreamToggleCommand.Execute(null);
+        Assert.False(_shell.IsStreaming, $"Streaming did not stop ({_shell.Status}).");
+
+        _core.CapHz = OneChannelCapHz;
+        _shell.StreamToggleCommand.Execute(null);
+
+        Assert.True(_shell.IsStreaming, $"Streaming did not start again ({_shell.Status}).");
+        Assert.Equal(OneChannelCapHz, _device.RunningStreamingFrequency);
+        Assert.Equal(BoardCeilingHz, _device.StreamingFrequency);
+        Assert.Equal("Limited to 7746 Hz by these channels.", _shell.RateNotice);
+        Assert.Equal(1.0 / OneChannelCapHz, _shell.PlotPointPeriod, 12);
     }
 
     /// <summary>A rate under the cap is not lowered, and the plot period is that rate.</summary>
@@ -136,6 +162,9 @@ public sealed class MobileShellCappedRatePlotTests : IDisposable
     private sealed class CappingCoreDevice(IStreamTransport transport)
         : TestCoreDevice("core", transport, NullLogger.Instance)
     {
+        /// <summary>The cap the next read answers with. A test lowers or raises it between starts.</summary>
+        public int CapHz { get; set; } = CappedHz;
+
         public override Task<CapabilityDocument?> ReadCapabilityDocumentAsync(CancellationToken cancellationToken = default)
         {
             var document = new CapabilityDocument
@@ -144,7 +173,7 @@ public sealed class MobileShellCappedRatePlotTests : IDisposable
                 Streaming = new CapabilityStreaming
                 {
                     MaximumSampleRateHz = BoardCeilingHz,
-                    CurrentMaximumSampleRateHz = CappedHz,
+                    CurrentMaximumSampleRateHz = CapHz,
                     RateValidation = "error",
                 },
             };

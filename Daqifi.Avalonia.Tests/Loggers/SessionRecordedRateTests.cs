@@ -141,7 +141,6 @@ public sealed class SessionRecordedRateTests : IDisposable
         shell.IsRecording = true;
         shell.IsLogging = false;
 
-        _device.StreamingFrequency = RequestedHz;
         shell.IsRecording = true;
 
         Assert.Single(shell.NotificationList);
@@ -169,7 +168,7 @@ public sealed class SessionRecordedRateTests : IDisposable
         {
             Assert.Equal(RequestedHz, StoredRate(contexts, manager.Session.ID));
 
-            _device.StreamingFrequency = CappedHz;
+            _device.RunningStreamingFrequency = CappedHz;
             recorder.RecordStreamingRate(_device);
 
             Assert.Equal(CappedHz, StoredRate(contexts, manager.Session.ID));
@@ -194,13 +193,16 @@ public sealed class SessionRecordedRateTests : IDisposable
         Assert.False(LoggingManager.Instance.IsRecording);
     }
 
-    /// <summary>What <c>HoldRateToCurrentConfigurationCap</c> does inside the start.</summary>
+    /// <summary>
+    /// What <c>HoldRateToCurrentConfigurationCap</c> does inside the start: the device runs at a
+    /// lowered copy, and the rate that was set stays (#1254).
+    /// </summary>
     private void LowersTheRateWhenItStarts() =>
         _device.OnCommand = command =>
         {
             if (command == "InitializeStreaming")
             {
-                _device.StreamingFrequency = CappedHz;
+                _device.RunningStreamingFrequency = CappedHz;
             }
         };
 

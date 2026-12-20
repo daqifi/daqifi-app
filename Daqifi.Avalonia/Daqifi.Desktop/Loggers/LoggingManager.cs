@@ -557,12 +557,12 @@ public partial class LoggingManager : ObservableObject
             {
                 var device = rates.FirstOrDefault(d => string.Equals(
                     d.DeviceSerialNo ?? string.Empty, metadata.DeviceSerialNo, StringComparison.Ordinal));
-                if (device is null || device.StreamingFrequency == metadata.SamplingFrequencyHz)
+                if (device is null || device.RunningStreamingFrequency == metadata.SamplingFrequencyHz)
                 {
                     continue;
                 }
 
-                var rate = device.StreamingFrequency;
+                var rate = device.RunningStreamingFrequency;
                 context.SessionDeviceMetadata
                     .Where(m => m.LoggingSessionID == session.ID && m.DeviceSerialNo == metadata.DeviceSerialNo)
                     .ExecuteUpdate(setters => setters.SetProperty(m => m.SamplingFrequencyHz, rate));

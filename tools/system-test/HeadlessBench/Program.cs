@@ -410,11 +410,11 @@ internal static partial class HeadlessBench
             // when it is decided. InitializeStreaming re-reads the device's capability document and
             // holds the rate under current_max_rate_hz — the cap for the channel set enabled right
             // now, 7746 Hz on the bench Nq1 with one analog input against a 22000 Hz board ceiling
-            // — assigning the lowered value back onto the wrapper (#272). Measuring delivery
+            // — and runs at the lowered value, RunningStreamingFrequency (#272, #1254). Measuring delivery
             // against --rate therefore reported a device honouring its own cap as a streaming
             // failure, and the row could not be told apart from one where nothing streamed at
             // all (#281).
-            var commandedRate = device.StreamingFrequency;
+            var commandedRate = device.RunningStreamingFrequency;
             var streamPumpsFrom = FrameLatenciesMs.Count;
             if (started) { PumpStreamWindow(shell, ai); }
             var streamPumpsTo = FrameLatenciesMs.Count;
