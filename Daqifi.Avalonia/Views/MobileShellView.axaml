@@ -686,6 +686,19 @@
 				     in the strip ends before the result pill and REC (#1152, review of PR #1156). -->
 				<StackPanel x:Name="RecRow" Orientation="Horizontal" Spacing="6"
 				            HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,4,0">
+				<!-- LIVE (#1230): a drag, a pinch or a long press on the plot holds it for a closer look.
+				     A tap here, or a double tap on the plot, goes back to the moving trace. In the REC
+				     row, so the sample count in the strip ends before it too. -->
+				<Button Classes="plotPill livePill" IsVisible="{Binding #Plot.IsFrozen}"
+				        Click="OnResumeLiveTapped"
+				        AutomationProperties.Name="Back to the live trace">
+					<StackPanel Orientation="Horizontal" Spacing="4">
+						<i:Icon Value="mdi-play" FontSize="14" VerticalAlignment="Center"
+						        Foreground="{DynamicResource StatusGreen}" />
+						<TextBlock Text="LIVE" VerticalAlignment="Center"
+						           FontSize="{DynamicResource FontSizeSmall}" FontWeight="Bold" />
+					</StackPanel>
+				</Button>
 				<Panel Classes="compactOutcome">
 					<Button Classes="plotPill outcomePill"
 					        Classes.saved="{Binding RecordingSaved}" Classes.saving="{Binding IsSavingRecording}"

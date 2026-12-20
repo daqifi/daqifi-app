@@ -14,9 +14,10 @@ namespace Daqifi.Avalonia.Views;
 /// Minimal live strip-chart: overlays each channel's rolling buffer as an auto-scaled polyline, with
 /// a shared value axis, a time axis in seconds since the stream started, and a legend strip that
 /// shows each channel's latest value. Driven by a render timer (see <c>MobileShellView</c>) so the
-/// redraw rate is decoupled from the sample rate.
+/// redraw rate is decoupled from the sample rate. A drag, a pinch or a long press holds the drawn
+/// window for a closer look (#1230, see LivePlot.Touch.cs).
 /// </summary>
-public sealed class LivePlot : Control
+public sealed partial class LivePlot : Control
 {
     /// <summary>The unit of an unscaled analog input.</summary>
     private const string VoltsUnit = "V";
@@ -95,6 +96,9 @@ public sealed class LivePlot : Control
     /// <summary>The StatusAmber token, for <see cref="Notice"/>.</summary>
     private static readonly IBrush NoticeText = new SolidColorBrush(Color.FromRgb(0xF5, 0x9E, 0x0B));
     private static readonly Pen GridPen = new(new SolidColorBrush(Color.FromArgb(0x1F, 0xFF, 0xFF, 0xFF)), 1);
+    /// <summary>The long-press cursor (#1230): its line, and the plate under its time label.</summary>
+    private static readonly Pen CursorPen = new(new SolidColorBrush(Color.FromArgb(0xCC, 0xFF, 0xFF, 0xFF)), 1);
+    private static readonly IBrush CursorLabelFill = new SolidColorBrush(Color.FromRgb(0x1E, 0x2A, 0x33));
     private static readonly Dictionary<uint, IBrush> SeriesBrushes = [];
     private static readonly Dictionary<uint, Pen> SeriesPens = [];
 
@@ -223,6 +227,8 @@ public sealed class LivePlot : Control
         // The legend's column width only grows while one series list is shown (see DrawLegend),
         // so a smaller text size must measure it again.
         if (change.Property == LegendFontSizeProperty) { _legendSeries = null; }
+        // A stopped stream hides the plot; the next one starts live (#1230).
+        if (change.Property == IsVisibleProperty && !IsVisible) { ResumeLive(); }
     }
 
     /// <summary>
@@ -240,7 +246,18 @@ public sealed class LivePlot : Control
     /// (<see cref="Decimate"/>): at most two points per column, and no peak is lost.
     /// </para>
     /// </remarks>
-    public long SampleCount { get; set; }
+    public long SampleCount
+    {
+        get => _sampleCount;
+        set
+        {
+            // A new stream counts from zero, and a window held from the old one is no use (#1230).
+            if (value < _sampleCount) { ResumeLive(); }
+            _sampleCount = value;
+        }
+    }
+
+    private long _sampleCount;
 
     /// <summary>
     /// A warning drawn in amber in the bottom strip in place of the sample count while it is not
@@ -299,6 +316,7 @@ public sealed class LivePlot : Control
         var h = Bounds.Height;
         ctx.FillRectangle(PlotFill, new Rect(0, 0, w, h), 8);
 
+        _traceWidth = 0;
         var series = Series;
         if (series == null || series.Count == 0) { return; }
         if (!ReferenceEquals(series, _legendSeries) || series.Count != _legendSeriesCount)
@@ -307,51 +325,15 @@ public sealed class LivePlot : Control
             _legendSeriesCount = series.Count;
             _legendColumnWidth = 0;
             _legendValueWidth = 0;
+            // The held copies are of the old channel set (#1230).
+            Unfreeze();
         }
+        // While frozen, the copies of the last live render stay as they are, and the series go on
+        // filling (#1230). The copies are what was on the screen when the finger went down.
+        var frozen = IsFrozen;
 
-        // Shared Y auto-scale across every series so overlaid traces are comparable, and one time
-        // window across every series; copy once per render into the reusable buffers.
-        if (_samples.Length < series.Count)
-        {
-            Array.Resize(ref _samples, series.Count);
-            Array.Resize(ref _times, series.Count);
-            Array.Resize(ref _sampleCounts, series.Count);
-            Array.Resize(ref _latestIsScaled, series.Count);
-            Array.Resize(ref _blocks, series.Count);
-            Array.Resize(ref _firstBlockStarts, series.Count);
-        }
-        var min = double.MaxValue;
-        var max = double.MinValue;
-        var tMin = double.MaxValue;
-        var tMax = double.MinValue;
-        var showVolts = true;
-        var unitsChanged = false;
-        for (var si = 0; si < series.Count; si++)
-        {
-            var s = series[si];
-            var d = _samples[si];
-            var t = _times[si];
-            var blocks = _blocks[si];
-            if (d == null || t == null || blocks == null || d.Length < s.Capacity || blocks.Length < s.BlockCapacity)
-            {
-                d = new double[s.Capacity];
-                t = new double[s.Capacity];
-                blocks = new ChannelSeries.Block[s.BlockCapacity];
-                _samples[si] = d;
-                _times[si] = t;
-                _blocks[si] = blocks;
-            }
-            var n = s.CopyForPlot(d, t, blocks, out var firstBlockStart, out var units);
-            showVolts &= !units.HasScaledData;
-            unitsChanged |= _latestIsScaled[si] != units.LatestIsScaled;
-            _latestIsScaled[si] = units.LatestIsScaled;
-            _sampleCounts[si] = n;
-            _firstBlockStarts[si] = firstBlockStart;
-            if (n == 0) { continue; }
-            tMin = Math.Min(tMin, t[0]);
-            tMax = Math.Max(tMax, t[n - 1]);
-            WidenToFiniteRange(d, n, blocks, firstBlockStart, ref min, ref max);
-        }
+        var ((min, max, tMin, tMax, showVolts), unitsChanged) = frozen ? (_held, false) : CopySeries(series);
+        var cursorChanged = UpdateCursorIndices(series.Count);
 
         // Nothing is drawn over the traces (#796). The legend is a strip along the top (or columns
         // at the right, #982), the value axis is a gutter at the left, and the time axis and the
@@ -366,7 +348,7 @@ public sealed class LivePlot : Control
         // shaped anew at most every ReadoutIntervalMs, not on every redraw (#1016).
         var now = Stopwatch.GetTimestamp();
         // A new stream (the count went down) shows its own numbers at once.
-        var refreshReadouts = unitsChanged || _captionText == null || SampleCount < _captionSamples
+        var refreshReadouts = unitsChanged || cursorChanged || _captionText == null || SampleCount < _captionSamples
             || Stopwatch.GetElapsedTime(_readoutsAt, now).TotalMilliseconds >= ReadoutIntervalMs;
         if (refreshReadouts) { _readoutsAt = now; }
         var (legendBottom, plotRight) = DrawLegend(ctx, series, w, h - captionHeight, refreshReadouts);
@@ -417,6 +399,8 @@ public sealed class LivePlot : Control
         {
             return;   // no sample yet, or no room: the legend already shows the channel set
         }
+        // The time range on the axis: all of the buffer while live, the user's window while frozen.
+        var (viewStart, viewEnd) = frozen ? (_viewStart, _viewEnd) : (tMin, tMax);
 
         // Value axis: 5 % headroom above and below the data, so a peak is never drawn on the
         // plot's edge and cut in half (#796); ticks about every 32 px, labelled by the analog axis
@@ -436,6 +420,7 @@ public sealed class LivePlot : Control
         var plotWidth = Math.Max(1, plotRight - plotLeft);
         var plotArea = new Rect(plotLeft, plotTop, plotWidth, plotHeight);
         ctx.FillRectangle(PlotAreaFill, plotArea);
+        SetTraceArea(plotLeft, plotWidth);
 
         if (showVolts)
         {
@@ -449,15 +434,15 @@ public sealed class LivePlot : Control
         }
 
         // Time axis: seconds since the stream started, ticks about every 64 px.
-        var span = tMax - tMin;
+        var span = viewEnd - viewStart;
         if (span > 0)
         {
             var timeStep = NiceTimeStep(span / Math.Max(1, Math.Floor(plotWidth / TimeTickSpacing)));
-            foreach (var t in Ticks(tMin, tMax, timeStep))
+            foreach (var t in Ticks(viewStart, viewEnd, timeStep))
             {
-                var x = plotLeft + plotWidth * (t - tMin) / span;
+                var x = plotLeft + plotWidth * (t - viewStart) / span;
                 ctx.DrawLine(GridPen, new Point(x, plotTop), new Point(x, plotBottom));
-                var label = Text(FormatElapsed(t, timeStep, tMax, culture), axisSize, AxisText);
+                var label = Text(FormatElapsed(t, timeStep, viewEnd, culture), axisSize, AxisText);
                 var labelX = Math.Clamp(x - label.Width / 2, plotLeft, Math.Max(plotLeft, plotRight - label.Width));
                 DrawText(ctx, label, new Point(labelX, plotBottom + 2));
             }
@@ -481,7 +466,7 @@ public sealed class LivePlot : Control
                 // x = plotLeft + (key - keyOrigin) * scale, where the key is the sample's time. When
                 // every sample has the same time, the samples are spread evenly across the plot.
                 var keys = times;
-                double keyOrigin = tMin, scale;
+                double keyOrigin = viewStart, scale;
                 if (span > 0)
                 {
                     scale = plotWidth / span;
@@ -497,8 +482,12 @@ public sealed class LivePlot : Control
                     keyOrigin = 0;
                     scale = plotWidth / (n - 1);
                 }
-                var kept = DecimateRuns(d, times, keys, n, maxGap, keyOrigin, plotLeft, scale, _kept, _figureStarts,
-                    _blocks[si], _firstBlockStarts[si]);
+                // While frozen, only the samples in the window and one at each side of it: a zoom
+                // into a short window must not put every sample of the buffer in the figure.
+                var (first, end) = frozen ? VisibleRange(times, n, viewStart, viewEnd) : (0, n);
+                if (end - first < 2) { continue; }
+                var kept = DecimateRuns(d, times, keys, end, maxGap, keyOrigin, plotLeft, scale, _kept, _figureStarts,
+                    _blocks[si], _firstBlockStarts[si], first);
                 // One figure per run of finite samples with no pause between them: a gap of
                 // non-finite samples (#797 review) or of device time (#799) stays a gap, and no line
                 // is drawn across a time that has no valid reading.
@@ -521,7 +510,61 @@ public sealed class LivePlot : Control
                 // SkCanvas::drawPath (#1172). The compositor keeps its own reference in the app.
                 GC.KeepAlive(geo);
             }
+            if (frozen && span > 0) { DrawCursorLine(ctx, series, plotArea, viewStart, plotWidth / span, min, max); }
         }
+        if (frozen && span > 0) { DrawCursorLabel(ctx, plotArea, viewStart, plotWidth / span, axisSize, culture); }
+    }
+
+    /// <summary>
+    /// Copies every series into the plot's own buffers, which the render draws (and a frozen plot
+    /// keeps, #1230), and returns the value and time ranges, whether the values are volts, and
+    /// whether a series' unit changed.
+    /// </summary>
+    internal ((double Min, double Max, double TMin, double TMax, bool ShowVolts) Ranges, bool UnitsChanged)
+        CopySeries(IReadOnlyList<ChannelSeries> series)
+    {
+        // Shared Y auto-scale across every series so overlaid traces are comparable, and one time
+        // window across every series; copy once per render into the reusable buffers.
+        if (_samples.Length < series.Count)
+        {
+            Array.Resize(ref _samples, series.Count);
+            Array.Resize(ref _times, series.Count);
+            Array.Resize(ref _sampleCounts, series.Count);
+            Array.Resize(ref _latestIsScaled, series.Count);
+            Array.Resize(ref _blocks, series.Count);
+            Array.Resize(ref _firstBlockStarts, series.Count);
+        }
+        double min = double.MaxValue, max = double.MinValue, tMin = double.MaxValue, tMax = double.MinValue;
+        var showVolts = true;
+        var unitsChanged = false;
+        for (var si = 0; si < series.Count; si++)
+        {
+            var s = series[si];
+            var d = _samples[si];
+            var t = _times[si];
+            var blocks = _blocks[si];
+            if (d == null || t == null || blocks == null || d.Length < s.Capacity || blocks.Length < s.BlockCapacity)
+            {
+                d = new double[s.Capacity];
+                t = new double[s.Capacity];
+                blocks = new ChannelSeries.Block[s.BlockCapacity];
+                _samples[si] = d;
+                _times[si] = t;
+                _blocks[si] = blocks;
+            }
+            var n = s.CopyForPlot(d, t, blocks, out var firstBlockStart, out var units);
+            showVolts &= !units.HasScaledData;
+            unitsChanged |= _latestIsScaled[si] != units.LatestIsScaled;
+            _latestIsScaled[si] = units.LatestIsScaled;
+            _sampleCounts[si] = n;
+            _firstBlockStarts[si] = firstBlockStart;
+            if (n == 0) { continue; }
+            tMin = Math.Min(tMin, t[0]);
+            tMax = Math.Max(tMax, t[n - 1]);
+            WidenToFiniteRange(d, n, blocks, firstBlockStart, ref min, ref max);
+        }
+        _held = (min, max, tMin, tMax, showVolts);
+        return (_held, unitsChanged);
     }
 
     /// <summary>
@@ -560,8 +603,11 @@ public sealed class LivePlot : Control
             if (refreshValues)
             {
                 var count = _sampleCounts[si];
+                // With the long-press cursor, each channel's value at the cursor (#1230).
+                var at = HasCursor ? _cursorIndices[si] : count - 1;
                 _legendValueTexts[si] = count == 0 ? " waiting…"
-                    : FormatReading(_samples[si][count - 1], _latestIsScaled[si], CultureInfo.CurrentCulture);
+                    : at < 0 ? " —"
+                    : FormatReading(_samples[si][at], _latestIsScaled[si], CultureInfo.CurrentCulture);
             }
             var value = Text(_legendValueTexts[si], size, brush);
             _legendColumnWidth = Math.Max(_legendColumnWidth, name.Width + value.Width + LegendColumnGap);
@@ -738,6 +784,7 @@ public sealed class LivePlot : Control
     /// <see cref="ChannelSeries.CopyTo(double[], double[], ChannelSeries.Block[], out int)"/>), or
     /// null to read every sample. The result is the same either way.</param>
     /// <param name="firstBlockStart">Where the first block starts in <paramref name="values"/>.</param>
+    /// <param name="start">The first sample to read; the samples before it are left out (#1230).</param>
     /// <remarks>
     /// <para>
     /// No peak is lost: inside one column the line only goes between its lowest and its highest
@@ -764,12 +811,12 @@ public sealed class LivePlot : Control
     /// </remarks>
     public static int DecimateRuns(double[] values, double[] times, double[] keys, int count, double maxGap,
         double keyOrigin, double xOrigin, double scale, int[] kept, bool[] figureStarts,
-        ChannelSeries.Block[]? blocks = null, int firstBlockStart = 0)
+        ChannelSeries.Block[]? blocks = null, int firstBlockStart = 0, int start = 0)
     {
         const double w = DecimationColumnWidth;
         const int b = ChannelSeries.BlockSize;
         var n = 0;
-        var i = 0;
+        var i = start;
         while (i < count)
         {
             if (!double.IsFinite(values[i])) { i++; continue; }
