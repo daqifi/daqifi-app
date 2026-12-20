@@ -425,6 +425,13 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
             if (value)
             {
+                // A quit is ending the run and closing the window (#1218).
+                if (_isQuitting)
+                {
+                    OnPropertyChanged(nameof(IsLogging));
+                    return;
+                }
+
                 // The device fan-out runs through LoggingFleet, which commands every device and
                 // collects the refusals rather than letting the first one decide the outcome (#214).
                 // These loops used to be bare: a device whose transport had gone threw
@@ -762,6 +769,13 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             return;
         }
 
+        // A quit is ending the run and closing the window (#1218).
+        if (_isQuitting)
+        {
+            RaiseRunStateChanged();
+            return;
+        }
+
         // The same test as the start in LoggingManager.OnActiveChanged: only a Stream-mode
         // recording opens a session.
         var opensSession = !_isPreview && LoggingManager.Instance.CurrentMode == LoggingMode.Stream;
@@ -922,6 +936,13 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         // One start at a time: the REC that is saving its row is still in progress.
         if (IsStartingRun)
         {
+            return;
+        }
+
+        // A quit is ending the run and closing the window (#1218).
+        if (_isQuitting)
+        {
+            RaiseRunStateChanged();
             return;
         }
 
@@ -2242,13 +2263,133 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         }
     }
 
-    [RelayCommand]
+    /// <summary>
+    /// Ends the run and disconnects every device, with no wait: the part of a quit that runs when the
+    /// app cannot wait (#1218). The stop goes to each device first, and the session closes, so the
+    /// board does not stream on after the app quits. The sample count is saved in the background and
+    /// is not waited for here; if the process ends first, the next start counts the rows.
+    /// </summary>
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.Shutdown
+    // @port-divergence: upstream only disconnected each device, and nothing called it.
     public void Shutdown()
     {
-        foreach (var device in ConnectedDevices)
+        SetQuitting(true);
+        EndRunForQuit();
+        DisconnectAllForQuit();
+    }
+
+    /// <summary>
+    /// True from the moment a quit goes ahead until the window closes (review of #1231). No run can
+    /// start then: the quit would close the window over it without a question or a save.
+    /// </summary>
+    private bool _isQuitting;
+
+    private void SetQuitting(bool value)
+    {
+        _isQuitting = value;
+        RefreshCanToggleLogging();
+    }
+
+    /// <summary>The longest wait of each step of a quit, so a device that does not answer never blocks it (#1218).</summary>
+    internal TimeSpan QuitStepWait { get; set; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// True when the main window must do something before it closes (#1218): a run to end, or a
+    /// device to disconnect.
+    /// </summary>
+    internal bool HasWorkBeforeQuit =>
+        IsLogging || IsStartingRun || ConnectedDevices.Count > 0 || ConnectionManager.Instance.ConnectedDevices.Count > 0;
+
+    /// <summary>
+    /// True when a quit must ask first (#1218): a recording runs or starts, to the app or to a
+    /// device's SD card. A preview records nothing, so it stops with no question.
+    /// </summary>
+    internal bool QuitNeedsConfirmation => IsRecording || (IsStartingRun && !_isPreview);
+
+    /// <summary>The question a quit asks while <see cref="QuitNeedsConfirmation"/> is true.</summary>
+    internal string QuitConfirmationMessage => IsLogToDeviceMode || IsSdCardLoggingActive
+        ? "A device is logging to its SD card. Stop the logging and quit?"
+        : "A recording is in progress. Stop the recording and quit?";
+
+    /// <summary>
+    /// Gets the app ready to quit (#1218). While a recording runs it asks first. Then it ends the
+    /// run (the stop goes to each device, and the session closes), waits for the session's sample
+    /// count to be saved, and disconnects each device. Each wait is limited to
+    /// <see cref="QuitStepWait"/>.
+    /// </summary>
+    /// <param name="confirm">Shows the question it is given; true to stop and quit.</param>
+    /// <returns>False when the user chose to keep the recording. Nothing changed then.</returns>
+    internal async Task<bool> PrepareToQuitAsync(Func<string, Task<bool>> confirm)
+    {
+        var asked = QuitNeedsConfirmation;
+        if (asked && !await confirm(QuitConfirmationMessage))
         {
-            device.Disconnect();
+            return false;
+        }
+
+        SetQuitting(true);
+
+        // A start in progress carries out a stop only when it ends (#871). Wait for it, so the stop
+        // below reaches each device after its start.
+        var waitForStart = System.Diagnostics.Stopwatch.StartNew();
+        while (IsStartingRun && waitForStart.Elapsed < QuitStepWait)
+        {
+            await Task.Delay(50);
+        }
+
+        // A REC during a preview reads as a preview until its session row is saved (#897), so the
+        // first check can miss it (review of #1231). Ask now if the start became a recording.
+        if (!asked && QuitNeedsConfirmation && !await confirm(QuitConfirmationMessage))
+        {
+            SetQuitting(false);
+            return false;
+        }
+
+        // Awaited, not blocked on: the save sets the count on the UI thread at its end.
+        var save = EndRunForQuit();
+        if (await Task.WhenAny(save, Task.Delay(QuitStepWait)) != save)
+        {
+            _appLogger.Warning($"Quit: the session's sample count was not saved within {QuitStepWait.TotalSeconds:0.#} s. The next start counts the rows.");
+        }
+
+        DisconnectAllForQuit();
+        return true;
+    }
+
+    /// <summary>
+    /// The save of the sample count of the session that ended last. A test replaces it, because the
+    /// real save sets the count through the Avalonia dispatcher, which the tests do not run.
+    /// </summary>
+    internal Func<Task> QuitSessionSave { get; set; } = static () => LoggingManager.Instance.LastSessionSave;
+
+    /// <summary>Ends the run, if one runs. Returns the save of the session's sample count.</summary>
+    private Task EndRunForQuit()
+    {
+        if (IsLogging || IsStartingRun)
+        {
+            IsLogging = false;
+        }
+
+        return QuitSessionSave();
+    }
+
+    /// <summary>
+    /// Disconnects each device the way the drawer's DISCONNECT does, also a device that this view
+    /// model's list does not hold yet. A device in a firmware update is left alone.
+    /// </summary>
+    private void DisconnectAllForQuit()
+    {
+        foreach (var device in ConnectionManager.Instance.ConnectedDevices.Union(ConnectedDevices).ToList())
+        {
+            try
+            {
+                DisconnectDevice(device);
+            }
+            catch (Exception ex)
+            {
+                // One device that fails must not keep the others connected, or stop the quit.
+                _appLogger.Warning(ex, $"Quit: could not disconnect {device.Name}.");
+            }
         }
     }
 
@@ -3661,7 +3802,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// end of an SD-only run left the toggle enabled with no active channel.
     /// </remarks>
     private void RefreshCanToggleLogging()
-        => CanToggleLogging = !IsStartingRun &&
+        => CanToggleLogging = !IsStartingRun && !_isQuitting &&
             (IsLogging || (IsLogToDeviceMode ? ActiveChannels.Count : ActiveInputChannels.Count) > 0);
 
     /// <summary>

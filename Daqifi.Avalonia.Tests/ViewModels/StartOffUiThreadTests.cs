@@ -7,6 +7,8 @@ using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
+using AnalogChannel = Daqifi.Desktop.Channel.AnalogChannel;
+using CoreAnalogChannel = Daqifi.Core.Channel.AnalogChannel;
 
 namespace Daqifi.Avalonia.Tests.ViewModels;
 
@@ -676,6 +678,88 @@ public sealed class StartOffUiThreadTests : IDisposable
             Assert.Empty(_device.Commands);
             Assert.Contains(_viewModel.NotificationList, n => n.Message == DaqifiViewModel.RecordingWaitsForDeleteAllMessage);
         }
+    }
+
+    /// <summary>
+    /// Review of #1231 (issue #1218): a quit while a REC during a preview saves its session row. The
+    /// run reads as a preview until the save ends, so the quit must ask again after it waited for
+    /// the start, and Cancel must keep the recording and the device.
+    /// </summary>
+    [Fact]
+    public async Task A_quit_while_a_rec_during_a_preview_saves_its_row_asks_and_cancel_keeps_the_recording()
+    {
+        using var uiThread = _uiThread.MakeCurrent();
+        StartAPreview();
+        _viewModel.QuitSessionSave = () => Task.CompletedTask;
+        using var saveEnds = new ManualResetEventSlim(false);
+        using var saveEntered = new ManualResetEventSlim(false);
+        HoldTheSessionSave(saveEntered, saveEnds);
+        _viewModel.IsRecording = true;
+        Assert.True(saveEntered.Wait(HangGuard), "the session row was not saved through RunSessionSave");
+        Assert.True(_viewModel.IsStartingRun);
+        Assert.False(_viewModel.IsRecording);
+
+        var questions = new List<string>();
+        var quit = _viewModel.PrepareToQuitAsync(question =>
+        {
+            questions.Add(question);
+            return Task.FromResult(false);
+        });
+        Assert.False(quit.IsCompleted);
+        Assert.Empty(questions);
+
+        saveEnds.Set();
+        _uiThread.PumpUntil(() => quit.IsCompleted);
+
+        // Already complete: the await does not leave the hand-pumped thread.
+        Assert.False(await quit);
+        Assert.Equal(["A recording is in progress. Stop the recording and quit?"], questions);
+        Assert.True(_viewModel.IsRecording);
+        Assert.True(LoggingManager.Instance.IsRecording);
+        Assert.DoesNotContain("StopStreaming", _device.Commands);
+        Assert.Null(_device.CommandsBeforeDisconnect);
+        // Cancel gives the controls back.
+        Assert.True(_viewModel.CanToggleLogging);
+    }
+
+    /// <summary>
+    /// Review of #1231 (issue #1218): after Stop and Quit, the quit waits for the session save
+    /// with the window open. START, REC and Ctrl/Cmd+L must not start a new run then, because the
+    /// quit would close the window over it without a question or a save.
+    /// </summary>
+    [Fact]
+    public async Task No_run_can_start_while_a_quit_waits_for_the_last_save()
+    {
+        using var uiThread = _uiThread.MakeCurrent();
+        _readEnds.Set();
+        _viewModel.ActiveInputChannels.Add(new AnalogChannel(_device, new CoreAnalogChannel(0)));
+        _viewModel.IsRecording = true;
+        _uiThread.PumpUntil(() => !_viewModel.IsStartingRun);
+        Assert.True(_viewModel.IsRecording);
+
+        var save = new TaskCompletionSource();
+        _viewModel.QuitSessionSave = () => save.Task;
+        var quit = _viewModel.PrepareToQuitAsync(_ => Task.FromResult(true));
+        Assert.False(quit.IsCompleted);
+        Assert.False(_viewModel.IsLogging);
+        Assert.False(_viewModel.CanToggleLogging);
+        Assert.False(_viewModel.CanToggleRecording);
+        _device.Commands.Clear();
+
+        _viewModel.ToggleStreamCommand.Execute(null);
+        _viewModel.StartLiveViewCommand.Execute(null);
+        _viewModel.IsRecording = true;
+        _viewModel.IsLogging = true;
+        _uiThread.PumpUntil(() => !_viewModel.IsStartingRun);
+
+        Assert.False(_viewModel.IsLogging);
+        Assert.False(LoggingManager.Instance.Active);
+        Assert.Empty(_device.Commands);
+
+        save.SetResult();
+        _uiThread.PumpUntil(() => quit.IsCompleted);
+        Assert.True(await quit);
+        Assert.NotNull(_device.CommandsBeforeDisconnect);
     }
 
     /// <summary>
