@@ -1733,6 +1733,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                     // Device Logs View Model
                     // Shares the shell's gate, so its imports and DELETE ALL never overlap (#682).
                     DeviceLogsViewModel = new DeviceLogsViewModel(_sessionStore);
+                    // Open session on its import dialog (#1214). Here and not in the pane: the user
+                    // can go to another tab while the file imports, and an unloaded pane hears nothing.
+                    DeviceLogsViewModel.OpenSessionRequested += session => _ = OpenImportedSessionAsync(session);
 
                     // The profiles file is read by LoggingManager.Instance as it is created, on
                     // every head (#544) — not here, which only the desktop ever reached.
@@ -3017,6 +3020,61 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     [RelayCommand]
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.DisplayLoggingSession
     private Task DisplayLoggingSession(LoggingSession? session) => _loggingSessionList.DisplaySessionAsync(session);
+
+    /// <summary>
+    /// Set when an SD import asks to open its session (#1214). The Logged Data pane shows ON THIS
+    /// COMPUTER when it sees this, and clears it. A flag and not an event, so a pane that is not
+    /// loaded at that moment still gets it when it loads.
+    /// </summary>
+    [ObservableProperty]
+    private bool _showSessionsOnThisComputer;
+
+    /// <summary>
+    /// Opens the session that an SD import made (#1214): shows Logged Data, ON THIS COMPUTER, and
+    /// opens the session as a click on its row does. A load, a delete or a file import that holds
+    /// the pane busy is waited for, so the request is not lost. The session is found again in the
+    /// list by its ID and its recording: a session deleted meanwhile opens nothing, and a new
+    /// session with its reused ID is not opened in its place.
+    /// </summary>
+    internal async Task OpenImportedSessionAsync(LoggingSession imported)
+    {
+        SelectedIndex = LoggedDataTabIndex;
+        ShowSessionsOnThisComputer = true;
+
+        while (IsLoggedDataBusy)
+        {
+            await WhenLoggedDataIdleAsync();
+        }
+
+        var listed = LoggingSessions.FirstOrDefault(s =>
+            s.ID == imported.ID && imported.RecordingId is { } id && s.RecordingId == id);
+        if (listed is not null)
+        {
+            await DisplayLoggingSessionCommand.ExecuteAsync(listed);
+        }
+    }
+
+    private Task WhenLoggedDataIdleAsync()
+    {
+        var idle = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnChanged(object? sender, PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName == nameof(IsLoggedDataBusy) && !IsLoggedDataBusy)
+            {
+                PropertyChanged -= OnChanged;
+                idle.TrySetResult();
+            }
+        }
+
+        PropertyChanged += OnChanged;
+        if (!IsLoggedDataBusy)
+        {
+            PropertyChanged -= OnChanged;
+            idle.TrySetResult();
+        }
+
+        return idle.Task;
+    }
 
     [RelayCommand]
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ExportLoggingSession

@@ -55,7 +55,8 @@ public sealed class SdCardImportChannelListTests : IDisposable
         var row = Assert.Single(context.SessionDeviceMetadata.AsNoTracking().Where(m => m.LoggingSessionID == session.ID));
         Assert.Equal("777", row.DeviceSerialNo);
         Assert.Equal("Nq1", row.DeviceName);
-        Assert.Equal(0, row.SamplingFrequencyHz);
+        // One entry per millisecond: the rate from the timestamps (#1214).
+        Assert.Equal(1000, row.SamplingFrequencyHz);
         Assert.True(row.ListsEveryDevice());
         Assert.Equal(
             ["AI0", "AI1", "AI2", "AI3", "DI2"],

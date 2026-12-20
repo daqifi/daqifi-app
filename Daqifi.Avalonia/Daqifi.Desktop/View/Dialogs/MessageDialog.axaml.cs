@@ -18,7 +18,11 @@ public partial class MessageDialog : Window
     }
 
     /// <param name="okLabel">The OK button's text; null keeps "OK".</param>
-    public MessageDialog(string messageBoxText, string caption, MessageBoxButton button, MessageBoxImage icon, string? okLabel = null)
+    /// <param name="actionLabel">When set, a button with this label beside OK, which returns
+    /// <see cref="MessageBoxResult.Yes"/> (#1214). Only for <see cref="MessageBoxButton.OK"/>.</param>
+    public MessageDialog(
+        string messageBoxText, string caption, MessageBoxButton button, MessageBoxImage icon,
+        string? okLabel = null, string? actionLabel = null)
         : this()
     {
         Title = caption;
@@ -46,6 +50,18 @@ public partial class MessageDialog : Window
             button is MessageBoxButton.YesNo or MessageBoxButton.YesNoCancel;
         this.FindControl<Button>("NoButton")!.IsVisible =
             button is MessageBoxButton.YesNo or MessageBoxButton.YesNoCancel;
+
+        if (actionLabel is not null && button is MessageBoxButton.OK)
+        {
+            // The action is the next step, so it is the accent button and Enter takes it. OK only
+            // closes the dialog, and so does Escape.
+            var action = this.FindControl<Button>("YesButton")!;
+            action.Content = actionLabel;
+            action.IsVisible = true;
+            action.Classes.Add("accent");
+            ok.IsDefault = false;
+            ok.IsCancel = true;
+        }
     }
 
     private void OnOk(object? sender, RoutedEventArgs e) => Close(MessageBoxResult.OK);

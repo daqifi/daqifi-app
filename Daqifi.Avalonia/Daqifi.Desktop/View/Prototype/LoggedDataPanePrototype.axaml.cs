@@ -412,6 +412,21 @@ public partial class LoggedDataPanePrototype : UserControl
         {
             host.PropertyChanged += OnNameBoxHostPropertyChanged;
             ShowSessionName();
+            ShowSessionsOnThisComputerIfAsked();
+        }
+    }
+
+    /// <summary>
+    /// Open session on the SD card import dialog (#1214) asks the view model to show ON THIS
+    /// COMPUTER. Read on load too: the pane is not loaded when the user went to another tab during
+    /// the import.
+    /// </summary>
+    private void ShowSessionsOnThisComputerIfAsked()
+    {
+        if (_nameBoxHost is { ShowSessionsOnThisComputer: true } host)
+        {
+            AppLogsTab.IsChecked = true;
+            host.ShowSessionsOnThisComputer = false;
         }
     }
 
@@ -420,6 +435,12 @@ public partial class LoggedDataPanePrototype : UserControl
         // The box now edits another session, so it shows that session's name. The drawer closing
         // needs nothing here, though a click on the scrim takes no focus: Avalonia takes the focus
         // from the box when the drawer hides, so LostFocus ends that edit (measured, #681).
+        if (e.PropertyName == nameof(DaqifiViewModel.ShowSessionsOnThisComputer))
+        {
+            ShowSessionsOnThisComputerIfAsked();
+            return;
+        }
+
         if (e.PropertyName == nameof(DaqifiViewModel.SelectedLoggingSession))
         {
             if (_nameBoxHost is { IsLoggingSessionSettingsOpen: true, SelectedLoggingSession: null } host)

@@ -993,6 +993,9 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
         // The channels that have a committed row, for the session's channel list (#1158).
         var committedChannels = new HashSet<string>(StringComparer.Ordinal);
 
+        // The rate the log was recorded at, from the steps between its time points (#1214).
+        var rate = new ImportedSampleRate();
+
         // Bulk-insert samples
         var batch = new List<DataSample>();
         long samplesProcessed = 0;
@@ -1102,6 +1105,12 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                     AddSample($"AI{channel}", ChannelType.Analog, channel, entry.AnalogValues[i], entry);
                 }
 
+                // An entry that gets digital rows is a time point of every channel (#800).
+                if (WritesDigital(entry))
+                {
+                    rate.Observe(entry.Timestamp);
+                }
+
                 if (!WritesDigital(entry))
                 {
                     digitalOnlyEntries++;
@@ -1150,7 +1159,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
 
             // Flush remaining samples
             await FlushAsync(onlyIfFull: false);
-            ListChannels(session.ID, deviceSerialNo, deviceName, committedChannels);
+            ListChannels(session, deviceSerialNo, deviceName, committedChannels, RateOf(logSession, rate));
         }
         catch (Exception ex)
         {
@@ -1180,7 +1189,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                 LogImportFailure(ex, parseFailure,
                     $"SD card import of '{logSession.FileName}' failed after {samplesProcessed} samples; " +
                     $"session {session.ID} keeps them and is flagged as an incomplete import");
-                ListChannels(session.ID, deviceSerialNo, deviceName, committedChannels);
+                ListChannels(session, deviceSerialNo, deviceName, committedChannels, RateOf(logSession, rate));
                 FinalizeSession(
                     session, samplesProcessed, SessionStatus.ImportFailed, SessionNameFor(session, analogSource), RawCounts());
             }
@@ -1290,13 +1299,20 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
     /// channels only at the end.
     /// <para>
     /// Each channel's input is its stored name and it is not scaled, so the CSV headers and the units
-    /// are the same as for an import with no list. The rate is 0, which every reader takes as not
-    /// known: the log states its timestamp clock, not the rate it was recorded at. A failure here
-    /// costs only load time, so it is a warning and the import goes on.
+    /// are the same as for an import with no list. The log states its timestamp clock, not the rate
+    /// it was recorded at, so the rate comes from the steps between its timestamps
+    /// (<see cref="ImportedSampleRate"/>, #1214); 0 when they are not regular, which every reader
+    /// takes as not known. A failure here costs only load time, so it is a warning and the import
+    /// goes on.
     /// </para>
+    /// <para>The row is also put on the session object, which the caller adds to the session list
+    /// after the import, so the list row shows the rate at once and not only after a restart.</para>
     /// </summary>
-    private void ListChannels(int sessionId, string deviceSerialNo, string deviceName, ICollection<string> channelNames)
+    private void ListChannels(
+        LoggingSession session, string deviceSerialNo, string deviceName, ICollection<string> channelNames, int samplingFrequencyHz)
     {
+        var sessionId = session.ID;
+
         // An import that wrote no row removes its session, so it needs no list.
         if (channelNames.Count == 0)
         {
@@ -1305,22 +1321,39 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
 
         try
         {
-            using var context = _loggingContext.CreateDbContext();
-            context.SessionDeviceMetadata.Add(new SessionDeviceMetadata
+            var metadata = new SessionDeviceMetadata
             {
                 LoggingSessionID = sessionId,
                 DeviceSerialNo = deviceSerialNo,
                 DeviceName = deviceName,
-                SamplingFrequencyHz = 0,
+                SamplingFrequencyHz = samplingFrequencyHz,
                 Channels = SessionDeviceMetadata.SerializeChannels(
                     channelNames.Select(name => new RecordedChannel(name, name, Scaled: false)))
-            });
-            context.SaveChanges();
+            };
+
+            using (var context = _loggingContext.CreateDbContext())
+            {
+                context.SessionDeviceMetadata.Add(metadata);
+                context.SaveChanges();
+            }
+
+            // Not published yet: nothing binds to the session until the caller lists it.
+            session.DeviceMetadata.Add(metadata);
         }
         catch (Exception ex)
         {
             _logger.Warning($"Could not store the channel list of imported session {sessionId}: {ex.Message}");
         }
+    }
+
+    /// <summary>The rate of the log from its timestamps (#1214), written to the app log.</summary>
+    private int RateOf(SdCardLogSession logSession, ImportedSampleRate rate)
+    {
+        var hz = rate.Hz;
+        _logger.Information(hz > 0
+            ? $"SD card file '{logSession.FileName}': {hz} Hz from the steps between its timestamps."
+            : $"SD card file '{logSession.FileName}': the steps between its timestamps give no rate, so the session stores none.");
+        return hz;
     }
 
     /// <summary>

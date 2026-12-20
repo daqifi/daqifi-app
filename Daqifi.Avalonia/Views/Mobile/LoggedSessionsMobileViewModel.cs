@@ -184,6 +184,17 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     [ObservableProperty]
     private string _viewerTitle = string.Empty;
 
+    /// <summary>
+    /// The viewed session's sample rate, shown beside its name (review of PR #1229): the viewer
+    /// covers the list row that shows it. Empty when the rate is not known.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasViewerRate))]
+    private string _viewerRate = string.Empty;
+
+    /// <summary>True when the viewed session's rate is known.</summary>
+    public bool HasViewerRate => !string.IsNullOrEmpty(ViewerRate);
+
     /// <summary>Viewer status line (loading / empty / error); empty once the plot is shown.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ViewerHasStatus))]
@@ -634,6 +645,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         // Open immediately with a loading state; the DB read + plot build run off-thread below.
         _viewedSessionId = session.ID;
         ViewerTitle = session.Name;
+        ViewerRate = session.FrequencyDisplay;
         ViewerChannels.Clear();
         SessionPlotModel = null;
         ViewerStatus = "Loading…";
@@ -691,6 +703,43 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             OnUi(() => { if (token == _viewToken) { IsViewerLoading = false; } });
         }
     }
+
+    /// <summary>The status line when the session that an SD import made is gone (#1214).</summary>
+    internal const string ImportedSessionGone = "That imported session is no longer on this phone.";
+
+    /// <summary>
+    /// Opens the session that an SD import made (#1214), from the list as it is now. The import's
+    /// notice can stay up while the user deletes that session and records a new one with the same
+    /// ID, so the session is found by its ID and its recording, and a session that is gone opens
+    /// nothing and says so.
+    /// </summary>
+    internal async Task OpenImportedSessionAsync(LoggingSession imported)
+    {
+        // The pivot to IN THIS APP has just started a reload; an open with no reload reads one.
+        if (ReloadCommand.ExecutionTask is { IsCompleted: false } reload)
+        {
+            await reload;
+        }
+        else
+        {
+            await LoadSessionsAsync(keepOperationResult: true);
+        }
+
+        if (FindListed(imported) is { } listed)
+        {
+            await ViewSessionCommand.ExecuteAsync(listed);
+        }
+        else
+        {
+            StatusMessage = ImportedSessionGone;
+        }
+    }
+
+    /// <summary>The listed session that is the recording <paramref name="imported"/>, or null.</summary>
+    internal LoggingSession? FindListed(LoggingSession imported) =>
+        imported.RecordingId is { } id
+            ? Sessions.FirstOrDefault(s => s.ID == imported.ID && s.RecordingId == id)
+            : null;
 
     /// <summary>Runs a UI-bound state mutation on the UI thread — inline if already there, else
     /// marshalled. Used by the post-await catch/finally, whose continuation isn't guaranteed to

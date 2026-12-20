@@ -157,9 +157,17 @@
                        AutomationProperties.AutomationId="ImportOutcomeText"
                        FontSize="{DynamicResource FontSizeCaption}"
                        Foreground="{DynamicResource TextPrimary}" />
-            <Button Content="Dismiss" Theme="{StaticResource PillButton}"
-                    Command="{Binding ClearImportOutcomeCommand}"
-                    HorizontalAlignment="Left" MinHeight="40" />
+            <!-- Open session (#1214): the import ends on its data, not on a hunt through IN THIS APP. -->
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <Button Content="Open session" Theme="{StaticResource AccentPillButton}"
+                      AutomationProperties.AutomationId="OpenImportedSessionButton"
+                      IsVisible="{Binding CanOpenImportedSession}"
+                      Command="{Binding OpenImportedSessionCommand}"
+                      MinHeight="40" />
+              <Button Content="Dismiss" Theme="{StaticResource PillButton}"
+                      Command="{Binding ClearImportOutcomeCommand}"
+                      MinHeight="40" />
+            </StackPanel>
           </StackPanel>
         </Border>
 
