@@ -5,6 +5,7 @@
         xmlns:wifiDevice="using:Daqifi.Desktop.Device.WiFiDevice"
         xmlns:serialDevice="using:Daqifi.Desktop.Device.SerialDevice"
         xmlns:firmware="using:Daqifi.Desktop.Device.Firmware"
+        xmlns:converters="using:Daqifi.Desktop.Converters"
         x:Class="Daqifi.Desktop.View.ConnectionDialog"
         x:DataType="vm:ConnectionDialogViewModel"
         x:CompileBindings="True"
@@ -151,7 +152,7 @@
             <Setter Property="Background"       Value="{StaticResource Accent}"/>
             <Setter Property="BorderBrush"      Value="{StaticResource Accent}"/>
             <Setter Property="BorderThickness"  Value="1"/>
-            <Setter Property="Foreground"       Value="White"/>
+            <Setter Property="Foreground"       Value="{StaticResource OnAccent}"/>
             <Setter Property="Padding"          Value="24,8"/>
             <Setter Property="FontSize"         Value="11"/>
             <Setter Property="FontWeight"       Value="SemiBold"/>
@@ -164,7 +165,9 @@
                             BorderThickness="{TemplateBinding BorderThickness}"
                             CornerRadius="14"
                             Padding="{TemplateBinding Padding}">
-                        <ContentPresenter Content="{TemplateBinding Content}"
+                        <!-- Capitals, as on every button (#1216; the rule is beside PillButton in
+                             Shell.axaml). This dialog has its own pill, so it applies the converter too. -->
+                        <ContentPresenter Content="{TemplateBinding Content, Converter={x:Static converters:UpperCaseConverter.Instance}}"
                                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
                     </Border>
                 </ControlTemplate>
@@ -632,7 +635,7 @@
                                 Theme="{StaticResource AccentPillButton}"
                                 CommandParameter="{Binding SelectedHidDevices}"
                                 Command="{Binding ConnectHidCommand}"
-                                Content="Open Firmware"/>
+                                Content="Open firmware"/>
                     </Border>
                 </Grid>
             </TabItem>

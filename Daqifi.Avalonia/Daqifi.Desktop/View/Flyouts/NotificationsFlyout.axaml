@@ -77,7 +77,7 @@
                                         Command="{Binding Action}"
                                         Theme="{StaticResource AccentPillButton}"
                                         Cursor="Hand"/>
-                                <Button Content="Dismiss"
+                                <Button Content="DISMISS"
                                         Command="{Binding Dismiss}"
                                         IsVisible="{Binding Dismiss, Converter={x:Static ObjectConverters.IsNotNull}}"
                                         Background="Transparent" BorderThickness="0"

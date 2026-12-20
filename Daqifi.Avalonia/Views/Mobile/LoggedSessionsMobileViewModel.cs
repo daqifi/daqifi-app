@@ -198,14 +198,6 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     /// single-timestamp value-spread helper (which takes the factory directly).</summary>
     private IDbContextFactory<LoggingContext>? _factory;
 
-    /// <summary>
-    /// Orders the list newest first, so the recording just made is the top row (issue #836): the
-    /// latest start first, and of two with the same start the one stored last. The snapshot comes
-    /// in ID order, which put the oldest session at the top and the new one under all the others.
-    /// </summary>
-    internal static IEnumerable<LoggingSession> SortNewestFirst(IEnumerable<LoggingSession> sessions) =>
-        sessions.OrderByDescending(s => s.SessionStart).ThenByDescending(s => s.ID);
-
     /// <summary>Reads the committed session list. A pure SELECT; see <see cref="LoadSessionsAsync"/>.</summary>
     private readonly Func<IReadOnlyList<LoggingSession>> _loadSnapshot;
 
@@ -327,7 +319,8 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             await _invokeOnUiAsync(() =>
             {
                 Sessions.Clear();
-                foreach (var session in SortNewestFirst(loaded))
+                // Newest first, as on the desktop (#836, #1225): the snapshot comes in ID order.
+                foreach (var session in LoggingSessionListViewModel.SortNewestFirst(loaded))
                 {
                     Sessions.Add(session);
                 }
@@ -469,7 +462,9 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
                         if (name is not null) { written.Add(name); }
                     }
 
-                    StatusMessage = ExportAllStatus(written, toExport.Length, folder.Name);
+                    // Off the UI thread for a content:// folder, and never throws (#1234, review of PR #1243).
+                    var folderName = await FolderDisplayName.OfAsync(folder.Path, () => folder.Name);
+                    StatusMessage = ExportAllStatus(written, toExport.Length, folderName);
                 }
             }
         }
@@ -1071,20 +1066,22 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     internal static string SuggestedSaveName(string? sessionName, int sessionId) =>
         ExportFileNamer.SafeName(sessionName, sessionId);
 
-    /// <summary>The status line after "Export all": names the file when there is one, and the
-    /// folder in every case, so the user knows where to look.</summary>
-    internal static string ExportAllStatus(IReadOnlyList<string> written, int total, string folderName)
+    /// <summary>The status line after "Export all": names the folder, so the user knows where to look,
+    /// and the file when there is exactly one. The count shows one time (#1234).</summary>
+    /// <param name="folderName">The folder's display name, or null when there is none to show (an
+    /// Android folder whose provider gives no name): the message then says "the folder you chose".</param>
+    internal static string ExportAllStatus(IReadOnlyList<string> written, int total, string? folderName)
     {
-        folderName = ShownName(folderName);
+        var folder = folderName is null ? "the folder you chose" : $"the folder {ShownName(folderName)}";
         if (written.Count == 0)
         {
-            return $"Couldn't export to {folderName}. Nothing was saved. {ExportRetryHint}";
+            return $"Couldn't export to {folder}. Nothing was saved. {ExportRetryHint}";
         }
 
-        var what = written.Count == 1 ? ShownName(written[0]) : $"{written.Count} files";
+        var file = written.Count == 1 ? $" as {ShownName(written[0])}" : string.Empty;
         return written.Count == total
-            ? $"Exported {total} {(total == 1 ? "session" : "sessions")} to {folderName}: {what}."
-            : $"Exported {written.Count} of {total} sessions to {folderName}: {what}. The others failed. {ExportRetryHint}";
+            ? $"Exported {total} {(total == 1 ? "session" : "sessions")} to {folder}{file}."
+            : $"Exported {written.Count} of {total} sessions to {folder}{file}. The others failed. {ExportRetryHint}";
     }
 
     /// <summary>The longest file or folder name a status message shows, in text elements.</summary>

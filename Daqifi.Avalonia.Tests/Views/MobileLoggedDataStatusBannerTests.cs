@@ -129,7 +129,7 @@ public class MobileLoggedDataStatusBannerTests
         var file = new string('R', 200) + ".csv";
 
         Assert.Equal(
-            $"Exported 1 session to {LoggedSessionsMobileViewModel.ShownName(folder)}: {LoggedSessionsMobileViewModel.ShownName(file)}.",
+            $"Exported 1 session to the folder {LoggedSessionsMobileViewModel.ShownName(folder)} as {LoggedSessionsMobileViewModel.ShownName(file)}.",
             LoggedSessionsMobileViewModel.ExportAllStatus([file], 1, folder));
     }
 

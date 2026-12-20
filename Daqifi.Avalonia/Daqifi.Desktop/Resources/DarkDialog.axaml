@@ -1,5 +1,6 @@
 <ResourceDictionary xmlns="https://github.com/avaloniaui"
-                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:converters="using:Daqifi.Desktop.Converters">
 
     <!--
         Ported from Daqifi.Desktop/Resources/DarkDialog.xaml.
@@ -26,13 +27,15 @@
     -->
 
     <!-- ── Grouping container: small header label over a raised panel ──── -->
+    <!-- The header and the two dialog buttons below show a string in capitals through
+         UpperCaseConverter (#1216). The rule is written beside the pill buttons in Shell.axaml. -->
     <ControlTheme x:Key="DarkGroupBox" TargetType="HeaderedContentControl">
         <Setter Property="Margin" Value="0,0,0,12"/>
         <Setter Property="Template">
             <ControlTemplate>
                 <Grid RowDefinitions="Auto,*">
                     <ContentPresenter Grid.Row="0"
-                                      Content="{TemplateBinding Header}"
+                                      Content="{TemplateBinding Header, Converter={x:Static converters:UpperCaseConverter.Instance}}"
                                       TextElement.Foreground="{DynamicResource TextSecondary}"
                                       TextElement.FontSize="11"
                                       TextElement.FontWeight="SemiBold"
@@ -72,7 +75,7 @@
                         BorderThickness="{TemplateBinding BorderThickness}"
                         Padding="{TemplateBinding Padding}"
                         CornerRadius="3">
-                    <ContentPresenter Content="{TemplateBinding Content}"
+                    <ContentPresenter Content="{TemplateBinding Content, Converter={x:Static converters:UpperCaseConverter.Instance}}"
                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
                 </Border>
             </ControlTemplate>
@@ -101,7 +104,7 @@
          Hover lightens and pressed darkens the fill by a fixed step, so both states
          stay inside the brand blue; keyboard focus draws a white rim.
 
-         The label is the dark Surface token, not white. 12px white on #119EDA is
+         The label is the dark OnAccent token, not white. 12px white on #119EDA is
          3.03:1, below the 4.5:1 that small text needs, and no lighter hover shade
          could pass with white. Dark on the brand blue keeps the fill exactly the
          DAQiFi blue and passes in every enabled state (WCAG relative luminance):
@@ -113,7 +116,7 @@
         <Setter Property="Background"      Value="{DynamicResource Accent}"/>
         <Setter Property="BorderBrush"     Value="{DynamicResource Accent}"/>
         <Setter Property="BorderThickness" Value="1"/>
-        <Setter Property="Foreground"      Value="{DynamicResource Surface}"/>
+        <Setter Property="Foreground"      Value="{DynamicResource OnAccent}"/>
         <Setter Property="Padding"         Value="16,6"/>
         <Setter Property="FontSize"        Value="12"/>
         <Setter Property="FontWeight"      Value="SemiBold"/>
@@ -126,7 +129,7 @@
                         BorderThickness="{TemplateBinding BorderThickness}"
                         Padding="{TemplateBinding Padding}"
                         CornerRadius="3">
-                    <ContentPresenter Content="{TemplateBinding Content}"
+                    <ContentPresenter Content="{TemplateBinding Content, Converter={x:Static converters:UpperCaseConverter.Instance}}"
                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
                 </Border>
             </ControlTemplate>

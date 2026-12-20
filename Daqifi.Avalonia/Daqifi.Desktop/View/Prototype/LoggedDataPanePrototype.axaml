@@ -105,12 +105,12 @@
         <ControlTheme x:Key="AccentPillButton" TargetType="Button" BasedOn="{StaticResource PillButton}">
             <Setter Property="Background" Value="{DynamicResource Accent}"/>
             <Setter Property="BorderBrush" Value="{DynamicResource Accent}"/>
-            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="Foreground" Value="{DynamicResource OnAccent}"/>
             <Setter Property="Padding" Value="16,6"/>
             <Style Selector="^:pointerover">
                 <Setter Property="Background" Value="#1EB3F0"/>
                 <Setter Property="BorderBrush" Value="#1EB3F0"/>
-                <Setter Property="Foreground" Value="White"/>
+                <Setter Property="Foreground" Value="{DynamicResource OnAccent}"/>
             </Style>
         </ControlTheme>
 
@@ -468,6 +468,24 @@
                                         <TextBlock Text="{Binding DbLogger.CurrentSession.SessionStartDisplay}"
                                                    FontFamily="Consolas"
                                                    FontSize="11"
+                                                   Foreground="{DynamicResource TextSecondary}"
+                                                   VerticalAlignment="Center"/>
+                                    </StackPanel>
+
+                                    <!-- Duration (#1220): the time from the first to the last sample -->
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center"
+                                                IsVisible="{Binding DbLogger.CurrentSession.HasDurationDisplay}">
+                                        <TextBlock Text="  ·  " FontSize="11" Foreground="{DynamicResource TextTertiary}" VerticalAlignment="Center"/>
+                                        <TextBlock Text="DURATION"
+                                                   FontSize="9"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextTertiary}"
+                                                   VerticalAlignment="Center"
+                                                   Margin="0,1,5,0"/>
+                                        <TextBlock Text="{Binding DbLogger.CurrentSession.DurationDisplay}"
+                                                   FontFamily="Consolas"
+                                                   FontSize="11"
+                                                   FontWeight="SemiBold"
                                                    Foreground="{DynamicResource TextSecondary}"
                                                    VerticalAlignment="Center"/>
                                     </StackPanel>
@@ -1022,18 +1040,41 @@
                                                                    FontSize="14"
                                                                    FontWeight="Medium"
                                                                    Foreground="{DynamicResource TextSecondary}"/>
-                                                        <StackPanel Orientation="Horizontal" Margin="0,3,0,0">
+                                                        <!-- Spacing, not a margin on each chip: the StackPanel puts it only between the
+                                                             parts it shows, so the gaps stay even when a chip is hidden (#1220). -->
+                                                        <StackPanel Orientation="Horizontal" Margin="0,3,0,0" Spacing="6">
                                                             <TextBlock Text="{Binding SessionStartDisplay}"
+                                                                       Margin="0,0,2,0"
                                                                        FontSize="10"
                                                                        Foreground="{DynamicResource TextTertiary}"
                                                                        VerticalAlignment="Center"/>
+                                                            <!-- Duration chip (#1220), as the phone's row has it -->
+                                                            <Border Background="{DynamicResource SurfaceRaised}"
+                                                                    BorderBrush="{DynamicResource BorderDim}"
+                                                                    BorderThickness="1"
+                                                                    CornerRadius="3"
+                                                                    Padding="6,1"
+                                                                    VerticalAlignment="Center"
+                                                                    IsVisible="{Binding HasDurationDisplay}">
+                                                                <StackPanel Orientation="Horizontal">
+                                                                    <TextBlock Text="DURATION  "
+                                                                               FontSize="8"
+                                                                               FontWeight="SemiBold"
+                                                                               Foreground="{DynamicResource TextTertiary}"
+                                                                               VerticalAlignment="Center"/>
+                                                                    <TextBlock Text="{Binding DurationDisplay}"
+                                                                               FontSize="10"
+                                                                               FontWeight="SemiBold"
+                                                                               Foreground="{DynamicResource TextSecondary}"
+                                                                               VerticalAlignment="Center"/>
+                                                                </StackPanel>
+                                                            </Border>
                                                             <!-- Sample count chip -->
                                                             <Border Background="{DynamicResource SurfaceRaised}"
                                                                     BorderBrush="{DynamicResource BorderDim}"
                                                                     BorderThickness="1"
                                                                     CornerRadius="3"
                                                                     Padding="6,1"
-                                                                    Margin="8,0,0,0"
                                                                     VerticalAlignment="Center"
                                                                     ToolTip.Tip="{Binding SampleCountTooltip}"
                                                                     IsVisible="{Binding HasSampleCount}">
@@ -1056,7 +1097,6 @@
                                                                     BorderThickness="1"
                                                                     CornerRadius="3"
                                                                     Padding="6,1"
-                                                                    Margin="6,0,0,0"
                                                                     VerticalAlignment="Center"
                                                                     IsVisible="{Binding HasFrequencyDisplay}">
                                                                 <TextBlock Text="{Binding FrequencyDisplay}"
@@ -1073,7 +1113,6 @@
                                                                     BorderThickness="1"
                                                                     CornerRadius="3"
                                                                     Padding="6,1"
-                                                                    Margin="6,0,0,0"
                                                                     VerticalAlignment="Center"
                                                                     ToolTip.Tip="{Binding IncompleteImportTooltip}"
                                                                     IsVisible="{Binding IsIncompleteImport}">
