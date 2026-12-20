@@ -63,12 +63,14 @@
 		<!-- The stream button has four labels now (#597), so it names itself from the same
 		     StreamButtonText its TextBlock shows, and no class pair is needed for its name. Its
 		     colour comes from these two styles rather than a local value, which a style cannot
-		     override: accent to stream, record-red when the tap records and while it records. -->
+		     override: accent to stream, record-red when the tap records and while it records. The
+		     label is OnAccent on the blue (white on it is 3.03:1, #1215) and white on the red. -->
 		<Style Selector="Button.streamToggle">
 			<Setter Property="Grid.Row" Value="1"/>
 			<Setter Property="Grid.ColumnSpan" Value="3"/>
 			<Setter Property="Margin" Value="0,0,0,10"/>
 			<Setter Property="Background" Value="{DynamicResource Accent}"/>
+			<Setter Property="Foreground" Value="{DynamicResource OnAccent}"/>
 			<Setter Property="Transitions">
 				<Transitions>
 					<BrushTransition Property="Background" Duration="0:0:0.15"/>
@@ -77,6 +79,7 @@
 		</Style>
 		<Style Selector="Button.streamToggle.record">
 			<Setter Property="Background" Value="{DynamicResource StatusRed}"/>
+			<Setter Property="Foreground" Value="White"/>
 		</Style>
 
 		<!-- Connected, the space above the device bar shrinks (#796): the logo row that it made
@@ -429,7 +432,7 @@
 				        HorizontalContentAlignment="Center"
 				        Padding="0,14"
 				        FontSize="{DynamicResource FontSizeSubtitle}" FontWeight="SemiBold"
-				        Foreground="White" Background="{DynamicResource Accent}"
+				        Foreground="{DynamicResource OnAccent}" Background="{DynamicResource Accent}"
 				        CornerRadius="10">
 					<Panel>
 						<TextBlock Text="Scan for devices" IsVisible="{Binding !IsScanning}" />
@@ -501,7 +504,6 @@
 				        HorizontalContentAlignment="Center"
 				        Padding="0,14"
 				        FontSize="{DynamicResource FontSizeSubtitle}" FontWeight="SemiBold"
-				        Foreground="White"
 				        CornerRadius="10">
 					<StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center">
 						<Ellipse Width="10" Height="10" VerticalAlignment="Center" Fill="White"
