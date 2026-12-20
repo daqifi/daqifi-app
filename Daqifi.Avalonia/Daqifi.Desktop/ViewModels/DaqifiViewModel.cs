@@ -453,8 +453,10 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             // change notification — without it the label goes stale (toggle reads On
             // while the label still says "LOGGING OFF").
             OnPropertyChanged(nameof(IsLogging));
+            var closingRecording = RecordingAboutToClose();
             // No IsPreview write: LoggingManager puts it back to false itself.
             LoggingManager.Instance.Active = false;
+            ReportClosedRecording(closingRecording);
 
             _diskSpaceCoordinator?.StopMonitoring();
             EndRunState();
@@ -523,6 +525,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// </summary>
     private void ShowRunOn()
     {
+        DismissRecordingOutcome();
         _isLogging = true;
         // The label and the header chips refresh only on this notification; see the stop path.
         OnPropertyChanged(nameof(IsLogging));
@@ -916,6 +919,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             suppressInitialWarning = decision.SuppressInitialWarning;
         }
 
+        DismissRecordingOutcome();
         _stopAfterStart = false;
         IsStartingRun = true;
         try
@@ -959,7 +963,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         _diskSpaceCoordinator?.StopMonitoring();
         _isPreview = true;
         _recordingReturnsToPreview = false;
+        var closingRecording = RecordingAboutToClose();
         LoggingManager.Instance.IsPreview = true;
+        ReportClosedRecording(closingRecording);
         RaiseRunStateChanged();
     }
 

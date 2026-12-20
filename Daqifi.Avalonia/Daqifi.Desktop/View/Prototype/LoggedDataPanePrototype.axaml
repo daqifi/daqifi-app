@@ -390,15 +390,18 @@
                             <!-- Plain words, not APP LOGS / DEVICE LOGS: a new user reads "app logs" as
                                  the app's diagnostic log (#986). Both desktop and mobile name the card
                                  explicitly (#1100). The names and AutomationIds stay unchanged. -->
+                            <!-- Both two-way with the view model, so the Live Graph's OPEN IN LOGGED
+                                 DATA can come back to this tab (#1224). -->
                             <RadioButton x:Name="AppLogsTab"
                                          AutomationProperties.AutomationId="AppLogsTab"
                                          GroupName="LoggedDataTab"
-                                         IsChecked="True"
+                                         IsChecked="{Binding IsComputerLogsTabSelected, Mode=TwoWay}"
                                          Content="ON THIS COMPUTER"
                                          Theme="{StaticResource SegmentedToggle}"/>
                             <RadioButton x:Name="DeviceLogsTab"
                                          AutomationProperties.AutomationId="DeviceLogsTab"
                                          GroupName="LoggedDataTab"
+                                         IsChecked="{Binding IsDeviceLogsTabSelected, Mode=TwoWay}"
                                          Content="DAQiFi SD CARD"
                                          Theme="{StaticResource SegmentedToggle}"/>
                         </StackPanel>
