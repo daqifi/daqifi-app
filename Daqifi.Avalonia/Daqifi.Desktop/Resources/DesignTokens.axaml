@@ -11,6 +11,19 @@
         ThemeDictionaries (hal: theming_tokens) — the upstream visual system is
         dark-only, so Dark and Default carry the same values; a future Light
         variant overrides per-key here without touching consumers.
+
+        Contrast (WCAG 2.x relative luminance, #1215). Every text token must reach 4.5:1 on
+        Surface, SurfaceHover, SurfaceRaised and SurfaceActive (a selected row); TextContrastTests
+        checks it:
+          TextPrimary    #F5F5F7  17.63 / 16.64 / 16.00 / 14.16
+          TextSecondary  #8E9199   6.09 /  5.75 /  5.53 /  4.89
+          TextTertiary   #888C94   5.69 /  5.37 /  5.17 /  4.57   (was #5A5E66: 2.95 / 2.78 / 2.68 / 2.37)
+        TextTertiary is the dimmest text the palette has, so do not add a dimmer one: use size
+        and weight for hierarchy.
+
+        OnAccent is the colour of a label or icon on an Accent fill. White on #119EDA is
+        3.03:1, which fails 4.5:1 at the 10-17 px our buttons use. #0D0F12 on #119EDA is
+        6.33:1 and keeps the fill exactly the brand blue (the same rule as DarkPrimaryButton).
     -->
 
     <ResourceDictionary.ThemeDictionaries>
@@ -29,10 +42,11 @@
             <!-- Text -->
             <SolidColorBrush x:Key="TextPrimary"    Color="#F5F5F7"/>
             <SolidColorBrush x:Key="TextSecondary"  Color="#8E9199"/>
-            <SolidColorBrush x:Key="TextTertiary"   Color="#5A5E66"/>
+            <SolidColorBrush x:Key="TextTertiary"   Color="#888C94"/>
 
             <!-- Interaction / status -->
             <SolidColorBrush x:Key="Accent"         Color="#119EDA"/>
+            <SolidColorBrush x:Key="OnAccent"       Color="#0D0F12"/>
             <SolidColorBrush x:Key="StatusGreen"    Color="#4ADE80"/>
             <SolidColorBrush x:Key="StatusAmber"    Color="#F59E0B"/>
             <SolidColorBrush x:Key="StatusRed"      Color="#F43F5E"/>
@@ -55,10 +69,11 @@
             <!-- Text -->
             <SolidColorBrush x:Key="TextPrimary"    Color="#F5F5F7"/>
             <SolidColorBrush x:Key="TextSecondary"  Color="#8E9199"/>
-            <SolidColorBrush x:Key="TextTertiary"   Color="#5A5E66"/>
+            <SolidColorBrush x:Key="TextTertiary"   Color="#888C94"/>
 
             <!-- Interaction / status -->
             <SolidColorBrush x:Key="Accent"         Color="#119EDA"/>
+            <SolidColorBrush x:Key="OnAccent"       Color="#0D0F12"/>
             <SolidColorBrush x:Key="StatusGreen"    Color="#4ADE80"/>
             <SolidColorBrush x:Key="StatusAmber"    Color="#F59E0B"/>
             <SolidColorBrush x:Key="StatusRed"      Color="#F43F5E"/>

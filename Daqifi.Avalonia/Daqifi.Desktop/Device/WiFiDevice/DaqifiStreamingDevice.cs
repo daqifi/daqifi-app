@@ -228,8 +228,11 @@ public class DaqifiStreamingDevice : AbstractStreamingDevice
     /// Connects a Core streaming device over TCP for the shared
     /// <see cref="AbstractStreamingDevice.Connect"/> template.
     /// </summary>
+    /// <exception cref="DeviceNotConnectedException">
+    /// The TCP connect was accepted, but the link closed before this method could return the device.
+    /// </exception>
     // @port: Daqifi.Desktop.Device.WiFiDevice.DaqifiStreamingDevice.CreateCoreDevice
-    protected override CoreStreamingDevice? CreateCoreDevice()
+    protected override CoreStreamingDevice CreateCoreDevice()
     {
         var options = new DeviceConnectionOptions
         {
@@ -246,9 +249,13 @@ public class DaqifiStreamingDevice : AbstractStreamingDevice
 
         if (!coreDevice.IsConnected)
         {
-            AppLogger.Error($"Failed to connect to DAQiFi device at {IpAddress}:{Port}");
+            // A peer that accepts and closes at once (for example a port forward with nothing
+            // behind it) can drop the link before this check. Throw, so that Connect() keeps a
+            // reason in LastConnectError: a null return gave none, and the phone said "no
+            // connection was made" instead of "the connection closed during setup" (#1223).
             coreDevice.Dispose();
-            return null;
+            throw new DeviceNotConnectedException(
+                $"The device at {IpAddress}:{Port} closed the connection during setup.");
         }
 
         return coreDevice;

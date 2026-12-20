@@ -41,11 +41,11 @@
 
                 <StackPanel Grid.Column="0" Orientation="Horizontal">
                     <i:Icon Value="mdi-bug-outline"
-                            Foreground="White"
+                            Foreground="{StaticResource OnAccent}"
                             FontSize="24"
                             VerticalAlignment="Center"/>
                     <TextBlock Text="Real-time Device Data Flow Debug Console"
-                               Foreground="White"
+                               Foreground="{StaticResource OnAccent}"
                                FontSize="16"
                                FontWeight="Bold"
                                Margin="10,0,0,0"

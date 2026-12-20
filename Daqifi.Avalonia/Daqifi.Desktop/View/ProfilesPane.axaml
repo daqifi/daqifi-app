@@ -81,11 +81,11 @@
         <ControlTheme x:Key="AccentPillButton" TargetType="Button" BasedOn="{StaticResource PillButton}">
             <Setter Property="Background"  Value="{DynamicResource Accent}"/>
             <Setter Property="BorderBrush" Value="{DynamicResource Accent}"/>
-            <Setter Property="Foreground"  Value="White"/>
+            <Setter Property="Foreground"  Value="{DynamicResource OnAccent}"/>
             <Style Selector="^:pointerover">
                 <Setter Property="Background"  Value="#0D8CC4"/>
                 <Setter Property="BorderBrush" Value="#0D8CC4"/>
-                <Setter Property="Foreground"  Value="White"/>
+                <Setter Property="Foreground"  Value="{DynamicResource OnAccent}"/>
             </Style>
         </ControlTheme>
 
