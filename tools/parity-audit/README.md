@@ -571,9 +571,19 @@ The nine mobile screens (`mobile-portrait-1-stream` to `mobile-portrait-5-settin
 sentence. Live Graph says NO DEVICE CONNECTED with no device, on a card of the page colour. The
 Logged Data icon is grey, not white. Channels has a Scan for devices button in place of its hint
 line. In landscape the scan button has 12 px above it. The settings screen shows the portrait Live
-Graph behind its drawer. The other thirty-two hashes did not move. Three local `--determinism` runs
-of the branch (merged with `main` at `d1a50c5b`) agreed on all forty-one, and the hashes are from
+Graph behind its drawer. The other thirty-two hashes are #1215's. Three local `--determinism` runs
+of the branch (merged with `main` at `6844a827`, after #1215) agreed on all forty-one, and the hashes are from
 run 1.
+
+Thirty-seven screens were re-recorded 2026-12-20 (macOS, Apple silicon, .NET SDK 10.0.303) for
+#1215. The TextTertiary token is `#888C94` now (it was `#5A5E66`), so every empty-state title, hint
+and description line is brighter. Every label on an Accent fill is the dark OnAccent token now, not
+white: the AccentPillButton copies, the phone's scan and stream buttons and the debug console header.
+The four screens that did not move are `dialog-export-configure`, `dialog-export-failed`,
+`dialog-firmware-close-refused` and `dialog-firmware-uploading`. Three `--determinism` runs agreed on
+all forty-one screens; the hashes are from run 1. Before the change, a capture of `main` matched the
+committed manifest on all forty-one. An open PR that re-records any other screen must capture it
+again after it merges with this change, because the two hashes do not compose.
 
 `desktop-2-loggeddata` and `desktop-min-2-loggeddata` were re-recorded 2026-12-18 (macOS, Apple
 silicon, .NET SDK 10.0.303) for #1195. The status-bar import button reads `IMPORT FILE`, not
