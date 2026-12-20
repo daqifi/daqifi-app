@@ -1452,17 +1452,22 @@ internal static partial class HeadlessBench
             .FirstOrDefault(l => l.Name == "SessionList");
         var boundToPane = listBox?.ItemCount ?? -1;
         var realised = listBox?.ItemsPanelRoot?.Children.Count ?? -1;
+        // Newest first (#1225): session N starts N minutes after the seed start, so the last one
+        // seeded is the top row and the first one seeded the bottom row.
+        var rows = listBox?.Items.OfType<LoggingSession>().ToList() ?? [];
+        var newestFirst = rows.Count > 0 && rows[0].ID == SeededSessionCount && rows[^1].ID == 1;
 
         Step(1, "LOGGED-LIST", "limits",
              listed.Count == SeededSessionCount && shell.HasLoggingSessions
                  && backfilled == SeededSessionCount && namesIntact
                  && withFrequency == SeededSessionCount
-                 && boundToPane == SeededSessionCount && realised > 0,
+                 && boundToPane == SeededSessionCount && realised > 0 && newestFirst,
              $"{listed.Count} of {SeededSessionCount} seeded sessions reached the bound list in " +
              $"{boot.TotalSeconds:F1} s of app boot; HasLoggingSessions={shell.HasLoggingSessions}; " +
              $"names intact={namesIntact}; {backfilled} had their NULL SampleCount backfilled to 1; " +
              $"{withFrequency} show a frequency from session metadata; the pane's SessionList holds " +
              $"{boundToPane} item(s) with {realised} row container(s) realised (it virtualises); " +
+             $"top row '{rows.FirstOrDefault()?.Name}', bottom row '{rows.LastOrDefault()?.Name}' (newest first={newestFirst}); " +
              $"EXPORT ALL enabled={shell.ExportAllLoggingSessionCommand.CanExecute(null)}",
              shot, boot.TotalSeconds);
     }
