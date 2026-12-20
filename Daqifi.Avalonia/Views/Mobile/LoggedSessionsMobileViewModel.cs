@@ -697,6 +697,43 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         }
     }
 
+    /// <summary>The status line when the session that an SD import made is gone (#1214).</summary>
+    internal const string ImportedSessionGone = "That imported session is no longer on this phone.";
+
+    /// <summary>
+    /// Opens the session that an SD import made (#1214), from the list as it is now. The import's
+    /// notice can stay up while the user deletes that session and records a new one with the same
+    /// ID, so the session is found by its ID and its recording, and a session that is gone opens
+    /// nothing and says so.
+    /// </summary>
+    internal async Task OpenImportedSessionAsync(LoggingSession imported)
+    {
+        // The pivot to IN THIS APP has just started a reload; an open with no reload reads one.
+        if (ReloadCommand.ExecutionTask is { IsCompleted: false } reload)
+        {
+            await reload;
+        }
+        else
+        {
+            await LoadSessionsAsync(keepOperationResult: true);
+        }
+
+        if (FindListed(imported) is { } listed)
+        {
+            await ViewSessionCommand.ExecuteAsync(listed);
+        }
+        else
+        {
+            StatusMessage = ImportedSessionGone;
+        }
+    }
+
+    /// <summary>The listed session that is the recording <paramref name="imported"/>, or null.</summary>
+    internal LoggingSession? FindListed(LoggingSession imported) =>
+        imported.RecordingId is { } id
+            ? Sessions.FirstOrDefault(s => s.ID == imported.ID && s.RecordingId == id)
+            : null;
+
     /// <summary>Runs a UI-bound state mutation on the UI thread — inline if already there, else
     /// marshalled. Used by the post-await catch/finally, whose continuation isn't guaranteed to
     /// resume on the UI thread (the success path already marshals via Dispatcher.InvokeAsync).</summary>

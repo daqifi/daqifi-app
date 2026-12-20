@@ -402,10 +402,6 @@ public partial class LoggedDataPanePrototype : UserControl
         if (_nameBoxHost is not null)
         {
             _nameBoxHost.PropertyChanged -= OnNameBoxHostPropertyChanged;
-            if (_nameBoxHost.DeviceLogsViewModel is { } oldDeviceLogs)
-            {
-                oldDeviceLogs.OpenSessionRequested -= OnOpenImportedSession;
-            }
         }
 
         _nameBoxHost = host;
@@ -415,25 +411,22 @@ public partial class LoggedDataPanePrototype : UserControl
         if (host is not null)
         {
             host.PropertyChanged += OnNameBoxHostPropertyChanged;
-            if (host.DeviceLogsViewModel is { } deviceLogs)
-            {
-                deviceLogs.OpenSessionRequested += OnOpenImportedSession;
-            }
-
             ShowSessionName();
+            ShowSessionsOnThisComputerIfAsked();
         }
     }
 
     /// <summary>
-    /// Open session on the SD card import dialog (#1214): shows ON THIS COMPUTER and opens the new
-    /// session there, as a click on its row does.
+    /// Open session on the SD card import dialog (#1214) asks the view model to show ON THIS
+    /// COMPUTER. Read on load too: the pane is not loaded when the user went to another tab during
+    /// the import.
     /// </summary>
-    private void OnOpenImportedSession(LoggingSession session)
+    private void ShowSessionsOnThisComputerIfAsked()
     {
-        AppLogsTab.IsChecked = true;
-        if (_nameBoxHost is { IsLoggedDataBusy: false } host && host.DisplayLoggingSessionCommand.CanExecute(session))
+        if (_nameBoxHost is { ShowSessionsOnThisComputer: true } host)
         {
-            host.DisplayLoggingSessionCommand.Execute(session);
+            AppLogsTab.IsChecked = true;
+            host.ShowSessionsOnThisComputer = false;
         }
     }
 
@@ -442,6 +435,12 @@ public partial class LoggedDataPanePrototype : UserControl
         // The box now edits another session, so it shows that session's name. The drawer closing
         // needs nothing here, though a click on the scrim takes no focus: Avalonia takes the focus
         // from the box when the drawer hides, so LostFocus ends that edit (measured, #681).
+        if (e.PropertyName == nameof(DaqifiViewModel.ShowSessionsOnThisComputer))
+        {
+            ShowSessionsOnThisComputerIfAsked();
+            return;
+        }
+
         if (e.PropertyName == nameof(DaqifiViewModel.SelectedLoggingSession))
         {
             if (_nameBoxHost is { IsLoggingSessionSettingsOpen: true, SelectedLoggingSession: null } host)

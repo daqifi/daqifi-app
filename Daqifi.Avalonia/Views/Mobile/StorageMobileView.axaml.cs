@@ -113,15 +113,15 @@ public partial class StorageMobileView : UserControl
 
     /// <summary>
     /// Open session on an SD import's notice (#1214): shows IN THIS APP and opens the new session
-    /// in its viewer. The pivot reloads the list first, and the reload closes any viewer before it
-    /// reads, so the viewer opens after it.
+    /// in its viewer, once the list that the pivot reloads has it (see
+    /// <see cref="LoggedSessionsMobileViewModel.OpenImportedSessionAsync"/>).
     /// </summary>
     private void OpenImportedSession(LoggingSession session)
     {
         ShowAppLogs();
         if (AppLogsHost.DataContext is LoggedSessionsMobileViewModel vm)
         {
-            vm.ViewSessionCommand.Execute(session);
+            _ = vm.OpenImportedSessionAsync(session);
         }
     }
 
