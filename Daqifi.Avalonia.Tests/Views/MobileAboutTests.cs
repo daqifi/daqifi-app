@@ -70,6 +70,7 @@ public class MobileAboutTests
             ["BSD-3-Clause"] = "BSD-3-Clause (full text)",
             ["Apache-2.0"] = "Apache License 2.0 (full text)",
             ["SIL Open Font License 1.1"] = "SIL Open Font License 1.1 (full text)",
+            ["Bitstream Vera Fonts License"] = "Bitstream Vera Fonts License (full text)",
         };
         foreach (var license in named)
         {

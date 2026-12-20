@@ -100,9 +100,9 @@
     <x:Double x:Key="MinHeightStatusStreaming">36</x:Double>
 
     <!-- Monospace family for numeric readouts / serial numbers / values. One name, not a
-         list: Services/AppFonts.cs maps Consolas to Menlo on macOS/iOS and to the system
-         "monospace" font on Linux/Android. A list would break that on Linux/Android, where
-         Avalonia rejects "monospace" inside a list (see AppFonts). -->
+         list: Services/AppFonts.cs maps Consolas to Menlo on macOS/iOS, to the bundled
+         DejaVu Sans Mono on Android and to the system "monospace" font on Linux. A list would
+         break that on Linux, where Avalonia rejects "monospace" inside a list (see AppFonts). -->
     <FontFamily x:Key="MonoFontFamily">Consolas</FontFamily>
 
 </ResourceDictionary>
