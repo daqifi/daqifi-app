@@ -38,12 +38,38 @@ public class SdCardLogFormatInfoTests
     }
 
     [Theory]
-    [InlineData("log.bin", "Protobuf")]
+    [InlineData("log.bin", "Binary")]
     [InlineData("log.json", "JSON")]
     [InlineData("log.csv", "CSV")]
     public void KnownFormats_GetTheirUserFacingLabel(string fileName, string expected)
     {
         Assert.Equal(expected, SdCardLogFormatInfo.DisplayNameFor(fileName));
+    }
+
+    /// <summary>
+    /// Issue #1226: the DATA FORMAT picker and the recording readout showed the Core enum names
+    /// ("Protobuf", "Json", "Csv"). Every value Core defines now has a user name, and the picker
+    /// and the SD file list call a format by the same name.
+    /// </summary>
+    [Theory]
+    [InlineData(SdCardLogFormat.Protobuf, "Binary", "Binary (smallest files)")]
+    [InlineData(SdCardLogFormat.Json, "JSON", "JSON")]
+    [InlineData(SdCardLogFormat.Csv, "CSV", "CSV")]
+    public void EachFormat_HasAUserNameAndAPickerLabel(SdCardLogFormat format, string name, string choice)
+    {
+        Assert.Equal(name, SdCardLogFormatInfo.DisplayNameFor(format));
+        Assert.Equal(choice, SdCardLogFormatInfo.ChoiceLabelFor(format));
+    }
+
+    [Fact]
+    public void NoFormatCoreDefines_IsShownByItsEnumName()
+    {
+        foreach (var format in Enum.GetValues<SdCardLogFormat>())
+        {
+            Assert.NotEqual(format.ToString(), SdCardLogFormatInfo.DisplayNameFor(format));
+            Assert.StartsWith(SdCardLogFormatInfo.DisplayNameFor(format),
+                SdCardLogFormatInfo.ChoiceLabelFor(format), StringComparison.Ordinal);
+        }
     }
 
     [Fact]

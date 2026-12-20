@@ -564,6 +564,12 @@ captures once and verifies against the one for the current host, failing on a ch
 screen, a missing one, and one the baseline does not list (`shasum -c` only checks the
 names it was given, so the extra-file direction is checked separately).
 
+`desktop-9-summary-flyout` and `desktop-min-9-summary-flyout` were re-recorded 2026-12-20 (macOS,
+Apple silicon, .NET SDK 10.0.303) for #1226. The Log Summary setting reads `Refresh Every (messages)`,
+not `Refresh Every (msgs)`. The hashes were captured on the tree merged with `main` at `0c568e16`
+(with #1215 and #1216). Three local `--determinism` runs agreed on all forty-one screens, and the hashes are
+from run 1. The other thirty-nine hashes matched `main`'s manifest.
+
 Seventeen screens were re-recorded 2026-12-20 (macOS, Apple silicon, .NET SDK 10.0.303) for #1216,
 on the tree merged with #1215 below: every button and section label is now in capitals.
 `desktop-8/9` and `desktop-min-8/9` (Plot Settings rows, Log Summary RESET), the five
