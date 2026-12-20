@@ -342,11 +342,11 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
 
     /// <summary>
     /// The defect: a download from a card that sends nothing held the pane for the 90 s stall
-    /// timeout, with no way out. Cancel ends it at once, and the user gets no message about what
-    /// they did themselves.
+    /// timeout, with no way out. Cancel ends it at once. It is not a failure, but the user is told
+    /// that the board can need a reconnect, which Core 2.2.0 does not do (daqifi-core#1215).
     /// </summary>
     [Fact]
-    public async Task Cancel_ends_a_stalled_import_at_once_and_says_nothing()
+    public async Task Cancel_ends_a_stalled_download_at_once_and_says_the_board_can_need_a_reconnect()
     {
         var (vm, _, importer) = await PaneWithThreeFiles();
         importer.StallsOn = FileA;
@@ -365,6 +365,31 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
         Assert.True(clock.Elapsed < Promptly, $"The import took {clock.Elapsed} to stop.");
         Assert.False(vm.IsBusy);
         Assert.False(vm.CanCancelBusyOperation);
+        var dialog = Assert.Single(_dialogs.Shown);
+        Assert.Equal("Import Cancelled", dialog.Caption);
+        Assert.StartsWith($"You cancelled the import of {FileA}. Nothing was imported.", dialog.Text);
+        Assert.Contains(SdCardDownloadCancelledException.ReconnectAdvice, dialog.Text);
+        Assert.False(vm.ImportOutcomeIsFailure);
+        Assert.Equal(dialog.Text, vm.ImportOutcomeMessage);
+    }
+
+    /// <summary>
+    /// A cancel after the download (while the log is parsed) leaves the board as it was, so the
+    /// user gets no message about what they did themselves.
+    /// </summary>
+    [Fact]
+    public async Task A_cancel_after_the_download_says_nothing()
+    {
+        var (vm, _, importer) = await PaneWithThreeFiles();
+        importer.StallsOn = FileA;
+        importer.StallIsADownload = false;
+
+        var import = vm.ImportFileCommand.ExecuteAsync(vm.DeviceFiles[0]);
+        await importer.Stalled.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        vm.CancelBusyOperationCommand.Execute(null);
+        await import.WaitAsync(Promptly);
+
+        Assert.False(vm.IsBusy);
         Assert.Empty(_dialogs.Shown);
         Assert.Equal(string.Empty, vm.ImportOutcomeMessage);
     }
@@ -387,7 +412,8 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
 
         Assert.Equal([FileA, FileB], importer.Requested);
         Assert.Equal([false, false], importer.ArrivedCancelled);
-        Assert.Contains(RecordingSessionImporter.NoSamplesGuidance, Assert.Single(_dialogs.Shown).Text);
+        Assert.Equal(2, _dialogs.Shown.Count);
+        Assert.Contains(RecordingSessionImporter.NoSamplesGuidance, _dialogs.Shown[1].Text);
     }
 
     /// <summary>
@@ -412,6 +438,7 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
         Assert.Contains("you cancelled it", summary);
         Assert.Contains($"• {FileA}", summary);
         Assert.DoesNotContain($"• {FileB}", summary);
+        Assert.Contains(SdCardDownloadCancelledException.ReconnectAdvice, summary);
     }
 
     /// <summary>
@@ -618,6 +645,13 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
 
         internal TaskCompletionSource Stalled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+        /// <summary>
+        /// True (the default): the stall is in the download, and a cancel ends it as the real
+        /// importer does, with <see cref="SdCardDownloadCancelledException"/>. False: the stall is
+        /// after the download, and a cancel is a plain <see cref="OperationCanceledException"/>.
+        /// </summary>
+        internal bool StallIsADownload { get; set; } = true;
+
         /// <summary>Whether each request's token was already cancelled when it arrived, in order.</summary>
         internal List<bool> ArrivedCancelled { get; } = [];
 
@@ -655,7 +689,15 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
         private async Task<SdCardImportResult> StallUntilCancelled(CancellationToken ct)
         {
             Stalled.TrySetResult();
-            await Task.Delay(Timeout.Infinite, ct);
+            try
+            {
+                await Task.Delay(Timeout.Infinite, ct);
+            }
+            catch (OperationCanceledException ex) when (StallIsADownload)
+            {
+                throw new SdCardDownloadCancelledException(StallsOn!, ex, ct);
+            }
+
             throw new InvalidOperationException("unreachable");
         }
     }

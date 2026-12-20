@@ -491,6 +491,12 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                 StallReasonFor(device),
                 _downloadStallTimeout);
         }
+        catch (OperationCanceledException ex) when (ct.IsCancellationRequested)
+        {
+            // The user cancelled the download (#1252). Its own type, so the caller can say that the
+            // board may need a reconnect (daqifi-core#1215).
+            throw new SdCardDownloadCancelledException(fileName, ex, ct);
+        }
         catch (TimeoutException ex)
         {
             // Core 2.0 reports its own overall download deadline as a typed
@@ -517,7 +523,10 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             // observe the token, so pressing cancel can surface as a transport timeout rather than
             // a cancellation — and reporting that back as a device fault would tell the user their
             // hardware failed when in fact they stopped it themselves.
-            ct.ThrowIfCancellationRequested();
+            if (ct.IsCancellationRequested)
+            {
+                throw new SdCardDownloadCancelledException(fileName, ex, ct);
+            }
 
             // The elapsed time, not the desktop's stall window: reaching a deadline here means
             // progress kept arriving inside every one of this importer's windows, so reporting the

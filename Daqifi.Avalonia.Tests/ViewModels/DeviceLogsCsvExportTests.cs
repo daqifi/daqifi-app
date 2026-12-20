@@ -256,8 +256,9 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
     }
 
     /// <summary>
-    /// #1252: Cancel on a CSV export whose download stalls. The export ends at once, says nothing,
-    /// writes no CSV and leaves no work folder; on a phone the file the picker made is removed.
+    /// #1252: Cancel on a CSV export whose download stalls. The export ends at once, writes no CSV
+    /// and leaves no work folder; on a phone the file the picker made is removed. It says that it
+    /// was cancelled and that the board can need a reconnect (daqifi-core#1215).
     /// </summary>
     [Theory]
     [InlineData(true)]
@@ -289,10 +290,46 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
         await export.WaitAsync(TimeSpan.FromSeconds(2));
 
         Assert.False(vm.IsBusy);
-        Assert.False(vm.HasImportOutcome);
-        Assert.Empty(_dialogs.Shown);
+        Assert.False(vm.ImportOutcomeIsFailure);
+        Assert.True(vm.ImportOutcomeIsExport);
+        Assert.StartsWith($"You cancelled the export of {TheFile}. No CSV was written.", vm.ImportOutcomeMessage);
+        Assert.Contains(SdCardDownloadCancelledException.ReconnectAdvice, vm.ImportOutcomeMessage);
+        Assert.Equal([("Export Cancelled", vm.ImportOutcomeMessage)], _dialogs.Shown);
         Assert.False(File.Exists(destination));
         Assert.Empty(Directory.GetDirectories(_directory, SdCardCsvExporter.WorkFolderPrefix + "*"));
+    }
+
+    /// <summary>
+    /// Review of PR #1259: on a phone the copy into the picked file does not stop on a cancel, so
+    /// Cancel goes away before it. Here the provider pauses before it opens the picked file. While
+    /// it waits, Cancel is not offered, a queued tap does nothing, and the copy then completes.
+    /// </summary>
+    [Fact]
+    public async Task On_a_phone_Cancel_goes_away_before_the_copy_into_the_picked_file()
+    {
+        Usb();
+        var vm = await OpenPane();
+        var destination = Path.Combine(_directory, "slow.csv");
+        File.WriteAllText(destination, string.Empty); // what the Android and iOS pickers leave
+        var paused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        vm.PickCsvFile = _ => Task.FromResult<IStorageFile?>(PausingStorageFile.Create(destination, paused, release));
+        vm.LocalPathOf = _ => null;
+
+        var export = vm.ExportFileToCsvCommand.ExecuteAsync(vm.DeviceFiles.Single());
+        await paused.Task.WaitAsync(TimeSpan.FromSeconds(15));
+
+        Assert.True(vm.IsBusy);
+        Assert.False(vm.CanCancelBusyOperation);
+        Assert.False(vm.CancelBusyOperationCommand.CanExecute(null));
+        Assert.Equal("Saving slow.csv...", vm.BusyMessage);
+        vm.CancelBusyOperationCommand.Execute(null); // a tap queued before the button went away
+
+        release.SetResult();
+        await export.WaitAsync(TimeSpan.FromSeconds(15));
+
+        Assert.Equal("Export Complete", Assert.Single(_dialogs.Shown).Caption);
+        Assert.Equal(13, File.ReadLines(destination).Count(line => line.Length > 0));
     }
 
     /// <summary>The next import's notice is an import's again: the export flag does not stick.</summary>
@@ -386,6 +423,46 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
         {
             public override Task FlushAsync(CancellationToken cancellationToken) =>
                 Task.FromException(new IOException("No space left on device"));
+        }
+    }
+
+    /// <summary>
+    /// A picked file on a slow provider: it reports <c>paused</c> when it is asked to open the file
+    /// for writing, and opens it only when <c>release</c> completes.
+    /// </summary>
+    public class PausingStorageFile : System.Reflection.DispatchProxy
+    {
+        private string _path = string.Empty;
+        private TaskCompletionSource _paused = new();
+        private TaskCompletionSource _release = new();
+
+        public static IStorageFile Create(string path, TaskCompletionSource paused, TaskCompletionSource release)
+        {
+            var file = Create<IStorageFile, PausingStorageFile>();
+            var proxy = (PausingStorageFile)(object)file;
+            proxy._path = path;
+            proxy._paused = paused;
+            proxy._release = release;
+            return file;
+        }
+
+        protected override object? Invoke(System.Reflection.MethodInfo? targetMethod, object?[]? args) => targetMethod?.Name switch
+        {
+            "get_Name" => Path.GetFileName(_path),
+            "OpenWriteAsync" => OpenWhenReleased(),
+            "OpenReadAsync" => Task.FromResult<Stream>(File.OpenRead(_path)),
+            "GetBasicPropertiesAsync" => Task.FromResult(new StorageItemProperties(
+                File.Exists(_path) ? (ulong)new FileInfo(_path).Length : null)),
+            "DeleteAsync" => Task.Run(() => File.Delete(_path)),
+            "Dispose" => null,
+            _ => throw new NotSupportedException($"The export test double does not implement {targetMethod?.Name}."),
+        };
+
+        private async Task<Stream> OpenWhenReleased()
+        {
+            _paused.TrySetResult();
+            await _release.Task;
+            return new FileStream(_path, FileMode.Create, FileAccess.Write);
         }
     }
 

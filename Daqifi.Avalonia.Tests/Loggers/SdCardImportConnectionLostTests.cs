@@ -209,6 +209,37 @@ public sealed class SdCardImportConnectionLostTests : IDisposable
         Assert.IsType<IOException>(stalled.InnerException);
     }
 
+    /// <summary>
+    /// #1252: the SD pane's Cancel during a download that receives nothing. The import ends at once
+    /// as <see cref="SdCardDownloadCancelledException"/>, still a cancel, so the pane can say that
+    /// the board can need a reconnect (daqifi-core#1215). No session is saved.
+    /// </summary>
+    [Fact]
+    public async Task A_user_cancel_during_the_download_ends_the_import_at_once_as_a_download_cancel()
+    {
+        var device = Nyquist();
+        var downloading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        device.OnDownload = async (_, ct) =>
+        {
+            downloading.SetResult();
+            await Task.Delay(Timeout.Infinite, ct);
+            throw new InvalidOperationException("unreachable");
+        };
+        using var userCancel = new CancellationTokenSource();
+
+        var import = Importer(LongStallTimeout).ImportFromDeviceAsync(device, FileName, ct: userCancel.Token);
+        await downloading.Task.WaitAsync(Promptly);
+        var clock = Stopwatch.StartNew();
+        await userCancel.CancelAsync();
+        var cancelled = await Assert.ThrowsAsync<SdCardDownloadCancelledException>(() => import.WaitAsync(Promptly));
+        clock.Stop();
+
+        Assert.True(clock.Elapsed < Promptly, $"The import took {clock.Elapsed} to stop.");
+        Assert.Equal(userCancel.Token, cancelled.CancellationToken);
+        using var context = Factory().CreateDbContext();
+        Assert.Empty(context.Sessions.AsNoTracking().ToList());
+    }
+
     /// <summary>A user cancel still reads as a cancel, even when the connection also dropped.</summary>
     [Fact]
     public async Task A_user_cancel_wins_over_the_drop()
