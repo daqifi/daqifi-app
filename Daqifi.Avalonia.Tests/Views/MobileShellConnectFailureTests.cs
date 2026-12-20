@@ -142,40 +142,37 @@ public sealed class MobileShellConnectFailureTests : IDisposable
     [Fact]
     public async Task A_device_that_accepts_and_closes_at_once_says_the_connection_closed()
     {
-        var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        using var stop = new CancellationTokenSource();
-        var accept = Task.Run(async () =>
-        {
-            try
-            {
-                while (true)
-                {
-                    using var client = await listener.AcceptTcpClientAsync(stop.Token);
-                    client.Close();
-                }
-            }
-            catch (OperationCanceledException) { }
-        });
-        try
-        {
-            _shell.ManualIp = "127.0.0.1";
-            _shell.ManualPort = port.ToString();
+        await using var peer = AcceptAndClosePeer.Start();
+        _shell.ManualIp = "127.0.0.1";
+        _shell.ManualPort = peer.Port.ToString();
 
-            await _shell.ManualConnectCommand.ExecuteAsync(null);
+        await _shell.ManualConnectCommand.ExecuteAsync(null);
 
-            Assert.False(_shell.IsConnected);
+        Assert.False(_shell.IsConnected);
+        Assert.Equal(
+            $"Could not connect to 127.0.0.1:{peer.Port} — the connection closed during setup. " +
+            "Make sure that both devices are on the same WiFi network.",
+            _shell.Status);
+    }
+
+    /// <summary>
+    /// #1223: the close can arrive before or after each step of the connect. When it arrived
+    /// before the WiFi device checked that Core was still connected, the connect failed with no
+    /// exception, and the status said "no connection was made". Many attempts hit every order.
+    /// </summary>
+    [Fact]
+    public async Task Every_connect_to_a_peer_that_closes_at_once_keeps_the_reason()
+    {
+        await using var peer = AcceptAndClosePeer.Start();
+
+        for (var attempt = 0; attempt < 50; attempt++)
+        {
+            var device = new DaqifiStreamingDevice(IPAddress.Loopback, peer.Port, "Closing");
+
+            Assert.False(await Task.Run(device.Connect));
             Assert.Equal(
-                $"Could not connect to 127.0.0.1:{port} — the connection closed during setup. " +
-                "Make sure that both devices are on the same WiFi network.",
-                _shell.Status);
-        }
-        finally
-        {
-            stop.Cancel();
-            listener.Stop();
-            await accept;
+                "the connection closed during setup",
+                MobileShellViewModel.DescribeConnectFailure(device.LastConnectError));
         }
     }
 
@@ -185,6 +182,45 @@ public sealed class MobileShellConnectFailureTests : IDisposable
         // Never the exception's own text, which is written for a developer (#1177).
         Assert.Equal("an unexpected error occurred", MobileShellViewModel.DescribeConnectFailure(new InvalidOperationException("Something odd")));
         Assert.Equal("no connection was made", MobileShellViewModel.DescribeConnectFailure(null));
+    }
+
+    /// <summary>A loopback listener that accepts each connection and closes it at once.</summary>
+    private sealed class AcceptAndClosePeer : IAsyncDisposable
+    {
+        private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+        private readonly CancellationTokenSource _stop = new();
+        private Task _accept = Task.CompletedTask;
+
+        public int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
+
+        public static AcceptAndClosePeer Start()
+        {
+            var peer = new AcceptAndClosePeer();
+            peer._listener.Start();
+            peer._accept = Task.Run(peer.AcceptLoopAsync);
+            return peer;
+        }
+
+        private async Task AcceptLoopAsync()
+        {
+            try
+            {
+                while (true)
+                {
+                    using var client = await _listener.AcceptTcpClientAsync(_stop.Token);
+                    client.Close();
+                }
+            }
+            catch (OperationCanceledException) { }
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            _stop.Cancel();
+            _listener.Stop();
+            await _accept;
+            _stop.Dispose();
+        }
     }
 
     internal static int ClosedLoopbackPort()
