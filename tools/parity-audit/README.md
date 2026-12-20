@@ -564,6 +564,14 @@ captures once and verifies against the one for the current host, failing on a ch
 screen, a missing one, and one the baseline does not list (`shasum -c` only checks the
 names it was given, so the extra-file direction is checked separately).
 
+Twelve screens were re-recorded 2026-12-20 (macOS, Apple silicon, .NET SDK 10.0.303) for #1216:
+every button and section label is now in capitals. `desktop-8/9` and `desktop-min-8/9` (Plot
+Settings rows, Log Summary RESET), the four `dialog-export-*` and `dialog-firmware-*` screens, and
+`mobile-portrait/landscape-1-stream` and `-3-storage`. The hashes are from run 1 of the PR's own CI
+`--determinism` artifact, where all five runs agreed on all forty-one screens, and a local capture
+gave the same twelve hashes. The other twenty-nine hashes did not move, which shows that the desktop
+panes whose labels were already in capitals draw exactly as before.
+
 `desktop-2-loggeddata` and `desktop-min-2-loggeddata` were re-recorded 2026-12-18 (macOS, Apple
 silicon, .NET SDK 10.0.303) for #1195. The status-bar import button reads `IMPORT FILE`, not
 `IMPORT SD LOG`, because it also imports a CSV export of this app. The empty state ends `or import an
