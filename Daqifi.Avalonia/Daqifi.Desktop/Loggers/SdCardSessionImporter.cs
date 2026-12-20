@@ -5,6 +5,7 @@
 
 using System.Globalization;
 using System.IO;
+using System.Runtime.CompilerServices;
 using Daqifi.Core.Device.SdCard;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Common.Loggers;
@@ -188,7 +189,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
         // Download to temp file, bounded by a stall watchdog. Core exposes no timeout on either
         // public DownloadSdCardFileAsync overload, so the desktop has to impose the bound itself or
         // a silent device leaves the import hanging forever (issue #754).
-        var downloadResult = await DownloadWithStallWatchdogAsync(device, fileName, ct);
+        var downloadResult = await DownloadAfterACancelAsync(device, fileName, ct);
 
         if (string.IsNullOrEmpty(downloadResult.FilePath))
         {
@@ -350,6 +351,53 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
     }
 
     /// <summary>
+    /// How long after this app cancelled a download on a device a busy refusal from Core is taken
+    /// as that download still unwinding (#1252), and how often the new download is tried again in
+    /// that time.
+    /// </summary>
+    internal static readonly TimeSpan BusyAfterCancelWindow = TimeSpan.FromSeconds(5);
+    internal static readonly TimeSpan BusyAfterCancelRetryInterval = TimeSpan.FromMilliseconds(200);
+
+    // When this app last cancelled a download on each device. Weak, so a device that goes away is
+    // not kept alive by it.
+    private static readonly ConditionalWeakTable<IStreamingDevice, StrongBox<long>>
+        CancelledDownloads = new();
+
+    /// <summary>
+    /// Downloads as <see cref="DownloadWithStallWatchdogAsync"/> does, and tries again while a
+    /// download that the user cancelled on this device still unwinds. Core 2.2.0 refuses a new
+    /// download with <see cref="SdCardBusyException"/> until the cancelled transfer's worker
+    /// returns from its read (daqifi-core#1215), which on USB takes up to one 500 ms read. Without
+    /// this, an import started at once after a Cancel failed for that reason alone (review of
+    /// PR #1259). Only in <see cref="BusyAfterCancelWindow"/> after such a cancel: any other busy
+    /// refusal (a log, a format) reaches the caller at once, as before.
+    /// </summary>
+    private async Task<SdCardDownloadResult> DownloadAfterACancelAsync(
+        IStreamingDevice device, string fileName, CancellationToken ct)
+    {
+        while (true)
+        {
+            try
+            {
+                return await DownloadWithStallWatchdogAsync(device, fileName, ct);
+            }
+            catch (SdCardBusyException) when (CancelledDownloads.TryGetValue(device, out var at)
+                && System.Diagnostics.Stopwatch.GetElapsedTime(Volatile.Read(ref at.Value)) < BusyAfterCancelWindow)
+            {
+                _logger.Information($"The SD card of {device.DeviceSerialNo} is still busy with a cancelled download; trying '{fileName}' again.");
+                await Task.Delay(BusyAfterCancelRetryInterval, ct);
+            }
+        }
+    }
+
+    private static SdCardDownloadCancelledException DownloadCancelled(
+        IStreamingDevice device, string fileName, Exception inner, CancellationToken ct)
+    {
+        CancelledDownloads.AddOrUpdate(device, new StrongBox<long>(System.Diagnostics.Stopwatch.GetTimestamp()));
+        return new SdCardDownloadCancelledException(fileName, inner, ct);
+    }
+
+    /// <summary>
     /// Downloads <paramref name="fileName"/> while watching for a stalled transfer: the deadline
     /// restarts every time the device delivers another chunk, so only a device that goes quiet
     /// trips it.
@@ -495,7 +543,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
         {
             // The user cancelled the download (#1252). Its own type, so the caller can say that the
             // board may need a reconnect (daqifi-core#1215).
-            throw new SdCardDownloadCancelledException(fileName, ex, ct);
+            throw DownloadCancelled(device, fileName, ex, ct);
         }
         catch (TimeoutException ex)
         {
@@ -525,7 +573,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             // hardware failed when in fact they stopped it themselves.
             if (ct.IsCancellationRequested)
             {
-                throw new SdCardDownloadCancelledException(fileName, ex, ct);
+                throw DownloadCancelled(device, fileName, ex, ct);
             }
 
             // The elapsed time, not the desktop's stall window: reaching a deadline here means

@@ -240,6 +240,60 @@ public sealed class SdCardImportConnectionLostTests : IDisposable
         Assert.Empty(context.Sessions.AsNoTracking().ToList());
     }
 
+    /// <summary>
+    /// Review of PR #1259: an import started at once after a Cancel. Core 2.2.0 refuses it with
+    /// <see cref="SdCardBusyException"/> until the cancelled transfer unwinds (daqifi-core#1215).
+    /// The importer tries again until Core takes it, so the import does not fail for that reason.
+    /// </summary>
+    [Fact]
+    public async Task An_import_at_once_after_a_cancel_waits_out_the_cancelled_transfer()
+    {
+        var device = Nyquist();
+        var downloading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        device.OnDownload = async (_, ct) =>
+        {
+            downloading.SetResult();
+            await Task.Delay(Timeout.Infinite, ct);
+            throw new InvalidOperationException("unreachable");
+        };
+        using var userCancel = new CancellationTokenSource();
+        var cancelled = Importer(LongStallTimeout).ImportFromDeviceAsync(device, FileName, ct: userCancel.Token);
+        await downloading.Task.WaitAsync(Promptly);
+        await userCancel.CancelAsync();
+        await Assert.ThrowsAsync<SdCardDownloadCancelledException>(() => cancelled.WaitAsync(Promptly));
+
+        // Busy twice, as Core is while the cancelled worker unwinds, then a reply. The reply is a
+        // device fault here only so that the test can tell that the download went through.
+        var attempts = 0;
+        device.OnDownload = (name, _) => ++attempts <= 2
+            ? throw new SdCardBusyException("A previous SD card download is still in flight.")
+            : throw new SdCardTransferErrorException(name, bytesReceived: 0);
+
+        await Assert.ThrowsAsync<SdCardTransferErrorException>(
+            () => Importer(LongStallTimeout).ImportFromDeviceAsync(device, FileName).WaitAsync(Promptly));
+        Assert.Equal(3, attempts);
+    }
+
+    /// <summary>
+    /// The control: with no cancel before it, a busy refusal (a log, a format) reaches the caller at
+    /// once, as before. Only a cancel by this app makes the importer wait.
+    /// </summary>
+    [Fact]
+    public async Task A_busy_card_with_no_cancel_before_it_fails_at_once()
+    {
+        var device = Nyquist();
+        var attempts = 0;
+        device.OnDownload = (_, _) =>
+        {
+            attempts++;
+            throw new SdCardBusyException("The device is logging to the SD card.");
+        };
+
+        await Assert.ThrowsAsync<SdCardBusyException>(
+            () => Importer(LongStallTimeout).ImportFromDeviceAsync(device, FileName).WaitAsync(Promptly));
+        Assert.Equal(1, attempts);
+    }
+
     /// <summary>A user cancel still reads as a cancel, even when the connection also dropped.</summary>
     [Fact]
     public async Task A_user_cancel_wins_over_the_drop()
