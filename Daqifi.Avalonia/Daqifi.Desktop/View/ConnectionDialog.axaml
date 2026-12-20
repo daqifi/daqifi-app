@@ -632,7 +632,7 @@
                                 Theme="{StaticResource AccentPillButton}"
                                 CommandParameter="{Binding SelectedHidDevices}"
                                 Command="{Binding ConnectHidCommand}"
-                                Content="Open Firmware"/>
+                                Content="Open firmware"/>
                     </Border>
                 </Grid>
             </TabItem>

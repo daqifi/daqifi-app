@@ -304,15 +304,14 @@
 
         <!-- Short windows (#771). The plot area is the container, so these follow the height the
              plot area actually gets. When it is short, the overview and the statistics give up
-             height first, so the main plot keeps room to draw. At or below 640 px the overview is
-             40 px and the statistics show two rows and scroll. That includes every laptop window:
-             the 1210x737 first-run window on macOS and the 1280x800 default give a plot area of
-             about 455 and 500 px. With the full 80 px overview and six rows there, the fixed items
-             took about 300 px and left the main plot a third of the plot area, shorter than the
-             overview's own trace (#1213). At the minimum window size the plot area is about 240 px:
-             the overview is hidden, and the statistics card starts closed (the code-behind tells
-             DatabaseLogger) with its toggle still there. PlotAreaShortHeight in the code-behind
-             must match max-height:300. -->
+             height first, so the main plot keeps room to draw. At 800x600 the plot area is about
+             350 px high: the overview is 40 px and the statistics show two rows and scroll. At the
+             minimum window size it is about 240 px: the overview is hidden, and the statistics
+             card starts closed (the code-behind tells DatabaseLogger) with its toggle still there.
+             The thresholds sit between those sizes and the 1280x800 the window opens at, where
+             nothing changes. But a 1080p screen at 150 % clamps the window to about 1280x690, which
+             is inside max-height:420 (#1148). PlotAreaShortHeight in the code-behind must match
+             max-height:300. -->
         <Style Selector="Border#SessionHeader">
             <Setter Property="Padding" Value="20,10,20,8"/>
         </Style>
@@ -334,7 +333,7 @@
         <Style Selector="oxy|PlotView#OverviewPlot">
             <Setter Property="Margin" Value="16,0,16,8"/>
         </Style>
-        <ContainerQuery Name="loggedPlotArea" Query="max-height:640">
+        <ContainerQuery Name="loggedPlotArea" Query="max-height:420">
             <Style Selector="oxy|PlotView#OverviewPlot">
                 <Setter Property="MaxHeight" Value="40"/>
             </Style>

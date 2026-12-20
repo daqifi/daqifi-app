@@ -24,12 +24,11 @@ internal static partial class HeadlessBench
     private const int StatsFitSessionId = 2;
     private const int StatsFitChannels = 16;
 
-    /// <summary>Window sizes to check: the macOS first-run window on a laptop (1280x800 capped
-    /// at 80 % of the work area is 1210x737, #1213), the common laptop sizes at their scaling (1920x1080 at 150 % is
-    /// 1280x690 after the taskbar, 1366x768 at 100 % is 1366x728), two more small ones, the 1280x800
-    /// default, the rig's 1440x900, and MainWindow's 720x480 minimum.</summary>
+    /// <summary>Window sizes to check: the common laptop sizes at their scaling (1920x1080 at
+    /// 150 % is 1280x690 after the taskbar, 1366x768 at 100 % is 1366x728), two more small ones,
+    /// the 1280x800 default, the rig's 1440x900, and MainWindow's 720x480 minimum.</summary>
     private static readonly (int Width, int Height)[] StatsFitSizes =
-        [(1210, 737), (1280, 690), (1366, 728), (1280, 720), (1024, 640), (1280, 800), (1440, 900), (720, 480)];
+        [(1280, 690), (1366, 728), (1280, 720), (1024, 640), (1280, 800), (1440, 900), (720, 480)];
 
     private static long SeedStatsCardFit(LoggingContext db, DateTime start)
     {
@@ -60,8 +59,7 @@ internal static partial class HeadlessBench
     /// LOGGED-LEGEND/stats-fit: with 16 channels and the card open, at each size in
     /// <see cref="StatsFitSizes"/> no statistics row is cut by the top or bottom of its box, also at
     /// each stop of single mouse-wheel notches, those stops show all 16 rows, and when rows are out of view the scroll bar and its thumb show
-    /// without a pointer on them (#1148). LOGGED-LEGEND/plot-share: at the same sizes, the main plot
-    /// is the largest item in the plot area (<see cref="ReadPlotShare"/>, #1213).
+    /// without a pointer on them (#1148).
     /// </summary>
     private static void RunStatsCardFitCheck(Window main, DaqifiViewModel shell)
     {
@@ -79,8 +77,6 @@ internal static partial class HeadlessBench
 
         var pass = shell.DbLogger.LegendItems.Count == StatsFitChannels;
         var evidence = new List<string> { $"{shell.DbLogger.LegendItems.Count} channel(s)" };
-        var plotPass = pass;
-        var plotEvidence = new List<string>(evidence);
         string? firstShot = null;
         foreach (var (width, height) in StatsFitSizes)
         {
@@ -92,9 +88,6 @@ internal static partial class HeadlessBench
             PumpFor(TimeSpan.FromMilliseconds(400));
             var shot = Capture(main, $"t1-logged-stats-{width}x{height}");
             firstShot ??= shot;
-            var (plotFits, plotText) = ReadPlotShare(main, shell);
-            plotPass &= plotFits;
-            plotEvidence.Add($"{width}x{height}: {plotText}");
             var scroll = main.GetVisualDescendants().OfType<ScrollViewer>().FirstOrDefault(s => s.Name == "StatsScroll");
             if (scroll is null || !scroll.IsEffectivelyVisible)
             {
@@ -135,41 +128,6 @@ internal static partial class HeadlessBench
         Pump();
 
         Step(1, "LOGGED-LEGEND", "stats-fit", pass, string.Join(" | ", evidence), firstShot);
-        Step(1, "LOGGED-LEGEND", "plot-share", plotPass, string.Join(" | ", plotEvidence), firstShot);
-    }
-
-    /// <summary>The main plot's least share of the plot area. 1024x640 measures 49 % (its plot area
-    /// is 382 px, already in the shortest tier but one); every laptop size measures more than half.</summary>
-    private const double MainPlotMinShare = 0.45;
-
-    /// <summary>The trace height the vertical "Analog (V)" title needs (#1055: about 60 px).</summary>
-    private const double MainTraceMinHeight = 65;
-
-    /// <summary>
-    /// The main plot is the largest item in the plot area (#1213): taller than the session header,
-    /// the overview and the VISIBLE RANGE card, with at least <see cref="MainPlotMinShare"/> of the
-    /// plot area and a trace tall enough for the axis title. Before #1213 the 1210x737 first-run
-    /// window on macOS gave it a third, less trace than the overview strip had.
-    /// </summary>
-    private static (bool Pass, string Evidence) ReadPlotShare(Window main, DaqifiViewModel shell)
-    {
-        var all = main.GetVisualDescendants().OfType<Control>().ToList();
-        var area = all.FirstOrDefault(c => c.Name == "PlotArea");
-        var header = all.FirstOrDefault(c => c.Name == "SessionHeader");
-        var card = all.FirstOrDefault(c => c.Name == "RangeCard");
-        var overview = all.FirstOrDefault(c => c.Name == "OverviewPlot");
-        var plot = all.OfType<OxyPlot.Avalonia.PlotView>().FirstOrDefault(p => ReferenceEquals(p.Model, shell.DbLogger.PlotModel));
-        if (area is null || header is null || card is null || overview is null || plot is null)
-        {
-            return (false, "no PlotArea, SessionHeader, RangeCard, OverviewPlot or main plot");
-        }
-        static double Shown(Control c) => c.IsEffectivelyVisible ? c.Bounds.Height : 0;
-        var (plotHeight, others) = (plot.Bounds.Height, new[] { Shown(header), Shown(overview), Shown(card) });
-        var trace = shell.DbLogger.PlotModel.PlotArea.Height;
-        var share = plotHeight / area.Bounds.Height;
-        var pass = others.All(h => plotHeight > h) && share >= MainPlotMinShare && trace >= MainTraceMinHeight;
-        return (pass, $"plot area {area.Bounds.Height:F0} px: main plot {plotHeight:F0} px ({share:P0}, trace {trace:F0} px), " +
-                      $"header {others[0]:F0} px, overview {others[1]:F0} px, card {others[2]:F0} px");
     }
 
     private static (bool Pass, string Evidence) ReadStatsCard(ScrollViewer scroll, HashSet<string> seen)

@@ -69,7 +69,7 @@ public sealed class MobileDeviceCardTextTests
             Assert.Equal("CharacterEllipsis", line.Attribute("TextTrimming")?.Value);
         }
 
-        var callToAction = textBlocks.Single(e => e.Attribute("Text")?.Value == "Connect");
+        var callToAction = textBlocks.Single(e => e.Attribute("Text")?.Value == "CONNECT");
         var cutLines = textBlocks.Single(e => e.Attribute("Text")?.Value == "{Binding Detail}").Parent!;
         Assert.DoesNotContain(callToAction, cutLines.Descendants());
         Assert.Null(callToAction.Attribute("TextTrimming"));
