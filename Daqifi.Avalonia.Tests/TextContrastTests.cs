@@ -121,8 +121,8 @@ public class TextContrastTests
             }
         }
 
-        Assert.True(checkedFills >= 2, $"Found only {checkedFills} accent fills with a label colour.");
         Assert.True(failures.Count == 0, string.Join(Environment.NewLine, failures));
+        Assert.True(checkedFills >= 2, $"Found only {checkedFills} accent fills with a label colour.");
     }
 
     private static void Check(string where, string? foreground, string? background, List<string> failures)
