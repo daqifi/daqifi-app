@@ -3494,9 +3494,9 @@ internal static partial class AvaloniaCapture
         {
             _failed = true;
             Console.WriteLine($"[FAIL] {screenName}: {findings.Count} of {examined} interactive " +
-                              "control(s) have no accessible name, so VoiceOver reads only their " +
-                              "role (#630). Set AutomationProperties.Name to the label or tooltip " +
-                              "a sighted user reads:");
+                              "control(s) have no accessible name or a wrong one, so VoiceOver reads " +
+                              "only their role or a wrong label (#630, #1253). Set " +
+                              "AutomationProperties.Name to the label or tooltip a sighted user reads:");
             foreach (var finding in findings)
             {
                 Console.WriteLine($"[FAIL]   {finding}");
