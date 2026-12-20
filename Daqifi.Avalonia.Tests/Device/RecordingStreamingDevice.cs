@@ -245,7 +245,14 @@ internal sealed class RecordingStreamingDevice : IStreamingDevice
 
     public bool Connect() => true;
 
-    public bool Disconnect() => true;
+    public bool Disconnect()
+    {
+        CommandsBeforeDisconnect ??= [.. Commands];
+        return true;
+    }
+
+    /// <summary>The commands this device had accepted when it was first disconnected; null until then.</summary>
+    internal List<string>? CommandsBeforeDisconnect { get; private set; }
 
     public void Write(string text) { }
 
