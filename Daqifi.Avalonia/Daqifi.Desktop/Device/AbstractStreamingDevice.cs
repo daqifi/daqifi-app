@@ -951,6 +951,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     public virtual bool Connect()
     {
         LastConnectError = null;
+        LastConnectOpenedLink = false;
 
         // A new session: its cleanup releases on the calling thread again (#890). And it must not
         // open the link while a release of the same endpoint still runs on the pool, from this
@@ -977,6 +978,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             }
 
             CoreDevice = coreDevice;
+            LastConnectOpenedLink = true;
 
             // Point any already-attached diagnostics subscriber at THIS session's Core device.
             // Connect() is a template that can run again on the same wrapper (reconnect), and the
@@ -1047,6 +1049,14 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// </remarks>
     // @port-divergence: upstream Connect() keeps the reason in the log only.
     public Exception? LastConnectError { get; private set; }
+
+    /// <summary>
+    /// Whether the last <see cref="Connect"/> opened the link (the TCP connection or the serial
+    /// port) before it ended. With a timeout in <see cref="LastConnectError"/>, it tells a device
+    /// that accepted the connection and then did not answer from one that could not be reached
+    /// (#1262).
+    /// </summary>
+    public bool LastConnectOpenedLink { get; private set; }
 
     /// <summary>
     /// Disconnects from the device: stops streaming, unsubscribes Core events, clears
