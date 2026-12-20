@@ -1,3 +1,5 @@
+using Avalonia;
+using Avalonia.Input;
 using Daqifi.Avalonia.Services;
 using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Avalonia.Views;
@@ -110,6 +112,67 @@ public sealed class MobileShellPlotFeedTests : IDisposable
         var (values, times, count) = Snapshot();
         Assert.Equal(120, count);
         Assert.Equal(new[] { (0, 120) }, LivePlotRuns.Of(values, times, count, MaxGap));
+    }
+
+    /// <summary>
+    /// #1230 (Codex on PR #1250): a frozen plot is a view, and the stream must not lose a sample to
+    /// it. Over the frozen interval the shell counts every published sample and its series takes
+    /// every one, and a long-press cursor reads the published value at its time.
+    /// </summary>
+    /// <remarks>
+    /// The recorder takes the samples from the device, not from the plot. What reaches SQLite over a
+    /// frozen interval is a device check (the real recorder needs the app host).
+    /// </remarks>
+    [Fact]
+    public void A_frozen_plot_loses_no_sample_and_its_cursor_reads_the_published_value()
+    {
+        for (var i = 0; i < 300; i++) { Publish(i); }
+        _shell.PollActiveSamples();
+        Action? hold = null;
+        var plot = new LivePlot
+        {
+            Series = _shell.Series, PointPeriod = 1.0 / RateHz,
+            ScheduleHold = (action, _) => { hold = action; return new Disposable(); },
+        };
+        plot.RefreshCopies(plot.Series!);
+        // 0 to 2.99 s on 299 px: 1 px a sample.
+        plot.SetTraceArea(0, 299);
+
+        // A drag freezes the plot.
+        var drag = new Pointer(Pointer.GetNextFreeId(), PointerType.Touch, true);
+        plot.FingerDown(drag, new Point(200, 50));
+        plot.FingerMoved(drag, new Point(150, 50));
+        plot.FingerUp(drag);
+        Assert.True(plot.IsFrozen);
+
+        var before = _shell.TotalSamples;
+        for (var i = 300; i < 800; i++) { Publish(i); }
+        _shell.PollActiveSamples();
+        plot.RefreshCopies(plot.Series!);
+
+        Assert.Equal(500, _shell.TotalSamples - before);
+        var (_, times, count) = Snapshot();
+        Assert.Equal(800, count);
+        Assert.Equal(7.99, times[count - 1], 9);
+
+        // A long press on the frozen view: sample 123 at 1.23 s.
+        plot.ResumeLive();
+        plot.RefreshCopies(plot.Series!);
+        plot.SetTraceArea(0, 799);
+        var press = new Pointer(Pointer.GetNextFreeId(), PointerType.Touch, true);
+        plot.FingerDown(press, new Point(123, 50));
+        Assert.NotNull(hold);
+        hold!();
+
+        Assert.Equal(1.23, plot.CursorTime, 9);
+        Assert.Equal(123, plot.CursorIndex(0));
+        Assert.Equal(LivePlot.FormatReading(Math.Sin(123 * 0.1), false, System.Globalization.CultureInfo.CurrentCulture),
+            plot.LegendReading(0));
+    }
+
+    private sealed class Disposable : IDisposable
+    {
+        public void Dispose() { }
     }
 
     /// <summary>The series hold 30 s at the stream's rate, as the 20 Hz poll's 600 points did.</summary>

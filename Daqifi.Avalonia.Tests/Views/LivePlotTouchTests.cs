@@ -373,28 +373,90 @@ public class LivePlotTouchTests
 
     /// <summary>
     /// Review of PR #1250: the trace moves on during the 400 ms of a long press. The cursor must be
-    /// on the sample that was under the finger when it went down, not on a later one.
+    /// on the sample that was under the finger when it went down, not on a later one. At the left
+    /// edge the pressed sample leaves the buffer during the wait, so holding only the window was not
+    /// enough: the render takes no new copies while the touch is pending.
     /// </summary>
-    [Fact]
-    public void A_long_press_shows_the_sample_under_the_finger_when_it_went_down()
+    /// <param name="capacity">The buffer, full when the finger goes down.</param>
+    /// <param name="rateHz">The sample rate.</param>
+    /// <param name="width">The width of the trace, in px.</param>
+    /// <param name="x">Where the finger goes down, in px from the left of the trace.</param>
+    /// <param name="appended">The samples that come during the wait.</param>
+    /// <param name="pressed">The time of the sample under the finger, in seconds.</param>
+    [Theory]
+    // The centre of a 10 s buffer at 100 Hz, 1 px a sample.
+    [InlineData(1000, 100, 999, 500, 40, 5.0)]
+    // Codex on 8c222ba1: 2 channels at 100 Hz, 3,000 samples on 845 px, 5.64 px in. It read 0.40 s.
+    [InlineData(3000, 100, 845, 5.64, 40, 0.20)]
+    // Codex on 8c222ba1: 15,000 samples at 1 kHz, pressed at 0.150 s, 400 samples in the wait.
+    [InlineData(15000, 1000, 1000, 10.0007, 400, 0.15)]
+    public void A_long_press_shows_the_sample_under_the_finger_when_it_went_down(
+        int capacity, int rateHz, double width, double x, int appended, double pressed)
     {
         var hold = new FakeHold();
-        var series = new ChannelSeries("AI0", 0xFF00FF00, 1000);
-        for (var i = 0; i < 1000; i++) { series.Append(Math.Sin(i / 50.0), i * 0.01); }
-        var plot = new LivePlot { Series = [series], PointPeriod = 0.01, ScheduleHold = hold.Schedule };
-        plot.CopySeries(plot.Series!);
-        // 0 to 9.99 s on 999 px: 1 px is 10 ms.
-        plot.SetTraceArea(0, 999);
+        var period = 1.0 / rateHz;
+        var channels = new[] { new ChannelSeries("AI0", 0xFF00FF00, capacity), new ChannelSeries("AI1", 0xFFFF0000, capacity) };
+        void Fill(int from, int to)
+        {
+            for (var i = from; i < to; i++)
+            {
+                foreach (var channel in channels) { channel.Append(Math.Sin(i / 50.0), i * period); }
+            }
+        }
+        Fill(0, capacity);
+        var plot = new LivePlot { Series = channels, PointPeriod = period, ScheduleHold = hold.Schedule };
+        plot.RefreshCopies(plot.Series!);
+        plot.SetTraceArea(0, width);
+        var finger = Touch();
+
+        Press(plot, finger, x);
+        // Samples come during the wait, and the renders go on.
+        Fill(capacity, capacity + appended);
+        plot.RefreshCopies(plot.Series!);
+        hold.Elapse();
+
+        Assert.Equal(pressed, plot.CursorTime, 9);
+        AssertWindow((0, (capacity - 1) * period), plot.FrozenWindow);
+        Assert.Equal((int)Math.Round(pressed * rateHz), plot.CursorIndex(0));
+        Assert.Equal((int)Math.Round(pressed * rateHz), plot.CursorIndex(1));
+    }
+
+    /// <summary>A tap or a page scroll ends the wait: the next render follows the stream again.</summary>
+    [Fact]
+    public void After_a_tap_or_a_page_scroll_the_render_copies_the_stream_again()
+    {
+        var (plot, _) = NewPlot();
+        var series = plot.Series![0];
         var finger = Touch();
 
         Press(plot, finger, 500);
-        // 40 samples come during the wait, and a render copies them: the buffer is now 0.4 to 10.39 s.
-        for (var i = 1000; i < 1040; i++) { series.Append(Math.Sin(i / 50.0), i * 0.01); }
-        plot.CopySeries(plot.Series!);
+        series.Append(0, 10.01);
+        Assert.Equal(10.0, plot.RefreshCopies(plot.Series!).Ranges.TMax, 9);
+        Release(plot, finger, 500);
+        Assert.Equal(10.01, plot.RefreshCopies(plot.Series!).Ranges.TMax, 9);
+
+        var scroll = Touch();
+        Press(plot, scroll, 500);
+        Move(plot, scroll, 502, Y + 40);
+        series.Append(0, 10.02);
+        Assert.Equal(10.02, plot.RefreshCopies(plot.Series!).Ranges.TMax, 9);
+    }
+
+    /// <summary>A new stream during the wait ends it: the held copies are of the old stream.</summary>
+    [Fact]
+    public void A_new_stream_during_a_long_press_ends_the_wait()
+    {
+        var (plot, hold) = NewPlot();
+        plot.SampleCount = 1000;
+        var finger = Touch();
+
+        Press(plot, finger, 500);
+        plot.SampleCount = 0;
         hold.Elapse();
 
-        Assert.Equal(5.0, plot.CursorTime, 9);
-        AssertWindow((0, 9.99), plot.FrozenWindow);
+        Assert.False(plot.IsFrozen);
+        Assert.False(plot.HasCursor);
+        Assert.Equal(10.0, plot.RefreshCopies(plot.Series!).Ranges.TMax, 9);
     }
 
     /// <summary>
@@ -485,6 +547,63 @@ public class LivePlotTouchTests
 
         Move(plot, finger, 800);
         Assert.EndsWith(" V", plot.LegendReading(0));
+    }
+
+    /// <summary>
+    /// Review of PR #1250 on 8c222ba1: one flag for a block of 16 samples took the unit of a scaled
+    /// sample for the whole block. Scaling is turned off between two samples of one block here, and
+    /// each sample keeps its own unit.
+    /// </summary>
+    /// <param name="scaledUntil">The first sample that is not scaled.</param>
+    /// <param name="held">The sample under the finger.</param>
+    /// <param name="volts">Whether that sample reads in volts.</param>
+    [Theory]
+    // Codex: scaled 0 to 4, raw from 5; a hold on 10 read "10.000", not "10.000 V".
+    [InlineData(5, 10, true)]
+    [InlineData(5, 3, false)]
+    [InlineData(5, 4, false)]
+    [InlineData(5, 5, true)]
+    // Codex: scaling off at 1397, a hold on 1402 (the same block, 1392 to 1407) lost its V.
+    [InlineData(1397, 1402, true)]
+    [InlineData(1397, 1396, false)]
+    public void Each_sample_in_a_block_keeps_its_own_unit(int scaledUntil, int held, bool volts)
+    {
+        var hold = new FakeHold();
+        var series = new ChannelSeries("AI0", 0xFF00FF00, 3000);
+        for (var i = 0; i < 2000; i++) { series.Append(i, i * 0.01, isScaled: i < scaledUntil); }
+        var plot = new LivePlot { Series = [series], PointPeriod = 0.01, ScheduleHold = hold.Schedule };
+        plot.RefreshCopies(plot.Series!);
+        // 1 px a sample.
+        plot.SetTraceArea(0, 1999);
+        var finger = Touch();
+
+        Press(plot, finger, held);
+        hold.Elapse();
+
+        Assert.Equal(held, plot.CursorIndex(0));
+        var reading = plot.LegendReading(0);
+        if (volts) { Assert.EndsWith(" V", reading); }
+        else { Assert.DoesNotContain("V", reading); }
+    }
+
+    /// <summary>The unit bits follow the samples when the oldest leave a full buffer.</summary>
+    [Fact]
+    public void The_unit_of_each_sample_holds_in_a_rolling_buffer()
+    {
+        var series = new ChannelSeries("AI0", 0xFF00FF00, 100);
+        // 1,000 samples through a 100-sample buffer: the oldest kept is 900, and 900 is mid-block.
+        for (var i = 0; i < 1003; i++) { series.Append(i, i * 0.01, isScaled: i % 3 == 0); }
+        var values = new double[series.Capacity];
+        var times = new double[series.Capacity];
+        var blocks = new ChannelSeries.Block[series.BlockCapacity];
+        var count = series.CopyTo(values, times, blocks, out var firstBlockStart);
+
+        for (var at = 0; at < count; at++)
+        {
+            var offset = at - firstBlockStart;
+            var bit = (blocks[offset / ChannelSeries.BlockSize].ScaledMask >> (offset % ChannelSeries.BlockSize)) & 1;
+            Assert.Equal((int)values[at] % 3 == 0 ? 1 : 0, bit);
+        }
     }
 
     /// <summary>

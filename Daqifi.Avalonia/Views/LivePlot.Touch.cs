@@ -80,8 +80,6 @@ public sealed partial class LivePlot
     // Whether each held series' times go up in order: a frame that arrived out of order can carry
     // an older time (#1029), and a binary search then misses samples. Found once per freeze.
     private bool[] _timesInOrder = [];
-    // The live window when the first finger went down (review of PR #1250).
-    private (double Start, double End) _pressWindow;
 
     private enum Gesture { None, Pending, Pan, Pinch, Cursor, Ignored }
 
@@ -135,16 +133,14 @@ public sealed partial class LivePlot
     }
 
     /// <summary>
-    /// Holds the copies of the last render, with the window that was on the screen when the first
-    /// finger went down (review of PR #1250). The trace moves on while a long press waits 400 ms:
-    /// at 1 kHz that is 400 samples, and the cursor came up on a later sample than the one pressed.
-    /// The samples that came during the wait are in the copies, at the right of that window.
+    /// Holds the copies of the last render: what was on the screen when the first finger went down.
+    /// The render takes no new copies while a touch is pending (<see cref="RefreshCopies"/>).
     /// </summary>
     private bool Freeze()
     {
         if (IsFrozen) { return true; }
         if (_traceWidth <= 0 || !(_held.TMax > _held.TMin)) { return false; }
-        (_viewStart, _viewEnd) = _pressWindow.End > _pressWindow.Start ? _pressWindow : (_held.TMin, _held.TMax);
+        (_viewStart, _viewEnd) = (_held.TMin, _held.TMax);
         var count = Math.Min(Series?.Count ?? 0, _sampleCounts.Length);
         if (_timesInOrder.Length < count) { _timesInOrder = new bool[count]; }
         for (var si = 0; si < count; si++) { _timesInOrder[si] = InOrder(_times[si], _sampleCounts[si]); }
@@ -180,7 +176,6 @@ public sealed partial class LivePlot
         {
             _gesture = Gesture.Pending;
             _pressedAt = position;
-            _pressWindow = (_held.TMin, _held.TMax);
             _claimed = false;
             CancelHold();
             _hold = ScheduleHold(OnHoldElapsed, HoldDuration);
@@ -295,7 +290,12 @@ public sealed partial class LivePlot
     private void OnHoldElapsed()
     {
         _hold = null;
-        if (_gesture != Gesture.Pending || _fingers.Count != 1 || !Freeze()) { return; }
+        if (_gesture != Gesture.Pending || _fingers.Count != 1) { return; }
+        if (!Freeze())
+        {
+            _gesture = Gesture.Ignored;
+            return;
+        }
         Claim(_fingers[0].Pointer);
         _gesture = Gesture.Cursor;
         ShowCursorAt(_fingers[0].Position.X);
@@ -318,6 +318,25 @@ public sealed partial class LivePlot
         // Not the mouse: its pointer lives on after the button is up, and the scroll viewer does
         // not scroll by mouse drag anyway.
         if (pointer is Pointer { Type: not PointerType.Mouse } concrete) { concrete.IsGestureRecognitionSkipped = true; }
+    }
+
+    /// <summary>
+    /// The copies the render draws. While the plot is frozen, or while a finger is down and could
+    /// still start a long press or a pan, the render keeps the copies it has (review of PR #1250).
+    /// The trace moves on during the 400 ms of a long press, and samples at the left edge leave the
+    /// buffer: the cursor came up on a later sample than the one under the finger. A tap or a page
+    /// scroll ends the wait, and the next render copies the series again.
+    /// </summary>
+    internal ((double Min, double Max, double TMin, double TMax, bool ShowVolts) Ranges, bool UnitsChanged)
+        RefreshCopies(IReadOnlyList<ChannelSeries> series) =>
+        IsFrozen || _gesture == Gesture.Pending ? (_held, false) : CopySeries(series);
+
+    /// <summary>A new stream or channel set ends a touch that is waiting for a long press.</summary>
+    private void EndPendingTouch()
+    {
+        if (_gesture != Gesture.Pending) { return; }
+        _gesture = Gesture.Ignored;
+        CancelHold();
     }
 
     private void CancelHold()
@@ -437,17 +456,19 @@ public sealed partial class LivePlot
         if (count == 0) { return " waiting…"; }
         if (!HasCursor) { return FormatReading(_samples[si][count - 1], _latestIsScaled[si], CultureInfo.CurrentCulture); }
         var at = CursorIndex(si);
-        return at < 0 ? " —" : FormatReading(_samples[si][at], SampleMayBeScaled(si, at), CultureInfo.CurrentCulture);
+        return at < 0 ? " —" : FormatReading(_samples[si][at], SampleIsScaled(si, at), CultureInfo.CurrentCulture);
     }
 
     /// <summary>
-    /// Whether sample <paramref name="at"/> of series <paramref name="si"/> can be a scaled value:
-    /// its block has a scaled sample (review of PR #1250). The legend then gives no "V", so a
-    /// scaled result never reads as a voltage. Only a block in which the scaling was turned on or
-    /// off has both kinds.
+    /// Whether sample <paramref name="at"/> of series <paramref name="si"/> is a scaled value, from
+    /// its bit in its block (review of PR #1250). The scaling can be turned on or off between two
+    /// samples of one block.
     /// </summary>
-    private bool SampleMayBeScaled(int si, int at) =>
-        _blocks[si][(at - _firstBlockStarts[si]) / ChannelSeries.BlockSize].HasScaled;
+    private bool SampleIsScaled(int si, int at)
+    {
+        var offset = at - _firstBlockStarts[si];
+        return (_blocks[si][offset / ChannelSeries.BlockSize].ScaledMask & (1 << (offset % ChannelSeries.BlockSize))) != 0;
+    }
 
     /// <summary>The first of the first <paramref name="count"/> times that is at or after <paramref name="t"/>; <paramref name="count"/> when none is.</summary>
     internal static int FirstAtOrAfter(double[] times, int count, double t)

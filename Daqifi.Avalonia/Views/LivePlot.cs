@@ -252,7 +252,11 @@ public sealed partial class LivePlot : Control
         set
         {
             // A new stream counts from zero, and a window held from the old one is no use (#1230).
-            if (value < _sampleCount) { ResumeLive(); }
+            if (value < _sampleCount)
+            {
+                ResumeLive();
+                EndPendingTouch();
+            }
             _sampleCount = value;
         }
     }
@@ -327,12 +331,13 @@ public sealed partial class LivePlot : Control
             _legendValueWidth = 0;
             // The held copies are of the old channel set (#1230).
             Unfreeze();
+            EndPendingTouch();
         }
         // While frozen, the copies of the last live render stay as they are, and the series go on
         // filling (#1230). The copies are what was on the screen when the finger went down.
         var frozen = IsFrozen;
 
-        var ((min, max, tMin, tMax, showVolts), unitsChanged) = frozen ? (_held, false) : CopySeries(series);
+        var ((min, max, tMin, tMax, showVolts), unitsChanged) = RefreshCopies(series);
         var cursorChanged = TakeCursorChanged();
 
         // Nothing is drawn over the traces (#796). The legend is a strip along the top (or columns
