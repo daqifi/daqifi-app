@@ -5,6 +5,7 @@ using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Device.SerialDevice;
 using Daqifi.Desktop.Device.WiFiDevice;
 using Xunit;
+using DeviceType = Daqifi.Core.Device.DeviceType;
 
 namespace Daqifi.Avalonia.Tests.Views;
 
@@ -80,11 +81,10 @@ public class ConnectionDialogAutomationNameTests
     [Fact]
     public void A_found_usb_device_is_named_by_its_label_connection_port_and_firmware()
     {
-        var device = new SerialStreamingDevice("COM5", "Nq1", BenchSerial, "3.9.1");
+        var device = new SerialStreamingDevice("COM5", "Nq1", BenchSerial, "3.9.1") { DeviceType = DeviceType.Nyquist1 };
 
         AssertIsASpokenName(device.DiscoveryAutomationName, device);
-        Assert.Equal($"{device.DiscoveryLabel}, USB, COM5, firmware 3.9.1", device.DiscoveryAutomationName);
-        Assert.EndsWith("E898", device.DiscoveryLabel);
+        Assert.Equal("Nyquist 1 E898, USB, COM5, firmware 3.9.1", device.DiscoveryAutomationName);
     }
 
     [Fact]
@@ -94,10 +94,11 @@ public class ConnectionDialogAutomationNameTests
         {
             DeviceSerialNo = BenchSerial,
             DeviceVersion = "3.9.1",
+            DeviceType = DeviceType.Nyquist1,
         };
 
         AssertIsASpokenName(device.DiscoveryAutomationName, device);
-        Assert.Equal($"{device.DiscoveryLabel}, WiFi, 192.168.1.50, firmware 3.9.1", device.DiscoveryAutomationName);
+        Assert.Equal("Nyquist 1 E898, WiFi, 192.168.1.50, firmware 3.9.1", device.DiscoveryAutomationName);
     }
 
     /// <summary>
