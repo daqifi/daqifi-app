@@ -180,6 +180,51 @@ public sealed class SessionRecordedRateTests : IDisposable
         }
     }
 
+    /// <summary>
+    /// REC during a preview that the start lowered: the session row is saved without a new start,
+    /// so the row itself must hold the rate the device runs at (review of #1258).
+    /// </summary>
+    [Fact]
+    public void A_recording_started_during_a_lowered_preview_stores_the_rate_the_device_runs_at()
+    {
+        LowersTheRateWhenItStarts();
+        var shell = Shell();
+        shell.StartLiveViewCommand.Execute(null);
+        Assert.True(shell.IsPreviewing, "Arrangement: START did not start a preview.");
+
+        shell.IsRecording = true;
+
+        Assert.Equal(1, _device.Commands.Count(c => c == "InitializeStreaming"));
+        AssertSessionRate(CappedHz, "3.52 kHz");
+    }
+
+    /// <summary>
+    /// The same on the phone: REC during a stream opens the session row while the device already
+    /// runs at the lowered rate, with no start to correct it after.
+    /// </summary>
+    [Fact]
+    public void The_phone_session_opened_during_a_lowered_stream_stores_the_rate_the_device_runs_at()
+    {
+        Directory.CreateDirectory(_directory);
+        var path = Path.Combine(_directory, "DAQiFiDatabase.db");
+        var contexts = TestDatabase.Contexts(path);
+        DatabaseMigrator.ApplyMigrations(contexts, path);
+        var manager = new LoggingManager(contexts, Path.Combine(_directory, "profiles.xml")) { CurrentMode = LoggingMode.Stream };
+        _device.RunningStreamingFrequency = CappedHz;
+        manager.Subscribe(_ai0);
+        try
+        {
+            manager.Active = true;
+
+            Assert.Equal(CappedHz, StoredRate(contexts, manager.Session.ID));
+            Assert.Equal("3.52 kHz", manager.Session.FrequencyDisplay);
+        }
+        finally
+        {
+            manager.Active = false;
+        }
+    }
+
     /// <summary>With no session open (a preview), nothing is written and nothing throws.</summary>
     [Fact]
     public void Without_an_open_session_nothing_is_written()
