@@ -564,6 +564,17 @@ captures once and verifies against the one for the current host, failing on a ch
 screen, a missing one, and one the baseline does not list (`shasum -c` only checks the
 names it was given, so the extra-file direction is checked separately).
 
+The nine mobile screens (`mobile-portrait-1-stream` to `mobile-portrait-5-settings` and
+`mobile-landscape-1-stream` to `mobile-landscape-4-profiles`) were re-recorded 2026-12-20 (macOS
+26.5, Apple silicon, .NET SDK 10.0.303) for #1217. Every phone tab now shows one shared empty state
+(`Views/Mobile/MobileEmptyState`): a round badge with a grey icon, a CAPS title and one body
+sentence. Live Graph says NO DEVICE CONNECTED with no device, on a card of the page colour. The
+Logged Data icon is grey, not white. Channels has a Scan for devices button in place of its hint
+line. In landscape the scan button has 12 px above it. The settings screen shows the portrait Live
+Graph behind its drawer. The other thirty-two hashes did not move. Three local `--determinism` runs
+of the branch (merged with `main` at `d1a50c5b`) agreed on all forty-one, and the hashes are from
+run 1.
+
 `desktop-2-loggeddata` and `desktop-min-2-loggeddata` were re-recorded 2026-12-18 (macOS, Apple
 silicon, .NET SDK 10.0.303) for #1195. The status-bar import button reads `IMPORT FILE`, not
 `IMPORT SD LOG`, because it also imports a CSV export of this app. The empty state ends `or import an
