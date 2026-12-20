@@ -987,7 +987,9 @@ public sealed partial class LivePlot : Control
     /// <summary>
     /// The label of the time tick at <paramref name="seconds"/> after the stream started: "2.5 s" or
     /// "20 s" while the window ends inside the first minute, "1:20" (m:ss) after that, so all labels
-    /// on the axis have the same form.
+    /// on the axis have the same form. A step below one second after the first minute adds its
+    /// decimals ("1:15.25"): a frozen window zoomed in by a pinch (#1230) has ticks 10 ms apart,
+    /// and "m:ss" gave them all the same label.
     /// </summary>
     /// <param name="seconds">The tick's time.</param>
     /// <param name="step">The space between ticks, which sets the decimals below one second.</param>
@@ -1002,9 +1004,17 @@ public sealed partial class LivePlot : Control
                 : $"{Math.Round(seconds).ToString("0", culture)} s";
         }
 
-        var time = TimeSpan.FromSeconds(Math.Round(seconds));
-        return time.TotalHours >= 1
+        var decimals = step < 1 ? AnalogAxis.DecimalsFor(step) : 0;
+        // In whole units of the last decimal, so 59.999 at two decimals carries to the next second.
+        var unit = Math.Pow(10, decimals);
+        var units = Math.Round(seconds * unit);
+        var time = TimeSpan.FromSeconds(Math.Floor(units / unit));
+        var clock = time.TotalHours >= 1
             ? time.ToString(@"h\:mm\:ss", CultureInfo.InvariantCulture)
             : time.ToString(@"m\:ss", CultureInfo.InvariantCulture);
+        if (decimals == 0) { return clock; }
+        var fraction = (long)(units - Math.Floor(units / unit) * unit);
+        var separator = NumberFormatInfo.GetInstance(culture).NumberDecimalSeparator;
+        return clock + separator + fraction.ToString("D" + decimals.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
     }
 }

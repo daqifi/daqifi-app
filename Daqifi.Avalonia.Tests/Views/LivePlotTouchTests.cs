@@ -210,7 +210,7 @@ public class LivePlotTouchTests
         Release(plot, finger, 600);
 
         var tap = Touch();
-        plot.RaiseEvent(new TappedEventArgs(InputElement.DoubleTappedEvent, PressArgs(plot, tap, 500, Y)));
+        plot.RaiseEvent(new TappedEventArgs(InputElement.DoubleTappedEvent, PressArgs(plot, tap)));
 
         Assert.False(plot.IsFrozen);
     }
@@ -280,6 +280,54 @@ public class LivePlotTouchTests
 
         Assert.False(plot.IsFrozen);
         Assert.Null(finger.Captured);
+    }
+
+    /// <summary>
+    /// The pointer overrides call the gesture methods: a press takes the pointer, a second finger
+    /// starts a pinch (frozen, and the event is handled), a move of it is handled, and a release
+    /// lets the pointer go. Positions are all (0, 0) here, so only the wiring is checked.
+    /// </summary>
+    [Fact]
+    public void The_pointer_events_reach_the_gestures()
+    {
+        var (plot, _) = NewPlot();
+        var first = Touch();
+        var second = Touch();
+
+        plot.RaiseEvent(PressArgs(plot, first));
+        Assert.Same(plot, first.Captured);
+        Assert.False(plot.IsFrozen);
+
+        var pinch = PressArgs(plot, second);
+        plot.RaiseEvent(pinch);
+        Assert.True(pinch.Handled);
+        Assert.True(plot.IsFrozen);
+
+        var move = new PointerEventArgs(InputElement.PointerMovedEvent, plot, second, plot, default, 0,
+            new PointerPointProperties(RawInputModifiers.LeftMouseButton, PointerUpdateKind.Other), KeyModifiers.None);
+        plot.RaiseEvent(move);
+        Assert.True(move.Handled);
+
+        foreach (var finger in new[] { first, second })
+        {
+            plot.RaiseEvent(new PointerReleasedEventArgs(plot, finger, plot, default, 0,
+                new PointerPointProperties(RawInputModifiers.None, PointerUpdateKind.LeftButtonReleased),
+                KeyModifiers.None, MouseButton.Left));
+            Assert.Null(finger.Captured);
+        }
+    }
+
+    [Fact]
+    public void A_right_click_does_not_take_the_mouse()
+    {
+        var (plot, _) = NewPlot();
+        var mouse = new Pointer(Pointer.GetNextFreeId(), PointerType.Mouse, true);
+
+        plot.RaiseEvent(new PointerPressedEventArgs(plot, mouse, plot, default, 0,
+            new PointerPointProperties(RawInputModifiers.RightMouseButton, PointerUpdateKind.RightButtonPressed),
+            KeyModifiers.None));
+
+        Assert.Null(mouse.Captured);
     }
 
     [Theory]
@@ -393,20 +441,20 @@ public class LivePlotTouchTests
     private static readonly PointerPointProperties Pressed =
         new(RawInputModifiers.LeftMouseButton, PointerUpdateKind.LeftButtonPressed);
 
-    private static PointerPressedEventArgs PressArgs(LivePlot plot, IPointer pointer, double x, double y) =>
-        new(plot, pointer, plot, new Point(x, y), 0, Pressed, KeyModifiers.None);
+    private static PointerPressedEventArgs PressArgs(LivePlot plot, IPointer pointer) =>
+        new(plot, pointer, plot, default, 0, Pressed, KeyModifiers.None);
 
+    // A control in no window reads every pointer position as (0, 0), so the gestures are driven
+    // through the methods the pointer overrides call, with the positions. The wiring tests below
+    // raise the events themselves.
     private static void Press(LivePlot plot, IPointer pointer, double x, double y = Y) =>
-        plot.RaiseEvent(PressArgs(plot, pointer, x, y));
+        plot.FingerDown(pointer, new Point(x, y));
 
     private static void Move(LivePlot plot, IPointer pointer, double x, double y = Y) =>
-        plot.RaiseEvent(new PointerEventArgs(InputElement.PointerMovedEvent, plot, pointer, plot, new Point(x, y), 0,
-            new PointerPointProperties(RawInputModifiers.LeftMouseButton, PointerUpdateKind.Other), KeyModifiers.None));
+        plot.FingerMoved(pointer, new Point(x, y));
 
     private static void Release(LivePlot plot, IPointer pointer, double x, double y = Y) =>
-        plot.RaiseEvent(new PointerReleasedEventArgs(plot, pointer, plot, new Point(x, y), 0,
-            new PointerPointProperties(RawInputModifiers.None, PointerUpdateKind.LeftButtonReleased),
-            KeyModifiers.None, MouseButton.Left));
+        plot.FingerUp(pointer);
 
     /// <summary>The long-press wait, which the test ends by hand.</summary>
     private sealed class FakeHold

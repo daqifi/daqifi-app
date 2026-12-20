@@ -142,12 +142,27 @@ public sealed partial class LivePlot
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
         base.OnPointerPressed(e);
-        if (e.Handled || _fingers.Count >= 2 || _traceWidth <= 0) { return; }
+        if (e.Handled) { return; }
         if (e.Pointer.Type == PointerType.Mouse && !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) { return; }
+        if (FingerDown(e.Pointer, e.GetPosition(this))) { e.Handled = true; }
+    }
 
-        var position = e.GetPosition(this);
-        e.Pointer.Capture(this);
-        _fingers.Add((e.Pointer, position));
+    protected override void OnPointerMoved(PointerEventArgs e)
+    {
+        base.OnPointerMoved(e);
+        if (FingerMoved(e.Pointer, e.GetPosition(this))) { e.Handled = true; }
+    }
+
+    /// <summary>
+    /// A finger (or the mouse button) goes down at <paramref name="position"/>. Returns true when the
+    /// plot handles it: a second finger, which starts a pinch. The pointer overrides call this; so do
+    /// the tests, where a control in no window reads every position as (0, 0).
+    /// </summary>
+    internal bool FingerDown(IPointer pointer, Point position)
+    {
+        if (_fingers.Count >= 2 || _traceWidth <= 0) { return false; }
+        pointer.Capture(this);
+        _fingers.Add((pointer, position));
         if (_fingers.Count == 1)
         {
             _gesture = Gesture.Pending;
@@ -155,7 +170,7 @@ public sealed partial class LivePlot
             _claimed = false;
             CancelHold();
             _hold = ScheduleHold(OnHoldElapsed, HoldDuration);
-            return;
+            return false;
         }
 
         // A second finger: a pinch, unless the first one already went to the page.
@@ -163,48 +178,45 @@ public sealed partial class LivePlot
         if (_gesture == Gesture.Ignored || !Freeze())
         {
             _gesture = Gesture.Ignored;
-            return;
+            return false;
         }
         HideCursor();
         foreach (var finger in _fingers) { Claim(finger.Pointer); }
         _gesture = Gesture.Pinch;
-        e.Handled = true;
+        return true;
     }
 
-    protected override void OnPointerMoved(PointerEventArgs e)
+    /// <summary>A finger moves to <paramref name="position"/>. Returns true when the plot handles it.</summary>
+    internal bool FingerMoved(IPointer pointer, Point position)
     {
-        base.OnPointerMoved(e);
-        var index = IndexOf(e.Pointer);
-        if (index < 0) { return; }
+        var index = IndexOf(pointer);
+        if (index < 0) { return false; }
 
-        var position = e.GetPosition(this);
         var previous = _fingers[index].Position;
-        _fingers[index] = (e.Pointer, position);
+        _fingers[index] = (pointer, position);
         switch (_gesture)
         {
             case Gesture.Pending:
                 var moved = position - _pressedAt;
                 if (!_claimed && Math.Abs(moved.X) > Math.Abs(moved.Y) && Math.Abs(moved.X) >= ClaimDistance)
                 {
-                    Claim(e.Pointer);
+                    Claim(pointer);
                 }
-                if (Math.Sqrt(moved.X * moved.X + moved.Y * moved.Y) < TouchPlotController.TouchSlop) { return; }
+                if (Math.Sqrt(moved.X * moved.X + moved.Y * moved.Y) < TouchPlotController.TouchSlop) { return false; }
                 CancelHold();
                 // Along the value axis: the page's scroll, not a pan.
                 if (!_claimed || !Freeze())
                 {
                     _gesture = Gesture.Ignored;
-                    return;
+                    return false;
                 }
                 _gesture = Gesture.Pan;
                 // From where the finger went down, so the plot does not stay the slop behind it.
                 MoveView(_pressedAt.X, position.X, 1);
-                e.Handled = true;
-                break;
+                return true;
             case Gesture.Pan:
                 MoveView(previous.X, position.X, 1);
-                e.Handled = true;
-                break;
+                return true;
             case Gesture.Pinch when _fingers.Count == 2:
                 var other = _fingers[1 - index].Position;
                 var before = Distance(previous, other);
@@ -214,22 +226,28 @@ public sealed partial class LivePlot
                     // The time under the midpoint of the fingers stays under it.
                     MoveView((previous.X + other.X) / 2, (position.X + other.X) / 2, after / before);
                 }
-                e.Handled = true;
-                break;
+                return true;
             case Gesture.Cursor:
                 ShowCursorAt(position.X);
-                e.Handled = true;
-                break;
+                return true;
+            default:
+                return false;
         }
     }
 
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {
         base.OnPointerReleased(e);
-        if (!RemoveFinger(e.Pointer)) { return; }
+        FingerUp(e.Pointer);
+    }
+
+    /// <summary>A finger lifts.</summary>
+    internal void FingerUp(IPointer pointer)
+    {
+        if (!RemoveFinger(pointer)) { return; }
         // After the finger is out of the list: the release raises PointerCaptureLost, which must not
         // remove it a second time (as in the vendored PlotBase, #1174).
-        e.Pointer.Capture(null);
+        pointer.Capture(null);
     }
 
     /// <summary>
