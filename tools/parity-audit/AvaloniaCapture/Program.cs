@@ -2178,41 +2178,48 @@ internal static partial class AvaloniaCapture
 
             // OPEN from the SD card tab comes back to ON THIS COMPUTER, where the recording is
             // (review of PR #1244), and the user can still switch tabs after it.
-            var tabs = new[] { "AppLogsTab", DeviceLogsTabId }
-                .Select(id => main.GetVisualDescendants().OfType<RadioButton>()
-                    .FirstOrDefault(r => AutomationProperties.GetAutomationId(r) == id))
-                .ToArray();
-            if (tabs[0] is not { } computer || tabs[1] is not { } sd)
+            // The Logged Data pane is in the visual tree only while its tab is selected, so the
+            // radio buttons are found again after each tab change.
+            RadioButton? Tab(string id) => main.GetVisualDescendants().OfType<RadioButton>()
+                .FirstOrDefault(r => AutomationProperties.GetAutomationId(r) == id);
+            Set(vm, "SelectedIndex", 1);
+            Pump();
+            if (Tab(DeviceLogsTabId) is not { } sdBefore)
             {
-                cut.Add("AppLogsTab or DeviceLogsTab not found");
+                cut.Add("DeviceLogsTab not found");
             }
             else
             {
-                Set(vm, "SelectedIndex", 1);
-                Pump();
-                sd.IsChecked = true;
+                sdBefore.IsChecked = true;
                 Pump();
                 Set(vm, "SelectedIndex", 0);
                 Pump();
                 vm.OpenRecordingOutcomeCommand.Execute(null);
                 Pump();
-                if (vm.SelectedIndex != 1 || computer.IsChecked != true || sd.IsChecked == true)
+                if (Tab("AppLogsTab") is not { } computer || Tab(DeviceLogsTabId) is not { } sd)
                 {
-                    cut.Add($"OPEN from the SD card tab: tab {vm.SelectedIndex}, computer {computer.IsChecked}, SD card {sd.IsChecked}");
+                    cut.Add($"after OPEN, tab {vm.SelectedIndex} shows no AppLogsTab or DeviceLogsTab");
                 }
-
-                sd.IsChecked = true;
-                Pump();
-                if (vm.IsComputerLogsTabSelected || computer.IsChecked == true)
+                else
                 {
-                    cut.Add("the SD card tab does not select after OPEN");
-                }
+                    if (vm.SelectedIndex != 1 || computer.IsChecked != true || sd.IsChecked == true)
+                    {
+                        cut.Add($"OPEN from the SD card tab: tab {vm.SelectedIndex}, computer {computer.IsChecked}, SD card {sd.IsChecked}");
+                    }
 
-                computer.IsChecked = true;
-                Pump();
-                if (!vm.IsComputerLogsTabSelected || sd.IsChecked == true)
-                {
-                    cut.Add("the computer tab does not select after OPEN");
+                    sd.IsChecked = true;
+                    Pump();
+                    if (vm.IsComputerLogsTabSelected || computer.IsChecked == true)
+                    {
+                        cut.Add("the SD card tab does not select after OPEN");
+                    }
+
+                    computer.IsChecked = true;
+                    Pump();
+                    if (!vm.IsComputerLogsTabSelected || sd.IsChecked == true)
+                    {
+                        cut.Add("the computer tab does not select after OPEN");
+                    }
                 }
             }
         }
