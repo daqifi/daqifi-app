@@ -560,6 +560,9 @@ internal static partial class AvaloniaCapture
             "are on the same network, or connect by IP.",
             "Could not connect to 192.168.123.234:9760 \u2014 no reply (timeout). Make sure that " +
             "both devices are on the same WiFi network.",
+            // The longest connect error: a board that accepted and did not answer (#1262).
+            "Could not connect to 192.168.123.234:9760. The device accepted the connection but did " +
+            "not answer. Switch the device off and then on, wait 30 s, and connect again.",
         ];
         foreach (var (width, height) in new[] { (384, 800), (360, 592) })
         {
@@ -576,7 +579,7 @@ internal static partial class AvaloniaCapture
             if (!still) { _failed = true; }
             Console.WriteLine($"[{(still ? "OK" : "FAIL")}]{(still ? "  " : "")} ip-row-holds-still " +
                               $"{width}x{height}: IP box top per status (idle, scanning, no device, " +
-                              $"connect error) = {report}");
+                              $"connect error, no answer) = {report}");
         }
         vm.Status = idle;
         Resize(host, 384, 800);
