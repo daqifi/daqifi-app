@@ -3625,12 +3625,14 @@ internal static partial class AvaloniaCapture
 
     /// <summary>
     /// The screens whose controls must all have an accessible name: the five desktop panes and the
-    /// four drawers, at the full window size. The minimum-size sweep shows the same controls, so
-    /// auditing it again would only repeat every finding.
+    /// four drawers, at the full window size, and the connect dialog, which is the first window a
+    /// new user opens (#1253). The minimum-size sweep shows the same controls, so auditing it again
+    /// would only repeat every finding.
     /// </summary>
     private static bool IsAccessibilityAudited(string screenName) =>
-        screenName.StartsWith("desktop-", StringComparison.Ordinal)
-        && !screenName.StartsWith("desktop-min-", StringComparison.Ordinal);
+        (screenName.StartsWith("desktop-", StringComparison.Ordinal)
+         && !screenName.StartsWith("desktop-min-", StringComparison.Ordinal))
+        || screenName.StartsWith("dialog-connect-", StringComparison.Ordinal);
 
     /// <summary>
     /// Walks the visual tree of the screen that was just captured and fails the run on any
@@ -3643,7 +3645,10 @@ internal static partial class AvaloniaCapture
     /// see that value. A name that Avalonia derives from the content is accepted, so a button with
     /// the text "Export" needs no attribute. What fails is no name at all (an icon-only button, a
     /// tab whose label is in its Header, a switch with no content) and a name with no letter in it:
-    /// the notifications button was named "0", the text of its unread badge (#630).
+    /// the notifications button was named "0", the text of its unread badge (#630). Two wrong names
+    /// also fail (#1253): a CLR type name, which a list row gets from its item's <c>ToString()</c>
+    /// ("Daqifi.Desktop.Device.SerialDevice.SerialStreamingDevice"), and a tab whose name is not its
+    /// text header, which a tab gets from the first text in its page ("IP ADDRESS").
     /// </para>
     /// <para>
     /// Only controls that a user can act on are examined, and only when they are effectively
@@ -3678,15 +3683,23 @@ internal static partial class AvaloniaCapture
             {
                 findings.Add($"{DescribeForAudit(control)} is named {(string.IsNullOrEmpty(name) ? "nothing" : $"'{name}'")}");
             }
+            else if (LooksLikeATypeName(name))
+            {
+                findings.Add($"{DescribeForAudit(control)} is named '{name}', a type name");
+            }
+            else if (control is TabItem { Header: string header } && name != header)
+            {
+                findings.Add($"{DescribeForAudit(control)} is named '{name}', not its header '{header}'");
+            }
         }
 
         if (findings.Count > 0)
         {
             _failed = true;
             Console.WriteLine($"[FAIL] {screenName}: {findings.Count} of {examined} interactive " +
-                              "control(s) have no accessible name, so VoiceOver reads only their " +
-                              "role (#630). Set AutomationProperties.Name to the label or tooltip " +
-                              "a sighted user reads:");
+                              "control(s) have no accessible name or a wrong one, so VoiceOver reads " +
+                              "only their role or a wrong label (#630, #1253). Set " +
+                              "AutomationProperties.Name to the label or tooltip a sighted user reads:");
             foreach (var finding in findings)
             {
                 Console.WriteLine($"[FAIL]   {finding}");
@@ -3751,6 +3764,13 @@ internal static partial class AvaloniaCapture
             Console.WriteLine($"[OK]   tab invoke: all {items.Length} main tabs open through their automation peer's invoke");
         }
     }
+
+    /// <summary>
+    /// A dotted name with no space, such as "Daqifi.Desktop.Device.SerialDevice.SerialStreamingDevice"
+    /// or "Avalonia.Controls.Grid": what <c>ToString()</c> gives on a type that does not override it.
+    /// </summary>
+    private static bool LooksLikeATypeName(string name) =>
+        System.Text.RegularExpressions.Regex.IsMatch(name, @"^[A-Za-z_]\w*(\.[A-Za-z_]\w*)+(`\d+)?$");
 
     /// <summary>
     /// The controls a user acts on. <c>Button</c> covers <c>ToggleButton</c>, <c>RadioButton</c>,

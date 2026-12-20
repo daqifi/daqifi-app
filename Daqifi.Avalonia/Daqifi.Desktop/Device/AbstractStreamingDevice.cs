@@ -629,10 +629,17 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     public string DiscoveryLabel => DeviceLabels.ForDiscovery(this);
 
     /// <summary>
-    /// Raises <see cref="ShortLabel"/>, <see cref="PickerLabel"/> and <see cref="DiscoveryLabel"/>
-    /// with any property they are made from, so a rename reaches the legend and the Device Logs
-    /// picker without a reconnect (issue #776). One place, so a new path that changes a part cannot
-    /// forget the labels.
+    /// The accessible name of this device's row in the connect dialog
+    /// (<see cref="DeviceLabels.ForDiscoveryRow"/>, issue #1253).
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    public string DiscoveryAutomationName => DeviceLabels.ForDiscoveryRow(this);
+
+    /// <summary>
+    /// Raises <see cref="ShortLabel"/>, <see cref="PickerLabel"/>, <see cref="DiscoveryLabel"/> and
+    /// <see cref="DiscoveryAutomationName"/> with any property they are made from, so a rename
+    /// reaches the legend and the Device Logs picker without a reconnect (issue #776). One place, so
+    /// a new path that changes a part cannot forget the labels.
     /// </summary>
     /// <remarks>
     /// <see cref="DiscoveryLabel"/> goes through this virtual method, so a derived class can react
@@ -647,6 +654,12 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             base.OnPropertyChanged(new System.ComponentModel.PropertyChangedEventArgs(nameof(ShortLabel)));
             base.OnPropertyChanged(new System.ComponentModel.PropertyChangedEventArgs(nameof(PickerLabel)));
             OnPropertyChanged(nameof(DiscoveryLabel));
+        }
+
+        // DisplayIdentifier is in it through DiscoveryLabel, which the block above raises for it.
+        if (e.PropertyName is nameof(DiscoveryLabel) or nameof(DeviceVersion))
+        {
+            base.OnPropertyChanged(new System.ComponentModel.PropertyChangedEventArgs(nameof(DiscoveryAutomationName)));
         }
     }
 
