@@ -467,8 +467,10 @@
                                        FontSize="11" Margin="0,10,0,0"
                                        HorizontalAlignment="Center"/>
                             <!-- Another program has a USB modem port open, so the search
-                                 cannot read the device on it reliably (#885). -->
-                            <TextBlock Text="{Binding SerialPortBusyHint}"
+                                 cannot read the device on it reliably (#885). On Linux it can
+                                 also give a command to run, so the user can select and copy
+                                 the text (#1240). -->
+                            <SelectableTextBlock Text="{Binding SerialPortBusyHint}"
                                        AutomationProperties.AutomationId="SerialPortBusyHint"
                                        IsVisible="{Binding SerialPortBusyHint, Converter={StaticResource NotNullToVis}}"
                                        Foreground="{StaticResource StatusAmber}"
@@ -495,7 +497,7 @@
                          shown when a device was found before discovery gave up — the case where
                          the stale list is the only thing left (#290). -->
                     <StackPanel Grid.Row="1">
-                        <TextBlock Text="{Binding SerialConnectError}"
+                        <SelectableTextBlock Text="{Binding SerialConnectError}"
                                    AutomationProperties.AutomationId="SerialConnectError"
                                    FontSize="11" Foreground="{StaticResource StatusRed}"
                                    Margin="0,8,0,0" TextWrapping="Wrap"
@@ -547,7 +549,7 @@
                         <TextBlock Text="{Binding ManualPortHint}"
                                    FontSize="10" Foreground="{StaticResource TextTertiary}"
                                    Margin="0,6,0,0" TextWrapping="Wrap"/>
-                        <TextBlock Text="{Binding ManualPortError}"
+                        <SelectableTextBlock Text="{Binding ManualPortError}"
                                    AutomationProperties.AutomationId="ManualPortError"
                                    FontSize="11" Foreground="{StaticResource StatusRed}"
                                    Margin="0,8,0,0" TextWrapping="Wrap"

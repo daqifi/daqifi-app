@@ -1,3 +1,4 @@
+using System.Runtime.Versioning;
 using Daqifi.Core.Communication.Transport;
 using Daqifi.Core.Device.Discovery;
 using Daqifi.Desktop.Device.SerialDevice;
@@ -54,32 +55,32 @@ public class SerialPortPermissionTests
     }
 
     /// <summary>
-    /// The guard that keeps Windows and macOS as they were. A file with no permissions at all is
-    /// still not "denied" there, because only Linux asks.
+    /// A node with no permissions at all is denied on Linux. On macOS it is not, because only Linux
+    /// asks: that guard keeps Windows and macOS as they were.
     /// </summary>
     [UnixOnlyFact("Windows has no Unix file mode to remove.")]
-    public void Off_linux_a_port_is_never_denied()
+    public void A_node_without_permission_is_denied_on_linux_only()
     {
-        if (OperatingSystem.IsLinux()) { return; }
+        if (OperatingSystem.IsWindows()) { Assert.Fail("No UnixFileMode on Windows."); return; }
+        Assert.NotEqual("root", Environment.UserName); // root passes every access check.
 
-        WithUnreadableFile(path => Assert.False(SerialPortPermission.IsDenied(path)));
+        WithUnreadableFile(path => Assert.Equal(OperatingSystem.IsLinux(), SerialPortPermission.IsDenied(path)));
     }
 
-    /// <summary>
-    /// On Linux the check asks <c>access(2)</c>. A node with no permissions is denied; one this user
-    /// owns with read and write is not.
-    /// </summary>
+    /// <summary>The control: on Linux a node that this user may read and write is not denied.</summary>
     [LinuxOnlyFact("access(2) is asked only on Linux.")]
-    public void On_linux_a_node_without_permission_is_denied_and_one_with_permission_is_not()
+    public void On_linux_a_node_with_permission_is_not_denied()
     {
-        if (Environment.UserName == "root") { return; } // root passes every access check.
-
-        WithUnreadableFile(path =>
+        var path = Path.Combine(Path.GetTempPath(), $"daqifi-test-1240-{Guid.NewGuid():N}");
+        File.WriteAllText(path, string.Empty);
+        try
         {
-            Assert.True(SerialPortPermission.IsDenied(path));
-            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
             Assert.False(SerialPortPermission.IsDenied(path));
-        });
+        }
+        finally
+        {
+            File.Delete(path);
+        }
     }
 
     [Fact]
@@ -181,6 +182,7 @@ public class SerialPortPermissionTests
             Holders = [.. holderNames.Select((name, i) => new SerialPortHolder { ProcessId = 100 + i, ProcessName = name })],
         };
 
+    [UnsupportedOSPlatform("windows")]
     private static void WithUnreadableFile(Action<string> test)
     {
         var path = Path.Combine(Path.GetTempPath(), $"daqifi-test-1240-{Guid.NewGuid():N}");
