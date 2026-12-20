@@ -47,11 +47,12 @@ public partial class MessageDialog : Window
 
         if (actionLabel is not null && button is MessageBoxButton.OK)
         {
-            // The action is the next step, so Enter takes it. OK only closes the dialog, and so
-            // does Escape.
+            // The action is the next step, so it is the accent button and Enter takes it. OK only
+            // closes the dialog, and so does Escape.
             var action = this.FindControl<Button>("YesButton")!;
             action.Content = actionLabel;
             action.IsVisible = true;
+            action.Classes.Add("accent");
             var ok = this.FindControl<Button>("OkButton")!;
             ok.IsDefault = false;
             ok.IsCancel = true;
