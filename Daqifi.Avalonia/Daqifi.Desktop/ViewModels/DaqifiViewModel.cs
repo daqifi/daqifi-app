@@ -2891,7 +2891,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             {
                 Dispatcher.UIThread.Invoke(() =>
                 {
-                    LoggingManager.Instance.LoggingSessions.Add(result.Session);
+                    LoggingManager.Instance.AddImportedSession(result.Session);
                 });
             }
 
