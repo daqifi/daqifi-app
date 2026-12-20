@@ -237,6 +237,11 @@ public sealed class LoggingSessionSampleSource : ISampleSource
         using var interrupt = InterruptOnCancel(context, cancellationToken);
         try
         {
+            // A token cancelled before the query starts interrupts an idle connection, which SQLite
+            // ignores, so the scan would run to its end. Check it here, after the registration: a
+            // cancel from now on finds the query running.
+            cancellationToken.ThrowIfCancellationRequested();
+
             // DISTINCT over the four columns instead of GROUP BY + MIN aggregate: SQLite executes
             // the former ~4x faster on million-sample sessions (measured on real device data), and
             // a channel virtually always has a single Type, so the result set is the same size.
@@ -416,7 +421,9 @@ public sealed class LoggingSessionSampleSource : ISampleSource
             return _countCache.Value;
         }
 
-        // A scan of the session's index: 7.5 s for 60 M rows from a cold disk. Cancel stops it.
+        // A scan of the session's index: 7.5 s for 60 M rows from a cold disk. Cancel stops it. The
+        // provider checks the token as the query starts, after the registration, so a cancel that
+        // comes before the query cannot let it run (see ScanChannels).
         using var interrupt = InterruptOnCancel(context, cancellationToken);
         try
         {

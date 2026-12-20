@@ -159,6 +159,29 @@ public sealed class ExportChannelListTests : IDisposable
         Assert.Equal(9 /* SQLITE_INTERRUPT */, Assert.IsType<SqliteException>(ex.InnerException).SqliteErrorCode);
     }
 
+    /// <summary>
+    /// A Cancel that comes before the scan starts (here, while the metadata is read) must not start
+    /// it. The interrupt of an idle connection does nothing, so before the check after the
+    /// registration the scan ran to its end (review of PR #1261).
+    /// </summary>
+    [Fact]
+    public void Cancel_before_the_scan_starts_does_not_start_it()
+    {
+        Seed("no metadata");
+        using var cts = new CancellationTokenSource();
+        _log.OnReader = text =>
+        {
+            if (text.Contains("SessionDeviceMetadata", StringComparison.Ordinal)) { cts.Cancel(); }
+        };
+
+        Assert.ThrowsAny<OperationCanceledException>(() =>
+            new LoggingSessionSampleSource(new LoggingSession { ID = SessionId }, _contexts)
+                .LoadChannels(cts.Token, fromChannelLists: true));
+
+        Assert.Contains(_log.Texts, text => text.Contains("SessionDeviceMetadata", StringComparison.Ordinal));
+        Assert.DoesNotContain(_log.Texts, IsScan);
+    }
+
     private static bool IsScan(string commandText) => commandText.Contains("DISTINCT", StringComparison.Ordinal);
 
     private static List<string> Describe(IEnumerable<ChannelDescriptor> channels) =>

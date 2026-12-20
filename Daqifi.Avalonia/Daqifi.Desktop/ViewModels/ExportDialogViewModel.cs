@@ -92,9 +92,10 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     [NotifyPropertyChangedFor(nameof(IsConfiguring))]
     private bool _isExportComplete;
     /// <summary>
-    /// True from the click on Export until the exporter's first progress report, which it sends when
-    /// the session's channels are read and the first row is about to be written. The dialog then
-    /// says "Preparing…" with a moving bar, not "0%" (#1248).
+    /// True from the click on Export until the exporter's first progress report for the session it
+    /// exports, which it sends when the session is read and the first row is about to be written;
+    /// true again when Export All starts its next session. The dialog then says "Preparing…" with a
+    /// moving bar, not a percentage (#1248).
     /// </summary>
     [ObservableProperty]
     private bool _isPreparingExport;
@@ -495,17 +496,43 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
         IsExportComplete = false;
         _cts = new CancellationTokenSource();
         var cancellationToken = _cts.Token;
-        var progress = new Progress<int>(progressValue =>
-        {
-            IsPreparingExport = false;
-            ExportProgress = progressValue;
-        });
         AppLogger.Instance.AddBreadcrumb("export", $"Data export started ({_sessionsIds.Count} session(s))");
 
         // Resolved here rather than on the worker below because it reads LoggingManager's
         // UI-bound session collection. For Export All it also asks whether each name is already
         // in the folder (one Path.Exists per session), so that no existing file is replaced.
         var targets = ResolveExportTargets();
+
+        // Each session starts in "Preparing…", and its own first report ends it (#1248): Export All
+        // can reach a long session after a short one. The worker says when a session starts, and
+        // the exporter reports for one session at a time. Both come through a Progress<int> made
+        // here, on the UI thread, so the dialog gets them there in the order they were sent. Even
+        // so, a late report of an earlier session must not show over the next one, so it is
+        // ignored. The rules do not depend on the order, and the lock is there, because a test has
+        // no UI thread: there the reports run on the thread pool, in any order.
+        var progressLock = new object();
+        var shownSession = -1;
+        var reportedSessions = new HashSet<int>();
+        IProgress<int> sessionStarted = new Progress<int>(index =>
+        {
+            lock (progressLock)
+            {
+                shownSession = Math.Max(shownSession, index);
+                IsPreparingExport = !reportedSessions.Contains(shownSession);
+            }
+        });
+        var sessionProgress = Enumerable.Range(0, targets.Count).Select(index => new Progress<int>(progressValue =>
+        {
+            lock (progressLock)
+            {
+                reportedSessions.Add(index);
+                if (index < shownSession) { return; }
+
+                shownSession = index;
+                IsPreparingExport = false;
+                ExportProgress = progressValue;
+            }
+        })).ToList();
 
         var cancelled = false;
         var failed = false;
@@ -585,6 +612,8 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     var (session, filepath) = live[i];
+                    sessionStarted.Report(i);
+                    var progress = sessionProgress[i];
 
                     try
                     {
