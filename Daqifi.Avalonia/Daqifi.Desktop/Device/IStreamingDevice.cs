@@ -119,8 +119,21 @@ public interface IStreamingDevice : IDevice
     string WifiFirmwareVersion { get; set; }
     // @port: Daqifi.Desktop.Device.IStreamingDevice.IpAddress
     string IpAddress { get; set; }
+    /// <summary>
+    /// Gets or sets the rate in Hz that the user or a profile set: the rate every start asks for.
+    /// A start can run at less (<see cref="RunningStreamingFrequency"/>), but it does not change
+    /// this value (#1254).
+    /// </summary>
     // @port: Daqifi.Desktop.Device.IStreamingDevice.StreamingFrequency
     int StreamingFrequency { get; set; }
+
+    /// <summary>
+    /// Gets the rate in Hz the device runs at: while it streams or logs, the rate its start sent,
+    /// which is less than <see cref="StreamingFrequency"/> when the enabled channels cannot
+    /// sustain that (#980); otherwise <see cref="StreamingFrequency"/>.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    int RunningStreamingFrequency { get; }
 
     /// <summary>
     /// Gets the highest rate in Hz <see cref="StreamingFrequency"/> will hold — the device's own

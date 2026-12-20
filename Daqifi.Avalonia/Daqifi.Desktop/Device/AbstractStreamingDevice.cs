@@ -110,7 +110,38 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
                     $"1-{ceiling} Hz range; using {clamped} Hz.");
             }
 
-            SetProperty(ref _streamingFrequency, clamped);
+            if (SetProperty(ref _streamingFrequency, clamped) && !IsStreaming)
+            {
+                OnPropertyChanged(nameof(RunningStreamingFrequency));
+            }
+        }
+    }
+
+    /// <summary>
+    /// The rate in Hz the latest start sent to the device: <see cref="StreamingFrequency"/>, or less
+    /// when the enabled channels could not sustain it (<see cref="HoldRateToCurrentConfigurationCap(CoreStreamingDevice)"/>).
+    /// Zero before the first start.
+    /// </summary>
+    private int _startedRateHz;
+
+    /// <summary>
+    /// Gets the rate in Hz the device runs at: while it streams or logs to its SD card, the rate its
+    /// start sent, which the start lowers below <see cref="StreamingFrequency"/> when the enabled
+    /// channels cannot sustain that (#980); otherwise <see cref="StreamingFrequency"/>.
+    /// </summary>
+    /// <remarks>
+    /// The start lowers a copy, never <see cref="StreamingFrequency"/> itself, which stays the rate
+    /// the user or a profile set (#1254). When the start lowered the stored rate, 22000 Hz with
+    /// sixteen inputs became 3518 Hz for the rest of the connection, and a later start with one
+    /// input ran at 3518 Hz where 7746 Hz was possible.
+    /// </remarks>
+    // Downstream-only: no upstream counterpart.
+    public int RunningStreamingFrequency
+    {
+        get
+        {
+            var started = Volatile.Read(ref _startedRateHz);
+            return IsStreaming && started > 0 ? started : StreamingFrequency;
         }
     }
 
@@ -205,8 +236,9 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// <para>
     /// The lowering is silent in the sense #255 settled on for the absolute ceiling: the rate is
     /// brought to one the hardware will run at rather than the session being refused. It is not
-    /// invisible — <see cref="StreamingFrequency"/> is assigned the new value, so anything bound to
-    /// the device's rate shows what the session is really running at, and both figures are logged.
+    /// invisible — <see cref="RunningStreamingFrequency"/> reads the lowered rate once the start
+    /// succeeds, so the RATE chip shows what the session is really running at, and both figures are
+    /// logged. <see cref="StreamingFrequency"/> keeps the rate that was set (#1254).
     /// </para>
     /// <para>
     /// <b>When the refresh brings nothing back.</b> Core answers <c>null</c> — it does not throw —
@@ -297,7 +329,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         {
             AppLogger.Warning(
                 $"Device {DisplayIdentifier} did not supply a fresh capability document, so the rate " +
-                $"its current channel set can sustain is unknown; starting at {StreamingFrequency} Hz " +
+                $"its current channel set can sustain is unknown; starting at {coreDevice.SampleRateHz} Hz " +
                 "against the last cap it stated. A device that refuses this start is refusing it for " +
                 "that reason.");
         }
@@ -308,13 +340,15 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         // told before the start rather than finding out from the file.
         var (cappedRateHz, adjustedFromHz) = SampleRateCap.Enforce(
             coreDevice.SampleRateHz, coreDevice.CurrentMaximumSampleRateHz);
+        Volatile.Write(ref _startedRateHz, cappedRateHz);
         if (adjustedFromHz is not { } requestedRateHz)
         {
             return;
         }
 
+        // The copy that Core sends, not StreamingFrequency: the next start caps the rate the user
+        // set again, for the channels of that start (#1254).
         coreDevice.SampleRateHz = cappedRateHz;
-        StreamingFrequency = cappedRateHz;
         AppLogger.Warning(
             $"Device {DisplayIdentifier} cannot stream at {requestedRateHz} Hz with the channels " +
             $"it has enabled; recording at {cappedRateHz} Hz instead.");
@@ -1595,6 +1629,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         // Same marshalling rationale as RaiseIsConnectedChanged: raised from Core's transport
         // thread, and consumed by bindings.
         RaisePropertyChangedOnUiThread(nameof(IsStreaming));
+        RaisePropertyChangedOnUiThread(nameof(RunningStreamingFrequency));
     }
 
     /// <summary>
@@ -2113,6 +2148,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             AppLogger.Information($"Enabled SD card logging for device {DeviceSerialNo}");
             OnPropertyChanged(nameof(IsLoggingToSdCard));
             OnPropertyChanged(nameof(IsStreaming));
+            OnPropertyChanged(nameof(RunningStreamingFrequency));
         }
         catch (Exception ex) when (ex is not DeviceBusyException and not SdCardLogStartRefusedException)
         {
@@ -2170,6 +2206,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             AppLogger.Information($"Disabled SD card logging for device {DeviceSerialNo}");
             OnPropertyChanged(nameof(IsLoggingToSdCard));
             OnPropertyChanged(nameof(IsStreaming));
+            OnPropertyChanged(nameof(RunningStreamingFrequency));
         }
         catch (Exception ex)
         {
@@ -2454,7 +2491,8 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
         coreStreamingDevice.StartStreaming();
         IsStreaming = coreStreamingDevice.IsStreaming;
-        AppLogger.AddBreadcrumb("streaming", $"Streaming started at {StreamingFrequency} Hz");
+        OnPropertyChanged(nameof(RunningStreamingFrequency));
+        AppLogger.AddBreadcrumb("streaming", $"Streaming started at {RunningStreamingFrequency} Hz");
 
         // Keep the computer awake once streaming has started, not before: a start refused above
         // (wrong mode, or a busy device, #547) holds nothing. Every path that ends the stream
@@ -2655,6 +2693,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         var coreStreamingDevice = GetConnectedCoreDevice(CoreDeviceForStreaming);
         coreStreamingDevice.StopStreaming();
         IsStreaming = coreStreamingDevice.IsStreaming;
+        OnPropertyChanged(nameof(RunningStreamingFrequency));
         AppLogger.AddBreadcrumb("streaming", "Streaming stopped");
 
         // The totals, which the throttled per-gap lines can leave out (#595).

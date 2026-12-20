@@ -172,7 +172,7 @@ public sealed class MobileShellRecordTests : IDisposable
         _shell.RunDeviceStart = work =>
         {
             var failure = work();
-            _device.StreamingFrequency = 500;
+            _device.RunAtLoweredRate(500);
             return Task.FromResult(failure);
         };
 
