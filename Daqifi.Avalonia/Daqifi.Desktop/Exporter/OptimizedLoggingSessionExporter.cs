@@ -317,11 +317,11 @@ public class OptimizedLoggingSessionExporter
             // The first report of this session, sent when Core is about to write its rows. The export
             // dialog shows "Preparing…" until a report comes (#1248). Core sends its first one only
             // after thousands of rows. The channels are read already (TryBuildSource). The count that
-            // Core asks for when it has a progress sink is read here, because it can take seconds for
-            // a session that has no stored count; the source caches it for Core. The report goes to
-            // the caller's sink directly, not through the wrapper above, so it arrives before any
-            // report of Core's.
-            if (wrappedProgress != null)
+            // Core asks for when it has a progress sink (wrappedProgress, built under this same
+            // condition) is read here, because it can take seconds for a session that has no stored
+            // count; the source caches it for Core. The report goes to the caller's sink directly,
+            // not through the wrapper above, so it arrives before any report of Core's.
+            if (progress != null && totalSessions > 0)
             {
                 source.GetSampleCountAsync(cancellationToken).AsTask().GetAwaiter().GetResult();
                 progress.Report((int)(sessionIndex * (100.0 / totalSessions)));
