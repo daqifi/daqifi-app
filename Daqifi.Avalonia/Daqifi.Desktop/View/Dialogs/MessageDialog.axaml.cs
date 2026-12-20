@@ -17,7 +17,10 @@ public partial class MessageDialog : Window
         InitializeComponent();
     }
 
-    public MessageDialog(string messageBoxText, string caption, MessageBoxButton button, MessageBoxImage icon)
+    /// <param name="actionLabel">When set, a button with this label beside OK, which returns
+    /// <see cref="MessageBoxResult.Yes"/> (#1214). Only for <see cref="MessageBoxButton.OK"/>.</param>
+    public MessageDialog(
+        string messageBoxText, string caption, MessageBoxButton button, MessageBoxImage icon, string? actionLabel = null)
         : this()
     {
         Title = caption;
@@ -41,6 +44,18 @@ public partial class MessageDialog : Window
             button is MessageBoxButton.YesNo or MessageBoxButton.YesNoCancel;
         this.FindControl<Button>("NoButton")!.IsVisible =
             button is MessageBoxButton.YesNo or MessageBoxButton.YesNoCancel;
+
+        if (actionLabel is not null && button is MessageBoxButton.OK)
+        {
+            // The action is the next step, so Enter takes it. OK only closes the dialog, and so
+            // does Escape.
+            var action = this.FindControl<Button>("YesButton")!;
+            action.Content = actionLabel;
+            action.IsVisible = true;
+            var ok = this.FindControl<Button>("OkButton")!;
+            ok.IsDefault = false;
+            ok.IsCancel = true;
+        }
     }
 
     private void OnOk(object? sender, RoutedEventArgs e) => Close(MessageBoxResult.OK);

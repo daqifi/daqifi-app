@@ -402,6 +402,10 @@ public partial class LoggedDataPanePrototype : UserControl
         if (_nameBoxHost is not null)
         {
             _nameBoxHost.PropertyChanged -= OnNameBoxHostPropertyChanged;
+            if (_nameBoxHost.DeviceLogsViewModel is { } oldDeviceLogs)
+            {
+                oldDeviceLogs.OpenSessionRequested -= OnOpenImportedSession;
+            }
         }
 
         _nameBoxHost = host;
@@ -411,7 +415,25 @@ public partial class LoggedDataPanePrototype : UserControl
         if (host is not null)
         {
             host.PropertyChanged += OnNameBoxHostPropertyChanged;
+            if (host.DeviceLogsViewModel is { } deviceLogs)
+            {
+                deviceLogs.OpenSessionRequested += OnOpenImportedSession;
+            }
+
             ShowSessionName();
+        }
+    }
+
+    /// <summary>
+    /// Open session on the SD card import dialog (#1214): shows ON THIS COMPUTER and opens the new
+    /// session there, as a click on its row does.
+    /// </summary>
+    private void OnOpenImportedSession(LoggingSession session)
+    {
+        AppLogsTab.IsChecked = true;
+        if (_nameBoxHost is { IsLoggedDataBusy: false } host && host.DisplayLoggingSessionCommand.CanExecute(session))
+        {
+            host.DisplayLoggingSessionCommand.Execute(session);
         }
     }
 

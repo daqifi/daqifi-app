@@ -17,6 +17,14 @@ public interface IMessageBoxService
 {
     // @port: Daqifi.Desktop.Services.IMessageBoxService.Show
     Task<MessageBoxResult> ShowAsync(string messageBoxText, string caption, MessageBoxButton button, MessageBoxImage icon);
+
+    /// <summary>
+    /// Shows the message with an OK button and one more button, <paramref name="actionLabel"/>, for the
+    /// next step (#1214). Returns <see cref="MessageBoxResult.Yes"/> when the user picks the action.
+    /// Downstream addition. A service with no such button shows the message with OK only.
+    /// </summary>
+    Task<MessageBoxResult> ShowWithActionAsync(string messageBoxText, string caption, string actionLabel, MessageBoxImage icon)
+        => ShowAsync(messageBoxText, caption, MessageBoxButton.OK, icon);
 }
 
 // Upstream WpfMessageBoxService → AvaloniaMessageBoxService (recorded rename).
@@ -35,6 +43,18 @@ public class AvaloniaMessageBoxService : IMessageBoxService
         }
 
         // No desktop lifetime (headless run) — nothing can own a dialog.
+        return MessageBoxResult.None;
+    }
+
+    public async Task<MessageBoxResult> ShowWithActionAsync(string messageBoxText, string caption, string actionLabel, MessageBoxImage icon)
+    {
+        if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime { MainWindow: { } main })
+        {
+            var dialog = new MessageDialog(messageBoxText, caption, MessageBoxButton.OK, icon, actionLabel);
+            return await dialog.ShowDialog<MessageBoxResult>(main);
+        }
+
+        // No desktop lifetime: the phone shows the outcome inline, with its own action (#521).
         return MessageBoxResult.None;
     }
 }
