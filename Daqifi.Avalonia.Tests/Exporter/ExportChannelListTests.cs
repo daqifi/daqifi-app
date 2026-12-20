@@ -1,0 +1,271 @@
+using System.Collections.Concurrent;
+using System.Data.Common;
+using Daqifi.Core.Export;
+using Daqifi.Desktop.Channel;
+using Daqifi.Desktop.Exporter;
+using Daqifi.Desktop.Logger;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Xunit;
+using ChannelType = Daqifi.Core.Channel.ChannelType;
+
+namespace Daqifi.Avalonia.Tests.Exporter;
+
+/// <summary>
+/// Pins how the export gets a session's channels (#1248). A session that lists its channels
+/// (<see cref="SessionDeviceMetadata.Channels"/>) gets them from its first rows, not from a scan of
+/// every row, which took 13.6 s for 60 M rows before the first row of the file. Every other session
+/// is scanned, and the scan stops when the user cancels.
+///
+/// <para>
+/// The oracle for the channels is the in-memory path of <see cref="LoggingSessionSampleSource"/>,
+/// which groups every row of the session: the same answer the scan gives. A log of the EF commands
+/// shows which way the database path went, because the scan is the only one with DISTINCT.
+/// </para>
+/// </summary>
+public sealed class ExportChannelListTests : IDisposable
+{
+    private const int SessionId = 3;
+    private const string SerialA = "SN-A";
+    private const string SerialB = "SN-B";
+    private static readonly long Start = new DateTime(2026, 12, 1, 8, 0, 0, DateTimeKind.Utc).Ticks;
+
+    private readonly string _root;
+    private readonly string _databasePath;
+    private readonly CommandLog _log = new();
+    private readonly IDbContextFactory<LoggingContext> _contexts;
+
+    public ExportChannelListTests()
+    {
+        _root = Path.Combine(Path.GetTempPath(), "daqifi-export-channels-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(_root);
+        _databasePath = Path.Combine(_root, "DAQiFiDatabase.db");
+        _contexts = new LoggedContextFactory(_databasePath, _log);
+        using var context = _contexts.CreateDbContext();
+        context.Database.EnsureCreated();
+        context.Sessions.Add(new LoggingSession { ID = SessionId, Name = "Session", SessionStart = DateTime.UtcNow });
+        context.SaveChanges();
+    }
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_root, recursive: true); }
+        catch (IOException) { /* best effort — a leftover temp directory must not fail a test */ }
+        catch (UnauthorizedAccessException) { /* ditto */ }
+    }
+
+    /// <summary>
+    /// Sessions whose lists the export trusts: no scan, and the same channels in the same order as
+    /// a scan gives. Device A's rows store no device name (a recording since #994), device B's rows
+    /// store theirs (an older build), and device B starts two timestamps late.
+    /// </summary>
+    [Theory]
+    [InlineData("two listed devices")]
+    [InlineData("a channel the list does not name, among the first rows")]
+    public void A_session_that_lists_its_channels_gets_them_without_a_scan(string scenario)
+    {
+        var (rows, metadata) = Seed(scenario);
+
+        var channels = new LoggingSessionSampleSource(new LoggingSession { ID = SessionId }, _contexts)
+            .LoadChannels(CancellationToken.None);
+
+        Assert.Equal(Describe(Oracle(rows, metadata)), Describe(channels));
+        Assert.DoesNotContain(_log.Texts, IsScan);
+    }
+
+    /// <summary>
+    /// Sessions whose lists the export cannot use: it scans, and gets what the scan always got.
+    /// </summary>
+    [Theory]
+    [InlineData("no metadata")]
+    [InlineData("a device with no list")]
+    [InlineData("a list of the first builds")]
+    [InlineData("a device with a blank serial")]
+    [InlineData("a listed channel with no rows")]
+    [InlineData("rows under a name the list does not have")]
+    public void A_session_whose_lists_cannot_be_used_is_scanned(string scenario)
+    {
+        var (rows, metadata) = Seed(scenario);
+
+        var channels = new LoggingSessionSampleSource(new LoggingSession { ID = SessionId }, _contexts)
+            .LoadChannels(CancellationToken.None);
+
+        Assert.Equal(Describe(Oracle(rows, metadata)), Describe(channels));
+        Assert.Contains(_log.Texts, IsScan);
+    }
+
+    /// <summary>
+    /// Cancel stops the scan while SQLite runs it. Microsoft.Data.Sqlite does not stop a running
+    /// query for a token, so before #1248 the scan ran to its end: 12-15 s on 60 M rows. The
+    /// SQLite "interrupted" error inside the exception shows that the query stopped, and not a
+    /// check after it.
+    /// </summary>
+    [Fact]
+    public void Cancel_stops_the_scan_while_it_runs()
+    {
+        // No metadata, so the export scans. 2 M rows: the scan takes some hundred milliseconds, much
+        // longer than the 20 ms after which the token is cancelled.
+        using (var connection = new SqliteConnection(TestDatabase.ConnectionString(_databasePath)))
+        {
+            connection.Open();
+            using var insert = connection.CreateCommand();
+            insert.CommandText =
+                "WITH RECURSIVE t(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM t WHERE i < 124999), " +
+                "c(k) AS (SELECT 0 UNION ALL SELECT k + 1 FROM c WHERE k < 15) " +
+                "INSERT INTO Samples (LoggingSessionID, Value, TimestampTicks, DeviceName, ChannelName, DeviceSerialNo, Color, Type) " +
+                $"SELECT {SessionId}, k, {Start} + i * 2843, '', 'AI' || k, '{SerialA}', '#FF1E88E5', 0 FROM t CROSS JOIN c";
+            insert.ExecuteNonQuery();
+        }
+
+        using var cts = new CancellationTokenSource();
+        _log.OnReader = text =>
+        {
+            if (IsScan(text)) { cts.CancelAfter(TimeSpan.FromMilliseconds(20)); }
+        };
+
+        var ex = Assert.ThrowsAny<OperationCanceledException>(() =>
+            new LoggingSessionSampleSource(new LoggingSession { ID = SessionId }, _contexts).LoadChannels(cts.Token));
+
+        Assert.Equal(cts.Token, ex.CancellationToken);
+        Assert.Equal(9 /* SQLITE_INTERRUPT */, Assert.IsType<SqliteException>(ex.InnerException).SqliteErrorCode);
+    }
+
+    private static bool IsScan(string commandText) => commandText.Contains("DISTINCT", StringComparison.Ordinal);
+
+    private static List<string> Describe(IEnumerable<ChannelDescriptor> channels) =>
+        channels.Select(c => $"{c.DeviceName}|{c.DeviceSerialNumber}|{c.ChannelName}|{c.ChannelType}").ToList();
+
+    /// <summary>The channels the in-memory path gives for the same rows and metadata.</summary>
+    private static IReadOnlyList<ChannelDescriptor> Oracle(List<DataSample> rows, List<SessionDeviceMetadata> metadata) =>
+        new LoggingSessionSampleSource(new LoggingSession { ID = SessionId, DeviceMetadata = metadata }, rows).Channels;
+
+    /// <summary>Writes the rows and the metadata of <paramref name="scenario"/>, and returns them.</summary>
+    private (List<DataSample> Rows, List<SessionDeviceMetadata> Metadata) Seed(string scenario)
+    {
+        var rows = new List<DataSample>();
+        var metadata = new List<SessionDeviceMetadata>();
+
+        void Row(int t, string deviceName, string serial, string channel, ChannelType type = ChannelType.Analog) =>
+            rows.Add(new DataSample
+            {
+                LoggingSessionID = SessionId,
+                DeviceName = deviceName,
+                DeviceSerialNo = serial,
+                ChannelName = channel,
+                Color = "#FF0288D1",
+                Type = type,
+                TimestampTicks = Start + t * TimeSpan.TicksPerMillisecond,
+                Value = t,
+            });
+
+        void Device(string serial, string name, params RecordedChannel[] channels) =>
+            metadata.Add(new SessionDeviceMetadata
+            {
+                LoggingSessionID = SessionId,
+                DeviceSerialNo = serial,
+                DeviceName = name,
+                SamplingFrequencyHz = 1000,
+                Channels = SessionDeviceMetadata.SerializeChannels(channels),
+            });
+
+        // Device A: three channels, its rows store no device name. "Light" is the renamed AI10.
+        // Device B: one channel, its rows store the device name, and it starts at t = 2.
+        var nameOfB = "Rig B";
+        var namesOfA = new List<string> { "AI0", "Light", "DIO0" };
+        var listedOfA = new List<RecordedChannel>
+        {
+            new("AI0", "AI0", false), new("Light", "AI10", false), new("DIO0", "DIO0", false),
+        };
+        var serialOfB = SerialB;
+        var withB = true;
+
+        switch (scenario)
+        {
+            case "two listed devices":
+            case "no metadata":
+            case "a device with no list":
+            case "a list of the first builds":
+                break;
+            case "a channel the list does not name, among the first rows":
+                namesOfA.Add("Extra");
+                break;
+            case "a device with a blank serial":
+                serialOfB = string.Empty;
+                break;
+            case "a listed channel with no rows":
+                listedOfA.Add(new RecordedChannel("AI5", "AI5", false));
+                break;
+            case "rows under a name the list does not have":
+                // #1003: the list keeps the name of an earlier run.
+                namesOfA[1] = "Probe B";
+                listedOfA[1] = new RecordedChannel("Probe A", "AI10", true);
+                break;
+            default:
+                throw new ArgumentException(scenario);
+        }
+
+        for (var t = 0; t < 6; t++)
+        {
+            // Out of column order inside a timestamp, as a recording writes them.
+            if (withB && t >= 2) { Row(t, nameOfB, serialOfB, "Temp"); }
+            foreach (var name in Enumerable.Reverse(namesOfA))
+            {
+                if (name == "DIO0" && t % 2 == 1) { continue; }
+                Row(t, string.Empty, SerialA, name, name == "DIO0" ? ChannelType.Digital : ChannelType.Analog);
+            }
+        }
+
+        if (scenario != "no metadata")
+        {
+            Device(SerialA, "Nyquist A", [.. listedOfA]);
+            Device(serialOfB, nameOfB, new RecordedChannel("Temp", "AI1", false));
+            if (scenario == "a device with no list") { metadata[1].Channels = null; }
+            if (scenario == "a list of the first builds")
+            {
+                // A bare list, version 1: written before every device had a row (#938).
+                metadata[0].Channels = "[" + string.Join(",", listedOfA.Select(c =>
+                    $$"""{"Name":"{{c.Name}}","Input":"{{c.Input}}","Scaled":false}""")) + "]";
+            }
+        }
+
+        using var context = _contexts.CreateDbContext();
+        context.Samples.AddRange(rows.Select(r => new DataSample
+        {
+            LoggingSessionID = r.LoggingSessionID, DeviceName = r.DeviceName, DeviceSerialNo = r.DeviceSerialNo,
+            ChannelName = r.ChannelName, Color = r.Color, Type = r.Type, TimestampTicks = r.TimestampTicks, Value = r.Value,
+        }));
+        context.SessionDeviceMetadata.AddRange(metadata.Select(m => new SessionDeviceMetadata
+        {
+            LoggingSessionID = m.LoggingSessionID, DeviceSerialNo = m.DeviceSerialNo, DeviceName = m.DeviceName,
+            SamplingFrequencyHz = m.SamplingFrequencyHz, Channels = m.Channels,
+        }));
+        context.SaveChanges();
+        _log.Texts.Clear();
+        return (rows, metadata);
+    }
+
+    /// <summary>Records the text of every query EF runs, and can act when one starts.</summary>
+    private sealed class CommandLog : DbCommandInterceptor
+    {
+        public ConcurrentQueue<string> Texts { get; } = new();
+
+        public Action<string>? OnReader { get; set; }
+
+        public override InterceptionResult<DbDataReader> ReaderExecuting(
+            DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result)
+        {
+            Texts.Enqueue(command.CommandText);
+            OnReader?.Invoke(command.CommandText);
+            return result;
+        }
+    }
+
+    private sealed class LoggedContextFactory(string databasePath, CommandLog log) : IDbContextFactory<LoggingContext>
+    {
+        public LoggingContext CreateDbContext() => new(
+            new DbContextOptionsBuilder<LoggingContext>(TestDatabase.Options(databasePath))
+                .AddInterceptors(log)
+                .Options);
+    }
+}

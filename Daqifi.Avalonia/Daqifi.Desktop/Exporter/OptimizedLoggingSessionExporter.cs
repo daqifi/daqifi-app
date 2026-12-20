@@ -212,7 +212,7 @@ public class OptimizedLoggingSessionExporter
         IProgress<int> progress, CancellationToken cancellationToken, int sessionIndex, int totalSessions,
         bool replaceExisting = true)
     {
-        var source = TryBuildSource(session);
+        var source = TryBuildSource(session, cancellationToken);
         if (source == null)
         {
             return false;
@@ -239,8 +239,12 @@ public class OptimizedLoggingSessionExporter
     /// "no file when there are no channels" behavior so empty sessions don't
     /// produce empty CSVs.
     /// </summary>
+    /// <remarks>
+    /// The channels are read here, with <paramref name="cancellationToken"/>, so Cancel stops the
+    /// read. Core reads <see cref="ISampleSource.Channels"/> from the cache afterwards.
+    /// </remarks>
     // @port: Daqifi.Desktop.Exporter.OptimizedLoggingSessionExporter.TryBuildSource
-    private LoggingSessionSampleSource? TryBuildSource(LoggingSession loggingSession)
+    private LoggingSessionSampleSource? TryBuildSource(LoggingSession loggingSession, CancellationToken cancellationToken)
     {
         LoggingSessionSampleSource source;
         if (loggingSession.DataSamples?.Any() == true)
@@ -257,7 +261,7 @@ public class OptimizedLoggingSessionExporter
             return null;
         }
 
-        if (source.Channels.Count == 0)
+        if (source.LoadChannels(cancellationToken).Count == 0)
         {
             return null;
         }
@@ -272,7 +276,7 @@ public class OptimizedLoggingSessionExporter
     /// finishes — one that appeared after the dialog's checks, during a long export, say — and that
     /// file is left as it was (review of PR #722).
     /// </param>
-    private static void RunExport(ISampleSource source, string filepath, CsvExportOptions options,
+    private static void RunExport(LoggingSessionSampleSource source, string filepath, CsvExportOptions options,
         IProgress<int> progress, CancellationToken cancellationToken, int sessionIndex, int totalSessions,
         bool replaceExisting)
     {
@@ -310,6 +314,19 @@ public class OptimizedLoggingSessionExporter
         var staging = File.Open(stagingPath, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
         try
         {
+            // The first report of this session, sent when Core is about to write its rows. The export
+            // dialog shows "Preparing…" until a report comes (#1248). Core sends its first one only
+            // after thousands of rows. The channels are read already (TryBuildSource). The count that
+            // Core asks for when it has a progress sink is read here, because it can take seconds for
+            // a session that has no stored count; the source caches it for Core. The report goes to
+            // the caller's sink directly, not through the wrapper above, so it arrives before any
+            // report of Core's.
+            if (wrappedProgress != null)
+            {
+                source.GetSampleCountAsync(cancellationToken).AsTask().GetAwaiter().GetResult();
+                progress.Report((int)(sessionIndex * (100.0 / totalSessions)));
+            }
+
             using (var writer = new StreamWriter(staging, Encoding.UTF8, BUFFER_SIZE))
             {
                 SharedCsvExporter.ExportAsync(source, writer, options, wrappedProgress, cancellationToken)

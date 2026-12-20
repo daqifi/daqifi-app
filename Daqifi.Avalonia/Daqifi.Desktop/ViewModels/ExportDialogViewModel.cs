@@ -91,6 +91,13 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsConfiguring))]
     private bool _isExportComplete;
+    /// <summary>
+    /// True from the click on Export until the exporter's first progress report, which it sends when
+    /// the session's channels are read and the first row is about to be written. The dialog then
+    /// says "Preparing…" with a moving bar, not "0%" (#1248).
+    /// </summary>
+    [ObservableProperty]
+    private bool _isPreparingExport;
     [ObservableProperty]
     private bool _exportSucceeded;
     [ObservableProperty]
@@ -483,11 +490,16 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     {
         if (string.IsNullOrWhiteSpace(ExportFilePath) || ExportLocationError is not null) { return; }
 
+        IsPreparingExport = true;
         IsExporting = true;
         IsExportComplete = false;
         _cts = new CancellationTokenSource();
         var cancellationToken = _cts.Token;
-        var progress = new Progress<int>(progressValue => ExportProgress = progressValue);
+        var progress = new Progress<int>(progressValue =>
+        {
+            IsPreparingExport = false;
+            ExportProgress = progressValue;
+        });
         AppLogger.Instance.AddBreadcrumb("export", $"Data export started ({_sessionsIds.Count} session(s))");
 
         // Resolved here rather than on the worker below because it reads LoggingManager's
