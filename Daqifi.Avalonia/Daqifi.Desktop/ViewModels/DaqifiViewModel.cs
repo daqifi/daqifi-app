@@ -437,9 +437,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                     ShowRunOn();
                     if (OpenRun(warningShown))
                     {
-                        var devices = ConnectedDevices.ToList();
-                        var requested = RatesOf(devices);
-                        FinishStart(StartDevices(devices), requested);
+                        FinishStart(StartDevices(ConnectedDevices.ToList()));
                     }
                 }
 
@@ -580,28 +578,44 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         return start;
     }
 
-    /// <summary>Each device's rate now, before a start can lower it (#980).</summary>
-    private static IReadOnlyList<(IStreamingDevice Device, int RequestedHz)> RatesOf(IEnumerable<IStreamingDevice> devices) =>
-        devices.Select(device => (device, device.StreamingFrequency)).ToList();
+    /// <summary>
+    /// The lowered-rate notice in the bell for each device, by serial number, so that the next start
+    /// of the device replaces it (#1254).
+    /// </summary>
+    private readonly Dictionary<string, Notifications> _loweredRateNotices = [];
 
     /// <summary>
     /// Tells the user, in the bell, about each device that started at a lower rate than the one
     /// they set (#980). A device lowers its rate during its start to what its enabled channels can
     /// sustain, and before this only the log file said so. The RATE chip shows the lower rate; the
-    /// notice says why. One notice per device and text, removed when the device disconnects.
+    /// notice says why.
     /// </summary>
-    private void ReportLoweredRates(
-        FleetCommandResult start, IReadOnlyList<(IStreamingDevice Device, int RequestedHz)> requestedRates)
+    /// <remarks>
+    /// One notice per device, for its latest start (#1254): each start that ran removes the
+    /// device's earlier notice, and adds a new one only if that start lowered the rate. A device
+    /// that disconnects takes its notice with it (<see cref="RemoveNotification"/>).
+    /// </remarks>
+    private void ReportLoweredRates(FleetCommandResult start)
     {
-        foreach (var (device, requestedHz) in requestedRates)
+        foreach (var device in start.Succeeded)
         {
-            if (device.StreamingFrequency < requestedHz && start.Succeeded.Contains(device))
+            var key = device.DeviceSerialNo ?? string.Empty;
+            if (_loweredRateNotices.Remove(key, out var earlier))
             {
-                AddDeviceNoticeOnce(
+                NotificationList.Remove(earlier);
+            }
+
+            if (device.RunningStreamingFrequency < device.StreamingFrequency)
+            {
+                var notice = Notifications.ForDevice(
                     device.DeviceSerialNo,
-                    $"{device.ShortLabel}: {AbstractStreamingDevice.DescribeLoweredRate(requestedHz, device.StreamingFrequency)}");
+                    $"{device.ShortLabel}: {AbstractStreamingDevice.DescribeLoweredRate(device.StreamingFrequency, device.RunningStreamingFrequency)}");
+                NotificationList.Add(notice);
+                _loweredRateNotices[key] = notice;
             }
         }
+
+        NotificationCount = NotificationList.Count;
     }
 
     /// <summary>
@@ -609,8 +623,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// answers mean for the run.
     /// </summary>
     /// <param name="start">What each device did with the start command.</param>
-    /// <param name="requestedRates">Each device's rate before the start, from <see cref="RatesOf"/>.</param>
-    private void FinishStart(FleetCommandResult start, IReadOnlyList<(IStreamingDevice Device, int RequestedHz)> requestedRates)
+    private void FinishStart(FleetCommandResult start)
     {
         // Bookkeeping AFTER the fan-out, never before it. A device that ACCEPTED the start
         // has just told the app what it is doing, so the doubt an earlier failed stop left
@@ -663,7 +676,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                 + Environment.NewLine + start.RefusalSummary);
         }
 
-        ReportLoweredRates(start, requestedRates);
+        ReportLoweredRates(start);
 
         OnPropertyChanged(nameof(IsLogging));
         OnPropertyChanged(nameof(IsSdCardLoggingActive));
@@ -763,7 +776,6 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         _startingPreview = _isPreview;
         IsStartingRun = true;
         FleetCommandResult? start = null;
-        IReadOnlyList<(IStreamingDevice Device, int RequestedHz)> requested = [];
         try
         {
             if (opensSession)
@@ -775,7 +787,6 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             {
                 // A snapshot taken here: ConnectedDevices belongs to the UI thread.
                 var devices = ConnectedDevices.ToList();
-                requested = RatesOf(devices);
                 start = await RunDeviceStart(() => StartDevices(devices));
             }
         }
@@ -790,7 +801,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             return;
         }
 
-        FinishStart(start, requested);
+        FinishStart(start);
 
         if (_stopAfterStart && _isLogging)
         {
@@ -1325,17 +1336,20 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
     /// <summary>
     /// Gets or sets the streaming rate shown on the Live Graph header's RATE chip, read straight
-    /// off <see cref="RateChipDevice"/>.
+    /// off <see cref="RateChipDevice"/>: the rate the device runs at while it streams, and the rate
+    /// set for the next start while it does not. The setter sets the rate for the next start.
     /// </summary>
     /// <remarks>
     /// A read-through, not a cached copy. The rate is the device's to change and it does change it:
-    /// <c>AbstractStreamingDevice.HoldRateToCurrentConfigurationCap</c> lowers it at the start of
-    /// every session to what the enabled channel set can sustain (7746 Hz for one analog input on
-    /// the bench Nq1, against a 22000 Hz advertised ceiling), and
+    /// <c>AbstractStreamingDevice.HoldRateToCurrentConfigurationCap</c> lowers the rate of each
+    /// start to what the enabled channel set can sustain (7746 Hz for one analog input on the
+    /// bench Nq1, against a 22000 Hz advertised ceiling), and
     /// <c>ClampRateToAdvertisedCeiling</c> lowers it when a re-described device moves that ceiling.
     /// A copy written only by this setter therefore stated the rate the user last asked for while
-    /// the session recorded at another one (issue #282). <see cref="OnDeviceStateChanged"/>
-    /// announces this property when any connected device moves its rate.
+    /// the session recorded at another one (issue #282). The lowered rate is
+    /// <c>RunningStreamingFrequency</c>, and after the stop the chip shows the rate set again
+    /// (#1254). <see cref="OnDeviceStateChanged"/> announces this property when any connected
+    /// device moves either rate.
     /// <para>
     /// The device holds what it is given to its own 1..<c>MaxStreamingFrequency</c> range, so the
     /// value read back is not always the one written; the setter announces unconditionally so a
@@ -1345,7 +1359,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.SelectedStreamingFrequency
     public int SelectedStreamingFrequency
     {
-        get => RateChipDevice?.StreamingFrequency ?? 0;
+        get => RateChipDevice?.RunningStreamingFrequency ?? 0;
         set
         {
             if (value < 1) { return; }
@@ -1368,8 +1382,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             device.StreamingFrequency = value;
 
             // The user's choice, as the device holds it, is the rate the next connect starts at
-            // (#770). Only this setter records it: a profile, the ceiling clamp and the start's
-            // channel-set cap write the device directly, so none of them replaces the choice.
+            // (#770). Only this setter records it: a profile and the ceiling clamp write the device
+            // directly, so neither replaces the choice.
             StreamingFrequencyMemory.RememberStreamingFrequency(device.DeviceSerialNo, device.StreamingFrequency);
             OnPropertyChanged();
         }
@@ -3619,6 +3633,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             // re-read of the same value and costs a binding refresh, while filtering here would
             // have to duplicate that choice.
             case nameof(IStreamingDevice.StreamingFrequency):
+            case nameof(IStreamingDevice.RunningStreamingFrequency):
                 OnPropertyChanged(nameof(SelectedStreamingFrequency));
                 break;
         }
@@ -3752,7 +3767,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         var lost = new List<(IStreamingDevice Device, string Reason)>();
         foreach (var (device, silentFor) in _stallWatch.Poll(DevicesThatMustSendData()))
         {
-            var rate = device.StreamingFrequency;
+            var rate = device.RunningStreamingFrequency;
             if (silentFor < StreamStallWatch.WarnAfter(rate))
             {
                 continue;

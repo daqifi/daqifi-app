@@ -557,12 +557,12 @@ public partial class LoggingManager : ObservableObject
             {
                 var device = rates.FirstOrDefault(d => string.Equals(
                     d.DeviceSerialNo ?? string.Empty, metadata.DeviceSerialNo, StringComparison.Ordinal));
-                if (device is null || device.StreamingFrequency == metadata.SamplingFrequencyHz)
+                if (device is null || device.RunningStreamingFrequency == metadata.SamplingFrequencyHz)
                 {
                     continue;
                 }
 
-                var rate = device.StreamingFrequency;
+                var rate = device.RunningStreamingFrequency;
                 context.SessionDeviceMetadata
                     .Where(m => m.LoggingSessionID == session.ID && m.DeviceSerialNo == metadata.DeviceSerialNo)
                     .ExecuteUpdate(setters => setters.SetProperty(m => m.SamplingFrequencyHz, rate));
@@ -1370,7 +1370,10 @@ public partial class LoggingManager : ObservableObject
                 DeviceName = device.Name ?? string.Empty,
                 // The name the live screens show, kept for Logged Data (issue #836).
                 DeviceLabel = device.ShortLabel,
-                SamplingFrequencyHz = device.StreamingFrequency,
+                // The rate the device runs at: a REC during a preview opens this row without a new
+                // start, so no later correction comes (review of #1258). Before a start it is the
+                // rate that was set, and RecordStreamingRates corrects it after the start.
+                SamplingFrequencyHz = device.RunningStreamingFrequency,
                 // The name this device's samples will carry, also for a row saved before the start
                 // fixes the names (#1003).
                 Channels = SessionDeviceMetadata.SerializeChannels(subscribedChannelsSnapshot

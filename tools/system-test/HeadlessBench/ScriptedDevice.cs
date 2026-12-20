@@ -252,6 +252,8 @@ internal sealed class ScriptedDevice : IStreamingDevice
 
     public int StreamingFrequency { get; set; } = 1;
 
+    public int RunningStreamingFrequency => StreamingFrequency;
+
     public int MaxStreamingFrequency => 1000;
 
     public string DisplayIdentifier => DeviceSerialNo;
