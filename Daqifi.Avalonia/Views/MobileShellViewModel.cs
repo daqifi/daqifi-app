@@ -478,7 +478,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// keeps the rate that was asked for. With 22000 Hz asked and 3518 Hz streamed, the gap rule
     /// found a gap between every two samples, and the plot drew no trace (#1024).
     /// </summary>
-    public double PlotPointPeriod => 1.0 / Math.Max(1, _connected?.StreamingFrequency ?? SampleRate);
+    public double PlotPointPeriod => 1.0 / Math.Max(1, _connected?.RunningStreamingFrequency ?? SampleRate);
 
     /// <summary>
     /// The seconds of data the live plot holds (#799). Every sample is plotted now, so the series
@@ -601,9 +601,10 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     private int _requestedRate = AbstractStreamingDevice.DefaultStreamingFrequency;
 
     /// <summary>
-    /// Set while the shell itself writes the device rate: the connect, a pick, the start (which
-    /// also lowers the rate to the cap of the enabled channel set) and the restore after a stream.
-    /// None of these is a profile.
+    /// Set while the shell itself writes the device rate: the connect, a pick, the start (during
+    /// which the device can also hold the rate under its advertised ceiling) and the restore after
+    /// a stream. None of these is a profile. The cap of the enabled channel set does not write it:
+    /// the device runs a lowered copy, <see cref="AbstractStreamingDevice.RunningStreamingFrequency"/> (#1254).
     /// </summary>
     private bool _shellWritesDeviceRate;
 
@@ -2049,8 +2050,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         Status = !IsStreaming ? "Device did not enter streaming."
             : IsWaitingForFirstSample ? "Waiting for the first sample…"
             : RunStatus(device);
-        RateNotice = IsStreaming && device.StreamingFrequency < rate
-            ? $"Limited to {device.StreamingFrequency} Hz by these channels."
+        RateNotice = IsStreaming && device.RunningStreamingFrequency < rate
+            ? $"Limited to {device.RunningStreamingFrequency} Hz by these channels."
             : "";
     }
 
@@ -2083,7 +2084,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         Status = "Starting the log on the device…";
         Exception? failure;
         var startInProgress = StreamStartInProgress.Begin();
-        // The start can lower the rate to the cap of the channel set; that is not a profile.
+        // The start can hold the rate under the advertised ceiling; that is not a profile.
         _shellWritesDeviceRate = true;
         try
         {
@@ -2126,7 +2127,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         IsLoggingToDevice = device.IsLoggingToSdCard;
         Status = IsLoggingToDevice
             ? WithLoweredRate(
-                $"Logging {CountOf(channelCount, "channel")} @ {device.StreamingFrequency} Hz to the device's SD card.",
+                $"Logging {CountOf(channelCount, "channel")} @ {device.RunningStreamingFrequency} Hz to the device's SD card.",
                 device, rate)
             : "The device did not start the log.";
     }
@@ -2137,8 +2138,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// during the start to what its enabled channels can sustain.
     /// </summary>
     private static string WithLoweredRate(string status, AbstractStreamingDevice device, int requestedRate) =>
-        device.StreamingFrequency < requestedRate
-            ? $"{status.TrimEnd('.')}. {AbstractStreamingDevice.DescribeLoweredRate(requestedRate, device.StreamingFrequency)}"
+        device.RunningStreamingFrequency < requestedRate
+            ? $"{status.TrimEnd('.')}. {AbstractStreamingDevice.DescribeLoweredRate(requestedRate, device.RunningStreamingFrequency)}"
             : status;
 
     /// <summary>
@@ -2159,8 +2160,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             return;
         }
 
-        // The start may have lowered the rate to the cap of its channel set; put the requested
-        // rate back, as the end of a stream does.
+        // Put the requested rate back, as the end of a stream does, in case something wrote the
+        // device rate during the log.
         WriteDeviceRate(device, _requestedRate);
         // DEVICE LOGS lists the card again, so the new log shows (#780).
         StreamingStopped?.Invoke();
@@ -2313,8 +2314,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// <summary>
     /// The end of the shell's own rate write for a start. A start that left the device idle (it
     /// threw, the recording did not open, or the device did not enter streaming) may still have
-    /// capped the rate. Put the requested rate back, as the end of a stream does, so a profile at
-    /// the cap is still a change.
+    /// held the rate under the advertised ceiling. Put the requested rate back, as the end of a
+    /// stream does, so a profile at that rate is still a change.
     /// </summary>
     private void EndStartRateWrite(AbstractStreamingDevice device, int rate)
     {
@@ -2340,8 +2341,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         IsWaitingForFirstSample = value && IsRecording && _hasPublishedSample?.Invoke() != true;
         if (!value)
         {
-            // The start may have lowered the device rate to the cap of its channel set. Put the
-            // requested rate back, so the device and the request agree again until the next start.
+            // Put the requested rate back, in case something wrote the device rate during the
+            // stream, so the device and the request agree again until the next start.
             if (_connected is { } device)
             {
                 WriteDeviceRate(device, _requestedRate);
@@ -2690,7 +2691,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// <param name="monitoredChannels">Active analog input channels seen by this poll.</param>
     private void CheckForSilentStream(int monitoredChannels)
     {
-        if (!_watchdog.Poll(monitoredChannels > 0, _connected?.StreamingFrequency ?? 0, out var silentSinceLastSample))
+        if (!_watchdog.Poll(monitoredChannels > 0, _connected?.RunningStreamingFrequency ?? 0, out var silentSinceLastSample))
         {
             ShowStallWarning(monitoredChannels > 0 ? _watchdog.SilenceInWindow : TimeSpan.Zero);
             return;
@@ -2761,7 +2762,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     {
         if (_connected is not { } device) { return; }
 
-        StallWarning = silentFor >= StreamStallWatch.WarnAfter(device.StreamingFrequency)
+        StallWarning = silentFor >= StreamStallWatch.WarnAfter(device.RunningStreamingFrequency)
             ? StreamStallWatch.DescribeOnlyDevice(device.ConnectionType, silentFor)
             : "";
         if (IsWaitingForFirstSample) { return; }
@@ -2783,7 +2784,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     private int _runChannelCount;
 
     private string RunStatus(AbstractStreamingDevice device) =>
-        $"{(IsRecording ? "Recording" : "Streaming")} {CountOf(_runChannelCount, "channel")} @ {device.StreamingFrequency} Hz";
+        $"{(IsRecording ? "Recording" : "Streaming")} {CountOf(_runChannelCount, "channel")} @ {device.RunningStreamingFrequency} Hz";
 
     private BackgroundActivityKind _activityKind;
     private DateTimeOffset _activitySince;
@@ -2797,7 +2798,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     {
         BackgroundActivityKind.None => BackgroundActivity.None,
         BackgroundActivityKind.Connected => new(_activityKind, ConnectedDeviceName, 0, 0, _activitySince, _activityRunId),
-        _ => new(_activityKind, ConnectedDeviceName, _runChannelCount, _connected?.StreamingFrequency ?? 0, _activitySince, _activityRunId)
+        _ => new(_activityKind, ConnectedDeviceName, _runChannelCount, _connected?.RunningStreamingFrequency ?? 0, _activitySince, _activityRunId)
         {
             WaitingForFirstSample = IsWaitingForFirstSample,
             RecordingStartedDuringStream = _recordingStartedDuringStream,

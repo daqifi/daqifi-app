@@ -2,7 +2,12 @@ using Daqifi.Core.Communication.Messages;
 using Daqifi.Core.Communication.Transport;
 using Daqifi.Core.Device;
 using Daqifi.Core.Device.Capabilities;
+using Daqifi.Avalonia.Tests.ViewModels;
+using Daqifi.Desktop;
 using Daqifi.Desktop.Device;
+using Daqifi.Desktop.Logger;
+using Daqifi.Desktop.Models;
+using Daqifi.Desktop.ViewModels;
 using System.Diagnostics;
 using Microsoft.Extensions.Logging.Abstractions;
 using Sentry.Extensibility;
@@ -44,6 +49,9 @@ public class CurrentRateCapEnforcementTests
     /// <summary>A rate the slider offers today and the board refuses outright.</summary>
     private const int OverCapRateHz = 7036;
 
+    /// <summary>Its cap with one analog input enabled.</summary>
+    private const int OneChannelCapHz = 7746;
+
     #region A rate over the cap does not reach the device
     /// <summary>
     /// The defect itself. Each row is a rate inside <c>1..22000</c> — so the slider offers it, the
@@ -62,17 +70,16 @@ public class CurrentRateCapEnforcementTests
 
         device.HoldRateForHandoff(core);
 
-        Assert.Equal(capHz, device.StreamingFrequency);
+        Assert.Equal(capHz, core.SampleRateHz);
     }
 
     /// <summary>
-    /// And the wrapper does not just report the lower rate — the device is left holding it. The
-    /// wrapper's value is what the UI shows; Core's is what goes on the wire when streaming
-    /// starts, and a session that disagreed with its own readout would be the original complaint
-    /// wearing different clothes.
+    /// The cap lowers the copy that Core sends, not the rate that was set (#1254). When the cap
+    /// lowered the stored rate, 22000 Hz with sixteen inputs stayed 3518 Hz for the rest of the
+    /// connection, and a later start with one input could not go above it.
     /// </summary>
     [Fact]
-    public void The_rate_the_wrapper_reports_is_the_rate_Core_is_left_holding()
+    public void The_cap_lowers_the_rate_Core_sends_and_keeps_the_rate_that_was_set()
     {
         var core = CoreDeviceRefreshingTo(MeasuredCurrentCapHz);
         var device = WrapperAt(OverCapRateHz, core);
@@ -80,7 +87,7 @@ public class CurrentRateCapEnforcementTests
         device.HoldRateForHandoff(core);
 
         Assert.Equal(MeasuredCurrentCapHz, core.SampleRateHz);
-        Assert.Equal(core.SampleRateHz, device.StreamingFrequency);
+        Assert.Equal(OverCapRateHz, device.StreamingFrequency);
     }
 
     /// <summary>
@@ -120,7 +127,7 @@ public class CurrentRateCapEnforcementTests
         device.HoldRateForHandoff(core);
 
         Assert.Equal(1, core.RefreshCount);
-        Assert.Equal(MeasuredCurrentCapHz, device.StreamingFrequency);
+        Assert.Equal(MeasuredCurrentCapHz, core.SampleRateHz);
     }
 
     /// <summary>
@@ -183,7 +190,7 @@ public class CurrentRateCapEnforcementTests
 
         device.HoldRateForHandoff(core);
 
-        Assert.Equal(MeasuredCurrentCapHz, device.StreamingFrequency);
+        Assert.Equal(MeasuredCurrentCapHz, core.SampleRateHz);
     }
 
     /// <summary>
@@ -202,7 +209,7 @@ public class CurrentRateCapEnforcementTests
         device.HoldRateForHandoff(core);
 
         Assert.Equal(1, core.RefreshCount);
-        Assert.Equal(MeasuredCurrentCapHz, device.StreamingFrequency);
+        Assert.Equal(MeasuredCurrentCapHz, core.SampleRateHz);
     }
 
     /// <summary>
@@ -402,7 +409,175 @@ public class CurrentRateCapEnforcementTests
         Assert.DoesNotContain(
             $"SYSTem:StartStreamData {OverCapRateHz}", harness.Transport.SentText, StringComparison.Ordinal);
     }
+
+    /// <summary>
+    /// Issue #1254, the bench steps: 22000 Hz set, a start with sixteen inputs runs at 3518 Hz, and
+    /// the next start with one input runs at 7746 Hz with no new rate typed. Each start caps the
+    /// rate that was set, for its own channels. When the first cap replaced the rate that was set,
+    /// the second start sent 3518 Hz again.
+    /// </summary>
+    [Fact]
+    public void Each_start_caps_the_rate_that_was_set_not_the_rate_of_the_start_before()
+    {
+        using var harness = ConnectedCoreDevice(cappingTo: MeasuredCurrentCapHz);
+        var device = WrapperAt(BoardCeilingHz, harness.CoreDevice);
+        harness.Transport.ClearSent();
+
+        device.InitializeStreaming();
+
+        Assert.True(
+            harness.Transport.WaitForSentText($"SYSTem:StartStreamData {MeasuredCurrentCapHz}", SendTimeout),
+            $"Expected the first start to carry {MeasuredCurrentCapHz} Hz; saw: {harness.Transport.SentText}");
+        device.StopStreaming();
+
+        // Fifteen inputs off: the board's cap for AI0 alone.
+        harness.CoreDevice.RefreshedDocument = DocumentCapping(OneChannelCapHz);
+        harness.Transport.ClearSent();
+
+        device.InitializeStreaming();
+
+        Assert.True(
+            harness.Transport.WaitForSentText($"SYSTem:StartStreamData {OneChannelCapHz}", SendTimeout),
+            $"Expected the second start to carry {OneChannelCapHz} Hz; saw: {harness.Transport.SentText}");
+        Assert.Equal(BoardCeilingHz, device.StreamingFrequency);
+    }
+
+    /// <summary>
+    /// What the RATE chip reads (#1254): the capped rate while the device streams, and the rate
+    /// that was set again after the stop. <see cref="AbstractStreamingDevice.StreamingFrequency"/>,
+    /// which the drawer shows and the next start asks for, keeps the rate that was set throughout.
+    /// </summary>
+    [Fact]
+    public void The_running_rate_is_the_capped_rate_while_streaming_and_the_set_rate_after_the_stop()
+    {
+        using var harness = ConnectedCoreDevice(cappingTo: MeasuredCurrentCapHz);
+        var device = WrapperAt(BoardCeilingHz, harness.CoreDevice);
+        Assert.Equal(BoardCeilingHz, device.RunningStreamingFrequency);
+        var announced = new List<string?>();
+        device.PropertyChanged += (_, e) => announced.Add(e.PropertyName);
+
+        device.InitializeStreaming();
+
+        Assert.Equal(MeasuredCurrentCapHz, device.RunningStreamingFrequency);
+        Assert.Equal(BoardCeilingHz, device.StreamingFrequency);
+        Assert.Contains(nameof(AbstractStreamingDevice.RunningStreamingFrequency), announced);
+
+        announced.Clear();
+        device.StopStreaming();
+
+        Assert.Equal(BoardCeilingHz, device.RunningStreamingFrequency);
+        Assert.Contains(nameof(AbstractStreamingDevice.RunningStreamingFrequency), announced);
+    }
     #endregion
+
+    /// <summary>
+    /// Issue #1254 in the bell, through the desktop's START LIVE PREVIEW and a real device wrapper
+    /// over Core: the lowered-rate notice is one current notice per device, not a history of every
+    /// start.
+    /// </summary>
+    /// <remarks>
+    /// In <see cref="ConnectionManagerSingletonCollection"/>, because a start reads
+    /// <c>LoggingManager.Instance</c> and the device is registered with
+    /// <c>ConnectionManager.Instance</c>, as a connected device is.
+    /// </remarks>
+    [Collection(ConnectionManagerSingletonCollection.Name)]
+    public sealed class TheLoweredRateNotice : IDisposable
+    {
+        private readonly Harness _harness = ConnectedCoreDevice(cappingTo: MeasuredCurrentCapHz);
+        private readonly TestDevice _device;
+        private readonly PaneTestChannel _ai0 =
+            new("AI0", Daqifi.Core.Channel.ChannelType.Analog, Daqifi.Core.Channel.ChannelDirection.Input, isActive: true);
+        private readonly DaqifiViewModel _shell;
+
+        public TheLoweredRateNotice()
+        {
+            Daqifi.Desktop.App.InitializeMobile();
+            _device = WrapperAt(BoardCeilingHz, _harness.CoreDevice);
+            _device.DeviceSerialNo = "Nq1-1254";
+            _ai0.DeviceSerialNo = _device.DeviceSerialNo;
+            _device.DataChannels = [_ai0];
+            ConnectionManager.Instance.RegisterConnectedDevice(_device);
+            LoggingManager.Instance.CurrentMode = LoggingMode.Stream;
+            LoggingManager.Instance.Subscribe(_ai0);
+            _shell = new DaqifiViewModel(new NullDialogService()) { StreamingFrequencyMemory = TestSettings.Private() };
+            _shell.ConnectedDevices.Add(_device);
+        }
+
+        public void Dispose()
+        {
+            try { _shell.IsLogging = false; } catch { /* best-effort cleanup */ }
+            try { _shell.Dispose(); } catch { /* best-effort cleanup */ }
+            try { LoggingManager.Instance.Active = false; } catch { /* best-effort cleanup */ }
+            try { LoggingManager.Instance.Unsubscribe(_ai0); } catch { /* best-effort cleanup */ }
+            try { ConnectionManager.Instance.UnregisterConnectedDevice(_device); } catch { /* best-effort cleanup */ }
+            _harness.Dispose();
+        }
+
+        /// <summary>
+        /// The issue's steps: 22000 Hz set, a preview with sixteen inputs at 3518 Hz, stop, a
+        /// preview with one input. The bell then holds one notice for the device, and it names the
+        /// rate of the start that runs now. Before, it held the 3.52 kHz notice only, and the
+        /// second start ran at 3518 Hz.
+        /// </summary>
+        [Fact]
+        public void A_later_start_replaces_the_notice_of_the_start_before()
+        {
+            Preview();
+            Assert.Contains("so the device runs at 3.52 kHz.", Assert.Single(_shell.NotificationList).Message);
+            _shell.IsLogging = false;
+
+            _harness.CoreDevice.RefreshedDocument = DocumentCapping(OneChannelCapHz);
+            Preview();
+
+            var notice = Assert.Single(_shell.NotificationList);
+            Assert.Equal(
+                $"{_device.ShortLabel}: The 22 kHz you set is too fast for the enabled channels, so the device runs at 7.75 kHz.",
+                notice.Message);
+            Assert.Equal(_device.DeviceSerialNo, notice.DeviceSerialNo);
+            Assert.Equal(1, _shell.NotificationCount);
+        }
+
+        /// <summary>
+        /// A later start that runs at the rate that was set takes the old notice away: the notice
+        /// is about the start that runs now.
+        /// </summary>
+        [Fact]
+        public void A_later_start_at_the_rate_that_was_set_removes_the_notice()
+        {
+            Preview();
+            Assert.Single(_shell.NotificationList);
+            _shell.IsLogging = false;
+
+            // A channel set that sustains the full 22 kHz.
+            _harness.CoreDevice.RefreshedDocument = DocumentCapping(BoardCeilingHz);
+            Preview();
+
+            Assert.Empty(_shell.NotificationList);
+            Assert.Equal(0, _shell.NotificationCount);
+        }
+
+        /// <summary>
+        /// The RATE chip states the rate the device runs at while the preview runs, and the rate
+        /// that was set after the stop (#1254).
+        /// </summary>
+        [Fact]
+        public void The_rate_chip_shows_the_running_rate_while_streaming_and_the_set_rate_after()
+        {
+            Assert.Equal(BoardCeilingHz, _shell.SelectedStreamingFrequency);
+
+            Preview();
+            Assert.Equal(MeasuredCurrentCapHz, _shell.SelectedStreamingFrequency);
+
+            _shell.IsLogging = false;
+            Assert.Equal(BoardCeilingHz, _shell.SelectedStreamingFrequency);
+        }
+
+        private void Preview()
+        {
+            _shell.StartLiveViewCommand.Execute(null);
+            Assert.True(_shell.IsPreviewing, "Arrangement: START did not start a preview.");
+        }
+    }
 
     #region The read cannot hold the start longer than its limit (#547)
     /// <summary>
@@ -683,8 +858,11 @@ public class CurrentRateCapEnforcementTests
         {
         }
 
-        /// <summary>The document the refresh installs, or <c>null</c> to install none.</summary>
-        public CapabilityDocument? RefreshedDocument { get; init; }
+        /// <summary>
+        /// The document the refresh installs, or <c>null</c> to install none. Settable, so a test
+        /// can change the channel set between two starts.
+        /// </summary>
+        public CapabilityDocument? RefreshedDocument { get; set; }
 
         /// <summary>What the refresh throws instead of answering, if anything.</summary>
         public Exception? RefreshFailure { get; init; }

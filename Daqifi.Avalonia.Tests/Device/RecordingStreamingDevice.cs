@@ -218,6 +218,18 @@ internal sealed class RecordingStreamingDevice : IStreamingDevice
 
     public int StreamingFrequency { get; set; } = 1;
 
+    /// <summary>
+    /// <see cref="StreamingFrequency"/> until a test sets a lower rate, as a start that the enabled
+    /// channels cap does on a real device (#1254).
+    /// </summary>
+    public int RunningStreamingFrequency
+    {
+        get => _runningStreamingFrequency ?? StreamingFrequency;
+        set => _runningStreamingFrequency = value;
+    }
+
+    private int? _runningStreamingFrequency;
+
     public int MaxStreamingFrequency { get; set; } = 1;
 
     public string DisplayIdentifier => DeviceSerialNo;
