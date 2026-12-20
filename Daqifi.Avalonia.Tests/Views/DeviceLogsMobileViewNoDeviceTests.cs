@@ -1,6 +1,4 @@
 using System.Xml.Linq;
-using Avalonia.Interactivity;
-using Daqifi.Avalonia.Views.Mobile;
 using Xunit;
 
 namespace Daqifi.Avalonia.Tests.Views;
@@ -8,8 +6,8 @@ namespace Daqifi.Avalonia.Tests.Views;
 /// <summary>
 /// Issue #819: on the phone, Logged Data → DEVICE LOGS with no device showed an empty device picker,
 /// Refresh and Import all buttons that did nothing, and an amber box that named the transport and had
-/// no way to connect. It now shows a neutral empty state with one "Connect a device" button, which
-/// goes to the connect controls on Live Graph. With a device, the pane does not change.
+/// no way to connect. It now shows the shared phone empty state (#1217) with one "Scan for devices"
+/// button, which goes to the connect controls on Live Graph. With a device, the pane does not change.
 /// </summary>
 public class DeviceLogsMobileViewNoDeviceTests
 {
@@ -23,7 +21,7 @@ public class DeviceLogsMobileViewNoDeviceTests
     /// an empty picker and two dead buttons on top of the empty state.
     /// </summary>
     [Theory]
-    [InlineData("ConnectDeviceButtonDeviceLogs", "{Binding !ConnectedDevices.Count}")]
+    [InlineData(EmptyState, "{Binding !ConnectedDevices.Count}")]
     [InlineData(DevicePicker, "{Binding !!ConnectedDevices.Count}")]
     [InlineData(RefreshButton, "{Binding !!ConnectedDevices.Count}")]
     [InlineData(ImportAllButton, "{Binding !!ConnectedDevices.Count}")]
@@ -38,24 +36,15 @@ public class DeviceLogsMobileViewNoDeviceTests
     }
 
     /// <summary>
-    /// The empty state has one action, and it goes somewhere: the button calls the handler that
-    /// raises <see cref="DeviceLogsMobileView.ConnectDeviceRequestedEvent"/>. The event must bubble,
-    /// or it never reaches <c>MobileMainView</c>, which shows Live Graph. The step from the click to
-    /// Live Graph runs in the real shell in the capture harness
-    /// (<c>CheckDeviceLogsConnectGoesToLiveGraph</c>), because this project builds no controls.
+    /// The empty state has one action: the shared Scan for devices button. Where it goes is pinned
+    /// in <see cref="MobileEmptyStateTests"/>, for every tab at once.
     /// </summary>
     [Fact]
-    public void The_connect_button_raises_a_bubbling_request_to_the_shell()
+    public void The_empty_state_shows_the_scan_button()
     {
-        var button = Find("ConnectDeviceButtonDeviceLogs");
-        Assert.Equal("Connect a device", button.Attribute("Content")?.Value);
-        Assert.Equal("OnConnectDevice", button.Attribute("Click")?.Value);
-
-        Assert.Equal(RoutingStrategies.Bubble, DeviceLogsMobileView.ConnectDeviceRequestedEvent.RoutingStrategies);
-        Assert.Contains(
-            "AddHandler(Mobile.DeviceLogsMobileView.ConnectDeviceRequestedEvent, (_, _) => ShowStream());",
-            BindingFacts.Source("Daqifi.Avalonia/Views/MobileMainView.axaml.cs"),
-            StringComparison.Ordinal);
+        var state = Find(EmptyState);
+        Assert.Equal("True", state.Attribute("ShowScanButton")?.Value);
+        Assert.Equal("NO DEVICE CONNECTED", state.Attribute("Title")?.Value);
     }
 
     /// <summary>
@@ -67,7 +56,7 @@ public class DeviceLogsMobileViewNoDeviceTests
     {
         var texts = Root().Descendants()
             .SelectMany(element => element.Attributes())
-            .Where(attribute => attribute.Name.LocalName is "Text" or "Content")
+            .Where(attribute => attribute.Name.LocalName is "Text" or "Content" or "Title" or "Body")
             .Select(attribute => attribute.Value)
             .Where(value => value.Contains("TCP", StringComparison.Ordinal))
             .ToList();
@@ -75,6 +64,7 @@ public class DeviceLogsMobileViewNoDeviceTests
         Assert.True(texts.Count == 0, $"{View}: visible text names TCP: {string.Join(" | ", texts)}");
     }
 
+    private const string EmptyState = "MobileEmptyState";
     private const string DevicePicker = "{Binding ConnectedDevices}";
     private const string RefreshButton = "{Binding RefreshFilesCommand}";
     private const string ImportAllButton = "{Binding ImportAllFilesCommand}";
@@ -82,11 +72,12 @@ public class DeviceLogsMobileViewNoDeviceTests
     private static XElement Root() => XDocument.Parse(BindingFacts.Source(View)).Root!;
 
     /// <summary>
-    /// The element a test means: by automation id, or by the binding it alone carries (the picker's
-    /// ItemsSource, each button's Command), so a test does not depend on names added only for it.
+    /// The element a test means: the empty state by its element name, the others by the binding
+    /// each alone carries (the picker's ItemsSource, each button's Command), so a test does not
+    /// depend on names added only for it.
     /// </summary>
     private static XElement Find(string part) =>
-        Assert.Single(Root().Descendants(), element => element.Attributes().Any(attribute =>
-            (attribute.Name.LocalName is "AutomationProperties.AutomationId" or "ItemsSource" or "Command")
-            && attribute.Value == part));
+        Assert.Single(Root().Descendants(), element => element.Name.LocalName == part
+            || element.Attributes().Any(attribute =>
+                attribute.Name.LocalName is "ItemsSource" or "Command" && attribute.Value == part));
 }

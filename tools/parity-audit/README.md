@@ -770,10 +770,12 @@ in the place of the "Stop recording" hint. Before the side legend (#982), a noti
 own took all the trace height at 640x330, and a notice that wrapped took it at 640x368 with 1.3x
 text.
 
-The mobile phase ends with `devicelogs-no-device-connect` (#819), which also saves no screen. It
-opens Logged Data → DEVICE LOGS with no device, and fails the run when the device picker shows or
-the "Connect a device" button does not, or when that button does not show Live Graph. It runs
-after the last mobile capture because it leaves the Storage pane on DEVICE LOGS.
+The mobile phase ends with `devicelogs-no-device-connect` (#819) and `channels-no-device-scan`
+(#1217), which also save no screen. The first opens Logged Data → DEVICE LOGS with no device, and
+fails the run when the device picker shows. Both fail the run when the pane shows no shared empty
+state with a "Scan for devices" button, or when that button does not show Live Graph and start a
+scan; the check stops the scan again. They run after the last mobile capture because they leave the
+Storage pane on DEVICE LOGS.
 
 `mobile-portrait-1-stream`, `mobile-landscape-1-stream` and `mobile-portrait-5-settings` were
 re-recorded 2026-11-29 for the Live Graph tablet layout (#742). The phone stream screen's column

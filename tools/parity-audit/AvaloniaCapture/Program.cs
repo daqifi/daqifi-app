@@ -1692,6 +1692,7 @@ internal static partial class AvaloniaCapture
         // screen is captured after it.
         CheckOffscreenPlot(mobile);
         CheckDeviceLogsConnectGoesToLiveGraph(mobile);
+        CheckChannelsScanGoesToLiveGraph(mobile);
         CheckDeviceLogsFolderShows(mobile, host);
         CheckRecordingStoppedByCloseShowsOnReopen(mobile, host);
         // In its own window, with its own view-model: see ChannelSettingsInView.cs (#1022).
@@ -1749,13 +1750,13 @@ internal static partial class AvaloniaCapture
     // ---- Mobile: DEVICE LOGS with no device shows one way to connect, and it works (#819) ----
     //
     // With no device the pane showed an empty device picker, two buttons that did nothing, and an
-    // amber box with no way to connect. It now shows an empty state whose one button raises
-    // DeviceLogsMobileView.ConnectDeviceRequestedEvent, which MobileMainView handles by showing
-    // Live Graph, where the connect controls are. No unit test can see that: the event crosses
-    // two views and the shell, and the test project builds no controls. This check opens DEVICE
-    // LOGS in the real shell, checks what shows, presses the button, and checks that Live Graph is
-    // on screen. It saves no screen. Nothing is connected in this phase, so ConnectedDevices is
-    // empty; nothing here registers a device or starts discovery.
+    // amber box with no way to connect. It now shows the shared phone empty state (#1217), whose
+    // Scan for devices button raises MobileEmptyState.ScanRequestedEvent, which MobileMainView
+    // handles by showing Live Graph, where the connect controls are, and starting a scan. No unit
+    // test can see that: the event crosses two views and the shell, and the test project builds no
+    // controls. This check opens DEVICE LOGS in the real shell, checks what shows, presses the
+    // button, and checks that Live Graph is on screen and scans. It saves no screen. Nothing is
+    // connected in this phase, so ConnectedDevices is empty; the scan it starts is stopped at once.
     private static void CheckDeviceLogsConnectGoesToLiveGraph(MobileMainView mobile)
     {
         const string name = "devicelogs-no-device-connect";
@@ -1777,29 +1778,70 @@ internal static partial class AvaloniaCapture
 
         var logs = storage.FindControl<ContentControl>("DeviceLogsHost")?.Content
             as Daqifi.Avalonia.Views.Mobile.DeviceLogsMobileView;
-        var button = logs?.FindControl<Button>("ConnectDeviceButton");
         var picker = logs?.GetVisualDescendants().OfType<ComboBox>().FirstOrDefault();
-        if (logs is null || button is null || picker is null)
+        if (logs is null || picker is null)
         {
             _failed = true;
-            Console.WriteLine($"[FAIL] {name}: DEVICE LOGS has no view, no ConnectDeviceButton or no device picker");
+            Console.WriteLine($"[FAIL] {name}: DEVICE LOGS has no view or no device picker");
             return;
         }
-        if (!button.IsEffectivelyVisible || picker.IsEffectivelyVisible)
+        if (picker.IsEffectivelyVisible)
         {
             _failed = true;
-            Console.WriteLine($"[FAIL] {name}: with no device, Connect visible={button.IsEffectivelyVisible} " +
-                              $"(want True), device picker visible={picker.IsEffectivelyVisible} (want False)");
+            Console.WriteLine($"[FAIL] {name}: with no device, the device picker is visible");
+            return;
+        }
+        RequireEmptyStateScanGoesToLiveGraph(mobile, logs, name);
+    }
+
+    // ---- Mobile: Channels with no device has the same Scan for devices button (#1217) ----
+    //
+    // It had a dim "Scan for a device on the Live Graph tab" line and no button. The same check as
+    // DEVICE LOGS above, on the Channels tab. It saves no screen.
+    private static void CheckChannelsScanGoesToLiveGraph(MobileMainView mobile)
+    {
+        const string name = "channels-no-device-scan";
+        if (!NavClick(mobile, "NavChannels")) { return; }
+        if (mobile.FindControl<ContentControl>("SecondaryHost")?.Content is not Daqifi.Avalonia.Views.Mobile.ChannelsMobileView channels)
+        {
+            _failed = true;
+            Console.WriteLine($"[FAIL] {name}: no Channels pane");
+            return;
+        }
+        RequireEmptyStateScanGoesToLiveGraph(mobile, channels, name);
+    }
+
+    // The visible empty state in a pane must show its Scan for devices button, and a press of it must
+    // show Live Graph and start a scan. The scan is stopped again, so no later check sees it.
+    private static void RequireEmptyStateScanGoesToLiveGraph(MobileMainView mobile, Control pane, string name)
+    {
+        var state = pane.GetVisualDescendants().OfType<Daqifi.Avalonia.Views.Mobile.MobileEmptyState>()
+            .FirstOrDefault(s => s.IsEffectivelyVisible);
+        var button = state?.FindControl<Button>("ScanButton");
+        if (button is not { IsEffectivelyVisible: true })
+        {
+            _failed = true;
+            Console.WriteLine($"[FAIL] {name}: with no device, no visible empty state with a Scan for devices button");
             return;
         }
 
+        var shell = mobile.FindControl<MobileShellView>("StreamView");
+        var vm = shell?.DataContext as MobileShellViewModel;
+        if (vm is null || vm.IsScanning)
+        {
+            _failed = true;
+            Console.WriteLine($"[FAIL] {name}: no Live Graph view model, or it scans already");
+            return;
+        }
         button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Pump();
-        var stream = mobile.FindControl<Control>("StreamView");
-        var onStream = stream is { IsVisible: true } && mobile.FindControl<Control>("SecondaryHost") is { IsVisible: false };
-        if (!onStream) { _failed = true; }
-        Console.WriteLine($"[{(onStream ? "OK" : "FAIL")}]{(onStream ? "  " : "")} {name}: " +
-                          $"Connect a device {(onStream ? "shows" : "did not show")} Live Graph");
+        var onStream = shell is { IsVisible: true } && mobile.FindControl<Control>("SecondaryHost") is { IsVisible: false };
+        var scanning = vm.IsScanning;
+        if (scanning) { vm.ScanCommand.Execute(null); Pump(); }
+        var ok = onStream && scanning;
+        if (!ok) { _failed = true; }
+        Console.WriteLine($"[{(ok ? "OK" : "FAIL")}]{(ok ? "  " : "")} {name}: Scan for devices " +
+                          $"{(onStream ? "shows" : "did not show")} Live Graph and {(scanning ? "starts" : "did not start")} a scan");
     }
 
     // ---- Mobile: the bucket folder of a log stays readable on a narrow phone (#1085) ----

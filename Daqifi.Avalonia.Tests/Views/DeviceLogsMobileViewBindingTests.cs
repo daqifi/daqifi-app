@@ -78,10 +78,11 @@ public class DeviceLogsMobileViewBindingTests
     {
         var root = XDocument.Parse(BindingFacts.Source(View)).Root!;
 
+        // The no-device hint is the body of the shared phone empty state (#1217).
         Assert.Contains(root.Descendants(), e =>
-            e.Name.LocalName == "TextBlock" && e.Attribute("Text")?.Value == "{Binding NoDeviceHint}");
+            e.Name.LocalName == "MobileEmptyState" && e.Attribute("Body")?.Value == "{Binding NoDeviceHint}");
         Assert.DoesNotContain(root.Descendants(), e =>
-            e.Attribute("Text")?.Value?.Contains("USB", StringComparison.Ordinal) == true);
+            (e.Attribute("Text") ?? e.Attribute("Body"))?.Value?.Contains("USB", StringComparison.Ordinal) == true);
     }
 
     /// <summary>The error card shows what to do, not only the terse message (#815).</summary>
