@@ -564,17 +564,25 @@ captures once and verifies against the one for the current host, failing on a ch
 screen, a missing one, and one the baseline does not list (`shasum -c` only checks the
 names it was given, so the extra-file direction is checked separately).
 
-Twelve screens were re-recorded 2026-12-20 (macOS, Apple silicon, .NET SDK 10.0.303) for #1216:
-every button and section label is now in capitals. `desktop-8/9` and `desktop-min-8/9` (Plot
-Settings rows, Log Summary RESET), the four `dialog-export-*` and `dialog-firmware-*` screens, and
-`mobile-portrait/landscape-1-stream` and `-3-storage`. The hashes are from run 1 of the PR's own CI
-`--determinism` artifact, where all five runs agreed on all forty-one screens, and a local capture
-gave the same twelve hashes. The other twenty-nine hashes did not move, which shows that the desktop
-panes whose labels were already in capitals draw exactly as before.
-The five `dialog-connect-*` screens were re-recorded the same day for the same PR: the connection
-dialog has its own `AccentPillButton`, which now shows CONNECT and OPEN FIRMWARE. These five hashes
-are from a local capture (the same host gave the CI hashes for the twelve above); the PR's CI
-baseline check reproduces them.
+Seventeen screens were re-recorded 2026-12-20 (macOS, Apple silicon, .NET SDK 10.0.303) for #1216,
+on the tree merged with #1215 below: every button and section label is now in capitals.
+`desktop-8/9` and `desktop-min-8/9` (Plot Settings rows, Log Summary RESET), the five
+`dialog-connect-*` screens (the dialog's own `AccentPillButton` now shows CONNECT), the four
+`dialog-export-*` and `dialog-firmware-*` screens, and `mobile-portrait/landscape-1-stream` and
+`-3-storage`. Three local `--determinism` runs agreed on all forty-one screens; the hashes are from
+run 1. Before the merge, the PR's own CI `--determinism` artifact (five runs) gave the same set of
+changed screens against the pre-#1215 manifest. The other twenty-four hashes did not move, which
+shows that the desktop panes whose labels were already in capitals draw exactly as before.
+
+Thirty-seven screens were re-recorded 2026-12-20 (macOS, Apple silicon, .NET SDK 10.0.303) for
+#1215. The TextTertiary token is `#888C94` now (it was `#5A5E66`), so every empty-state title, hint
+and description line is brighter. Every label on an Accent fill is the dark OnAccent token now, not
+white: the AccentPillButton copies, the phone's scan and stream buttons and the debug console header.
+The four screens that did not move are `dialog-export-configure`, `dialog-export-failed`,
+`dialog-firmware-close-refused` and `dialog-firmware-uploading`. Three `--determinism` runs agreed on
+all forty-one screens; the hashes are from run 1. Before the change, a capture of `main` matched the
+committed manifest on all forty-one. An open PR that re-records any other screen must capture it
+again after it merges with this change, because the two hashes do not compose.
 
 `desktop-2-loggeddata` and `desktop-min-2-loggeddata` were re-recorded 2026-12-18 (macOS, Apple
 silicon, .NET SDK 10.0.303) for #1195. The status-bar import button reads `IMPORT FILE`, not

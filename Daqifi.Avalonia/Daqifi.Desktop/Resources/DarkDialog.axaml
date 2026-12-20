@@ -104,7 +104,7 @@
          Hover lightens and pressed darkens the fill by a fixed step, so both states
          stay inside the brand blue; keyboard focus draws a white rim.
 
-         The label is the dark Surface token, not white. 12px white on #119EDA is
+         The label is the dark OnAccent token, not white. 12px white on #119EDA is
          3.03:1, below the 4.5:1 that small text needs, and no lighter hover shade
          could pass with white. Dark on the brand blue keeps the fill exactly the
          DAQiFi blue and passes in every enabled state (WCAG relative luminance):
@@ -116,7 +116,7 @@
         <Setter Property="Background"      Value="{DynamicResource Accent}"/>
         <Setter Property="BorderBrush"     Value="{DynamicResource Accent}"/>
         <Setter Property="BorderThickness" Value="1"/>
-        <Setter Property="Foreground"      Value="{DynamicResource Surface}"/>
+        <Setter Property="Foreground"      Value="{DynamicResource OnAccent}"/>
         <Setter Property="Padding"         Value="16,6"/>
         <Setter Property="FontSize"        Value="12"/>
         <Setter Property="FontWeight"      Value="SemiBold"/>
