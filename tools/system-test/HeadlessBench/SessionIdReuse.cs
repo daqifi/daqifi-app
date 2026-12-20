@@ -195,7 +195,9 @@ internal static partial class HeadlessBench
             replacement = ImportLog(shell, logs, "independent_writer", addToList: false);
         });
         PumpFor(TimeSpan.FromMilliseconds(300));
-        var replacementRow = RowOf(shell, replacement);
+        // The list reloads what is stored, so the replacement is listed as a new object: found by ID.
+        var replacementRow = replacement is null ? -1
+            : shell.VisibleLoggingSessions.ToList().FindIndex(s => s.ID == replacement.ID);
         var after = ReadRow(main, replacementRow);
         var sameId = replacement is not null && gamma is not null && replacement.ID == gamma.ID;
         var survived = replacement is not null && StoredSessionIds().Contains(replacement.ID)
