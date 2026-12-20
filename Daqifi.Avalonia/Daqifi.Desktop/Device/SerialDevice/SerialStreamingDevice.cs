@@ -174,6 +174,14 @@ public class SerialStreamingDevice : AbstractStreamingDevice, IWifiChipInfoProvi
                 // Same classification as above.
                 AppLogger.Warning(ex, $"Cannot connect on {PortName}: port is in use by another process");
                 break;
+            case SerialPortConnectException { Reason: not SerialPortConnectFailure.Unknown } openFailure:
+                // Since Core 2.0 the transport wraps the open failures above in this IOException,
+                // with a classified reason, so the two cases above no longer match a failed open.
+                // A missing port, a held port and (on Linux) a user who is not in the serial group
+                // are the same user conditions as above (#1240). An unclassified failure stays an
+                // Error.
+                AppLogger.Warning(ex, $"Cannot connect on {PortName}: {OpenFailureReason(openFailure.Reason)}");
+                break;
             case TimeoutException:
                 // Core's InitializeAsync throws ChannelPopulationTimeoutException (a
                 // TimeoutException) when the device does not report a usable channel configuration
@@ -216,6 +224,14 @@ public class SerialStreamingDevice : AbstractStreamingDevice, IWifiChipInfoProvi
                 break;
         }
     }
+
+    /// <summary>The log text for a classified open failure.</summary>
+    private static string OpenFailureReason(SerialPortConnectFailure reason) => reason switch
+    {
+        SerialPortConnectFailure.NotFound => "port is not available",
+        SerialPortConnectFailure.InUse => "port is in use by another process",
+        _ => "access to the port is denied (another process has it, or this user has no permission)",
+    };
 
     // @port: Daqifi.Desktop.Device.SerialDevice.SerialStreamingDevice.CleanupConnection
     protected override void CleanupConnection()
