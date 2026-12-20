@@ -677,6 +677,19 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
     partial void OnIsStartingRunChanged(bool value) => RefreshCanToggleLogging();
 
+    /// <summary>
+    /// The start that <see cref="IsStartingRun"/> marks is a live preview: START, or the restart
+    /// after a channel click. Set before <see cref="IsStartingRun"/> goes true.
+    /// </summary>
+    private bool _startingPreview;
+
+    /// <summary>
+    /// The Channels pane keeps the clicks it gets during this start and applies them in one restart
+    /// when it ends (#1255). Before, a click during the restart was refused with no sign: 25 of 30
+    /// fast clicks were lost. A recording start says false, so the pane keeps its lock then.
+    /// </summary>
+    bool IChannelSelectionHost.IsStartingPreview => IsStartingRun && _startingPreview;
+
     /// <summary>A stop that came while a start was still running. See the IsLogging setter.</summary>
     private bool _stopAfterStart;
 
@@ -744,6 +757,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
         ShowRunOn();
         _stopAfterStart = false;
+        _startingPreview = _isPreview;
         IsStartingRun = true;
         FleetCommandResult? start = null;
         IReadOnlyList<(IStreamingDevice Device, int RequestedHz)> requested = [];
@@ -917,6 +931,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         }
 
         _stopAfterStart = false;
+        _startingPreview = false;
         IsStartingRun = true;
         try
         {

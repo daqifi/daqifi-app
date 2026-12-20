@@ -276,11 +276,12 @@ public sealed class StartOffUiThreadTests : IDisposable
 
     /// <summary>
     /// Review of #882, with #870: a channel change while the preview is still starting. The shell
-    /// cannot stop a run that is starting, so it must not take the change, and the Channels pane
-    /// must not offer it until the devices have answered.
+    /// cannot stop a run that is starting, so it must not take the change, and the drawer must not
+    /// change an input's mode. Since #1255 the tiles, SELECT ALL and CLEAR ALL keep a click for
+    /// when the start ends, with no lock shown, so they stay enabled.
     /// </summary>
     [Fact]
-    public void No_channel_change_is_taken_while_the_preview_is_still_starting()
+    public void No_channel_change_reaches_the_shell_while_the_preview_is_still_starting()
     {
         using var uiThread = _uiThread.MakeCurrent();
         _viewModel.ToggleStreamCommand.Execute(null);
@@ -298,9 +299,10 @@ public sealed class StartOffUiThreadTests : IDisposable
         pane.SelectedPinIsOutput = true;
         Assert.False(input.IsOutput);
         Assert.False(pane.IsSelectionLocked);
-        Assert.False(pane.ToggleChannelCommand.CanExecute(null));
-        Assert.False(pane.SelectAllCommand.CanExecute("AI"));
-        Assert.False(pane.ClearAllCommand.CanExecute(null));
+        Assert.False(pane.ShowSelectionLockNotice);
+        Assert.True(pane.ToggleChannelCommand.CanExecute(null));
+        Assert.True(pane.SelectAllCommand.CanExecute("AI"));
+        Assert.True(pane.ClearAllCommand.CanExecute(null));
 
         var changed = false;
         ((IChannelSelectionHost)_viewModel).RestartPreview(() => changed = true);
@@ -317,6 +319,35 @@ public sealed class StartOffUiThreadTests : IDisposable
         Assert.Equal(["InitializeStreaming"], _device.Commands);
         Assert.True(pane.ToggleChannelCommand.CanExecute(null));
         Assert.True(pane.SelectAllCommand.CanExecute("AI"));
+    }
+
+    /// <summary>
+    /// #1255: a recording keeps one channel set, so during its start the pane cannot keep a click
+    /// for later. The tiles refuse it, and the pane shows the lock and says that the run starts.
+    /// </summary>
+    [Fact]
+    public void A_record_start_locks_the_channels_and_shows_the_lock()
+    {
+        using var uiThread = _uiThread.MakeCurrent();
+        _viewModel.IsRecording = true;
+        AssertDeviceIsStartingOnAnotherThread();
+        using var pane = new ChannelsPaneViewModel(_viewModel);
+        typeof(ChannelsPaneViewModel)
+            .GetField("_marshalToUiThread", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .SetValue(pane, (Action<Action>)(action => action()));
+
+        Assert.True(pane.ShowSelectionLockNotice);
+        Assert.Equal("STARTING · SELECTION LOCKED", pane.SelectionLockedText);
+        Assert.False(pane.ToggleChannelCommand.CanExecute(null));
+        Assert.False(pane.SelectAllCommand.CanExecute("AI"));
+        Assert.False(pane.ClearAllCommand.CanExecute(null));
+
+        FinishTheRead();
+
+        Assert.True(_viewModel.IsRecording);
+        Assert.True(pane.ShowSelectionLockNotice);
+        Assert.Equal("RECORDING · SELECTION LOCKED", pane.SelectionLockedText);
+        Assert.False(pane.ToggleChannelCommand.CanExecute(null));
     }
 
     /// <summary>
