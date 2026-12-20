@@ -56,4 +56,28 @@ public class ChannelsMobileViewBindingTests
         // opened a channel the user could not see (#1032 review).
         Assert.Equal("{Binding !IsSettingsOpen}", (string?)list.Attribute("IsVisible"));
     }
+
+    /// <summary>
+    /// SCALING, PWM OUTPUT and the tile drive toggle must draw as switches (#1222). They were bare
+    /// <c>ToggleButton</c>s with no content and no theme, which Fluent draws as a grey (off) or blue
+    /// (on) square, with no name for TalkBack. Each must be a <c>ToggleSwitch</c> with the
+    /// <c>mobileSwitch</c> class (no On/Off text, a 44 px touch target) and its own name. The
+    /// capture harness, not this test, shows the pixels.
+    /// </summary>
+    [Theory]
+    [InlineData("{Binding SelectedChannel.IsScalingActive}", "Scaling")]
+    [InlineData("{Binding SelectedPinUsesPwm}", "PWM output")]
+    [InlineData("{Binding Channel.IsDigitalOn}", "Drive output")]
+    public void Each_on_off_control_is_a_named_switch(string isChecked, string name)
+    {
+        var root = XDocument.Parse(BindingFacts.Source(View)).Root!;
+        var control = Assert.Single(root.Descendants(), e => (string?)e.Attribute("IsChecked") == isChecked);
+
+        Assert.Equal(Avalonia + "ToggleSwitch", control.Name);
+        Assert.Equal("mobileSwitch", (string?)control.Attribute("Classes"));
+        Assert.Equal(name, (string?)control.Attribute("AutomationProperties.Name"));
+        Assert.Contains(root.Descendants(Avalonia + "Style"),
+            s => (string?)s.Attribute("Selector") == "ToggleSwitch.mobileSwitch");
+        Assert.DoesNotContain(root.Descendants(), e => e.Name == Avalonia + "ToggleButton");
+    }
 }

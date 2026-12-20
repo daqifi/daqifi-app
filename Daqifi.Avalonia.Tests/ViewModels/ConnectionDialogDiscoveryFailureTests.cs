@@ -383,6 +383,28 @@ public class ConnectionDialogDiscoveryFailureTests
             "A pass with no device must name a busy port even when its holder is not known.");
     }
 
+    /// <summary>
+    /// On Linux Core reports a port that this user may not open as busy, with no holder
+    /// (daqifi-core#1210). The tab said that another program had it open (#1240). It must say how
+    /// to get access instead, and it must not also show the general help.
+    /// </summary>
+    [Fact]
+    public async Task A_busy_port_that_this_user_may_not_open_gives_the_permission_hint()
+    {
+        using var viewModel = CreateViewModel(
+            SilentScript(),
+            busyPorts: () => [new BusySerialPort { PortName = "/dev/ttyACM0" }],
+            deniedPorts: ["/dev/ttyACM0"]);
+        StartSerialDiscovery(viewModel.Value);
+
+        await WaitUntil(
+            viewModel.Value,
+            vm => vm.SerialPortBusyHint == SerialPortPermission.Describe("/dev/ttyACM0"),
+            "A busy port that this user may not open must get the permission hint.");
+        Assert.False(viewModel.Value.SerialScanFoundNothing);
+        Assert.DoesNotContain("Another program", viewModel.Value.SerialPortBusyHint, StringComparison.Ordinal);
+    }
+
     /// <summary>A second DAQiFi window is the likely holder, so the hint says so in plain words.</summary>
     [Fact]
     public async Task A_busy_port_whose_holder_is_not_known_names_another_daqifi_window()
@@ -885,7 +907,8 @@ public class ConnectionDialogDiscoveryFailureTests
         Action<ScriptedSerialFinder>? onSerialFinderCreated = null,
         Func<IReadOnlyList<BusySerialPort>>? busyPorts = null,
         IReadOnlyCollection<string>? connectedPorts = null,
-        bool anotherWindowIsOpen = false)
+        bool anotherWindowIsOpen = false,
+        IReadOnlyCollection<string>? deniedPorts = null)
     {
         var viewModel = new ConnectionDialogViewModel(null!, null);
         SetPrivateField(viewModel, "_marshalToUiThread", (Action<Action>)(action => action()));
@@ -898,6 +921,10 @@ public class ConnectionDialogDiscoveryFailureTests
             "_connectedSerialPorts",
             (Func<IReadOnlyCollection<string>>)(() => connectedPorts ?? []));
         SetPrivateField(viewModel, "_isAnotherWindowOpen", (Func<bool>)(() => anotherWindowIsOpen));
+        SetPrivateField(
+            viewModel,
+            "_isPortAccessDenied",
+            (Func<string, bool>)(port => deniedPorts?.Contains(port) == true));
         SetPrivateField(
             viewModel,
             "_createSerialFinder",
