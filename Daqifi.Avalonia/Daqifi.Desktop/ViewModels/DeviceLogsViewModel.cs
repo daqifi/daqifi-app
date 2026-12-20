@@ -83,6 +83,79 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         IsBusy = true;
     }
 
+    // Cancels the downloads that the overlay's Cancel can stop (#1252). One source for all of them:
+    // the overlay covers the pane, so one Cancel stops what it covers. It is replaced only when
+    // the pane is idle, so an operation never starts with a token that was cancelled before it.
+    private CancellationTokenSource _busyCancellation = new();
+
+    /// <summary>
+    /// Starts a busy operation that the overlay's Cancel can stop (#1252), and gives the token to
+    /// pass to it. End it with <see cref="EndBusy"/>, as for <see cref="BeginBusy"/>.
+    /// </summary>
+    internal CancellationToken BeginCancellableBusy()
+    {
+        BeginBusy();
+        CanCancelBusyOperation = !_busyCancellation.IsCancellationRequested;
+        return _busyCancellation.Token;
+    }
+
+    /// <summary>True while the busy overlay shows an operation that its Cancel can stop.</summary>
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(CancelBusyOperationCommand))]
+    private bool _canCancelBusyOperation;
+
+    /// <summary>
+    /// Stops the SD card downloads that are running (#1252). Core ends a cancelled download at
+    /// once, also when it waits on a card that sends nothing, so the pane comes back in less than
+    /// a second instead of after the 90 s stall timeout.
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(CanCancelBusyOperation))]
+    private void CancelBusyOperation()
+    {
+        // A tap that was queued before the Cancel went away (see CloseCancelBefore) does nothing.
+        if (!CanCancelBusyOperation) return;
+
+        CanCancelBusyOperation = false;
+        BusyMessage = "Cancelling...";
+        _logger.Information("The user cancelled an SD card operation.");
+
+        // CancelAsync: the token's callbacks (Core's unwind among them) run on the pool, not on
+        // the UI thread.
+        _ = _busyCancellation.CancelAsync();
+    }
+
+    /// <summary>
+    /// Removes Cancel before a step that does not stop on a cancel, and shows
+    /// <paramref name="message"/>. Runs on the UI thread, where Cancel runs, so the two cannot
+    /// cross: returns false when the user cancelled first, and then nothing is changed.
+    /// </summary>
+    private bool CloseCancelBefore(string message, CancellationToken ct)
+    {
+        var open = false;
+        void Close()
+        {
+            if (ct.IsCancellationRequested) return;
+            open = true;
+            CanCancelBusyOperation = false;
+            BusyMessage = message;
+        }
+
+        if (_marshalToUiThread != null)
+        {
+            _marshalToUiThread(Close);
+        }
+        else if (Dispatcher.UIThread.CheckAccess())
+        {
+            Close();
+        }
+        else
+        {
+            Dispatcher.UIThread.Invoke(Close);
+        }
+
+        return open;
+    }
+
     internal void EndBusy()
     {
         if (_busyOperations > 0) { _busyOperations--; }
@@ -90,6 +163,11 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
         IsBusy = false;
         BusyMessage = string.Empty;
+        CanCancelBusyOperation = false;
+        if (_busyCancellation.IsCancellationRequested)
+        {
+            _busyCancellation = new CancellationTokenSource();
+        }
 
         // A session that ended during an import left the list stale; list it now (#780).
         RefreshIfStale();
@@ -977,7 +1055,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
         try
         {
-            BeginBusy();
+            var ct = BeginCancellableBusy();
             BusyMessage = $"Downloading {file.DisplayName}...";
 
             var importer = ResolveImporter();
@@ -988,7 +1066,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             });
 
             var result = await Task.Run(() =>
-                importer.ImportFromDeviceAsync(device, file.RelativePath, progress, CancellationToken.None));
+                importer.ImportFromDeviceAsync(device, file.RelativePath, progress, ct));
 
             if (result.SessionPersisted)
             {
@@ -998,9 +1076,19 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             await ReportImportOutcome(
                 DescribeImport(file.DisplayName, result), importedSession: result.SessionPersisted ? result.Session : null);
         }
+        catch (SdCardDownloadCancelledException)
+        {
+            // The user cancelled during the download (#1252). Not a failure, but the board can need
+            // a reconnect (daqifi-core#1215), and only the user can do that.
+            await ReportImportOutcome(new ImportOutcome(
+                "Import Cancelled",
+                $"You cancelled the import of {file.DisplayName}. Nothing was imported.\n\n{SdCardDownloadCancelledException.ReconnectAdvice}",
+                IsFailure: false));
+        }
         catch (OperationCanceledException)
         {
-            // User cancelled
+            // The user cancelled after the download (#1252): the importer kept no session and no
+            // file, the board is as it was, and the user needs no message about what they did.
         }
         catch (Exception ex)
         {
@@ -1045,12 +1133,19 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
         try
         {
-            BeginBusy();
+            var ct = BeginCancellableBusy();
 
             var importer = ResolveImporter();
 
             for (var i = 0; i < filesToImport.Count; i++)
             {
+                // The user cancelled (#1252). The files imported before this one stay imported.
+                if (ct.IsCancellationRequested)
+                {
+                    outcome.Cancelled = true;
+                    break;
+                }
+
                 // Re-check connectivity every iteration, not just once before the loop: the device
                 // can go away mid-batch, and CoreDevice stays non-null, so the downstream null-guard
                 // still passes and each remaining file would be issued against a dead transport.
@@ -1080,7 +1175,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                     });
 
                     var result = await Task.Run(() =>
-                        importer.ImportFromDeviceAsync(device, file.RelativePath, progress, CancellationToken.None));
+                        importer.ImportFromDeviceAsync(device, file.RelativePath, progress, ct));
 
                     outcome.RecordIncompleteData(file.DisplayName, result);
                     if (!result.SessionPersisted)
@@ -1113,6 +1208,13 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
                     outcome.ImportedCount++;
                 }
+                catch (OperationCanceledException ex) when (ct.IsCancellationRequested)
+                {
+                    // Not a skip: the file was not tried to the end. The importer kept nothing of it.
+                    outcome.Cancelled = true;
+                    outcome.CancelledDuringDownload = ex is SdCardDownloadCancelledException;
+                    break;
+                }
                 catch (Exception ex)
                 {
                     var failure = HandleImportFailure(ex, file.RelativePath, device);
@@ -1134,7 +1236,8 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             }
 
             await ReportImportOutcome(new ImportOutcome(
-                outcome.PartialFiles.Count == 0 ? "Import Complete"
+                outcome.Cancelled ? "Import Cancelled"
+                    : outcome.PartialFiles.Count == 0 ? "Import Complete"
                     : outcome.ImportedCount > 0 ? "Partial Import" : "Incomplete Recordings",
                 BuildImportAllSummary(outcome), IsFailure: false));
         }
@@ -1190,7 +1293,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         {
             try
             {
-                BeginBusy();
+                var ct = BeginCancellableBusy();
                 BusyMessage = $"Downloading {file.DisplayName}...";
                 var progress = new Progress<ImportProgress>(p =>
                 {
@@ -1207,7 +1310,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                     // the user picked to replace (review of PR #939). The picked file's stream
                     // would truncate it before the first byte.
                     result = await Task.Run(() => _csvExporter.ExportAsync(
-                        device, file.RelativePath, localPath, progress, CancellationToken.None));
+                        device, file.RelativePath, localPath, progress, ct));
                     written = result.SessionPersisted;
                 }
                 else
@@ -1221,8 +1324,16 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                     {
                         try
                         {
-                            result = _csvExporter.ExportAsync(device, file.RelativePath, staging, progress, CancellationToken.None)
+                            result = _csvExporter.ExportAsync(device, file.RelativePath, staging, progress, ct)
                                 .GetAwaiter().GetResult();
+
+                            // The copy into the picked file does not stop on a cancel, so Cancel goes
+                            // away before it (review of PR #1259). A cancel that came first still wins.
+                            if (!CloseCancelBefore($"Saving {destination.Name}...", ct))
+                            {
+                                throw new OperationCanceledException(ct);
+                            }
+
                             return result.SessionPersisted;
                         }
                         catch (Exception ex)
@@ -1242,6 +1353,19 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                 }
 
                 await ReportImportOutcome(DescribeCsvExport(file.DisplayName, destination.Name, written, result, earlierContentLost));
+            }
+            catch (OperationCanceledException ex)
+            {
+                // The user cancelled (#1252). No CSV was written: the exporter puts it in the picked
+                // file only when it is complete, and a file that the picker made is removed. A cancel
+                // during the download is said, because the board can need a reconnect.
+                if (ex is SdCardDownloadCancelledException)
+                {
+                    await ReportImportOutcome(new ImportOutcome(
+                        "Export Cancelled",
+                        $"You cancelled the export of {file.DisplayName}. No CSV was written.\n\n{SdCardDownloadCancelledException.ReconnectAdvice}",
+                        IsFailure: false, IsExport: true));
+                }
             }
             catch (Exception ex)
             {
@@ -1480,7 +1604,18 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             message.Append(CultureInfo.CurrentCulture, $"\n\n{notice}");
         }
 
-        if (outcome.DisconnectedMidBatch)
+        if (outcome.Cancelled)
+        {
+            // The files that imported are named by the count above; the rest are still on the card.
+            // Import All again would import the kept files a second time, so it is not the advice.
+            message.Append("\n\nImport stopped: you cancelled it. The imported files are kept. You can ");
+            message.Append("import the remaining files one at a time from the file list.");
+            if (outcome.CancelledDuringDownload)
+            {
+                message.Append(CultureInfo.CurrentCulture, $"\n\n{SdCardDownloadCancelledException.ReconnectAdvice}");
+            }
+        }
+        else if (outcome.DisconnectedMidBatch)
         {
             // Say so explicitly: without this a batch cut short by a disconnect reports the same
             // "Import Complete" summary as a finished one, and the user has no way to tell that
@@ -1847,6 +1982,12 @@ internal sealed class ImportAllOutcome
     /// batch cut short that way has no failing file to name.
     /// </summary>
     public bool DisconnectedMidBatch { get; set; }
+
+    /// <summary>True when the user stopped the batch with the overlay's Cancel (#1252).</summary>
+    public bool Cancelled { get; set; }
+
+    /// <summary>True when that cancel stopped a download, after which the board can need a reconnect.</summary>
+    public bool CancelledDuringDownload { get; set; }
 
     /// <summary>
     /// Records a file the batch skipped and carried on past.

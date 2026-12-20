@@ -670,6 +670,14 @@
                            Foreground="{StaticResource TextPrimary}"
                            HorizontalAlignment="Center"
                            Margin="0,14,0,0"/>
+                <!-- #1252: a stalled card download otherwise holds the pane for 90 s. -->
+                <Button Theme="{StaticResource PillButton}"
+                        AutomationProperties.AutomationId="CancelSdCardOperationButton"
+                        Content="CANCEL"
+                        Command="{Binding CancelBusyOperationCommand}"
+                        IsVisible="{Binding CanCancelBusyOperation}"
+                        HorizontalAlignment="Center"
+                        Margin="0,16,0,0"/>
             </StackPanel>
         </Grid>
     </Grid>

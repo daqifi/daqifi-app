@@ -336,6 +336,129 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
     }
     #endregion
 
+    #region Cancel (#1252)
+    /// <summary>The issue's bound: a click on Cancel gives the pane back in less than 2 s.</summary>
+    private static readonly TimeSpan Promptly = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    /// The defect: a download from a card that sends nothing held the pane for the 90 s stall
+    /// timeout, with no way out. Cancel ends it at once. It is not a failure, but the user is told
+    /// that the board can need a reconnect, which Core 2.2.0 does not do (daqifi-core#1215).
+    /// </summary>
+    [Fact]
+    public async Task Cancel_ends_a_stalled_download_at_once_and_says_the_board_can_need_a_reconnect()
+    {
+        var (vm, _, importer) = await PaneWithThreeFiles();
+        importer.StallsOn = FileA;
+
+        var import = vm.ImportFileCommand.ExecuteAsync(vm.DeviceFiles[0]);
+        await importer.Stalled.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        Assert.True(vm.IsBusy);
+        Assert.True(vm.CanCancelBusyOperation);
+        Assert.True(vm.CancelBusyOperationCommand.CanExecute(null));
+
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        vm.CancelBusyOperationCommand.Execute(null);
+        await import.WaitAsync(Promptly);
+        clock.Stop();
+
+        Assert.True(clock.Elapsed < Promptly, $"The import took {clock.Elapsed} to stop.");
+        Assert.False(vm.IsBusy);
+        Assert.False(vm.CanCancelBusyOperation);
+        var dialog = Assert.Single(_dialogs.Shown);
+        Assert.Equal("Import Cancelled", dialog.Caption);
+        Assert.StartsWith($"You cancelled the import of {FileA}. Nothing was imported.", dialog.Text);
+        Assert.Contains(SdCardDownloadCancelledException.ReconnectAdvice, dialog.Text);
+        Assert.False(vm.ImportOutcomeIsFailure);
+        Assert.Equal(dialog.Text, vm.ImportOutcomeMessage);
+    }
+
+    /// <summary>
+    /// A cancel after the download (while the log is parsed) leaves the board as it was, so the
+    /// user gets no message about what they did themselves.
+    /// </summary>
+    [Fact]
+    public async Task A_cancel_after_the_download_says_nothing()
+    {
+        var (vm, _, importer) = await PaneWithThreeFiles();
+        importer.StallsOn = FileA;
+        importer.StallIsADownload = false;
+
+        var import = vm.ImportFileCommand.ExecuteAsync(vm.DeviceFiles[0]);
+        await importer.Stalled.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        vm.CancelBusyOperationCommand.Execute(null);
+        await import.WaitAsync(Promptly);
+
+        Assert.False(vm.IsBusy);
+        Assert.Empty(_dialogs.Shown);
+        Assert.Equal(string.Empty, vm.ImportOutcomeMessage);
+    }
+
+    /// <summary>
+    /// After a cancel the pane is usable: the next import gets a token that is not cancelled, so
+    /// it runs to its end.
+    /// </summary>
+    [Fact]
+    public async Task An_import_after_a_cancel_runs_to_its_end()
+    {
+        var (vm, _, importer) = await PaneWithThreeFiles();
+        importer.StallsOn = FileA;
+        var import = vm.ImportFileCommand.ExecuteAsync(vm.DeviceFiles[0]);
+        await importer.Stalled.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        vm.CancelBusyOperationCommand.Execute(null);
+        await import.WaitAsync(Promptly);
+
+        await vm.ImportFileCommand.ExecuteAsync(vm.DeviceFiles[1]);
+
+        Assert.Equal([FileA, FileB], importer.Requested);
+        Assert.Equal([false, false], importer.ArrivedCancelled);
+        Assert.Equal(2, _dialogs.Shown.Count);
+        Assert.Contains(RecordingSessionImporter.NoSamplesGuidance, _dialogs.Shown[1].Text);
+    }
+
+    /// <summary>
+    /// IMPORT ALL stops at the file it was on and asks for no more. The file it stopped is not a
+    /// skip, and the summary says that the user cancelled.
+    /// </summary>
+    [Fact]
+    public async Task Cancel_stops_import_all_at_the_file_it_is_on()
+    {
+        var (vm, _, importer) = await PaneWithThreeFiles();
+        importer.StallsOn = FileB;
+
+        var batch = vm.ImportAllFilesCommand.ExecuteAsync(null);
+        await importer.Stalled.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        vm.CancelBusyOperationCommand.Execute(null);
+        await batch.WaitAsync(Promptly);
+
+        Assert.Equal([FileA, FileB], importer.Requested);
+        Assert.False(vm.IsBusy);
+        var summary = Assert.Single(_dialogs.Shown, d => d.Caption == "Import Cancelled").Text;
+        Assert.StartsWith("Imported 0 of 3 files.", summary);
+        Assert.Contains("you cancelled it", summary);
+        Assert.Contains($"• {FileA}", summary);
+        Assert.DoesNotContain($"• {FileB}", summary);
+        Assert.Contains(SdCardDownloadCancelledException.ReconnectAdvice, summary);
+    }
+
+    /// <summary>
+    /// Cancel is shown only for an operation that it can stop: a file listing is not one, so the
+    /// button must not offer a stop that does nothing.
+    /// </summary>
+    [Fact]
+    public void Cancel_is_not_offered_for_an_operation_it_cannot_stop()
+    {
+        var vm = OpenPane(new RecordingSessionImporter());
+
+        vm.BeginBusy();
+
+        Assert.True(vm.IsBusy);
+        Assert.False(vm.CanCancelBusyOperation);
+        Assert.False(vm.CancelBusyOperationCommand.CanExecute(null));
+        vm.EndBusy();
+    }
+    #endregion
+
     #region Bucket folders (#1085)
     private const string Bucketed = "log_20261212_102426.bin";
 
@@ -514,6 +637,24 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
         /// <summary>Runs when a request arrives, after it is recorded and before it fails.</summary>
         internal Action<string>? OnImport { get; set; }
 
+        /// <summary>
+        /// When set, the named file waits for its token as a card that sends nothing would, and
+        /// <see cref="Stalled"/> completes when it starts to wait.
+        /// </summary>
+        internal string? StallsOn { get; set; }
+
+        internal TaskCompletionSource Stalled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        /// <summary>
+        /// True (the default): the stall is in the download, and a cancel ends it as the real
+        /// importer does, with <see cref="SdCardDownloadCancelledException"/>. False: the stall is
+        /// after the download, and a cancel is a plain <see cref="OperationCanceledException"/>.
+        /// </summary>
+        internal bool StallIsADownload { get; set; } = true;
+
+        /// <summary>Whether each request's token was already cancelled when it arrived, in order.</summary>
+        internal List<bool> ArrivedCancelled { get; } = [];
+
         public Task<SdCardImportResult> ImportFromDeviceAsync(
             IStreamingDevice device,
             string fileName,
@@ -522,7 +663,13 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
         {
             Requested.Add(fileName);
             Devices.Add(device);
+            ArrivedCancelled.Add(ct.IsCancellationRequested);
             OnImport?.Invoke(fileName);
+
+            if (fileName == StallsOn)
+            {
+                return StallUntilCancelled(ct);
+            }
 
             if (Failures.TryGetValue(fileName, out var failure))
             {
@@ -537,6 +684,21 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
                 OutcomeGuidance = NoSamplesGuidance,
                 TimestampQuality = new ImportTimestampQuality(),
             });
+        }
+
+        private async Task<SdCardImportResult> StallUntilCancelled(CancellationToken ct)
+        {
+            Stalled.TrySetResult();
+            try
+            {
+                await Task.Delay(Timeout.Infinite, ct);
+            }
+            catch (OperationCanceledException ex) when (StallIsADownload)
+            {
+                throw new SdCardDownloadCancelledException(StallsOn!, ex, ct);
+            }
+
+            throw new InvalidOperationException("unreachable");
         }
     }
 

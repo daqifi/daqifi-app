@@ -106,14 +106,14 @@ public sealed class SdCardImportChannelListTests : IDisposable
 
     /// <summary>
     /// An import that stops keeps its committed rows, and its list holds only the channels of those
-    /// rows (review of #1164). Here every analog row is committed and the import is cancelled in the
+    /// rows (review of #1164). Here every analog row is committed and the import fails in the
     /// digital pass while the only DI2 row is still in the buffer. A listed channel with no row makes
-    /// Logged Data search the whole session for it on each open.
+    /// Logged Data search the whole session for it on each open. (A cancel by the user keeps no
+    /// session at all since #1252, so a fault stops this import.)
     /// </summary>
     [Fact]
-    public async Task A_cancelled_import_lists_only_the_channels_of_its_committed_rows()
+    public async Task A_stopped_import_lists_only_the_channels_of_its_committed_rows()
     {
-        using var cancel = new CancellationTokenSource();
         var completedPasses = 0;
         var log = Log(Entries, i => i == 3 ? 0b100u : 0u, onEntry: (i, last) =>
         {
@@ -123,12 +123,12 @@ public sealed class SdCardImportChannelListTests : IDisposable
             }
             else if (i == 1 && completedPasses > 0)
             {
-                cancel.Cancel(); // the second entry of the digital pass
+                throw new IOException("The link failed."); // the second entry of the digital pass
             }
         });
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Importer().ImportSessionAsync(
-            new SdCardLogSession(FileName, Start, Config(), log), null, cancel.Token));
+        await Assert.ThrowsAsync<IOException>(() => Importer().ImportSessionAsync(
+            new SdCardLogSession(FileName, Start, Config(), log), null, CancellationToken.None));
 
         using var context = TestDatabase.Contexts(DatabasePath).CreateDbContext();
         var session = context.Sessions.AsNoTracking().Single();
