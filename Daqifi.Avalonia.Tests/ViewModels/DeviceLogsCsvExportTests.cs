@@ -255,6 +255,46 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
         Assert.False(vm.IsBusy);
     }
 
+    /// <summary>
+    /// #1252: Cancel on a CSV export whose download stalls. The export ends at once, says nothing,
+    /// writes no CSV and leaves no work folder; on a phone the file the picker made is removed.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Cancel_ends_a_stalled_CSV_export_at_once_and_writes_nothing(bool phone)
+    {
+        var device = Usb();
+        var downloading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        device.OnDownload = async (_, ct) =>
+        {
+            downloading.TrySetResult();
+            await Task.Delay(Timeout.Infinite, ct);
+            throw new InvalidOperationException("unreachable");
+        };
+        var vm = await OpenPane();
+        var destination = Path.Combine(_directory, "cancelled.csv");
+        if (phone)
+        {
+            File.WriteAllText(destination, string.Empty); // what the Android and iOS pickers leave
+        }
+
+        vm.PickCsvFile = name => Pick(name, destination);
+        vm.LocalPathOf = phone ? _ => null : _ => destination;
+
+        var export = vm.ExportFileToCsvCommand.ExecuteAsync(vm.DeviceFiles.Single());
+        await downloading.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        Assert.True(vm.CanCancelBusyOperation);
+        vm.CancelBusyOperationCommand.Execute(null);
+        await export.WaitAsync(TimeSpan.FromSeconds(2));
+
+        Assert.False(vm.IsBusy);
+        Assert.False(vm.HasImportOutcome);
+        Assert.Empty(_dialogs.Shown);
+        Assert.False(File.Exists(destination));
+        Assert.Empty(Directory.GetDirectories(_directory, SdCardCsvExporter.WorkFolderPrefix + "*"));
+    }
+
     /// <summary>The next import's notice is an import's again: the export flag does not stick.</summary>
     [Fact]
     public void Dismissing_the_notice_clears_the_export_flag()

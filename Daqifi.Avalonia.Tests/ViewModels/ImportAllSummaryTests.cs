@@ -197,6 +197,22 @@ public class ImportAllSummaryTests
         Assert.Contains("2 file(s) contain samples with no device timestamp", summary, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// #1252: a batch the user cancelled says so and says that the files it imported are kept,
+    /// and does not tell the user to run IMPORT ALL again, which would import them a second time.
+    /// </summary>
+    [Fact]
+    public void A_cancelled_batch_keeps_its_imported_files_and_says_so()
+    {
+        var outcome = new ImportAllOutcome { TotalCount = 5, ImportedCount = 2, Cancelled = true };
+
+        var summary = DeviceLogsViewModel.BuildImportAllSummary(outcome);
+
+        Assert.StartsWith("Imported 2 of 5 files.", summary, StringComparison.Ordinal);
+        Assert.Contains("you cancelled it. The imported files are kept.", summary, StringComparison.Ordinal);
+        Assert.DoesNotContain("Import All again", summary, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void BuildImportAllSummary_rejects_a_null_outcome()
     {

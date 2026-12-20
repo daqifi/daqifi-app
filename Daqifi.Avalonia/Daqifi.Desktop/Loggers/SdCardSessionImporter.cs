@@ -1154,11 +1154,11 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
         }
         catch (Exception ex)
         {
-            // The import is over and it did not finish — a truncated or garbage file, a device
-            // that died mid-transfer, or the user cancelling. Whatever landed before this point
-            // stays: batches commit as they go, the source log is usually damaged in a way a
-            // re-import cannot get past, and destroying the prefix would be the one outcome the
-            // user cannot undo. What must not survive is the session pretending to be finished.
+            // The import is over and it did not finish — a truncated or garbage file, or a device
+            // that died mid-transfer (a cancel by the user is the one exception, below). Whatever
+            // landed before this point stays: batches commit as they go, the source log is usually
+            // damaged in a way a re-import cannot get past, and destroying the prefix would be the
+            // one outcome the user cannot undo. What must not survive is the session pretending to be finished.
             //
             // The parse is lazy — logSession.Samples is parsed as it is enumerated above — so a
             // row Core refuses arrives HERE, not at the ParseAsync call that built the session.
@@ -1166,7 +1166,16 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             // a fault in this app, and an Error line is a Sentry event (#515).
             var parseFailure = SdCardLogParseFailureClassifier.Classify(ex);
 
-            if (samplesProcessed == 0)
+            if (ex is OperationCanceledException && ct.IsCancellationRequested)
+            {
+                // The user stopped the import (#1252). The log itself is not changed, so a new
+                // import gets all of it, and a fragment kept here is only a row to delete.
+                _logger.Information(
+                    $"SD card import of '{logSession.FileName}' was cancelled after {samplesProcessed} samples; " +
+                    $"removing session {session.ID}");
+                RemoveSessions([session.ID]);
+            }
+            else if (samplesProcessed == 0)
             {
                 // Nothing was written, so there is nothing to preserve and nothing for a marker to
                 // point at. The failure dialog is the report; the database goes back to how it was.

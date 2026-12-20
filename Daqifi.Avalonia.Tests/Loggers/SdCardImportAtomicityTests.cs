@@ -91,12 +91,12 @@ public sealed class SdCardImportAtomicityTests : IDisposable
     }
 
     /// <summary>
-    /// A cancelled import is an unfinished import. The user gets no failure dialog for one — the
-    /// view models swallow <see cref="OperationCanceledException"/> — so the flag on the row is
-    /// the only thing that says the session is a fragment.
+    /// A cancelled import is one the user stopped (#1252), and the log it came from is not
+    /// changed, so a new import gets all of it. The batches it committed are removed with its
+    /// session: a fragment the user did not ask for is only a row to delete.
     /// </summary>
     [Fact]
-    public async Task A_cancelled_import_flags_the_partial_session_too()
+    public async Task A_cancelled_import_leaves_no_session_behind_even_after_a_committed_batch()
     {
         var importer = new SdCardSessionImporter(Factory());
         using var cts = new CancellationTokenSource();
@@ -106,9 +106,8 @@ public sealed class SdCardImportAtomicityTests : IDisposable
             progress: null,
             ct: cts.Token));
 
-        var persisted = Assert.Single(AllSessions());
-        Assert.Equal(SessionStatus.ImportFailed, persisted.Status);
-        Assert.Equal(SdCardSessionImporter.BatchSize, SampleCountFor(persisted.ID));
+        Assert.Empty(AllSessions());
+        Assert.Equal(0, TotalSampleRows());
     }
 
     #endregion

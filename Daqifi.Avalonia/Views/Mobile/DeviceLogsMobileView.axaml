@@ -332,6 +332,12 @@
                    TextWrapping="Wrap" TextAlignment="Center"
                    AutomationProperties.AutomationId="DeviceLogsBusyMessage"
                    FontSize="{DynamicResource FontSizeLabel}" Foreground="{DynamicResource TextPrimary}" />
+        <!-- #1252: a stalled card download otherwise holds the screen for 90 s. -->
+        <Button Content="Cancel" Theme="{StaticResource PillButton}"
+                Command="{Binding CancelBusyOperationCommand}"
+                IsVisible="{Binding CanCancelBusyOperation}"
+                AutomationProperties.AutomationId="DeviceLogsCancelButton"
+                HorizontalAlignment="Center" MinHeight="36" />
       </StackPanel>
     </Border>
   </Grid>
