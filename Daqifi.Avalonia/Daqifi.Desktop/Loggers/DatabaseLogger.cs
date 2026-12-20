@@ -165,9 +165,19 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
     public string CurrentSessionSampleCountDisplay =>
         LoggingSession.FormatAbbreviated(CurrentSessionSampleCount);
 
+    /// <summary>
+    /// The number of channels the open session put on the plot, so the header's SAMPLES tooltip
+    /// can say what its count covers (#1220). Zero while no session is loaded. Downstream addition.
+    /// </summary>
+    [ObservableProperty]
+    private int _currentSessionChannelCount;
+
     // @port: Daqifi.Desktop.Logger.DatabaseLogger.CurrentSessionSampleCountTooltip
     public string CurrentSessionSampleCountTooltip =>
-        CurrentSessionSampleCount.ToString("N0", System.Globalization.CultureInfo.CurrentCulture) + " samples";
+        LoggingSession.DescribeSampleCount(CurrentSessionSampleCount, CurrentSessionChannelCount);
+
+    partial void OnCurrentSessionChannelCountChanged(int value) =>
+        OnPropertyChanged(nameof(CurrentSessionSampleCountTooltip));
 
     // @port: Daqifi.Desktop.Logger.DatabaseLogger.OnCurrentSessionSampleCountChanged
     partial void OnCurrentSessionSampleCountChanged(long value)
@@ -437,6 +447,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             PlotModelFactory.SetTrackerSampleRate(PlotModel, _sessionDeviceFrequencyHz);
             CurrentSession = null;
             CurrentSessionSampleCount = 0;
+            CurrentSessionChannelCount = 0;
             PlotModel.Series.Clear();
             PlotModelFactory.ShowDigitalAxisOnlyWhenUsed(PlotModel);
             PlotModelFactory.LabelAnalogAxis(PlotModel, rawCounts: false);
@@ -516,6 +527,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
                     CurrentSession = session;
                     PlotModelFactory.LabelAnalogAxis(PlotModel, session.AnalogValuesAreRawCounts);
                     CurrentSessionSampleCount = 0;
+                    CurrentSessionChannelCount = 0;
                     HasSessionData = false;
                     PlotModel.InvalidatePlot(true);
                 });
@@ -569,6 +581,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
                 PlotModelFactory.LabelAnalogAxis(PlotModel, session.AnalogValuesAreRawCounts, unknownAnalogUnit);
                 PlotModel.Subtitle = readWholeSession ? string.Empty : "\nLoading full dataset...";
                 CurrentSessionSampleCount = sampleCount;
+                CurrentSessionChannelCount = tempSeriesList.Count;
 
                 SetupUiCollections(tempSeriesList, tempLegendItemsList);
                 SetupMinimapSeries(initialMinimapData);

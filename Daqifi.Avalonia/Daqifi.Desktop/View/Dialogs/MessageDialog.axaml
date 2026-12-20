@@ -27,10 +27,10 @@
         </StackPanel>
 
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
-            <Button Name="YesButton" Content="Yes" MinWidth="72" IsDefault="True" Click="OnYes"/>
-            <Button Name="NoButton" Content="No" MinWidth="72" Click="OnNo"/>
+            <Button Name="YesButton" Content="YES" MinWidth="72" IsDefault="True" Click="OnYes"/>
+            <Button Name="NoButton" Content="NO" MinWidth="72" Click="OnNo"/>
             <Button Name="OkButton" Content="OK" MinWidth="72" IsDefault="True" Click="OnOk"/>
-            <Button Name="CancelButton" Content="Cancel" MinWidth="72" IsCancel="True" Click="OnCancel"/>
+            <Button Name="CancelButton" Content="CANCEL" MinWidth="72" IsCancel="True" Click="OnCancel"/>
         </StackPanel>
     </StackPanel>
 </Window>

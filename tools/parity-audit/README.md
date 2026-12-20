@@ -564,6 +564,34 @@ captures once and verifies against the one for the current host, failing on a ch
 screen, a missing one, and one the baseline does not list (`shasum -c` only checks the
 names it was given, so the extra-file direction is checked separately).
 
+The nine mobile screens (`mobile-portrait-1-stream` to `mobile-portrait-5-settings` and
+`mobile-landscape-1-stream` to `mobile-landscape-4-profiles`) were re-recorded 2026-12-20 (macOS
+26.5, Apple silicon, .NET SDK 10.0.303) for #1217. Every phone tab now shows one shared empty state
+(`Views/Mobile/MobileEmptyState`): a round badge with a grey icon, a CAPS title and one body
+sentence. Live Graph says NO DEVICE CONNECTED with no device, on a card of the page colour. The
+Logged Data icon is grey, not white. Channels has a Scan for devices button in place of its hint
+line. In landscape the scan button has 12 px above it. The settings screen shows the portrait Live
+Graph behind its drawer. The Channels and Device Logs button shows SCAN FOR DEVICES (the pill
+theme of #1216). The other thirty-two hashes are `main`'s. Three local `--determinism` runs of
+the branch (merged with `main` at `438b9233`, after #1226 and #1241) agreed on all forty-one, and
+the hashes are from run 1.
+
+`desktop-9-summary-flyout` and `desktop-min-9-summary-flyout` were re-recorded 2026-12-20 (macOS,
+Apple silicon, .NET SDK 10.0.303) for #1226. The Log Summary setting reads `Refresh Every (messages)`,
+not `Refresh Every (msgs)`. The hashes were captured on the tree merged with `main` at `0c568e16`
+(with #1215 and #1216). Three local `--determinism` runs agreed on all forty-one screens, and the hashes are
+from run 1. The other thirty-nine hashes matched `main`'s manifest.
+
+Seventeen screens were re-recorded 2026-12-20 (macOS, Apple silicon, .NET SDK 10.0.303) for #1216,
+on the tree merged with #1215 below: every button and section label is now in capitals.
+`desktop-8/9` and `desktop-min-8/9` (Plot Settings rows, Log Summary RESET), the five
+`dialog-connect-*` screens (the dialog's own `AccentPillButton` now shows CONNECT), the four
+`dialog-export-*` and `dialog-firmware-*` screens, and `mobile-portrait/landscape-1-stream` and
+`-3-storage`. Three local `--determinism` runs agreed on all forty-one screens; the hashes are from
+run 1. Before the merge, the PR's own CI `--determinism` artifact (five runs) gave the same set of
+changed screens against the pre-#1215 manifest. The other twenty-four hashes did not move, which
+shows that the desktop panes whose labels were already in capitals draw exactly as before.
+
 Thirty-seven screens were re-recorded 2026-12-20 (macOS, Apple silicon, .NET SDK 10.0.303) for
 #1215. The TextTertiary token is `#888C94` now (it was `#5A5E66`), so every empty-state title, hint
 and description line is brighter. Every label on an Accent fill is the dark OnAccent token now, not
@@ -780,10 +808,13 @@ in the place of the "Stop recording" hint. Before the side legend (#982), a noti
 own took all the trace height at 640x330, and a notice that wrapped took it at 640x368 with 1.3x
 text.
 
-The mobile phase ends with `devicelogs-no-device-connect` (#819), which also saves no screen. It
-opens Logged Data → DEVICE LOGS with no device, and fails the run when the device picker shows or
-the "Connect a device" button does not, or when that button does not show Live Graph. It runs
-after the last mobile capture because it leaves the Storage pane on DEVICE LOGS.
+The mobile phase ends with `devicelogs-no-device-connect` (#819) and `channels-no-device-scan`
+(#1217), which also save no screen. The first opens Logged Data → DEVICE LOGS with no device, and
+fails the run when the device picker shows. Both fail the run when the pane shows no shared empty
+state with a "Scan for devices" button, or when that button does not show Live Graph and start a
+scan. The checks stay offline: before the press they put a WiFi finder that opens no socket in the
+shell's finder seam, and no mDNS finder, and they stop the scan again. They run after the last mobile capture because they leave the
+Storage pane on DEVICE LOGS.
 
 `mobile-portrait-1-stream`, `mobile-landscape-1-stream` and `mobile-portrait-5-settings` were
 re-recorded 2026-11-29 for the Live Graph tablet layout (#742). The phone stream screen's column

@@ -140,6 +140,13 @@ public partial class ConnectionDialogViewModel : ObservableObject
     private Func<bool> _isAnotherWindowOpen = SerialPortHolderCheck.IsAnotherWindowOpen;
 
     /// <summary>
+    /// Whether this user may not open a port (Linux only, #1240). Asked on the scan thread for each
+    /// busy port, and on the UI thread after a failed USB connect. The same test-only seam as
+    /// <see cref="_busyPortsOf"/>: the test host has no serial port that it may not open.
+    /// </summary>
+    private Func<string, bool> _isPortAccessDenied = SerialPortPermission.IsDenied;
+
+    /// <summary>
     /// The WiFi counterpart of <see cref="_createSerialFinder"/>, and the same test-only seam. A real
     /// <c>WifiDeviceFinder</c> binds a UDP socket on every NIC, so the discovery-failure tests used to
     /// reach past this by installing a finder into the field and invoking the loop by hand; with the
@@ -796,7 +803,8 @@ public partial class ConnectionDialogViewModel : ObservableObject
     /// names the port and, when one is open, another DAQiFi window (#1145). With no busy-port hint,
     /// it shows the general help instead (#1118). With a device listed, clears both, and names on
     /// each listed row the program that opened its port after the search found it (#902). The
-    /// holders come from the pass report: Core looks them up before it would open a port.
+    /// holders come from the pass report: Core looks them up before it would open a port. On Linux a
+    /// busy port that this user may not open gets a permission hint instead (#1240).
     /// </summary>
     private void UpdateSerialPortBusyHint(DiscoveryPassReport report)
     {
@@ -808,10 +816,11 @@ public partial class ConnectionDialogViewModel : ObservableObject
         {
             // Here on the scan thread, not in the marshal below: it lists the processes of the machine.
             var anotherWindowIsOpen = busyPorts.Any(port => port.Holders.Count == 0) && _isAnotherWindowOpen();
+            var deniedPorts = busyPorts.Select(port => port.PortName).Where(_isPortAccessDenied).ToList();
             _marshalToUiThread(() =>
             {
                 var hint = SerialPortHolderCheck.DescribeBusyPorts(
-                    busyPorts, ownProcessId, _connectedSerialPorts(), ownProcessName, anotherWindowIsOpen);
+                    busyPorts, ownProcessId, _connectedSerialPorts(), ownProcessName, anotherWindowIsOpen, deniedPorts);
                 SerialPortBusyHint = hint;
                 SerialScanFoundNothing = hint is null;
             });
@@ -1120,10 +1129,24 @@ public partial class ConnectionDialogViewModel : ObservableObject
     /// open when the connect found them (#885), otherwise <paramref name="guess"/>.
     /// </summary>
     // @port-divergence: upstream shows only the guess.
-    private static string DescribeSerialConnectFailure(IStreamingDevice device, string guess) =>
-        (device as AbstractStreamingDevice)?.LastConnectError is SerialPortInUseException inUse
-            ? inUse.Message
-            : guess;
+    private string DescribeSerialConnectFailure(IStreamingDevice device, string guess) =>
+        DescribeSerialConnectFailure((device as AbstractStreamingDevice)?.LastConnectError, guess, _isPortAccessDenied);
+
+    /// <summary>
+    /// The decision behind <see cref="DescribeSerialConnectFailure(IStreamingDevice, string)"/>. On
+    /// Linux, Core reports <see cref="SerialPortConnectFailure.AccessDenied"/> both for a port that
+    /// this user may not open and for a port that another program holds for exclusive use. Only
+    /// <paramref name="isPortAccessDenied"/> tells the two apart, so the permission text shows only
+    /// when it confirms the cause (#1240).
+    /// </summary>
+    internal static string DescribeSerialConnectFailure(
+        Exception? error, string guess, Func<string, bool> isPortAccessDenied) => error switch
+    {
+        SerialPortInUseException inUse => inUse.Message,
+        SerialPortConnectException { Reason: SerialPortConnectFailure.AccessDenied } denied
+            when isPortAccessDenied(denied.PortName) => SerialPortPermission.Describe(denied.PortName),
+        _ => guess,
+    };
 
     // @port: Daqifi.Desktop.ViewModels.ConnectionDialogViewModel.IsPortAvailable
     private static bool IsPortAvailable(string portName)

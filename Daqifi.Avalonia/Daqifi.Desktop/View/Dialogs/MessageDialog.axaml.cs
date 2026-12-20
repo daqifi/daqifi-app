@@ -17,10 +17,12 @@ public partial class MessageDialog : Window
         InitializeComponent();
     }
 
+    /// <param name="okLabel">The OK button's text; null keeps "OK".</param>
     /// <param name="actionLabel">When set, a button with this label beside OK, which returns
     /// <see cref="MessageBoxResult.Yes"/> (#1214). Only for <see cref="MessageBoxButton.OK"/>.</param>
     public MessageDialog(
-        string messageBoxText, string caption, MessageBoxButton button, MessageBoxImage icon, string? actionLabel = null)
+        string messageBoxText, string caption, MessageBoxButton button, MessageBoxImage icon,
+        string? okLabel = null, string? actionLabel = null)
         : this()
     {
         Title = caption;
@@ -36,8 +38,12 @@ public partial class MessageDialog : Window
             _ => "mdi-information-outline",
         };
 
-        this.FindControl<Button>("OkButton")!.IsVisible =
-            button is MessageBoxButton.OK or MessageBoxButton.OKCancel;
+        var ok = this.FindControl<Button>("OkButton")!;
+        ok.IsVisible = button is MessageBoxButton.OK or MessageBoxButton.OKCancel;
+        if (okLabel is not null)
+        {
+            ok.Content = okLabel;
+        }
         this.FindControl<Button>("CancelButton")!.IsVisible =
             button is MessageBoxButton.OKCancel or MessageBoxButton.YesNoCancel;
         this.FindControl<Button>("YesButton")!.IsVisible =
@@ -53,7 +59,6 @@ public partial class MessageDialog : Window
             action.Content = actionLabel;
             action.IsVisible = true;
             action.Classes.Add("accent");
-            var ok = this.FindControl<Button>("OkButton")!;
             ok.IsDefault = false;
             ok.IsCancel = true;
         }

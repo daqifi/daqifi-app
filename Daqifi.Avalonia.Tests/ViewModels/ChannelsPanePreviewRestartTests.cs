@@ -2,6 +2,7 @@ using System.Reflection;
 using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Desktop;
 using Daqifi.Desktop.Channel;
+using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels;
 using Xunit;
@@ -558,9 +559,153 @@ public sealed class ChannelsPanePreviewRestartTests : IDisposable
 
     #endregion
 
+    #region During the desktop preview restart (#1255)
+
+    /// <summary>
+    /// #1255, the issue's repro: in a desktop preview, a click on AI1 restarts the stream. While that
+    /// restart runs (0.46 s with 4 channels, 2.0 s with 16 on the bench board), a click on AI2 and a
+    /// click on AI3 were refused with no sign. Now the tiles keep both clicks, show them at once, and
+    /// apply both in one more restart when the start ends.
+    /// </summary>
+    [Fact]
+    public void Clicks_on_two_tiles_during_the_desktop_restart_both_apply_in_one_more_restart()
+    {
+        using var noContext = new NoSynchronizationContext();
+        FollowTheDevice();
+        var shell = Shell();
+        shell.StartWithFirstChannelCommand.Execute(null);
+        var starts = new HeldStarts(shell);
+        var posts = new List<Action>();
+        var pane = Pane(shell, posts);
+
+        pane.ToggleChannelCommand.Execute(Tile(pane, "AI1"));
+        Assert.True(shell.IsStartingRun);
+        Assert.Equal(1, starts.Held);
+
+        Assert.True(pane.ToggleChannelCommand.CanExecute(Tile(pane, "AI2")));
+        Assert.False(pane.ShowSelectionLockNotice);
+        pane.ToggleChannelCommand.Execute(Tile(pane, "AI2"));
+        pane.ToggleChannelCommand.Execute(Tile(pane, "AI3"));
+
+        // The tiles show the clicks at once. Nothing reaches the device during the start.
+        Assert.True(Tile(pane, "AI2").IsActive);
+        Assert.True(Tile(pane, "AI3").IsActive);
+        Assert.Equal(4, pane.ActiveAnalogCount);
+        Assert.Equal(new[] { "AI1" }, AddedNames);
+        Assert.Empty(posts);
+
+        starts.EndNext();
+        Assert.False(shell.IsStartingRun);
+        Assert.True(shell.IsPreviewing);
+        Assert.Single(posts).Invoke();
+
+        // One restart for both clicks.
+        Assert.Equal(1, starts.Held);
+        starts.EndNext();
+        Assert.Equal(0, starts.Held);
+        Assert.Equal(new[] { "AI1", "AI2", "AI3" }, AddedNames);
+        Assert.Contains(LoggingManager.Instance.SubscribedChannels, c => ReferenceEquals(c, _ai2));
+        Assert.Contains(LoggingManager.Instance.SubscribedChannels, c => ReferenceEquals(c, _ai3));
+        Assert.Equal(2, Stops);
+        Assert.Equal(3, Starts);
+        Assert.True(shell.IsPreviewing);
+    }
+
+    /// <summary>
+    /// #1255: 30 clicks 80 ms apart on one tile during a preview lost 25 of them. Every click must
+    /// count: the tile ends on for an odd number of clicks, and the device gets the final state in
+    /// at most one more restart.
+    /// </summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(29)]
+    [InlineData(30)]
+    public void Every_fast_click_on_one_tile_during_the_desktop_restart_counts(int clicksDuringRestart)
+    {
+        using var noContext = new NoSynchronizationContext();
+        FollowTheDevice();
+        var shell = Shell();
+        shell.StartWithFirstChannelCommand.Execute(null);
+        var starts = new HeldStarts(shell);
+        var posts = new List<Action>();
+        var pane = Pane(shell, posts);
+
+        pane.ToggleChannelCommand.Execute(Tile(pane, "AI1"));
+        for (var click = 0; click < clicksDuringRestart; click++)
+        {
+            Assert.True(pane.ToggleChannelCommand.CanExecute(Tile(pane, "AI1")));
+            pane.ToggleChannelCommand.Execute(Tile(pane, "AI1"));
+        }
+
+        var on = (1 + clicksDuringRestart) % 2 == 1;
+        Assert.Equal(on, Tile(pane, "AI1").IsActive);
+        starts.EndNext();
+        Assert.Single(posts).Invoke();
+        // A change restarts the preview once more. No change, no restart.
+        Assert.Equal(on ? 0 : 1, starts.Held);
+        if (!on)
+        {
+            starts.EndNext();
+        }
+
+        Assert.Equal(on, _ai1.IsActive);
+        Assert.Equal(on, Tile(pane, "AI1").IsActive);
+        Assert.Equal(on, LoggingManager.Instance.SubscribedChannels.Any(c => ReferenceEquals(c, _ai1)));
+        Assert.Equal(on ? 2 : 3, Starts);
+        Assert.True(shell.IsPreviewing);
+    }
+
+    /// <summary>
+    /// #1255: a REC during a desktop preview saves its session row before it records. The recording
+    /// keeps one channel set, so the tiles cannot keep a click for later then. Before, they refused
+    /// the click and still looked enabled. Now they show the lock while the row is saved.
+    /// </summary>
+    [Fact]
+    public void A_rec_during_a_desktop_preview_shows_the_lock_while_the_recording_starts()
+    {
+        using var noContext = new NoSynchronizationContext();
+        var shell = Shell();
+        shell.StartWithFirstChannelCommand.Execute(null);
+        var pane = Pane(shell, []);
+        Action? save = null;
+        var saveDone = new TaskCompletionSource();
+        shell.RunSessionSave = work =>
+        {
+            save = work;
+            return saveDone.Task;
+        };
+
+        shell.IsRecording = true;
+
+        Assert.True(shell.IsStartingRun);
+        Assert.True(pane.ShowSelectionLockNotice);
+        Assert.Equal("STARTING · SELECTION LOCKED", pane.SelectionLockedText);
+        Assert.False(pane.ToggleChannelCommand.CanExecute(Tile(pane, "AI1")));
+        Assert.False(pane.SelectAllCommand.CanExecute("AI"));
+        Assert.False(pane.ClearAllCommand.CanExecute(null));
+
+        Assert.NotNull(save);
+        save();
+        saveDone.SetResult();
+
+        Assert.True(shell.IsRecording);
+        Assert.True(pane.ShowSelectionLockNotice);
+        Assert.Equal("RECORDING · SELECTION LOCKED", pane.SelectionLockedText);
+    }
+
+    #endregion
+
     #region Helpers
 
     private string[] AddedNames => [.. _device.AddedChannels.Select(c => c.Name)];
+
+    /// <summary>Makes each test channel active when the device enables it and inactive when it disables it.</summary>
+    private void FollowTheDevice()
+    {
+        _device.OnAddChannel = channel => ((PaneTestChannel)channel).Active = true;
+        _device.OnRemoveChannel = channel => ((PaneTestChannel)channel).Active = false;
+    }
 
     // Channel equality is type and index, and every test channel has index 0, so the tests compare
     // channels by name or by reference.
@@ -639,6 +784,46 @@ public sealed class ChannelsPanePreviewRestartTests : IDisposable
     private sealed class Cleanup(Action action) : IDisposable
     {
         public void Dispose() => action();
+    }
+
+    /// <summary>
+    /// Holds each device start of a shell until the test ends it, as the bench board holds it for
+    /// its capability read. The shell stays in <see cref="DaqifiViewModel.IsStartingRun"/> until then.
+    /// </summary>
+    private sealed class HeldStarts
+    {
+        private readonly Queue<(Func<FleetCommandResult> Work, TaskCompletionSource<FleetCommandResult> Done)> _held = new();
+
+        public HeldStarts(DaqifiViewModel shell) =>
+            shell.RunDeviceStart = work =>
+            {
+                var done = new TaskCompletionSource<FleetCommandResult>();
+                _held.Enqueue((work, done));
+                return done.Task;
+            };
+
+        public int Held => _held.Count;
+
+        /// <summary>Runs the oldest held start and ends it. The shell completes the start inline.</summary>
+        public void EndNext()
+        {
+            var (work, done) = _held.Dequeue();
+            done.SetResult(work());
+        }
+    }
+
+    /// <summary>
+    /// No synchronization context, so the end of a held start runs inline in
+    /// <see cref="HeldStarts.EndNext"/>, as it runs on the UI thread in the app. xUnit's own context
+    /// would post it to another thread.
+    /// </summary>
+    private sealed class NoSynchronizationContext : IDisposable
+    {
+        private readonly SynchronizationContext? _previous = SynchronizationContext.Current;
+
+        public NoSynchronizationContext() => SynchronizationContext.SetSynchronizationContext(null);
+
+        public void Dispose() => SynchronizationContext.SetSynchronizationContext(_previous);
     }
 
     #endregion

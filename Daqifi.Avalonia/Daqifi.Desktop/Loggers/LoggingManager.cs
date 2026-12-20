@@ -557,12 +557,12 @@ public partial class LoggingManager : ObservableObject
             {
                 var device = rates.FirstOrDefault(d => string.Equals(
                     d.DeviceSerialNo ?? string.Empty, metadata.DeviceSerialNo, StringComparison.Ordinal));
-                if (device is null || device.StreamingFrequency == metadata.SamplingFrequencyHz)
+                if (device is null || device.RunningStreamingFrequency == metadata.SamplingFrequencyHz)
                 {
                     continue;
                 }
 
-                var rate = device.StreamingFrequency;
+                var rate = device.RunningStreamingFrequency;
                 context.SessionDeviceMetadata
                     .Where(m => m.LoggingSessionID == session.ID && m.DeviceSerialNo == metadata.DeviceSerialNo)
                     .ExecuteUpdate(setters => setters.SetProperty(m => m.SamplingFrequencyHz, rate));
@@ -1370,7 +1370,10 @@ public partial class LoggingManager : ObservableObject
                 DeviceName = device.Name ?? string.Empty,
                 // The name the live screens show, kept for Logged Data (issue #836).
                 DeviceLabel = device.ShortLabel,
-                SamplingFrequencyHz = device.StreamingFrequency,
+                // The rate the device runs at: a REC during a preview opens this row without a new
+                // start, so no later correction comes (review of #1258). Before a start it is the
+                // rate that was set, and RecordStreamingRates corrects it after the start.
+                SamplingFrequencyHz = device.RunningStreamingFrequency,
                 // The name this device's samples will carry, also for a row saved before the start
                 // fixes the names (#1003).
                 Channels = SessionDeviceMetadata.SerializeChannels(subscribedChannelsSnapshot
@@ -1579,13 +1582,14 @@ public partial class LoggingManager : ObservableObject
         // GROUP BY query, then UPDATEd. Subsequent loads pay no cost.
         BackfillMissingSampleCounts(context);
 
-        return new ObservableCollection<LoggingSession>(
-            context.Sessions
-                .AsNoTracking()
-                .Include(session => session.DeviceMetadata)
-                .Where(session => context.Samples.Any(sample => sample.LoggingSessionID == session.ID))
-                .OrderBy(session => session.ID)
-                .ToList());
+        var sessions = context.Sessions
+            .AsNoTracking()
+            .Include(session => session.DeviceMetadata)
+            .Where(session => context.Samples.Any(sample => sample.LoggingSessionID == session.ID))
+            .OrderBy(session => session.ID)
+            .ToList();
+        SetDurations(context, sessions);
+        return new ObservableCollection<LoggingSession>(sessions);
     }
 
     /// <summary>
@@ -1675,13 +1679,48 @@ public partial class LoggingManager : ObservableObject
             .Where(session => context.Samples.Any(sample => sample.LoggingSessionID == session.ID))
             .OrderBy(session => session.ID)
             .ToList();
+        SetDurations(context, sessions);
+        return new ObservableCollection<LoggingSession>(sessions);
+    }
 
-        // The first and the last sample time of each session, for the phone's DURATION chip (#1008).
-        // Each MIN and MAX is one seek on IX_Samples_SessionTime (LoggingSessionID, TimestampTicks),
-        // so the cost grows with the number of sessions, not of samples. A value no DateTime can
-        // hold is left out, as the plot leaves it out (#237).
+    /// <summary>
+    /// Gives each session its <see cref="LoggingSession.Duration"/> for the DURATION chip of both
+    /// session lists (#1008, #1220). The session that records now gets
+    /// <see cref="LoggingSession.IsRecording"/> instead: its duration still grows.
+    /// </summary>
+    private void SetDurations(LoggingContext context, IReadOnlyCollection<LoggingSession> sessions)
+    {
+        var durations = LoadDurations(context, sessions.Select(session => session.ID).ToList());
+        var recording = RecordingSessionId();
+        foreach (var session in sessions)
+        {
+            if (recording != null && session.RecordingId == recording)
+            {
+                session.IsRecording = true;
+            }
+            else if (durations.TryGetValue(session.ID, out var duration))
+            {
+                session.Duration = duration;
+            }
+        }
+    }
+
+    /// <summary>
+    /// The time from the first to the last stored sample of each session that has samples.
+    /// Each MIN and MAX is one seek on IX_Samples_SessionTime (LoggingSessionID, TimestampTicks),
+    /// so the cost grows with the number of sessions, not of samples. A value no DateTime can
+    /// hold is left out, as the plot leaves it out (#237).
+    /// </summary>
+    private static Dictionary<int, TimeSpan> LoadDurations(LoggingContext context, IReadOnlyCollection<int> sessionIds)
+    {
+        if (sessionIds.Count == 0)
+        {
+            return [];
+        }
+
         long lowest = DateTime.MinValue.Ticks, highest = DateTime.MaxValue.Ticks;
-        var bounds = context.Sessions
+        return context.Sessions
+            .Where(session => sessionIds.Contains(session.ID))
             .Select(session => new
             {
                 session.ID,
@@ -1692,22 +1731,39 @@ public partial class LoggingManager : ObservableObject
                     .Where(s => s.LoggingSessionID == session.ID && s.TimestampTicks >= lowest && s.TimestampTicks <= highest)
                     .Max(s => (long?)s.TimestampTicks),
             })
-            .ToDictionary(b => b.ID);
+            .AsEnumerable()
+            .Where(b => b.First.HasValue && b.Last.HasValue)
+            .ToDictionary(b => b.ID, b => TimeSpan.FromTicks(b.Last!.Value - b.First!.Value));
+    }
 
-        var recording = RecordingSessionId();
-        foreach (var session in sessions)
+    /// <summary>
+    /// Adds a session that an import has finished to <see cref="LoggingSessions"/>, with its
+    /// duration and, when the object has none, its device metadata, as a load of the list gives
+    /// them. The importer writes the metadata in a context of its own, so its object has none.
+    /// Call on the UI thread. Downstream addition (#1220).
+    /// </summary>
+    public void AddImportedSession(LoggingSession session)
+    {
+        try
         {
-            if (recording != null && session.RecordingId == recording)
+            using var context = _loggingContext.CreateDbContext();
+            if (session.DeviceMetadata.Count == 0)
             {
-                session.IsRecording = true;
+                session.DeviceMetadata = context.SessionDeviceMetadata
+                    .AsNoTracking()
+                    .Where(m => m.LoggingSessionID == session.ID)
+                    .ToList();
             }
-            else if (bounds.TryGetValue(session.ID, out var b) && b.First is { } first && b.Last is { } last)
-            {
-                session.Duration = TimeSpan.FromTicks(last - first);
-            }
+
+            SetDurations(context, [session]);
+        }
+        catch (Exception ex)
+        {
+            // The row is still worth listing without its duration.
+            AppLogger.Error(ex, $"Failed to read the duration of imported session {session.ID}");
         }
 
-        return new ObservableCollection<LoggingSession>(sessions);
+        LoggingSessions.Add(session);
     }
 
     /// <summary>The identity of the session open now, or null when no session is open.</summary>
@@ -1793,6 +1849,9 @@ public partial class LoggingManager : ObservableObject
                 context.SaveChanges();
             }
 
+            // The desktop list shows the row from the stop on, so it reads the duration here (#1220).
+            TimeSpan? duration = LoadDurations(context, [session.ID]).TryGetValue(session.ID, out var d) ? d : null;
+
             // Surface the finalized count so a session end is observable out-of-process
             // (the UI-test harness reads this line to learn the persisted sample count it
             // then cross-checks against an exported CSV). All buffered samples are already
@@ -1822,11 +1881,16 @@ public partial class LoggingManager : ObservableObject
             // bindings update safely (WPF Application.Current.Dispatcher -> Dispatcher.UIThread).
             if (!Dispatcher.UIThread.CheckAccess())
             {
-                Dispatcher.UIThread.Invoke(() => session.SampleCount = count);
+                Dispatcher.UIThread.Invoke(() =>
+                {
+                    session.SampleCount = count;
+                    session.Duration = duration;
+                });
             }
             else
             {
                 session.SampleCount = count;
+                session.Duration = duration;
             }
 
             return count;
@@ -1926,6 +1990,7 @@ public partial class LoggingManager : ObservableObject
             .Where(session => writtenIds.Contains(session.ID))
             .OrderBy(session => session.ID)
             .ToList();
+        SetDurations(context, written);
 
         foreach (var session in written)
         {

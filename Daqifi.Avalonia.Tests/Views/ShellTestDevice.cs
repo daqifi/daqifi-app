@@ -91,4 +91,18 @@ internal sealed class ShellTestDevice : AbstractStreamingDevice
         Assert.NotNull(adopt);
         adopt.Invoke(shell, [this]);
     }
+
+    /// <summary>
+    /// Makes the start that runs now run at <paramref name="hz"/>, as a start whose enabled
+    /// channels cannot sustain the rate that was set does (#980, #1254). The cap writes the rate
+    /// of the start, which is private, so it is reached by name.
+    /// </summary>
+    public void RunAtLoweredRate(int hz)
+    {
+        var started = typeof(AbstractStreamingDevice).GetField(
+            "_startedRateHz", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(started);
+        started.SetValue(this, hz);
+        Assert.Equal(hz, RunningStreamingFrequency);
+    }
 }
