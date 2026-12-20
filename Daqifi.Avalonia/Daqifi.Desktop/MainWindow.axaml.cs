@@ -63,11 +63,21 @@ public partial class MainWindow : Window
             // first one while it ends the run (#1218).
             Closed += (sender, e) =>
             {
+                if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime lifetime)
+                {
+                    lifetime.ShutdownRequested -= OnShutdownRequested;
+                }
+
                 if (DataContext is DaqifiViewModel viewModel)
                 {
                     viewModel.Dispose();
                 }
             };
+
+            if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+            {
+                desktop.ShutdownRequested += OnShutdownRequested;
+            }
         }
         catch (Exception ex)
         {
@@ -170,13 +180,30 @@ public partial class MainWindow : Window
     /// <summary>A quit is asking its question or ending the run (#1218).</summary>
     private bool _isPreparingToQuit;
 
+    /// <summary>
+    /// The app shutdown that closes this window now can be cancelled (review of #1231). The macOS
+    /// Quit item and Cmd+Q call <c>TryShutdown()</c>, which raises <c>ShutdownRequested</c> first
+    /// and then closes each window as a programmatic close, exactly as the forced
+    /// <c>Shutdown()</c> does. Only this event tells the two apart.
+    /// </summary>
+    private bool _isCancellableShutdown;
+
+    private void OnShutdownRequested(object? sender, ShutdownRequestedEventArgs e)
+    {
+        _isCancellableShutdown = true;
+        // For a shutdown that another handler cancels before any window closes.
+        Dispatcher.UIThread.Post(() => _isCancellableShutdown = false);
+    }
+
     protected override void OnClosing(WindowClosingEventArgs e)
     {
         // The close button, Cmd+Q, the app menu's Quit and Alt+F4 all come here (#1218). A quit
         // used to leave the board streaming and the session with no sample count.
         if (!_isReadyToClose && DataContext is DaqifiViewModel viewModel && viewModel.HasWorkBeforeQuit)
         {
-            if (MustCloseWithoutWaiting(e.CloseReason, e.IsProgrammatic))
+            var cancellable = _isCancellableShutdown;
+            _isCancellableShutdown = false;
+            if (MustCloseWithoutWaiting(e.CloseReason, cancellable))
             {
                 viewModel.Shutdown();
             }
@@ -207,14 +234,16 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// True when the window closes whether or not it is cancelled, so a question or a wait cannot
-    /// finish: the app's own shutdown (<c>Shutdown()</c> closes each window with no cancel), and the
-    /// shutdown of the operating system, which gives an app a few seconds only. A user's Cmd+Q or
-    /// app-menu Quit is not programmatic, and goes through the question.
+    /// True when a question or a wait cannot finish before the window closes: the forced app
+    /// shutdown (<c>Shutdown()</c> closes each window whatever <c>Closing</c> says), and the
+    /// shutdown of the operating system, which gives an app a few seconds only. Cmd+Q and the
+    /// macOS Quit item (<c>TryShutdown()</c>) and the close button go through the question.
     /// </summary>
-    internal static bool MustCloseWithoutWaiting(WindowCloseReason reason, bool isProgrammatic) =>
+    /// <param name="reason">Why the window closes.</param>
+    /// <param name="isCancellableShutdown">An app shutdown raised <c>ShutdownRequested</c> first.</param>
+    internal static bool MustCloseWithoutWaiting(WindowCloseReason reason, bool isCancellableShutdown) =>
         reason == WindowCloseReason.OSShutdown
-        || (isProgrammatic && reason == WindowCloseReason.ApplicationShutdown);
+        || (reason == WindowCloseReason.ApplicationShutdown && !isCancellableShutdown);
 
     /// <summary>
     /// Asks while a recording runs, ends the run, and then closes again (#1218). A quit of the

@@ -1211,7 +1211,7 @@ internal static partial class HeadlessBench
         [StateSessions500, StateSession10H, StateExportReadonly, StateSdEmpty, StateDropMidStream,
          StateDisconnectMidStream, StateModeChangeMidSession, StateNameRefused, StatePlotIngest,
          StateSessionNameBox, StateSessionIdReuse, StateSessionListKeys, StateLegendChipTrim,
-         StateFirstLiveTrace, StateProfileNames];
+         StateFirstLiveTrace, StateProfileNames, StateQuitDuringRecording];
 
     /// <summary>Serial number the two device states give their <see cref="ScriptedDevice"/>. It
     /// reaches the UI — the drop notification names the device by it — so the rows assert against
@@ -1271,7 +1271,8 @@ internal static partial class HeadlessBench
         // creates and migrates for itself at boot, under <out>/appdata.
         if (_scripted is StateNameRefused or StateProfileNames) { return; }
         if (_scripted is StateSdEmpty or StateDropMidStream or StateDisconnectMidStream
-            or StateModeChangeMidSession or StatePlotIngest or StateFirstLiveTrace) { return; }
+            or StateModeChangeMidSession or StatePlotIngest or StateFirstLiveTrace
+            or StateQuitDuringRecording) { return; }
 
         var sw = Stopwatch.StartNew();
         var factory = new SeedContextFactory(DesktopApp.DatabasePath);
@@ -1411,6 +1412,7 @@ internal static partial class HeadlessBench
             case StateSessionListKeys: UiProbe = (1, "LOGGED-KEYS"); RunSessionListKeysRow(main, shell); break;
             case StateLegendChipTrim: UiProbe = (1, "LOGGED-LEGEND"); RunLegendChipTrimRow(main, shell); break;
             case StateFirstLiveTrace: UiProbe = (1, "LIVE-FIRST"); RunFirstLiveTraceRow(main, shell); break;
+            case StateQuitDuringRecording: UiProbe = (1, "APP-QUIT"); RunQuitDuringRecordingRow(main, shell); break;
             default: throw new ArgumentException($"unknown --scripted state '{_scripted}'");
         }
     }

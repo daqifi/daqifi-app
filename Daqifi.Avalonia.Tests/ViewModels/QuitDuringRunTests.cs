@@ -211,20 +211,23 @@ public sealed class QuitDuringRunTests : IDisposable
     }
 
     /// <summary>
-    /// Which closes can wait for the question and the save. The close button and Cmd+Q (the platform's
-    /// quit request) can; the app's own <c>Shutdown()</c> and the operating system's shutdown cannot,
-    /// because those close the window whatever its Closing handler says.
+    /// Which closes can wait for the question and the save. The close button, and an app shutdown
+    /// that raised <c>ShutdownRequested</c> first (<c>TryShutdown()</c>: the macOS Quit item and
+    /// Cmd+Q, review of #1231), can. The forced <c>Shutdown()</c> raises no <c>ShutdownRequested</c>
+    /// and closes the window whatever its Closing handler says, and the operating system's shutdown
+    /// gives a few seconds only, so those two cannot.
     /// </summary>
     [Theory]
     [InlineData(WindowCloseReason.WindowClosing, false, false)]
     [InlineData(WindowCloseReason.WindowClosing, true, false)]
-    [InlineData(WindowCloseReason.ApplicationShutdown, false, false)]
-    [InlineData(WindowCloseReason.ApplicationShutdown, true, true)]
+    [InlineData(WindowCloseReason.ApplicationShutdown, true, false)]
+    [InlineData(WindowCloseReason.ApplicationShutdown, false, true)]
     [InlineData(WindowCloseReason.OSShutdown, false, true)]
+    [InlineData(WindowCloseReason.OSShutdown, true, true)]
     [InlineData(WindowCloseReason.Undefined, false, false)]
     public void Only_a_close_that_cannot_be_cancelled_skips_the_question(
-        WindowCloseReason reason, bool isProgrammatic, bool closesWithoutWaiting)
+        WindowCloseReason reason, bool isCancellableShutdown, bool closesWithoutWaiting)
     {
-        Assert.Equal(closesWithoutWaiting, MainWindow.MustCloseWithoutWaiting(reason, isProgrammatic));
+        Assert.Equal(closesWithoutWaiting, MainWindow.MustCloseWithoutWaiting(reason, isCancellableShutdown));
     }
 }
