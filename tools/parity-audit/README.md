@@ -565,7 +565,7 @@ screen, a missing one, and one the baseline does not list (`shasum -c` only chec
 names it was given, so the extra-file direction is checked separately).
 
 Thirty-seven screens were re-recorded 2026-12-20 (macOS, Apple silicon, .NET SDK 10.0.303) for
-#1215. The TextTertiary token is `#80848C` now (it was `#5A5E66`), so every empty-state title, hint
+#1215. The TextTertiary token is `#888C94` now (it was `#5A5E66`), so every empty-state title, hint
 and description line is brighter. Every label on an Accent fill is the dark OnAccent token now, not
 white: the AccentPillButton copies, the phone's scan and stream buttons and the debug console header.
 The four screens that did not move are `dialog-export-configure`, `dialog-export-failed`,

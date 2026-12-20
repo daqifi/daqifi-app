@@ -29,14 +29,14 @@ public class TextContrastTests
     private const string TokensPath = "Daqifi.Avalonia/Daqifi.Desktop/Resources/DesignTokens.axaml";
 
     /// <summary>
-    /// Every text token is readable on every surface that text is drawn on at rest. SurfaceActive
-    /// (a selected row) is left out: TextTertiary is 4.11:1 there, which passes 3:1 only.
+    /// Every text token is readable on every surface that text is drawn on, SurfaceActive (a selected
+    /// row, such as the chosen device in the connect dialog) included.
     /// </summary>
     [Theory]
     [InlineData("TextPrimary")]
     [InlineData("TextSecondary")]
     [InlineData("TextTertiary")]
-    public void Every_text_token_has_4_5_to_1_contrast_on_every_resting_surface(string text)
+    public void Every_text_token_has_4_5_to_1_contrast_on_every_surface(string text)
     {
         var dictionaries = ThemeDictionaries();
         Assert.True(dictionaries.Count >= 2, $"Found only {dictionaries.Count} theme dictionaries.");
@@ -44,7 +44,7 @@ public class TextContrastTests
         var failures = new List<string>();
         foreach (var (variant, tokens) in dictionaries)
         {
-            foreach (var surface in new[] { "Surface", "SurfaceHover", "SurfaceRaised" })
+            foreach (var surface in new[] { "Surface", "SurfaceHover", "SurfaceRaised", "SurfaceActive" })
             {
                 var ratio = ContrastRatio(tokens[text], tokens[surface]);
                 if (ratio < BodyText)
