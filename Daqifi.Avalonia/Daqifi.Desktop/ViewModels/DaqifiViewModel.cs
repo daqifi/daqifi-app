@@ -2196,13 +2196,109 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         }
     }
 
-    [RelayCommand]
+    /// <summary>
+    /// Ends the run and disconnects every device, with no wait: the part of a quit that runs when the
+    /// app cannot wait (#1218). The stop goes to each device first, and the session closes, so the
+    /// board does not stream on after the app quits. The sample count is saved in the background and
+    /// is not waited for here; if the process ends first, the next start counts the rows.
+    /// </summary>
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.Shutdown
+    // @port-divergence: upstream only disconnected each device, and nothing called it.
     public void Shutdown()
     {
-        foreach (var device in ConnectedDevices)
+        EndRunForQuit();
+        DisconnectAllForQuit();
+    }
+
+    /// <summary>The longest wait of each step of a quit, so a device that does not answer never blocks it (#1218).</summary>
+    internal TimeSpan QuitStepWait { get; set; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// True when the main window must do something before it closes (#1218): a run to end, or a
+    /// device to disconnect.
+    /// </summary>
+    internal bool HasWorkBeforeQuit =>
+        IsLogging || IsStartingRun || ConnectedDevices.Count > 0 || ConnectionManager.Instance.ConnectedDevices.Count > 0;
+
+    /// <summary>
+    /// True when a quit must ask first (#1218): a recording runs or starts, to the app or to a
+    /// device's SD card. A preview records nothing, so it stops with no question.
+    /// </summary>
+    internal bool QuitNeedsConfirmation => IsRecording || (IsStartingRun && !_isPreview);
+
+    /// <summary>The question a quit asks while <see cref="QuitNeedsConfirmation"/> is true.</summary>
+    internal string QuitConfirmationMessage => IsLogToDeviceMode || IsSdCardLoggingActive
+        ? "A device is logging to its SD card. Stop the logging and quit?"
+        : "A recording is in progress. Stop the recording and quit?";
+
+    /// <summary>
+    /// Gets the app ready to quit (#1218). While a recording runs it asks first. Then it ends the
+    /// run (the stop goes to each device, and the session closes), waits for the session's sample
+    /// count to be saved, and disconnects each device. Each wait is limited to
+    /// <see cref="QuitStepWait"/>.
+    /// </summary>
+    /// <param name="confirm">Shows the question it is given; true to stop and quit.</param>
+    /// <returns>False when the user chose to keep the recording. Nothing changed then.</returns>
+    internal async Task<bool> PrepareToQuitAsync(Func<string, Task<bool>> confirm)
+    {
+        if (QuitNeedsConfirmation && !await confirm(QuitConfirmationMessage))
         {
-            device.Disconnect();
+            return false;
+        }
+
+        // A start in progress carries out a stop only when it ends (#871). Wait for it, so the stop
+        // below reaches each device after its start.
+        var waitForStart = System.Diagnostics.Stopwatch.StartNew();
+        while (IsStartingRun && waitForStart.Elapsed < QuitStepWait)
+        {
+            await Task.Delay(50);
+        }
+
+        // Awaited, not blocked on: the save sets the count on the UI thread at its end.
+        var save = EndRunForQuit();
+        if (await Task.WhenAny(save, Task.Delay(QuitStepWait)) != save)
+        {
+            _appLogger.Warning($"Quit: the session's sample count was not saved within {QuitStepWait.TotalSeconds:0.#} s. The next start counts the rows.");
+        }
+
+        DisconnectAllForQuit();
+        return true;
+    }
+
+    /// <summary>
+    /// The save of the sample count of the session that ended last. A test replaces it, because the
+    /// real save sets the count through the Avalonia dispatcher, which the tests do not run.
+    /// </summary>
+    internal Func<Task> QuitSessionSave { get; set; } = static () => LoggingManager.Instance.LastSessionSave;
+
+    /// <summary>Ends the run, if one runs. Returns the save of the session's sample count.</summary>
+    private Task EndRunForQuit()
+    {
+        if (IsLogging || IsStartingRun)
+        {
+            IsLogging = false;
+        }
+
+        return QuitSessionSave();
+    }
+
+    /// <summary>
+    /// Disconnects each device the way the drawer's DISCONNECT does, also a device that this view
+    /// model's list does not hold yet. A device in a firmware update is left alone.
+    /// </summary>
+    private void DisconnectAllForQuit()
+    {
+        foreach (var device in ConnectionManager.Instance.ConnectedDevices.Union(ConnectedDevices).ToList())
+        {
+            try
+            {
+                DisconnectDevice(device);
+            }
+            catch (Exception ex)
+            {
+                // One device that fails must not keep the others connected, or stop the quit.
+                _appLogger.Warning(ex, $"Quit: could not disconnect {device.Name}.");
+            }
         }
     }
 

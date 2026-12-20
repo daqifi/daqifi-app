@@ -6,12 +6,15 @@
 using Daqifi.Desktop.Common;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Helpers;
+using Daqifi.Desktop.Services;
 using Daqifi.Desktop.ViewModels;
 using System;
 using System.Linq;
 using System.Reflection;
+using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
@@ -56,7 +59,9 @@ public partial class MainWindow : Window
 
             Title = WindowTitle(AppVersion.Semantic, Assembly.GetExecutingAssembly().GetName().Version);
 
-            Closing += (sender, e) =>
+            // Closed, not Closing: a close can be cancelled, and a quit during a run cancels the
+            // first one while it ends the run (#1218).
+            Closed += (sender, e) =>
             {
                 if (DataContext is DaqifiViewModel viewModel)
                 {
@@ -159,8 +164,39 @@ public partial class MainWindow : Window
         SchedulePlacementSave();
     }
 
+    /// <summary>The run has ended and the devices are disconnected: the next close goes ahead (#1218).</summary>
+    private bool _isReadyToClose;
+
+    /// <summary>A quit is asking its question or ending the run (#1218).</summary>
+    private bool _isPreparingToQuit;
+
     protected override void OnClosing(WindowClosingEventArgs e)
     {
+        // The close button, Cmd+Q, the app menu's Quit and Alt+F4 all come here (#1218). A quit
+        // used to leave the board streaming and the session with no sample count.
+        if (!_isReadyToClose && DataContext is DaqifiViewModel viewModel && viewModel.HasWorkBeforeQuit)
+        {
+            if (MustCloseWithoutWaiting(e.CloseReason, e.IsProgrammatic))
+            {
+                viewModel.Shutdown();
+            }
+            else
+            {
+                e.Cancel = true;
+                if (!_isPreparingToQuit)
+                {
+                    _isPreparingToQuit = true;
+                    // Posted: this close (and a shutdown that asked for it) must end before the
+                    // next one starts, also when nothing is left to wait for.
+                    var reason = e.CloseReason;
+                    Dispatcher.UIThread.Post(() => _ = QuitAfterRunEndsAsync(viewModel, reason));
+                }
+
+                base.OnClosing(e);
+                return;
+            }
+        }
+
         if (_isTrackingPlacement)
         {
             SavePlacement();
@@ -168,6 +204,68 @@ public partial class MainWindow : Window
         }
 
         base.OnClosing(e);
+    }
+
+    /// <summary>
+    /// True when the window closes whether or not it is cancelled, so a question or a wait cannot
+    /// finish: the app's own shutdown (<c>Shutdown()</c> closes each window with no cancel), and the
+    /// shutdown of the operating system, which gives an app a few seconds only. A user's Cmd+Q or
+    /// app-menu Quit is not programmatic, and goes through the question.
+    /// </summary>
+    internal static bool MustCloseWithoutWaiting(WindowCloseReason reason, bool isProgrammatic) =>
+        reason == WindowCloseReason.OSShutdown
+        || (isProgrammatic && reason == WindowCloseReason.ApplicationShutdown);
+
+    /// <summary>
+    /// Asks while a recording runs, ends the run, and then closes again (#1218). A quit of the
+    /// whole app (Cmd+Q, the app menu's Quit) quits the app again; a close of the window closes it.
+    /// </summary>
+    private async Task QuitAfterRunEndsAsync(DaqifiViewModel viewModel, WindowCloseReason reason)
+    {
+        try
+        {
+            if (!await viewModel.PrepareToQuitAsync(ConfirmQuitAsync))
+            {
+                // Cancel: the recording continues, and nothing changed.
+                return;
+            }
+        }
+        catch (Exception ex)
+        {
+            // The user asked to quit. A failure to end the run is logged, and the app quits.
+            _appLogger.Error(ex, "Could not end the run before the quit");
+        }
+        finally
+        {
+            _isPreparingToQuit = false;
+        }
+
+        _isReadyToClose = true;
+        if (reason == WindowCloseReason.ApplicationShutdown
+            && Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+        {
+            desktop.TryShutdown();
+        }
+        else
+        {
+            Close();
+        }
+    }
+
+    /// <summary>
+    /// "Stop and Quit" or "Cancel". Test mode asks nothing and stops, because an unattended run has
+    /// nobody to answer.
+    /// </summary>
+    private static async Task<bool> ConfirmQuitAsync(string message)
+    {
+        if (AppDataPaths.IsTestMode)
+        {
+            return true;
+        }
+
+        var answer = await new AvaloniaMessageBoxService().ShowAsync(
+            message, "Quit DAQiFi?", MessageBoxButton.OKCancel, MessageBoxImage.Warning, okLabel: "Stop and Quit");
+        return answer == MessageBoxResult.OK;
     }
 
     private void SchedulePlacementSave()

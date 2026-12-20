@@ -17,7 +17,8 @@ public partial class MessageDialog : Window
         InitializeComponent();
     }
 
-    public MessageDialog(string messageBoxText, string caption, MessageBoxButton button, MessageBoxImage icon)
+    /// <param name="okLabel">The OK button's text; null keeps "OK".</param>
+    public MessageDialog(string messageBoxText, string caption, MessageBoxButton button, MessageBoxImage icon, string? okLabel = null)
         : this()
     {
         Title = caption;
@@ -33,8 +34,12 @@ public partial class MessageDialog : Window
             _ => "mdi-information-outline",
         };
 
-        this.FindControl<Button>("OkButton")!.IsVisible =
-            button is MessageBoxButton.OK or MessageBoxButton.OKCancel;
+        var ok = this.FindControl<Button>("OkButton")!;
+        ok.IsVisible = button is MessageBoxButton.OK or MessageBoxButton.OKCancel;
+        if (okLabel is not null)
+        {
+            ok.Content = okLabel;
+        }
         this.FindControl<Button>("CancelButton")!.IsVisible =
             button is MessageBoxButton.OKCancel or MessageBoxButton.YesNoCancel;
         this.FindControl<Button>("YesButton")!.IsVisible =

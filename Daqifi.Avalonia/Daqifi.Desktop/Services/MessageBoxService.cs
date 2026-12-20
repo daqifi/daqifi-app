@@ -26,11 +26,20 @@ public interface IMessageBoxService
 public class AvaloniaMessageBoxService : IMessageBoxService
 {
     // @port: Daqifi.Desktop.Services.WpfMessageBoxService.Show
-    public async Task<MessageBoxResult> ShowAsync(string messageBoxText, string caption, MessageBoxButton button, MessageBoxImage icon)
+    public Task<MessageBoxResult> ShowAsync(string messageBoxText, string caption, MessageBoxButton button, MessageBoxImage icon)
+        => ShowAsync(messageBoxText, caption, button, icon, okLabel: null);
+
+    /// <summary>The same box, with its own text on the OK button.</summary>
+    /// <param name="okLabel">
+    /// The OK button's text, for a question whose answer is an action, for example "Stop and Quit"
+    /// (#1218). Null keeps "OK".
+    /// </param>
+    // Downstream-only: the WPF MessageBox had fixed button texts.
+    public async Task<MessageBoxResult> ShowAsync(string messageBoxText, string caption, MessageBoxButton button, MessageBoxImage icon, string? okLabel)
     {
         if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime { MainWindow: { } main })
         {
-            var dialog = new MessageDialog(messageBoxText, caption, button, icon);
+            var dialog = new MessageDialog(messageBoxText, caption, button, icon, okLabel);
             return await dialog.ShowDialog<MessageBoxResult>(main);
         }
 
