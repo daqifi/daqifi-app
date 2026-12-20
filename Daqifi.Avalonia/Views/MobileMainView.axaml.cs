@@ -68,6 +68,13 @@ public partial class MobileMainView : UserControl
         ShowStream();
         SizeChanged += (_, _) => UpdateOrientation();
         ContentSlot.SizeChanged += (_, _) => RefreshKeyboardInset();
+        // A turn or an inset changes the rail's height. Android changes the system font size in
+        // place, with no resize, so the tabs' height changes with the label's size (#1232).
+        RailScroll.SizeChanged += (_, _) => UpdateRailDensity();
+        RailStreamLabel.PropertyChanged += (_, change) =>
+        {
+            if (change.Property == TextBlock.FontSizeProperty) { UpdateRailDensity(); }
+        };
         // Discovery can insert a result above a focused IP or port after the keyboard
         // has settled. Only watch this row, not every layout pass of the live graph.
         StreamView.ManualConnectRow.PropertyChanged += (_, change) =>
@@ -343,6 +350,26 @@ public partial class MobileMainView : UserControl
         SideNav.IsVisible = landscape;
         BottomNav.IsVisible = !landscape;
         ApplySafeArea();
+    }
+
+    /// <summary>
+    /// The height of the four rail tabs at the designed text size: 308 px, measured headless, and
+    /// 4 px to spare.
+    /// </summary>
+    internal const double RailTabsHeight = 312;
+
+    /// <summary>
+    /// Whether the rail tabs must be compact to fit (#1232): when the rail is shorter than the tabs
+    /// at this text size. The text grows with the system font, so the height does too; at 1.3x
+    /// "Logged Data" also takes two lines, and the tabs measured 343 px, less than 1.3 x 312.
+    /// </summary>
+    internal static bool CompactsRail(double railHeight, double textScale) =>
+        railHeight < RailTabsHeight * Math.Max(1, textScale);
+
+    private void UpdateRailDensity()
+    {
+        var scale = RailStreamLabel.FontSize / Services.FontScale.DesignedSizes["FontSizeSmall"];
+        SideNav.Classes.Set("compact", CompactsRail(RailScroll.Bounds.Height, scale));
     }
 
     private void ShowStream()

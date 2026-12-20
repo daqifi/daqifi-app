@@ -10,7 +10,7 @@ namespace Daqifi.Avalonia.Android;
 /// <summary>
 /// Creates a new document in a picked Storage Access Framework folder with
 /// <see cref="DocumentsContract.CreateDocument"/>, which never replaces an existing document
-/// (review of PR #603).
+/// (review of PR #603). It also reads the folder's display name for the export message (#1234).
 /// </summary>
 /// <remarks>
 /// <para>
@@ -84,6 +84,30 @@ internal sealed class ContentExclusiveFileCreator(Context context) : IExclusiveF
                 DocumentsContract.DeleteDocument(resolver, created);
                 return Task.CompletedTask;
             }));
+    }
+
+    /// <summary>
+    /// The display name of a picked Storage Access Framework folder, for
+    /// <see cref="FolderDisplayName.Resolver"/> (#1234). It asks the provider for the name of the
+    /// document that <see cref="ParentDocumentUri"/> finds, because the provider does not answer for
+    /// the tree URI itself. Null when the provider gives no name. Never throws: the name is only for a
+    /// message, and an export that has finished must not fail because of it.
+    /// </summary>
+    public string? TryGetFolderName(Uri path)
+    {
+        try
+        {
+            var folderUri = AndroidUri.Parse(path.OriginalString);
+            return folderUri is not null
+                   && ParentDocumentUri(folderUri) is { } document
+                   && _context.ContentResolver is { } resolver
+                ? Query(resolver, document, DocumentsContract.Document.ColumnDisplayName)
+                : null;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
     }
 
     private AndroidUri? ParentDocumentUri(AndroidUri folderUri)

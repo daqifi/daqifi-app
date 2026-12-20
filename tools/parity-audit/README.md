@@ -571,10 +571,16 @@ The nine mobile screens (`mobile-portrait-1-stream` to `mobile-portrait-5-settin
 sentence. Live Graph says NO DEVICE CONNECTED with no device, on a card of the page colour. The
 Logged Data icon is grey, not white. Channels has a Scan for devices button in place of its hint
 line. In landscape the scan button has 12 px above it. The settings screen shows the portrait Live
-Graph behind its drawer. The Channels and Device Logs button shows SCAN FOR DEVICES (the pill theme of #1216). The other
-thirty-two hashes are those of #1215 and #1216. Three local `--determinism` runs of the branch
-(merged with `main` at `0c568e16`, after #1216) agreed on all forty-one, and the hashes are from
-run 1.
+Graph behind its drawer. The Channels and Device Logs button shows SCAN FOR DEVICES (the pill
+theme of #1216). The other thirty-two hashes are `main`'s. Three local `--determinism` runs of
+the branch (merged with `main` at `438b9233`, after #1226 and #1241) agreed on all forty-one, and
+the hashes are from run 1.
+
+`desktop-9-summary-flyout` and `desktop-min-9-summary-flyout` were re-recorded 2026-12-20 (macOS,
+Apple silicon, .NET SDK 10.0.303) for #1226. The Log Summary setting reads `Refresh Every (messages)`,
+not `Refresh Every (msgs)`. The hashes were captured on the tree merged with `main` at `0c568e16`
+(with #1215 and #1216). Three local `--determinism` runs agreed on all forty-one screens, and the hashes are
+from run 1. The other thirty-nine hashes matched `main`'s manifest.
 
 Seventeen screens were re-recorded 2026-12-20 (macOS, Apple silicon, .NET SDK 10.0.303) for #1216,
 on the tree merged with #1215 below: every button and section label is now in capitals.
