@@ -247,11 +247,13 @@ public class LoggingSession : ObservableObject
     /// so 4 channels at 100 Hz store 400 samples a second. Without the channel count the number
     /// reads as 4 times too long (#1220). <paramref name="channels"/> is 0 when it is not known.
     /// <list type="bullet">
-    /// <item><c>3,824 samples: 956 from each of 4 channels</c></item>
-    /// <item><c>3,825 samples from 4 channels</c> (the channels do not have the same count)</item>
+    /// <item><c>3,824 samples from 4 channels, an average of 956 per channel</c></item>
     /// <item><c>956 samples from 1 channel</c></item>
     /// <item><c>3,824 samples</c> (channels not known)</item>
     /// </list>
+    /// The figure per channel is an average, rounded, and it says so: the channels do not always
+    /// have the same count (two devices at different rates, or a channel that lost readings), and
+    /// a total that divides evenly does not show that they do (review of PR #1235).
     /// Downstream addition (#1220).
     /// </summary>
     public static string DescribeSampleCount(long count, int channels)
@@ -262,9 +264,9 @@ public class LoggingSession : ObservableObject
         {
             <= 0 => total,
             1 => total + " from 1 channel",
-            _ when count % channels == 0 =>
-                $"{total}: {(count / channels).ToString("N0", culture)} from each of {channels} channels",
-            _ => $"{total} from {channels} channels",
+            _ => $"{total} from {channels} channels, an average of "
+                 + Math.Round((double)count / channels, MidpointRounding.AwayFromZero).ToString("N0", culture)
+                 + " per channel",
         };
     }
 

@@ -57,8 +57,8 @@ public sealed class SessionDurationListTests : IDisposable
 
     #region The SAMPLES tooltip
     [Theory]
-    [InlineData(3824L, 4, "3,824 samples: 956 from each of 4 channels")]
-    [InlineData(3825L, 4, "3,825 samples from 4 channels")]
+    [InlineData(3824L, 4, "3,824 samples from 4 channels, an average of 956 per channel")]
+    [InlineData(3826L, 4, "3,826 samples from 4 channels, an average of 957 per channel")]
     [InlineData(956L, 1, "956 samples from 1 channel")]
     [InlineData(3824L, 0, "3,824 samples")]
     [InlineData(0L, 0, "0 samples")]
@@ -74,7 +74,7 @@ public sealed class SessionDurationListTests : IDisposable
         session.DeviceMetadata.Add(Metadata("B", "AI0"));
 
         Assert.Equal(4, session.RecordedChannelCount);
-        Assert.Equal("3,824 samples: 956 from each of 4 channels", session.SampleCountTooltip);
+        Assert.Equal("3,824 samples from 4 channels, an average of 956 per channel", session.SampleCountTooltip);
     }
 
     /// <summary>
@@ -112,11 +112,49 @@ public sealed class SessionDurationListTests : IDisposable
 
         logger.DisplayLoggingSession(session);
         Assert.Equal(4, logger.CurrentSessionChannelCount);
-        Assert.Equal("3,824 samples: 956 from each of 4 channels", logger.CurrentSessionSampleCountTooltip);
+        Assert.Equal("3,824 samples from 4 channels, an average of 956 per channel", logger.CurrentSessionSampleCountTooltip);
 
         logger.ClearPlot();
         Assert.Equal(0, logger.CurrentSessionChannelCount);
         Assert.Equal("0 samples", logger.CurrentSessionSampleCountTooltip);
+    }
+    /// <summary>
+    /// Review of PR #1235: 20 readings on one channel and 18 on the other give a total of 38, which
+    /// divides by 2. Neither tooltip may say "19 from each": the figure per channel is an average.
+    /// </summary>
+    [Fact]
+    public void Unequal_channel_counts_with_an_even_total_read_as_an_average()
+    {
+        using (var context = _contexts.CreateDbContext())
+        {
+            context.Sessions.Add(new LoggingSession(9, "Unequal") { SampleCount = 38 });
+            context.SessionDeviceMetadata.Add(Metadata(Serial, ["AI0", "AI1"], 9));
+            foreach (var (name, readings) in new[] { ("AI0", 20), ("AI1", 18) })
+            {
+                for (var r = 0; r < readings; r++)
+                {
+                    context.Samples.Add(new DataSample
+                    {
+                        LoggingSessionID = 9, DeviceName = "Nq1", DeviceSerialNo = Serial, ChannelName = name,
+                        Color = "#FF0000", Type = ChannelType.Analog, Value = r,
+                        TimestampTicks = Nine + r * TimeSpan.TicksPerMillisecond * 10,
+                    });
+                }
+            }
+            context.SaveChanges();
+        }
+
+        const string expected = "38 samples from 2 channels, an average of 19 per channel";
+        var session = Assert.Single(_manager.LoadPersistedLoggingSessions());
+        Assert.Equal(expected, session.SampleCountTooltip);
+
+        using var logger = new DatabaseLogger(_contexts);
+        typeof(DatabaseLogger)
+            .GetField("_marshalToUiThread", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(logger, (Action<Action>)(action => action()));
+        logger.DisplayLoggingSession(session);
+        Assert.Equal(expected, logger.CurrentSessionSampleCountTooltip);
+        Assert.DoesNotContain("each", logger.CurrentSessionSampleCountTooltip, StringComparison.Ordinal);
     }
     #endregion
 
@@ -132,7 +170,7 @@ public sealed class SessionDurationListTests : IDisposable
         Assert.Equal(RecordingLength, session.Duration);
         Assert.Equal("0:10", session.DurationDisplay);
         Assert.True(session.HasDurationDisplay);
-        Assert.Equal("3,824 samples: 956 from each of 4 channels", session.SampleCountTooltip);
+        Assert.Equal("3,824 samples from 4 channels, an average of 956 per channel", session.SampleCountTooltip);
     }
 
     /// <summary>A session that another writer stored (the import of earlier sessions) is listed with its duration.</summary>
@@ -161,7 +199,7 @@ public sealed class SessionDurationListTests : IDisposable
 
         Assert.Same(imported, Assert.Single(_manager.LoggingSessions));
         Assert.Equal(RecordingLength, imported.Duration);
-        Assert.Equal("1,912 samples: 956 from each of 2 channels", imported.SampleCountTooltip);
+        Assert.Equal("1,912 samples from 2 channels, an average of 956 per channel", imported.SampleCountTooltip);
     }
 
     /// <summary>The row binds to the duration, so a duration set after the row shows must notify it.</summary>
