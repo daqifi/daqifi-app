@@ -390,30 +390,17 @@
         <!-- ============================================================
              EMPTY STATE  (desktop: empty Grid, IsVisible)
              ============================================================ -->
-        <StackPanel IsVisible="{Binding !HasConnectedDevice}"
-                    HorizontalAlignment="Center"
-                    VerticalAlignment="Center"
-                    MaxWidth="420"
-                    Margin="0,60,0,0"
-                    Spacing="14">
-          <!-- Match the desktop Channels empty-state badge (mdi-chip = "connect a
-               device"); the hub glyph is the nav-tab icon, not the empty badge (#13). -->
-          <Border Classes="emptyBadge">
-            <i:Icon Value="mdi-chip" FontSize="{DynamicResource FontSizeDisplay}"
-                    Foreground="{DynamicResource TextTertiary}"
-                    HorizontalAlignment="Center"
-                    VerticalAlignment="Center" />
-          </Border>
-          <TextBlock Text="NO DEVICE CONNECTED" Classes="emptyTitle" />
-          <TextBlock Text="Connect a DAQiFi device to view and activate channels."
-                     Classes="emptyBody" />
-          <!-- Mobile has no Devices tab; scan/connect lives on the Live Graph tab (#8/#9). -->
-          <TextBlock Text="Scan for a device on the Live Graph tab to get started"
-                     FontSize="{DynamicResource FontSizeSmall}"
-                     Foreground="{DynamicResource TextTertiary}"
-                     TextAlignment="Center"
-                     TextWrapping="Wrap" />
-        </StackPanel>
+        <!-- The phone empty state (#1217), with the desktop Channels badge (mdi-chip = "connect a
+             device"); the hub glyph is the nav-tab icon, not the empty badge (#13). Mobile has no
+             Devices tab, so its button goes to the scan on the Live Graph tab (#8/#9). -->
+        <mobile:MobileEmptyState IsVisible="{Binding !HasConnectedDevice}"
+                                 HorizontalAlignment="Center"
+                                 VerticalAlignment="Center"
+                                 Margin="0,60,0,0"
+                                 Icon="mdi-chip"
+                                 Title="NO DEVICE CONNECTED"
+                                 Body="Connect a DAQiFi device to view and activate channels."
+                                 ShowScanButton="True" />
 
       </StackPanel>
     </ScrollViewer>

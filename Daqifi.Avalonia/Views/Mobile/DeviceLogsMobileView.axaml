@@ -2,6 +2,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:i="https://github.com/projektanker/icons.avalonia"
              xmlns:vm="using:Daqifi.Desktop.ViewModels"
+             xmlns:mobile="using:Daqifi.Avalonia.Views.Mobile"
              x:Class="Daqifi.Avalonia.Views.Mobile.DeviceLogsMobileView"
              x:DataType="vm:DeviceLogsViewModel"
              x:CompileBindings="True">
@@ -162,29 +163,18 @@
           </StackPanel>
         </Border>
 
-        <!-- No device connected (#819): a neutral empty state in the shared emptyBadge/emptyTitle/
-             emptyBody style of the other mobile panes, with the one thing the user can do next.
-             The phone has no Devices tab: scan, the device list and connect-by-IP are on the Live
-             Graph home, so the button raises ConnectDeviceRequested and MobileMainView shows that
-             tab. It replaces an amber warning box that named the transport ("Wi-Fi/TCP") and had
-             no way to connect. -->
-        <StackPanel IsVisible="{Binding !ConnectedDevices.Count}"
-                    HorizontalAlignment="Center" MaxWidth="420"
-                    Margin="0,40,0,0" Spacing="14">
-          <Border Classes="emptyBadge">
-            <i:Icon Value="mdi-sd" FontSize="{DynamicResource FontSizeDisplay}"
-                    Foreground="{DynamicResource TextTertiary}"
-                    HorizontalAlignment="Center" VerticalAlignment="Center" />
-          </Border>
-          <TextBlock Text="NO DEVICE CONNECTED" Classes="emptyTitle" />
-          <TextBlock Text="{Binding NoDeviceHint}"
-                     Classes="emptyBody" />
-          <Button x:Name="ConnectDeviceButton" Content="Connect a device"
-                  Theme="{StaticResource AccentPillButton}"
-                  AutomationProperties.AutomationId="ConnectDeviceButtonDeviceLogs"
-                  HorizontalAlignment="Center" MinHeight="40"
-                  Click="OnConnectDevice" />
-        </StackPanel>
+        <!-- No device connected (#819): the shared phone empty state (#1217), with the one thing
+             the user can do next. The phone has no Devices tab: scan, the device list and
+             connect-by-IP are on the Live Graph home, so the button raises ScanRequested and
+             MobileMainView shows that tab and starts a scan. It replaces an amber warning box that
+             named the transport ("Wi-Fi/TCP") and had no way to connect. -->
+        <mobile:MobileEmptyState IsVisible="{Binding !ConnectedDevices.Count}"
+                                 HorizontalAlignment="Center"
+                                 Margin="0,40,0,0"
+                                 Icon="mdi-sd"
+                                 Title="NO DEVICE CONNECTED"
+                                 Body="{Binding NoDeviceHint}"
+                                 ShowScanButton="True" />
 
         <!-- WiFi device, card not listed yet (#815): the app lists the card over WiFi only when
              the user asks, because SD commands over a stalled WiFi link can make the board's WiFi

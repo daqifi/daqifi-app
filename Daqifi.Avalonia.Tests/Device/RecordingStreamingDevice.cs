@@ -300,7 +300,10 @@ internal sealed class RecordingStreamingDevice : IStreamingDevice
         AddedChannels.Add(channel);
     }
 
-    public void RemoveChannel(IChannel channel) { }
+    /// <summary>Runs when a channel is disabled, so a test can make its double follow the device.</summary>
+    internal Action<IChannel>? OnRemoveChannel { get; set; }
+
+    public void RemoveChannel(IChannel channel) => OnRemoveChannel?.Invoke(channel);
 
     public void AddChannels(IEnumerable<IChannel> channels) { }
 

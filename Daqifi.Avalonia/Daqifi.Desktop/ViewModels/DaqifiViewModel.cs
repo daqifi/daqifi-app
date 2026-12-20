@@ -453,8 +453,10 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             // change notification — without it the label goes stale (toggle reads On
             // while the label still says "LOGGING OFF").
             OnPropertyChanged(nameof(IsLogging));
+            var closingRecording = RecordingAboutToClose();
             // No IsPreview write: LoggingManager puts it back to false itself.
             LoggingManager.Instance.Active = false;
+            ReportClosedRecording(closingRecording);
 
             _diskSpaceCoordinator?.StopMonitoring();
             EndRunState();
@@ -523,6 +525,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// </summary>
     private void ShowRunOn()
     {
+        DismissRecordingOutcome();
         _isLogging = true;
         // The label and the header chips refresh only on this notification; see the stop path.
         OnPropertyChanged(nameof(IsLogging));
@@ -677,6 +680,19 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
     partial void OnIsStartingRunChanged(bool value) => RefreshCanToggleLogging();
 
+    /// <summary>
+    /// The start that <see cref="IsStartingRun"/> marks is a live preview: START, or the restart
+    /// after a channel click. Set before <see cref="IsStartingRun"/> goes true.
+    /// </summary>
+    private bool _startingPreview;
+
+    /// <summary>
+    /// The Channels pane keeps the clicks it gets during this start and applies them in one restart
+    /// when it ends (#1255). Before, a click during the restart was refused with no sign: 25 of 30
+    /// fast clicks were lost. A recording start says false, so the pane keeps its lock then.
+    /// </summary>
+    bool IChannelSelectionHost.IsStartingPreview => IsStartingRun && _startingPreview;
+
     /// <summary>A stop that came while a start was still running. See the IsLogging setter.</summary>
     private bool _stopAfterStart;
 
@@ -744,6 +760,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
         ShowRunOn();
         _stopAfterStart = false;
+        _startingPreview = _isPreview;
         IsStartingRun = true;
         FleetCommandResult? start = null;
         IReadOnlyList<(IStreamingDevice Device, int RequestedHz)> requested = [];
@@ -916,7 +933,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             suppressInitialWarning = decision.SuppressInitialWarning;
         }
 
+        DismissRecordingOutcome();
         _stopAfterStart = false;
+        _startingPreview = false;
         IsStartingRun = true;
         try
         {
@@ -959,7 +978,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         _diskSpaceCoordinator?.StopMonitoring();
         _isPreview = true;
         _recordingReturnsToPreview = false;
+        var closingRecording = RecordingAboutToClose();
         LoggingManager.Instance.IsPreview = true;
+        ReportClosedRecording(closingRecording);
         RaiseRunStateChanged();
     }
 
