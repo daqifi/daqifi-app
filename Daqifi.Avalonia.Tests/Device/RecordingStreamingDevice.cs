@@ -218,6 +218,18 @@ internal sealed class RecordingStreamingDevice : IStreamingDevice
 
     public int StreamingFrequency { get; set; } = 1;
 
+    /// <summary>
+    /// <see cref="StreamingFrequency"/> until a test sets a lower rate, as a start that the enabled
+    /// channels cap does on a real device (#1254).
+    /// </summary>
+    public int RunningStreamingFrequency
+    {
+        get => _runningStreamingFrequency ?? StreamingFrequency;
+        set => _runningStreamingFrequency = value;
+    }
+
+    private int? _runningStreamingFrequency;
+
     public int MaxStreamingFrequency { get; set; } = 1;
 
     public string DisplayIdentifier => DeviceSerialNo;
@@ -233,7 +245,14 @@ internal sealed class RecordingStreamingDevice : IStreamingDevice
 
     public bool Connect() => true;
 
-    public bool Disconnect() => true;
+    public bool Disconnect()
+    {
+        CommandsBeforeDisconnect ??= [.. Commands];
+        return true;
+    }
+
+    /// <summary>The commands this device had accepted when it was first disconnected; null until then.</summary>
+    internal List<string>? CommandsBeforeDisconnect { get; private set; }
 
     public void Write(string text) { }
 
@@ -300,7 +319,10 @@ internal sealed class RecordingStreamingDevice : IStreamingDevice
         AddedChannels.Add(channel);
     }
 
-    public void RemoveChannel(IChannel channel) { }
+    /// <summary>Runs when a channel is disabled, so a test can make its double follow the device.</summary>
+    internal Action<IChannel>? OnRemoveChannel { get; set; }
+
+    public void RemoveChannel(IChannel channel) => OnRemoveChannel?.Invoke(channel);
 
     public void AddChannels(IEnumerable<IChannel> channels) { }
 

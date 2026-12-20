@@ -156,8 +156,8 @@ public class ExportDialogBindingTests
     /// </para>
     /// </summary>
     [Theory]
-    [InlineData("Open Folder", false)]
-    [InlineData("Try Again", true)]
+    [InlineData("Open folder", false)]
+    [InlineData("Try again", true)]
     public void The_result_buttons_follow_the_result(string content, bool shownOnFailure)
     {
         var button = Root().Descendants()
@@ -189,6 +189,27 @@ public class ExportDialogBindingTests
             : $"{{Binding {nameof(ExportDialogViewModel.ExportSucceeded)}}}";
 
         Assert.Equal(expected, icon.Attribute("IsVisible")?.Value);
+    }
+
+    /// <summary>
+    /// The same kind of fork in the exporting panel (#1248): "Preparing…" and a moving bar until the
+    /// exporter's first report, then the percentage. A swapped pair compiles, and shows "0%" while
+    /// the export prepares, which is what looked like a hang.
+    /// </summary>
+    [Fact]
+    public void The_exporting_panel_says_preparing_until_the_first_report()
+    {
+        var preparing = $"{{Binding {nameof(ExportDialogViewModel.IsPreparingExport)}}}";
+        var texts = Root().Descendants().Where(element => element.Name.LocalName == "TextBlock").ToList();
+
+        Assert.Equal(preparing, texts.Single(t => t.Attribute("Text")?.Value == "Preparing…").Attribute("IsVisible")?.Value);
+        Assert.Equal(
+            $"{{Binding !{nameof(ExportDialogViewModel.IsPreparingExport)}}}",
+            texts.Single(t => t.Attribute("Text")?.Value?.Contains(nameof(ExportDialogViewModel.ExportProgress)) == true)
+                .Attribute("IsVisible")?.Value);
+        Assert.Equal(
+            preparing,
+            Root().Descendants().Single(element => element.Name.LocalName == "ProgressBar").Attribute("IsIndeterminate")?.Value);
     }
 
     /// <summary>

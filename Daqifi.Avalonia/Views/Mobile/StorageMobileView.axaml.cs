@@ -6,6 +6,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Daqifi.Avalonia.Services;
 using Daqifi.Desktop.Common.Loggers;
+using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels;
 
 namespace Daqifi.Avalonia.Views.Mobile;
@@ -110,6 +111,20 @@ public partial class StorageMobileView : UserControl
         OnAppLogs(AppLogsTab, new RoutedEventArgs());
     }
 
+    /// <summary>
+    /// Open session on an SD import's notice (#1214): shows IN THIS APP and opens the new session
+    /// in its viewer, once the list that the pivot reloads has it (see
+    /// <see cref="LoggedSessionsMobileViewModel.OpenImportedSessionAsync"/>).
+    /// </summary>
+    private void OpenImportedSession(LoggingSession session)
+    {
+        ShowAppLogs();
+        if (AppLogsHost.DataContext is LoggedSessionsMobileViewModel vm)
+        {
+            _ = vm.OpenImportedSessionAsync(session);
+        }
+    }
+
     private void OnAppLogs(object? sender, RoutedEventArgs e)
     {
         AppLogsHost.IsVisible = true;
@@ -141,6 +156,7 @@ public partial class StorageMobileView : UserControl
             {
                 // An iPhone cannot connect a device by USB (#983): only a head with a USB connector can.
                 var viewModel = new DeviceLogsViewModel { CanUseUsb = MobileUsbConnector.IsAvailable };
+                viewModel.OpenSessionRequested += OpenImportedSession;
                 DeviceLogsHost.Content = new DeviceLogsMobileView { DataContext = viewModel };
                 _deviceLogsReady = true;
             }

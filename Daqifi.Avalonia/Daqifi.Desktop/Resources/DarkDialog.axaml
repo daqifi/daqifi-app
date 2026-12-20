@@ -1,5 +1,6 @@
 <ResourceDictionary xmlns="https://github.com/avaloniaui"
-                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:converters="using:Daqifi.Desktop.Converters">
 
     <!--
         Ported from Daqifi.Desktop/Resources/DarkDialog.xaml.
@@ -26,13 +27,15 @@
     -->
 
     <!-- ── Grouping container: small header label over a raised panel ──── -->
+    <!-- The header and the two dialog buttons below show a string in capitals through
+         UpperCaseConverter (#1216). The rule is written beside the pill buttons in Shell.axaml. -->
     <ControlTheme x:Key="DarkGroupBox" TargetType="HeaderedContentControl">
         <Setter Property="Margin" Value="0,0,0,12"/>
         <Setter Property="Template">
             <ControlTemplate>
                 <Grid RowDefinitions="Auto,*">
                     <ContentPresenter Grid.Row="0"
-                                      Content="{TemplateBinding Header}"
+                                      Content="{TemplateBinding Header, Converter={x:Static converters:UpperCaseConverter.Instance}}"
                                       TextElement.Foreground="{DynamicResource TextSecondary}"
                                       TextElement.FontSize="11"
                                       TextElement.FontWeight="SemiBold"
@@ -72,7 +75,7 @@
                         BorderThickness="{TemplateBinding BorderThickness}"
                         Padding="{TemplateBinding Padding}"
                         CornerRadius="3">
-                    <ContentPresenter Content="{TemplateBinding Content}"
+                    <ContentPresenter Content="{TemplateBinding Content, Converter={x:Static converters:UpperCaseConverter.Instance}}"
                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
                 </Border>
             </ControlTemplate>
@@ -126,7 +129,7 @@
                         BorderThickness="{TemplateBinding BorderThickness}"
                         Padding="{TemplateBinding Padding}"
                         CornerRadius="3">
-                    <ContentPresenter Content="{TemplateBinding Content}"
+                    <ContentPresenter Content="{TemplateBinding Content, Converter={x:Static converters:UpperCaseConverter.Instance}}"
                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
                 </Border>
             </ControlTemplate>

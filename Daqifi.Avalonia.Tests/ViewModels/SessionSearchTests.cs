@@ -121,23 +121,60 @@ public class SessionSearchViewModelTests
     }
 
     /// <summary>
-    /// A blank box gives the list the live session collection itself, not a copy: a copy would not
-    /// follow a session that logging adds, and each new copy would make the ListBox reset its
-    /// selection. Clearing the search must give the same collection back.
+    /// A blank box lists every session newest first (#1225), and always in the same live collection:
+    /// a new copy on each change would make the ListBox reset its selection. Clearing a search must
+    /// give that same collection back.
     /// </summary>
     [Fact]
-    public void A_blank_search_lists_the_live_collection_and_clearing_a_search_gives_it_back()
+    public void A_blank_search_lists_one_live_collection_newest_first_and_clearing_a_search_gives_it_back()
     {
         var vm = NewViewModel();
-        Assert.Same(vm.LoggingSessions, vm.VisibleLoggingSessions);
+        var blank = vm.VisibleLoggingSessions;
+        Assert.Equal(LoggingSessionListViewModel.SortNewestFirst(vm.LoggingSessions), blank);
 
         vm.SessionSearchText = "no session is called this";
-        Assert.NotSame(vm.LoggingSessions, vm.VisibleLoggingSessions);
+        Assert.NotSame(blank, vm.VisibleLoggingSessions);
 
         vm.ClearSessionSearchCommand.Execute(null);
         Assert.Equal(string.Empty, vm.SessionSearchText);
-        Assert.Same(vm.LoggingSessions, vm.VisibleLoggingSessions);
+        Assert.Same(blank, vm.VisibleLoggingSessions);
         Assert.False(vm.HasNoSessionSearchMatches);
+    }
+
+    /// <summary>
+    /// The desktop list showed the oldest session at the top, and the recording just made under all
+    /// the others (#1225). It and its search results are now newest first, as on the phone; an SD
+    /// import keeps the start of its log. The sessions go in the shared list for this test only.
+    /// </summary>
+    [Fact]
+    public void The_list_and_a_search_show_the_newest_session_first()
+    {
+        var vm = NewViewModel();
+        var start = new DateTime(2026, 12, 20, 9, 0, 0, DateTimeKind.Local);
+        var take1 = new LoggingSession(int.MaxValue - 12, "Order check take 1") { SessionStart = start };
+        var take2 = new LoggingSession(int.MaxValue - 11, "Order check take 2") { SessionStart = start.AddMinutes(5) };
+        var import = new LoggingSession(int.MaxValue - 10, "Order check SD import") { SessionStart = start.AddDays(-3) };
+        LoggingSession[] added = [take1, take2, import];
+        foreach (var session in added)
+        {
+            vm.LoggingSessions.Add(session);
+        }
+
+        try
+        {
+            vm.SessionSearchText = "order check";
+            Assert.Equal([take2, take1, import], vm.VisibleLoggingSessions);
+
+            vm.SessionSearchText = string.Empty;
+            Assert.Equal([take2, take1, import], vm.VisibleLoggingSessions.Where(added.Contains));
+        }
+        finally
+        {
+            foreach (var session in added)
+            {
+                vm.LoggingSessions.Remove(session);
+            }
+        }
     }
 
     [Fact]

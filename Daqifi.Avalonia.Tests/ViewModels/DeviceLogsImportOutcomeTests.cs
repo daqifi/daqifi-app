@@ -367,6 +367,130 @@ public sealed class DeviceLogsImportOutcomeTests : IDisposable
     }
     #endregion
 
+    #region The outcome opens the session it made (#1214)
+    /// <summary>
+    /// The desktop dialog of a finished import has an Open session button beside OK. A click on it
+    /// asks the host to open the new session, and the notice goes, because its session is open now.
+    /// </summary>
+    [Fact]
+    public async Task Open_session_on_the_dialog_opens_the_imported_session()
+    {
+        var (vm, _) = await PaneWithOneFile();
+        var session = new LoggingSession(7, "SD Import - LOG_0001");
+        var opened = new List<LoggingSession>();
+        vm.OpenSessionRequested += opened.Add;
+        _dialogs.ActionAnswer = MessageBoxResult.Yes;
+
+        await vm.ReportImportOutcome(DeviceLogsViewModel.DescribeImport(TheFile, Persisted(10)), importedSession: session);
+
+        var dialog = Assert.Single(_dialogs.Shown);
+        Assert.Equal("Import Complete", dialog.Caption);
+        Assert.Equal(DeviceLogsViewModel.OpenSessionLabel, dialog.Action);
+        Assert.Same(session, Assert.Single(opened));
+        Assert.False(vm.HasImportOutcome);
+        Assert.False(vm.CanOpenImportedSession);
+    }
+
+    /// <summary>OK only closes the dialog: nothing opens, and the notice keeps its action.</summary>
+    [Fact]
+    public async Task OK_on_the_dialog_opens_nothing()
+    {
+        var (vm, _) = await PaneWithOneFile();
+        var opened = new List<LoggingSession>();
+        vm.OpenSessionRequested += opened.Add;
+        _dialogs.ActionAnswer = MessageBoxResult.OK;
+
+        await vm.ReportImportOutcome(
+            DeviceLogsViewModel.DescribeImport(TheFile, Persisted(10)), importedSession: new LoggingSession(7, "x"));
+
+        Assert.Equal(DeviceLogsViewModel.OpenSessionLabel, Assert.Single(_dialogs.Shown).Action);
+        Assert.Empty(opened);
+        Assert.True(vm.HasImportOutcome);
+        Assert.True(vm.CanOpenImportedSession);
+    }
+
+    /// <summary>
+    /// A head with no dialog (the phone) gets no answer from it. Its notice has the action instead,
+    /// and the action opens the session and dismisses the notice.
+    /// </summary>
+    [Fact]
+    public async Task The_notice_opens_the_session_on_a_head_with_no_dialog()
+    {
+        var (vm, _) = await PaneWithOneFile();
+        var session = new LoggingSession(7, "SD Import - LOG_0001");
+        var opened = new List<LoggingSession>();
+        vm.OpenSessionRequested += opened.Add;
+        _dialogs.ActionAnswer = MessageBoxResult.None;
+
+        await vm.ReportImportOutcome(DeviceLogsViewModel.DescribeImport(TheFile, Persisted(10)), importedSession: session);
+        Assert.Empty(opened);
+        Assert.True(vm.CanOpenImportedSession);
+
+        vm.OpenImportedSessionCommand.Execute(null);
+
+        Assert.Same(session, Assert.Single(opened));
+        Assert.False(vm.HasImportOutcome);
+        Assert.False(vm.CanOpenImportedSession);
+    }
+
+    /// <summary>A dismissed notice has no session left to open.</summary>
+    [Fact]
+    public async Task A_dismissed_notice_opens_nothing()
+    {
+        var (vm, _) = await PaneWithOneFile();
+        var opened = new List<LoggingSession>();
+        vm.OpenSessionRequested += opened.Add;
+        _dialogs.ActionAnswer = MessageBoxResult.None;
+        await vm.ReportImportOutcome(
+            DeviceLogsViewModel.DescribeImport(TheFile, Persisted(10)), importedSession: new LoggingSession(7, "x"));
+
+        vm.ClearImportOutcomeCommand.Execute(null);
+        vm.OpenImportedSessionCommand.Execute(null);
+
+        Assert.False(vm.CanOpenImportedSession);
+        Assert.Empty(opened);
+    }
+
+    /// <summary>
+    /// Only an import that made a session offers to open one: not a failure, not a log that made no
+    /// session, and not the Import All summary, which keeps its plain OK dialog.
+    /// </summary>
+    [Fact]
+    public async Task An_outcome_with_no_new_session_offers_no_action()
+    {
+        var (vm, importer) = await PaneWithOneFile();
+
+        await vm.ImportFileCommand.ExecuteAsync(vm.DeviceFiles[0]);
+        Assert.False(vm.CanOpenImportedSession);
+
+        await vm.ImportAllFilesCommand.ExecuteAsync(null);
+        Assert.False(vm.CanOpenImportedSession);
+
+        importer.Failures[TheFile] = new SdCardEmptyTransferException(TheFile);
+        await vm.ImportFileCommand.ExecuteAsync(vm.DeviceFiles[0]);
+        Assert.False(vm.CanOpenImportedSession);
+
+        Assert.Equal(3, _dialogs.Shown.Count);
+        Assert.All(_dialogs.Shown, dialog => Assert.Null(dialog.Action));
+    }
+
+    /// <summary>A new import takes the action of the previous one away before it runs.</summary>
+    [Fact]
+    public async Task A_new_import_clears_the_previous_session_before_it_runs()
+    {
+        var (vm, importer) = await PaneWithOneFile();
+        _dialogs.ActionAnswer = MessageBoxResult.None;
+        await vm.ReportImportOutcome(
+            DeviceLogsViewModel.DescribeImport(TheFile, Persisted(10)), importedSession: new LoggingSession(7, "x"));
+
+        var openableWhileRunning = true;
+        importer.OnImport = _ => openableWhileRunning = vm.CanOpenImportedSession;
+        await vm.ImportFileCommand.ExecuteAsync(vm.DeviceFiles[0]);
+
+        Assert.False(openableWhileRunning);
+    }
+    #endregion
+
     #region The mobile view actually shows it
     /// <summary>
     /// The view-model half is useless on its own: #521 is a view-model that knew and a view that
@@ -380,6 +504,8 @@ public sealed class DeviceLogsImportOutcomeTests : IDisposable
     [InlineData("ImportOutcomeMessage")]
     [InlineData("ImportOutcomeIsFailure")]
     [InlineData("ClearImportOutcomeCommand")]
+    [InlineData("CanOpenImportedSession")]
+    [InlineData("OpenImportedSessionCommand")]
     public void The_mobile_pane_binds_the_import_outcome(string member) =>
         Assert.Contains(
             $"{{Binding {member}}}",
@@ -487,13 +613,24 @@ public sealed class DeviceLogsImportOutcomeTests : IDisposable
     /// <summary>Records every dialog instead of showing it.</summary>
     private sealed class RecordingMessageBox : IMessageBoxService
     {
-        internal List<(string Caption, string Text)> Shown { get; } = [];
+        /// <summary>Each dialog, with the label of its action button, or null for OK only.</summary>
+        internal List<(string Caption, string Text, string? Action)> Shown { get; } = [];
+
+        /// <summary>The button a dialog with an action answers with.</summary>
+        internal MessageBoxResult ActionAnswer { get; set; } = MessageBoxResult.OK;
 
         public Task<MessageBoxResult> ShowAsync(
             string messageBoxText, string caption, MessageBoxButton button, MessageBoxImage icon)
         {
-            Shown.Add((caption, messageBoxText));
+            Shown.Add((caption, messageBoxText, null));
             return Task.FromResult(MessageBoxResult.OK);
+        }
+
+        public Task<MessageBoxResult> ShowWithActionAsync(
+            string messageBoxText, string caption, string actionLabel, MessageBoxImage icon)
+        {
+            Shown.Add((caption, messageBoxText, actionLabel));
+            return Task.FromResult(ActionAnswer);
         }
     }
     #endregion

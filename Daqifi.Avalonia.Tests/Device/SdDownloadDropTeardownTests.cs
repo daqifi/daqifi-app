@@ -180,6 +180,34 @@ public sealed class SdDownloadDropTeardownTests
     }
 
     /// <summary>
+    /// #1252: the SD pane's Cancel relies on this. A cancel while the board is still connected ends
+    /// Core's download at once, also while its read is parked on a card that sends nothing.
+    /// </summary>
+    [Fact]
+    public async Task A_cancel_ends_the_download_at_once_while_its_read_is_parked()
+    {
+        var (device, transport) = ConnectedBoard();
+        try
+        {
+            using var cancel = new CancellationTokenSource();
+            var download = Task.Run(() => device.DownloadSdCardFileAsync(FileName, null, cancel.Token));
+            await UntilTheBoardWasAskedForTheFile(transport, download);
+
+            var clock = Stopwatch.StartNew();
+            await cancel.CancelAsync();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => download.WaitAsync(StepTimeout));
+            clock.Stop();
+
+            Assert.True(clock.Elapsed < Promptly, $"The cancelled download took {clock.Elapsed} to end.");
+            Assert.True(device.IsConnected);
+        }
+        finally
+        {
+            transport.Dispose();
+        }
+    }
+
+    /// <summary>
     /// On Windows a discovered <c>COM7</c> and a typed <c>com7</c> are one port, so a reconnect
     /// typed in the other case still waits for the release. Device paths elsewhere keep their case.
     /// </summary>

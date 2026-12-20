@@ -127,11 +127,14 @@ internal static partial class HeadlessBench
             return block?.IsEffectivelyVisible == true;
         }
 
-        // The controls first, so the checks below cannot pass on a box that does nothing.
-        var allBefore = Listed(list).Count == 4 && ReferenceEquals(list.ItemsSource, shell.LoggingSessions);
+        // The controls first, so the checks below cannot pass on a box that does nothing. The list
+        // is newest first (#1225): session N starts N days after the seed start.
+        var live = shell.VisibleLoggingSessions;
+        var newestFirst = Listed(list).Select(s => s.ID).SequenceEqual([4, 3, 2, 1]);
+        var allBefore = Listed(list).Count == 4 && newestFirst && ReferenceEquals(list.ItemsSource, live);
         var clearHiddenBefore = !ClearShown();
         ok &= allBefore && clearHiddenBefore && clear is not null;
-        evidence.Add($"before: the list shows {Describe(list)} from the live collection={ReferenceEquals(list.ItemsSource, shell.LoggingSessions)}, " +
+        evidence.Add($"before: the list shows {Describe(list)} (newest first={newestFirst}) from the live collection={ReferenceEquals(list.ItemsSource, live)}, " +
                      $"× found={clear is not null} and hidden={clearHiddenBefore}");
 
         // 1. A name, typed in another case than it is stored.
@@ -148,9 +151,9 @@ internal static partial class HeadlessBench
         // 2. Escape empties the box and gives the list back.
         PressKey(main, Key.Escape, PhysicalKey.Escape);
         var escOk = search.Text == string.Empty && shell.SessionSearchText == string.Empty
-                    && ReferenceEquals(list.ItemsSource, shell.LoggingSessions) && Listed(list).Count == 4 && !ClearShown();
+                    && ReferenceEquals(list.ItemsSource, live) && Listed(list).Count == 4 && !ClearShown();
         ok &= escOk;
-        evidence.Add($"Escape: box '{search.Text}', {Describe(list)}, live collection={ReferenceEquals(list.ItemsSource, shell.LoggingSessions)}, " +
+        evidence.Add($"Escape: box '{search.Text}', {Describe(list)}, live collection={ReferenceEquals(list.ItemsSource, live)}, " +
                      $"× shown={ClearShown()}");
 
         // 3. The date the row shows, as de-DE writes it.
@@ -176,7 +179,7 @@ internal static partial class HeadlessBench
         // 5. The × empties it too.
         clear?.Command?.Execute(clear.CommandParameter);
         Pump();
-        var clearOk = search.Text == string.Empty && ReferenceEquals(list.ItemsSource, shell.LoggingSessions)
+        var clearOk = search.Text == string.Empty && ReferenceEquals(list.ItemsSource, live)
                       && Listed(list).Count == 4 && !NoMatchShown(out _) && !ClearShown();
         ok &= clearOk;
         evidence.Add($"×: box '{search.Text}', {Describe(list)}, message shown={NoMatchShown(out _)}, × shown={ClearShown()}");

@@ -410,11 +410,11 @@ internal static partial class HeadlessBench
             // when it is decided. InitializeStreaming re-reads the device's capability document and
             // holds the rate under current_max_rate_hz — the cap for the channel set enabled right
             // now, 7746 Hz on the bench Nq1 with one analog input against a 22000 Hz board ceiling
-            // — assigning the lowered value back onto the wrapper (#272). Measuring delivery
+            // — and runs at the lowered value, RunningStreamingFrequency (#272, #1254). Measuring delivery
             // against --rate therefore reported a device honouring its own cap as a streaming
             // failure, and the row could not be told apart from one where nothing streamed at
             // all (#281).
-            var commandedRate = device.StreamingFrequency;
+            var commandedRate = device.RunningStreamingFrequency;
             var streamPumpsFrom = FrameLatenciesMs.Count;
             if (started) { PumpStreamWindow(shell, ai); }
             var streamPumpsTo = FrameLatenciesMs.Count;
@@ -1211,7 +1211,7 @@ internal static partial class HeadlessBench
         [StateSessions500, StateSession10H, StateExportReadonly, StateSdEmpty, StateDropMidStream,
          StateDisconnectMidStream, StateModeChangeMidSession, StateNameRefused, StatePlotIngest,
          StateSessionNameBox, StateSessionIdReuse, StateSessionListKeys, StateLegendChipTrim,
-         StateFirstLiveTrace, StateProfileNames];
+         StateFirstLiveTrace, StateProfileNames, StateQuitDuringRecording];
 
     /// <summary>Serial number the two device states give their <see cref="ScriptedDevice"/>. It
     /// reaches the UI — the drop notification names the device by it — so the rows assert against
@@ -1271,7 +1271,8 @@ internal static partial class HeadlessBench
         // creates and migrates for itself at boot, under <out>/appdata.
         if (_scripted is StateNameRefused or StateProfileNames) { return; }
         if (_scripted is StateSdEmpty or StateDropMidStream or StateDisconnectMidStream
-            or StateModeChangeMidSession or StatePlotIngest or StateFirstLiveTrace) { return; }
+            or StateModeChangeMidSession or StatePlotIngest or StateFirstLiveTrace
+            or StateQuitDuringRecording) { return; }
 
         var sw = Stopwatch.StartNew();
         var factory = new SeedContextFactory(DesktopApp.DatabasePath);
@@ -1411,6 +1412,7 @@ internal static partial class HeadlessBench
             case StateSessionListKeys: UiProbe = (1, "LOGGED-KEYS"); RunSessionListKeysRow(main, shell); break;
             case StateLegendChipTrim: UiProbe = (1, "LOGGED-LEGEND"); RunLegendChipTrimRow(main, shell); break;
             case StateFirstLiveTrace: UiProbe = (1, "LIVE-FIRST"); RunFirstLiveTraceRow(main, shell); break;
+            case StateQuitDuringRecording: UiProbe = (1, "APP-QUIT"); RunQuitDuringRecordingRow(main, shell); break;
             default: throw new ArgumentException($"unknown --scripted state '{_scripted}'");
         }
     }
@@ -1452,17 +1454,22 @@ internal static partial class HeadlessBench
             .FirstOrDefault(l => l.Name == "SessionList");
         var boundToPane = listBox?.ItemCount ?? -1;
         var realised = listBox?.ItemsPanelRoot?.Children.Count ?? -1;
+        // Newest first (#1225): session N starts N minutes after the seed start, so the last one
+        // seeded is the top row and the first one seeded the bottom row.
+        var rows = listBox?.Items.OfType<LoggingSession>().ToList() ?? [];
+        var newestFirst = rows.Count > 0 && rows[0].ID == SeededSessionCount && rows[^1].ID == 1;
 
         Step(1, "LOGGED-LIST", "limits",
              listed.Count == SeededSessionCount && shell.HasLoggingSessions
                  && backfilled == SeededSessionCount && namesIntact
                  && withFrequency == SeededSessionCount
-                 && boundToPane == SeededSessionCount && realised > 0,
+                 && boundToPane == SeededSessionCount && realised > 0 && newestFirst,
              $"{listed.Count} of {SeededSessionCount} seeded sessions reached the bound list in " +
              $"{boot.TotalSeconds:F1} s of app boot; HasLoggingSessions={shell.HasLoggingSessions}; " +
              $"names intact={namesIntact}; {backfilled} had their NULL SampleCount backfilled to 1; " +
              $"{withFrequency} show a frequency from session metadata; the pane's SessionList holds " +
              $"{boundToPane} item(s) with {realised} row container(s) realised (it virtualises); " +
+             $"top row '{rows.FirstOrDefault()?.Name}', bottom row '{rows.LastOrDefault()?.Name}' (newest first={newestFirst}); " +
              $"EXPORT ALL enabled={shell.ExportAllLoggingSessionCommand.CanExecute(null)}",
              shot, boot.TotalSeconds);
     }

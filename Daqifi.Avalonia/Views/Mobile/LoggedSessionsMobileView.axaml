@@ -41,6 +41,16 @@
     <Style Selector="TextBlock.viewerTitle">
       <Setter Property="FontSize" Value="{DynamicResource FontSizeTitle}"/>
     </Style>
+    <Style Selector="Border.viewerRate">
+      <Setter Property="Grid.Row" Value="1"/>
+      <Setter Property="HorizontalAlignment" Value="Left"/>
+      <Setter Property="Margin" Value="0,4,8,0"/>
+    </Style>
+    <!-- Centred: in portrait the rate line under the name makes the header taller than the
+         buttons, which keep their own height (review of PR #1229). -->
+    <Style Selector="StackPanel.viewerActions">
+      <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
     <Style Selector="StackPanel.viewerActions > Button">
       <Setter Property="MinHeight" Value="36"/>
     </Style>
@@ -75,6 +85,12 @@
     </Style>
     <Style Selector="mobile|LoggedSessionsMobileView.wide TextBlock.viewerTitle">
       <Setter Property="FontSize" Value="{DynamicResource FontSizeSubtitle}"/>
+      <Setter Property="Margin" Value="0,0,8,0"/>
+    </Style>
+    <Style Selector="mobile|LoggedSessionsMobileView.wide Border.viewerRate">
+      <Setter Property="Grid.Row" Value="0"/>
+      <Setter Property="Grid.Column" Value="1"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
       <Setter Property="Margin" Value="0,0,8,0"/>
     </Style>
     <!-- A 44 dp touch target on a phone in landscape (#1201). -->
@@ -177,18 +193,14 @@
         <!-- Empty state (matches the desktop "select a session" empty pane). No top margin:
              the column's own Spacing already separates it from the actions, and a hard-coded
              one pushed the whole block past the bottom of a landscape phone (#252). -->
-        <StackPanel IsVisible="{Binding HasNoSessions}" Spacing="10"
-                    HorizontalAlignment="Center">
-          <Border Classes="emptyBadge">
-            <i:Icon Value="mdi-database-outline" FontSize="34"
-                    HorizontalAlignment="Center" VerticalAlignment="Center" />
-          </Border>
-          <TextBlock Text="NO LOGGED SESSIONS" Classes="emptyTitle" />
-          <!-- Names the control that records (#597). The old line promised logging the phone
-               could not do; now Live Graph has a Record switch, and SD imports land here too. -->
-          <TextBlock Text="In Live Graph, turn on “Record in this app” and tap “Start recording”. Imported sessions also appear here."
-                     Classes="emptyBody" />
-        </StackPanel>
+        <!-- Names the control that records (#597). The old line promised logging the phone could
+             not do; now Live Graph has a Record switch, and SD imports land here too. The shared
+             phone empty state (#1217): its icon was white here, because it set no Foreground. -->
+        <mobile:MobileEmptyState IsVisible="{Binding HasNoSessions}"
+                                 HorizontalAlignment="Center"
+                                 Icon="mdi-database-outline"
+                                 Title="NO LOGGED SESSIONS"
+                                 Body="In Live Graph, turn on “Record in this app” and tap “Start recording”. Imported sessions also appear here." />
 
         <!-- Session list (desktop DataGrid row → touch list row with SAMPLES + Hz chips) -->
         <ItemsControl ItemsSource="{Binding Sessions}" IsVisible="{Binding HasSessions}">
@@ -336,10 +348,22 @@
         <!-- Header: session name + Reset zoom + Share (#1019) + Close. The buttons' MinHeight is in
              the styles: 44 in landscape (#1201). -->
         <Grid x:Name="ViewerHeader" Classes="viewerHeader" ColumnDefinitions="*,Auto">
-          <TextBlock Grid.Column="0" Classes="viewerTitle" Text="{Binding ViewerTitle}"
-                     FontWeight="Bold"
-                     Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center"
-                     TextTrimming="CharacterEllipsis" />
+          <!-- The session's rate (review of PR #1229: the viewer covers the row's rate chip). In
+               portrait it is under the name: the buttons leave the name little room on a 384 dp
+               phone. Wide, it is right after the name and stays whole, and a long name is cut
+               instead. Left-aligned, so a short name keeps the chip beside it. -->
+          <Grid Grid.Column="0" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto"
+                HorizontalAlignment="Left" VerticalAlignment="Center">
+            <TextBlock Grid.Column="0" Classes="viewerTitle" Text="{Binding ViewerTitle}"
+                       FontWeight="Bold"
+                       Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center"
+                       TextTrimming="CharacterEllipsis" />
+            <Border Classes="chip viewerRate"
+                    AutomationProperties.AutomationId="ViewerRate"
+                    IsVisible="{Binding HasViewerRate}">
+              <TextBlock Text="{Binding ViewerRate}" />
+            </Border>
+          </Grid>
           <StackPanel Grid.Column="1" Classes="viewerActions" Orientation="Horizontal" Spacing="8">
             <!-- Reset zoom (#1129): the visible way back after a pinch or a drag. The double tap
                  on the plot does the same. Not "Show all": that is the legend's show-hidden-channels

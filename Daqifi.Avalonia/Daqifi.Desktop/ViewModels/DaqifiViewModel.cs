@@ -318,12 +318,19 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     private IReadOnlyList<LoggingSession>? _sessionSearchMatches;
 
     /// <summary>
-    /// What the session list shows: <see cref="LoggingSessions"/> itself while the search box is
-    /// blank, so the list is the same live collection as before there was a search; otherwise the
-    /// sessions that match (<see cref="LoggingSessionListViewModel.FilterSessions"/>).
+    /// <see cref="LoggingSessions"/> newest first, as the phone lists them (#1225). One live
+    /// collection that <see cref="RefreshSessionSearch"/> keeps in step one session at a time, so a
+    /// new recording goes in at the top while the selection and the scroll position stay.
+    /// </summary>
+    private readonly ObservableCollection<LoggingSession> _newestFirstSessions = [];
+
+    /// <summary>
+    /// What the session list shows: all the sessions newest first while the search box is blank,
+    /// always the same live collection; otherwise the sessions that match
+    /// (<see cref="LoggingSessionListViewModel.FilterSessions"/>), in the same order.
     /// </summary>
     public IEnumerable<LoggingSession> VisibleLoggingSessions =>
-        (IEnumerable<LoggingSession>?)_sessionSearchMatches ?? LoggingSessions;
+        (IEnumerable<LoggingSession>?)_sessionSearchMatches ?? _newestFirstSessions;
 
     /// <summary>True when there are sessions but none matches the search, so the list shows
     /// <see cref="SessionSearchNoMatchText"/> instead of an empty space.</summary>
@@ -350,9 +357,10 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
     private void RefreshSessionSearch()
     {
+        LoggingSessionListViewModel.ShowNewestFirst(_newestFirstSessions, LoggingSessions);
         _sessionSearchMatches = string.IsNullOrWhiteSpace(SessionSearchText)
             ? null
-            : LoggingSessionListViewModel.FilterSessions(LoggingSessions, SessionSearchText);
+            : LoggingSessionListViewModel.FilterSessions(_newestFirstSessions, SessionSearchText);
         OnPropertyChanged(nameof(VisibleLoggingSessions));
         OnPropertyChanged(nameof(HasNoSessionSearchMatches));
         OnPropertyChanged(nameof(SessionSearchNoMatchText));
@@ -417,6 +425,13 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
             if (value)
             {
+                // A quit is ending the run and closing the window (#1218).
+                if (_isQuitting)
+                {
+                    OnPropertyChanged(nameof(IsLogging));
+                    return;
+                }
+
                 // The device fan-out runs through LoggingFleet, which commands every device and
                 // collects the refusals rather than letting the first one decide the outcome (#214).
                 // These loops used to be bare: a device whose transport had gone threw
@@ -429,9 +444,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                     ShowRunOn();
                     if (OpenRun(warningShown))
                     {
-                        var devices = ConnectedDevices.ToList();
-                        var requested = RatesOf(devices);
-                        FinishStart(StartDevices(devices), requested);
+                        FinishStart(StartDevices(ConnectedDevices.ToList()));
                     }
                 }
 
@@ -445,8 +458,10 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             // change notification — without it the label goes stale (toggle reads On
             // while the label still says "LOGGING OFF").
             OnPropertyChanged(nameof(IsLogging));
+            var closingRecording = RecordingAboutToClose();
             // No IsPreview write: LoggingManager puts it back to false itself.
             LoggingManager.Instance.Active = false;
+            ReportClosedRecording(closingRecording);
 
             _diskSpaceCoordinator?.StopMonitoring();
             EndRunState();
@@ -515,6 +530,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// </summary>
     private void ShowRunOn()
     {
+        DismissRecordingOutcome();
         _isLogging = true;
         // The label and the header chips refresh only on this notification; see the stop path.
         OnPropertyChanged(nameof(IsLogging));
@@ -569,28 +585,44 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         return start;
     }
 
-    /// <summary>Each device's rate now, before a start can lower it (#980).</summary>
-    private static IReadOnlyList<(IStreamingDevice Device, int RequestedHz)> RatesOf(IEnumerable<IStreamingDevice> devices) =>
-        devices.Select(device => (device, device.StreamingFrequency)).ToList();
+    /// <summary>
+    /// The lowered-rate notice in the bell for each device, by serial number, so that the next start
+    /// of the device replaces it (#1254).
+    /// </summary>
+    private readonly Dictionary<string, Notifications> _loweredRateNotices = [];
 
     /// <summary>
     /// Tells the user, in the bell, about each device that started at a lower rate than the one
     /// they set (#980). A device lowers its rate during its start to what its enabled channels can
     /// sustain, and before this only the log file said so. The RATE chip shows the lower rate; the
-    /// notice says why. One notice per device and text, removed when the device disconnects.
+    /// notice says why.
     /// </summary>
-    private void ReportLoweredRates(
-        FleetCommandResult start, IReadOnlyList<(IStreamingDevice Device, int RequestedHz)> requestedRates)
+    /// <remarks>
+    /// One notice per device, for its latest start (#1254): each start that ran removes the
+    /// device's earlier notice, and adds a new one only if that start lowered the rate. A device
+    /// that disconnects takes its notice with it (<see cref="RemoveNotification"/>).
+    /// </remarks>
+    private void ReportLoweredRates(FleetCommandResult start)
     {
-        foreach (var (device, requestedHz) in requestedRates)
+        foreach (var device in start.Succeeded)
         {
-            if (device.StreamingFrequency < requestedHz && start.Succeeded.Contains(device))
+            var key = device.DeviceSerialNo ?? string.Empty;
+            if (_loweredRateNotices.Remove(key, out var earlier))
             {
-                AddDeviceNoticeOnce(
+                NotificationList.Remove(earlier);
+            }
+
+            if (device.RunningStreamingFrequency < device.StreamingFrequency)
+            {
+                var notice = Notifications.ForDevice(
                     device.DeviceSerialNo,
-                    $"{device.ShortLabel}: {AbstractStreamingDevice.DescribeLoweredRate(requestedHz, device.StreamingFrequency)}");
+                    $"{device.ShortLabel}: {AbstractStreamingDevice.DescribeLoweredRate(device.StreamingFrequency, device.RunningStreamingFrequency)}");
+                NotificationList.Add(notice);
+                _loweredRateNotices[key] = notice;
             }
         }
+
+        NotificationCount = NotificationList.Count;
     }
 
     /// <summary>
@@ -598,8 +630,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// answers mean for the run.
     /// </summary>
     /// <param name="start">What each device did with the start command.</param>
-    /// <param name="requestedRates">Each device's rate before the start, from <see cref="RatesOf"/>.</param>
-    private void FinishStart(FleetCommandResult start, IReadOnlyList<(IStreamingDevice Device, int RequestedHz)> requestedRates)
+    private void FinishStart(FleetCommandResult start)
     {
         // Bookkeeping AFTER the fan-out, never before it. A device that ACCEPTED the start
         // has just told the app what it is doing, so the doubt an earlier failed stop left
@@ -652,7 +683,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                 + Environment.NewLine + start.RefusalSummary);
         }
 
-        ReportLoweredRates(start, requestedRates);
+        ReportLoweredRates(start);
 
         OnPropertyChanged(nameof(IsLogging));
         OnPropertyChanged(nameof(IsSdCardLoggingActive));
@@ -668,6 +699,19 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     private bool _isStartingRun;
 
     partial void OnIsStartingRunChanged(bool value) => RefreshCanToggleLogging();
+
+    /// <summary>
+    /// The start that <see cref="IsStartingRun"/> marks is a live preview: START, or the restart
+    /// after a channel click. Set before <see cref="IsStartingRun"/> goes true.
+    /// </summary>
+    private bool _startingPreview;
+
+    /// <summary>
+    /// The Channels pane keeps the clicks it gets during this start and applies them in one restart
+    /// when it ends (#1255). Before, a click during the restart was refused with no sign: 25 of 30
+    /// fast clicks were lost. A recording start says false, so the pane keeps its lock then.
+    /// </summary>
+    bool IChannelSelectionHost.IsStartingPreview => IsStartingRun && _startingPreview;
 
     /// <summary>A stop that came while a start was still running. See the IsLogging setter.</summary>
     private bool _stopAfterStart;
@@ -725,6 +769,13 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             return;
         }
 
+        // A quit is ending the run and closing the window (#1218).
+        if (_isQuitting)
+        {
+            RaiseRunStateChanged();
+            return;
+        }
+
         // The same test as the start in LoggingManager.OnActiveChanged: only a Stream-mode
         // recording opens a session.
         var opensSession = !_isPreview && LoggingManager.Instance.CurrentMode == LoggingMode.Stream;
@@ -736,9 +787,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
         ShowRunOn();
         _stopAfterStart = false;
+        _startingPreview = _isPreview;
         IsStartingRun = true;
         FleetCommandResult? start = null;
-        IReadOnlyList<(IStreamingDevice Device, int RequestedHz)> requested = [];
         try
         {
             if (opensSession)
@@ -750,7 +801,6 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             {
                 // A snapshot taken here: ConnectedDevices belongs to the UI thread.
                 var devices = ConnectedDevices.ToList();
-                requested = RatesOf(devices);
                 start = await RunDeviceStart(() => StartDevices(devices));
             }
         }
@@ -765,7 +815,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             return;
         }
 
-        FinishStart(start, requested);
+        FinishStart(start);
 
         if (_stopAfterStart && _isLogging)
         {
@@ -889,6 +939,13 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             return;
         }
 
+        // A quit is ending the run and closing the window (#1218).
+        if (_isQuitting)
+        {
+            RaiseRunStateChanged();
+            return;
+        }
+
         using var storeClaim = ClaimSessionStoreForRecording();
         if (storeClaim is null)
         {
@@ -908,7 +965,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             suppressInitialWarning = decision.SuppressInitialWarning;
         }
 
+        DismissRecordingOutcome();
         _stopAfterStart = false;
+        _startingPreview = false;
         IsStartingRun = true;
         try
         {
@@ -951,7 +1010,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         _diskSpaceCoordinator?.StopMonitoring();
         _isPreview = true;
         _recordingReturnsToPreview = false;
+        var closingRecording = RecordingAboutToClose();
         LoggingManager.Instance.IsPreview = true;
+        ReportClosedRecording(closingRecording);
         RaiseRunStateChanged();
     }
 
@@ -1296,17 +1357,20 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
     /// <summary>
     /// Gets or sets the streaming rate shown on the Live Graph header's RATE chip, read straight
-    /// off <see cref="RateChipDevice"/>.
+    /// off <see cref="RateChipDevice"/>: the rate the device runs at while it streams, and the rate
+    /// set for the next start while it does not. The setter sets the rate for the next start.
     /// </summary>
     /// <remarks>
     /// A read-through, not a cached copy. The rate is the device's to change and it does change it:
-    /// <c>AbstractStreamingDevice.HoldRateToCurrentConfigurationCap</c> lowers it at the start of
-    /// every session to what the enabled channel set can sustain (7746 Hz for one analog input on
-    /// the bench Nq1, against a 22000 Hz advertised ceiling), and
+    /// <c>AbstractStreamingDevice.HoldRateToCurrentConfigurationCap</c> lowers the rate of each
+    /// start to what the enabled channel set can sustain (7746 Hz for one analog input on the
+    /// bench Nq1, against a 22000 Hz advertised ceiling), and
     /// <c>ClampRateToAdvertisedCeiling</c> lowers it when a re-described device moves that ceiling.
     /// A copy written only by this setter therefore stated the rate the user last asked for while
-    /// the session recorded at another one (issue #282). <see cref="OnDeviceStateChanged"/>
-    /// announces this property when any connected device moves its rate.
+    /// the session recorded at another one (issue #282). The lowered rate is
+    /// <c>RunningStreamingFrequency</c>, and after the stop the chip shows the rate set again
+    /// (#1254). <see cref="OnDeviceStateChanged"/> announces this property when any connected
+    /// device moves either rate.
     /// <para>
     /// The device holds what it is given to its own 1..<c>MaxStreamingFrequency</c> range, so the
     /// value read back is not always the one written; the setter announces unconditionally so a
@@ -1316,7 +1380,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.SelectedStreamingFrequency
     public int SelectedStreamingFrequency
     {
-        get => RateChipDevice?.StreamingFrequency ?? 0;
+        get => RateChipDevice?.RunningStreamingFrequency ?? 0;
         set
         {
             if (value < 1) { return; }
@@ -1339,8 +1403,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             device.StreamingFrequency = value;
 
             // The user's choice, as the device holds it, is the rate the next connect starts at
-            // (#770). Only this setter records it: a profile, the ceiling clamp and the start's
-            // channel-set cap write the device directly, so none of them replaces the choice.
+            // (#770). Only this setter records it: a profile and the ceiling clamp write the device
+            // directly, so neither replaces the choice.
             StreamingFrequencyMemory.RememberStreamingFrequency(device.DeviceSerialNo, device.StreamingFrequency);
             OnPropertyChanged();
         }
@@ -1669,6 +1733,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                     // Device Logs View Model
                     // Shares the shell's gate, so its imports and DELETE ALL never overlap (#682).
                     DeviceLogsViewModel = new DeviceLogsViewModel(_sessionStore);
+                    // Open session on its import dialog (#1214). Here and not in the pane: the user
+                    // can go to another tab while the file imports, and an unloaded pane hears nothing.
+                    DeviceLogsViewModel.OpenSessionRequested += session => _ = OpenImportedSessionAsync(session);
 
                     // The profiles file is read by LoggingManager.Instance as it is created, on
                     // every head (#544) — not here, which only the desktop ever reached.
@@ -1735,6 +1802,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                 }
             }
         }
+
+        // The sessions already loaded; each later change refreshes the list (NotifyLoggingSessionsChanged).
+        RefreshSessionSearch();
     }
 
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.TryGetLoggingManager
@@ -2196,13 +2266,133 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         }
     }
 
-    [RelayCommand]
+    /// <summary>
+    /// Ends the run and disconnects every device, with no wait: the part of a quit that runs when the
+    /// app cannot wait (#1218). The stop goes to each device first, and the session closes, so the
+    /// board does not stream on after the app quits. The sample count is saved in the background and
+    /// is not waited for here; if the process ends first, the next start counts the rows.
+    /// </summary>
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.Shutdown
+    // @port-divergence: upstream only disconnected each device, and nothing called it.
     public void Shutdown()
     {
-        foreach (var device in ConnectedDevices)
+        SetQuitting(true);
+        EndRunForQuit();
+        DisconnectAllForQuit();
+    }
+
+    /// <summary>
+    /// True from the moment a quit goes ahead until the window closes (review of #1231). No run can
+    /// start then: the quit would close the window over it without a question or a save.
+    /// </summary>
+    private bool _isQuitting;
+
+    private void SetQuitting(bool value)
+    {
+        _isQuitting = value;
+        RefreshCanToggleLogging();
+    }
+
+    /// <summary>The longest wait of each step of a quit, so a device that does not answer never blocks it (#1218).</summary>
+    internal TimeSpan QuitStepWait { get; set; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// True when the main window must do something before it closes (#1218): a run to end, or a
+    /// device to disconnect.
+    /// </summary>
+    internal bool HasWorkBeforeQuit =>
+        IsLogging || IsStartingRun || ConnectedDevices.Count > 0 || ConnectionManager.Instance.ConnectedDevices.Count > 0;
+
+    /// <summary>
+    /// True when a quit must ask first (#1218): a recording runs or starts, to the app or to a
+    /// device's SD card. A preview records nothing, so it stops with no question.
+    /// </summary>
+    internal bool QuitNeedsConfirmation => IsRecording || (IsStartingRun && !_isPreview);
+
+    /// <summary>The question a quit asks while <see cref="QuitNeedsConfirmation"/> is true.</summary>
+    internal string QuitConfirmationMessage => IsLogToDeviceMode || IsSdCardLoggingActive
+        ? "A device is logging to its SD card. Stop the logging and quit?"
+        : "A recording is in progress. Stop the recording and quit?";
+
+    /// <summary>
+    /// Gets the app ready to quit (#1218). While a recording runs it asks first. Then it ends the
+    /// run (the stop goes to each device, and the session closes), waits for the session's sample
+    /// count to be saved, and disconnects each device. Each wait is limited to
+    /// <see cref="QuitStepWait"/>.
+    /// </summary>
+    /// <param name="confirm">Shows the question it is given; true to stop and quit.</param>
+    /// <returns>False when the user chose to keep the recording. Nothing changed then.</returns>
+    internal async Task<bool> PrepareToQuitAsync(Func<string, Task<bool>> confirm)
+    {
+        var asked = QuitNeedsConfirmation;
+        if (asked && !await confirm(QuitConfirmationMessage))
         {
-            device.Disconnect();
+            return false;
+        }
+
+        SetQuitting(true);
+
+        // A start in progress carries out a stop only when it ends (#871). Wait for it, so the stop
+        // below reaches each device after its start.
+        var waitForStart = System.Diagnostics.Stopwatch.StartNew();
+        while (IsStartingRun && waitForStart.Elapsed < QuitStepWait)
+        {
+            await Task.Delay(50);
+        }
+
+        // A REC during a preview reads as a preview until its session row is saved (#897), so the
+        // first check can miss it (review of #1231). Ask now if the start became a recording.
+        if (!asked && QuitNeedsConfirmation && !await confirm(QuitConfirmationMessage))
+        {
+            SetQuitting(false);
+            return false;
+        }
+
+        // Awaited, not blocked on: the save sets the count on the UI thread at its end.
+        var save = EndRunForQuit();
+        if (await Task.WhenAny(save, Task.Delay(QuitStepWait)) != save)
+        {
+            _appLogger.Warning($"Quit: the session's sample count was not saved within {QuitStepWait.TotalSeconds:0.#} s. The next start counts the rows.");
+        }
+
+        DisconnectAllForQuit();
+        return true;
+    }
+
+    /// <summary>
+    /// The save of the sample count of the session that ended last. A test replaces it, because the
+    /// real save sets the count through the Avalonia dispatcher, which the tests do not run.
+    /// </summary>
+    internal Func<Task> QuitSessionSave { get; set; } = static () => LoggingManager.Instance.LastSessionSave;
+
+    /// <summary>Ends the run, if one runs. Returns the save of the session's sample count.</summary>
+    private Task EndRunForQuit()
+    {
+        if (IsLogging || IsStartingRun)
+        {
+            IsLogging = false;
+        }
+
+        return QuitSessionSave();
+    }
+
+    /// <summary>
+    /// Disconnects each device the way the drawer's DISCONNECT does, also a device that this view
+    /// model's list does not hold yet. A device in a firmware update is left alone.
+    /// </summary>
+    private void DisconnectAllForQuit()
+    {
+        foreach (var device in ConnectionManager.Instance.ConnectedDevices.Union(ConnectedDevices).ToList())
+        {
+            try
+            {
+                DisconnectDevice(device);
+            }
+            catch (Exception ex)
+            {
+                // One device that fails must not keep the others connected, or stop the quit.
+                _appLogger.Warning(ex, $"Quit: could not disconnect {device.Name}.");
+            }
         }
     }
 
@@ -2830,6 +3020,61 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     [RelayCommand]
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.DisplayLoggingSession
     private Task DisplayLoggingSession(LoggingSession? session) => _loggingSessionList.DisplaySessionAsync(session);
+
+    /// <summary>
+    /// Set when an SD import asks to open its session (#1214). The Logged Data pane shows ON THIS
+    /// COMPUTER when it sees this, and clears it. A flag and not an event, so a pane that is not
+    /// loaded at that moment still gets it when it loads.
+    /// </summary>
+    [ObservableProperty]
+    private bool _showSessionsOnThisComputer;
+
+    /// <summary>
+    /// Opens the session that an SD import made (#1214): shows Logged Data, ON THIS COMPUTER, and
+    /// opens the session as a click on its row does. A load, a delete or a file import that holds
+    /// the pane busy is waited for, so the request is not lost. The session is found again in the
+    /// list by its ID and its recording: a session deleted meanwhile opens nothing, and a new
+    /// session with its reused ID is not opened in its place.
+    /// </summary>
+    internal async Task OpenImportedSessionAsync(LoggingSession imported)
+    {
+        SelectedIndex = LoggedDataTabIndex;
+        ShowSessionsOnThisComputer = true;
+
+        while (IsLoggedDataBusy)
+        {
+            await WhenLoggedDataIdleAsync();
+        }
+
+        var listed = LoggingSessions.FirstOrDefault(s =>
+            s.ID == imported.ID && imported.RecordingId is { } id && s.RecordingId == id);
+        if (listed is not null)
+        {
+            await DisplayLoggingSessionCommand.ExecuteAsync(listed);
+        }
+    }
+
+    private Task WhenLoggedDataIdleAsync()
+    {
+        var idle = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnChanged(object? sender, PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName == nameof(IsLoggedDataBusy) && !IsLoggedDataBusy)
+            {
+                PropertyChanged -= OnChanged;
+                idle.TrySetResult();
+            }
+        }
+
+        PropertyChanged += OnChanged;
+        if (!IsLoggedDataBusy)
+        {
+            PropertyChanged -= OnChanged;
+            idle.TrySetResult();
+        }
+
+        return idle.Task;
+    }
 
     [RelayCommand]
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ExportLoggingSession
@@ -3587,6 +3832,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             // re-read of the same value and costs a binding refresh, while filtering here would
             // have to duplicate that choice.
             case nameof(IStreamingDevice.StreamingFrequency):
+            case nameof(IStreamingDevice.RunningStreamingFrequency):
                 OnPropertyChanged(nameof(SelectedStreamingFrequency));
                 break;
         }
@@ -3614,7 +3860,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// end of an SD-only run left the toggle enabled with no active channel.
     /// </remarks>
     private void RefreshCanToggleLogging()
-        => CanToggleLogging = !IsStartingRun &&
+        => CanToggleLogging = !IsStartingRun && !_isQuitting &&
             (IsLogging || (IsLogToDeviceMode ? ActiveChannels.Count : ActiveInputChannels.Count) > 0);
 
     /// <summary>
@@ -3720,7 +3966,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         var lost = new List<(IStreamingDevice Device, string Reason)>();
         foreach (var (device, silentFor) in _stallWatch.Poll(DevicesThatMustSendData()))
         {
-            var rate = device.StreamingFrequency;
+            var rate = device.RunningStreamingFrequency;
             if (silentFor < StreamStallWatch.WarnAfter(rate))
             {
                 continue;

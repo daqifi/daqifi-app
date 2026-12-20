@@ -322,6 +322,9 @@ public partial class MobileShellView : UserControl
         Classes.Set("stackAddress", size.Width < 400 * scale);
         // Use the actual viewport: the keyboard can make even a portrait phone short.
         Classes.Set("short", size.Height < 460 * scale);
+        // With large text a portrait phone has no room for the empty plot card's badge: it pushed a
+        // scan result and the status line under the fold (#1217). The card then shows only its text.
+        Classes.Set("noRoomForBadge", size.Height < 600 * scale);
     }
 
     /// <summary>The system text scale that a body text size means: 1.0 at the designed size.</summary>

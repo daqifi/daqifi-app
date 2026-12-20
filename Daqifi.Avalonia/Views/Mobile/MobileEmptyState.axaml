@@ -1,0 +1,36 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:i="https://github.com/projektanker/icons.avalonia"
+             xmlns:mobile="using:Daqifi.Avalonia.Views.Mobile"
+             x:Class="Daqifi.Avalonia.Views.Mobile.MobileEmptyState"
+             x:DataType="mobile:MobileEmptyState"
+             x:CompileBindings="True">
+  <!-- The one empty state of the phone tabs (#1217): a round badge with a grey icon, a CAPS title,
+       one body sentence and, where a device is missing, a Scan for devices button. Before, Live
+       Graph, Logged Data and Channels each had their own copy, and the copies drifted: no badge, a
+       white icon, a hint line with no action. The look is the app-wide emptyBadge / emptyTitle /
+       emptyBody classes (Resources/Components.axaml), the same as the desktop panes. The vertical
+       place of the state stays with each tab (its Margin and VerticalAlignment).
+
+       The bindings read this control's own properties. The control keeps the DataContext of its
+       tab, so a tab can bind Title and Body to its view model. -->
+  <StackPanel HorizontalAlignment="Center" MaxWidth="420" Spacing="14">
+    <Border Classes="emptyBadge">
+      <i:Icon Value="{Binding $parent[mobile:MobileEmptyState].Icon}"
+              FontSize="{DynamicResource FontSizeDisplay}"
+              Foreground="{DynamicResource TextTertiary}"
+              HorizontalAlignment="Center" VerticalAlignment="Center" />
+    </Border>
+    <TextBlock Text="{Binding $parent[mobile:MobileEmptyState].Title}" Classes="emptyTitle" />
+    <TextBlock Text="{Binding $parent[mobile:MobileEmptyState].Body}" Classes="emptyBody" />
+    <!-- The phone has no Devices tab: scan, the device list and connect-by-IP are on the Live
+         Graph tab. The button raises ScanRequested, and MobileMainView shows that tab and starts
+         a scan. -->
+    <Button x:Name="ScanButton" Content="Scan for devices"
+            Theme="{StaticResource AccentPillButton}"
+            AutomationProperties.AutomationId="EmptyStateScanButton"
+            IsVisible="{Binding $parent[mobile:MobileEmptyState].ShowScanButton}"
+            HorizontalAlignment="Center" MinHeight="40"
+            Click="OnScan" />
+  </StackPanel>
+</UserControl>
