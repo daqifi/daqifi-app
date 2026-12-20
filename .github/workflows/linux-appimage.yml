@@ -289,10 +289,17 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
-          if ! command -v Xvfb >/dev/null; then
+          if ! command -v Xvfb >/dev/null || ! command -v xwininfo >/dev/null; then
             sudo apt-get update -q
-            sudo apt-get install -y -q xvfb
+            sudo apt-get install -y -q xvfb x11-utils
           fi
+          # The class GNOME matches to the packed desktop entry (#1233): see wm_class_matches.
+          wmclass=$(sed -n 's/^StartupWMClass=//p' "${RUNNER_TEMP}"/extract/squashfs-root/*.desktop)
+          if [ -z "${wmclass}" ]; then
+            echo "::error::The packed .desktop file has no StartupWMClass line."
+            exit 1
+          fi
+          echo "StartupWMClass of the packed entry: ${wmclass}"
           # ImageMagick only takes the screenshot below, so failing to install it fails nothing.
           if ! command -v import >/dev/null; then
             { sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends imagemagick; } \
@@ -324,9 +331,23 @@ jobs:
             return 1
           }
 
+          # wm_class_matches <name>: every window on the display that has a WM_CLASS has
+          # ("<wmclass>" "<wmclass>"), and there is at least one. GNOME 45 and later show the dock
+          # and Alt+Tab icon only from the desktop entry whose StartupWMClass is the window's
+          # class; with no match the user sees a gear (#1233). The app is the only X client here.
+          wm_class_matches() {
+            local classes
+            classes=$(DISPLAY=:99 xwininfo -root -tree | grep -oE '\("[^"]*" "[^"]*"\)' | sort -u || true)
+            echo "$1: window classes: ${classes:-none}"
+            if [ -z "${classes}" ] || [ "${classes}" != "(\"${wmclass}\" \"${wmclass}\")" ]; then
+              echo "::error::$1: the window class is not (\"${wmclass}\" \"${wmclass}\"), the StartupWMClass of the packed entry, so GNOME shows no DAQiFi icon."
+              return 1
+            fi
+          }
+
           # launch <AppImage> <name>: start it, wait until a process of it holds the database at
-          # the expected path and the log exists, check that it is still running 10 s later, then
-          # stop it.
+          # the expected path and the log exists, check that it is still running 10 s later and
+          # that its windows have the class of the packed entry, then stop it.
           launch() {
             local app="$1" name="$2" output="${smoke}/$2.out"
             echo "::group::${name}: ${app}"
@@ -355,6 +376,8 @@ jobs:
               return 1
             fi
             echo "${name}: process ${holding} has ${data}/DAQiFiDatabase.db open; running after $(( waited + 10 )) s"
+            local class_ok=0
+            wm_class_matches "${name}" || class_ok=1
             # A picture of the virtual screen, for a reviewer: it shows that the window drew, not
             # only that the process stayed up. Best effort; it judges nothing.
             mkdir -p "${RUNNER_TEMP}/screenshot"
@@ -364,6 +387,7 @@ jobs:
             for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "${pid}" 2> /dev/null || break; sleep 1; done
             kill -KILL -- "-${pid}" 2> /dev/null || true
             echo "::endgroup::"
+            return "${class_ok}"
           }
 
           launch "${smoke}/downloads/DAQiFi.AppImage" first-run
@@ -393,7 +417,7 @@ jobs:
           echo "Data folder: ${data}"
           ls -la "${data}"
           [ "${failed}" -eq 0 ]
-          echo "Started twice on $(. /etc/os-release && echo "${PRETTY_NAME}"); one data folder, ${data}." >> "$GITHUB_STEP_SUMMARY"
+          echo "Started twice on $(. /etc/os-release && echo "${PRETTY_NAME}"); one data folder, ${data}; window class ${wmclass}, the StartupWMClass of the packed entry." >> "$GITHUB_STEP_SUMMARY"
 
       # An update from an older version to this one, the way an installed copy takes it. The
       # older AppImage is installed in a folder the user owns and started once, so that it creates

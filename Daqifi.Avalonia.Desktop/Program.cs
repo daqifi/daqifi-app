@@ -152,11 +152,19 @@ internal static class Program
     [SupportedOSPlatform("windows")]
     private static extern int MessageBoxW(IntPtr owner, string text, string caption, uint type);
 
+    // The X11 window class of every window (#1233). It must be the pack ID: vpk writes the
+    // AppImage's desktop entry as <packId>.desktop with StartupWMClass=<packId>, and GNOME 45 and
+    // later show the dock and Alt+Tab icon only from the entry whose StartupWMClass is the window's
+    // class. Without this, Avalonia uses the exe name, Daqifi.Avalonia.Desktop, and GNOME shows a
+    // gear. Every Linux package (AppImage, AUR, Flathub) must use this same class.
+    internal const string LinuxWmClass = "Daqifi.App";
+
     public static AppBuilder BuildAvaloniaApp()
     {
         Daqifi.Avalonia.Services.AppIcons.EnsureRegistered();
         return AppBuilder.Configure<App>()
             .UsePlatformDetect()
+            .With(new X11PlatformOptions { WmClass = LinuxWmClass })
             .WithInterFont()
             .WithMonospaceFallback()
             .LogToTrace();
