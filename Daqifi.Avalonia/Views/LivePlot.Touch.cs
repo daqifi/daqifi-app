@@ -6,6 +6,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Daqifi.Avalonia.Services;
 using Daqifi.Desktop.Helpers;
 
 namespace Daqifi.Avalonia.Views;
@@ -76,8 +77,11 @@ public sealed partial class LivePlot
     private double _cursorTime = double.NaN;
     // The cursor came, moved or went since the last render: the legend values must change.
     private bool _cursorChanged;
-    // Each series' sample nearest to the cursor, or -1 when it has none.
-    private int[] _cursorIndices = [];
+    // Whether each held series' times go up in order: a frame that arrived out of order can carry
+    // an older time (#1029), and a binary search then misses samples. Found once per freeze.
+    private bool[] _timesInOrder = [];
+    // The live window when the first finger went down (review of PR #1250).
+    private (double Start, double End) _pressWindow;
 
     private enum Gesture { None, Pending, Pan, Pinch, Cursor, Ignored }
 
@@ -130,11 +134,20 @@ public sealed partial class LivePlot
         CancelHold();
     }
 
+    /// <summary>
+    /// Holds the copies of the last render, with the window that was on the screen when the first
+    /// finger went down (review of PR #1250). The trace moves on while a long press waits 400 ms:
+    /// at 1 kHz that is 400 samples, and the cursor came up on a later sample than the one pressed.
+    /// The samples that came during the wait are in the copies, at the right of that window.
+    /// </summary>
     private bool Freeze()
     {
         if (IsFrozen) { return true; }
         if (_traceWidth <= 0 || !(_held.TMax > _held.TMin)) { return false; }
-        (_viewStart, _viewEnd) = (_held.TMin, _held.TMax);
+        (_viewStart, _viewEnd) = _pressWindow.End > _pressWindow.Start ? _pressWindow : (_held.TMin, _held.TMax);
+        var count = Math.Min(Series?.Count ?? 0, _sampleCounts.Length);
+        if (_timesInOrder.Length < count) { _timesInOrder = new bool[count]; }
+        for (var si = 0; si < count; si++) { _timesInOrder[si] = InOrder(_times[si], _sampleCounts[si]); }
         IsFrozen = true;
         return true;
     }
@@ -167,6 +180,7 @@ public sealed partial class LivePlot
         {
             _gesture = Gesture.Pending;
             _pressedAt = position;
+            _pressWindow = (_held.TMin, _held.TMax);
             _claimed = false;
             CancelHold();
             _hold = ScheduleHold(OnHoldElapsed, HoldDuration);
@@ -368,7 +382,7 @@ public sealed partial class LivePlot
         {
             var n = _sampleCounts[si];
             if (n == 0) { continue; }
-            var time = _times[si][NearestIndex(_times[si], n, t)];
+            var time = _times[si][NearestIndex(_times[si], n, t, InOrderAt(si))];
             if (double.IsNaN(nearest) || Math.Abs(time - t) < Math.Abs(nearest - t)) { nearest = time; }
         }
         if (nearest.Equals(_cursorTime)) { return; }
@@ -386,24 +400,54 @@ public sealed partial class LivePlot
     }
 
     /// <summary>
-    /// Finds each series' sample nearest to the cursor, for the legend and the dots. Returns whether
-    /// the cursor came, moved or went since the last render, so the legend values change at once.
+    /// Whether the cursor came, moved or went since the last render, so the legend values change at
+    /// once. Clears the flag.
     /// </summary>
-    private bool UpdateCursorIndices(int count)
+    private bool TakeCursorChanged()
     {
-        if (HasCursor)
-        {
-            if (_cursorIndices.Length < count) { _cursorIndices = new int[count]; }
-            for (var si = 0; si < count; si++)
-            {
-                var n = _sampleCounts[si];
-                _cursorIndices[si] = n == 0 ? -1 : NearestIndex(_times[si], n, _cursorTime);
-            }
-        }
         var changed = _cursorChanged;
         _cursorChanged = false;
         return changed;
     }
+
+    private bool InOrderAt(int si) => si >= _timesInOrder.Length || _timesInOrder[si];
+
+    /// <summary>
+    /// The sample of series <paramref name="si"/> at the cursor, or -1 when there is no cursor or the
+    /// series has no sample within half a sample period of the cursor's time. A channel with a gap
+    /// there (a scale expression can drop its samples while the others go on) reads "—", not an
+    /// older value (review of PR #1250).
+    /// </summary>
+    internal int CursorIndex(int si)
+    {
+        if (!HasCursor || si >= _sampleCounts.Length || _sampleCounts[si] == 0) { return -1; }
+        var times = _times[si];
+        var i = NearestIndex(times, _sampleCounts[si], _cursorTime, InOrderAt(si));
+        var tolerance = PointPeriod > 0 ? PointPeriod / 2 : 0;
+        return Math.Abs(times[i] - _cursorTime) <= tolerance + 1e-9 ? i : -1;
+    }
+
+    /// <summary>
+    /// The legend's reading for series <paramref name="si"/>: its latest value, or with the cursor
+    /// its value at the cursor, with the unit of that sample.
+    /// </summary>
+    internal string LegendReading(int si)
+    {
+        var count = _sampleCounts[si];
+        if (count == 0) { return " waiting…"; }
+        if (!HasCursor) { return FormatReading(_samples[si][count - 1], _latestIsScaled[si], CultureInfo.CurrentCulture); }
+        var at = CursorIndex(si);
+        return at < 0 ? " —" : FormatReading(_samples[si][at], SampleMayBeScaled(si, at), CultureInfo.CurrentCulture);
+    }
+
+    /// <summary>
+    /// Whether sample <paramref name="at"/> of series <paramref name="si"/> can be a scaled value:
+    /// its block has a scaled sample (review of PR #1250). The legend then gives no "V", so a
+    /// scaled result never reads as a voltage. Only a block in which the scaling was turned on or
+    /// off has both kinds.
+    /// </summary>
+    private bool SampleMayBeScaled(int si, int at) =>
+        _blocks[si][(at - _firstBlockStarts[si]) / ChannelSeries.BlockSize].HasScaled;
 
     /// <summary>The first of the first <paramref name="count"/> times that is at or after <paramref name="t"/>; <paramref name="count"/> when none is.</summary>
     internal static int FirstAtOrAfter(double[] times, int count, double t)
@@ -418,9 +462,21 @@ public sealed partial class LivePlot
         return low;
     }
 
-    /// <summary>The index of the sample whose time is nearest to <paramref name="t"/>; <paramref name="count"/> must be at least 1.</summary>
-    internal static int NearestIndex(double[] times, int count, double t)
+    /// <summary>
+    /// The index of the sample whose time is nearest to <paramref name="t"/>; <paramref name="count"/>
+    /// must be at least 1. Times that are not <paramref name="inOrder"/> are searched one by one.
+    /// </summary>
+    internal static int NearestIndex(double[] times, int count, double t, bool inOrder = true)
     {
+        if (!inOrder)
+        {
+            var nearest = 0;
+            for (var i = 1; i < count; i++)
+            {
+                if (Math.Abs(times[i] - t) < Math.Abs(times[nearest] - t)) { nearest = i; }
+            }
+            return nearest;
+        }
         var after = FirstAtOrAfter(times, count, t);
         if (after == 0) { return 0; }
         if (after == count) { return count - 1; }
@@ -430,9 +486,24 @@ public sealed partial class LivePlot
     /// <summary>
     /// The samples a frozen window draws: from the last one before <paramref name="start"/> to the
     /// first one after <paramref name="end"/>, so the line reaches both edges. End is exclusive.
+    /// Times that are not <paramref name="inOrder"/> draw every sample: a run that goes back into
+    /// the window can be anywhere in the buffer.
     /// </summary>
-    internal static (int First, int End) VisibleRange(double[] times, int count, double start, double end) =>
-        (Math.Max(0, FirstAtOrAfter(times, count, start) - 1), Math.Min(count, FirstAtOrAfter(times, count, end) + 1));
+    internal static (int First, int End) VisibleRange(double[] times, int count, double start, double end,
+        bool inOrder = true) =>
+        inOrder
+            ? (Math.Max(0, FirstAtOrAfter(times, count, start) - 1), Math.Min(count, FirstAtOrAfter(times, count, end) + 1))
+            : (0, count);
+
+    /// <summary>Whether the first <paramref name="count"/> times never go back.</summary>
+    internal static bool InOrder(double[] times, int count)
+    {
+        for (var i = 1; i < count; i++)
+        {
+            if (times[i] < times[i - 1]) { return false; }
+        }
+        return true;
+    }
 
     /// <summary>
     /// The cursor's time: in seconds, with the decimals of the sample period's decade, "12.345 s" at
@@ -445,15 +516,15 @@ public sealed partial class LivePlot
     }
 
     /// <summary>The cursor's line, and a dot on each channel's sample at the cursor.</summary>
-    private void DrawCursorLine(DrawingContext ctx, IReadOnlyList<Daqifi.Avalonia.Services.ChannelSeries> series,
+    private void DrawCursorLine(DrawingContext ctx, IReadOnlyList<ChannelSeries> series,
         Rect plotArea, double viewStart, double scale, double min, double max)
     {
         if (!HasCursor) { return; }
         var x = plotArea.Left + (_cursorTime - viewStart) * scale;
         ctx.DrawLine(CursorPen, new Point(x, plotArea.Top), new Point(x, plotArea.Bottom));
-        for (var si = 0; si < series.Count && si < _cursorIndices.Length; si++)
+        for (var si = 0; si < series.Count; si++)
         {
-            var i = _cursorIndices[si];
+            var i = CursorIndex(si);
             if (i < 0) { continue; }
             var v = _samples[si][i];
             if (!double.IsFinite(v)) { continue; }

@@ -333,7 +333,7 @@ public sealed partial class LivePlot : Control
         var frozen = IsFrozen;
 
         var ((min, max, tMin, tMax, showVolts), unitsChanged) = frozen ? (_held, false) : CopySeries(series);
-        var cursorChanged = UpdateCursorIndices(series.Count);
+        var cursorChanged = TakeCursorChanged();
 
         // Nothing is drawn over the traces (#796). The legend is a strip along the top (or columns
         // at the right, #982), the value axis is a gutter at the left, and the time axis and the
@@ -484,7 +484,7 @@ public sealed partial class LivePlot : Control
                 }
                 // While frozen, only the samples in the window and one at each side of it: a zoom
                 // into a short window must not put every sample of the buffer in the figure.
-                var (first, end) = frozen ? VisibleRange(times, n, viewStart, viewEnd) : (0, n);
+                var (first, end) = frozen ? VisibleRange(times, n, viewStart, viewEnd, InOrderAt(si)) : (0, n);
                 if (end - first < 2) { continue; }
                 var kept = DecimateRuns(d, times, keys, end, maxGap, keyOrigin, plotLeft, scale, _kept, _figureStarts,
                     _blocks[si], _firstBlockStarts[si], first);
@@ -602,12 +602,8 @@ public sealed partial class LivePlot : Control
             if (s.Name.Length <= ShortLegendNameLength) { shortNameWidth = Math.Max(shortNameWidth, name.Width); }
             if (refreshValues)
             {
-                var count = _sampleCounts[si];
                 // With the long-press cursor, each channel's value at the cursor (#1230).
-                var at = HasCursor ? _cursorIndices[si] : count - 1;
-                _legendValueTexts[si] = count == 0 ? " waiting…"
-                    : at < 0 ? " —"
-                    : FormatReading(_samples[si][at], _latestIsScaled[si], CultureInfo.CurrentCulture);
+                _legendValueTexts[si] = LegendReading(si);
             }
             var value = Text(_legendValueTexts[si], size, brush);
             _legendColumnWidth = Math.Max(_legendColumnWidth, name.Width + value.Width + LegendColumnGap);
@@ -842,8 +838,12 @@ public sealed partial class LivePlot : Control
                         ref readonly var block = ref blocks[(i - firstBlockStart) / b];
                         var end = Math.Min(i + b, count);
                         // In time order, a block whose first and last samples are in the column
-                        // has every sample in it.
-                        if (!block.HasNonFinite && !block.HasBackwardStep && block.MaxStep <= maxGap
+                        // has every sample in it. A block cut by count (a frozen window, #1230) is
+                        // read sample by sample: its summary takes in samples after count, and a
+                        // peak there was drawn inside the window (review of PR #1250). The newest
+                        // block of a buffer holds only the samples it has, so this reads at most
+                        // its few samples one by one, with the same result.
+                        if (i + b <= count && !block.HasNonFinite && !block.HasBackwardStep && block.MaxStep <= maxGap
                             && xOrigin + (keys[i] - keyOrigin) * scale >= left
                             && xOrigin + (keys[end - 1] - keyOrigin) * scale < right)
                         {

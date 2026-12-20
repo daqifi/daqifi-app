@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Linq;
 using System.Xml.Linq;
 using Avalonia;
 using Avalonia.Input;
@@ -368,6 +369,154 @@ public class LivePlotTouchTests
         Assert.Equal((2.0, 4.0), LivePlot.MovedWindow(2, 4, 0, 0, 10, 20, 1, 0, 10, 0.1));
         Assert.Equal((2.0, 4.0), LivePlot.MovedWindow(2, 4, 0, 100, 10, 20, double.NaN, 0, 10, 0.1));
         Assert.Equal((2.0, 4.0), LivePlot.MovedWindow(2, 4, 0, 100, 10, 20, 0, 0, 10, 0.1));
+    }
+
+    /// <summary>
+    /// Review of PR #1250: the trace moves on during the 400 ms of a long press. The cursor must be
+    /// on the sample that was under the finger when it went down, not on a later one.
+    /// </summary>
+    [Fact]
+    public void A_long_press_shows_the_sample_under_the_finger_when_it_went_down()
+    {
+        var hold = new FakeHold();
+        var series = new ChannelSeries("AI0", 0xFF00FF00, 1000);
+        for (var i = 0; i < 1000; i++) { series.Append(Math.Sin(i / 50.0), i * 0.01); }
+        var plot = new LivePlot { Series = [series], PointPeriod = 0.01, ScheduleHold = hold.Schedule };
+        plot.CopySeries(plot.Series!);
+        // 0 to 9.99 s on 999 px: 1 px is 10 ms.
+        plot.SetTraceArea(0, 999);
+        var finger = Touch();
+
+        Press(plot, finger, 500);
+        // 40 samples come during the wait, and a render copies them: the buffer is now 0.4 to 10.39 s.
+        for (var i = 1000; i < 1040; i++) { series.Append(Math.Sin(i / 50.0), i * 0.01); }
+        plot.CopySeries(plot.Series!);
+        hold.Elapse();
+
+        Assert.Equal(5.0, plot.CursorTime, 9);
+        AssertWindow((0, 9.99), plot.FrozenWindow);
+    }
+
+    /// <summary>
+    /// Review of PR #1250: a frame that arrived out of order (#1029) puts an older time after a newer
+    /// one. A search that takes the times as sorted gave 20 ms for a touch on the sample at 30 ms.
+    /// </summary>
+    [Fact]
+    public void The_cursor_finds_a_sample_in_times_out_of_order()
+    {
+        var hold = new FakeHold();
+        var series = new ChannelSeries("AI0", 0xFF00FF00, 100);
+        foreach (var time in new[] { 0, 0.03, 0.01, 0.02, 0.04 }) { series.Append(time * 10, time); }
+        var plot = new LivePlot { Series = [series], PointPeriod = 0.01, ScheduleHold = hold.Schedule };
+        plot.CopySeries(plot.Series!);
+        plot.SetTraceArea(0, 1000);
+        var finger = Touch();
+
+        // 0 to 0.04 s on 1000 px: 750 px is 30 ms.
+        Press(plot, finger, 750);
+        hold.Elapse();
+
+        Assert.Equal(0.03, plot.CursorTime, 9);
+        Assert.Equal(1, plot.CursorIndex(0));
+    }
+
+    [Fact]
+    public void Times_out_of_order_are_searched_one_by_one_and_drawn_whole()
+    {
+        double[] times = [0, 0.03, 0.01, 0.02, 0.04];
+
+        Assert.False(LivePlot.InOrder(times, times.Length));
+        Assert.True(LivePlot.InOrder([0, 0.01, 0.01, 0.02], 4));
+        Assert.Equal(1, LivePlot.NearestIndex(times, times.Length, 0.03, inOrder: false));
+        Assert.Equal(2, LivePlot.NearestIndex(times, times.Length, 0.011, inOrder: false));
+        // A run that goes back into the window can be anywhere, so every sample is drawn.
+        Assert.Equal((0, 5), LivePlot.VisibleRange(times, times.Length, 0.025, 0.035, inOrder: false));
+    }
+
+    /// <summary>
+    /// Review of PR #1250: a frozen window can end inside a block of 16 samples. The block's summary
+    /// took in a peak after the end, and the line to it crossed the edge of the window.
+    /// </summary>
+    [Fact]
+    public void A_window_that_ends_inside_a_block_keeps_no_sample_after_it()
+    {
+        var series = new ChannelSeries("AI0", 0xFF00FF00, 100);
+        for (var i = 0; i < 64; i++) { series.Append(i == 40 ? 5.0 : 0.1 * (i % 3), i * 0.001); }
+        var values = new double[series.Capacity];
+        var times = new double[series.Capacity];
+        var blocks = new ChannelSeries.Block[series.BlockCapacity];
+        series.CopyTo(values, times, blocks, out var firstBlockStart);
+        const int end = 35;   // inside the block of samples 32 to 47
+        var kept = new int[64];
+        var starts = new bool[64];
+        var expected = new int[64];
+
+        // 1 px a second: every sample is in one 2 px column.
+        var n = LivePlot.DecimateRuns(values, times, times, end, double.PositiveInfinity, 0, 0, 1, kept, starts,
+            blocks, firstBlockStart);
+        var m = LivePlot.DecimateRuns(values, times, times, end, double.PositiveInfinity, 0, 0, 1, expected,
+            new bool[64]);
+
+        Assert.All(kept.Take(n), i => Assert.True(i < end, $"sample {i} is after the end {end}"));
+        Assert.Equal(expected.Take(m), kept.Take(n));
+    }
+
+    /// <summary>
+    /// Review of PR #1250: the cursor read each sample with the unit of the newest one. After the
+    /// scaling was turned off, a scaled value at the cursor read as volts.
+    /// </summary>
+    [Fact]
+    public void The_cursor_reads_each_sample_with_its_own_unit()
+    {
+        var hold = new FakeHold();
+        var series = new ChannelSeries("AI0", 0xFF00FF00, 2000);
+        // Scaled to 5 s, then the scaling is off.
+        for (var i = 0; i <= 1000; i++) { series.Append(1.5, i * 0.01, isScaled: i < 500); }
+        var plot = new LivePlot { Series = [series], PointPeriod = 0.01, ScheduleHold = hold.Schedule };
+        plot.CopySeries(plot.Series!);
+        plot.SetTraceArea(0, Width);
+        Assert.EndsWith(" V", plot.LegendReading(0));
+
+        var finger = Touch();
+        Press(plot, finger, 200);
+        hold.Elapse();
+        Assert.Equal(2.0, plot.CursorTime, 9);
+        Assert.DoesNotContain("V", plot.LegendReading(0));
+
+        Move(plot, finger, 800);
+        Assert.EndsWith(" V", plot.LegendReading(0));
+    }
+
+    /// <summary>
+    /// Review of PR #1250: a channel with no sample at the cursor's time (a scale expression can drop
+    /// its samples while the others go on) read an older value. It reads "—" now, with no dot.
+    /// </summary>
+    [Fact]
+    public void A_channel_with_no_sample_at_the_cursor_reads_a_dash()
+    {
+        var hold = new FakeHold();
+        var full = new ChannelSeries("AI0", 0xFF00FF00, 2000);
+        var gap = new ChannelSeries("AI1", 0xFFFF0000, 2000);
+        for (var i = 0; i <= 1000; i++)
+        {
+            full.Append(1.0, i * 0.01);
+            if (i < 400 || i >= 600) { gap.Append(2.0, i * 0.01); }
+        }
+        var plot = new LivePlot { Series = [full, gap], PointPeriod = 0.01, ScheduleHold = hold.Schedule };
+        plot.CopySeries(plot.Series!);
+        plot.SetTraceArea(0, Width);
+        var finger = Touch();
+
+        Press(plot, finger, 500);
+        hold.Elapse();
+
+        Assert.Equal(5.0, plot.CursorTime, 9);
+        Assert.Equal(500, plot.CursorIndex(0));
+        Assert.Equal(-1, plot.CursorIndex(1));
+        Assert.Equal(" —", plot.LegendReading(1));
+        // Outside the gap the channel reads its value.
+        Move(plot, finger, 700);
+        Assert.True(plot.CursorIndex(1) >= 0);
     }
 
     /// <summary>

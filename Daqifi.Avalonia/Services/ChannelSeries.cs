@@ -35,6 +35,8 @@ public sealed class ChannelSeries
         public double MaxStep;
         public bool HasNonFinite;
         public bool HasBackwardStep;
+        /// <summary>A sample of the block is a scaled value: the live plot's cursor gives it no "V" (#1230).</summary>
+        public bool HasScaled;
     }
 
     private readonly double[] _buffer;
@@ -109,6 +111,7 @@ public sealed class ChannelSeries
                 block.MaxStep = step;
             }
             if (step < 0) { block.HasBackwardStep = true; }
+            if (isScaled) { block.HasScaled = true; }
             if (!double.IsFinite(value))
             {
                 block.HasNonFinite = true;
