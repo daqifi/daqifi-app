@@ -43,10 +43,22 @@ public partial class DaqifiViewModel
     /// </summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanOpenRecordingOutcome))]
+    [NotifyCanExecuteChangedFor(nameof(OpenRecordingOutcomeCommand))]
     private LoggingSession? _recordingOutcomeSession;
 
     /// <summary>True when the notice shows its OPEN button.</summary>
     public bool CanOpenRecordingOutcome => RecordingOutcomeSession is not null;
+
+    /// <summary>
+    /// True while the Logged Data pane shows its ON THIS COMPUTER tab, false while it shows the
+    /// DAQiFi SD CARD tab. Two-way with the tab's radio button, so OPEN can select the tab that
+    /// lists the recording, also when the pane is not attached yet (review of PR #1244).
+    /// </summary>
+    [ObservableProperty]
+    private bool _isComputerLogsTabSelected = true;
+
+    /// <summary>OPEN is disabled while Logged Data loads or deletes (review of PR #1244).</summary>
+    partial void OnIsLoggedDataBusyChanged(bool value) => OpenRecordingOutcomeCommand.NotifyCanExecuteChanged();
 
     /// <summary>
     /// Counts the notices, so a save confirmed after the user closed the notice, or after the next
@@ -143,13 +155,25 @@ public partial class DaqifiViewModel
     }
 
     /// <summary>
-    /// The notice's OPEN button: shows Logged Data with the saved session selected and on the plot.
+    /// The notice's OPEN button: shows Logged Data, on its ON THIS COMPUTER tab, with the saved
+    /// session selected and on the plot.
     /// </summary>
-    [RelayCommand]
+    /// <remarks>
+    /// Disabled while Logged Data loads or deletes a session, as a click on a row is (the busy
+    /// overlay). Before, OPEN then closed the notice and loaded nothing, and the other session
+    /// stayed on the plot (review of PR #1244). The button comes back when the load ends.
+    /// </remarks>
+    [RelayCommand(CanExecute = nameof(CanRunOpenRecordingOutcome))]
     private void OpenRecordingOutcome()
     {
+        if (!CanRunOpenRecordingOutcome())
+        {
+            return;
+        }
+
         var session = RecordingOutcomeSession;
         DismissRecordingOutcome();
+        IsComputerLogsTabSelected = true;
         SelectedIndex = LoggedDataTabIndex;
 
         // Deleted in Logged Data since the notice showed: the tab is enough.
@@ -164,10 +188,8 @@ public partial class DaqifiViewModel
             ClearSessionSearch();
         }
 
-        // As a click on its row: not while another session loads.
-        if (!IsLoggedDataBusy)
-        {
-            DisplayLoggingSessionCommand.Execute(session);
-        }
+        DisplayLoggingSessionCommand.Execute(session);
     }
+
+    private bool CanRunOpenRecordingOutcome() => CanOpenRecordingOutcome && !IsLoggedDataBusy;
 }

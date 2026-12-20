@@ -2136,7 +2136,9 @@ internal static partial class AvaloniaCapture
     // save that is already done, so the text is the app's own. The run fails unless the notice
     // reads that text and the whole notice is on screen, with its OPEN and close buttons, at
     // 1440x900 and at the window's minimum size. (The desktop has no text scale: FontScale is the
-    // phone's.) It saves no screen: a new screen also needs the count in the workflow. It puts
+    // phone's.) Then OPEN, pressed after the user left Logged Data on its SD card tab, must show
+    // the ON THIS COMPUTER tab, and both tabs must still select by a click after it. It saves no
+    // screen: a new screen also needs the count in the workflow. It puts
     // the notice, the tab and the window size back as it found them.
     private static void CheckRecordingNoticeFits(Window? main)
     {
@@ -2173,18 +2175,59 @@ internal static partial class AvaloniaCapture
                     if (!whole) { cut.Add($"{id} at {width}x{height}"); }
                 }
             }
+
+            // OPEN from the SD card tab comes back to ON THIS COMPUTER, where the recording is
+            // (review of PR #1244), and the user can still switch tabs after it.
+            var tabs = new[] { "AppLogsTab", DeviceLogsTabId }
+                .Select(id => main.GetVisualDescendants().OfType<RadioButton>()
+                    .FirstOrDefault(r => AutomationProperties.GetAutomationId(r) == id))
+                .ToArray();
+            if (tabs[0] is not { } computer || tabs[1] is not { } sd)
+            {
+                cut.Add("AppLogsTab or DeviceLogsTab not found");
+            }
+            else
+            {
+                Set(vm, "SelectedIndex", 1);
+                Pump();
+                sd.IsChecked = true;
+                Pump();
+                Set(vm, "SelectedIndex", 0);
+                Pump();
+                vm.OpenRecordingOutcomeCommand.Execute(null);
+                Pump();
+                if (vm.SelectedIndex != 1 || computer.IsChecked != true || sd.IsChecked == true)
+                {
+                    cut.Add($"OPEN from the SD card tab: tab {vm.SelectedIndex}, computer {computer.IsChecked}, SD card {sd.IsChecked}");
+                }
+
+                sd.IsChecked = true;
+                Pump();
+                if (vm.IsComputerLogsTabSelected || computer.IsChecked == true)
+                {
+                    cut.Add("the SD card tab does not select after OPEN");
+                }
+
+                computer.IsChecked = true;
+                Pump();
+                if (!vm.IsComputerLogsTabSelected || sd.IsChecked == true)
+                {
+                    cut.Add("the computer tab does not select after OPEN");
+                }
+            }
         }
         finally
         {
             vm.DismissRecordingOutcomeCommand.Execute(null);
+            Set(vm, "SelectedIndex", 0);
             Resize(main, DesktopSize.Width, DesktopSize.Height);
             Pump();
         }
 
         if (cut.Count > 0) { _failed = true; }
         Console.WriteLine(cut.Count == 0
-            ? $"[OK]   {name}: the whole notice, OPEN and close at {DesktopSize.Width}x{DesktopSize.Height} and {minimum.Width}x{minimum.Height}"
-            : $"[FAIL] {name}: cut or missing: {string.Join(", ", cut)}");
+            ? $"[OK]   {name}: the whole notice, OPEN and close at {DesktopSize.Width}x{DesktopSize.Height} and {minimum.Width}x{minimum.Height}; OPEN from the SD card tab shows ON THIS COMPUTER"
+            : $"[FAIL] {name}: {string.Join(", ", cut)}");
     }
 
     // LoggedDataPanePrototype.axaml's DEVICE LOGS pivot.

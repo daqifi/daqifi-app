@@ -152,6 +152,59 @@ public sealed class RecordingOutcomeNoticeTests : IDisposable
         Assert.False(_viewModel.HasRecordingOutcome);
     }
 
+    /// <summary>
+    /// Review of PR #1244: the user left Logged Data on its SD card tab. OPEN shows ON THIS
+    /// COMPUTER, which lists the recording.
+    /// </summary>
+    [Fact]
+    public void Open_shows_the_computer_tab_after_the_sd_card_tab()
+    {
+        _viewModel.IsComputerLogsTabSelected = false;
+        _viewModel.ShowRecordingOutcome(_session, Task.FromResult<long?>(12));
+
+        _viewModel.OpenRecordingOutcomeCommand.Execute(null);
+
+        Assert.True(_viewModel.IsComputerLogsTabSelected);
+        Assert.Equal(DaqifiViewModel.LoggedDataTabIndex, _viewModel.SelectedIndex);
+    }
+
+    /// <summary>
+    /// Review of PR #1244: while Logged Data loads another session, OPEN is disabled and keeps the
+    /// notice. Before, it closed the notice and loaded nothing. It is enabled again after the load.
+    /// </summary>
+    [Fact]
+    public void Open_is_disabled_while_logged_data_is_busy_and_keeps_the_notice()
+    {
+        LoggingManager.Instance.LoggingSessions.Add(_session);
+        _viewModel.SelectedIndex = DaqifiViewModel.LiveGraphTabIndex;
+        _viewModel.ShowRecordingOutcome(_session, Task.FromResult<long?>(12));
+        var changes = 0;
+        _viewModel.OpenRecordingOutcomeCommand.CanExecuteChanged += (_, _) => changes++;
+
+        _viewModel.IsLoggedDataBusy = true;
+
+        Assert.False(_viewModel.OpenRecordingOutcomeCommand.CanExecute(null));
+        _viewModel.OpenRecordingOutcomeCommand.Execute(null);
+        Assert.True(_viewModel.HasRecordingOutcome);
+        Assert.Equal(DaqifiViewModel.LiveGraphTabIndex, _viewModel.SelectedIndex);
+        Assert.NotSame(_session, _viewModel.SelectedLoggingSession);
+
+        _viewModel.IsLoggedDataBusy = false;
+
+        Assert.Equal(2, changes);
+        Assert.True(_viewModel.OpenRecordingOutcomeCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public void Open_is_disabled_while_the_notice_saves_or_after_no_samples()
+    {
+        _viewModel.ShowRecordingOutcome(_session, new TaskCompletionSource<long?>().Task);
+        Assert.False(_viewModel.OpenRecordingOutcomeCommand.CanExecute(null));
+
+        _viewModel.ShowRecordingOutcome(_session, null);
+        Assert.False(_viewModel.OpenRecordingOutcomeCommand.CanExecute(null));
+    }
+
     [Fact]
     public void Open_after_the_session_was_deleted_only_shows_logged_data()
     {
