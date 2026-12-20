@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
+using System.Text;
 
 namespace Daqifi.Avalonia.Tests.Device;
 
@@ -12,9 +13,15 @@ internal sealed class SilentLoopbackBoard : IDisposable
 {
     private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
     private readonly CancellationTokenSource _stop = new();
+    private readonly byte[]? _identityReply;
 
-    public SilentLoopbackBoard()
+    /// <param name="identityReply">
+    /// When set, the board answers each <c>*IDN?</c> with this line and sends nothing else: a board
+    /// that answers text but sends no status, so it is not silent.
+    /// </param>
+    public SilentLoopbackBoard(string? identityReply = null)
     {
+        _identityReply = identityReply is null ? null : Encoding.ASCII.GetBytes(identityReply + "\r\n");
         _listener.Start();
         Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
         _ = Task.Run(AcceptLoopAsync);
@@ -29,7 +36,7 @@ internal sealed class SilentLoopbackBoard : IDisposable
             while (true)
             {
                 var client = await _listener.AcceptTcpClientAsync(_stop.Token);
-                _ = Task.Run(() => DrainAsync(client));
+                _ = Task.Run(() => ServeAsync(client));
             }
         }
         catch (OperationCanceledException) { }
@@ -37,14 +44,36 @@ internal sealed class SilentLoopbackBoard : IDisposable
         catch (SocketException) { }
     }
 
-    private async Task DrainAsync(TcpClient client)
+    private async Task ServeAsync(TcpClient client)
     {
         using (client)
         {
+            var stream = client.GetStream();
             var buffer = new byte[1024];
+            var line = new StringBuilder();
             try
             {
-                while (await client.GetStream().ReadAsync(buffer, _stop.Token) > 0) { }
+                int read;
+                while ((read = await stream.ReadAsync(buffer, _stop.Token)) > 0)
+                {
+                    if (_identityReply is null) { continue; }
+
+                    for (var i = 0; i < read; i++)
+                    {
+                        if (buffer[i] != (byte)'\n')
+                        {
+                            line.Append((char)buffer[i]);
+                            continue;
+                        }
+
+                        if (line.ToString().Trim() == "*IDN?")
+                        {
+                            await stream.WriteAsync(_identityReply, _stop.Token);
+                        }
+
+                        line.Clear();
+                    }
+                }
             }
             catch (OperationCanceledException) { }
             catch (IOException) { }

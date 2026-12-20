@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
+using ChannelPopulationTimeoutException = Daqifi.Core.Device.ChannelPopulationTimeoutException;
 using Daqifi.Desktop.Device.WiFiDevice;
 using Xunit;
 
@@ -23,6 +24,29 @@ public sealed class WifiNoAnswerTests
         Assert.True(device.LastConnectOpenedLink);
         Assert.IsAssignableFrom<TimeoutException>(device.LastConnectError);
         Assert.True(WifiNoAnswer.IsConnectFailure(device));
+    }
+
+    /// <summary>
+    /// A board that answers <c>*IDN?</c> but sends no status is not silent, and nor is one that
+    /// sends lines that cannot be read. Core says so in its timeout, and switching the board off
+    /// and on is not the step for them.
+    /// </summary>
+    [Theory]
+    [InlineData("DAQiFi,Nyquist1,0,3.9.1", true)]
+    [InlineData("\u0001\u0002\u0003", false)]
+    public async Task A_board_that_sends_something_but_no_status_is_not_a_board_that_did_not_answer(
+        string identityReply, bool readable)
+    {
+        using var board = new SilentLoopbackBoard(identityReply);
+        var device = new DaqifiStreamingDevice(IPAddress.Loopback, board.Port, "Talking board");
+
+        Assert.False(await Task.Run(device.Connect));
+
+        Assert.True(device.LastConnectOpenedLink);
+        var timeout = Assert.IsType<ChannelPopulationTimeoutException>(device.LastConnectError);
+        Assert.Equal(readable, timeout.IsDeviceResponding);
+        Assert.Equal(readable ? 0 : 1, timeout.UnreadableResponseLines);
+        Assert.False(WifiNoAnswer.IsConnectFailure(device));
     }
 
     [Fact]
