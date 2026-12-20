@@ -42,11 +42,11 @@
         <!-- Before Upload -->
         <Grid IsVisible="{Binding !IsUploadComplete}" RowDefinitions="Auto,Auto,*,Auto">
 
-            <HeaderedContentControl Grid.Row="0" Header="Bootloader Version" Theme="{StaticResource DarkGroupBox}" Margin="10,10,10,12">
+            <HeaderedContentControl Grid.Row="0" Header="Bootloader version" Theme="{StaticResource DarkGroupBox}" Margin="10,10,10,12">
                 <TextBlock Text="{Binding Version}" Foreground="{StaticResource TextPrimary}"/>
             </HeaderedContentControl>
 
-            <HeaderedContentControl Grid.Row="1" Header="Update Firmware" Theme="{StaticResource DarkGroupBox}" Margin="10,0,10,12">
+            <HeaderedContentControl Grid.Row="1" Header="Update firmware" Theme="{StaticResource DarkGroupBox}" Margin="10,0,10,12">
                 <StackPanel>
                     <!-- Latest DAQiFi firmware (default path): no need to locate a .hex file. -->
                     <TextBlock Text="DAQiFi Firmware" Foreground="{StaticResource TextSecondary}" FontSize="11" Margin="2,0,2,4"/>
@@ -123,7 +123,7 @@
                            Foreground="{StaticResource StatusAmber}"/>
                 <Button Grid.Row="5"
                         AutomationProperties.AutomationId="FirmwareCancelUpload"
-                        Content="Cancel Upload"
+                        Content="Cancel upload"
                         Width="130" Height="30"
                         HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,16,0,0"
                         Theme="{StaticResource DarkSecondaryButton}"
