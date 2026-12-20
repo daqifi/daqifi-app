@@ -2491,7 +2491,7 @@ internal static partial class AvaloniaCapture
                 return new FirmwareDialog { DataContext = vm };
             },
             Inspect = w => RequireRenderedText(
-                w, "dialog-firmware-uploading", "FirmwareCancelUpload", "Cancel Upload"),
+                w, "dialog-firmware-uploading", "FirmwareCancelUpload", "Cancel upload"),
         };
 
         // The same dialog after the user tried to close it mid-upload (issue #539). A close used to
