@@ -697,18 +697,25 @@ public sealed class ParkedChannelChangeTests
         device.AddChannel(device.AddAnalogInput(0, "AI0"));
         device.SwitchMode(DeviceMode.LogToDevice);
 
+        var limit = AbstractStreamingDevice.CapabilityRefreshTimeout;
         var releaseTheDevice = await HoldTheDeviceAsync(device);
         try
         {
+            // The start blocks its thread, as it blocks the UI thread in the app, so give it a
+            // thread of its own, not a pool thread (#1251). The start queues its waits from that
+            // thread, and a pool thread queues them to its own local queue, where a busy pool can
+            // leave them behind the blocked thread.
             var waited = System.Diagnostics.Stopwatch.StartNew();
-            var refusal = await Assert.ThrowsAsync<DeviceBusyException>(() => Task.Run(device.StartSdCardLogging));
+            var refusal = await Assert.ThrowsAsync<DeviceBusyException>(() => Task.Factory.StartNew(
+                device.StartSdCardLogging, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default));
             waited.Stop();
 
             Assert.NotNull(refusal);
-            Assert.InRange(
-                waited.Elapsed,
-                AbstractStreamingDevice.CapabilityRefreshTimeout - TimeSpan.FromMilliseconds(100),
-                AbstractStreamingDevice.CapabilityRefreshTimeout + TimeSpan.FromSeconds(1.5));
+
+            // One limit, not two. A busy runner only adds time: it measured 6.7 s for one limit
+            // (#1251). A start that waits out the limit two times cannot be refused before two
+            // limits, 10 s. So the upper bound is just below two limits, not just above one.
+            Assert.InRange(waited.Elapsed, limit - TimeSpan.FromMilliseconds(100), (2 * limit) - TimeSpan.FromSeconds(1));
         }
         finally
         {
