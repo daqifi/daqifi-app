@@ -483,7 +483,7 @@
                                                    VerticalAlignment="Center"
                                                    Margin="0,1,5,0"/>
                                         <TextBlock Text="{Binding DbLogger.CurrentSession.DurationDisplay}"
-                                                   FontFamily="Consolas"
+                                                   FontFamily="{DynamicResource MonoFontFamily}"
                                                    FontSize="11"
                                                    FontWeight="SemiBold"
                                                    Foreground="{DynamicResource TextSecondary}"
