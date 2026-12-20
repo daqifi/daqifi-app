@@ -121,6 +121,39 @@ public sealed class OpenImportedSessionTests
         Assert.Equal(LoggedSessionsMobileViewModel.ImportedSessionGone, appLogs.StatusMessage);
     }
 
+    /// <summary>
+    /// The phone viewer covers the list row and its rate chip, so its header shows the rate beside
+    /// the name (review of PR #1229), and only when the rate is known.
+    /// </summary>
+    [Fact]
+    public void The_phone_viewer_header_shows_the_rate_when_it_is_known()
+    {
+        var root = System.Xml.Linq.XDocument.Parse(
+            BindingFacts.Source("Daqifi.Avalonia/Views/Mobile/LoggedSessionsMobileView.axaml")).Root!;
+        var header = root.Descendants().Single(e => e.Attribute(System.Xml.Linq.XName.Get("Name", "http://schemas.microsoft.com/winfx/2006/xaml"))?.Value == "ViewerHeader");
+        var rate = header.Descendants().Single(e => e.Attribute("AutomationProperties.AutomationId")?.Value == "ViewerRate");
+
+        Assert.Equal("{Binding HasViewerRate}", rate.Attribute("IsVisible")?.Value);
+        Assert.Contains(rate.Descendants(), e => e.Attribute("Text")?.Value == "{Binding ViewerRate}");
+    }
+
+    [Fact]
+    public async Task The_phone_viewer_has_no_rate_for_a_session_with_none()
+    {
+        var appLogs = await LoadedAppLogs(() => []);
+        var known = new LoggingSession(7, "SD Import - log_20261217_185744");
+        known.DeviceMetadata.Add(new SessionDeviceMetadata { DeviceSerialNo = "777", SamplingFrequencyHz = 500 });
+        var unknown = new LoggingSession(8, "SD Import - irregular");
+        unknown.DeviceMetadata.Add(new SessionDeviceMetadata { DeviceSerialNo = "777", SamplingFrequencyHz = 0 });
+
+        appLogs.ViewerRate = known.FrequencyDisplay;
+        Assert.True(appLogs.HasViewerRate);
+        Assert.Equal("500 Hz", appLogs.ViewerRate);
+
+        appLogs.ViewerRate = unknown.FrequencyDisplay;
+        Assert.False(appLogs.HasViewerRate);
+    }
+
     private static async Task<LoggedSessionsMobileViewModel> LoadedAppLogs(Func<IReadOnlyList<LoggingSession>> snapshot)
     {
         var appLogs = new LoggedSessionsMobileViewModel(snapshot, action => { action(); return Task.CompletedTask; });

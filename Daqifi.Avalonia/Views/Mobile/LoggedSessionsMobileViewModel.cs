@@ -184,6 +184,17 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     [ObservableProperty]
     private string _viewerTitle = string.Empty;
 
+    /// <summary>
+    /// The viewed session's sample rate, shown beside its name (review of PR #1229): the viewer
+    /// covers the list row that shows it. Empty when the rate is not known.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasViewerRate))]
+    private string _viewerRate = string.Empty;
+
+    /// <summary>True when the viewed session's rate is known.</summary>
+    public bool HasViewerRate => !string.IsNullOrEmpty(ViewerRate);
+
     /// <summary>Viewer status line (loading / empty / error); empty once the plot is shown.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ViewerHasStatus))]
@@ -634,6 +645,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         // Open immediately with a loading state; the DB read + plot build run off-thread below.
         _viewedSessionId = session.ID;
         ViewerTitle = session.Name;
+        ViewerRate = session.FrequencyDisplay;
         ViewerChannels.Clear();
         SessionPlotModel = null;
         ViewerStatus = "Loading…";

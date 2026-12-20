@@ -896,14 +896,16 @@ internal static partial class AvaloniaCapture
         var plot = list.FindControl<OxyPlot.Avalonia.PlotView>("SessionPlot");
         var header = list.FindControl<Grid>("ViewerHeader");
         var title = header?.GetVisualDescendants().OfType<TextBlock>().FirstOrDefault(t => t.Classes.Contains("viewerTitle"));
+        // The rate chip beside the title (review of PR #1229).
+        var rate = header?.GetVisualDescendants().OfType<Border>().FirstOrDefault(b => AutomationProperties.GetAutomationId(b) == "ViewerRate");
         var legend = list.FindControl<ScrollViewer>("ViewerLegend");
         var topBar = mobile.FindControl<Border>("TopBar");
         var slot = mobile.FindControl<Panel>("ContentSlot");
         var rail = mobile.FindControl<Border>("SideNav");
-        if (plot is null || header is null || title is null || legend is null || topBar is null || slot is null || rail is null)
+        if (plot is null || header is null || title is null || rate is null || legend is null || topBar is null || slot is null || rail is null)
         {
             _failed = true;
-            Console.WriteLine($"[FAIL] {name}: no SessionPlot, ViewerHeader, viewer title, ViewerLegend, TopBar, ContentSlot or SideNav");
+            Console.WriteLine($"[FAIL] {name}: no SessionPlot, ViewerHeader, viewer title, ViewerRate, ViewerLegend, TopBar, ContentSlot or SideNav");
             return;
         }
 
@@ -914,6 +916,7 @@ internal static partial class AvaloniaCapture
             .SetValue(Visual.IsVisibleProperty, true, global::Avalonia.Data.BindingPriority.Animation);
         var results = new List<string>();
         var ok = true;
+        vm.ViewerRate = "500 Hz";
         foreach (var text in new[] { "Session 2", "SD Import - log_20261217_103122.bin" })
         {
             vm.ViewerTitle = text;
@@ -944,20 +947,27 @@ internal static partial class AvaloniaCapture
                 var chipsFit = legend.Extent.Width <= legend.Viewport.Width + 0.5;
                 // The view rounds the layout to whole pixels, so the plot may be up to 1 dp short of 60%.
                 var plotFits = plot.Bounds.Width + 1 >= MinimumLandscapeSessionPlotWidthShare * list.Bounds.Width;
-                var fits = plotFits && lines == 1 && targets && chipsFit;
+                // The rate is whole and left of the buttons: a long name is cut instead.
+                // DesiredSize holds the margin, Bounds does not.
+                var rateFits = rate.IsEffectivelyVisible
+                               && rate.Bounds.Width + rate.Margin.Left + rate.Margin.Right + 0.5 >= rate.DesiredSize.Width
+                               && rate.TranslatePoint(new Point(rate.Bounds.Width, 0), header) is { } rateEnd
+                               && buttons.All(b => b.TranslatePoint(default, header) is { } at && rateEnd.X <= at.X + 0.5);
+                var fits = plotFits && lines == 1 && targets && chipsFit && rateFits;
                 ok &= fits;
                 (topBar.Padding, rail.Padding, slot.Margin) = (topPadding, railPadding, slotMargin);
                 results.Add($"{width}x{height}{(bars ? $" with insets {safe}" : "")} \"{text}\": plot {share:P0}, title {lines} line(s), " +
                             $"buttons {string.Join("/", buttons.Select(b => $"{b.Bounds.Width:0}x{b.Bounds.Height:0}"))}, " +
-                            $"chips {legend.Extent.Width:0} in {legend.Viewport.Width:0}");
+                            $"chips {legend.Extent.Width:0} in {legend.Viewport.Width:0}, rate {(rateFits ? "whole" : "CUT")}");
             }
         }
 
         vm.ViewerTitle = "Session 2";
+        vm.ViewerRate = string.Empty;
         if (!ok) { _failed = true; }
         Console.WriteLine($"[{(ok ? "OK" : "FAIL")}]{(ok ? "  " : "")} {name}: {string.Join("; ", results)} " +
                           $"(expected a plot of at least {MinimumLandscapeSessionPlotWidthShare:P0} of the width, " +
-                          "a one-line title, 3 buttons of 44 x 44 or more, every chip in view)");
+                          "a one-line title, 3 buttons of 44 x 44 or more, every chip in view, the whole rate left of the buttons)");
     }
 
     // ---- Mobile: the Logged Data session plot gets most of a landscape screen (#1021) ----
