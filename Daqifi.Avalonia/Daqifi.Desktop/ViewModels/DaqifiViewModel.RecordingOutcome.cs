@@ -1,0 +1,173 @@
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Daqifi.Desktop.Logger;
+using Daqifi.Desktop.Models;
+
+// Downstream-only (#1224): no upstream counterpart, so no @port markers.
+
+namespace Daqifi.Desktop.ViewModels;
+
+/// <summary>
+/// The Live Graph's notice after a recording ends (#1224): what was saved, and a button that opens
+/// it in Logged Data. Downstream-only: upstream said nothing after a recording.
+/// </summary>
+/// <remarks>
+/// The phone says the same in its recording banner (<c>MobileShellViewModel.ShowRecordingResult</c>),
+/// with the same rules: "saving" until the sample count is read back from the database, then the
+/// count; a warning when the save is not confirmed; and a sentence when no sample arrived. Like the
+/// phone's banner (#1133), it stays until the user closes it, opens the session, or starts the
+/// next run. A stopped live preview records nothing, so it shows no notice.
+/// </remarks>
+public partial class DaqifiViewModel
+{
+    /// <summary>The notice when a recording stopped before its first sample.</summary>
+    internal const string NoSamplesRecordedNotice = "No samples arrived, so no session was saved.";
+
+    /// <summary>The notice's text, or empty when no notice shows.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasRecordingOutcome))]
+    private string _recordingOutcome = string.Empty;
+
+    /// <summary>True while the notice shows.</summary>
+    public bool HasRecordingOutcome => RecordingOutcome.Length > 0;
+
+    /// <summary>
+    /// The notice's amber state: the recording ended and nothing is confirmed saved.
+    /// </summary>
+    [ObservableProperty]
+    private bool _isRecordingOutcomeWarning;
+
+    /// <summary>
+    /// The session that the notice's OPEN button opens in Logged Data, or null when there is none
+    /// to open (still saving, or nothing was saved).
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanOpenRecordingOutcome))]
+    private LoggingSession? _recordingOutcomeSession;
+
+    /// <summary>True when the notice shows its OPEN button.</summary>
+    public bool CanOpenRecordingOutcome => RecordingOutcomeSession is not null;
+
+    /// <summary>
+    /// Counts the notices, so a save confirmed after the user closed the notice, or after the next
+    /// run started, does not bring an old notice back.
+    /// </summary>
+    private int _recordingOutcomeGeneration;
+
+    /// <summary>A recording that a stop is about to close, read before the stop.</summary>
+    /// <param name="Session">The session the recording writes to.</param>
+    /// <param name="SaveBefore">
+    /// <see cref="LoggingManager.LastSessionSave"/> before the stop. The stop replaces it only when
+    /// the session had samples, so an unchanged task after the stop means nothing was saved.
+    /// </param>
+    private sealed record ClosingRecording(LoggingSession Session, Task<long?> SaveBefore);
+
+    /// <summary>
+    /// The recording that the stop which follows closes, or null when no stream session records
+    /// (a preview, an SD-card run, or no run). Call it before the stop.
+    /// </summary>
+    private static ClosingRecording? RecordingAboutToClose()
+    {
+        var manager = LoggingManager.Instance;
+        return manager.IsRecording && manager.CurrentMode == LoggingMode.Stream && manager.Session is { } session
+            ? new ClosingRecording(session, manager.LastSessionSave)
+            : null;
+    }
+
+    /// <summary>Shows the notice for a recording that the stop just closed.</summary>
+    private void ReportClosedRecording(ClosingRecording? closed)
+    {
+        if (closed is null)
+        {
+            return;
+        }
+
+        var save = LoggingManager.Instance.LastSessionSave;
+        ShowRecordingOutcome(closed.Session, ReferenceEquals(save, closed.SaveBefore) ? null : save);
+    }
+
+    /// <summary>
+    /// Shows the notice for a closed recording: "saving" until <paramref name="save"/> completes,
+    /// then the committed sample count, or a warning when the count is not confirmed. A null
+    /// <paramref name="save"/> means the session had no samples and was deleted. Internal so that a
+    /// test can give a save that is still pending, or one that fails.
+    /// </summary>
+    internal void ShowRecordingOutcome(LoggingSession session, Task<long?>? save)
+    {
+        var generation = ++_recordingOutcomeGeneration;
+        if (save is null)
+        {
+            SetRecordingOutcome(NoSamplesRecordedNotice, warning: true, session: null);
+            return;
+        }
+
+        SetRecordingOutcome($"Saving {session.Name}…", warning: false, session: null);
+        _ = FollowRecordingSaveAsync(save, count =>
+        {
+            if (generation != _recordingOutcomeGeneration)
+            {
+                return;
+            }
+
+            if (count is { } samples)
+            {
+                SetRecordingOutcome($"{session.Name} saved: {samples:N0} samples.", warning: false, session);
+            }
+            else
+            {
+                // The session is listed all the same; the count is repaired at the next start.
+                SetRecordingOutcome(
+                    $"{session.Name} could not be confirmed as saved. To check it, open it in Logged Data.",
+                    warning: true,
+                    session);
+            }
+        });
+    }
+
+    private void SetRecordingOutcome(string text, bool warning, LoggingSession? session)
+    {
+        RecordingOutcomeSession = session;
+        IsRecordingOutcomeWarning = warning;
+        RecordingOutcome = text;
+        _appLogger.Information($"Recording notice: {text}");
+    }
+
+    /// <summary>The notice's close button; also called when the next run starts.</summary>
+    [RelayCommand]
+    private void DismissRecordingOutcome()
+    {
+        _recordingOutcomeGeneration++;
+        RecordingOutcomeSession = null;
+        IsRecordingOutcomeWarning = false;
+        RecordingOutcome = string.Empty;
+    }
+
+    /// <summary>
+    /// The notice's OPEN button: shows Logged Data with the saved session selected and on the plot.
+    /// </summary>
+    [RelayCommand]
+    private void OpenRecordingOutcome()
+    {
+        var session = RecordingOutcomeSession;
+        DismissRecordingOutcome();
+        SelectedIndex = LoggedDataTabIndex;
+
+        // Deleted in Logged Data since the notice showed: the tab is enough.
+        if (session is null || !LoggingSessions.Contains(session))
+        {
+            return;
+        }
+
+        // A search that hides the session would leave it on the plot with no row selected.
+        if (_sessionSearchMatches is { } matches && !matches.Contains(session))
+        {
+            ClearSessionSearch();
+        }
+
+        // As a click on its row: not while another session loads.
+        if (!IsLoggedDataBusy)
+        {
+            DisplayLoggingSessionCommand.Execute(session);
+        }
+    }
+}

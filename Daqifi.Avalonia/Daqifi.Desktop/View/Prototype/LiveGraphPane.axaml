@@ -193,6 +193,18 @@
             <Setter Property="TextDecorations" Value="Strikethrough"/>
         </Style>
 
+        <!-- The recording notice's edge (#1224): green when saved, amber when nothing is
+             confirmed saved, neutral while it saves. -->
+        <Style Selector="Border#RecordingOutcomeNotice">
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderBright}"/>
+        </Style>
+        <Style Selector="Border#RecordingOutcomeNotice.saved">
+            <Setter Property="BorderBrush" Value="{DynamicResource StatusGreen}"/>
+        </Style>
+        <Style Selector="Border#RecordingOutcomeNotice.warning">
+            <Setter Property="BorderBrush" Value="{DynamicResource StatusAmber}"/>
+        </Style>
+
         <!-- A narrow header (#771): the session status chips move to their own row under the
              toolbar. In one row they need about 1000 px with the toolbar in its paused (widest)
              form, and below that they ran under the toolbar, so ELAPSED read "ELAP". -->
@@ -731,14 +743,17 @@
                     </StackPanel>
                 </StackPanel>
 
+                <!-- Notices over the top of the plot, one under the other. -->
+                <StackPanel HorizontalAlignment="Center"
+                            VerticalAlignment="Top"
+                            Margin="16,12"
+                            Spacing="8">
                 <!-- No data from a streaming device (#1152). Over the top of the plot: the trace
                      stays, because the "time ago" axis counts back from the newest sample and so a
                      stopped stream still fills the window. -->
                 <Border IsVisible="{Binding IsStreamStalled}"
                         IsHitTestVisible="False"
                         HorizontalAlignment="Center"
-                        VerticalAlignment="Top"
-                        Margin="16,12"
                         Padding="14,8"
                         MaxWidth="560"
                         CornerRadius="6"
@@ -758,6 +773,74 @@
                                    VerticalAlignment="Center"/>
                     </StackPanel>
                 </Border>
+
+                <!-- What a recording saved, after REC off (#1224), as the phone's recording banner
+                     says it. OPEN shows the session in Logged Data. It stays until the user closes
+                     it, opens the session, or starts the next run. -->
+                <Border x:Name="RecordingOutcomeNotice"
+                        IsVisible="{Binding HasRecordingOutcome}"
+                        Classes.warning="{Binding IsRecordingOutcomeWarning}"
+                        Classes.saved="{Binding CanOpenRecordingOutcome}"
+                        HorizontalAlignment="Center"
+                        Padding="14,6,6,6"
+                        MaxWidth="640"
+                        CornerRadius="6"
+                        Background="{DynamicResource SurfaceRaised}"
+                        BorderThickness="1">
+                    <Grid ColumnDefinitions="Auto,*,Auto,Auto">
+                        <!-- Saving, saved, or not confirmed / nothing saved. -->
+                        <Panel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,10,0">
+                            <i:Icon Value="mdi-content-save-outline" FontSize="16"
+                                    Foreground="{DynamicResource TextSecondary}">
+                                <i:Icon.IsVisible>
+                                    <MultiBinding Converter="{StaticResource BoolAndToVis}">
+                                        <Binding Path="!CanOpenRecordingOutcome"/>
+                                        <Binding Path="!IsRecordingOutcomeWarning"/>
+                                    </MultiBinding>
+                                </i:Icon.IsVisible>
+                            </i:Icon>
+                            <i:Icon Value="mdi-check-circle-outline" FontSize="16"
+                                    Foreground="{DynamicResource StatusGreen}">
+                                <i:Icon.IsVisible>
+                                    <MultiBinding Converter="{StaticResource BoolAndToVis}">
+                                        <Binding Path="CanOpenRecordingOutcome"/>
+                                        <Binding Path="!IsRecordingOutcomeWarning"/>
+                                    </MultiBinding>
+                                </i:Icon.IsVisible>
+                            </i:Icon>
+                            <i:Icon Value="mdi-alert-outline" FontSize="16"
+                                    Foreground="{DynamicResource StatusAmber}"
+                                    IsVisible="{Binding IsRecordingOutcomeWarning}"/>
+                        </Panel>
+                        <TextBlock Grid.Column="1"
+                                   Text="{Binding RecordingOutcome}"
+                                   AutomationProperties.AutomationId="RecordingOutcomeText"
+                                   Foreground="{DynamicResource TextPrimary}"
+                                   FontSize="{DynamicResource FontSizeCaption}"
+                                   TextWrapping="Wrap"
+                                   VerticalAlignment="Center"/>
+                        <Button Grid.Column="2"
+                                Theme="{StaticResource AccentPillButton}"
+                                AutomationProperties.AutomationId="OpenRecordingOutcomeButton"
+                                Content="OPEN IN LOGGED DATA"
+                                Padding="12,5"
+                                Margin="12,0,0,0"
+                                VerticalAlignment="Center"
+                                IsVisible="{Binding CanOpenRecordingOutcome}"
+                                Command="{Binding OpenRecordingOutcomeCommand}"/>
+                        <Button Grid.Column="3"
+                                Theme="{StaticResource PlotIconButton}"
+                                AutomationProperties.AutomationId="DismissRecordingOutcomeButton"
+                                AutomationProperties.Name="Close the recording notice"
+                                Margin="4,0,0,0"
+                                VerticalAlignment="Center"
+                                Command="{Binding DismissRecordingOutcomeCommand}">
+                            <i:Icon Value="mdi-close" FontSize="14"
+                                    Foreground="{DynamicResource TextSecondary}"/>
+                        </Button>
+                    </Grid>
+                </Border>
+                </StackPanel>
 
                 <!-- SD-card logging overlay: replaces the (necessarily empty)
                      plot when the device is recording to its own SD card. A bare
