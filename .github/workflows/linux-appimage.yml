@@ -331,16 +331,20 @@ jobs:
             return 1
           }
 
-          # wm_class_matches <name>: every window on the display that has a WM_CLASS has
-          # ("<wmclass>" "<wmclass>"), and there is at least one. GNOME 45 and later show the dock
-          # and Alt+Tab icon only from the desktop entry whose StartupWMClass is the window's
-          # class; with no match the user sees a gear (#1233). The app is the only X client here.
+          # wm_class_matches <name>: every window on the display that has a WM_CLASS has the
+          # class (the second field) <wmclass>, and there is at least one. GNOME 45 and later
+          # show the dock and Alt+Tab icon only from a matched desktop entry; with no match the
+          # user sees a gear (#1233). gnome-shell (shell-window-tracker.c) tries the instance
+          # (the first field), then the class, against StartupWMClass. Avalonia sets the instance
+          # to the process name, so the class is the field that must match. The app is the only
+          # X client here.
           wm_class_matches() {
-            local classes
-            classes=$(DISPLAY=:99 xwininfo -root -tree | grep -oE '\("[^"]*" "[^"]*"\)' | sort -u || true)
-            echo "$1: window classes: ${classes:-none}"
-            if [ -z "${classes}" ] || [ "${classes}" != "(\"${wmclass}\" \"${wmclass}\")" ]; then
-              echo "::error::$1: the window class is not (\"${wmclass}\" \"${wmclass}\"), the StartupWMClass of the packed entry, so GNOME shows no DAQiFi icon."
+            local pairs classes
+            pairs=$(DISPLAY=:99 xwininfo -root -tree | grep -oE '\("[^"]*" "[^"]*"\)' | sort -u || true)
+            echo "$1: window WM_CLASS (instance class): ${pairs:-none}"
+            classes=$(printf '%s\n' "${pairs}" | sed -nE 's/^\("[^"]*" "([^"]*)"\)$/\1/p' | sort -u)
+            if [ -z "${classes}" ] || [ "${classes}" != "${wmclass}" ]; then
+              echo "::error::$1: the window class is not ${wmclass}, the StartupWMClass of the packed entry, so GNOME shows no DAQiFi icon."
               return 1
             fi
           }
