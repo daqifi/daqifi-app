@@ -798,7 +798,7 @@
                                            Foreground="{DynamicResource TextTertiary}"
                                            TextWrapping="Wrap"
                                            Margin="0,6,0,0"
-                                           Text="Pin numbers are firmware DIO indices — the numbering SCPI and streamed data use. Board terminal labels may differ."/>
+                                           Text="The app numbers pins from 0. If the board labels start at 1, DIO0 is the terminal labeled DIO 1."/>
                             </StackPanel>
 
                             <!-- DIGITAL OUTPUT STATE (hidden while PWM runs — the hardware

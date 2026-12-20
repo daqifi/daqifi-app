@@ -783,6 +783,70 @@ internal static partial class AvaloniaCapture
                           "(expected in-row, below, in-row)");
     }
 
+    // ---- Mobile: the landscape rail shows all four tabs at 1.3x text (#1232) ----
+    //
+    // On the Galaxy A16 in landscape at 1.3x text, "Profiles" was below the bottom of the rail and
+    // the rail's scroll bar was on the "Live Graph" label. This check puts the shell at landscape
+    // phone sizes under the status bar: 820 x 360 (the A16), 780 x 336 (a 360 dp phone) and
+    // 844 x 369 (an iPhone with its home indicator), at 1.0x, 1.3x and 1.0x text with no resize
+    // between them. All four rail buttons must be fully in the rail, no label can be cut, and no
+    // scroll bar can show. The rail is
+    // compact only where its tabs do not fit: at 1.3x, and on the 360 dp phone at 1.0x too. At
+    // 1.0x on the A16 and the iPhone the rail must be as before. It saves no screen, and it puts
+    // the text size and the window size back.
+    private static void CheckRailFits(MobileMainView mobile, Window host)
+    {
+        const string name = "rail-fits-landscape";
+        var scroll = mobile.FindControl<ScrollViewer>("RailScroll");
+        var rail = mobile.FindControl<Border>("SideNav");
+        var buttons = new[] { "RailStream", "RailStorage", "RailChannels", "RailProfiles" }
+            .Select(n => mobile.FindControl<Button>(n)).ToList();
+        if (scroll is null || rail is null || buttons.Any(b => b is null))
+        {
+            _failed = true;
+            Console.WriteLine($"[FAIL] {name}: no RailScroll, SideNav or rail button");
+            return;
+        }
+
+        var ok = true;
+        var seen = new List<string>();
+        try
+        {
+            foreach (var (width, height, roomy) in new[] { (820, 360, true), (780, 336, false), (844, 369, true) })
+            {
+                Resize(host, width, height);
+                // 1.0x again: Android changes the font size in place, so the rail must follow it back.
+                foreach (var scale in new[] { 1.0, FontScale.Max, 1.0 })
+                {
+                    FontScale.ApplyToApplication(scale);
+                    Pump();
+                    var bottom = buttons.Max(b => (b!.TranslatePoint(default, scroll)?.Y ?? double.NaN) + b.Bounds.Height);
+                    var inRail = bottom <= scroll.Bounds.Height + 0.5;
+                    var labelsWhole = buttons.SelectMany(b => b!.GetVisualDescendants().OfType<TextBlock>())
+                        .All(t => t.TextLayout.TextLines.All(l => !l.HasCollapsed));
+                    var noBar = !scroll.GetVisualDescendants().OfType<ScrollBar>().Any(s => s.IsEffectivelyVisible);
+                    var compact = rail.Classes.Contains("compact");
+                    var compactAsMeant = compact != (roomy && scale == 1.0);
+                    ok &= inRail && labelsWhole && noBar && compactAsMeant;
+                    seen.Add(string.Create(CultureInfo.InvariantCulture,
+                        $"{width}x{height} {scale:0.0}x {(compact ? "compact" : "roomy")}{(compactAsMeant ? "" : " (not as meant)")}, " +
+                        $"tabs end at {bottom:0.#} of {scroll.Bounds.Height:0.#}" +
+                        $"{(labelsWhole ? "" : ", a label cut")}{(noBar ? "" : ", scroll bar shown")}"));
+                }
+            }
+        }
+        finally
+        {
+            FontScale.ApplyToApplication(1.0);
+            Resize(host, 820, 360);
+        }
+
+        if (!ok) { _failed = true; }
+        Console.WriteLine($"[{(ok ? "OK" : "FAIL")}]{(ok ? "  " : "")} {name}: {string.Join("; ", seen)} " +
+                          "(all four tabs must be in the rail, with whole labels and no scroll bar; " +
+                          "roomy only at 1.0x on 820x360 and 844x369)");
+    }
+
     // #1100: both locations must fit in the strip. Its StackPanel lays the buttons out at
     // their desired width, so even a complete text run can fall off a narrow screen.
     private static void CheckStorageSources(Border strip, Window host)
@@ -1681,6 +1745,7 @@ internal static partial class AvaloniaCapture
             CheckStatusBannerFits(mobile, host);
         }
         if (NavClick(mobile, "RailProfiles")) { Capture("mobile-landscape-4-profiles", host); }
+        CheckRailFits(mobile, host);
         if (NavClick(mobile, "RailStream"))
         {
             CheckRateRowFollowsTextSize(mobile, host);
@@ -2491,7 +2556,7 @@ internal static partial class AvaloniaCapture
                 return new FirmwareDialog { DataContext = vm };
             },
             Inspect = w => RequireRenderedText(
-                w, "dialog-firmware-uploading", "FirmwareCancelUpload", "Cancel Upload"),
+                w, "dialog-firmware-uploading", "FirmwareCancelUpload", "Cancel upload"),
         };
 
         // The same dialog after the user tried to close it mid-upload (issue #539). A close used to
