@@ -6,8 +6,8 @@ namespace Daqifi.Avalonia.Tests;
 /// <summary>
 /// GNOME shows the dock and Alt+Tab icon only from the desktop entry whose StartupWMClass is the
 /// window's X11 class (#1233). vpk writes the AppImage's entry with StartupWMClass set to the pack
-/// ID, so the class the app sets must be that pack ID. The AppImage workflow checks the packed
-/// entry against a running window; this checks the source values, on every platform.
+/// ID, so the class the app sets must be that pack ID. This checks the source values, on every
+/// platform.
 /// </summary>
 public class LinuxWmClassTests
 {
