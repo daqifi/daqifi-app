@@ -106,6 +106,10 @@ internal static partial class AvaloniaCapture
         "dialog-export-failed",
         "dialog-firmware-uploading",
         "dialog-firmware-close-refused",
+        // The Live Graph notice after REC off (#1224), at both desktop sizes. See
+        // CaptureRecordingNotice.
+        "desktop-livegraph-recording-saved",
+        "desktop-min-livegraph-recording-saved",
     ];
 
     // Names actually written, recorded by Capture only after the file is confirmed non-empty.
@@ -214,6 +218,8 @@ internal static partial class AvaloniaCapture
             // function of exactly the sequence that produced their baselines — the run order is
             // part of what a byte-identity manifest is measuring.
             CaptureDialogs();
+            // After the dialogs, so that no screen above is downstream of the posed notice.
+            CaptureRecordingNotice(desktop.MainWindow);
             VerifyExpectedScreens();
         }
         finally
@@ -2126,6 +2132,66 @@ internal static partial class AvaloniaCapture
         logs.ConnectedDevices.Remove(device);
         tabs[0].IsChecked = false;
         Set(vm, "SelectedIndex", 0);
+    }
+
+    // ---- Desktop: the Live Graph notice after REC off (#1224) ----
+    //
+    // Posed through the view model's own ShowRecordingOutcome (internal, so by reflection) with a
+    // save that is already done, so the text is the app's own. Captured at 1440x900 and at the
+    // window's minimum size. At the minimum size the run also fails unless the whole notice is on
+    // screen, with its OPEN and close buttons. (The desktop has no text scale: FontScale is the
+    // phone's.) It puts the notice, the tab and the window size back as it found them.
+    private static void CaptureRecordingNotice(Window? main)
+    {
+        const string name = "desktop-livegraph-recording-saved";
+        var show = typeof(DaqifiViewModel).GetMethod("ShowRecordingOutcome", BindingFlags.Instance | BindingFlags.NonPublic);
+        if (main?.DataContext is not DaqifiViewModel vm || show is null || MinimumWindowSize(main) is not { } minimum)
+        {
+            _failed = true;
+            Console.WriteLine($"[FAIL] {name}: no MainWindow DaqifiViewModel, ShowRecordingOutcome or minimum size");
+            return;
+        }
+
+        try
+        {
+            Set(vm, "SelectedIndex", 0);
+            show.Invoke(vm, [new Daqifi.Desktop.Logger.LoggingSession(1, "Session 1"), Task.FromResult<long?>(3824)]);
+            Pump();
+            RequireRenderedText(main, name, "RecordingOutcomeText", "Session 1 saved: 3,824 samples.");
+
+            foreach (var (prefix, size) in new[] { ("desktop", DesktopSize), ("desktop-min", minimum) })
+            {
+                Resize(main, size.Width, size.Height);
+                var paneAtRest = DesktopPaneAtRest(main, prefix);
+                Quiesce(main, paneAtRest);
+                Capture($"{prefix}-livegraph-recording-saved", main, paneAtRest);
+            }
+
+            var cut = new List<string>();
+            foreach (var id in new[] { "RecordingOutcomeNotice", "RecordingOutcomeText", "OpenRecordingOutcomeButton", "DismissRecordingOutcomeButton" })
+            {
+                var part = main.GetVisualDescendants().OfType<Control>()
+                    .FirstOrDefault(c => c.Name == id || AutomationProperties.GetAutomationId(c) == id);
+                var at = part?.TranslatePoint(default, main);
+                var whole = part is not null && at is { } p && part.IsEffectivelyVisible
+                            && part.Bounds.Width > 0 && p.X >= -0.5 && p.Y >= -0.5
+                            && p.X + part.Bounds.Width <= main.Bounds.Width + 0.5
+                            && p.Y + part.Bounds.Height <= main.Bounds.Height + 0.5
+                            && part.Bounds.Height >= part.DesiredSize.Height - part.Margin.Top - part.Margin.Bottom - 0.5;
+                if (!whole) { cut.Add(id); }
+            }
+
+            if (cut.Count > 0) { _failed = true; }
+            Console.WriteLine(cut.Count == 0
+                ? $"[OK]   {name}-fits: the whole notice, OPEN and close at {minimum.Width}x{minimum.Height}"
+                : $"[FAIL] {name}-fits: cut or missing at {minimum.Width}x{minimum.Height}: {string.Join(", ", cut)}");
+        }
+        finally
+        {
+            vm.DismissRecordingOutcomeCommand.Execute(null);
+            Resize(main, DesktopSize.Width, DesktopSize.Height);
+            Pump();
+        }
     }
 
     // LoggedDataPanePrototype.axaml's DEVICE LOGS pivot.
