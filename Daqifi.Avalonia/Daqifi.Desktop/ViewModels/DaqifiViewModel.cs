@@ -417,6 +417,13 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
             if (value)
             {
+                // A quit is ending the run and closing the window (#1218).
+                if (_isQuitting)
+                {
+                    OnPropertyChanged(nameof(IsLogging));
+                    return;
+                }
+
                 // The device fan-out runs through LoggingFleet, which commands every device and
                 // collects the refusals rather than letting the first one decide the outcome (#214).
                 // These loops used to be bare: a device whose transport had gone threw
@@ -725,6 +732,13 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             return;
         }
 
+        // A quit is ending the run and closing the window (#1218).
+        if (_isQuitting)
+        {
+            RaiseRunStateChanged();
+            return;
+        }
+
         // The same test as the start in LoggingManager.OnActiveChanged: only a Stream-mode
         // recording opens a session.
         var opensSession = !_isPreview && LoggingManager.Instance.CurrentMode == LoggingMode.Stream;
@@ -886,6 +900,13 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         // One start at a time: the REC that is saving its row is still in progress.
         if (IsStartingRun)
         {
+            return;
+        }
+
+        // A quit is ending the run and closing the window (#1218).
+        if (_isQuitting)
+        {
+            RaiseRunStateChanged();
             return;
         }
 
@@ -2206,8 +2227,21 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     // @port-divergence: upstream only disconnected each device, and nothing called it.
     public void Shutdown()
     {
+        SetQuitting(true);
         EndRunForQuit();
         DisconnectAllForQuit();
+    }
+
+    /// <summary>
+    /// True from the moment a quit goes ahead until the window closes (review of #1231). No run can
+    /// start then: the quit would close the window over it without a question or a save.
+    /// </summary>
+    private bool _isQuitting;
+
+    private void SetQuitting(bool value)
+    {
+        _isQuitting = value;
+        RefreshCanToggleLogging();
     }
 
     /// <summary>The longest wait of each step of a quit, so a device that does not answer never blocks it (#1218).</summary>
@@ -2241,10 +2275,13 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// <returns>False when the user chose to keep the recording. Nothing changed then.</returns>
     internal async Task<bool> PrepareToQuitAsync(Func<string, Task<bool>> confirm)
     {
-        if (QuitNeedsConfirmation && !await confirm(QuitConfirmationMessage))
+        var asked = QuitNeedsConfirmation;
+        if (asked && !await confirm(QuitConfirmationMessage))
         {
             return false;
         }
+
+        SetQuitting(true);
 
         // A start in progress carries out a stop only when it ends (#871). Wait for it, so the stop
         // below reaches each device after its start.
@@ -2252,6 +2289,14 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         while (IsStartingRun && waitForStart.Elapsed < QuitStepWait)
         {
             await Task.Delay(50);
+        }
+
+        // A REC during a preview reads as a preview until its session row is saved (#897), so the
+        // first check can miss it (review of #1231). Ask now if the start became a recording.
+        if (!asked && QuitNeedsConfirmation && !await confirm(QuitConfirmationMessage))
+        {
+            SetQuitting(false);
+            return false;
         }
 
         // Awaited, not blocked on: the save sets the count on the UI thread at its end.
@@ -3710,7 +3755,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// end of an SD-only run left the toggle enabled with no active channel.
     /// </remarks>
     private void RefreshCanToggleLogging()
-        => CanToggleLogging = !IsStartingRun &&
+        => CanToggleLogging = !IsStartingRun && !_isQuitting &&
             (IsLogging || (IsLogToDeviceMode ? ActiveChannels.Count : ActiveInputChannels.Count) > 0);
 
     /// <summary>
