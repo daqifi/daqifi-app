@@ -59,7 +59,7 @@
 	<ItemGroup>
 		<!-- Upstream ships images as WPF Resource; Avalonia loads them via avares:// URIs -->
 		<AvaloniaResource Include="Daqifi.Desktop\Images\**" />
-		<!-- Android's monospace font, DejaVu Sans Mono (#1228). Services/AppFonts.cs says how
+		<!-- The Android and Linux monospace font, DejaVu Sans Mono (#1228). AppFonts.cs says how
 		     the two files were made. -->
 		<AvaloniaResource Include="Assets\Fonts\**" />
 		<!-- The phone's Open-source licenses page (#1004). ThirdPartyNoticesTests keeps it in step

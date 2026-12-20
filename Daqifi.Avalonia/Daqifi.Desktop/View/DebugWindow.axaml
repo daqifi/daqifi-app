@@ -82,21 +82,21 @@
                     <ScrollViewer Grid.Row="1" Padding="10" VerticalScrollBarVisibility="Auto">
                         <StackPanel DataContext="{Binding DebugData.LatestEntry}">
                             <TextBlock Text="{Binding Timestamp, StringFormat='Timestamp: {0:HH:mm:ss.fff}'}"
-                                       FontFamily="Consolas" Margin="0,0,0,5"/>
+                                       FontFamily="{DynamicResource MonoFontFamily}" Margin="0,0,0,5"/>
                             <TextBlock Text="{Binding DeviceId, StringFormat='Device ID: {0}'}"
-                                       FontFamily="Consolas" Margin="0,0,0,5"/>
+                                       FontFamily="{DynamicResource MonoFontFamily}" Margin="0,0,0,5"/>
                             <TextBlock Text="{Binding AnalogDataCount, StringFormat='Data Count: {0}'}"
-                                       FontFamily="Consolas" Margin="0,0,0,5"/>
+                                       FontFamily="{DynamicResource MonoFontFamily}" Margin="0,0,0,5"/>
                             <TextBlock Text="{Binding ChannelEnableMask, StringFormat='Enable Mask: {0}'}"
-                                       FontFamily="Consolas" Margin="0,0,0,5"/>
+                                       FontFamily="{DynamicResource MonoFontFamily}" Margin="0,0,0,5"/>
                             <TextBlock Text="{Binding ChannelEnableBinary, StringFormat='Enable Binary: {0}'}"
-                                       FontFamily="Consolas" Margin="0,0,0,10"/>
+                                       FontFamily="{DynamicResource MonoFontFamily}" Margin="0,0,0,10"/>
 
                             <TextBlock Text="Active Channels:" FontWeight="Bold" Margin="0,0,0,5"/>
                             <ItemsControl ItemsSource="{Binding ActiveChannelNames}">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
-                                        <TextBlock Text="{Binding}" FontFamily="Consolas" Margin="10,0,0,2"/>
+                                        <TextBlock Text="{Binding}" FontFamily="{DynamicResource MonoFontFamily}" Margin="10,0,0,2"/>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
@@ -112,7 +112,7 @@
                                     <DataTemplate>
                                         <Border Background="{StaticResource SurfaceActive}"
                                                 Padding="5" Margin="2">
-                                            <TextBlock Text="{Binding}" FontFamily="Consolas"/>
+                                            <TextBlock Text="{Binding}" FontFamily="{DynamicResource MonoFontFamily}"/>
                                         </Border>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
@@ -120,7 +120,7 @@
 
                             <TextBlock Text="Data Flow Visualization:" FontWeight="Bold" Margin="0,10,0,5"/>
                             <TextBlock Text="{Binding DataFlowVisualization}"
-                                       FontFamily="Consolas"
+                                       FontFamily="{DynamicResource MonoFontFamily}"
                                        Background="{StaticResource SurfaceActive}"
                                        Padding="10"
                                        TextWrapping="Wrap"/>

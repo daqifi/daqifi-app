@@ -10,37 +10,34 @@ namespace Daqifi.Avalonia.Tests.Services;
 /// <summary>
 /// The views ask for Consolas for live numbers, and only Windows has it. Elsewhere the digits
 /// were proportional, so a changing value jittered. <see cref="AppFonts"/> maps Consolas to a
-/// monospace font on the other platforms. Android gets a bundled font (#1228).
+/// monospace font on the other platforms: Menlo on Apple, a bundled font elsewhere (#1228).
 /// </summary>
 public class AppFontsTests
 {
     [Fact]
     public void Windows_KeepsTheRealConsolas() =>
         // Avalonia applies a mapping even when the requested font exists.
-        Assert.Null(AppFonts.ConsolasStandIn(isWindows: true, isApple: false, isAndroid: false));
+        Assert.Null(AppFonts.ConsolasStandIn(isWindows: true, isApple: false));
 
-    [Theory]
-    [InlineData(true, "Menlo")]
-    [InlineData(false, "monospace")]
-    public void OtherPlatforms_GetOneMonospaceFamily(bool isApple, string expected)
+    [Fact]
+    public void Apple_GetsTheSystemMenlo()
     {
-        var standIn = AppFonts.ConsolasStandIn(isWindows: false, isApple, isAndroid: false);
+        var standIn = AppFonts.ConsolasStandIn(isWindows: false, isApple: true);
 
         Assert.NotNull(standIn);
-        Assert.Equal(expected, standIn.Name);
-        // A comma-separated list gets a composite key, and Avalonia then drops "monospace"
-        // because no font is named "monospace". Only a single name reaches the system alias.
+        Assert.Equal("Menlo", standIn.Name);
         Assert.Null(standIn.Key);
     }
 
     /// <summary>
-    /// Android's "monospace" alias is Droid Sans Mono, so Android gets the bundled family instead
-    /// (#1228). The key makes Avalonia look in the bundled files and not in the system fonts.
+    /// The "monospace" alias was Droid Sans Mono on Android and the fontconfig choice on Linux, so
+    /// Android and Linux get the bundled family instead (#1228). The key makes Avalonia look in the
+    /// bundled files and not in the system fonts.
     /// </summary>
     [Fact]
-    public void Android_GetsTheBundledDejaVuSansMono()
+    public void AndroidAndLinux_GetTheBundledDejaVuSansMono()
     {
-        var standIn = AppFonts.ConsolasStandIn(isWindows: false, isApple: false, isAndroid: true);
+        var standIn = AppFonts.ConsolasStandIn(isWindows: false, isApple: false);
 
         Assert.NotNull(standIn);
         Assert.Equal("DejaVu Sans Mono", standIn.Name);
@@ -56,7 +53,7 @@ public class AppFontsTests
     [Fact]
     public void BundledMono_IsInTheAssemblyAsARegularAndABoldFixedPitchFace()
     {
-        var family = AppFonts.ConsolasStandIn(isWindows: false, isApple: false, isAndroid: true)!;
+        var family = AppFonts.ConsolasStandIn(isWindows: false, isApple: false)!;
         var loader = new StandardAssetLoader();
 
         var faces = loader.GetAssets(family.Key!.Source, null)
@@ -118,6 +115,40 @@ public class AppFontsTests
             }
 
             return string.Empty;
+        }
+    }
+
+    /// <summary>
+    /// A view that names a family itself does not follow the token. The Connect dialog and others
+    /// said FontFamily="Consolas" (#1228 review), so every view must use the MonoFontFamily token.
+    /// </summary>
+    [Fact]
+    public void NoView_NamesAFontFamilyOfItsOwn()
+    {
+        var root = BindingFacts.RepoRoot();
+        var literals = Directory.EnumerateFiles(Path.Combine(root, "Daqifi.Avalonia"), "*.axaml", SearchOption.AllDirectories)
+            .Where(path => !path.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}"))
+            .SelectMany(path => XDocument.Parse(File.ReadAllText(path)).Descendants()
+                .SelectMany(element => FontFamilyValues(element))
+                .Where(value => !value.TrimStart().StartsWith('{'))
+                .Select(value => $"{Path.GetRelativePath(root, path)}: {value}"))
+            .ToList();
+
+        Assert.True(literals.Count == 0, "Use {DynamicResource MonoFontFamily}: " + string.Join("; ", literals));
+    }
+
+    private static IEnumerable<string> FontFamilyValues(XElement element)
+    {
+        foreach (var attribute in element.Attributes().Where(a => a.Name.LocalName == "FontFamily"))
+        {
+            yield return attribute.Value;
+        }
+
+        if (element.Name.LocalName == "Setter"
+            && element.Attribute("Property")?.Value == "FontFamily"
+            && element.Attribute("Value") is { } value)
+        {
+            yield return value.Value;
         }
     }
 

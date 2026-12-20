@@ -202,7 +202,7 @@
             <Setter Property="Background"               Value="Transparent"/>
             <Setter Property="BorderThickness"          Value="0"/>
             <Setter Property="Foreground"               Value="{StaticResource TextPrimary}"/>
-            <Setter Property="FontFamily"               Value="Consolas"/>
+            <Setter Property="FontFamily"               Value="{DynamicResource MonoFontFamily}"/>
             <Setter Property="FontSize"                 Value="13"/>
             <Setter Property="Height"                   Value="34"/>
             <Setter Property="VerticalContentAlignment" Value="Center"/>
@@ -264,7 +264,7 @@
                                         <Grid Grid.Column="1" Margin="14,10,14,10" ColumnDefinitions="*,Auto">
                                             <StackPanel Grid.Column="0" VerticalAlignment="Center">
                                                 <TextBlock Text="{Binding DiscoveryLabel}"
-                                                           FontFamily="Consolas" FontSize="15" FontWeight="Medium"
+                                                           FontFamily="{DynamicResource MonoFontFamily}" FontSize="15" FontWeight="Medium"
                                                            Foreground="{StaticResource TextPrimary}"/>
                                                 <TextBlock Text="{Binding DiscoveryDetail}"
                                                            FontSize="10" Foreground="{StaticResource TextSecondary}"
@@ -421,7 +421,7 @@
                                               RowDefinitions="*,Auto">
                                             <StackPanel Grid.Column="0" VerticalAlignment="Center">
                                                 <TextBlock Text="{Binding DiscoveryLabel}"
-                                                           FontFamily="Consolas" FontSize="15" FontWeight="Medium"
+                                                           FontFamily="{DynamicResource MonoFontFamily}" FontSize="15" FontWeight="Medium"
                                                            Foreground="{StaticResource TextPrimary}"/>
                                                 <TextBlock Text="{Binding PortName}"
                                                            FontSize="10" Foreground="{StaticResource TextSecondary}"
@@ -592,7 +592,7 @@
                                         <Grid Grid.Column="1" Margin="14,10,14,10" ColumnDefinitions="*,Auto">
                                             <StackPanel Grid.Column="0" VerticalAlignment="Center">
                                                 <TextBlock Text="{Binding DisplayName}"
-                                                           FontFamily="Consolas" FontSize="15" FontWeight="Medium"
+                                                           FontFamily="{DynamicResource MonoFontFamily}" FontSize="15" FontWeight="Medium"
                                                            Foreground="{StaticResource TextPrimary}"/>
                                                 <TextBlock Text="Firmware mode"
                                                            FontSize="10" Foreground="{StaticResource TextSecondary}"

@@ -27,7 +27,7 @@ https://github.com/rsms/inter
 
 ========================================
 
-DejaVu Sans Mono typeface (the monospace font on Android)
+DejaVu Sans Mono typeface (the monospace font on Android and Linux)
 License: Bitstream Vera Fonts License
 Copyright (c) 2003 by Bitstream, Inc. All Rights Reserved. Bitstream Vera is a trademark of Bitstream, Inc.
 DejaVu changes are in public domain.

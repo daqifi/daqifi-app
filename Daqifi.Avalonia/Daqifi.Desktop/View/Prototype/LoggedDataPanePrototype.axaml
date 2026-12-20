@@ -228,7 +228,7 @@
             <Setter Property="Background" Value="Transparent"/>
             <Setter Property="BorderThickness" Value="0"/>
             <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
-            <Setter Property="FontFamily" Value="Consolas"/>
+            <Setter Property="FontFamily" Value="{DynamicResource MonoFontFamily}"/>
             <Setter Property="FontSize" Value="13"/>
             <Setter Property="Height" Value="32"/>
             <Setter Property="MinHeight" Value="32"/>
@@ -263,7 +263,7 @@
         </Style>
 
         <Style Selector="TextBlock.infoValue">
-            <Setter Property="FontFamily" Value="Consolas"/>
+            <Setter Property="FontFamily" Value="{DynamicResource MonoFontFamily}"/>
             <Setter Property="FontSize" Value="13"/>
             <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
         </Style>
@@ -447,7 +447,7 @@
                             <Grid ColumnDefinitions="*,Auto">
                                 <StackPanel Grid.Column="0">
                                 <TextBlock Text="{Binding DbLogger.CurrentSession.Name}"
-                                           FontFamily="Consolas"
+                                           FontFamily="{DynamicResource MonoFontFamily}"
                                            FontSize="16"
                                            FontWeight="Medium"
                                            TextTrimming="CharacterEllipsis"
@@ -466,7 +466,7 @@
                                                    VerticalAlignment="Center"
                                                    Margin="0,1,5,0"/>
                                         <TextBlock Text="{Binding DbLogger.CurrentSession.SessionStartDisplay}"
-                                                   FontFamily="Consolas"
+                                                   FontFamily="{DynamicResource MonoFontFamily}"
                                                    FontSize="11"
                                                    Foreground="{DynamicResource TextSecondary}"
                                                    VerticalAlignment="Center"/>
@@ -483,7 +483,7 @@
                                                    VerticalAlignment="Center"
                                                    Margin="0,1,5,0"/>
                                         <TextBlock Text="{Binding DbLogger.CurrentSession.FrequencyDisplay}"
-                                                   FontFamily="Consolas"
+                                                   FontFamily="{DynamicResource MonoFontFamily}"
                                                    FontSize="11"
                                                    FontWeight="SemiBold"
                                                    Foreground="{DynamicResource TextSecondary}"
@@ -501,7 +501,7 @@
                                                    Margin="0,1,5,0"/>
                                         <TextBlock Text="{Binding DbLogger.CurrentSessionSampleCountDisplay}"
                                                    ToolTip.Tip="{Binding DbLogger.CurrentSessionSampleCountTooltip}"
-                                                   FontFamily="Consolas"
+                                                   FontFamily="{DynamicResource MonoFontFamily}"
                                                    FontSize="11"
                                                    FontWeight="SemiBold"
                                                    Foreground="{DynamicResource TextSecondary}"
@@ -519,7 +519,7 @@
                                                    VerticalAlignment="Center"
                                                    Margin="0,1,5,0"/>
                                         <TextBlock Text="{Binding DbLogger.CurrentSession.DeviceCount}"
-                                                   FontFamily="Consolas"
+                                                   FontFamily="{DynamicResource MonoFontFamily}"
                                                    FontSize="11"
                                                    FontWeight="SemiBold"
                                                    Foreground="{DynamicResource TextSecondary}"
@@ -605,7 +605,7 @@
                                                         CornerRadius="4">
                                         <TextBlock Text="{Binding Text}"
                                                    Foreground="{DynamicResource TextPrimary}"
-                                                   FontFamily="Consolas"
+                                                   FontFamily="{DynamicResource MonoFontFamily}"
                                                    FontSize="11"
                                                    LineHeight="18"
                                                    Margin="10,7"/>
@@ -1018,7 +1018,7 @@
                                                                    ToolTip.Tip="{Binding Name}"
                                                                    AutomationProperties.Name="{Binding Name}"
                                                                    Text="{Binding Name}"
-                                                                   FontFamily="Consolas"
+                                                                   FontFamily="{DynamicResource MonoFontFamily}"
                                                                    FontSize="14"
                                                                    FontWeight="Medium"
                                                                    Foreground="{DynamicResource TextSecondary}"/>
@@ -1252,7 +1252,7 @@
                                        TextTrimming="CharacterEllipsis"
                                        ToolTip.Tip="{Binding SelectedLoggingSession.Name}"
                                        AutomationProperties.Name="{Binding SelectedLoggingSession.Name}"
-                                       FontFamily="Consolas"
+                                       FontFamily="{DynamicResource MonoFontFamily}"
                                        FontSize="20"
                                        FontWeight="Medium"
                                        Foreground="{DynamicResource TextPrimary}"/>

@@ -288,7 +288,7 @@
                                VerticalAlignment="Center"
                                Margin="0,1,5,0"/>
                     <TextBlock Text="{Binding SelectedLoggingMode}"
-                               FontFamily="Consolas"
+                               FontFamily="{DynamicResource MonoFontFamily}"
                                FontSize="11"
                                Foreground="{DynamicResource TextSecondary}"
                                VerticalAlignment="Center"/>
@@ -308,7 +308,7 @@
                                    Foreground="{DynamicResource TextTertiary}"
                                    VerticalAlignment="Center"
                                    Margin="0,1,5,0"/>
-                        <TextBlock FontFamily="Consolas"
+                        <TextBlock FontFamily="{DynamicResource MonoFontFamily}"
                                    FontSize="11"
                                    Foreground="{DynamicResource TextSecondary}"
                                    VerticalAlignment="Center"
@@ -604,7 +604,7 @@
                                                 CornerRadius="4">
                                 <TextBlock Text="{Binding Text}"
                                            Foreground="{DynamicResource TextPrimary}"
-                                           FontFamily="Consolas"
+                                           FontFamily="{DynamicResource MonoFontFamily}"
                                            FontSize="11"
                                            LineHeight="18"
                                            Margin="10,7"/>
@@ -803,7 +803,7 @@
                         <TextBlock Text="{Binding LoggingElapsed}"
                                    AutomationProperties.AutomationId="SdLoggingElapsedText"
                                    AutomationProperties.Name="{Binding LoggingElapsed}"
-                                   FontFamily="Consolas"
+                                   FontFamily="{DynamicResource MonoFontFamily}"
                                    FontSize="22"
                                    Foreground="{DynamicResource StatusGreen}"
                                    HorizontalAlignment="Center"
@@ -819,7 +819,7 @@
                                        VerticalAlignment="Center"
                                        Margin="0,1,5,0"/>
                             <TextBlock Text="{Binding SelectedSdCardLogFormat}"
-                                       FontFamily="Consolas"
+                                       FontFamily="{DynamicResource MonoFontFamily}"
                                        FontSize="11"
                                        Foreground="{DynamicResource TextSecondary}"
                                        VerticalAlignment="Center"/>
