@@ -15,6 +15,7 @@ public class LoggingSession : ObservableObject
     #region Private Data
     private string _name;
     private long? _sampleCount;
+    private TimeSpan? _duration;
     private SessionStatus _status = SessionStatus.Complete;
     #endregion
 
@@ -220,13 +221,52 @@ public class LoggingSession : ObservableObject
 
     /// <summary>
     /// Full sample count formatted with thousands separators, intended for
-    /// tooltips so the abbreviated display can be expanded on demand.
+    /// tooltips so the abbreviated display can be expanded on demand. It also says how many
+    /// channels the count covers, as <see cref="DescribeSampleCount"/> writes it (#1220).
     /// </summary>
     [NotMapped]
     // @port: Daqifi.Desktop.Logger.LoggingSession.SampleCountTooltip
     public string SampleCountTooltip => SampleCount.HasValue
-        ? SampleCount.Value.ToString("N0", System.Globalization.CultureInfo.CurrentCulture) + " samples"
+        ? DescribeSampleCount(SampleCount.Value, RecordedChannelCount)
         : string.Empty;
+
+    /// <summary>
+    /// The number of channels the session lists in its device metadata, or 0 when that is not
+    /// known: no metadata, a list that cannot be read, or a list from the first builds, which can
+    /// leave a device out (<see cref="SessionDeviceMetadata.ListsEveryDevice"/>). Downstream
+    /// addition (#1220).
+    /// </summary>
+    [NotMapped]
+    public int RecordedChannelCount =>
+        DeviceMetadata is { Count: > 0 } metadata && metadata.All(m => m.ListsEveryDevice())
+            ? metadata.Sum(m => m.ReadChannels().Count)
+            : 0;
+
+    /// <summary>
+    /// The full sample count and what it counts. Each channel stores one sample for each reading,
+    /// so 4 channels at 100 Hz store 400 samples a second. Without the channel count the number
+    /// reads as 4 times too long (#1220). <paramref name="channels"/> is 0 when it is not known.
+    /// <list type="bullet">
+    /// <item><c>3,824 samples: 956 from each of 4 channels</c></item>
+    /// <item><c>3,825 samples from 4 channels</c> (the channels do not have the same count)</item>
+    /// <item><c>956 samples from 1 channel</c></item>
+    /// <item><c>3,824 samples</c> (channels not known)</item>
+    /// </list>
+    /// Downstream addition (#1220).
+    /// </summary>
+    public static string DescribeSampleCount(long count, int channels)
+    {
+        var culture = System.Globalization.CultureInfo.CurrentCulture;
+        var total = count.ToString("N0", culture) + " samples";
+        return channels switch
+        {
+            <= 0 => total,
+            1 => total + " from 1 channel",
+            _ when count % channels == 0 =>
+                $"{total}: {(count / channels).ToString("N0", culture)} from each of {channels} channels",
+            _ => $"{total} from {channels} channels",
+        };
+    }
 
     // @port: Daqifi.Desktop.Logger.LoggingSession.FormatAbbreviated
     public static string FormatAbbreviated(long value)
@@ -249,22 +289,41 @@ public class LoggingSession : ObservableObject
     public string SessionStartDisplay => SessionStart.ToString("g", System.Globalization.CultureInfo.CurrentCulture);
 
     /// <summary>
-    /// The time from the first to the last stored sample, or null when nobody read it. Only the
-    /// phone's session list reads it (<see cref="LoggingManager.GetLoggingSessionsSnapshot"/>):
-    /// the table has no end time, so it comes from the samples. Downstream addition (#1008).
+    /// The time from the first to the last stored sample, or null when nobody read it. The table
+    /// has no end time, so <see cref="LoggingManager"/> reads it from the samples when it lists a
+    /// session: the phone's list (<see cref="LoggingManager.GetLoggingSessionsSnapshot"/>, #1008)
+    /// and the desktop list, at the start, at the end of a recording and after an import (#1220).
+    /// Downstream addition.
     /// </summary>
     [NotMapped]
-    public TimeSpan? Duration { get; set; }
+    public TimeSpan? Duration
+    {
+        get => _duration;
+        set
+        {
+            if (SetProperty(ref _duration, value))
+            {
+                OnPropertyChanged(nameof(DurationDisplay));
+                OnPropertyChanged(nameof(HasDurationDisplay));
+                OnPropertyChanged(nameof(AccessibilitySummary));
+            }
+        }
+    }
 
     /// <summary>
-    /// <see cref="Duration"/> as the phone's DURATION chip shows it: <c>0:42</c>, <c>12:05</c>,
+    /// <see cref="Duration"/> as the DURATION chip shows it: <c>0:42</c>, <c>12:05</c>,
     /// <c>1:02:03</c>. Empty when there is no duration. Downstream addition (#1008).
+    /// <para>Rounded to the nearest second, not cut (#1220). The duration ends at the last
+    /// sample, one sample period before the recording ends, so a cut showed a 10 s recording at
+    /// 100 Hz (9.99 s) as <c>0:09</c> and a 10 h one as <c>9:59:59</c>.</para>
     /// </summary>
     [NotMapped]
     public string DurationDisplay => Duration is not { } duration ? string.Empty
-        : duration.TotalHours >= 1
-            ? $"{(long)duration.TotalHours}:{duration.Minutes:00}:{duration.Seconds:00}"
-            : $"{duration.Minutes}:{duration.Seconds:00}";
+        : FormatDuration(TimeSpan.FromSeconds(Math.Round(duration.TotalSeconds, MidpointRounding.AwayFromZero)));
+
+    private static string FormatDuration(TimeSpan duration) => duration.TotalHours >= 1
+        ? $"{(long)duration.TotalHours}:{duration.Minutes:00}:{duration.Seconds:00}"
+        : $"{duration.Minutes}:{duration.Seconds:00}";
 
     /// <summary>True when <see cref="DurationDisplay"/> has content to show. Downstream addition (#1008).</summary>
     [NotMapped]
@@ -302,6 +361,11 @@ public class LoggingSession : ObservableObject
                 Name,
                 SessionStartDisplay
             };
+            if (HasDurationDisplay)
+            {
+                parts.Add("duration " + DurationDisplay);
+            }
+
             if (HasSampleCount)
             {
                 parts.Add(SampleCountTooltip);
