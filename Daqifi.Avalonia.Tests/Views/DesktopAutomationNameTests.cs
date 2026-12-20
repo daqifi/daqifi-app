@@ -78,6 +78,8 @@ public class DesktopAutomationNameTests
         "Daqifi.Avalonia/Daqifi.Desktop/View/Flyouts/LiveGraphFlyout.axaml",
         "Daqifi.Avalonia/Daqifi.Desktop/View/Flyouts/SummaryFlyout.axaml",
         "Daqifi.Avalonia/Daqifi.Desktop/View/Flyouts/NotificationsFlyout.axaml",
+        // The first window a new user opens (#1253).
+        "Daqifi.Avalonia/Daqifi.Desktop/View/ConnectionDialog.axaml",
     ];
 
     [Theory]

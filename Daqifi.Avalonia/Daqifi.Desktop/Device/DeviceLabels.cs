@@ -58,6 +58,28 @@ public static class DeviceLabels
     }
 
     /// <summary>
+    /// The name a screen reader reads for a found device's row in the connect dialog (#1253):
+    /// "Nyquist 1 E898, USB, COM5, firmware 3.9.1". These are the parts that the row shows. Without
+    /// it, the row's automation peer used the device's <c>ToString()</c>, and Narrator read the CLR
+    /// type name. A part that is not known yet is left out, and so is an address that the label
+    /// already says (a device that reported no name is listed by its port).
+    /// </summary>
+    public static string ForDiscoveryRow(IStreamingDevice device)
+    {
+        var label = ForDiscovery(device);
+        var connection = device.ConnectionType == ConnectionType.Usb ? "USB" : "WiFi";
+        var address = device.DisplayIdentifier;
+        string?[] parts =
+        [
+            label,
+            connection,
+            address == connection || address == label ? null : address,
+            string.IsNullOrWhiteSpace(device.DeviceVersion) ? null : $"firmware {device.DeviceVersion}",
+        ];
+        return string.Join(", ", parts.Where(part => !string.IsNullOrWhiteSpace(part)));
+    }
+
+    /// <summary>
     /// The short label of a device a logged session names, from the name and serial the session
     /// stored (issue #836): the Logged Data legend, its statistics row, the session list's rate line
     /// and the CSV export's column headers. A stored part number ("Nq1") gives its family name, so a

@@ -237,12 +237,15 @@
     </Window.Styles>
 
     <Grid Background="{StaticResource Surface}">
-        <!-- SelectedIndex: the view model moves to the USB tab when only USB finds a device (#772). -->
+        <!-- SelectedIndex: the view model moves to the USB tab when only USB finds a device (#772).
+             Each tab sets AutomationProperties.Name to its header: without it, the tab's peer reads
+             the first text in its page ("IP ADDRESS"), not the header (#1253). -->
         <TabControl Theme="{StaticResource DarkTabControl}"
                     SelectedIndex="{Binding SelectedTabIndex, Mode=TwoWay}">
 
             <!-- ──────────────────────────────────────────────────── WiFi -->
             <TabItem Header="WiFi" Theme="{StaticResource SegmentTab}"
+                     AutomationProperties.Name="WiFi"
                      AutomationProperties.AutomationId="ConnTab_Wifi">
                 <Grid Margin="16" RowDefinitions="*,Auto,Auto">
 
@@ -250,12 +253,21 @@
                     <Grid Grid.Row="0">
                         <ListBox x:Name="DeviceList"
                                  AutomationProperties.AutomationId="DiscoveredDeviceList"
+                                 AutomationProperties.Name="WiFi devices"
                                  ItemsSource="{Binding AvailableWiFiDevices}"
                                  SelectedItems="{Binding SelectedWiFiDevices, Mode=OneWay}"
                                  SelectionMode="Multiple"
                                  DoubleTapped="DeviceList_DoubleTapped"
                                  Classes="tileList"
                                  ItemContainerTheme="{StaticResource TileListBoxItem}">
+                            <!-- The row's accessible name (#1253). Without it, the row's peer used the
+                                 item's ToString(), so Narrator read a CLR type name. Same in the
+                                 two lists below. -->
+                            <ListBox.Styles>
+                                <Style Selector="ListBoxItem" x:DataType="wifiDevice:DaqifiStreamingDevice">
+                                    <Setter Property="AutomationProperties.Name" Value="{Binding DiscoveryAutomationName}"/>
+                                </Style>
+                            </ListBox.Styles>
                             <ListBox.ItemTemplate>
                                 <DataTemplate x:DataType="wifiDevice:DaqifiStreamingDevice">
                                     <Grid Height="74" ColumnDefinitions="3,*"
@@ -354,6 +366,7 @@
 
             <!-- ───────────────────────────────────────────── Manual WiFi -->
             <TabItem Header="Manual WiFi" Theme="{StaticResource SegmentTab}"
+                     AutomationProperties.Name="Manual WiFi"
                      AutomationProperties.AutomationId="ConnTab_Manual">
                 <Grid Margin="16" RowDefinitions="*,Auto">
 
@@ -398,18 +411,25 @@
 
             <!-- ──────────────────────────────────────────────────── USB -->
             <TabItem Header="USB" Theme="{StaticResource SegmentTab}"
+                     AutomationProperties.Name="USB"
                      AutomationProperties.AutomationId="ConnTab_Serial">
                 <Grid Margin="16" RowDefinitions="*,Auto,Auto">
 
                     <Grid Grid.Row="0">
                         <ListBox x:Name="SerialList"
                                  AutomationProperties.AutomationId="SerialPortList"
+                                 AutomationProperties.Name="USB devices"
                                  ItemsSource="{Binding AvailableSerialDevices}"
                                  SelectedItems="{Binding SelectedSerialDevices, Mode=OneWay}"
                                  SelectionMode="Multiple"
                                  DoubleTapped="DeviceList_DoubleTapped"
                                  Classes="tileList"
                                  ItemContainerTheme="{StaticResource TileListBoxItem}">
+                            <ListBox.Styles>
+                                <Style Selector="ListBoxItem" x:DataType="serialDevice:SerialStreamingDevice">
+                                    <Setter Property="AutomationProperties.Name" Value="{Binding DiscoveryAutomationName}"/>
+                                </Style>
+                            </ListBox.Styles>
                             <ListBox.ItemTemplate>
                                 <DataTemplate x:DataType="serialDevice:SerialStreamingDevice">
                                     <!-- MinHeight, not Height: the busy-port hint row below
@@ -530,6 +550,7 @@
 
             <!-- ─────────────────────────────────────────── Manual USB -->
             <TabItem Header="Manual USB" Theme="{StaticResource SegmentTab}"
+                     AutomationProperties.Name="Manual USB"
                      AutomationProperties.AutomationId="ConnTab_ManualSerial">
                 <Grid Margin="16" RowDefinitions="*,Auto">
 
@@ -575,16 +596,23 @@
             </TabItem>
 
             <!-- ─────────────────────────────────────────── Firmware -->
-            <TabItem Header="Firmware" Theme="{StaticResource SegmentTab}">
+            <TabItem Header="Firmware" Theme="{StaticResource SegmentTab}"
+                     AutomationProperties.Name="Firmware">
                 <Grid Margin="16" RowDefinitions="*,Auto">
 
                     <Grid Grid.Row="0">
                         <ListBox x:Name="HidList"
+                                 AutomationProperties.Name="Devices in firmware mode"
                                  ItemsSource="{Binding AvailableHidDevices}"
                                  SelectedItems="{Binding SelectedHidDevices, Mode=OneWay}"
                                  SelectionMode="Single"
                                  Classes="tileList"
                                  ItemContainerTheme="{StaticResource TileListBoxItem}">
+                            <ListBox.Styles>
+                                <Style Selector="ListBoxItem" x:DataType="firmware:HeldBootloader">
+                                    <Setter Property="AutomationProperties.Name" Value="{Binding DisplayName, StringFormat='{}{0}, firmware mode'}"/>
+                                </Style>
+                            </ListBox.Styles>
                             <ListBox.ItemTemplate>
                                 <DataTemplate x:DataType="firmware:HeldBootloader">
                                     <Grid Height="74" ColumnDefinitions="3,*">
