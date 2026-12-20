@@ -571,6 +571,10 @@ Settings rows, Log Summary RESET), the four `dialog-export-*` and `dialog-firmwa
 `--determinism` artifact, where all five runs agreed on all forty-one screens, and a local capture
 gave the same twelve hashes. The other twenty-nine hashes did not move, which shows that the desktop
 panes whose labels were already in capitals draw exactly as before.
+The five `dialog-connect-*` screens were re-recorded the same day for the same PR: the connection
+dialog has its own `AccentPillButton`, which now shows CONNECT and OPEN FIRMWARE. These five hashes
+are from a local capture (the same host gave the CI hashes for the twelve above); the PR's CI
+baseline check reproduces them.
 
 `desktop-2-loggeddata` and `desktop-min-2-loggeddata` were re-recorded 2026-12-18 (macOS, Apple
 silicon, .NET SDK 10.0.303) for #1195. The status-bar import button reads `IMPORT FILE`, not

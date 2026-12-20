@@ -62,17 +62,20 @@ public class ButtonLabelCaseTests
             .Select(file => (file.Relative, Document: XDocument.Parse(File.ReadAllText(file.Path), LoadOptions.SetLineInfo)))
             .ToList();
 
-        var capsThemes = CapsThemes(documents.Select(d => d.Document));
-        Assert.Contains("PillButton", capsThemes);
-        Assert.Contains("AccentPillButton", capsThemes);
-        Assert.Contains("DangerPillButton", capsThemes);
-        Assert.Contains("DarkPrimaryButton", capsThemes);
-        Assert.Contains("DarkSecondaryButton", capsThemes);
+        // The application's themes, from the shared dictionaries that App.axaml merges.
+        var appThemes = CapsThemes(
+            documents.Where(d => d.Relative.Contains("/Resources/", StringComparison.Ordinal)).SelectMany(d => Themes(d.Document)),
+            new Dictionary<string, bool>());
+        foreach (var key in new[] { "PillButton", "AccentPillButton", "DangerPillButton", "DarkPrimaryButton", "DarkSecondaryButton" })
+        {
+            Assert.True(appThemes.TryGetValue(key, out var shown) && shown, $"{key} does not show its label in capitals.");
+        }
 
         var offenders = new List<string>();
         var labels = 0;
         foreach (var (relative, document) in documents)
         {
+            var capsThemes = CapsThemes(Themes(document), appThemes);
             foreach (var button in document.Descendants().Where(e => e.Name.LocalName == "Button"))
             {
                 var classes = (button.Attribute("Classes")?.Value ?? string.Empty)
@@ -181,45 +184,58 @@ public class ButtonLabelCaseTests
         Assert.Null(UpperCaseConverter.Instance.Convert(null, typeof(string), null, CultureInfo.InvariantCulture));
 
     /// <summary>
-    /// The keys of the button themes whose template passes its content through the converter,
-    /// directly or through the theme they are based on.
+    /// For every theme key the given themes define, whether a button with that theme shows its content
+    /// in capitals: its own template passes the content through the converter, or it has no template
+    /// and the theme it is based on does. A key the given themes do not define keeps its value from
+    /// <paramref name="outer"/>. A view's own theme hides the application's theme with the same key,
+    /// as <c>StaticResource</c> does: the connection dialog has its own <c>AccentPillButton</c>.
     /// </summary>
-    private static HashSet<string> CapsThemes(IEnumerable<XDocument> documents)
+    private static Dictionary<string, bool> CapsThemes(IEnumerable<XElement> themes, IReadOnlyDictionary<string, bool> outer)
     {
-        var themes = documents.SelectMany(d => d.Descendants())
-            .Where(e => e.Name.LocalName == "ControlTheme")
-            .Select(e => (Key: e.Attributes().FirstOrDefault(a => a.Name.LocalName == "Key")?.Value, Theme: e))
-            .Where(t => t.Key is not null)
-            .ToList();
-
-        var caps = themes
-            .Where(t => t.Theme.Descendants().Any(e => e.Name.LocalName == "ContentPresenter"
-                                                       && e.Attribute("Content")?.Value is { } content
-                                                       && content.StartsWith("{TemplateBinding Content,", StringComparison.Ordinal)
-                                                       && content.Contains(CAPS_CONVERTER, StringComparison.Ordinal)))
-            .Select(t => t.Key!)
-            .ToHashSet();
-
-        bool added;
-        do
+        var defined = new Dictionary<string, XElement>();
+        foreach (var theme in themes)
         {
-            added = false;
-            foreach (var (key, theme) in themes)
+            if (theme.Attributes().FirstOrDefault(a => a.Name.LocalName == "Key")?.Value is { } key)
             {
-                var basedOn = StaticResourceKey(theme.Attribute("BasedOn")?.Value);
-                if (basedOn is not null && caps.Contains(basedOn) && caps.Add(key!))
-                {
-                    added = true;
-                }
+                defined[key] = theme;
             }
         }
-        while (added);
 
-        return caps;
+        var result = new Dictionary<string, bool>(outer);
+        foreach (var key in defined.Keys)
+        {
+            result[key] = Resolve(key, []);
+        }
+
+        return result;
+
+        bool Resolve(string key, HashSet<string> seen)
+        {
+            if (!defined.TryGetValue(key, out var theme) || !seen.Add(key))
+            {
+                return outer.TryGetValue(key, out var shown) && shown;
+            }
+
+            var template = theme.Elements().FirstOrDefault(e => e.Name.LocalName == "Setter"
+                                                                 && e.Attribute("Property")?.Value == "Template");
+            if (template is not null)
+            {
+                return template.Descendants().Any(e => e.Name.LocalName == "ContentPresenter"
+                                                       && e.Attribute("Content")?.Value is { } content
+                                                       && content.StartsWith("{TemplateBinding Content,", StringComparison.Ordinal)
+                                                       && content.Contains(CAPS_CONVERTER, StringComparison.Ordinal));
+            }
+
+            return StaticResourceKey(theme.Attribute("BasedOn")?.Value) is { } basedOn && Resolve(basedOn, seen);
+        }
     }
 
-    private static bool ShowsInCapitals(XElement button, HashSet<string> capsThemes) =>
-        StaticResourceKey(button.Attribute("Theme")?.Value) is { } theme && capsThemes.Contains(theme);
+    private static IEnumerable<XElement> Themes(XDocument document) =>
+        document.Descendants().Where(e => e.Name.LocalName == "ControlTheme");
+
+    private static bool ShowsInCapitals(XElement button, IReadOnlyDictionary<string, bool> capsThemes) =>
+        StaticResourceKey(button.Attribute("Theme")?.Value) is { } theme
+        && capsThemes.TryGetValue(theme, out var shown) && shown;
 
     private static string? StaticResourceKey(string? value) =>
         value is not null && value.StartsWith("{StaticResource ", StringComparison.Ordinal)
