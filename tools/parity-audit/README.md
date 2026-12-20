@@ -571,9 +571,20 @@ The nine mobile screens (`mobile-portrait-1-stream` to `mobile-portrait-5-settin
 sentence. Live Graph says NO DEVICE CONNECTED with no device, on a card of the page colour. The
 Logged Data icon is grey, not white. Channels has a Scan for devices button in place of its hint
 line. In landscape the scan button has 12 px above it. The settings screen shows the portrait Live
-Graph behind its drawer. The other thirty-two hashes are #1215's. Three local `--determinism` runs
-of the branch (merged with `main` at `6844a827`, after #1215) agreed on all forty-one, and the hashes are from
+Graph behind its drawer. The Channels and Device Logs button shows SCAN FOR DEVICES (the pill theme of #1216). The other
+thirty-two hashes are those of #1215 and #1216. Three local `--determinism` runs of the branch
+(merged with `main` at `0c568e16`, after #1216) agreed on all forty-one, and the hashes are from
 run 1.
+
+Seventeen screens were re-recorded 2026-12-20 (macOS, Apple silicon, .NET SDK 10.0.303) for #1216,
+on the tree merged with #1215 below: every button and section label is now in capitals.
+`desktop-8/9` and `desktop-min-8/9` (Plot Settings rows, Log Summary RESET), the five
+`dialog-connect-*` screens (the dialog's own `AccentPillButton` now shows CONNECT), the four
+`dialog-export-*` and `dialog-firmware-*` screens, and `mobile-portrait/landscape-1-stream` and
+`-3-storage`. Three local `--determinism` runs agreed on all forty-one screens; the hashes are from
+run 1. Before the merge, the PR's own CI `--determinism` artifact (five runs) gave the same set of
+changed screens against the pre-#1215 manifest. The other twenty-four hashes did not move, which
+shows that the desktop panes whose labels were already in capitals draw exactly as before.
 
 Thirty-seven screens were re-recorded 2026-12-20 (macOS, Apple silicon, .NET SDK 10.0.303) for
 #1215. The TextTertiary token is `#888C94` now (it was `#5A5E66`), so every empty-state title, hint

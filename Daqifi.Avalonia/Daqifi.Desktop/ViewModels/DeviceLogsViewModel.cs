@@ -1499,11 +1499,11 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     {
         if (!Dispatcher.UIThread.CheckAccess())
         {
-            Dispatcher.UIThread.Invoke(() => LoggingManager.Instance.LoggingSessions.Add(session));
+            Dispatcher.UIThread.Invoke(() => LoggingManager.Instance.AddImportedSession(session));
         }
         else
         {
-            LoggingManager.Instance.LoggingSessions.Add(session);
+            LoggingManager.Instance.AddImportedSession(session);
         }
     }
 

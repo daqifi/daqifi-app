@@ -99,28 +99,28 @@
                         <TextBlock Text="GRID LINES" Classes="drawerSectionLabel"/>
 
                         <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,10">
-                            <TextBlock Grid.Column="0" Text="Major X-Axis" Classes="drawerRowLabel"/>
+                            <TextBlock Grid.Column="0" Text="MAJOR X-AXIS" Classes="drawerRowLabel"/>
                             <ToggleSwitch Grid.Column="1" Classes="drawerToggle"
                                           AutomationProperties.Name="Major X-axis grid lines"
                                           IsChecked="{Binding Plotter.ShowingMajorXAxisGrid, Mode=TwoWay}"/>
                         </Grid>
 
                         <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,10">
-                            <TextBlock Grid.Column="0" Text="Minor X-Axis" Classes="drawerRowLabel"/>
+                            <TextBlock Grid.Column="0" Text="MINOR X-AXIS" Classes="drawerRowLabel"/>
                             <ToggleSwitch Grid.Column="1" Classes="drawerToggle"
                                           AutomationProperties.Name="Minor X-axis grid lines"
                                           IsChecked="{Binding Plotter.ShowingMinorXAxisGrid, Mode=TwoWay}"/>
                         </Grid>
 
                         <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,10">
-                            <TextBlock Grid.Column="0" Text="Major Y-Axis" Classes="drawerRowLabel"/>
+                            <TextBlock Grid.Column="0" Text="MAJOR Y-AXIS" Classes="drawerRowLabel"/>
                             <ToggleSwitch Grid.Column="1" Classes="drawerToggle"
                                           AutomationProperties.Name="Major Y-axis grid lines"
                                           IsChecked="{Binding Plotter.ShowingMajorYAxisGrid, Mode=TwoWay}"/>
                         </Grid>
 
                         <Grid ColumnDefinitions="*,Auto">
-                            <TextBlock Grid.Column="0" Text="Minor Y-Axis" Classes="drawerRowLabel"/>
+                            <TextBlock Grid.Column="0" Text="MINOR Y-AXIS" Classes="drawerRowLabel"/>
                             <ToggleSwitch Grid.Column="1" Classes="drawerToggle"
                                           AutomationProperties.Name="Minor Y-axis grid lines"
                                           IsChecked="{Binding Plotter.ShowingMinorYAxisGrid, Mode=TwoWay}"/>
