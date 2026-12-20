@@ -539,21 +539,15 @@
          so make the whole overlay click-through — it has no interactive elements, and this keeps it
          from intercepting scroll/taps on the profile list beneath when populated. -->
     <Panel Grid.Row="1" IsVisible="{Binding !IsDrawerOpen}" IsHitTestVisible="False">
-      <StackPanel IsVisible="{Binding !HasProfiles}"
-                  HorizontalAlignment="Center" VerticalAlignment="Center"
-                  MaxWidth="420" Margin="24" Spacing="16">
-        <Border Classes="emptyBadge" HorizontalAlignment="Center">
-          <i:Icon Value="mdi-tune-variant" FontSize="{DynamicResource FontSizeDisplay}"
-                  Foreground="{DynamicResource TextTertiary}"
-                  HorizontalAlignment="Center" VerticalAlignment="Center"/>
-        </Border>
-        <TextBlock Classes="emptyTitle" Text="NO PROFILES SAVED"/>
-        <TextBlock Classes="emptyBody"
-                   Text="Profiles capture your device and channel configuration so you can restore it later."/>
-        <!-- No ADD button here: every state already surfaces exactly one — the header ADD in
-             portrait, the bottom status bar's ADD in landscape — so a centered one would be
-             redundant and, in the short landscape height, crowds the bottom bar (#13). -->
-      </StackPanel>
+      <!-- No ADD button here: every state already surfaces exactly one — the header ADD in
+           portrait, the bottom status bar's ADD in landscape — so a centered one would be
+           redundant and, in the short landscape height, crowds the bottom bar (#13). -->
+      <mobile:MobileEmptyState IsVisible="{Binding !HasProfiles}"
+                               HorizontalAlignment="Center" VerticalAlignment="Center"
+                               Margin="24"
+                               Icon="mdi-tune-variant"
+                               Title="NO PROFILES SAVED"
+                               Body="Profiles capture your device and channel configuration so you can restore it later." />
     </Panel>
 
     <!-- ========== BOTTOM STATUS BAR (landscape — mimics the desktop pane's bottom bar) ========== -->

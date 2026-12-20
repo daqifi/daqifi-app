@@ -48,16 +48,32 @@ public static class SdCardLogFormatInfo
             return UNKNOWN_FORMAT_DISPLAY;
         }
 
-        return format switch
-        {
-            SdCardLogFormat.Protobuf => "Protobuf",
-            SdCardLogFormat.Json => "JSON",
-            SdCardLogFormat.Csv => "CSV",
-            // A format Core recognizes but this app has no label for yet — show the enum name
-            // rather than claiming the file is unimportable.
-            _ => format.ToString()
-        };
+        return DisplayNameFor(format);
     }
+
+    /// <summary>
+    /// The short user-facing name of a log format: the SD file list's FORMAT chip and the
+    /// recording readout. Never the raw enum name of a known format (issue #1226).
+    /// </summary>
+    /// <param name="format">The format to name.</param>
+    /// <returns>"Binary", "JSON" or "CSV"; the enum name for a format this app has no label for.</returns>
+    public static string DisplayNameFor(SdCardLogFormat format) => format switch
+    {
+        SdCardLogFormat.Protobuf => "Binary",
+        SdCardLogFormat.Json => "JSON",
+        SdCardLogFormat.Csv => "CSV",
+        // A format Core recognizes but this app has no label for yet — show the enum name
+        // rather than claiming the file is unimportable.
+        _ => format.ToString()
+    };
+
+    /// <summary>
+    /// The DATA FORMAT picker's text for a format: the short name, with a hint on the default.
+    /// </summary>
+    /// <param name="format">The format to label.</param>
+    /// <returns>"Binary (smallest files)", "JSON" or "CSV".</returns>
+    public static string ChoiceLabelFor(SdCardLogFormat format) =>
+        format == SdCardLogFormat.Protobuf ? $"{DisplayNameFor(format)} (smallest files)" : DisplayNameFor(format);
 
     /// <summary>
     /// Builds the import picker's <c>FileTypeFilter</c> covering every format Core can parse: one

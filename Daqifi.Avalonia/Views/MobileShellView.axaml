@@ -2,6 +2,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:views="clr-namespace:Daqifi.Avalonia.Views"
              xmlns:mobile="using:Daqifi.Avalonia.Views.Mobile"
+             xmlns:converters="using:Daqifi.Desktop.Converters"
              xmlns:i="https://github.com/projektanker/icons.avalonia"
              x:Class="Daqifi.Avalonia.Views.MobileShellView"
              x:DataType="views:MobileShellViewModel"
@@ -63,12 +64,14 @@
 		<!-- The stream button has four labels now (#597), so it names itself from the same
 		     StreamButtonText its TextBlock shows, and no class pair is needed for its name. Its
 		     colour comes from these two styles rather than a local value, which a style cannot
-		     override: accent to stream, record-red when the tap records and while it records. -->
+		     override: accent to stream, record-red when the tap records and while it records. The
+		     label is OnAccent on the blue (white on it is 3.03:1, #1215) and white on the red. -->
 		<Style Selector="Button.streamToggle">
 			<Setter Property="Grid.Row" Value="1"/>
 			<Setter Property="Grid.ColumnSpan" Value="3"/>
 			<Setter Property="Margin" Value="0,0,0,10"/>
 			<Setter Property="Background" Value="{DynamicResource Accent}"/>
+			<Setter Property="Foreground" Value="{DynamicResource OnAccent}"/>
 			<Setter Property="Transitions">
 				<Transitions>
 					<BrushTransition Property="Background" Duration="0:0:0.15"/>
@@ -77,6 +80,7 @@
 		</Style>
 		<Style Selector="Button.streamToggle.record">
 			<Setter Property="Background" Value="{DynamicResource StatusRed}"/>
+			<Setter Property="Foreground" Value="White"/>
 		</Style>
 
 		<!-- Connected, the space above the device bar shrinks (#796): the logo row that it made
@@ -231,8 +235,14 @@
 		<Style Selector="Border.shellRoot.connected StackPanel.brand, views|MobileShellView.short StackPanel.brand, views|MobileShellView.short Panel.plotArea.noDevice">
 			<Setter Property="IsVisible" Value="False"/>
 		</Style>
+		<!-- See UpdateLayoutClasses: with large text the scan results and the status come first. -->
+		<Style Selector="views|MobileShellView.noRoomForBadge mobile|MobileEmptyState Border.emptyBadge">
+			<Setter Property="IsVisible" Value="False"/>
+		</Style>
+		<!-- 12 px under the top bar, as the content of the other tabs, and 8 px over the status
+		     line, as the IP row in portrait (#1217). It was 4 and 4: the button touched the bar. -->
 		<Style Selector="views|MobileShellView.short Button.scanToggle">
-			<Setter Property="Margin" Value="0,4,0,4"/>
+			<Setter Property="Margin" Value="0,12,0,8"/>
 		</Style>
 		<Style Selector="Grid.belowPlot">
 			<Setter Property="Grid.Row" Value="2"/>
@@ -429,11 +439,11 @@
 				        HorizontalContentAlignment="Center"
 				        Padding="0,14"
 				        FontSize="{DynamicResource FontSizeSubtitle}" FontWeight="SemiBold"
-				        Foreground="White" Background="{DynamicResource Accent}"
+				        Foreground="{DynamicResource OnAccent}" Background="{DynamicResource Accent}"
 				        CornerRadius="10">
 					<Panel>
-						<TextBlock Text="Scan for devices" IsVisible="{Binding !IsScanning}" />
-						<TextBlock Text="Stop scanning" IsVisible="{Binding IsScanning}" />
+						<TextBlock Text="SCAN FOR DEVICES" IsVisible="{Binding !IsScanning}" />
+						<TextBlock Text="STOP SCANNING" IsVisible="{Binding IsScanning}" />
 					</Panel>
 				</Button>
 
@@ -479,13 +489,17 @@
 							</Grid>
 						</Button>
 						<!-- Sentence case and the pill's own padding, so that the pill leaves the device
-						     name more width (#1020). -->
+						     name more width (#1020). This is the one button label that is not in
+						     capitals (#1216): "DISCONNECT" is wider, and at 384 dp the device's address
+						     then ends in an ellipsis (AvaloniaCapture's device-bar-names-fit). The label is
+						     a TextBlock, which the pill shows as it is. -->
 						<Button Grid.Column="1" Theme="{StaticResource DangerPillButton}"
-						        Content="Disconnect"
 						        AutomationProperties.Name="Disconnect"
 						        Command="{Binding DisconnectCommand}"
 						        MinHeight="44" Padding="14,0" VerticalAlignment="Center"
-						        FontSize="{DynamicResource FontSizeSmall}" />
+						        FontSize="{DynamicResource FontSizeSmall}">
+							<TextBlock Text="Disconnect" />
+						</Button>
 					</Grid>
 				</Border>
 
@@ -501,12 +515,11 @@
 				        HorizontalContentAlignment="Center"
 				        Padding="0,14"
 				        FontSize="{DynamicResource FontSizeSubtitle}" FontWeight="SemiBold"
-				        Foreground="White"
 				        CornerRadius="10">
 					<StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center">
 						<Ellipse Width="10" Height="10" VerticalAlignment="Center" Fill="White"
 						         IsVisible="{Binding ShowRecordStyle}" />
-						<TextBlock Text="{Binding StreamButtonText}" VerticalAlignment="Center" />
+						<TextBlock Text="{Binding StreamButtonText, Converter={x:Static converters:UpperCaseConverter.Instance}}" VerticalAlignment="Center" />
 					</StackPanel>
 				</Button>
 
@@ -743,22 +756,19 @@
 						           HorizontalAlignment="Center" />
 					</StackPanel>
 				</Border>
+				<!-- The shared phone empty state (#1217), as on the other tabs and the desktop Live
+				     Graph. The card is the page colour, not SurfaceRaised: the badge is SurfaceRaised,
+				     and on a card of its own colour it did not show. No button: Scan for devices is on
+				     this screen already. -->
 				<Border IsVisible="{Binding !IsStreaming}"
-				        Background="{DynamicResource SurfaceRaised}"
+				        Background="{DynamicResource Surface}"
 				        BorderBrush="{DynamicResource BorderDim}" BorderThickness="1"
 				        CornerRadius="12">
-					<StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8">
-						<i:Icon Value="mdi-chart-line-variant" FontSize="34"
-						        Foreground="{DynamicResource TextTertiary}" HorizontalAlignment="Center" />
-						<TextBlock Text="{Binding PlotPlaceholderTitle}"
-						           FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold"
-						           Foreground="{DynamicResource TextSecondary}" HorizontalAlignment="Center" />
-						<TextBlock Text="{Binding PlotPlaceholderDetail}"
-						           FontSize="{DynamicResource FontSizeCaption}"
-						           Foreground="{DynamicResource TextTertiary}"
-						           HorizontalAlignment="Center" TextAlignment="Center"
-						           TextWrapping="Wrap" MaxWidth="280" />
-					</StackPanel>
+					<mobile:MobileEmptyState HorizontalAlignment="Center" VerticalAlignment="Center"
+					                         Margin="16,0"
+					                         Icon="mdi-chart-line-variant"
+					                         Title="{Binding PlotPlaceholderTitle}"
+					                         Body="{Binding PlotPlaceholderDetail}" />
 				</Border>
 			</Panel>
 
@@ -788,7 +798,7 @@
 										</StackPanel>
 										<StackPanel Grid.Column="1" Classes="connectAction" Orientation="Horizontal" Spacing="2"
 										            VerticalAlignment="Center">
-											<TextBlock Text="Connect" VerticalAlignment="Center"
+											<TextBlock Text="CONNECT" VerticalAlignment="Center"
 											           FontSize="{DynamicResource FontSizeCaption}" FontWeight="SemiBold"
 											           Foreground="{DynamicResource Accent}" />
 											<i:Icon Value="mdi-chevron-right" FontSize="18" VerticalAlignment="Center"
@@ -855,7 +865,7 @@
 				     for the same reason as the IP row (#799). The outer panel hides the 8 px gap
 				     on platforms without USB. -->
 				<Panel Grid.Row="3" Margin="0,8,0,0" IsVisible="{Binding IsUsbAvailable}">
-					<Button x:Name="UsbConnectButton" Content="Connect via USB (OTG)"
+					<Button x:Name="UsbConnectButton" Content="CONNECT VIA USB (OTG)"
 					        Command="{Binding ConnectUsbCommand}"
 					        IsVisible="{Binding !IsConnected}"
 					        HorizontalAlignment="Stretch"

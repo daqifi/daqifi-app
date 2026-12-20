@@ -176,10 +176,13 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
     [InlineData(true)]
     public void Empty_start_explains_the_missing_input_until_a_channel_is_selected(bool record)
     {
-        Assert.Equal("Connect a device and start streaming to see live data.", _shell.PlotPlaceholderDetail);
+        // With no device the card says so, as the desktop Live Graph does (#1217).
+        Assert.Equal("NO DEVICE CONNECTED", _shell.PlotPlaceholderTitle);
+        Assert.Equal(MobileShellViewModel.NoDevicePlotDetail, _shell.PlotPlaceholderDetail);
         Connect();
         _shell.RecordStream = record;
-        Assert.DoesNotContain("Connect a device", _shell.PlotPlaceholderDetail, StringComparison.Ordinal);
+        Assert.Equal("NO CHANNELS STREAMING", _shell.PlotPlaceholderTitle);
+        Assert.NotEqual(MobileShellViewModel.NoDevicePlotDetail, _shell.PlotPlaceholderDetail);
         _shell.SelectNoChannelsCommand.Execute(null);
 
         _shell.StreamToggleCommand.Execute(null);

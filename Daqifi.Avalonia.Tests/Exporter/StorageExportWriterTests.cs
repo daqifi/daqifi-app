@@ -586,13 +586,13 @@ public sealed class StorageExportWriterTests : IDisposable
     [Fact]
     public void The_export_all_status_names_the_folder_and_the_file()
     {
-        Assert.Equal("Exported 1 session to Documents: Run.csv.",
+        Assert.Equal("Exported 1 session to the folder Documents as Run.csv.",
             LoggedSessionsMobileViewModel.ExportAllStatus(["Run.csv"], 1, "Documents"));
-        Assert.Equal("Exported 3 sessions to Documents: 3 files.",
+        Assert.Equal("Exported 3 sessions to the folder Documents.",
             LoggedSessionsMobileViewModel.ExportAllStatus(["a.csv", "b.csv", "c.csv"], 3, "Documents"));
-        Assert.StartsWith("Exported 1 of 2 sessions to Documents: Run.csv.",
+        Assert.StartsWith("Exported 1 of 2 sessions to the folder Documents as Run.csv. The others failed.",
             LoggedSessionsMobileViewModel.ExportAllStatus(["Run.csv"], 2, "Documents"));
-        Assert.StartsWith("Couldn't export to Documents.",
+        Assert.StartsWith("Couldn't export to the folder Documents. Nothing was saved.",
             LoggedSessionsMobileViewModel.ExportAllStatus([], 2, "Documents"));
     }
 

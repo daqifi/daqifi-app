@@ -17,6 +17,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Daqifi.Avalonia.Services;
 using Daqifi.Avalonia.Views;
+using Daqifi.Core.Device.Discovery;
 using Daqifi.Core.Device.SdCard;
 using Daqifi.Core.Firmware;
 using Daqifi.Desktop.Device;
@@ -781,6 +782,70 @@ internal static partial class AvaloniaCapture
         Console.WriteLine($"[{(ok ? "OK" : "FAIL")}]{(ok ? "  " : "")} {name} 820x360: rate picker at " +
                           $"1.0x, 1.3x, 1.0x text with no resize = {string.Join(", ", seen)} " +
                           "(expected in-row, below, in-row)");
+    }
+
+    // ---- Mobile: the landscape rail shows all four tabs at 1.3x text (#1232) ----
+    //
+    // On the Galaxy A16 in landscape at 1.3x text, "Profiles" was below the bottom of the rail and
+    // the rail's scroll bar was on the "Live Graph" label. This check puts the shell at landscape
+    // phone sizes under the status bar: 820 x 360 (the A16), 780 x 336 (a 360 dp phone) and
+    // 844 x 369 (an iPhone with its home indicator), at 1.0x, 1.3x and 1.0x text with no resize
+    // between them. All four rail buttons must be fully in the rail, no label can be cut, and no
+    // scroll bar can show. The rail is
+    // compact only where its tabs do not fit: at 1.3x, and on the 360 dp phone at 1.0x too. At
+    // 1.0x on the A16 and the iPhone the rail must be as before. It saves no screen, and it puts
+    // the text size and the window size back.
+    private static void CheckRailFits(MobileMainView mobile, Window host)
+    {
+        const string name = "rail-fits-landscape";
+        var scroll = mobile.FindControl<ScrollViewer>("RailScroll");
+        var rail = mobile.FindControl<Border>("SideNav");
+        var buttons = new[] { "RailStream", "RailStorage", "RailChannels", "RailProfiles" }
+            .Select(n => mobile.FindControl<Button>(n)).ToList();
+        if (scroll is null || rail is null || buttons.Any(b => b is null))
+        {
+            _failed = true;
+            Console.WriteLine($"[FAIL] {name}: no RailScroll, SideNav or rail button");
+            return;
+        }
+
+        var ok = true;
+        var seen = new List<string>();
+        try
+        {
+            foreach (var (width, height, roomy) in new[] { (820, 360, true), (780, 336, false), (844, 369, true) })
+            {
+                Resize(host, width, height);
+                // 1.0x again: Android changes the font size in place, so the rail must follow it back.
+                foreach (var scale in new[] { 1.0, FontScale.Max, 1.0 })
+                {
+                    FontScale.ApplyToApplication(scale);
+                    Pump();
+                    var bottom = buttons.Max(b => (b!.TranslatePoint(default, scroll)?.Y ?? double.NaN) + b.Bounds.Height);
+                    var inRail = bottom <= scroll.Bounds.Height + 0.5;
+                    var labelsWhole = buttons.SelectMany(b => b!.GetVisualDescendants().OfType<TextBlock>())
+                        .All(t => t.TextLayout.TextLines.All(l => !l.HasCollapsed));
+                    var noBar = !scroll.GetVisualDescendants().OfType<ScrollBar>().Any(s => s.IsEffectivelyVisible);
+                    var compact = rail.Classes.Contains("compact");
+                    var compactAsMeant = compact != (roomy && scale == 1.0);
+                    ok &= inRail && labelsWhole && noBar && compactAsMeant;
+                    seen.Add(string.Create(CultureInfo.InvariantCulture,
+                        $"{width}x{height} {scale:0.0}x {(compact ? "compact" : "roomy")}{(compactAsMeant ? "" : " (not as meant)")}, " +
+                        $"tabs end at {bottom:0.#} of {scroll.Bounds.Height:0.#}" +
+                        $"{(labelsWhole ? "" : ", a label cut")}{(noBar ? "" : ", scroll bar shown")}"));
+                }
+            }
+        }
+        finally
+        {
+            FontScale.ApplyToApplication(1.0);
+            Resize(host, 820, 360);
+        }
+
+        if (!ok) { _failed = true; }
+        Console.WriteLine($"[{(ok ? "OK" : "FAIL")}]{(ok ? "  " : "")} {name}: {string.Join("; ", seen)} " +
+                          "(all four tabs must be in the rail, with whole labels and no scroll bar; " +
+                          "roomy only at 1.0x on 820x360 and 844x369)");
     }
 
     // #1100: both locations must fit in the strip. Its StackPanel lays the buttons out at
@@ -1681,6 +1746,7 @@ internal static partial class AvaloniaCapture
             CheckStatusBannerFits(mobile, host);
         }
         if (NavClick(mobile, "RailProfiles")) { Capture("mobile-landscape-4-profiles", host); }
+        CheckRailFits(mobile, host);
         if (NavClick(mobile, "RailStream"))
         {
             CheckRateRowFollowsTextSize(mobile, host);
@@ -1692,6 +1758,7 @@ internal static partial class AvaloniaCapture
         // screen is captured after it.
         CheckOffscreenPlot(mobile);
         CheckDeviceLogsConnectGoesToLiveGraph(mobile);
+        CheckChannelsScanGoesToLiveGraph(mobile);
         CheckDeviceLogsFolderShows(mobile, host);
         CheckRecordingStoppedByCloseShowsOnReopen(mobile, host);
         // In its own window, with its own view-model: see ChannelSettingsInView.cs (#1022).
@@ -1749,13 +1816,13 @@ internal static partial class AvaloniaCapture
     // ---- Mobile: DEVICE LOGS with no device shows one way to connect, and it works (#819) ----
     //
     // With no device the pane showed an empty device picker, two buttons that did nothing, and an
-    // amber box with no way to connect. It now shows an empty state whose one button raises
-    // DeviceLogsMobileView.ConnectDeviceRequestedEvent, which MobileMainView handles by showing
-    // Live Graph, where the connect controls are. No unit test can see that: the event crosses
-    // two views and the shell, and the test project builds no controls. This check opens DEVICE
-    // LOGS in the real shell, checks what shows, presses the button, and checks that Live Graph is
-    // on screen. It saves no screen. Nothing is connected in this phase, so ConnectedDevices is
-    // empty; nothing here registers a device or starts discovery.
+    // amber box with no way to connect. It now shows the shared phone empty state (#1217), whose
+    // Scan for devices button raises MobileEmptyState.ScanRequestedEvent, which MobileMainView
+    // handles by showing Live Graph, where the connect controls are, and starting a scan. No unit
+    // test can see that: the event crosses two views and the shell, and the test project builds no
+    // controls. This check opens DEVICE LOGS in the real shell, checks what shows, presses the
+    // button, and checks that Live Graph is on screen and scans. It saves no screen. Nothing is
+    // connected in this phase, so ConnectedDevices is empty; the scan it starts is stopped at once.
     private static void CheckDeviceLogsConnectGoesToLiveGraph(MobileMainView mobile)
     {
         const string name = "devicelogs-no-device-connect";
@@ -1777,29 +1844,111 @@ internal static partial class AvaloniaCapture
 
         var logs = storage.FindControl<ContentControl>("DeviceLogsHost")?.Content
             as Daqifi.Avalonia.Views.Mobile.DeviceLogsMobileView;
-        var button = logs?.FindControl<Button>("ConnectDeviceButton");
         var picker = logs?.GetVisualDescendants().OfType<ComboBox>().FirstOrDefault();
-        if (logs is null || button is null || picker is null)
+        if (logs is null || picker is null)
         {
             _failed = true;
-            Console.WriteLine($"[FAIL] {name}: DEVICE LOGS has no view, no ConnectDeviceButton or no device picker");
+            Console.WriteLine($"[FAIL] {name}: DEVICE LOGS has no view or no device picker");
             return;
         }
-        if (!button.IsEffectivelyVisible || picker.IsEffectivelyVisible)
+        if (picker.IsEffectivelyVisible)
         {
             _failed = true;
-            Console.WriteLine($"[FAIL] {name}: with no device, Connect visible={button.IsEffectivelyVisible} " +
-                              $"(want True), device picker visible={picker.IsEffectivelyVisible} (want False)");
+            Console.WriteLine($"[FAIL] {name}: with no device, the device picker is visible");
+            return;
+        }
+        RequireEmptyStateScanGoesToLiveGraph(mobile, logs, name);
+    }
+
+    // ---- Mobile: Channels with no device has the same Scan for devices button (#1217) ----
+    //
+    // It had a dim "Scan for a device on the Live Graph tab" line and no button. The same check as
+    // DEVICE LOGS above, on the Channels tab. It saves no screen.
+    private static void CheckChannelsScanGoesToLiveGraph(MobileMainView mobile)
+    {
+        const string name = "channels-no-device-scan";
+        if (!NavClick(mobile, "NavChannels")) { return; }
+        if (mobile.FindControl<ContentControl>("SecondaryHost")?.Content is not Daqifi.Avalonia.Views.Mobile.ChannelsMobileView channels)
+        {
+            _failed = true;
+            Console.WriteLine($"[FAIL] {name}: no Channels pane");
+            return;
+        }
+        RequireEmptyStateScanGoesToLiveGraph(mobile, channels, name);
+    }
+
+    // The visible empty state in a pane must show its Scan for devices button, and a press of it must
+    // show Live Graph and start a scan. The scan is stopped again, so no later check sees it. The
+    // check stays offline (review of PR #1236): before the press it puts an OfflineWifiFinder in the
+    // shell's WiFi finder seam and no mDNS finder, so the scan opens no socket and sends nothing to
+    // the network, and it checks that the fake pass started and that the stop cancelled it.
+    private static void RequireEmptyStateScanGoesToLiveGraph(MobileMainView mobile, Control pane, string name)
+    {
+        var state = pane.GetVisualDescendants().OfType<Daqifi.Avalonia.Views.Mobile.MobileEmptyState>()
+            .FirstOrDefault(s => s.IsEffectivelyVisible);
+        var button = state?.FindControl<Button>("ScanButton");
+        if (button is not { IsEffectivelyVisible: true })
+        {
+            _failed = true;
+            Console.WriteLine($"[FAIL] {name}: with no device, no visible empty state with a Scan for devices button");
             return;
         }
 
-        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        Pump();
-        var stream = mobile.FindControl<Control>("StreamView");
-        var onStream = stream is { IsVisible: true } && mobile.FindControl<Control>("SecondaryHost") is { IsVisible: false };
-        if (!onStream) { _failed = true; }
-        Console.WriteLine($"[{(onStream ? "OK" : "FAIL")}]{(onStream ? "  " : "")} {name}: " +
-                          $"Connect a device {(onStream ? "shows" : "did not show")} Live Graph");
+        var shell = mobile.FindControl<MobileShellView>("StreamView");
+        var vm = shell?.DataContext as MobileShellViewModel;
+        if (vm is null || vm.IsScanning)
+        {
+            _failed = true;
+            Console.WriteLine($"[FAIL] {name}: no Live Graph view model, or it scans already");
+            return;
+        }
+
+        // Internal seams of the view model (fields, as the unit tests set them).
+        const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance;
+        var wifiSeam = typeof(MobileShellViewModel).GetField("CreateWifiFinder", flags)!;
+        var mdnsSeam = typeof(MobileShellViewModel).GetField("CreateMdnsFinder", flags)!;
+        var (wifi, mdns) = (wifiSeam.GetValue(vm), mdnsSeam.GetValue(vm));
+        var finder = new OfflineWifiFinder();
+        wifiSeam.SetValue(vm, (Func<WifiDeviceFinder>)(() => finder));
+        mdnsSeam.SetValue(vm, (Func<IDeviceFinder?>)(() => null));
+        try
+        {
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Pump();
+            var onStream = shell is { IsVisible: true } && mobile.FindControl<Control>("SecondaryHost") is { IsVisible: false };
+            var scanning = vm.IsScanning;
+            var started = finder.Started.Wait(TimeSpan.FromSeconds(5));
+            if (vm.IsScanning) { vm.ScanCommand.Execute(null); Pump(); }
+            var stopped = finder.Stopped.Wait(TimeSpan.FromSeconds(5));
+            var ok = onStream && scanning && started && stopped && !vm.IsScanning;
+            if (!ok) { _failed = true; }
+            Console.WriteLine($"[{(ok ? "OK" : "FAIL")}]{(ok ? "  " : "")} {name}: Scan for devices " +
+                              $"{(onStream ? "shows" : "did not show")} Live Graph and {(scanning ? "starts" : "did not start")} " +
+                              $"a scan (offline pass started={started}, stopped={stopped})");
+        }
+        finally
+        {
+            wifiSeam.SetValue(vm, wifi);
+            mdnsSeam.SetValue(vm, mdns);
+        }
+    }
+
+    /// <summary>
+    /// A WiFi finder that binds no socket and hears nothing: each pass waits until it is cancelled.
+    /// The unicast queries to recent devices also run in the pass, so none is sent.
+    /// </summary>
+    private sealed class OfflineWifiFinder : WifiDeviceFinder
+    {
+        public ManualResetEventSlim Started { get; } = new();
+        public ManualResetEventSlim Stopped { get; } = new();
+
+        protected override async Task<IReadOnlyList<IDeviceInfo>> RunPassAsync(CancellationToken cancellationToken)
+        {
+            Started.Set();
+            try { await Task.Delay(Timeout.Infinite, cancellationToken).ConfigureAwait(false); }
+            catch (OperationCanceledException) { Stopped.Set(); }
+            return [];
+        }
     }
 
     // ---- Mobile: the bucket folder of a log stays readable on a narrow phone (#1085) ----
@@ -2491,7 +2640,7 @@ internal static partial class AvaloniaCapture
                 return new FirmwareDialog { DataContext = vm };
             },
             Inspect = w => RequireRenderedText(
-                w, "dialog-firmware-uploading", "FirmwareCancelUpload", "Cancel Upload"),
+                w, "dialog-firmware-uploading", "FirmwareCancelUpload", "Cancel upload"),
         };
 
         // The same dialog after the user tried to close it mid-upload (issue #539). A close used to
