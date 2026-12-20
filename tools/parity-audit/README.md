@@ -785,7 +785,8 @@ The mobile phase ends with `devicelogs-no-device-connect` (#819) and `channels-n
 (#1217), which also save no screen. The first opens Logged Data → DEVICE LOGS with no device, and
 fails the run when the device picker shows. Both fail the run when the pane shows no shared empty
 state with a "Scan for devices" button, or when that button does not show Live Graph and start a
-scan; the check stops the scan again. They run after the last mobile capture because they leave the
+scan. The checks stay offline: before the press they put a WiFi finder that opens no socket in the
+shell's finder seam, and no mDNS finder, and they stop the scan again. They run after the last mobile capture because they leave the
 Storage pane on DEVICE LOGS.
 
 `mobile-portrait-1-stream`, `mobile-landscape-1-stream` and `mobile-portrait-5-settings` were

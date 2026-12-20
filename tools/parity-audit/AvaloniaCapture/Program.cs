@@ -17,6 +17,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Daqifi.Avalonia.Services;
 using Daqifi.Avalonia.Views;
+using Daqifi.Core.Device.Discovery;
 using Daqifi.Core.Device.SdCard;
 using Daqifi.Core.Firmware;
 using Daqifi.Desktop.Device;
@@ -1812,7 +1813,10 @@ internal static partial class AvaloniaCapture
     }
 
     // The visible empty state in a pane must show its Scan for devices button, and a press of it must
-    // show Live Graph and start a scan. The scan is stopped again, so no later check sees it.
+    // show Live Graph and start a scan. The scan is stopped again, so no later check sees it. The
+    // check stays offline (review of PR #1236): before the press it puts an OfflineWifiFinder in the
+    // shell's WiFi finder seam and no mDNS finder, so the scan opens no socket and sends nothing to
+    // the network, and it checks that the fake pass started and that the stop cancelled it.
     private static void RequireEmptyStateScanGoesToLiveGraph(MobileMainView mobile, Control pane, string name)
     {
         var state = pane.GetVisualDescendants().OfType<Daqifi.Avalonia.Views.Mobile.MobileEmptyState>()
@@ -1833,15 +1837,53 @@ internal static partial class AvaloniaCapture
             Console.WriteLine($"[FAIL] {name}: no Live Graph view model, or it scans already");
             return;
         }
-        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        Pump();
-        var onStream = shell is { IsVisible: true } && mobile.FindControl<Control>("SecondaryHost") is { IsVisible: false };
-        var scanning = vm.IsScanning;
-        if (scanning) { vm.ScanCommand.Execute(null); Pump(); }
-        var ok = onStream && scanning;
-        if (!ok) { _failed = true; }
-        Console.WriteLine($"[{(ok ? "OK" : "FAIL")}]{(ok ? "  " : "")} {name}: Scan for devices " +
-                          $"{(onStream ? "shows" : "did not show")} Live Graph and {(scanning ? "starts" : "did not start")} a scan");
+
+        // Internal seams of the view model (fields, as the unit tests set them).
+        const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance;
+        var wifiSeam = typeof(MobileShellViewModel).GetField("CreateWifiFinder", flags)!;
+        var mdnsSeam = typeof(MobileShellViewModel).GetField("CreateMdnsFinder", flags)!;
+        var (wifi, mdns) = (wifiSeam.GetValue(vm), mdnsSeam.GetValue(vm));
+        var finder = new OfflineWifiFinder();
+        wifiSeam.SetValue(vm, (Func<WifiDeviceFinder>)(() => finder));
+        mdnsSeam.SetValue(vm, (Func<IDeviceFinder?>)(() => null));
+        try
+        {
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Pump();
+            var onStream = shell is { IsVisible: true } && mobile.FindControl<Control>("SecondaryHost") is { IsVisible: false };
+            var scanning = vm.IsScanning;
+            var started = finder.Started.Wait(TimeSpan.FromSeconds(5));
+            if (vm.IsScanning) { vm.ScanCommand.Execute(null); Pump(); }
+            var stopped = finder.Stopped.Wait(TimeSpan.FromSeconds(5));
+            var ok = onStream && scanning && started && stopped && !vm.IsScanning;
+            if (!ok) { _failed = true; }
+            Console.WriteLine($"[{(ok ? "OK" : "FAIL")}]{(ok ? "  " : "")} {name}: Scan for devices " +
+                              $"{(onStream ? "shows" : "did not show")} Live Graph and {(scanning ? "starts" : "did not start")} " +
+                              $"a scan (offline pass started={started}, stopped={stopped})");
+        }
+        finally
+        {
+            wifiSeam.SetValue(vm, wifi);
+            mdnsSeam.SetValue(vm, mdns);
+        }
+    }
+
+    /// <summary>
+    /// A WiFi finder that binds no socket and hears nothing: each pass waits until it is cancelled.
+    /// The unicast queries to recent devices also run in the pass, so none is sent.
+    /// </summary>
+    private sealed class OfflineWifiFinder : WifiDeviceFinder
+    {
+        public ManualResetEventSlim Started { get; } = new();
+        public ManualResetEventSlim Stopped { get; } = new();
+
+        protected override async Task<IReadOnlyList<IDeviceInfo>> RunPassAsync(CancellationToken cancellationToken)
+        {
+            Started.Set();
+            try { await Task.Delay(Timeout.Infinite, cancellationToken).ConfigureAwait(false); }
+            catch (OperationCanceledException) { Stopped.Set(); }
+            return [];
+        }
     }
 
     // ---- Mobile: the bucket folder of a log stays readable on a narrow phone (#1085) ----
