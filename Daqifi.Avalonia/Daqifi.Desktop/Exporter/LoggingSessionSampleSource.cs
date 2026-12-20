@@ -28,6 +28,9 @@ public sealed class LoggingSessionSampleSource : ISampleSource
     private readonly IDbContextFactory<LoggingContext> _contextFactory;
     private readonly ICollection<DataSample>? _inMemorySamples;
     private IReadOnlyList<ChannelDescriptor>? _channelsCache;
+    // The keys of _channelsCache when it came from the session's channel lists, which
+    // StreamSamplesAsync checks each row against (see ListedChannelsFromFirstRows). Null otherwise.
+    private HashSet<string>? _listedKeys;
     private long? _countCache;
     #endregion
 
@@ -82,11 +85,18 @@ public sealed class LoggingSessionSampleSource : ISampleSource
 
     /// <summary>
     /// <see cref="Channels"/>, read once and then cached. The exporter calls this with its token
-    /// before Core asks for <see cref="Channels"/>, so the one read that can take seconds (the scan in
-    /// <see cref="ScanChannels"/>) stops when the user cancels.
+    /// before Core asks for <see cref="Channels"/>, so the scan (<see cref="ScanChannels"/>), which
+    /// can take seconds, stops when the user cancels.
     /// </summary>
+    /// <param name="cancellationToken">Stops the read.</param>
+    /// <param name="fromChannelLists">
+    /// True to read the channels of a session that lists them from its first rows
+    /// (<see cref="ListedChannelsFromFirstRows"/>). Then <see cref="StreamSamplesAsync"/> can throw
+    /// <see cref="UnlistedChannelException"/>, which the caller must catch and export again after
+    /// <see cref="ScanChannelsAgain"/>. Only the exporter does that, so only it asks for this.
+    /// </param>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
-    internal IReadOnlyList<ChannelDescriptor> LoadChannels(CancellationToken cancellationToken)
+    internal IReadOnlyList<ChannelDescriptor> LoadChannels(CancellationToken cancellationToken, bool fromChannelLists = false)
     {
         if (_channelsCache != null)
         {
@@ -111,10 +121,22 @@ public sealed class LoggingSessionSampleSource : ISampleSource
         using var context = _contextFactory.CreateDbContext();
         context.ChangeTracker.AutoDetectChangesEnabled = false;
 
-        var channels = ListedChannelsFromFirstRows(context, metadata, cancellationToken)
-                       ?? ScanChannels(context, cancellationToken);
-        _channelsCache = InCsvColumnOrder(channels, metadata);
+        var listed = fromChannelLists ? ListedChannelsFromFirstRows(context, metadata, cancellationToken) : null;
+        _channelsCache = InCsvColumnOrder(listed ?? ScanChannels(context, cancellationToken), metadata);
+        _listedKeys = listed?.Select(c => c.Key).ToHashSet(StringComparer.Ordinal);
         return _channelsCache;
+    }
+
+    /// <summary>
+    /// Reads <see cref="Channels"/> again from every row of the session, after
+    /// <see cref="StreamSamplesAsync"/> threw <see cref="UnlistedChannelException"/>.
+    /// </summary>
+    internal void ScanChannelsAgain(CancellationToken cancellationToken)
+    {
+        using var context = _contextFactory.CreateDbContext();
+        context.ChangeTracker.AutoDetectChangesEnabled = false;
+        _channelsCache = InCsvColumnOrder(ScanChannels(context, cancellationToken), LoadDeviceMetadata());
+        _listedKeys = null;
     }
 
     /// <summary>
@@ -128,8 +150,8 @@ public sealed class LoggingSessionSampleSource : ISampleSource
 
     /// <summary>
     /// The channels of a session that lists them (<see cref="SessionDeviceMetadata.Channels"/>), from
-    /// the first rows of the session in time order, or null when this cannot give the same result as
-    /// <see cref="ScanChannels"/>. On a long recording this is the difference between a few rows and
+    /// the first rows of the session in time order, or null when the session must be scanned
+    /// (<see cref="ScanChannels"/>). On a long recording this is the difference between a few rows and
     /// all of them: 13.6 s for 60 M rows, before the first row of the file (#1248).
     /// </summary>
     /// <remarks>
@@ -145,16 +167,22 @@ public sealed class LoggingSessionSampleSource : ISampleSource
     /// The list gives only the serial and the name. The device name and the type come from the rows,
     /// because the device name the rows store depends on the build that recorded them (#994). So the
     /// session's rows are read from the start until every listed channel has a row. The columns are
-    /// the distinct channels of the rows read: a channel that the rows name and the list does not
-    /// (the name mismatch of #1003) gets its column too, if it has a row before the last listed
-    /// channel's first row. If the first <see cref="LISTED_CHANNELS_ROW_LIMIT"/> rows do not have
-    /// every listed channel (that mismatch, a listed channel with no rows, or a device that starts
-    /// late), the result is null and the caller scans.
+    /// the distinct channels of the rows read. If the first <see cref="LISTED_CHANNELS_ROW_LIMIT"/>
+    /// rows do not have every listed channel (a listed channel with no rows, a device that starts
+    /// late, or the name mismatch of #1003), the result is null and the caller scans.
     /// </para>
     /// <para>
-    /// This takes the device name and the type of a channel from its first rows. A scan takes every
-    /// distinct pair, so the two differ only for a channel whose device name or type changes during
-    /// the session, which a recording does not do.
+    /// The list can still leave out a channel that has rows: #1003, and a test session that lists
+    /// only some of its channels. A column for it would be missing, and Core drops a row whose
+    /// channel has no column without a word. So <see cref="StreamSamplesAsync"/> checks the channel
+    /// of each row, and throws <see cref="UnlistedChannelException"/> at the first row that has none.
+    /// The exporter then scans (<see cref="ScanChannelsAgain"/>) and exports again, so the file is
+    /// the one a scan gives in every case.
+    /// </para>
+    /// <para>
+    /// The type of a channel comes from its first rows, the lowest if they differ. A scan takes the
+    /// lowest of all its rows, so the two differ only for a channel whose type changes during the
+    /// session, which a recording does not do.
     /// </para>
     /// </remarks>
     private List<ChannelDescriptor>? ListedChannelsFromFirstRows(
@@ -457,12 +485,28 @@ public sealed class LoggingSessionSampleSource : ISampleSource
         session.Value = _session.ID;
         command.Parameters.Add(session);
 
+        // Read once: ScanChannelsAgain, from the catch of an export, cannot change it mid-read.
+        var listedKeys = _listedKeys;
         await using var reader = command.ExecuteReader();
         while (reader.Read())
         {
             cancellationToken.ThrowIfCancellationRequested();
-            yield return new SampleRow(reader.GetInt64(0), reader.GetString(1), reader.GetDouble(2));
+            var key = reader.GetString(1);
+            if (listedKeys != null && !listedKeys.Contains(key))
+            {
+                throw new UnlistedChannelException(key);
+            }
+
+            yield return new SampleRow(reader.GetInt64(0), key, reader.GetDouble(2));
         }
     }
     #endregion
 }
+
+/// <summary>
+/// A row of the session has a channel that the session's channel lists do not name, so the columns
+/// read from the lists are not all the session's columns (<see cref="LoggingSessionSampleSource.StreamSamplesAsync"/>).
+/// The exporter catches it and exports again with the channels of every row.
+/// </summary>
+internal sealed class UnlistedChannelException(string channelKey)
+    : Exception($"The session has rows of channel '{channelKey}', which its channel lists do not name.");

@@ -192,6 +192,27 @@ public class ExportDialogBindingTests
     }
 
     /// <summary>
+    /// The same kind of fork in the exporting panel (#1248): "Preparing…" and a moving bar until the
+    /// exporter's first report, then the percentage. A swapped pair compiles, and shows "0%" while
+    /// the export prepares, which is what looked like a hang.
+    /// </summary>
+    [Fact]
+    public void The_exporting_panel_says_preparing_until_the_first_report()
+    {
+        var preparing = $"{{Binding {nameof(ExportDialogViewModel.IsPreparingExport)}}}";
+        var texts = Root().Descendants().Where(element => element.Name.LocalName == "TextBlock").ToList();
+
+        Assert.Equal(preparing, texts.Single(t => t.Attribute("Text")?.Value == "Preparing…").Attribute("IsVisible")?.Value);
+        Assert.Equal(
+            $"{{Binding !{nameof(ExportDialogViewModel.IsPreparingExport)}}}",
+            texts.Single(t => t.Attribute("Text")?.Value?.Contains(nameof(ExportDialogViewModel.ExportProgress)) == true)
+                .Attribute("IsVisible")?.Value);
+        Assert.Equal(
+            preparing,
+            Root().Descendants().Single(element => element.Name.LocalName == "ProgressBar").Attribute("IsIndeterminate")?.Value);
+    }
+
+    /// <summary>
     /// Gap 4: the two escape hatches that would let this view read as protected while checking
     /// nothing — <c>x:CompileBindings="False"</c> on a subtree, and <c>{ReflectionBinding}</c> on an
     /// individual binding. Either one puts part of the file back on reflection with the root

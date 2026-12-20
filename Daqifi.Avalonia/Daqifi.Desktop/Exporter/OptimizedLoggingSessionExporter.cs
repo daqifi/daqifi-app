@@ -218,7 +218,7 @@ public class OptimizedLoggingSessionExporter
             return false;
         }
 
-        var options = new CsvExportOptions
+        CsvExportOptions Options() => new()
         {
             Delimiter = _delimiter,
             UseRelativeTime = relativeTime,
@@ -229,7 +229,21 @@ public class OptimizedLoggingSessionExporter
             TimeZone = LocalZone,
             ColumnHeader = CsvColumnHeaders.For(source.Channels, source.LoadDeviceMetadata(), source.ValueUnit),
         };
-        RunExport(source, filepath, options, progress, cancellationToken, sessionIndex, totalSessions, replaceExisting);
+
+        try
+        {
+            RunExport(source, filepath, Options(), progress, cancellationToken, sessionIndex, totalSessions, replaceExisting);
+        }
+        catch (UnlistedChannelException ex)
+        {
+            // The columns came from the session's channel lists, and a row has a channel they do not
+            // name (see LoggingSessionSampleSource.ListedChannelsFromFirstRows). RunExport discarded
+            // the file it staged. Export again with the channels of every row.
+            _appLogger.Information($"Export of session {session.ID}: {ex.Message} Exporting with the channels of every row.");
+            source.ScanChannelsAgain(cancellationToken);
+            RunExport(source, filepath, Options(), progress, cancellationToken, sessionIndex, totalSessions, replaceExisting);
+        }
+
         return true;
     }
 
@@ -261,7 +275,7 @@ public class OptimizedLoggingSessionExporter
             return null;
         }
 
-        if (source.LoadChannels(cancellationToken).Count == 0)
+        if (source.LoadChannels(cancellationToken, fromChannelLists: true).Count == 0)
         {
             return null;
         }

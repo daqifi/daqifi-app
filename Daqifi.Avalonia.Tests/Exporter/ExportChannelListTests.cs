@@ -68,10 +68,38 @@ public sealed class ExportChannelListTests : IDisposable
         var (rows, metadata) = Seed(scenario);
 
         var channels = new LoggingSessionSampleSource(new LoggingSession { ID = SessionId }, _contexts)
-            .LoadChannels(CancellationToken.None);
+            .LoadChannels(CancellationToken.None, fromChannelLists: true);
 
         Assert.Equal(Describe(Oracle(rows, metadata)), Describe(channels));
         Assert.DoesNotContain(_log.Texts, IsScan);
+    }
+
+    /// <summary>
+    /// A channel that the list does not name and that first has a row after every listed channel:
+    /// the first rows cannot show it, so the columns from the lists leave it out. The export finds
+    /// its row while it writes, and exports again with the channels of every row, so the file has
+    /// the channel's column and its values. #1003 is one way a list loses a name.
+    /// </summary>
+    [Fact]
+    public void A_channel_the_list_does_not_name_still_gets_its_column()
+    {
+        Seed("a channel the list does not name, after the first rows");
+        var source = new LoggingSessionSampleSource(new LoggingSession { ID = SessionId }, _contexts);
+        Assert.DoesNotContain(source.LoadChannels(CancellationToken.None, fromChannelLists: true), c => c.ChannelName == "Late");
+        Assert.DoesNotContain(_log.Texts, IsScan);
+
+        var path = Path.Combine(_root, "out.csv");
+        Assert.True(new OptimizedLoggingSessionExporter(_contexts).ExportLoggingSession(
+            new LoggingSession { ID = SessionId }, path, false, new Progress<int>(), CancellationToken.None, 0, 1));
+
+        var lines = File.ReadAllLines(path);
+        var delimiter = lines[0]["Time".Length];
+        var header = lines[0].Split(delimiter).ToList();
+        var late = header.FindIndex(h => h.EndsWith("· Late", StringComparison.Ordinal));
+        Assert.True(late > 0, $"no column for the unlisted channel: {lines[0]}");
+        Assert.Equal(["4"], lines.Skip(1).Select(l => l.Split(delimiter)[late]).Where(v => v.Length > 0));
+        Assert.Contains(_log.Texts, IsScan);
+        Assert.Empty(Directory.GetFiles(_root, "daqifi-exporting-*"));
     }
 
     /// <summary>
@@ -89,7 +117,7 @@ public sealed class ExportChannelListTests : IDisposable
         var (rows, metadata) = Seed(scenario);
 
         var channels = new LoggingSessionSampleSource(new LoggingSession { ID = SessionId }, _contexts)
-            .LoadChannels(CancellationToken.None);
+            .LoadChannels(CancellationToken.None, fromChannelLists: true);
 
         Assert.Equal(Describe(Oracle(rows, metadata)), Describe(channels));
         Assert.Contains(_log.Texts, IsScan);
@@ -125,7 +153,7 @@ public sealed class ExportChannelListTests : IDisposable
         };
 
         var ex = Assert.ThrowsAny<OperationCanceledException>(() =>
-            new LoggingSessionSampleSource(new LoggingSession { ID = SessionId }, _contexts).LoadChannels(cts.Token));
+            new LoggingSessionSampleSource(new LoggingSession { ID = SessionId }, _contexts).LoadChannels(cts.Token, fromChannelLists: true));
 
         Assert.Equal(cts.Token, ex.CancellationToken);
         Assert.Equal(9 /* SQLITE_INTERRUPT */, Assert.IsType<SqliteException>(ex.InnerException).SqliteErrorCode);
@@ -189,6 +217,15 @@ public sealed class ExportChannelListTests : IDisposable
                 break;
             case "a channel the list does not name, among the first rows":
                 namesOfA.Add("Extra");
+                break;
+            case "a channel the list does not name, after the first rows":
+                // Device B's first row at t = 2 is the last listed one, so the rows are read to t = 2.
+                rows.Add(new DataSample
+                {
+                    LoggingSessionID = SessionId, DeviceName = string.Empty, DeviceSerialNo = SerialA,
+                    ChannelName = "Late", Color = "#FF0288D1", Type = ChannelType.Analog,
+                    TimestampTicks = Start + 4 * TimeSpan.TicksPerMillisecond, Value = 4,
+                });
                 break;
             case "a device with a blank serial":
                 serialOfB = string.Empty;
