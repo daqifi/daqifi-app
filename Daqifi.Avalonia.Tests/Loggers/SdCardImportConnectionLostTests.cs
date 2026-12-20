@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Daqifi.Avalonia.Tests.Device;
+using Daqifi.Core.Device;
 using Daqifi.Core.Device.SdCard;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Loggers;
@@ -249,6 +250,94 @@ public sealed class SdCardImportConnectionLostTests : IDisposable
     public async Task An_import_at_once_after_a_cancel_waits_out_the_cancelled_transfer()
     {
         var device = Nyquist();
+        await CancelADownloadOnAsync(device);
+
+        // Busy twice, as Core is while the cancelled worker unwinds, then a reply. The reply is a
+        // device fault here only so that the test can tell that the download went through.
+        var attempts = 0;
+        device.OnDownload = (name, _) => ++attempts <= 2
+            ? throw new SdCardBusyException("A previous SD card download is still in flight.")
+            : throw new SdCardTransferErrorException(name, bytesReceived: 0);
+
+        await Assert.ThrowsAsync<SdCardTransferErrorException>(
+            () => Importer(LongStallTimeout).ImportFromDeviceAsync(device, FileName).WaitAsync(Promptly));
+        Assert.Equal(3, attempts);
+    }
+
+    /// <summary>
+    /// The board keeps sending the rest of a cancelled file. On a real Nyquist, an import at once
+    /// after a Cancel about halfway into a 7.5 MB file failed 2 times of 2 after 13.6 to 15.2 s:
+    /// Core's echo-off step read the rest of the file as its answer and threw
+    /// <see cref="DeviceCommandFailedException"/> (daqifi-core#1215). The import must try again
+    /// until the link is quiet, not tell the user to check the connection.
+    /// </summary>
+    [Fact]
+    public async Task An_import_at_once_after_a_cancel_waits_out_the_rest_of_the_cancelled_file()
+    {
+        var device = Nyquist();
+        await CancelADownloadOnAsync(device);
+
+        var attempts = 0;
+        device.OnDownload = (name, _) => ++attempts <= 2
+            ? throw TheRestOfTheFileAsTheEchoAnswer()
+            : throw new SdCardTransferErrorException(name, bytesReceived: 0);
+
+        await Assert.ThrowsAsync<SdCardTransferErrorException>(
+            () => Importer(LongStallTimeout).ImportFromDeviceAsync(device, FileName).WaitAsync(Promptly));
+        Assert.Equal(3, attempts);
+    }
+
+    /// <summary>
+    /// After a cancel, an echo-off failure with no answer at all is a silent device, not the rest
+    /// of a file. It reaches the caller at once.
+    /// </summary>
+    [Fact]
+    public async Task A_silent_device_after_a_cancel_fails_at_once()
+    {
+        var device = Nyquist();
+        await CancelADownloadOnAsync(device);
+
+        var attempts = 0;
+        device.OnDownload = (_, _) =>
+        {
+            attempts++;
+            throw new DeviceCommandFailedException(EchoOff);
+        };
+
+        await Assert.ThrowsAsync<DeviceCommandFailedException>(
+            () => Importer(LongStallTimeout).ImportFromDeviceAsync(device, FileName).WaitAsync(Promptly));
+        Assert.Equal(1, attempts);
+    }
+
+    /// <summary>
+    /// The control: with no cancel before it, an echo-off failure reaches the caller at once, as
+    /// before.
+    /// </summary>
+    [Fact]
+    public async Task An_echo_off_failure_with_no_cancel_before_it_fails_at_once()
+    {
+        var device = Nyquist();
+        var attempts = 0;
+        device.OnDownload = (_, _) =>
+        {
+            attempts++;
+            throw TheRestOfTheFileAsTheEchoAnswer();
+        };
+
+        await Assert.ThrowsAsync<DeviceCommandFailedException>(
+            () => Importer(LongStallTimeout).ImportFromDeviceAsync(device, FileName).WaitAsync(Promptly));
+        Assert.Equal(1, attempts);
+    }
+
+    private const string EchoOff = "SYSTem:ECHO -1";
+
+    // What Core 2.2.0 throws when its echo-off step reads file bytes: no SCPI code, and an answer.
+    private static DeviceCommandFailedException TheRestOfTheFileAsTheEchoAnswer()
+        => new(EchoOff, string.Join("\n", Enumerable.Repeat("\u0001\u0002,1234,5678", 50)));
+
+    /// <summary>Starts a download on <paramref name="device"/> and cancels it as the user does.</summary>
+    private async Task CancelADownloadOnAsync(RecordingStreamingDevice device)
+    {
         var downloading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         device.OnDownload = async (_, ct) =>
         {
@@ -261,17 +350,6 @@ public sealed class SdCardImportConnectionLostTests : IDisposable
         await downloading.Task.WaitAsync(Promptly);
         await userCancel.CancelAsync();
         await Assert.ThrowsAsync<SdCardDownloadCancelledException>(() => cancelled.WaitAsync(Promptly));
-
-        // Busy twice, as Core is while the cancelled worker unwinds, then a reply. The reply is a
-        // device fault here only so that the test can tell that the download went through.
-        var attempts = 0;
-        device.OnDownload = (name, _) => ++attempts <= 2
-            ? throw new SdCardBusyException("A previous SD card download is still in flight.")
-            : throw new SdCardTransferErrorException(name, bytesReceived: 0);
-
-        await Assert.ThrowsAsync<SdCardTransferErrorException>(
-            () => Importer(LongStallTimeout).ImportFromDeviceAsync(device, FileName).WaitAsync(Promptly));
-        Assert.Equal(3, attempts);
     }
 
     /// <summary>

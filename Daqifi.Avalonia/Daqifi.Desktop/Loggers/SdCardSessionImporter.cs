@@ -6,6 +6,7 @@
 using System.Globalization;
 using System.IO;
 using System.Runtime.CompilerServices;
+using Daqifi.Core.Communication.Producers;
 using Daqifi.Core.Device.SdCard;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Common.Loggers;
@@ -358,6 +359,15 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
     internal static readonly TimeSpan BusyAfterCancelWindow = TimeSpan.FromSeconds(5);
     internal static readonly TimeSpan BusyAfterCancelRetryInterval = TimeSpan.FromMilliseconds(200);
 
+    /// <summary>
+    /// How long after this app cancelled a download on a device a failed echo-off step full of
+    /// device output is taken as the rest of the cancelled file still arriving (#1252,
+    /// daqifi-core#1215). The board sends the whole file whatever the host does; after a cancel
+    /// about halfway into a 7.5 MB file, the rest took between 13 and 20 s. This is the limit, not
+    /// the wait: each try ends as soon as the link is quiet and echo-off is confirmed.
+    /// </summary>
+    internal static readonly TimeSpan TrailingFileAfterCancelWindow = TimeSpan.FromMinutes(2);
+
     // When this app last cancelled a download on each device. Weak, so a device that goes away is
     // not kept alive by it.
     private static readonly ConditionalWeakTable<IStreamingDevice, StrongBox<long>>
@@ -365,12 +375,25 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
 
     /// <summary>
     /// Downloads as <see cref="DownloadWithStallWatchdogAsync"/> does, and tries again while a
-    /// download that the user cancelled on this device still unwinds. Core 2.2.0 refuses a new
-    /// download with <see cref="SdCardBusyException"/> until the cancelled transfer's worker
-    /// returns from its read (daqifi-core#1215), which on USB takes up to one 500 ms read. Without
-    /// this, an import started at once after a Cancel failed for that reason alone (review of
-    /// PR #1259). Only in <see cref="BusyAfterCancelWindow"/> after such a cancel: any other busy
-    /// refusal (a log, a format) reaches the caller at once, as before.
+    /// download that the user cancelled on this device has not finished on the board. Two cases
+    /// (both daqifi-core#1215, Core 2.2.0):
+    /// <list type="bullet">
+    /// <item><description>
+    /// Core refuses a new download with <see cref="SdCardBusyException"/> until the cancelled
+    /// transfer's worker returns from its read, which on USB takes up to one 500 ms read. Tried
+    /// again only in <see cref="BusyAfterCancelWindow"/>: any other busy refusal (a log, a format)
+    /// reaches the caller at once, as before.
+    /// </description></item>
+    /// <item><description>
+    /// The board keeps sending the rest of the cancelled file. The next download's echo-off step
+    /// reads those bytes as its answer, and Core fails it with
+    /// <see cref="Daqifi.Core.Device.DeviceCommandFailedException"/> after about 14 s (bench, PR #1259). Each such try
+    /// takes in more of the file, so the next try finds a quieter link. Tried again only in
+    /// <see cref="TrailingFileAfterCancelWindow"/>, only for the echo-off command, and only when the
+    /// device did answer something: a silent device is a real fault and reaches the caller at once.
+    /// </description></item>
+    /// </list>
+    /// The user's Cancel stops the wait as it stops the download.
     /// </summary>
     private async Task<SdCardDownloadResult> DownloadAfterACancelAsync(
         IStreamingDevice device, string fileName, CancellationToken ct)
@@ -379,16 +402,33 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
         {
             try
             {
-                return await DownloadWithStallWatchdogAsync(device, fileName, ct);
+                var result = await DownloadWithStallWatchdogAsync(device, fileName, ct);
+                CancelledDownloads.Remove(device);
+                return result;
             }
-            catch (SdCardBusyException) when (CancelledDownloads.TryGetValue(device, out var at)
-                && System.Diagnostics.Stopwatch.GetElapsedTime(Volatile.Read(ref at.Value)) < BusyAfterCancelWindow)
+            catch (SdCardBusyException) when (SinceTheLastCancel(device) < BusyAfterCancelWindow)
             {
                 _logger.Information($"The SD card of {device.DeviceSerialNo} is still busy with a cancelled download; trying '{fileName}' again.");
                 await Task.Delay(BusyAfterCancelRetryInterval, ct);
             }
+            catch (Daqifi.Core.Device.DeviceCommandFailedException ex) when (IsTheRestOfACancelledFile(device, ex))
+            {
+                _logger.Information($"{device.DeviceSerialNo} still sends the rest of a cancelled download ({ex.RawDeviceResponse.Sum(line => line.Length)} characters in the answer to '{ex.Command}'); trying '{fileName}' again.");
+                await Task.Delay(BusyAfterCancelRetryInterval, ct);
+            }
         }
     }
+
+    private static TimeSpan SinceTheLastCancel(IStreamingDevice device)
+        => CancelledDownloads.TryGetValue(device, out var at)
+            ? System.Diagnostics.Stopwatch.GetElapsedTime(Volatile.Read(ref at.Value))
+            : TimeSpan.MaxValue;
+
+    private static bool IsTheRestOfACancelledFile(IStreamingDevice device, Daqifi.Core.Device.DeviceCommandFailedException ex)
+        => ex.ErrorCode == null
+            && ex.Command == ScpiMessageProducer.DisableDeviceEcho.Data
+            && ex.RawDeviceResponse.Count > 0
+            && SinceTheLastCancel(device) < TrailingFileAfterCancelWindow;
 
     private static SdCardDownloadCancelledException DownloadCancelled(
         IStreamingDevice device, string fileName, Exception inner, CancellationToken ct)
