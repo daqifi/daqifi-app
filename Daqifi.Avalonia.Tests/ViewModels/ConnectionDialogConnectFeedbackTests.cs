@@ -244,8 +244,12 @@ public sealed class ConnectionDialogConnectFeedbackTests : IDisposable
         await viewModel.Value.ConnectCommand.ExecuteAsync(new[] { device });
 
         Assert.False(closeRequested);
-        Assert.StartsWith("Could not connect to 'Busy board'.", viewModel.Value.WiFiConnectError);
-        Assert.Contains("one connection at a time", viewModel.Value.WiFiConnectError);
+        // A taken slot and a mute board (PR #1263 board check) both do this: both steps, in order.
+        Assert.Equal(
+            "Could not connect to 'Busy board'. The device accepts one connection at a time. Close any " +
+            "other app that uses the device. If none does, switch the device off and then on, wait 30 s, " +
+            "and connect again.",
+            viewModel.Value.WiFiConnectError);
     }
 
     /// <summary>
@@ -273,15 +277,24 @@ public sealed class ConnectionDialogConnectFeedbackTests : IDisposable
     /// replaced with one to a loopback port; the device is a real WiFi device that connected there.
     /// </summary>
     [Theory]
-    [InlineData(true, "The device accepted the connection but did not answer. " +
-                      "Switch the device off and then on, wait 30 s, and connect again.")]
-    [InlineData(false, "Verify the device is powered on and reachable on this network.")]
-    public async Task Manual_wifi_says_switch_it_off_and_on_only_for_a_board_that_did_not_answer(
-        bool boardAccepts, string expectedStep)
+    [InlineData("silent", "The device accepted the connection but did not answer. " +
+                          "Switch the device off and then on, wait 30 s, and connect again.")]
+    // The real mute board on fw 3.9.1 can also accept and close at once (PR #1263 board check).
+    [InlineData("closes", "The device accepts one connection at a time. Close any other app that " +
+                          "uses the device. If none does, switch the device off and then on, wait 30 s, " +
+                          "and connect again.")]
+    [InlineData("refuses", "Verify the device is powered on and reachable on this network.")]
+    public async Task Manual_wifi_names_the_step_for_how_the_board_failed(string boardKind, string expectedStep)
     {
-        using var board = new SilentLoopbackBoard();
+        using var silent = new SilentLoopbackBoard();
+        using var closing = new AcceptAndCloseListener();
         using var viewModel = CreateViewModel();
-        var port = boardAccepts ? board.Port : ClosedLoopbackPort();
+        var port = boardKind switch
+        {
+            "silent" => silent.Port,
+            "closes" => closing.Port,
+            _ => ClosedLoopbackPort(),
+        };
         SetPrivateField(
             viewModel.Value,
             "_connectDevice",

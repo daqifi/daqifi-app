@@ -1309,6 +1309,14 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
                     "device", $"Connect to {label}: accepted, no answer", BreadcrumbLevel.Warning);
                 Status = $"Could not connect to {label}. {WifiNoAnswer.Problem} {WifiNoAnswer.Recovery}";
             }
+            else if (WifiNoAnswer.ClosedAtOnce(device))
+            {
+                // Another app holds the board's one connection, or its console stopped answering
+                // (#1262). The network is good either way.
+                AppLogger.Instance.AddBreadcrumb(
+                    "device", $"Connect to {label}: accepted, closed at once", BreadcrumbLevel.Warning);
+                Status = $"Could not connect to {label}. {WifiNoAnswer.ClosedRecovery}";
+            }
             else
             {
                 // The reason, not "see device log": the phone has no log screen, and DEVICE LOGS

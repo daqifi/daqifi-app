@@ -24,6 +24,7 @@ public sealed class WifiNoAnswerTests
         Assert.True(device.LastConnectOpenedLink);
         Assert.IsAssignableFrom<TimeoutException>(device.LastConnectError);
         Assert.True(WifiNoAnswer.IsConnectFailure(device));
+        Assert.False(WifiNoAnswer.ClosedAtOnce(device));
     }
 
     /// <summary>
@@ -58,6 +59,7 @@ public sealed class WifiNoAnswerTests
 
         Assert.False(device.LastConnectOpenedLink);
         Assert.False(WifiNoAnswer.IsConnectFailure(device));
+        Assert.False(WifiNoAnswer.ClosedAtOnce(device));
     }
 
     /// <summary>
@@ -80,6 +82,29 @@ public sealed class WifiNoAnswerTests
         await closer;
 
         Assert.False(WifiNoAnswer.IsConnectFailure(device));
+        Assert.True(WifiNoAnswer.ClosedAtOnce(device), device.LastConnectError?.ToString());
+    }
+
+    [Theory]
+    [InlineData(SocketError.ConnectionReset, true)]
+    [InlineData(SocketError.ConnectionAborted, true)]
+    [InlineData(SocketError.Shutdown, true)]
+    [InlineData(SocketError.ConnectionRefused, false)]
+    [InlineData(SocketError.HostUnreachable, false)]
+    [InlineData(SocketError.TimedOut, false)]
+    public void A_socket_error_closed_the_connection_during_setup_only_for_a_reset(SocketError code, bool closed)
+    {
+        Assert.Equal(closed, WifiNoAnswer.IsClosedDuringSetup(new SocketException((int)code)));
+        Assert.Equal(closed, WifiNoAnswer.IsClosedDuringSetup(new IOException("outer", new SocketException((int)code))));
+    }
+
+    [Fact]
+    public void A_closed_transport_closed_the_connection_during_setup_and_a_timeout_did_not()
+    {
+        Assert.True(WifiNoAnswer.IsClosedDuringSetup(new Daqifi.Core.Communication.Transport.TransportNotConnectedException("gone")));
+        Assert.True(WifiNoAnswer.IsClosedDuringSetup(new Daqifi.Core.Device.DeviceNotConnectedException("gone")));
+        Assert.False(WifiNoAnswer.IsClosedDuringSetup(new TimeoutException("no reply")));
+        Assert.False(WifiNoAnswer.IsClosedDuringSetup(new InvalidOperationException("other")));
     }
 
     [Fact]
