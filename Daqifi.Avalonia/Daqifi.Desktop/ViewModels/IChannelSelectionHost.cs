@@ -35,17 +35,20 @@ public interface IChannelSelectionHost
     void StopRecording();
 
     /// <summary>
-    /// True while a start waits for the devices (#871). The pane takes no channel change then,
-    /// because <see cref="RestartPreview"/> cannot stop a run that is still starting. A host that
-    /// raises <c>PropertyChanged</c> for it lets the pane enable its tiles again when it ends.
+    /// True while a start waits for the devices (#871). The pane cannot apply a channel change then,
+    /// because <see cref="RestartPreview"/> cannot stop a run that is still starting. During the
+    /// start of a preview (<see cref="IsStartingPreview"/>) it keeps the change for later, and
+    /// during any other start it locks the tiles. A host that raises <c>PropertyChanged</c> for it
+    /// lets the pane apply the kept changes, or enable its tiles again, when it ends.
     /// </summary>
     bool IsStartingRun => false;
 
     /// <summary>
     /// True while the host starts a live preview, for example after a channel tap restarted it
-    /// (#1168). The pane then keeps the taps it gets and applies them in one restart when the start
-    /// ends, because <see cref="RestartPreview"/> cannot stop a run that is still starting. A host
-    /// that starts a recording or a device log says false: those runs keep one channel set.
+    /// (#1168 on the phone, #1255 on the desktop). The pane then keeps the taps it gets and applies
+    /// them in one restart when the start ends, because <see cref="RestartPreview"/> cannot stop a
+    /// run that is still starting. A host that starts a recording or a device log says false: those
+    /// runs keep one channel set.
     /// </summary>
     bool IsStartingPreview => false;
 }

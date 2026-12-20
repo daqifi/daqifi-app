@@ -235,8 +235,14 @@
 		<Style Selector="Border.shellRoot.connected StackPanel.brand, views|MobileShellView.short StackPanel.brand, views|MobileShellView.short Panel.plotArea.noDevice">
 			<Setter Property="IsVisible" Value="False"/>
 		</Style>
+		<!-- See UpdateLayoutClasses: with large text the scan results and the status come first. -->
+		<Style Selector="views|MobileShellView.noRoomForBadge mobile|MobileEmptyState Border.emptyBadge">
+			<Setter Property="IsVisible" Value="False"/>
+		</Style>
+		<!-- 12 px under the top bar, as the content of the other tabs, and 8 px over the status
+		     line, as the IP row in portrait (#1217). It was 4 and 4: the button touched the bar. -->
 		<Style Selector="views|MobileShellView.short Button.scanToggle">
-			<Setter Property="Margin" Value="0,4,0,4"/>
+			<Setter Property="Margin" Value="0,12,0,8"/>
 		</Style>
 		<Style Selector="Grid.belowPlot">
 			<Setter Property="Grid.Row" Value="2"/>
@@ -750,22 +756,19 @@
 						           HorizontalAlignment="Center" />
 					</StackPanel>
 				</Border>
+				<!-- The shared phone empty state (#1217), as on the other tabs and the desktop Live
+				     Graph. The card is the page colour, not SurfaceRaised: the badge is SurfaceRaised,
+				     and on a card of its own colour it did not show. No button: Scan for devices is on
+				     this screen already. -->
 				<Border IsVisible="{Binding !IsStreaming}"
-				        Background="{DynamicResource SurfaceRaised}"
+				        Background="{DynamicResource Surface}"
 				        BorderBrush="{DynamicResource BorderDim}" BorderThickness="1"
 				        CornerRadius="12">
-					<StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8">
-						<i:Icon Value="mdi-chart-line-variant" FontSize="34"
-						        Foreground="{DynamicResource TextTertiary}" HorizontalAlignment="Center" />
-						<TextBlock Text="{Binding PlotPlaceholderTitle}"
-						           FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold"
-						           Foreground="{DynamicResource TextSecondary}" HorizontalAlignment="Center" />
-						<TextBlock Text="{Binding PlotPlaceholderDetail}"
-						           FontSize="{DynamicResource FontSizeCaption}"
-						           Foreground="{DynamicResource TextTertiary}"
-						           HorizontalAlignment="Center" TextAlignment="Center"
-						           TextWrapping="Wrap" MaxWidth="280" />
-					</StackPanel>
+					<mobile:MobileEmptyState HorizontalAlignment="Center" VerticalAlignment="Center"
+					                         Margin="16,0"
+					                         Icon="mdi-chart-line-variant"
+					                         Title="{Binding PlotPlaceholderTitle}"
+					                         Body="{Binding PlotPlaceholderDetail}" />
 				</Border>
 			</Panel>
 

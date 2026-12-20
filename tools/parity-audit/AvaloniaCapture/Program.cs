@@ -17,6 +17,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Daqifi.Avalonia.Services;
 using Daqifi.Avalonia.Views;
+using Daqifi.Core.Device.Discovery;
 using Daqifi.Core.Device.SdCard;
 using Daqifi.Core.Firmware;
 using Daqifi.Desktop.Device;
@@ -214,6 +215,8 @@ internal static partial class AvaloniaCapture
             // function of exactly the sequence that produced their baselines — the run order is
             // part of what a byte-identity manifest is measuring.
             CaptureDialogs();
+            // After the dialogs, so that no screen above is downstream of the posed notice.
+            CheckRecordingNoticeFits(desktop.MainWindow);
             VerifyExpectedScreens();
         }
         finally
@@ -1757,6 +1760,7 @@ internal static partial class AvaloniaCapture
         // screen is captured after it.
         CheckOffscreenPlot(mobile);
         CheckDeviceLogsConnectGoesToLiveGraph(mobile);
+        CheckChannelsScanGoesToLiveGraph(mobile);
         CheckDeviceLogsFolderShows(mobile, host);
         CheckRecordingStoppedByCloseShowsOnReopen(mobile, host);
         // In its own window, with its own view-model: see ChannelSettingsInView.cs (#1022).
@@ -1814,13 +1818,13 @@ internal static partial class AvaloniaCapture
     // ---- Mobile: DEVICE LOGS with no device shows one way to connect, and it works (#819) ----
     //
     // With no device the pane showed an empty device picker, two buttons that did nothing, and an
-    // amber box with no way to connect. It now shows an empty state whose one button raises
-    // DeviceLogsMobileView.ConnectDeviceRequestedEvent, which MobileMainView handles by showing
-    // Live Graph, where the connect controls are. No unit test can see that: the event crosses
-    // two views and the shell, and the test project builds no controls. This check opens DEVICE
-    // LOGS in the real shell, checks what shows, presses the button, and checks that Live Graph is
-    // on screen. It saves no screen. Nothing is connected in this phase, so ConnectedDevices is
-    // empty; nothing here registers a device or starts discovery.
+    // amber box with no way to connect. It now shows the shared phone empty state (#1217), whose
+    // Scan for devices button raises MobileEmptyState.ScanRequestedEvent, which MobileMainView
+    // handles by showing Live Graph, where the connect controls are, and starting a scan. No unit
+    // test can see that: the event crosses two views and the shell, and the test project builds no
+    // controls. This check opens DEVICE LOGS in the real shell, checks what shows, presses the
+    // button, and checks that Live Graph is on screen and scans. It saves no screen. Nothing is
+    // connected in this phase, so ConnectedDevices is empty; the scan it starts is stopped at once.
     private static void CheckDeviceLogsConnectGoesToLiveGraph(MobileMainView mobile)
     {
         const string name = "devicelogs-no-device-connect";
@@ -1842,29 +1846,111 @@ internal static partial class AvaloniaCapture
 
         var logs = storage.FindControl<ContentControl>("DeviceLogsHost")?.Content
             as Daqifi.Avalonia.Views.Mobile.DeviceLogsMobileView;
-        var button = logs?.FindControl<Button>("ConnectDeviceButton");
         var picker = logs?.GetVisualDescendants().OfType<ComboBox>().FirstOrDefault();
-        if (logs is null || button is null || picker is null)
+        if (logs is null || picker is null)
         {
             _failed = true;
-            Console.WriteLine($"[FAIL] {name}: DEVICE LOGS has no view, no ConnectDeviceButton or no device picker");
+            Console.WriteLine($"[FAIL] {name}: DEVICE LOGS has no view or no device picker");
             return;
         }
-        if (!button.IsEffectivelyVisible || picker.IsEffectivelyVisible)
+        if (picker.IsEffectivelyVisible)
         {
             _failed = true;
-            Console.WriteLine($"[FAIL] {name}: with no device, Connect visible={button.IsEffectivelyVisible} " +
-                              $"(want True), device picker visible={picker.IsEffectivelyVisible} (want False)");
+            Console.WriteLine($"[FAIL] {name}: with no device, the device picker is visible");
+            return;
+        }
+        RequireEmptyStateScanGoesToLiveGraph(mobile, logs, name);
+    }
+
+    // ---- Mobile: Channels with no device has the same Scan for devices button (#1217) ----
+    //
+    // It had a dim "Scan for a device on the Live Graph tab" line and no button. The same check as
+    // DEVICE LOGS above, on the Channels tab. It saves no screen.
+    private static void CheckChannelsScanGoesToLiveGraph(MobileMainView mobile)
+    {
+        const string name = "channels-no-device-scan";
+        if (!NavClick(mobile, "NavChannels")) { return; }
+        if (mobile.FindControl<ContentControl>("SecondaryHost")?.Content is not Daqifi.Avalonia.Views.Mobile.ChannelsMobileView channels)
+        {
+            _failed = true;
+            Console.WriteLine($"[FAIL] {name}: no Channels pane");
+            return;
+        }
+        RequireEmptyStateScanGoesToLiveGraph(mobile, channels, name);
+    }
+
+    // The visible empty state in a pane must show its Scan for devices button, and a press of it must
+    // show Live Graph and start a scan. The scan is stopped again, so no later check sees it. The
+    // check stays offline (review of PR #1236): before the press it puts an OfflineWifiFinder in the
+    // shell's WiFi finder seam and no mDNS finder, so the scan opens no socket and sends nothing to
+    // the network, and it checks that the fake pass started and that the stop cancelled it.
+    private static void RequireEmptyStateScanGoesToLiveGraph(MobileMainView mobile, Control pane, string name)
+    {
+        var state = pane.GetVisualDescendants().OfType<Daqifi.Avalonia.Views.Mobile.MobileEmptyState>()
+            .FirstOrDefault(s => s.IsEffectivelyVisible);
+        var button = state?.FindControl<Button>("ScanButton");
+        if (button is not { IsEffectivelyVisible: true })
+        {
+            _failed = true;
+            Console.WriteLine($"[FAIL] {name}: with no device, no visible empty state with a Scan for devices button");
             return;
         }
 
-        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        Pump();
-        var stream = mobile.FindControl<Control>("StreamView");
-        var onStream = stream is { IsVisible: true } && mobile.FindControl<Control>("SecondaryHost") is { IsVisible: false };
-        if (!onStream) { _failed = true; }
-        Console.WriteLine($"[{(onStream ? "OK" : "FAIL")}]{(onStream ? "  " : "")} {name}: " +
-                          $"Connect a device {(onStream ? "shows" : "did not show")} Live Graph");
+        var shell = mobile.FindControl<MobileShellView>("StreamView");
+        var vm = shell?.DataContext as MobileShellViewModel;
+        if (vm is null || vm.IsScanning)
+        {
+            _failed = true;
+            Console.WriteLine($"[FAIL] {name}: no Live Graph view model, or it scans already");
+            return;
+        }
+
+        // Internal seams of the view model (fields, as the unit tests set them).
+        const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance;
+        var wifiSeam = typeof(MobileShellViewModel).GetField("CreateWifiFinder", flags)!;
+        var mdnsSeam = typeof(MobileShellViewModel).GetField("CreateMdnsFinder", flags)!;
+        var (wifi, mdns) = (wifiSeam.GetValue(vm), mdnsSeam.GetValue(vm));
+        var finder = new OfflineWifiFinder();
+        wifiSeam.SetValue(vm, (Func<WifiDeviceFinder>)(() => finder));
+        mdnsSeam.SetValue(vm, (Func<IDeviceFinder?>)(() => null));
+        try
+        {
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Pump();
+            var onStream = shell is { IsVisible: true } && mobile.FindControl<Control>("SecondaryHost") is { IsVisible: false };
+            var scanning = vm.IsScanning;
+            var started = finder.Started.Wait(TimeSpan.FromSeconds(5));
+            if (vm.IsScanning) { vm.ScanCommand.Execute(null); Pump(); }
+            var stopped = finder.Stopped.Wait(TimeSpan.FromSeconds(5));
+            var ok = onStream && scanning && started && stopped && !vm.IsScanning;
+            if (!ok) { _failed = true; }
+            Console.WriteLine($"[{(ok ? "OK" : "FAIL")}]{(ok ? "  " : "")} {name}: Scan for devices " +
+                              $"{(onStream ? "shows" : "did not show")} Live Graph and {(scanning ? "starts" : "did not start")} " +
+                              $"a scan (offline pass started={started}, stopped={stopped})");
+        }
+        finally
+        {
+            wifiSeam.SetValue(vm, wifi);
+            mdnsSeam.SetValue(vm, mdns);
+        }
+    }
+
+    /// <summary>
+    /// A WiFi finder that binds no socket and hears nothing: each pass waits until it is cancelled.
+    /// The unicast queries to recent devices also run in the pass, so none is sent.
+    /// </summary>
+    private sealed class OfflineWifiFinder : WifiDeviceFinder
+    {
+        public ManualResetEventSlim Started { get; } = new();
+        public ManualResetEventSlim Stopped { get; } = new();
+
+        protected override async Task<IReadOnlyList<IDeviceInfo>> RunPassAsync(CancellationToken cancellationToken)
+        {
+            Started.Set();
+            try { await Task.Delay(Timeout.Infinite, cancellationToken).ConfigureAwait(false); }
+            catch (OperationCanceledException) { Stopped.Set(); }
+            return [];
+        }
     }
 
     // ---- Mobile: the bucket folder of a log stays readable on a narrow phone (#1085) ----
@@ -2191,6 +2277,113 @@ internal static partial class AvaloniaCapture
         logs.ConnectedDevices.Remove(device);
         tabs[0].IsChecked = false;
         Set(vm, "SelectedIndex", 0);
+    }
+
+    // ---- Desktop: the Live Graph notice after REC off fits (#1224) ----
+    //
+    // Posed through the view model's own ShowRecordingOutcome (internal, so by reflection) with a
+    // save that is already done, so the text is the app's own. The run fails unless the notice
+    // reads that text and the whole notice is on screen, with its OPEN and close buttons, at
+    // 1440x900 and at the window's minimum size. (The desktop has no text scale: FontScale is the
+    // phone's.) Then OPEN, pressed after the user left Logged Data on its SD card tab, must show
+    // the ON THIS COMPUTER tab, and both tabs must still select by a click after it. It saves no
+    // screen: a new screen also needs the count in the workflow. It puts
+    // the notice, the tab and the window size back as it found them.
+    private static void CheckRecordingNoticeFits(Window? main)
+    {
+        const string name = "livegraph-recording-notice";
+        var show = typeof(DaqifiViewModel).GetMethod("ShowRecordingOutcome", BindingFlags.Instance | BindingFlags.NonPublic);
+        if (main?.DataContext is not DaqifiViewModel vm || show is null || MinimumWindowSize(main) is not { } minimum)
+        {
+            _failed = true;
+            Console.WriteLine($"[FAIL] {name}: no MainWindow DaqifiViewModel, ShowRecordingOutcome or minimum size");
+            return;
+        }
+
+        var cut = new List<string>();
+        try
+        {
+            Set(vm, "SelectedIndex", 0);
+            show.Invoke(vm, [new Daqifi.Desktop.Logger.LoggingSession(1, "Session 1"), Task.FromResult<long?>(3824)]);
+            Pump();
+            RequireRenderedText(main, name, "RecordingOutcomeText", "Session 1 saved: 3,824 samples.");
+
+            foreach (var (width, height) in new[] { DesktopSize, minimum })
+            {
+                Resize(main, width, height);
+                foreach (var id in new[] { "RecordingOutcomeNotice", "RecordingOutcomeText", "OpenRecordingOutcomeButton", "DismissRecordingOutcomeButton" })
+                {
+                    var part = main.GetVisualDescendants().OfType<Control>()
+                        .FirstOrDefault(c => c.Name == id || AutomationProperties.GetAutomationId(c) == id);
+                    var at = part?.TranslatePoint(default, main);
+                    var whole = part is not null && at is { } p && part.IsEffectivelyVisible
+                                && part.Bounds.Width > 0 && p.X >= -0.5 && p.Y >= -0.5
+                                && p.X + part.Bounds.Width <= main.Bounds.Width + 0.5
+                                && p.Y + part.Bounds.Height <= main.Bounds.Height + 0.5
+                                && part.Bounds.Height >= part.DesiredSize.Height - part.Margin.Top - part.Margin.Bottom - 0.5;
+                    if (!whole) { cut.Add($"{id} at {width}x{height}"); }
+                }
+            }
+
+            // OPEN from the SD card tab comes back to ON THIS COMPUTER, where the recording is
+            // (review of PR #1244), and the user can still switch tabs after it.
+            // The Logged Data pane is in the visual tree only while its tab is selected, so the
+            // radio buttons are found again after each tab change.
+            RadioButton? Tab(string id) => main.GetVisualDescendants().OfType<RadioButton>()
+                .FirstOrDefault(r => AutomationProperties.GetAutomationId(r) == id);
+            Set(vm, "SelectedIndex", 1);
+            Pump();
+            if (Tab(DeviceLogsTabId) is not { } sdBefore)
+            {
+                cut.Add("DeviceLogsTab not found");
+            }
+            else
+            {
+                sdBefore.IsChecked = true;
+                Pump();
+                Set(vm, "SelectedIndex", 0);
+                Pump();
+                vm.OpenRecordingOutcomeCommand.Execute(null);
+                Pump();
+                if (Tab("AppLogsTab") is not { } computer || Tab(DeviceLogsTabId) is not { } sd)
+                {
+                    cut.Add($"after OPEN, tab {vm.SelectedIndex} shows no AppLogsTab or DeviceLogsTab");
+                }
+                else
+                {
+                    if (vm.SelectedIndex != 1 || computer.IsChecked != true || sd.IsChecked == true)
+                    {
+                        cut.Add($"OPEN from the SD card tab: tab {vm.SelectedIndex}, computer {computer.IsChecked}, SD card {sd.IsChecked}");
+                    }
+
+                    sd.IsChecked = true;
+                    Pump();
+                    if (vm.IsComputerLogsTabSelected || computer.IsChecked == true)
+                    {
+                        cut.Add("the SD card tab does not select after OPEN");
+                    }
+
+                    computer.IsChecked = true;
+                    Pump();
+                    if (!vm.IsComputerLogsTabSelected || sd.IsChecked == true)
+                    {
+                        cut.Add("the computer tab does not select after OPEN");
+                    }
+                }
+            }
+        }
+        finally
+        {
+            vm.DismissRecordingOutcomeCommand.Execute(null);
+            Set(vm, "SelectedIndex", 0);
+            Resize(main, DesktopSize.Width, DesktopSize.Height);
+            Pump();
+        }
+
+        if (cut.Count > 0) { _failed = true; }
+        Console.WriteLine(cut.Count == 0
+            ? $"[OK]   {name}: the whole notice, OPEN and close at {DesktopSize.Width}x{DesktopSize.Height} and {minimum.Width}x{minimum.Height}; OPEN from the SD card tab shows ON THIS COMPUTER"
+            : $"[FAIL] {name}: {string.Join(", ", cut)}");
     }
 
     // LoggedDataPanePrototype.axaml's DEVICE LOGS pivot.
