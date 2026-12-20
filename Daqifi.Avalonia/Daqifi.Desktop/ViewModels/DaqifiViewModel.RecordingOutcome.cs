@@ -52,10 +52,22 @@ public partial class DaqifiViewModel
     /// <summary>
     /// True while the Logged Data pane shows its ON THIS COMPUTER tab, false while it shows the
     /// DAQiFi SD CARD tab. Two-way with the tab's radio button, so OPEN can select the tab that
-    /// lists the recording, also when the pane is not attached yet (review of PR #1244).
+    /// lists the recording, also when the pane is not attached (review of PR #1244).
     /// </summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsDeviceLogsTabSelected))]
     private bool _isComputerLogsTabSelected = true;
+
+    /// <summary>
+    /// The other tab's radio button, two-way. Both buttons are bound: the radio group does not
+    /// clear the SD card tab when the pane attaches with the computer tab set from here, and the
+    /// pane then showed both tabs selected (measured in the capture harness).
+    /// </summary>
+    public bool IsDeviceLogsTabSelected
+    {
+        get => !IsComputerLogsTabSelected;
+        set => IsComputerLogsTabSelected = !value;
+    }
 
     /// <summary>OPEN is disabled while Logged Data loads or deletes (review of PR #1244).</summary>
     partial void OnIsLoggedDataBusyChanged(bool value) => OpenRecordingOutcomeCommand.NotifyCanExecuteChanged();

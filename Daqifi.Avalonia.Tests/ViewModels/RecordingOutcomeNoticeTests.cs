@@ -159,12 +159,14 @@ public sealed class RecordingOutcomeNoticeTests : IDisposable
     [Fact]
     public void Open_shows_the_computer_tab_after_the_sd_card_tab()
     {
-        _viewModel.IsComputerLogsTabSelected = false;
+        _viewModel.IsDeviceLogsTabSelected = true;
+        Assert.False(_viewModel.IsComputerLogsTabSelected);
         _viewModel.ShowRecordingOutcome(_session, Task.FromResult<long?>(12));
 
         _viewModel.OpenRecordingOutcomeCommand.Execute(null);
 
         Assert.True(_viewModel.IsComputerLogsTabSelected);
+        Assert.False(_viewModel.IsDeviceLogsTabSelected);
         Assert.Equal(DaqifiViewModel.LoggedDataTabIndex, _viewModel.SelectedIndex);
     }
 
