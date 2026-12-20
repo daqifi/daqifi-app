@@ -105,8 +105,9 @@
         <StackPanel IsVisible="{Binding IsExporting}"
                     VerticalAlignment="Center" HorizontalAlignment="Center" Width="400">
             <TextBlock Text="Exporting…" FontSize="16" HorizontalAlignment="Center" Foreground="{StaticResource TextPrimary}"/>
-            <ProgressBar Minimum="0" Maximum="100" Value="{Binding ExportProgress}" Height="6" Margin="0,18,0,0"/>
-            <TextBlock Text="{Binding ExportProgress, StringFormat={}{0}%}" HorizontalAlignment="Center" Foreground="{StaticResource TextSecondary}" Margin="0,12,0,22"/>
+            <ProgressBar Minimum="0" Maximum="100" Value="{Binding ExportProgress}" IsIndeterminate="{Binding IsPreparingExport}" Height="6" Margin="0,18,0,0"/>
+            <TextBlock Text="Preparing…" IsVisible="{Binding IsPreparingExport}" HorizontalAlignment="Center" Foreground="{StaticResource TextSecondary}" Margin="0,12,0,22"/>
+            <TextBlock Text="{Binding ExportProgress, StringFormat={}{0}%}" IsVisible="{Binding !IsPreparingExport}" HorizontalAlignment="Center" Foreground="{StaticResource TextSecondary}" Margin="0,12,0,22"/>
             <Button Content="Cancel" Command="{Binding CancelExportCommand}" Width="120" Height="32" HorizontalAlignment="Center" Theme="{StaticResource DarkSecondaryButton}"/>
         </StackPanel>
 

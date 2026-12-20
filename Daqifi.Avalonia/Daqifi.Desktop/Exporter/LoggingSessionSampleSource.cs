@@ -7,7 +7,9 @@ using System.Runtime.CompilerServices;
 using Daqifi.Core.Export;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Logger;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using ChannelType = Daqifi.Core.Channel.ChannelType;
 
 namespace Daqifi.Desktop.Exporter;
 
@@ -26,6 +28,9 @@ public sealed class LoggingSessionSampleSource : ISampleSource
     private readonly IDbContextFactory<LoggingContext> _contextFactory;
     private readonly ICollection<DataSample>? _inMemorySamples;
     private IReadOnlyList<ChannelDescriptor>? _channelsCache;
+    // The keys of _channelsCache when it came from the session's channel lists, which
+    // StreamSamplesAsync checks each row against (see ListedChannelsFromFirstRows). Null otherwise.
+    private HashSet<string>? _listedKeys;
     private long? _countCache;
     #endregion
 
@@ -66,7 +71,7 @@ public sealed class LoggingSessionSampleSource : ISampleSource
     /// through <see cref="InCsvColumnOrder"/> so the sequences match too.
     /// </summary>
     // @port: Daqifi.Desktop.Exporter.LoggingSessionSampleSource.GetChannels
-    public IReadOnlyList<ChannelDescriptor> Channels => LoadChannels();
+    public IReadOnlyList<ChannelDescriptor> Channels => LoadChannels(CancellationToken.None);
 
     /// <summary>
     /// The unit of the analog values, which Core writes after each analog column's name. "raw
@@ -78,13 +83,29 @@ public sealed class LoggingSessionSampleSource : ISampleSource
     /// <summary>The unit <see cref="ValueUnit"/> names for raw ADC counts.</summary>
     public const string RAW_COUNTS_UNIT = "raw counts";
 
-    private IReadOnlyList<ChannelDescriptor> LoadChannels()
+    /// <summary>
+    /// <see cref="Channels"/>, read once and then cached. The exporter calls this with its token
+    /// before Core asks for <see cref="Channels"/>, so the scan (<see cref="ScanChannels"/>), which
+    /// can take seconds, stops when the user cancels.
+    /// </summary>
+    /// <param name="cancellationToken">Stops the read.</param>
+    /// <param name="fromChannelLists">
+    /// True to read the channels of a session that lists them from its first rows
+    /// (<see cref="ListedChannelsFromFirstRows"/>). Then <see cref="StreamSamplesAsync"/> can throw
+    /// <see cref="UnlistedChannelException"/>, which the caller must catch and export again after
+    /// <see cref="ScanChannelsAgain"/>. Only the exporter does that, so only it asks for this.
+    /// </param>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
+    internal IReadOnlyList<ChannelDescriptor> LoadChannels(CancellationToken cancellationToken, bool fromChannelLists = false)
     {
         if (_channelsCache != null)
         {
             return _channelsCache;
         }
 
+        // The metadata gives the column order: the device name a recorded sample does not store
+        // since #994, and the input of each channel name (#1038).
+        var metadata = LoadDeviceMetadata();
         if (_inMemorySamples != null)
         {
             _channelsCache = InCsvColumnOrder(_inMemorySamples
@@ -93,36 +114,186 @@ public sealed class LoggingSessionSampleSource : ISampleSource
                     g.Key.DeviceName,
                     g.Key.DeviceSerialNo,
                     g.Key.ChannelName,
-                    g.First().Type)), LoadDeviceMetadata());
+                    g.First().Type)), metadata);
             return _channelsCache;
         }
 
         using var context = _contextFactory.CreateDbContext();
         context.ChangeTracker.AutoDetectChangesEnabled = false;
 
-        // DISTINCT over the four columns instead of GROUP BY + MIN aggregate: SQLite executes
-        // the former ~4x faster on million-sample sessions (measured on real device data), and
-        // a channel virtually always has a single Type, so the result set is the same size.
-        // The (pathological) multi-type collapse and the ordering happen client-side on the
-        // handful of resulting rows.
-        var channels = context.Samples
-            .AsNoTracking()
-            .Where(s => s.LoggingSessionID == _session.ID)
-            .Select(s => new { s.DeviceName, s.DeviceSerialNo, s.ChannelName, s.Type })
-            .Distinct()
-            .AsEnumerable()
-            .GroupBy(s => new { s.DeviceName, s.DeviceSerialNo, s.ChannelName })
-            .Select(g => new ChannelDescriptor(
-                g.Key.DeviceName,
-                g.Key.DeviceSerialNo,
-                g.Key.ChannelName,
-                g.Min(s => s.Type)))
-            .ToList();
-
-        // The metadata gives the column order: the device name a recorded sample does not store
-        // since #994, and the input of each channel name (#1038).
-        _channelsCache = InCsvColumnOrder(channels, LoadDeviceMetadata());
+        var listed = fromChannelLists ? ListedChannelsFromFirstRows(context, metadata, cancellationToken) : null;
+        _channelsCache = InCsvColumnOrder(listed ?? ScanChannels(context, cancellationToken), metadata);
+        _listedKeys = listed?.Select(c => c.Key).ToHashSet(StringComparer.Ordinal);
         return _channelsCache;
+    }
+
+    /// <summary>
+    /// Reads <see cref="Channels"/> again from every row of the session, after
+    /// <see cref="StreamSamplesAsync"/> threw <see cref="UnlistedChannelException"/>.
+    /// </summary>
+    internal void ScanChannelsAgain(CancellationToken cancellationToken)
+    {
+        using var context = _contextFactory.CreateDbContext();
+        context.ChangeTracker.AutoDetectChangesEnabled = false;
+        _channelsCache = InCsvColumnOrder(ScanChannels(context, cancellationToken), LoadDeviceMetadata());
+        _listedKeys = null;
+    }
+
+    /// <summary>
+    /// The rows <see cref="ListedChannelsFromFirstRows"/> reads at most, from the start of the
+    /// session. A 16-channel session has every channel in its first 16 rows. The limit allows for a
+    /// second, slower device that starts its first sample a few seconds after the first one. SQLite
+    /// reads that many rows in about 0.3 s (measured on a 60 M-row session), which is what a session
+    /// whose first rows do not have every channel costs more than a scan.
+    /// </summary>
+    internal const int LISTED_CHANNELS_ROW_LIMIT = 1_000_000;
+
+    /// <summary>
+    /// The channels of a session that lists them (<see cref="SessionDeviceMetadata.Channels"/>), from
+    /// the first rows of the session in time order, or null when the session must be scanned
+    /// (<see cref="ScanChannels"/>). On a long recording this is the difference between a few rows and
+    /// all of them: 13.6 s for 60 M rows, before the first row of the file (#1248).
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The lists are trusted with the rule Logged Data uses (<c>SessionDataRepository.LoadChannelLists</c>):
+    /// every device of the session has one, written by a session start that lists every device
+    /// (<see cref="SessionDeviceMetadata.ListsEveryDevice"/>). The channel selection is locked while
+    /// a session records, so the list names every channel that has rows. Also, no device has a blank
+    /// serial: two such devices share one metadata row, and only the device name on their rows keeps
+    /// them apart.
+    /// </para>
+    /// <para>
+    /// The list gives only the serial and the name. The device name and the type come from the rows,
+    /// because the device name the rows store depends on the build that recorded them (#994). So the
+    /// session's rows are read from the start until every listed channel has a row. The columns are
+    /// the distinct channels of the rows read. If the first <see cref="LISTED_CHANNELS_ROW_LIMIT"/>
+    /// rows do not have every listed channel (a listed channel with no rows, a device that starts
+    /// late, or the name mismatch of #1003), the result is null and the caller scans.
+    /// </para>
+    /// <para>
+    /// The list can still leave out a channel that has rows: #1003, and a test session that lists
+    /// only some of its channels. A column for it would be missing, and Core drops a row whose
+    /// channel has no column without a word. So <see cref="StreamSamplesAsync"/> checks the channel
+    /// of each row, and throws <see cref="UnlistedChannelException"/> at the first row that has none.
+    /// The exporter then scans (<see cref="ScanChannelsAgain"/>) and exports again, so the file is
+    /// the one a scan gives in every case.
+    /// </para>
+    /// <para>
+    /// The type of a channel comes from its first rows, the lowest if they differ. A scan takes the
+    /// lowest of all its rows, so the two differ only for a channel whose type changes during the
+    /// session, which a recording does not do.
+    /// </para>
+    /// </remarks>
+    private List<ChannelDescriptor>? ListedChannelsFromFirstRows(
+        LoggingContext context, IReadOnlyList<SessionDeviceMetadata> metadata, CancellationToken cancellationToken)
+    {
+        if (metadata.Count == 0 ||
+            !metadata.All(m => !string.IsNullOrEmpty(m.DeviceSerialNo) && m.ListsEveryDevice()))
+        {
+            return null;
+        }
+
+        var missing = metadata
+            .SelectMany(m => m.ReadChannels().Select(c => (m.DeviceSerialNo, c.Name)))
+            .ToHashSet();
+        var seen = new HashSet<(string DeviceName, string DeviceSerialNo, string ChannelName, ChannelType Type)>();
+
+        var connection = context.Database.GetDbConnection();
+        context.Database.OpenConnection();
+        using var command = connection.CreateCommand();
+        // The WHERE and ORDER BY of StreamSamplesAsync, so SQLite walks the session's time index from
+        // its start and stops at the limit.
+        command.CommandText =
+            "SELECT DeviceName, DeviceSerialNo, ChannelName, Type FROM Samples " +
+            "WHERE LoggingSessionID = $session ORDER BY TimestampTicks LIMIT $limit";
+        AddParameter(command, "$session", _session.ID);
+        AddParameter(command, "$limit", LISTED_CHANNELS_ROW_LIMIT);
+
+        using var reader = command.ExecuteReader();
+        while (missing.Count > 0 && reader.Read())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var row = (reader.GetString(0), reader.GetString(1), reader.GetString(2), (ChannelType)reader.GetInt32(3));
+            seen.Add(row);
+            missing.Remove((row.Item2, row.Item3));
+        }
+
+        return missing.Count > 0
+            ? null
+            : seen.GroupBy(s => (s.DeviceName, s.DeviceSerialNo, s.ChannelName))
+                .Select(g => new ChannelDescriptor(g.Key.DeviceName, g.Key.DeviceSerialNo, g.Key.ChannelName, g.Min(s => s.Type)))
+                .ToList();
+    }
+
+    /// <summary>
+    /// The distinct channels of every row of the session: for a session with no channel lists (one
+    /// recorded before #805, or an import made before #1158), or one whose lists
+    /// <see cref="ListedChannelsFromFirstRows"/> cannot use. This reads each row of the session.
+    /// </summary>
+    /// <remarks>Cancel stops the scan at once (<see cref="InterruptOnCancel"/>). It ran to its end before (#1248).</remarks>
+    private List<ChannelDescriptor> ScanChannels(LoggingContext context, CancellationToken cancellationToken)
+    {
+        using var interrupt = InterruptOnCancel(context, cancellationToken);
+        try
+        {
+            // A token cancelled before the query starts interrupts an idle connection, which SQLite
+            // ignores, so the scan would run to its end. Check it here, after the registration: a
+            // cancel from now on finds the query running.
+            cancellationToken.ThrowIfCancellationRequested();
+
+            // DISTINCT over the four columns instead of GROUP BY + MIN aggregate: SQLite executes
+            // the former ~4x faster on million-sample sessions (measured on real device data), and
+            // a channel virtually always has a single Type, so the result set is the same size.
+            // The (pathological) multi-type collapse and the ordering happen client-side on the
+            // handful of resulting rows.
+            var channels = context.Samples
+                .AsNoTracking()
+                .Where(s => s.LoggingSessionID == _session.ID)
+                .Select(s => new { s.DeviceName, s.DeviceSerialNo, s.ChannelName, s.Type })
+                .Distinct()
+                .AsEnumerable()
+                .GroupBy(s => new { s.DeviceName, s.DeviceSerialNo, s.ChannelName })
+                .Select(g => new ChannelDescriptor(
+                    g.Key.DeviceName,
+                    g.Key.DeviceSerialNo,
+                    g.Key.ChannelName,
+                    g.Min(s => s.Type)))
+                .ToList();
+            cancellationToken.ThrowIfCancellationRequested();
+            return channels;
+        }
+        catch (SqliteException ex) when (cancellationToken.IsCancellationRequested)
+        {
+            throw new OperationCanceledException(ex.Message, ex, cancellationToken);
+        }
+    }
+
+    /// <summary>
+    /// Opens the context's connection and interrupts the query it runs (<c>sqlite3_interrupt</c>)
+    /// when <paramref name="cancellationToken"/> is cancelled. The query then throws a
+    /// <see cref="SqliteException"/>, which the caller turns into an
+    /// <see cref="OperationCanceledException"/>. Dispose the result before the context.
+    /// </summary>
+    /// <remarks>
+    /// SQLite's ADO provider does not stop a running query for a token: its async calls look at the
+    /// token only before they start, and <c>SqliteCommand.Cancel</c> does nothing
+    /// (Microsoft.Data.Sqlite 10). Dispose waits for a callback that runs, so the interrupt cannot
+    /// reach the connection after the context closes it.
+    /// </remarks>
+    private static CancellationTokenRegistration InterruptOnCancel(LoggingContext context, CancellationToken cancellationToken)
+    {
+        context.Database.OpenConnection();
+        var connection = (SqliteConnection)context.Database.GetDbConnection();
+        return cancellationToken.Register(() => SQLitePCL.raw.sqlite3_interrupt(connection.Handle));
+    }
+
+    private static void AddParameter(System.Data.Common.DbCommand command, string name, object value)
+    {
+        var parameter = command.CreateParameter();
+        parameter.ParameterName = name;
+        parameter.Value = value;
+        command.Parameters.Add(parameter);
     }
 
     /// <summary>
@@ -244,12 +415,28 @@ public sealed class LoggingSessionSampleSource : ISampleSource
             .FirstOrDefaultAsync(cancellationToken)
             .ConfigureAwait(false);
 
-        _countCache = persisted is { Status: SessionStatus.Complete, SampleCount: > 0 }
-            ? persisted.SampleCount.Value
-            : await context.Samples
+        if (persisted is { Status: SessionStatus.Complete, SampleCount: > 0 })
+        {
+            _countCache = persisted.SampleCount.Value;
+            return _countCache.Value;
+        }
+
+        // A scan of the session's index: 7.5 s for 60 M rows from a cold disk. Cancel stops it. The
+        // provider checks the token as the query starts, after the registration, so a cancel that
+        // comes before the query cannot let it run (see ScanChannels).
+        using var interrupt = InterruptOnCancel(context, cancellationToken);
+        try
+        {
+            _countCache = await context.Samples
                 .AsNoTracking()
                 .LongCountAsync(s => s.LoggingSessionID == _session.ID, cancellationToken)
                 .ConfigureAwait(false);
+        }
+        catch (SqliteException ex) when (cancellationToken.IsCancellationRequested)
+        {
+            throw new OperationCanceledException(ex.Message, ex, cancellationToken);
+        }
+
         return _countCache.Value;
     }
 
@@ -305,12 +492,28 @@ public sealed class LoggingSessionSampleSource : ISampleSource
         session.Value = _session.ID;
         command.Parameters.Add(session);
 
+        // Read once: ScanChannelsAgain, from the catch of an export, cannot change it mid-read.
+        var listedKeys = _listedKeys;
         await using var reader = command.ExecuteReader();
         while (reader.Read())
         {
             cancellationToken.ThrowIfCancellationRequested();
-            yield return new SampleRow(reader.GetInt64(0), reader.GetString(1), reader.GetDouble(2));
+            var key = reader.GetString(1);
+            if (listedKeys != null && !listedKeys.Contains(key))
+            {
+                throw new UnlistedChannelException(key);
+            }
+
+            yield return new SampleRow(reader.GetInt64(0), key, reader.GetDouble(2));
         }
     }
     #endregion
 }
+
+/// <summary>
+/// A row of the session has a channel that the session's channel lists do not name, so the columns
+/// read from the lists are not all the session's columns (<see cref="LoggingSessionSampleSource.StreamSamplesAsync"/>).
+/// The exporter catches it and exports again with the channels of every row.
+/// </summary>
+internal sealed class UnlistedChannelException(string channelKey)
+    : Exception($"The session has rows of channel '{channelKey}', which its channel lists do not name.");
