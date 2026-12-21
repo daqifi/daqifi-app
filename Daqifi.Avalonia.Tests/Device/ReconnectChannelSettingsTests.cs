@@ -88,7 +88,7 @@ public sealed class ReconnectChannelSettingsTests : IDisposable
     private static void SetUpTempProbe(IChannel channel)
     {
         channel.Name = "Temp probe";
-        channel.ScaleExpression = "x * 100";
+        channel.ScaleExpression = "x^2 * 100";
         channel.IsScalingActive = true;
         channel.ChannelColorBrush = Purple;
     }
@@ -96,7 +96,7 @@ public sealed class ReconnectChannelSettingsTests : IDisposable
     private static void AssertTempProbe(IChannel channel)
     {
         Assert.Equal("Temp probe", channel.Name);
-        Assert.Equal("x * 100", channel.ScaleExpression);
+        Assert.Equal("x^2 * 100", channel.ScaleExpression);
         Assert.True(channel.IsScalingActive);
         Assert.True(channel.HasValidExpression);
         Assert.Equal(DataSample.FormatColor(Purple), DataSample.FormatColor(channel.ChannelColorBrush));

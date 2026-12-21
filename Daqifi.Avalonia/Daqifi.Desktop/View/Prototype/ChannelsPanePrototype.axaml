@@ -929,7 +929,8 @@
                                         CornerRadius="3"
                                         Padding="10,0"
                                         IsEnabled="{Binding SelectedChannel.IsScalingActive}">
-                                    <TextBox AutomationProperties.Name="Scale expression"
+                                    <TextBox x:Name="ScaleExpressionBox"
+                                             AutomationProperties.Name="Scale expression"
                                              Text="{Binding SelectedChannel.ScaleExpression, Delay=300}"
                                              Background="Transparent"
                                              BorderThickness="0"
@@ -940,14 +941,16 @@
                                              VerticalContentAlignment="Center"
                                              CaretBrush="{DynamicResource TextPrimary}"/>
                                 </Border>
-                                <TextBlock Text="e.g. x * 2 + 1   (x = raw value)"
+                                <TextBlock Text="e.g. x * 2 + 1, x^2, sqrt(x)   (x = raw value)"
                                            FontSize="10"
                                            Foreground="{DynamicResource TextTertiary}"
+                                           TextWrapping="Wrap"
                                            Margin="0,6,0,0"/>
                                 <!-- Text is bound, not literal: a refusal for length or nesting
                                      depth says which, instead of the generic wording (#311).
                                      An empty box shows no error (#1034). -->
-                                <TextBlock Text="{Binding SelectedChannel.ScaleExpressionError}"
+                                <TextBlock x:Name="ScaleExpressionErrorText"
+                                           Text="{Binding SelectedChannel.ScaleExpressionError}"
                                            FontSize="10"
                                            FontWeight="SemiBold"
                                            Foreground="#F43F5E"

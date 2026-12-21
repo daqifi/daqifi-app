@@ -316,11 +316,7 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
         // count above was reset. Validating the published instance also had both threads
         // writing its Parameters at once. Now the UI thread is done with the instance before
         // the reader can see it.
-        var expression = new Expression(_scaledExpression)
-        {
-            Parameters = { ["x"] = 1 }
-        };
-
+        //
         // No wall-clock deadline around this parse, deliberately. An earlier revision of this
         // PR wrapped it in a 250 ms CancellationTokenSource as a backstop against the depth
         // counting disagreeing with NCalc's grammar a third time. That made the guard
@@ -331,17 +327,15 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
         // A guard that refuses valid input is a worse defect than the freeze it was insuring
         // against, and the insurance was never load-bearing: see MaxScaleExpressionDepth for
         // why the caps bound a contiguous run of '(' lexically, whatever the grammar does.
-        try
+        if (!ScaleExpressionReader.TryRead(_scaledExpression, out var expression, out var error))
         {
-            expression.Evaluate();
-            Expression = expression;
-            HasValidExpression = true;
-            ScaleExpressionError = InvalidExpressionMessage;
+            Reject(error);
+            return;
         }
-        catch (Exception)
-        {
-            Reject(InvalidExpressionMessage);
-        }
+
+        Expression = expression;
+        HasValidExpression = true;
+        ScaleExpressionError = InvalidExpressionMessage;
     }
 
     /// <summary>
@@ -526,8 +520,7 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
     {
         try
         {
-            expression.Parameters["x"] = sample.Value;
-            var scaledValue = Convert.ToDouble(expression.Evaluate());
+            var scaledValue = ScaleExpressionReader.Evaluate(expression, sample.Value);
 
             if (double.IsFinite(scaledValue))
             {

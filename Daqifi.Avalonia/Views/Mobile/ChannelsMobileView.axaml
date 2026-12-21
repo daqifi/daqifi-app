@@ -682,7 +682,8 @@
                     CornerRadius="8"
                     Padding="10,2"
                     IsEnabled="{Binding SelectedChannel.IsScalingActive}">
-              <TextBox Text="{Binding SelectedChannel.ScaleExpression}"
+              <TextBox x:Name="ScaleExpressionBox"
+                       Text="{Binding SelectedChannel.ScaleExpression}"
                        Background="Transparent"
                        BorderThickness="0"
                        Foreground="{DynamicResource TextPrimary}"
@@ -693,13 +694,14 @@
                        CaretBrush="{DynamicResource TextPrimary}" />
             </Border>
             <TextBlock Classes="caption"
-                       Text="e.g. x * 2 + 1   (x = raw value)" />
+                       Text="e.g. x * 2 + 1, x^2, sqrt(x)   (x = raw value)" />
             <!-- INVALID EXPRESSION: shown only for typed text that is refused, never for an
                  empty box (#1034). -->
             <StackPanel IsVisible="{Binding SelectedChannel.IsScalingActive}">
               <!-- Text is bound, not literal: a refusal for length or nesting depth says
                    which, instead of the generic wording (#311). -->
-              <TextBlock Text="{Binding SelectedChannel.ScaleExpressionError}"
+              <TextBlock x:Name="ScaleExpressionErrorText"
+                         Text="{Binding SelectedChannel.ScaleExpressionError}"
                          FontSize="{DynamicResource FontSizeSmall}"
                          FontWeight="SemiBold"
                          Foreground="{DynamicResource StatusRed}"
