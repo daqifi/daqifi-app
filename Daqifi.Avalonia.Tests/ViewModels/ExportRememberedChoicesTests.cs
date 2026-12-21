@@ -368,6 +368,178 @@ public sealed class ExportRememberedChoicesTests : IDisposable
         Assert.Null(NewStore().Load());
     }
 
+    /// <summary>
+    /// Text with no folder goes into the folder the dialog suggested, with <c>.csv</c>, and the box
+    /// then holds the full path, which the result page and OPEN FOLDER use. It went to the working
+    /// directory of the app, with no extension, and the page did not say where (issue #1280).
+    /// </summary>
+    [Theory]
+    [InlineData("test1", "test1.csv")]
+    [InlineData("my test.csv", "my test.csv")]
+    [InlineData("2026.12.21", "2026.12.21.csv")]
+    [InlineData("sub", "sub.csv")]
+    [InlineData("sub/test1", "sub/test1.csv")]
+    public async Task A_typed_name_is_exported_to_the_suggested_folder(string typed, string expected)
+    {
+        Directory.CreateDirectory(Path.Combine(_documents, "sub"));
+        var viewModel = OpenSingle(SeedSession("Pump test", samples: 3));
+
+        viewModel.ExportFilePath = typed;
+        await viewModel.ExportLoggingSessionsCommand.ExecuteAsync(null);
+
+        Assert.True(viewModel.ExportSucceeded, viewModel.ExportResultMessage);
+        Assert.Equal(Path.GetFullPath(expected, _documents), viewModel.ExportFilePath);
+        Assert.Contains("AI0", File.ReadAllText(viewModel.ExportFilePath), StringComparison.Ordinal);
+    }
+
+    /// <summary>On Windows a backslash is a separator. On macOS and Linux it is a legal character in a name.</summary>
+    [Fact]
+    public async Task A_typed_backslash_follows_the_current_os()
+    {
+        Directory.CreateDirectory(Path.Combine(_documents, "sub"));
+        var viewModel = OpenSingle(SeedSession("Pump test", samples: 3));
+
+        viewModel.ExportFilePath = @"sub\test1";
+        await viewModel.ExportLoggingSessionsCommand.ExecuteAsync(null);
+
+        Assert.True(viewModel.ExportSucceeded, viewModel.ExportResultMessage);
+        Assert.Equal(Path.GetFullPath(@"sub\test1.csv", _documents), viewModel.ExportFilePath);
+        Assert.True(File.Exists(viewModel.ExportFilePath));
+    }
+
+    /// <summary>The extension is added before the "already exists" check, so a short name replaces nothing.</summary>
+    [Fact]
+    public async Task A_typed_name_never_replaces_the_csv_of_that_name()
+    {
+        var earlier = Path.Combine(_documents, "test1.csv");
+        File.WriteAllText(earlier, "keep me");
+        var viewModel = OpenSingle(SeedSession("Pump test", samples: 3));
+
+        viewModel.ExportFilePath = "test1";
+        await viewModel.ExportLoggingSessionsCommand.ExecuteAsync(null);
+
+        Assert.False(viewModel.ExportSucceeded);
+        Assert.Contains("'test1.csv' already exists", viewModel.ExportResultMessage, StringComparison.Ordinal);
+        Assert.Equal("keep me", File.ReadAllText(earlier));
+        Assert.False(Path.Exists(Path.Combine(_documents, "test1")));
+    }
+
+    /// <summary>
+    /// The folder of a typed name is the last one chosen, in the save panel or by an export that
+    /// started, as the box showed it. A folder that does not exist does not become it.
+    /// </summary>
+    [Fact]
+    public async Task A_typed_name_goes_to_the_folder_last_chosen()
+    {
+        var picked = Directory.CreateDirectory(Path.Combine(_root, "picked")).FullName;
+        var typed = Directory.CreateDirectory(Path.Combine(_root, "typed")).FullName;
+        File.WriteAllText(Path.Combine(typed, "taken.csv"), "keep me");
+        var viewModel = OpenSingle(SeedSession("Pump test", samples: 3));
+
+        viewModel.AcceptPickedFile(Path.Combine(picked, "run.csv"));
+        viewModel.ExportFilePath = "test1";
+        await viewModel.ExportLoggingSessionsCommand.ExecuteAsync(null);
+        Assert.Equal(Path.GetFullPath("test1.csv", picked), viewModel.ExportFilePath);
+
+        // This export is refused, and the box still shows its folder.
+        viewModel.ExportFilePath = Path.Combine(typed, "taken");
+        await viewModel.ExportLoggingSessionsCommand.ExecuteAsync(null);
+        Assert.False(viewModel.ExportSucceeded);
+
+        viewModel.ExportFilePath = "missing/test2";
+        await viewModel.ExportLoggingSessionsCommand.ExecuteAsync(null);
+        Assert.False(viewModel.ExportSucceeded);
+        Assert.Equal(Path.GetFullPath("missing/test2.csv", typed), viewModel.ExportFilePath);
+
+        viewModel.ExportFilePath = "test2";
+        await viewModel.ExportLoggingSessionsCommand.ExecuteAsync(null);
+        Assert.True(viewModel.ExportSucceeded, viewModel.ExportResultMessage);
+        Assert.Equal(Path.GetFullPath("test2.csv", typed), viewModel.ExportFilePath);
+    }
+
+    /// <summary>A typed path to a folder is refused, as before: it does not give a "Documents.csv" beside it.</summary>
+    [Fact]
+    public async Task A_typed_folder_is_refused()
+    {
+        var viewModel = OpenSingle(SeedSession("Pump test", samples: 3));
+
+        viewModel.ExportFilePath = _documents;
+        await viewModel.ExportLoggingSessionsCommand.ExecuteAsync(null);
+
+        Assert.False(viewModel.ExportSucceeded);
+        Assert.False(File.Exists(_documents + ".csv"));
+        Assert.Empty(Directory.GetFiles(_documents));
+    }
+
+    /// <summary>
+    /// A file with no <c>.csv</c> that the user agreed to replace is the file that is replaced. The
+    /// panel of some Linux desktops gives such a name.
+    /// </summary>
+    [Fact]
+    public async Task A_file_with_no_extension_chosen_in_the_save_panel_is_replaced()
+    {
+        var earlier = Path.Combine(_documents, "earlier");
+        File.WriteAllText(earlier, "old");
+        var viewModel = OpenSingle(SeedSession("Pump test", samples: 3));
+
+        viewModel.AcceptPickedFile(earlier);
+        await viewModel.ExportLoggingSessionsCommand.ExecuteAsync(null);
+
+        Assert.True(viewModel.ExportSucceeded, viewModel.ExportResultMessage);
+        Assert.Contains("AI0", File.ReadAllText(earlier), StringComparison.Ordinal);
+        Assert.False(File.Exists(earlier + ".csv"));
+    }
+
+    /// <summary>Browse suggests the name the export would write.</summary>
+    [Fact]
+    public void Browse_after_a_typed_name_suggests_it_with_csv()
+    {
+        var viewModel = OpenSingle(SeedSession("Pump test"));
+        viewModel.ExportFilePath = "test1";
+
+        Assert.Equal("test1.csv", viewModel.ExportFilePickerOptions().SuggestedFileName);
+    }
+
+    /// <summary>The name check sees the name that is written, without the quotation marks around it.</summary>
+    [Theory]
+    [InlineData("\"test1.csv\"", false)]
+    [InlineData("NUL", true)]
+    [InlineData("run 1?", true)]
+    public void The_name_check_sees_the_final_name(string typed, bool refusedOnWindows)
+    {
+        var viewModel = OpenSingle(SeedSession("Pump test"));
+        viewModel.ExportFilePath = typed;
+
+        Assert.Equal(refusedOnWindows && OperatingSystem.IsWindows(), viewModel.ExportLocationError is not null);
+    }
+
+    [Theory]
+    [InlineData("test1", "test1.csv")]
+    [InlineData(" test1 ", "test1.csv")]
+    [InlineData("test1.", "test1.csv")]
+    [InlineData("run 1.5", "run 1.5.csv")]
+    [InlineData("book.xlsx", "book.xlsx.csv")]
+    [InlineData("run.csv", "run.csv")]
+    [InlineData("run.CSV", "run.CSV")]
+    [InlineData("run.txt", "run.txt")]
+    [InlineData("run.Tsv", "run.Tsv")]
+    [InlineData("\"my test\"", "my test.csv")]
+    [InlineData("\"/data/my test.csv\"", "/data/my test.csv")]
+    [InlineData("/data/run", "/data/run.csv")]
+    [InlineData("sub/", "sub/")]
+    [InlineData("sub/..", "sub/..")]
+    [InlineData("", "")]
+    public void A_typed_path_gets_csv_unless_it_has_a_text_extension(string typed, string expected) =>
+        Assert.Equal(expected, ExportFileNamer.CompleteCsvPath(typed));
+
+    [Fact]
+    public void A_tilde_is_the_home_folder_on_macos_and_linux()
+    {
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+
+        Assert.Equal(OperatingSystem.IsWindows() ? "~/run.csv" : home + "/run.csv", ExportFileNamer.CompleteCsvPath("~/run"));
+    }
+
     /// <summary>The pre-filled name was free when the dialog opened; a file made there since is safe too.</summary>
     [Fact]
     public async Task A_file_that_appears_at_the_pre_filled_path_is_not_replaced()

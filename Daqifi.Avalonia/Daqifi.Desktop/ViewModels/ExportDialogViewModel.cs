@@ -59,6 +59,12 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     private string? _replaceConfirmedPath;
 
     /// <summary>
+    /// The folder a typed name without a full path goes into: the one the dialog suggested, or the
+    /// one last chosen in the save panel or exported to. Null when there was none.
+    /// </summary>
+    private string? _baseFolder;
+
+    /// <summary>
     /// How many <c>"name (n).csv"</c> names the pre-filled path tries before it gives up and leaves
     /// the box empty. A folder that already holds this many exports of one session is not one to
     /// guess in.
@@ -132,7 +138,8 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
         set
         {
             _exportFilePath = value ?? string.Empty;
-            ExportLocationError = ExportFileNamer.DestinationNameError(_exportFilePath);
+            ExportLocationError = ExportFileNamer.DestinationNameError(
+                _writesIntoFolder ? _exportFilePath : ExportFileNamer.CompleteCsvPath(_exportFilePath));
             OnPropertyChanged();
             OnPropertyChanged(nameof(ExportLocationError));
             // WPF CommandManager.InvalidateRequerySuggested() has no Avalonia analog;
@@ -291,6 +298,7 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
         var folder = UsableFolder(choices?.Folder) ?? UsableFolder(fallbackFolder);
         if (folder == null) { return; }
 
+        _baseFolder = folder;
         if (_writesIntoFolder)
         {
             ExportFilePath = folder;
@@ -336,11 +344,27 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
-    /// The folder the destination is: the box itself when it names a folder, else the folder the
+    /// The full path the box stands for. A one-file export completes what the user typed: <c>test1</c>
+    /// is <c>test1.csv</c> in <see cref="_baseFolder"/>. An existing file chosen in the save panel is
+    /// taken exactly as it is, because the user agreed to replace that file and no other.
+    /// </summary>
+    private string Destination()
+    {
+        if (_writesIntoFolder || ExportLocationError is not null || ReplaceConfirmed(ExportFilePath)) { return ExportFilePath; }
+
+        var path = ExportFileNamer.CompleteCsvPath(ExportFilePath);
+        return Path.IsPathFullyQualified(path) ? path : Path.GetFullPath(path, _baseFolder ?? Environment.CurrentDirectory);
+    }
+
+    /// <summary>
+    /// The folder the destination is: the destination itself when it is a folder, else the folder the
     /// file is in. Not checked here; <see cref="UsableFolder"/> checks it where it is used.
     /// </summary>
-    private string? DestinationFolder() =>
-        Directory.Exists(ExportFilePath) ? ExportFilePath : Path.GetDirectoryName(ExportFilePath);
+    private string? DestinationFolder()
+    {
+        var destination = Destination();
+        return Directory.Exists(destination) ? destination : Path.GetDirectoryName(destination);
+    }
 
     /// <summary>
     /// Where a picker opens: the folder of the path in the box, so Browse starts where the export
@@ -401,6 +425,7 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     {
         _replaceConfirmedPath = Path.Exists(path) ? path : null;
         ExportFilePath = path;
+        _baseFolder = UsableFolder(DestinationFolder()) ?? _baseFolder;
     }
 
     /// <summary>
@@ -437,11 +462,12 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     internal FilePickerSaveOptions ExportFilePickerOptions()
     {
         var sessionId = _sessionsIds[0];
+        var destination = Destination();
         return new FilePickerSaveOptions
         {
             Title = "Export logged data",
-            SuggestedFileName = ExportLocationError is null && Path.GetExtension(ExportFilePath).Equals(".csv", StringComparison.OrdinalIgnoreCase)
-                ? Path.GetFileName(ExportFilePath)
+            SuggestedFileName = ExportLocationError is null && Path.GetExtension(destination).Equals(".csv", StringComparison.OrdinalIgnoreCase)
+                ? Path.GetFileName(destination)
                 : SuggestedFileNames.SessionCsv(_sessionNameLookup(sessionId), sessionId),
             DefaultExtension = "csv",
             FileTypeChoices = new[] { new FilePickerFileType("Log File") { Patterns = new[] { "*.csv" } } }
@@ -490,6 +516,10 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     private async Task ExportLoggingSessions()
     {
         if (string.IsNullOrWhiteSpace(ExportFilePath) || ExportLocationError is not null) { return; }
+
+        // Written back, so the checks below, the result page and OPEN FOLDER all use the full path.
+        ExportFilePath = Destination();
+        _baseFolder = UsableFolder(DestinationFolder()) ?? _baseFolder;
 
         IsPreparingExport = true;
         IsExporting = true;
