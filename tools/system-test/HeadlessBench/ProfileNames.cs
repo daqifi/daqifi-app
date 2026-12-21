@@ -105,6 +105,7 @@ internal static partial class HeadlessBench
         Step(1, "PROFILE-NAMES", "mobile", wrapped, "The scrollable phone editor shows the full profile name",
             Capture(host, "profile-mobile"));
         host.Close();
+        RunMobileProfileRows(shell);
 
         // Confirm deletion of the synthetic profile. Its gear no longer exists.
         main.Activate();

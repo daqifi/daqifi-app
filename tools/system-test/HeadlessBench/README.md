@@ -153,6 +153,10 @@ The `session-list-keys` run also checks shell drawer focus over a populated list
 `drawer-focus` step exercises forward and reverse Tab across all four drawers and checks that
 Enter and Escape restore focus to the opener.
 
+The `profile-names` run also taps ACTIVATE in a phone profile row (#1290, `MobileProfileRows.cs`).
+The `mobile-rows` step runs at 360 px and text size 1.0 and 1.3, first with no device and then with
+a scripted one. Captures `profile-rows*`.
+
 The `legend-chip-trim` run also checks hiding all channels, restoring them and the availability of image export. The `GRAPH-IMAGE` checks inspect the dark frame and title and key of the saved PNGs from the two-channel and filtered plots. The `first-live-trace` run exercises the same renderer during preview.
 
 The first three, `session-name-box`, `session-id-reuse` and `session-list-keys` seed `<out>/appdata/DAQiFiDatabase.db` **before** the app boots, because the one
