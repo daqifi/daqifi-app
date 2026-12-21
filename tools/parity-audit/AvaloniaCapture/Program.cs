@@ -1973,7 +1973,7 @@ internal static partial class AvaloniaCapture
     // the real shell, at 384 x 800 and 360 x 740 and at 1.0x and 1.3x text. Each folder chip must
     // show its whole text, and every chip of its row must end on the screen and above the row's
     // Import, CSV and Delete buttons (#1286), which must be whole and on the screen too. The delete
-    // question must fit, in landscape too, and Return and Escape must answer no. It also shows the busy text of an
+    // question must fit, in landscape and in split screen too, and Return and Escape must answer no. It also shows the busy text of an
     // import, an Import all and a CSV export of a bucket log, with a six-digit count: all of it must
     // show, inside the window. It saves no screen, and it puts the view model, the text size and the
     // window size back.
@@ -2088,8 +2088,9 @@ internal static partial class AvaloniaCapture
                 }
             }
 
-            // The question in landscape, where the pane is much lower than the card (review of PR #1304).
-            foreach (var (width, height) in new[] { (820, 360), (740, 320) })
+            // The question in landscape and in a small split-screen part, where the pane is much
+            // lower than the card (review of PR #1304).
+            foreach (var (width, height) in new[] { (820, 360), (740, 320), (384, 250) })
             {
                 Resize(host, width, height);
                 foreach (var scale in new[] { 1.0, 1.3 })
@@ -2152,16 +2153,23 @@ internal static partial class AvaloniaCapture
 
             if (scrolledMessageId is not null)
             {
-                // Two lines of text at least, or the user cannot read while scrolling.
-                var message = Find(view, scrolledMessageId);
-                if (message?.FindAncestorOfType<ScrollViewer>() is not { } scroller || !Inside(scroller, view)
-                    || scroller.Bounds.Height < 40)
+                // Some lines of text at least, or the user cannot read while scrolling.
+                var message = Find(view, scrolledMessageId) as TextBlock;
+                var scroller = message?.FindAncestorOfType<ScrollViewer>();
+                if (message is null || scroller is null || !Inside(scroller, view)
+                    || scroller.Bounds.Height < 60)
                 {
-                    return "has no room for its text";
+                    return $"has no room for its text ({scroller?.Bounds.Height ?? 0:0} px)";
                 }
 
                 // The first question was left at its end, so the second one shows if it starts there.
                 if (scroller.Offset.Y > 0) { return "does not start at its first line"; }
+                // The first line of the message is the file name.
+                if ((message.TranslatePoint(default, scroller)?.Y ?? double.MaxValue)
+                    + message.TextLayout.TextLines[0].Height > scroller.Bounds.Height)
+                {
+                    return "does not show the file name without a scroll";
+                }
 
                 scroller.ScrollToEnd();
                 Pump();

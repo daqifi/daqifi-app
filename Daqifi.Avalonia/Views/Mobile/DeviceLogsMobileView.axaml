@@ -361,15 +361,36 @@
               AutomationProperties.AccessibilityView="Raw" Focusable="False"
               Background="Transparent" BorderThickness="0"
               HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
-      <Border Background="{DynamicResource SurfaceRaised}"
+      <Border x:Name="DeleteQuestionCard" Classes="question"
+              Background="{DynamicResource SurfaceRaised}"
               BorderBrush="{DynamicResource BorderDim}" BorderThickness="1"
-              CornerRadius="14" Padding="20" MaxWidth="340" Margin="24"
+              CornerRadius="14" MaxWidth="340"
               VerticalAlignment="Center" HorizontalAlignment="Center">
+        <Border.Styles>
+          <Style Selector="Border.question">
+            <Setter Property="Padding" Value="20" />
+            <Setter Property="Margin" Value="24" />
+          </Style>
+          <Style Selector="Border.question TextBlock.questionTitle">
+            <Setter Property="FontSize" Value="{DynamicResource FontSizeTitle}" />
+            <Setter Property="Margin" Value="0,0,0,14" />
+          </Style>
+          <!-- In landscape and in split screen the text gets the height of the margins, and the
+               title is small, so the file name shows without a scroll. -->
+          <Style Selector="Border.question.short TextBlock.questionTitle">
+            <Setter Property="FontSize" Value="{DynamicResource FontSizeBody}" />
+            <Setter Property="Margin" Value="0,0,0,2" />
+          </Style>
+          <Style Selector="Border.question.short">
+            <Setter Property="Padding" Value="16,8" />
+            <Setter Property="Margin" Value="8,4" />
+          </Style>
+        </Border.Styles>
         <!-- The buttons keep their place and the text scrolls: on a phone in landscape the card is
              higher than the pane. -->
         <DockPanel>
           <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right"
-                      Spacing="8" Margin="0,14,0,0">
+                      Spacing="8" Margin="0,8,0,0">
             <Button Content="Cancel" Theme="{StaticResource PillButton}"
                     AutomationProperties.AutomationId="CancelDeleteSdCardFileButton"
                     IsDefault="{Binding ConfirmOverlay.IsOpen}" IsCancel="{Binding ConfirmOverlay.IsOpen}"
@@ -380,9 +401,10 @@
                     Command="{Binding ConfirmOverlay.AffirmativeCommand}" MinHeight="36" />
           </StackPanel>
           <ScrollViewer x:Name="DeleteQuestionScroll">
-            <StackPanel Spacing="14">
+            <!-- The margin on the right is for the scroll bar, which draws over the text. -->
+            <StackPanel Margin="0,0,8,0">
               <TextBlock Text="{Binding ConfirmOverlay.Title}" TextWrapping="Wrap"
-                         FontSize="{DynamicResource FontSizeTitle}" FontWeight="Bold"
+                         Classes="questionTitle" FontWeight="Bold"
                          Foreground="{DynamicResource TextPrimary}" />
               <TextBlock Text="{Binding ConfirmOverlay.Message}" TextWrapping="Wrap"
                          AutomationProperties.AutomationId="DeleteSdCardFileQuestion"
