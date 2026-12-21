@@ -85,8 +85,10 @@ public sealed class UsbReplugReconnector
     private readonly List<PendingReplug> _watches = [];
 
     /// <summary>
-    /// The last automatic reconnect of each board, by the serial as shown, and how many came one
-    /// soon after the other. See <see cref="RepeatPause"/>.
+    /// The last automatic reconnect of each board whose port name never left the list, by the serial
+    /// as shown, and how many came one soon after the other (see <see cref="RepeatPause"/>). At
+    /// most four: the pause after the fourth is longer than the window. A port seen to go away and
+    /// come back is a real replug, so it takes the board out again.
     /// </summary>
     private readonly Dictionary<string, (DateTime At, int InARow)> _reconnects = new(StringComparer.OrdinalIgnoreCase);
 
@@ -392,7 +394,15 @@ public sealed class UsbReplugReconnector
             return;
         }
 
-        _reconnects[DeviceSerials.ToDisplay(watch.SerialNumber)] = (_utcNow(), watch.ReconnectsInARow + 1);
+        var serial = DeviceSerials.ToDisplay(watch.SerialNumber);
+        if (watch.PortWasGone)
+        {
+            _reconnects.Remove(serial);
+        }
+        else
+        {
+            _reconnects[serial] = (_utcNow(), watch.ReconnectsInARow + 1);
+        }
 
         if (!stillWatched)
         {

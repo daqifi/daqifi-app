@@ -277,6 +277,37 @@ public sealed class UsbReplugReconnectorTests
         Assert.Equal(2, _reconnected.Count);
     }
 
+    /// <summary>
+    /// Review of PR #1335: a loose cable whose port really goes away, again and again. Each replug
+    /// is connected, and no pause builds up.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_port_that_goes_away_again_and_again_is_connected_each_time(bool portNameOutlivesDevice)
+    {
+        var reconnector = NewReconnector(portNameOutlivesDevice);
+        for (var replug = 1; replug <= 40; replug++)
+        {
+            _connected.Clear();
+            _ports.Clear();
+            _now += TimeSpan.FromSeconds(10);
+            Assert.True(reconnector.Watch(DroppedBoard(), _reconnected.Add, GaveUp));
+
+            _now += TimeSpan.FromSeconds(5);
+            _ports.Add(Port);
+            await reconnector.PollOnceAsync();
+            Assert.Equal(replug, _reconnected.Count);
+        }
+
+        // The next drop leaves the port name in the list, and it has no pause from the replugs.
+        _connected.Clear();
+        reconnector.Watch(DroppedBoard(), _reconnected.Add, GaveUp);
+        await reconnector.PollOnceAsync();
+        Assert.Equal(portNameOutlivesDevice ? 41 : 40, _reconnected.Count);
+        Assert.Equal(0, _gaveUp);
+    }
+
     /// <summary>Where Windows does take the port name away, the replug needs no pause.</summary>
     [Fact]
     public async Task A_port_seen_absent_connects_without_the_pause()
