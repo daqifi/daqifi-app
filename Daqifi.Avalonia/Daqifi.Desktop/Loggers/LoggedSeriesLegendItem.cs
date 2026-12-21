@@ -28,7 +28,7 @@ public partial class LoggedSeriesLegendItem : ObservableObject
     private string _displayName;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ToolTipText))]
+    [NotifyPropertyChangedFor(nameof(ToolTipText), nameof(StatsToolTipText))]
     private string _channelName;
 
     /// <summary>
@@ -59,7 +59,15 @@ public partial class LoggedSeriesLegendItem : ObservableObject
     /// computed, and <see cref="VisibleRangeStats.Empty"/> while the series is hidden.
     /// </summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(StatsToolTipText))]
     private VisibleRangeStats _visibleStats = VisibleRangeStats.Pending;
+
+    /// <summary>
+    /// The tooltip of the statistics row: the full channel name and device label, which a narrow
+    /// row cuts off, then what the numbers were computed from.
+    /// </summary>
+    // Downstream-only (issue #1279).
+    public string StatsToolTipText => $"{ChannelName}\n{DeviceLabel}\n{VisibleStats.SourceDescription}";
 
     /// <summary>
     /// The unit of this channel's recorded values (<see cref="RecordedChannel.UnitOf"/>), which

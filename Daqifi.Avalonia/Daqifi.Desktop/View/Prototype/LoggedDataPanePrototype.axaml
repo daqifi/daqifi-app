@@ -291,16 +291,37 @@
             <Setter Property="FontSize" Value="9"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
             <Setter Property="Foreground" Value="{DynamicResource TextTertiary}"/>
-            <Setter Property="HorizontalAlignment" Value="Right"/>
+            <Setter Property="Width" Value="80"/>
+            <Setter Property="TextAlignment" Value="Right"/>
             <Setter Property="VerticalAlignment" Value="Center"/>
         </Style>
         <Style Selector="TextBlock.statValue">
             <Setter Property="FontFamily" Value="{DynamicResource MonoFontFamily}"/>
             <Setter Property="FontSize" Value="11"/>
             <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
-            <Setter Property="HorizontalAlignment" Value="Right"/>
+            <Setter Property="Width" Value="80"/>
+            <Setter Property="TextAlignment" Value="Right"/>
             <Setter Property="VerticalAlignment" Value="Center"/>
         </Style>
+        <!-- The legend column sizes to its chips, so the name has no
+             width limit of its own: a long name made the legend wide,
+             and in a narrow window cut it at the edge with no "…".
+             MaxWidth bounds it (about 20 characters), and the tooltip shows it in full
+             (issue #824, as the Live Graph legend in #803). -->
+        <Style Selector="TextBlock.legendName">
+            <Setter Property="MaxWidth" Value="100"/>
+        </Style>
+        <!-- A narrow window (#1279): two columns of long legend names left the VISIBLE RANGE card
+             less than the width of its four numbers. The legend and the numbers give up width, so
+             the numbers and the start of the name fit at the 720 px minimum. -->
+        <ContainerQuery Name="loggedPlotArea" Query="max-width:800">
+            <Style Selector="TextBlock.legendName">
+                <Setter Property="MaxWidth" Value="36"/>
+            </Style>
+            <Style Selector="TextBlock.statCaption, TextBlock.statValue">
+                <Setter Property="Width" Value="74"/>
+            </Style>
+        </ContainerQuery>
 
         <!-- Short windows (#771). The plot area is the container, so these follow the height the
              plot area actually gets. When it is short, the overview and the statistics give up
@@ -432,7 +453,7 @@
                 <Grid Grid.Row="0" ColumnDefinitions="*,Auto"
                       x:Name="PlotArea"
                       Container.Name="loggedPlotArea"
-                      Container.Sizing="Height"
+                      Container.Sizing="WidthAndHeight"
                       IsVisible="{Binding HasLoggingSessions}">
 
                     <Grid Grid.Column="0" RowDefinitions="Auto,*,Auto,Auto,Auto">
@@ -746,8 +767,9 @@
                                 BorderBrush="{DynamicResource BorderDim}"
                                 BorderThickness="1"
                                 CornerRadius="6"
+                                ClipToBounds="True"
                                 IsVisible="{Binding DbLogger.HasVisibleChannels}">
-                            <StackPanel Grid.IsSharedSizeScope="True">
+                            <StackPanel>
                                 <Button Theme="{StaticResource TransparentHitButton}"
                                         Command="{Binding DbLogger.ToggleStatsPanelCommand}"
                                         AutomationProperties.Name="Toggle visible range statistics"
@@ -778,15 +800,13 @@
                                 </Button>
 
                                 <StackPanel IsVisible="{Binding DbLogger.IsStatsPanelVisible}">
-                                    <Grid Margin="0,4,0,2">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto" SharedSizeGroup="StatsChannel" MinWidth="96"/>
-                                            <ColumnDefinition Width="80"/>
-                                            <ColumnDefinition Width="80"/>
-                                            <ColumnDefinition Width="80"/>
-                                            <ColumnDefinition Width="80"/>
-                                            <ColumnDefinition Width="*"/>
-                                        </Grid.ColumnDefinitions>
+                                    <!-- The rows are as wide as the widest one, up to the card, and the
+                                         titles are as wide as the rows. The name column gets what the
+                                         numbers leave, so a long name never pushes them out (#1279). -->
+                                    <Grid Margin="0,4,0,2"
+                                          ColumnDefinitions="*,Auto,Auto,Auto,Auto"
+                                          HorizontalAlignment="Left"
+                                          Width="{Binding #StatsRows.Bounds.Width}">
                                         <TextBlock Grid.Column="1" Text="MIN" Classes="statCaption"/>
                                         <TextBlock Grid.Column="2" Text="MAX" Classes="statCaption"/>
                                         <TextBlock Grid.Column="3" Text="MEAN" Classes="statCaption"/>
@@ -801,37 +821,37 @@
                                                   VerticalSnapPointsType="Mandatory"
                                                   VerticalSnapPointsAlignment="Near"
                                                   HorizontalScrollBarVisibility="Disabled">
-                                        <ItemsControl ItemsSource="{Binding DbLogger.LegendItems}">
+                                        <ItemsControl x:Name="StatsRows"
+                                                      HorizontalAlignment="Left"
+                                                      Margin="0,0,6,0"
+                                                      ItemsSource="{Binding DbLogger.LegendItems}">
                                             <ItemsControl.ItemTemplate>
                                                 <DataTemplate DataType="{x:Type logger:LoggedSeriesLegendItem}">
                                                     <!-- A hidden channel's row is hidden with it. -->
                                                     <Grid IsVisible="{Binding IsVisible}"
                                                           Background="Transparent"
                                                           Height="18"
-                                                          ToolTip.Tip="{Binding VisibleStats.SourceDescription}">
-                                                        <Grid.ColumnDefinitions>
-                                                            <ColumnDefinition Width="Auto" SharedSizeGroup="StatsChannel" MinWidth="96"/>
-                                                            <ColumnDefinition Width="80"/>
-                                                            <ColumnDefinition Width="80"/>
-                                                            <ColumnDefinition Width="80"/>
-                                                            <ColumnDefinition Width="80"/>
-                                                            <ColumnDefinition Width="*"/>
-                                                        </Grid.ColumnDefinitions>
-                                                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                                          ColumnDefinitions="*,Auto,Auto,Auto,Auto"
+                                                          ToolTip.Tip="{Binding StatsToolTipText}">
+                                                        <!-- The name first, then the device label in what is left. -->
+                                                        <DockPanel VerticalAlignment="Center">
                                                             <Line Width="26" Height="2" StartPoint="0,1" EndPoint="26,1"
                                                                   Margin="0,0,5,0" VerticalAlignment="Center"
                                                                   StrokeThickness="2" StrokeDashArray="{Binding TraceDashes}"
                                                                   Stroke="{Binding SeriesColor, Converter={StaticResource OxyColorToBrushConverter}}"/>
                                                             <TextBlock Text="{Binding ChannelName}"
                                                                        FontSize="11"
+                                                                       MaxWidth="220"
+                                                                       TextTrimming="CharacterEllipsis"
                                                                        Foreground="{DynamicResource TextSecondary}"
                                                                        VerticalAlignment="Center"/>
                                                             <TextBlock Text="{Binding DeviceLabel}"
                                                                        FontSize="9"
                                                                        Margin="5,0,0,0"
+                                                                       TextTrimming="CharacterEllipsis"
                                                                        Foreground="{DynamicResource TextTertiary}"
                                                                        VerticalAlignment="Center"/>
-                                                        </StackPanel>
+                                                        </DockPanel>
                                                         <TextBlock Grid.Column="1" Text="{Binding VisibleStats.MinText}" Classes="statValue"/>
                                                         <TextBlock Grid.Column="2" Text="{Binding VisibleStats.MaxText}" Classes="statValue"/>
                                                         <TextBlock Grid.Column="3" Text="{Binding VisibleStats.MeanText}" Classes="statValue"/>
@@ -907,14 +927,9 @@
                                                                       StrokeThickness="2" StrokeDashArray="{Binding TraceDashes}"
                                                                       Stroke="{Binding SeriesColor, Converter={StaticResource OxyColorToBrushConverter}}"
                                                                       Classes.seriesHidden="{Binding !IsVisible}"/>
-                                                                <!-- The legend column sizes to its chips, so the name has no
-                                                                     width limit of its own: a long name made the legend wide,
-                                                                     and in a narrow window cut it at the edge with no "…".
-                                                                     MaxWidth bounds it (about 20 characters), and the tooltip shows it in full
-                                                                     (issue #824, as the Live Graph legend in #803). -->
                                                                 <TextBlock Text="{Binding ChannelName}"
+                                                                           Classes="legendName"
                                                                            FontSize="11"
-                                                                           MaxWidth="100"
                                                                            TextTrimming="CharacterEllipsis"
                                                                            Foreground="{DynamicResource TextSecondary}"
                                                                            VerticalAlignment="Center"

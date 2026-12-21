@@ -153,6 +153,8 @@ The `session-list-keys` run also checks shell drawer focus over a populated list
 `drawer-focus` step exercises forward and reverse Tab across all four drawers and checks that
 Enter and Escape restore focus to the opener.
 
+The `legend-chip-trim` run also has the check `stats-names` (`StatsNameFit.cs`, #1279). A third session has channel names of 3, 81 and 260 characters. At 720x480, 884x640, 1100x800 and 1440x900, the four titles and the four numbers of each VISIBLE RANGE row are inside the card, each long name ends in an ellipsis, and the row tooltip starts with the full name. Captures `t1-logged-stats-names-<width>x<height>`.
+
 The `legend-chip-trim` run also checks hiding all channels, restoring them and the availability of image export. The `GRAPH-IMAGE` checks inspect the dark frame and title and key of the saved PNGs from the two-channel and filtered plots. The `first-live-trace` run exercises the same renderer during preview.
 
 The first three, `session-name-box`, `session-id-reuse` and `session-list-keys` seed `<out>/appdata/DAQiFiDatabase.db` **before** the app boots, because the one
