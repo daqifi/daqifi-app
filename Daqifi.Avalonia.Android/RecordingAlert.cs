@@ -47,6 +47,8 @@ internal static class RecordingAlert
                 // The whole text when the user expands the notification.
                 .SetStyle(new Notification.BigTextStyle().BigText(text))
                 .SetContentIntent(StreamingForegroundService.OpenAppIntent(context))
+                // When the recording stopped: the user can see the alert much later.
+                .SetShowWhen(true)
                 .SetAutoCancel(true)
                 .SetOnlyAlertOnce(true)
                 .Build());
