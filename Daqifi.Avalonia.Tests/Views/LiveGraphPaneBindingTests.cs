@@ -145,11 +145,11 @@ public class LiveGraphPaneBindingTests
                                                    && (string?)e.Attribute("Text") == "Waiting for the first sample from the device.");
         Assert.Equal("{Binding !IsFirstSampleOverdue}", (string?)waiting.Attribute("IsVisible"));
 
+        // The words depend on the connection (#1262), so the view model gives them.
         var hint = panel.Elements().Single(e => e.Name.LocalName == "TextBlock"
-                                                && ((string?)e.Attribute("Text"))?.StartsWith("No data yet.", StringComparison.Ordinal) == true);
+                                                && (string?)e.Attribute("Text") == "{Binding FirstSampleOverdueHint}");
         Assert.Equal("{Binding IsFirstSampleOverdue}", (string?)hint.Attribute("IsVisible"));
         Assert.Equal("emptyBody", (string?)hint.Attribute("Classes"));
-        Assert.Contains("STOP and START again", (string?)hint.Attribute("Text"), StringComparison.Ordinal);
     }
 
     /// <summary>

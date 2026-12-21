@@ -1301,6 +1301,22 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             {
                 RejectStaleTarget(endpoint, device.Port, mismatch);
             }
+            else if (WifiNoAnswer.IsConnectFailure(device))
+            {
+                // The board took the connection, so the network is good: only switching it off
+                // and on helps (#1262).
+                AppLogger.Instance.AddBreadcrumb(
+                    "device", $"Connect to {label}: accepted, no answer", BreadcrumbLevel.Warning);
+                Status = $"Could not connect to {label}. {WifiNoAnswer.Problem} {WifiNoAnswer.Recovery}";
+            }
+            else if (WifiNoAnswer.ClosedAtOnce(device))
+            {
+                // Another app holds the board's one connection, or its console stopped answering
+                // (#1262). The network is good either way.
+                AppLogger.Instance.AddBreadcrumb(
+                    "device", $"Connect to {label}: accepted, closed at once", BreadcrumbLevel.Warning);
+                Status = $"Could not connect to {label}. {WifiNoAnswer.ClosedRecovery}";
+            }
             else
             {
                 // The reason, not "see device log": the phone has no log screen, and DEVICE LOGS
@@ -1392,8 +1408,11 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             {
                 case DeviceBusyException or SdOperationBlockedException or CaptureStartBlockedException:
                     return ex.Message;
+                // The board's WiFi console can stop answering with the connection open, and only
+                // switching the board off and on brings it back (#1262).
                 case TimeoutException or OperationCanceledException:
-                    return "The device did not answer. Make sure that it is on and in range, and try again.";
+                    return "The device did not answer. If it is on and in range, switch it off and " +
+                           "then on, wait 30 s, and connect again.";
                 case SocketException:
                     return "A network error occurred. Check the WiFi connection and try again.";
                 case TransportNotConnectedException or Daqifi.Core.Device.DeviceNotConnectedException or IOException:
