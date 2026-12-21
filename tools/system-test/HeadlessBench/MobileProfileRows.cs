@@ -114,15 +114,30 @@ internal static partial class HeadlessBench
                         && activate.Foreground is ISolidColorBrush shown && shown.Color == green?.Color
                         && Spoken() == $"Profile {longName} is active. Deactivate" && OnScreen(activate, host) && OnScreen(edit, host);
                     shot = Capture(host, "profile-rows-active" + tag);
+
+                    // The active name is also in the header and, in landscape, in the bottom bar.
+                    var activeNameOk = ActiveNameFits(view, host, longName);
+                    host.Width = 740;
+                    host.Height = 288;
+                    vm.IsLoggingActive = true; // only the look: the LOGGING badge takes room in the bar too
+                    PumpFor(TimeSpan.FromMilliseconds(200));
+                    activeNameOk &= view.FindControl<Border>("BottomBar")!.IsEffectivelyVisible && ActiveNameFits(view, host, longName);
+                    Capture(host, "profile-rows-landscape" + tag);
+                    vm.IsLoggingActive = false;
+                    PumpFor(TimeSpan.FromMilliseconds(200));
+                    activeNameOk &= ActiveNameFits(view, host, longName);
+                    host.Width = 360;
+                    host.Height = 760;
+                    PumpFor(TimeSpan.FromMilliseconds(200));
                     Click(host, activate);
                     var offOk = !target.IsProfileActive && channels.All(c => !c.IsActive) && Equals(activate.Content, "ACTIVATE");
                     ConnectionManager.Instance.Disconnect(device);
                     PumpUntil(() => !shell.ConnectedDevices.Contains(device), TimeSpan.FromSeconds(10));
 
-                    ok &= editorOk && layoutOk && idleOk && refusedOk && appliedOk && offOk;
+                    ok &= editorOk && layoutOk && idleOk && refusedOk && appliedOk && activeNameOk && offOk;
                     evidence.Add($"{scale:0.0}: ACTIVATE in the editor on screen={editorOk}, row layout={layoutOk} (gap {gap:0}, " +
                                  $"heights {activate.Bounds.Height:0} and {edit.Bounds.Height:0}), label and name={idleOk}, " +
-                                 $"no device gives the reason on screen={refusedOk}, one tap applies={appliedOk}, a second tap switches off={offOk}");
+                                 $"no device gives the reason on screen={refusedOk}, one tap applies={appliedOk}, active name fits in portrait and landscape={activeNameOk}, a second tap switches off={offOk}");
                 }
                 finally
                 {
@@ -138,6 +153,31 @@ internal static partial class HeadlessBench
             vm.Cleanup();
         }
         Step(1, "PROFILE-NAMES", "mobile-rows", ok, string.Join("; ", evidence), shot);
+    }
+
+    /// <summary>
+    /// Whether, in the header and in the bottom bar, no text or button is drawn over another one or
+    /// past the window's edge, and the active profile's name shows there.
+    /// </summary>
+    private static bool ActiveNameFits(ProfilesMobileView view, Window host, string name)
+    {
+        var shown = false;
+        foreach (var part in new Control[] { view.FindControl<StackPanel>("HeaderPanel")!, view.FindControl<Border>("BottomBar")! }
+                     .Where(p => p.IsEffectivelyVisible))
+        {
+            // Drawn extents: a text in too little room keeps its full width past its own bounds.
+            var items = part.GetVisualDescendants().OfType<Control>()
+                .Where(c => c.IsEffectivelyVisible && (c is Button || (c is TextBlock && !c.GetVisualAncestors().OfType<Button>().Any())))
+                .Select(c => new Rect(c.TranslatePoint(default, host)!.Value,
+                    c is TextBlock t ? new Size(Math.Max(t.Bounds.Width, t.TextLayout.WidthIncludingTrailingWhitespace), t.Bounds.Height) : c.Bounds.Size))
+                .ToList();
+            if (items.Any(r => r.Right > host.ClientSize.Width)) { return false; }
+            // One pixel of tolerance for layout rounding.
+            if (items.Where((r, i) => items.Skip(i + 1).Any(o => r.Deflate(1).Intersects(o.Deflate(1)))).Any()) { return false; }
+            shown |= part.GetVisualDescendants().OfType<TextBlock>().Any(t => t.IsEffectivelyVisible && t.Text == name)
+                && part.GetVisualDescendants().OfType<TextBlock>().Any(t => t.IsEffectivelyVisible && t.Text == "ACTIVE");
+        }
+        return shown;
     }
 
     /// <summary>Whether all of <paramref name="control"/> is inside the window.</summary>

@@ -90,13 +90,18 @@
            ActiveProfileName is a string; binding it straight to the bool
            IsVisible throws (Convert.ToBoolean(string)) and reverts to
            always-visible — coerce with the built-in null/empty→bool converter
-           (the desktop used its NotNullToVis converter here). -->
-      <TextBlock IsVisible="{Binding ActiveProfileName, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
-                 FontSize="{DynamicResource FontSizeSmall}" FontWeight="SemiBold"
-                 Foreground="{DynamicResource StatusGreen}">
-        <Run Text="{Binding ActiveProfileName}"/>
-        <Run Text=" ACTIVE"/>
-      </TextBlock>
+           (the desktop used its NotNullToVis converter here).
+           The name is trimmed and ACTIVE is not, so a long name cannot push it off the screen (#1290). -->
+      <Grid ColumnDefinitions="*,Auto" HorizontalAlignment="Left"
+            IsVisible="{Binding ActiveProfileName, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+        <TextBlock Text="{Binding ActiveProfileName}"
+                   TextTrimming="CharacterEllipsis"
+                   FontSize="{DynamicResource FontSizeSmall}" FontWeight="SemiBold"
+                   Foreground="{DynamicResource StatusGreen}"/>
+        <TextBlock Grid.Column="1" Text="ACTIVE" Margin="6,0,0,0"
+                   FontSize="{DynamicResource FontSizeSmall}" FontWeight="SemiBold"
+                   Foreground="{DynamicResource StatusGreen}"/>
+      </Grid>
 
       <!-- desktop: Border.IsVisible (logging lock badge) -->
       <Border IsVisible="{Binding IsLoggingActive}"
@@ -594,7 +599,9 @@
             BorderThickness="0,1,0,0"
             Padding="16,12">
       <Grid ColumnDefinitions="*,Auto">
-        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+        <!-- A Grid, not a horizontal StackPanel: only the active name gives way, so a long one does
+             not run through the badge and + ADD PROFILE (#1290 review). -->
+        <Grid Grid.Column="0" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12" Margin="0,0,12,0" VerticalAlignment="Center">
           <!-- desktop populated bar: Run.Text (Profiles.Count) + " SAVED" -->
           <TextBlock IsVisible="{Binding HasProfiles}"
                      FontSize="{DynamicResource FontSizeSmall}" FontWeight="SemiBold"
@@ -608,15 +615,18 @@
                      FontSize="{DynamicResource FontSizeSmall}" FontWeight="SemiBold"
                      Foreground="{DynamicResource TextTertiary}" VerticalAlignment="Center"/>
           <!-- desktop: active profile indicator (NotNullToVis) -->
-          <TextBlock IsVisible="{Binding ActiveProfileName, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
-                     FontSize="{DynamicResource FontSizeSmall}" FontWeight="SemiBold"
-                     Foreground="{DynamicResource StatusGreen}" VerticalAlignment="Center">
-            <Run Text="·  "/>
-            <Run Text="{Binding ActiveProfileName}"/>
-            <Run Text=" ACTIVE"/>
-          </TextBlock>
+          <Grid Grid.Column="1" ColumnDefinitions="*,Auto" HorizontalAlignment="Left" VerticalAlignment="Center"
+                IsVisible="{Binding ActiveProfileName, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+            <TextBlock Text="{Binding ActiveProfileName}"
+                       TextTrimming="CharacterEllipsis"
+                       FontSize="{DynamicResource FontSizeSmall}" FontWeight="SemiBold"
+                       Foreground="{DynamicResource StatusGreen}"/>
+            <TextBlock Grid.Column="1" Text="ACTIVE" Margin="6,0,0,0"
+                       FontSize="{DynamicResource FontSizeSmall}" FontWeight="SemiBold"
+                       Foreground="{DynamicResource StatusGreen}"/>
+          </Grid>
           <!-- desktop: logging lock badge -->
-          <Border IsVisible="{Binding IsLoggingActive}"
+          <Border Grid.Column="2" IsVisible="{Binding IsLoggingActive}"
                   Padding="8,3" CornerRadius="3"
                   Background="{DynamicResource SurfaceActive}"
                   BorderBrush="{DynamicResource StatusAmber}"
@@ -625,7 +635,7 @@
                        FontSize="{DynamicResource FontSizeSmall}" FontWeight="Bold"
                        Foreground="{DynamicResource StatusAmber}"/>
           </Border>
-        </StackPanel>
+        </Grid>
         <!-- desktop: "+ ADD PROFILE" pill -->
         <Button Grid.Column="1"
                 Theme="{StaticResource PillButton}"
