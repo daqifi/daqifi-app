@@ -10,8 +10,9 @@ using ConnectionManager = Daqifi.Desktop.ConnectionManager;
 namespace Daqifi.Avalonia.Tests.ViewModels;
 
 /// <summary>
-/// #1318: after a recording to the SD card stops, the Live Graph says that it is saved and opens the
-/// card's logs. It says "saved" only when the device confirmed the end of the log.
+/// #1318: after a recording to the SD card stops, the Live Graph says that the log stopped and opens
+/// the card's logs. It says so only when the device confirmed the end of the log, and it never says
+/// "saved", because the device does not report a file that it could not write.
 /// </summary>
 /// <remarks>In <see cref="AppHostCollection"/>, as <see cref="RecordingOutcomeNoticeTests"/>.</remarks>
 [Collection(AppHostCollection.Name)]
@@ -52,7 +53,7 @@ public sealed class SdRecordingOutcomeNoticeTests : IDisposable
     }
 
     [Fact]
-    public void Rec_off_says_the_recording_is_saved_on_the_card_with_its_time()
+    public void Rec_off_says_that_the_log_stopped_with_its_time_and_does_not_say_saved()
     {
         StartSdRun();
         Assert.False(_viewModel.HasRecordingOutcome);
@@ -61,14 +62,15 @@ public sealed class SdRecordingOutcomeNoticeTests : IDisposable
         _viewModel.IsRecording = false;
 
         Assert.False(_viewModel.IsLogging);
-        Assert.Equal("Recording saved on the SD card (0:08).", _viewModel.RecordingOutcome);
+        Assert.Equal("Logging to the SD card stopped (0:08). To get the log, open Logged Data, DAQiFi SD CARD.", _viewModel.RecordingOutcome);
         Assert.False(_viewModel.IsRecordingOutcomeWarning);
+        Assert.False(_viewModel.IsRecordingOutcomeSaved);
         Assert.True(_viewModel.CanOpenRecordingOutcome);
         Assert.Equal("OPEN SD CARD LOGS", _viewModel.OpenRecordingOutcomeLabel);
     }
 
     [Fact]
-    public void The_notice_does_not_say_saved_until_the_device_answers()
+    public void The_notice_does_not_say_stopped_until_the_device_answers()
     {
         var answer = new TaskCompletionSource<bool>();
         _device.SdStopConfirmation = _ => answer.Task;
@@ -76,18 +78,18 @@ public sealed class SdRecordingOutcomeNoticeTests : IDisposable
 
         _viewModel.IsRecording = false;
 
-        Assert.Equal(DaqifiViewModel.SavingOnSdCardNotice, _viewModel.RecordingOutcome);
+        Assert.Equal(DaqifiViewModel.StoppingSdCardLogNotice, _viewModel.RecordingOutcome);
         Assert.False(_viewModel.CanOpenRecordingOutcome);
 
         answer.SetResult(true);
 
-        Assert.StartsWith("Recording saved on the SD card", _viewModel.RecordingOutcome);
+        Assert.StartsWith("Logging to the SD card stopped", _viewModel.RecordingOutcome);
     }
 
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void A_stop_that_the_device_does_not_confirm_is_not_saved(bool throws)
+    public void A_stop_that_the_device_does_not_confirm_is_a_warning(bool throws)
     {
         _device.SdStopConfirmation = _ => throws
             ? Task.FromException<bool>(new IOException("gone"))
@@ -133,7 +135,7 @@ public sealed class SdRecordingOutcomeNoticeTests : IDisposable
         _viewModel.ConnectedDevices.Add(other);
         StartSdRun();
         _viewModel.IsRecording = false;
-        Assert.Equal("Recording saved on 2 SD cards (0:00).", _viewModel.RecordingOutcome);
+        Assert.Equal("Logging to 2 SD cards stopped (0:00). To get the logs, open Logged Data, DAQiFi SD CARD.", _viewModel.RecordingOutcome);
 
         other.SdStopConfirmation = _ => Task.FromResult(false);
         _viewModel.IsRecording = true;
@@ -179,7 +181,7 @@ public sealed class SdRecordingOutcomeNoticeTests : IDisposable
 
         _viewModel.IsLogging = false;
 
-        Assert.Equal("Recording saved on the SD card.", _viewModel.RecordingOutcome);
+        Assert.Equal("Logging to the SD card stopped. To get the log, open Logged Data, DAQiFi SD CARD.", _viewModel.RecordingOutcome);
     }
 
     [Fact]
@@ -204,11 +206,8 @@ public sealed class SdRecordingOutcomeNoticeTests : IDisposable
     public async Task Open_shows_the_sd_card_tab_for_the_device_that_recorded_and_reads_the_card_again()
     {
         var first = new RecordingStreamingDevice("Nq1-SD-FIRST");
-        foreach (var device in new[] { first, _device })
-        {
-            ConnectionManager.Instance.RegisterConnectedDevice(device);
-            _registered.Add(device);
-        }
+        Register(first);
+        Register(_device);
 
         using var logs = new DeviceLogsViewModel(null, null, update => update());
         SetDeviceLogs(logs);
@@ -231,12 +230,58 @@ public sealed class SdRecordingOutcomeNoticeTests : IDisposable
         Assert.Equal(0, first.SdCardListings);
     }
 
+    /// <summary>
+    /// The board that recorded connects again as a new object while another board is selected
+    /// (review of PR #1334). Before, OPEN then read the other board's card.
+    /// </summary>
+    [Fact]
+    public async Task Open_finds_the_board_again_after_a_reconnect_and_reads_no_other_card()
+    {
+        var other = new RecordingStreamingDevice("Nq1-SD-OTHER");
+        Register(_device);
+        using var logs = new DeviceLogsViewModel(null, null, update => update());
+        SetDeviceLogs(logs);
+        StartSdRun();
+        _viewModel.IsRecording = false;
+
+        ConnectionManager.Instance.UnregisterConnectedDevice(_device);
+        Register(other);
+        logs.SelectedDevice = other;
+        logs.SetViewVisible(false);
+
+        _viewModel.OpenRecordingOutcomeCommand.Execute(null);
+
+        Assert.Equal(DaqifiViewModel.SdCardDeviceGoneNotice, _viewModel.RecordingOutcome);
+        Assert.True(_viewModel.IsRecordingOutcomeWarning);
+        Assert.False(_viewModel.IsDeviceLogsTabSelected);
+        Assert.Same(other, logs.SelectedDevice);
+
+        var again = new RecordingStreamingDevice(_device.DeviceSerialNo.ToLowerInvariant());
+        Register(again);
+        _viewModel.OpenRecordingOutcomeCommand.Execute(null);
+
+        Assert.True(_viewModel.IsDeviceLogsTabSelected);
+        Assert.False(_viewModel.HasRecordingOutcome);
+        Assert.Same(again, logs.SelectedDevice);
+        logs.SetViewVisible(true);
+        await (logs.InitialRefreshTask ?? logs.StaleRefreshTask)!;
+        Assert.Equal(1, again.SdCardListings);
+        Assert.Equal(0, other.SdCardListings);
+    }
+
+    private void Register(IStreamingDevice device)
+    {
+        ConnectionManager.Instance.RegisterConnectedDevice(device);
+        _registered.Add(device);
+    }
+
     /// <summary>After a stream recording, the button keeps its text and its place.</summary>
     [Fact]
     public void A_recording_to_the_computer_keeps_its_button()
     {
         _viewModel.ShowRecordingOutcome(new LoggingSession(91318, "Session 13"), Task.FromResult<long?>(12));
 
+        Assert.True(_viewModel.IsRecordingOutcomeSaved);
         Assert.True(_viewModel.CanOpenRecordingOutcome);
         Assert.Equal("OPEN IN LOGGED DATA", _viewModel.OpenRecordingOutcomeLabel);
     }

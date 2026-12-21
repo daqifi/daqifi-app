@@ -2400,17 +2400,18 @@ internal static partial class AvaloniaCapture
             }
 
             // After a recording to the SD card (#1318): the same notice, with its own button, which
-            // shows the DAQiFi SD CARD tab. The longer text is the one for a device that did not
+            // shows the DAQiFi SD CARD tab. The first text is the one for a device that did not
             // confirm its log.
+            var recorder = SeedSerialDevice();
             foreach (var (text, warning) in new[]
                      {
-                         ("The recording on the SD card could not be confirmed as saved. To check it, open Logged Data, DAQiFi SD CARD.", true),
-                         ("Recording saved on the SD card (0:08).", false),
+                         ("The device did not confirm that the log on the SD card is closed. To check it, open Logged Data, DAQiFi SD CARD.", true),
+                         ("Logging to the SD card stopped (0:08). To get the log, open Logged Data, DAQiFi SD CARD.", false),
                      })
             {
                 Set(vm, "SelectedIndex", 0);
                 showText.Invoke(vm, [text, warning, null]);
-                Set(vm, nameof(DaqifiViewModel.RecordingOutcomeDevice), SeedSerialDevice());
+                Set(vm, nameof(DaqifiViewModel.RecordingOutcomeDevice), recorder);
                 Pump();
                 RequireRenderedText(main, name, "RecordingOutcomeText", text);
                 RequireWhole(text);
@@ -2419,8 +2420,12 @@ internal static partial class AvaloniaCapture
                 if (open?.Content as string != "OPEN SD CARD LOGS") { cut.Add($"the SD card button reads '{open?.Content}'"); }
             }
 
+            // OPEN needs the device that recorded in the pane's list.
+            vm.DeviceLogsViewModel.ConnectedDevices.Add(recorder);
             vm.OpenRecordingOutcomeCommand.Execute(null);
             Pump();
+            vm.DeviceLogsViewModel.ConnectedDevices.Remove(recorder);
+            vm.DeviceLogsViewModel.SelectedDevice = null!;
             if (vm.SelectedIndex != 1 || Tab(DeviceLogsTabId)?.IsChecked != true || Tab("AppLogsTab")?.IsChecked == true)
             {
                 cut.Add("OPEN SD CARD LOGS does not show the SD card tab");

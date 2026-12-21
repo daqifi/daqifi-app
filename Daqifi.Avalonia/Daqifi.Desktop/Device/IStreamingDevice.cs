@@ -66,8 +66,8 @@ public interface IStreamingDevice : IDevice
 
     /// <summary>
     /// Asks the device for an answer after <see cref="StopSdCardLogging"/>, which only queues the
-    /// stop. True when the device answered and refused nothing, so the log on the card is closed.
-    /// False when that is not known. Never throws. Downstream addition (#1318).
+    /// stop. True when the device answered and refused nothing, so the log on the card is closed; the
+    /// device does not say if a write to the file failed. False when that is not known. Never throws. Downstream addition (#1318).
     /// </summary>
     Task<bool> ConfirmSdCardLoggingStoppedAsync(CancellationToken cancellationToken) => Task.FromResult(false);
 

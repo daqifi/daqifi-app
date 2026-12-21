@@ -19,9 +19,9 @@ namespace Daqifi.Desktop.ViewModels;
 /// phone's banner (#1133), it stays until the user closes it, opens the session, or starts the
 /// next run. A stopped live preview records nothing, so it shows no notice.
 /// <para>
-/// A recording to the SD card (#1318) shows the same notice with the same steps: "saving" until the
-/// device answers after the stop, then "saved", or a warning when it does not answer. It gives no
-/// sample count, because the app does not know it. See <c>DaqifiViewModel.SdRecordingOutcome.cs</c>.
+/// A recording to the SD card (#1318) shows the same notice with the same steps: "stopping" until the
+/// device answers after the stop, then "stopped", or a warning when it does not answer. It gives no
+/// sample count and does not say "saved", because the app knows neither. See <c>DaqifiViewModel.SdRecordingOutcome.cs</c>.
 /// </para>
 /// </remarks>
 public partial class DaqifiViewModel
@@ -49,6 +49,7 @@ public partial class DaqifiViewModel
     /// </summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanOpenRecordingOutcome))]
+    [NotifyPropertyChangedFor(nameof(IsRecordingOutcomeSaved))]
     [NotifyCanExecuteChangedFor(nameof(OpenRecordingOutcomeCommand))]
     private LoggingSession? _recordingOutcomeSession;
 
@@ -64,6 +65,12 @@ public partial class DaqifiViewModel
 
     /// <summary>True when the notice shows its OPEN button.</summary>
     public bool CanOpenRecordingOutcome => RecordingOutcomeSession is not null || RecordingOutcomeDevice is not null;
+
+    /// <summary>
+    /// True when the notice has the green look: for a session on this computer. A log on the SD card
+    /// stays neutral, because the app does not check the file (review of PR #1334).
+    /// </summary>
+    public bool IsRecordingOutcomeSaved => RecordingOutcomeSession is not null;
 
     /// <summary>The OPEN button's text: it names the place that the button opens.</summary>
     public string OpenRecordingOutcomeLabel => RecordingOutcomeDevice is null ? "OPEN IN LOGGED DATA" : "OPEN SD CARD LOGS";

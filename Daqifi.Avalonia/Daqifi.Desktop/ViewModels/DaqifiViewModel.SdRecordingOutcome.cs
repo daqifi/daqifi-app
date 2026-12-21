@@ -12,15 +12,19 @@ namespace Daqifi.Desktop.ViewModels;
 public partial class DaqifiViewModel
 {
     /// <summary>The notice while the device closes its log on the SD card (#1318).</summary>
-    internal const string SavingOnSdCardNotice = "Saving the recording on the SD card…";
+    internal const string StoppingSdCardLogNotice = "Stopping the log on the SD card…";
 
     /// <summary>
     /// The notice when the device did not confirm the end of its log. It names the place as the
     /// phone's status line does after such a log.
     /// </summary>
     internal const string SdCardNotConfirmedNotice =
-        "The recording on the SD card could not be confirmed as saved. " +
+        "The device did not confirm that the log on the SD card is closed. " +
         "To check it, open Logged Data, DAQiFi SD CARD.";
+
+    /// <summary>What the notice says when OPEN is pressed and the device that recorded is gone.</summary>
+    internal const string SdCardDeviceGoneNotice =
+        "The device that recorded is not connected. Connect it, then open its SD card logs.";
 
     /// <summary>SD card logs that a stop is about to end, read before the stop.</summary>
     /// <param name="Devices">The devices that log to their cards.</param>
@@ -41,8 +45,10 @@ public partial class DaqifiViewModel
 
     /// <summary>
     /// Shows the notice for the SD card logs that a stop just ended (#1318). Only for a stop that no
-    /// device refused. The stop does not prove that a device got it, so the notice says "saved" only
+    /// device refused. The stop does not prove that a device got it, so the notice says "stopped" only
     /// after each device confirms it (<see cref="IStreamingDevice.ConfirmSdCardLoggingStoppedAsync"/>).
+    /// It never says "saved": the firmware does not report a write that fails when it closes the file
+    /// (review of PR #1334).
     /// </summary>
     private void ReportClosedSdRecording(ClosingSdRecording closed)
     {
@@ -53,7 +59,7 @@ public partial class DaqifiViewModel
         }
 
         var generation = ++_recordingOutcomeGeneration;
-        SetRecordingOutcome(SavingOnSdCardNotice, warning: false, session: null);
+        SetRecordingOutcome(StoppingSdCardLogNotice, warning: false, session: null);
 
         // The next run, or the notice's close button, ends the question: see DismissRecordingOutcome.
         _sdRecordingConfirmation?.Cancel();
@@ -66,7 +72,7 @@ public partial class DaqifiViewModel
             }
 
             SetRecordingOutcome(
-                confirmed ? SavedOnSdCardNotice(closed.Devices.Count, closed.Duration) : SdCardNotConfirmedNotice,
+                confirmed ? SdCardLogStoppedNotice(closed.Devices.Count, closed.Duration) : SdCardNotConfirmedNotice,
                 warning: !confirmed,
                 session: null);
             RecordingOutcomeDevice = closed.Devices[0];
@@ -76,11 +82,15 @@ public partial class DaqifiViewModel
     /// <summary>Ends the question to the device when its answer has no notice to go to.</summary>
     private CancellationTokenSource? _sdRecordingConfirmation;
 
-    /// <summary>What the notice says when each device confirmed its log.</summary>
-    internal static string SavedOnSdCardNotice(int devices, TimeSpan? duration)
+    /// <summary>
+    /// What the notice says when each device confirmed the end of its log: the phone's sentence, with
+    /// the time of the run.
+    /// </summary>
+    internal static string SdCardLogStoppedNotice(int devices, TimeSpan? duration)
     {
-        var saved = devices == 1 ? "Recording saved on the SD card" : $"Recording saved on {devices} SD cards";
-        return duration is { } time ? $"{saved} ({LoggingSession.FormatDuration(time)})." : $"{saved}.";
+        var (cards, logs) = devices == 1 ? ("the SD card", "log") : ($"{devices} SD cards", "logs");
+        var time = duration is { } run ? $" ({LoggingSession.FormatDuration(run)})" : "";
+        return $"Logging to {cards} stopped{time}. To get the {logs}, open Logged Data, DAQiFi SD CARD.";
     }
 
     /// <summary>
@@ -107,18 +117,26 @@ public partial class DaqifiViewModel
 
     /// <summary>
     /// The OPEN button after a recording to the SD card: the DAQiFi SD CARD tab, for
-    /// <paramref name="device"/>, with the card read again.
+    /// <paramref name="device"/>, with the card read again. A board that connected again has a new
+    /// object, so the serial number finds it. When the board is not connected, the notice says so and
+    /// no other card opens: the user could import or delete the wrong log (review of PR #1334).
     /// </summary>
     private void OpenSdCardLogs(IStreamingDevice device)
     {
-        // A device that is gone since leaves the tab as it is: the tab says what is connected.
         if (DeviceLogsViewModel is { } logs)
         {
-            if (logs.ConnectedDevices.Contains(device))
+            var board = logs.ConnectedDevices.Contains(device)
+                ? device
+                : logs.ConnectedDevices.FirstOrDefault(d => !string.IsNullOrWhiteSpace(d.DeviceSerialNo)
+                                                            && DeviceSerials.SameDevice(d.DeviceSerialNo, device.DeviceSerialNo));
+            if (board is null)
             {
-                logs.SelectedDevice = device;
+                SetRecordingOutcome(SdCardDeviceGoneNotice, warning: true, session: null);
+                RecordingOutcomeDevice = device;
+                return;
             }
 
+            logs.SelectedDevice = board;
             logs.MarkFilesStale();
         }
 
