@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Controls;
 using Daqifi.Desktop.Common;
 using Daqifi.Desktop.Helpers;
 using Xunit;
@@ -6,9 +7,10 @@ using Xunit;
 namespace Daqifi.Avalonia.Tests.Helpers;
 
 /// <summary>
-/// The desktop window opens where it last closed (<see cref="WindowPlacement"/>). Two halves: the
-/// store reads back what it wrote and ignores a damaged file, and <see cref="WindowPlacement.FitTo"/>
-/// keeps the window on a screen that is connected now.
+/// The desktop window opens where it last closed (<see cref="WindowPlacement"/>). Three parts: the
+/// store reads back what it wrote and ignores a damaged file, <see cref="WindowPlacement.FitTo"/>
+/// keeps the window on a screen that is connected now, and <see cref="WindowPlacementTracker"/>
+/// decides what an open window records.
 /// </summary>
 public sealed class WindowPlacementTests : IDisposable
 {
@@ -344,6 +346,136 @@ public sealed class WindowPlacementTests : IDisposable
 
         Assert.Equal(new Size(1280, 800), first?.Size);
         Assert.Equal(320, first?.Position.X);
+    }
+
+    #endregion
+
+    #region Tracker
+
+    private static readonly PixelPoint SavedPosition = new(300, 200);
+    private static readonly Size SavedSize = new(1000, 600);
+
+    /// <summary>A window that closed maximized, at the moment it opens.</summary>
+    private static WindowPlacementTracker OpenedMaximized(bool isPending)
+    {
+        var tracker = new WindowPlacementTracker();
+        tracker.SetNormalBounds(SavedPosition, SavedSize);
+        tracker.RestoreMaximized(isPending);
+        return tracker;
+    }
+
+    private static void AssertRecorded(WindowPlacementTracker tracker, PixelPoint position, Size size, bool isMaximized)
+    {
+        Assert.Equal(position, tracker.NormalPosition);
+        Assert.Equal(size, tracker.NormalSize);
+        Assert.Equal(isMaximized, tracker.IsMaximized);
+    }
+
+    [Fact]
+    public void Tracker_NormalWindow_RecordsItsBounds()
+    {
+        var tracker = new WindowPlacementTracker();
+        tracker.SetNormalBounds(SavedPosition, SavedSize);
+
+        tracker.Capture(WindowState.Normal, new PixelPoint(10, 20), new Size(900, 700));
+
+        AssertRecorded(tracker, new PixelPoint(10, 20), new Size(900, 700), isMaximized: false);
+    }
+
+    [Fact]
+    public void Tracker_MaximizedWindow_KeepsTheNormalBounds()
+    {
+        var tracker = new WindowPlacementTracker();
+        tracker.SetNormalBounds(SavedPosition, SavedSize);
+
+        tracker.OnWindowStateChanged(WindowState.Maximized);
+        tracker.Capture(WindowState.Maximized, new PixelPoint(0, 0), new Size(1920, 1040));
+
+        AssertRecorded(tracker, SavedPosition, SavedSize, isMaximized: true);
+    }
+
+    [Theory]
+    [InlineData(WindowState.Minimized)]
+    [InlineData(WindowState.FullScreen)]
+    public void Tracker_MinimizedOrFullScreen_KeepsTheLastRecord(WindowState state)
+    {
+        var normal = new WindowPlacementTracker();
+        normal.SetNormalBounds(SavedPosition, SavedSize);
+        var maximized = OpenedMaximized(isPending: false);
+
+        foreach (var tracker in new[] { normal, maximized })
+        {
+            tracker.OnWindowStateChanged(state);
+            tracker.Capture(state, new PixelPoint(0, 0), new Size(1920, 1080));
+        }
+
+        AssertRecorded(normal, SavedPosition, SavedSize, isMaximized: false);
+        AssertRecorded(maximized, SavedPosition, SavedSize, isMaximized: true);
+    }
+
+    [Theory]
+    [InlineData(WindowState.Normal)]
+    [InlineData(WindowState.Minimized)]
+    public void Tracker_CloseBeforeThePendingMaximize_StaysMaximizedAtTheSavedBounds(WindowState state)
+    {
+        // On Linux the window shows at its normal size first (#1311). A close at that moment, also
+        // with bounds that the window manager changed a little, must not lose the state.
+        var tracker = OpenedMaximized(isPending: true);
+
+        tracker.OnWindowStateChanged(state);
+        tracker.Capture(state, new PixelPoint(300, 237), new Size(1000, 598));
+
+        Assert.True(tracker.IsMaximizePending);
+        AssertRecorded(tracker, SavedPosition, SavedSize, isMaximized: true);
+    }
+
+    [Fact]
+    public void Tracker_RestoreAfterThePendingMaximize_IsRecordedAsNormal()
+    {
+        // No capture runs between the two changes: the restore button, pressed at once.
+        var tracker = OpenedMaximized(isPending: true);
+
+        tracker.OnWindowStateChanged(WindowState.Maximized);
+        tracker.OnWindowStateChanged(WindowState.Normal);
+        tracker.Capture(WindowState.Normal, new PixelPoint(310, 210), SavedSize);
+
+        Assert.False(tracker.IsMaximizePending);
+        AssertRecorded(tracker, new PixelPoint(310, 210), SavedSize, isMaximized: false);
+    }
+
+    [Fact]
+    public void Tracker_FullScreenBeforeThePendingMaximize_EndsTheWait()
+    {
+        // The user chose full screen: no request must come later and maximize the window.
+        var tracker = OpenedMaximized(isPending: true);
+
+        tracker.OnWindowStateChanged(WindowState.FullScreen);
+
+        Assert.False(tracker.IsMaximizePending);
+        AssertRecorded(tracker, SavedPosition, SavedSize, isMaximized: true);
+    }
+
+    [Fact]
+    public void Tracker_WindowManagerNeverMaximizes_RecordsTheWindowAgain()
+    {
+        var tracker = OpenedMaximized(isPending: true);
+
+        tracker.StopWaitingForMaximize();
+        tracker.Capture(WindowState.Normal, new PixelPoint(10, 20), new Size(900, 700));
+
+        AssertRecorded(tracker, new PixelPoint(10, 20), new Size(900, 700), isMaximized: false);
+    }
+
+    [Fact]
+    public void Tracker_MaximizedBeforeTheShow_HasNothingPending()
+    {
+        // Windows and macOS: the state is set before the window shows, and a restore is recorded.
+        var tracker = OpenedMaximized(isPending: false);
+        Assert.False(tracker.IsMaximizePending);
+
+        tracker.Capture(WindowState.Normal, new PixelPoint(10, 20), new Size(900, 700));
+
+        AssertRecorded(tracker, new PixelPoint(10, 20), new Size(900, 700), isMaximized: false);
     }
 
     #endregion
