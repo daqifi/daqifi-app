@@ -68,6 +68,20 @@ internal static partial class AvaloniaCapture
                     ? $"[OK]   {name}: the reason '{Shorten(error.Text)}' is on screen"
                     : $"[FAIL] {name} '{Shorten(text)}': {problem}");
             }
+
+            // A recording holds the scaling, so the switch and the box are locked, with the reason.
+            var toggle = view.FindControl<Control>("ScalingToggle")!;
+            var reason = view.FindControl<TextBlock>("ScalingLockedText")!;
+            // A valid text first: a refused one adds a notice to the bell, which the captures show.
+            channel.ScaleExpression = "x * 2";
+            channel.HoldScaling();
+            Pump();
+            var locked = !toggle.IsEffectivelyEnabled && !box.IsEffectivelyEnabled && reason.IsEffectivelyVisible;
+            channel.ReleaseScaling();
+            Pump();
+            var free = toggle.IsEffectivelyEnabled && box.IsEffectivelyEnabled && !reason.IsEffectivelyVisible;
+            if (!locked || !free) { _failed = true; }
+            Console.WriteLine($"{(locked && free ? "[OK]  " : "[FAIL]")} {name}: a recording locks the scaling ({locked}), and its end unlocks it ({free})");
         }
         catch (Exception ex)
         {

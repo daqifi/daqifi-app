@@ -60,11 +60,17 @@ public class ScaleExpressionDisabledLookTests
     [Theory]
     [InlineData(DesktopView)]
     [InlineData(MobileView)]
-    public void The_expression_frame_is_a_drawerTextField_disabled_while_scaling_is_off(string view)
+    public void The_expression_frame_is_a_drawerTextField_disabled_while_scaling_is_off_or_locked(string view)
     {
         var frame = ExpressionFrame(view);
         Assert.Equal(Avalonia + "Border", frame.Name);
         Assert.Contains("drawerTextField", ((string?)frame.Attribute("Classes"))?.Split(' ') ?? []);
-        Assert.Equal("{Binding SelectedChannel.IsScalingActive}", (string?)frame.Attribute("IsEnabled"));
+        // Off, or locked by a recording (#1276).
+        var enabled = Assert.Single(
+            Assert.Single(frame.Elements(Avalonia + "Border.IsEnabled")).Elements(Avalonia + "MultiBinding"));
+        Assert.Equal("{x:Static BoolConverters.And}", (string?)enabled.Attribute("Converter"));
+        Assert.Equal(
+            ["SelectedChannel.IsScalingActive", "!SelectedChannel.IsScalingLocked"],
+            enabled.Elements(Avalonia + "Binding").Select(b => (string?)b.Attribute("Path")));
     }
 }

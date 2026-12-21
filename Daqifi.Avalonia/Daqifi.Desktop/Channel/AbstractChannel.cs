@@ -282,18 +282,38 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
     [NotMapped]
     public bool AppliesScaling => IsScalingActive && HasValidExpression;
 
+    /// <summary>The scaling that an open recording keeps: no expression for raw values.</summary>
+    private sealed record HeldScaling(Expression? Expression);
+
     // Written on the UI thread when a recording opens or closes, read on the device reader thread.
-    private bool _isRecordedAsScaled;
+    private HeldScaling? _heldScaling;
 
     /// <inheritdoc />
-    public void SetRecordedScaling(bool? scaled)
+    public void HoldScaling()
     {
-        Volatile.Write(ref _isRecordedAsScaled, scaled == true);
-        if (scaled == false && ShowsScaleExpressionError)
+        Hold(new HeldScaling(AppliesScaling ? Expression : null));
+        if (ShowsScaleExpressionError)
         {
             ScaleResultsRejected?.Invoke(this);
         }
     }
+
+    /// <inheritdoc />
+    public void HoldScalingOf(IChannel? recorded) =>
+        Hold((recorded as AbstractChannel)?._heldScaling ?? new HeldScaling(null));
+
+    /// <inheritdoc />
+    public void ReleaseScaling() => Hold(null);
+
+    private void Hold(HeldScaling? scaling)
+    {
+        Volatile.Write(ref _heldScaling, scaling);
+        OnPropertyChanged(nameof(IsScalingLocked));
+    }
+
+    /// <inheritdoc />
+    [NotMapped]
+    public bool IsScalingLocked => Volatile.Read(ref _heldScaling) is not null;
 
     /// <summary>
     /// Checks <see cref="ScaleExpression"/> and publishes it as <see cref="Expression"/> only when
@@ -475,8 +495,11 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
             // Read once: the user can replace or clear the expression on the UI thread while a
             // sample is being scaled here, and a null read halfway through would be counted as a
             // sample the expression could not scale. A non-null expression has already been
-            // validated, so HasValidExpression is not consulted here.
-            var expression = Expression;
+            // validated, so HasValidExpression is not consulted here. A recording keeps the
+            // scaling that it started with.
+            var expression = Volatile.Read(ref _heldScaling) is { } held ? held.Expression
+                : IsScalingActive ? Expression
+                : null;
 
             // Ahead of the scale check: a dropped sample is still data from the device, and the
             // phone's watchdog counts these to decide whether the connection is alive (#540).
@@ -485,8 +508,7 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
                 SampleReceived?.Invoke(this, EventArgs.Empty);
             }
 
-            if (IsScalingActive && value != null
-                && (expression != null ? !TryScale(expression, value) : RefusesRawValue()))
+            if (expression != null && value != null && !TryScale(expression, value))
             {
                 // Dropped, not published: the previous sample stays the active one, and no logger
                 // sees this one. A gap in the data is true; the raw value in scaled units is not,
@@ -559,21 +581,6 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
     }
 
     /// <summary>
-    /// Scaling is on, but the text in the box is refused, for example half typed. A recording that
-    /// lists this channel as scaled must not get its raw values (#1276).
-    /// </summary>
-    private bool RefusesRawValue()
-    {
-        if (!Volatile.Read(ref _isRecordedAsScaled))
-        {
-            return false;
-        }
-
-        RecordRejectedScaleResult("the scale expression is not valid");
-        return true;
-    }
-
-    /// <summary>
     /// Raised, from the thread the sample arrived on, for the FIRST sample of a session that the
     /// channel's scale expression could not scale. Once per channel per session, however many
     /// samples follow, so a subscriber can show one notification rather than one per sample. Also
@@ -622,7 +629,7 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
     /// The notification text for a channel whose expression dropped samples, or whose expression is
     /// refused, so that a recording has its raw values.
     /// </summary>
-    public string RejectedScaleResultsNotification => ShowsScaleExpressionError && !Volatile.Read(ref _isRecordedAsScaled)
+    public string RejectedScaleResultsNotification => ShowsScaleExpressionError && Volatile.Read(ref _heldScaling)?.Expression is null
         ? $"Channel {Name}: the app cannot use the scale expression ({ScaleExpressionError}). " +
           "The recording has the raw values of this channel."
         : $"Channel {Name}: the scale expression gave no valid result for some samples. " +

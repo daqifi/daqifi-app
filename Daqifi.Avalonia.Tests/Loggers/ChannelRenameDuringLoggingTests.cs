@@ -373,42 +373,114 @@ public sealed class ChannelRenameDuringLoggingTests : IDisposable
     }
 
     /// <summary>
-    /// #1276 review: the expression becomes refused while a recording that lists the channel as
-    /// scaled is open, as while the user types. Its raw values are not recorded. The other channel
-    /// goes on, and so does this one when the text is valid again. The next run records raw values.
+    /// #1276 review: a recording keeps the scaling that it started with, so no change by the user
+    /// can put raw and scaled values in one column. The change applies to the next recording.
     /// </summary>
     [Theory]
-    [InlineData("x*")]
-    [InlineData("")]
-    public async Task An_expression_refused_during_a_recording_records_no_raw_value_as_scaled(string refused)
+    [InlineData("x * 100", true, "x*", true, 500, 5)] // half typed
+    [InlineData("x * 100", true, "", true, 500, 5)]
+    [InlineData("x * 100", true, "x * 10", true, 500, 50)]
+    [InlineData("x * 100", true, "x * 100", false, 500, 5)] // SCALING off
+    [InlineData("x**2**3", true, "x * 100", true, 5, 500)] // a refused text, corrected
+    [InlineData("x * 100", false, "x * 100", true, 5, 500)] // SCALING on
+    public async Task A_recording_keeps_the_scaling_it_started_with(
+        string before, bool onBefore, string after, bool onAfter, double during, double next)
     {
-        _ai1.ScaleExpression = "x * 100";
-        _ai1.IsScalingActive = true;
+        _ai1.ScaleExpression = before;
+        _ai1.IsScalingActive = onBefore;
         ConnectionManager.Instance.ConnectedDevices.Add(_device);
-        LoggingSession session, next;
+        LoggingSession first, second;
         try
         {
-            session = await Record(() =>
+            first = await Record(() =>
             {
                 Frames(3);
-                _ai1.ScaleExpression = refused;
+                Assert.True(_ai1.IsScalingLocked);
+                _ai1.ScaleExpression = after;
+                _ai1.IsScalingActive = onAfter;
                 Frames(4);
-                _ai1.ScaleExpression = "x * 10";
-                Frames(2);
             });
-            _ai1.ScaleExpression = refused;
-            next = await Record(() => Frames(5));
+            Assert.False(_ai1.IsScalingLocked);
+            second = await Record(() => Frames(5));
         }
         finally
         {
             ConnectionManager.Instance.ConnectedDevices.Remove(_device);
         }
 
-        Assert.True(ListedAsScaled(session, "AI1"));
-        Assert.Equal([500, 500, 500, 50, 50], Values(session, "AI1"));
-        Assert.Equal(9, Values(session, "AI0").Count);
-        Assert.False(ListedAsScaled(next, "AI1"));
-        Assert.Equal(Enumerable.Repeat(Ai1Reading, 5), Values(next, "AI1"));
+        Assert.Equal(Enumerable.Repeat(during, 7), Values(first, "AI1"));
+        Assert.Equal(during != Ai1Reading, ListedAsScaled(first, "AI1"));
+        Assert.Equal(Enumerable.Repeat(next, 5), Values(second, "AI1"));
+        Assert.Equal(next != Ai1Reading, ListedAsScaled(second, "AI1"));
+    }
+
+    /// <summary>
+    /// The CSV header and the values agree for the two transitions of the review: a refused text
+    /// corrected during the recording, and SCALING switched off during it.
+    /// </summary>
+    [Theory]
+    [InlineData("x**2**3", "x * 100", true, "AI1 (V)", 5)]
+    [InlineData("x * 100", "x * 100", false, "AI1", 500)]
+    public async Task The_CSV_header_and_values_agree_after_a_scaling_change_during_a_recording(
+        string before, string after, bool onAfter, string header, double value)
+    {
+        _ai1.ScaleExpression = before;
+        _ai1.IsScalingActive = true;
+        ConnectionManager.Instance.ConnectedDevices.Add(_device);
+        LoggingSession session;
+        try
+        {
+            session = await Record(() =>
+            {
+                Frames(2);
+                _ai1.ScaleExpression = after;
+                _ai1.IsScalingActive = onAfter;
+                Frames(2);
+            });
+        }
+        finally
+        {
+            ConnectionManager.Instance.ConnectedDevices.Remove(_device);
+        }
+
+        var path = Path.Combine(_directory, $"scaling-{Guid.NewGuid():N}.csv");
+        Assert.True(new OptimizedLoggingSessionExporter(_contexts).ExportLoggingSession(
+            session, path, exportRelativeTime: false, new Progress<int>(), CancellationToken.None, 0, 1));
+        var lines = File.ReadAllLines(path).Where(line => line.Length > 0).ToList();
+        Assert.EndsWith($",AI0 (V),{header}", lines[0], StringComparison.Ordinal);
+        Assert.Equal(
+            Enumerable.Repeat(value, 4),
+            lines.Skip(1).Select(line => double.Parse(line.Split(',')[^1], CultureInfo.InvariantCulture)));
+    }
+
+    /// <summary>
+    /// A new channel object of a recorded input, as a reconnect makes, joins the open recording with
+    /// other settings: it takes the scaling that the recording holds.
+    /// </summary>
+    [Theory]
+    [InlineData(true, 500)]
+    [InlineData(false, 5)]
+    public async Task A_channel_that_joins_an_open_recording_takes_the_scaling_it_holds(bool scaled, double expected)
+    {
+        _ai1.ScaleExpression = "x * 100";
+        _ai1.IsScalingActive = scaled;
+        var again = new AnalogChannel(_device, new CoreAnalogChannel(1))
+        {
+            Name = "AI1", ScaleExpression = "x * 7", IsScalingActive = !scaled
+        };
+
+        var session = await Record(() =>
+        {
+            Frames(2);
+            _manager.SubscribeReplacingStale(again);
+            Assert.True(again.IsScalingLocked);
+            _ticks += TimeSpan.TicksPerMillisecond * 10;
+            again.ActiveSample = new DataSample(_device, again, new DateTime(_ticks, DateTimeKind.Utc), Ai1Reading);
+            _manager.HandleDeviceMessage(_device, new DeviceMessage { DeviceName = DeviceName });
+        });
+
+        Assert.Equal(Enumerable.Repeat(expected, 3), Values(session, "AI1"));
+        Assert.False(again.IsScalingLocked);
     }
 
     /// <summary>The scaling changes after the start's row was saved: the start saves its own row.</summary>

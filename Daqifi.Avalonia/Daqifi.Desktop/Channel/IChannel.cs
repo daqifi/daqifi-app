@@ -143,14 +143,24 @@ public interface IChannel
     bool AppliesScaling { get; }
 
     /// <summary>
-    /// Tells the channel that a recording opened with its values listed as scaled
-    /// (<paramref name="scaled"/>) or raw, or, with null, that the recording closed.
+    /// Keeps the scaling the channel applies now until <see cref="ReleaseScaling"/>. A recording
+    /// calls it when it opens: its channel list says one time whether the values are scaled, so a
+    /// change during the recording must not mix raw and scaled values in one column (#1276).
     /// </summary>
-    /// <remarks>
-    /// While a recording lists the channel as scaled, a sample that scaling is on for but has no
-    /// valid expression is dropped: a raw value must not go under a scaled unit (#1276).
-    /// </remarks>
-    void SetRecordedScaling(bool? scaled);
+    void HoldScaling();
+
+    /// <summary>
+    /// For a channel that joins an open recording, for example after its board connected again:
+    /// keeps the scaling that the recording holds for the same input, <paramref name="recorded"/>,
+    /// or raw values when the recording does not list the input.
+    /// </summary>
+    void HoldScalingOf(IChannel? recorded);
+
+    /// <summary>The recording closed: the scaling in the settings applies again.</summary>
+    void ReleaseScaling();
+
+    /// <summary>Whether a recording holds the scaling. The settings drawers then lock its controls.</summary>
+    bool IsScalingLocked { get; }
 
     /// <summary>
     /// Why the current <see cref="ScaleExpression"/> was refused. Declared here, not only on

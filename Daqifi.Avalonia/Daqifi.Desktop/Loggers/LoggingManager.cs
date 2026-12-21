@@ -279,10 +279,10 @@ public partial class LoggingManager : ObservableObject
         var created = TryCreateApplicationSession();
         if (created)
         {
-            // Before the session takes samples, so no raw value goes in under a scaled channel.
-            foreach (var (channel, recorded) in _recordedChannels)
+            // Before the session takes samples, so each value agrees with the channel list.
+            foreach (var channel in _recordedChannels)
             {
-                channel.SetRecordedScaling(recorded.Scaled);
+                channel.HoldScaling();
             }
         }
 
@@ -294,8 +294,8 @@ public partial class LoggingManager : ObservableObject
         }
     }
 
-    /// <summary>The channels of the open session, as its channel list has them.</summary>
-    private IReadOnlyDictionary<IChannel, RecordedChannel> _recordedChannels = new Dictionary<IChannel, RecordedChannel>();
+    /// <summary>The channels whose scaling the open session holds. Empty when no session is open.</summary>
+    private IReadOnlyList<IChannel> _recordedChannels = [];
 
     /// <summary>
     /// What to tell the user when a recording opens with scaling on for a channel whose expression
@@ -332,10 +332,12 @@ public partial class LoggingManager : ObservableObject
             _hasActiveApplicationSamples = false;
         }
 
-        foreach (var channel in _recordedChannels.Keys)
+        foreach (var channel in _recordedChannels)
         {
-            channel.SetRecordedScaling(null);
+            channel.ReleaseScaling();
         }
+
+        _recordedChannels = [];
 
         if (hadSession && Session != null)
         {
@@ -482,7 +484,7 @@ public partial class LoggingManager : ObservableObject
         if (row.Session is { } session)
         {
             Session = session;
-            _recordedChannels = row.Channels!;
+            _recordedChannels = [.. row.Channels!.Keys];
             SessionStartFailure = null;
             return true;
         }
@@ -1230,6 +1232,13 @@ public partial class LoggingManager : ObservableObject
 
             // Core 2.0 owns the channel's enabled state; the caller enabled it on the device
             // (AddChannel) before subscribing it here.
+
+            // A channel that joins an open recording follows its channel list (#1276).
+            if (_recordedChannels is { Count: > 0 } recorded)
+            {
+                channel.HoldScalingOf(recorded.FirstOrDefault(x => AbstractChannel.IsSameInput(x, channel)));
+                _recordedChannels = [.. recorded, channel];
+            }
 
             // Only attach streaming handlers if in Stream mode
             if (CurrentMode == LoggingMode.Stream)

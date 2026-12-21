@@ -668,7 +668,9 @@
               <TextBlock Grid.Column="0" Text="SCALING" Classes="sectionLabel" />
               <ToggleSwitch Grid.Column="1"
                             Classes="mobileSwitch"
+                            x:Name="ScalingToggle"
                             AutomationProperties.AutomationId="ScalingToggle"
+                            IsEnabled="{Binding !SelectedChannel.IsScalingLocked}"
                             AutomationProperties.Name="Scaling"
                             IsChecked="{Binding SelectedChannel.IsScalingActive}"
                             VerticalAlignment="Center" />
@@ -680,8 +682,13 @@
                     BorderBrush="{DynamicResource BorderDim}"
                     BorderThickness="1"
                     CornerRadius="8"
-                    Padding="10,2"
-                    IsEnabled="{Binding SelectedChannel.IsScalingActive}">
+                    Padding="10,2">
+              <Border.IsEnabled>
+                <MultiBinding Converter="{x:Static BoolConverters.And}">
+                  <Binding Path="SelectedChannel.IsScalingActive" />
+                  <Binding Path="!SelectedChannel.IsScalingLocked" />
+                </MultiBinding>
+              </Border.IsEnabled>
               <TextBox x:Name="ScaleExpressionBox"
                        Text="{Binding SelectedChannel.ScaleExpression}"
                        Background="Transparent"
@@ -693,6 +700,11 @@
                        VerticalContentAlignment="Center"
                        CaretBrush="{DynamicResource TextPrimary}" />
             </Border>
+            <!-- One recording has one scale for each channel (#1276). -->
+            <TextBlock x:Name="ScalingLockedText" Classes="caption" TextWrapping="Wrap"
+                       Text="Locked while recording. Stop the recording to change the scaling."
+                       Foreground="{DynamicResource StatusAmber}"
+                       IsVisible="{Binding SelectedChannel.IsScalingLocked}" />
             <TextBlock Classes="caption"
                        Text="e.g. x * 2 + 1, x^2, sqrt(x)   (x = raw value)" />
             <!-- INVALID EXPRESSION: shown only for typed text that is refused, never for an

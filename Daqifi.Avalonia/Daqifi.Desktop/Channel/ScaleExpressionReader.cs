@@ -11,6 +11,7 @@ namespace Daqifi.Desktop.Channel;
 internal static partial class ScaleExpressionReader
 {
     private const string PowerOfPowerMessage = "USE PARENTHESES FOR A POWER OF A POWER: (x^2)^3";
+    private const string SignedExponentMessage = "USE PARENTHESES FOR A SIGN IN AN EXPONENT: 10^(-x)";
     private const string MultiplyMessage = "WRITE * TO MULTIPLY: 2*x, NOT 2x";
     private const string DecimalPointMessage = "USE A POINT FOR DECIMALS: 0.5, NOT 0,5";
 
@@ -50,6 +51,16 @@ internal static partial class ScaleExpressionReader
             "X" or "PI" or "Pi" => m.Value.ToLowerInvariant(),
             _ => m.Value
         });
+
+        // NCalc reads a sign after ** only before a number, so 10^-x needs 10**(-x). Outermost
+        // first; each pass then finds the ones inside the groups of the pass before.
+        for (var before = string.Empty; before != translated;)
+        {
+            before = translated;
+            translated = SignedExponent().Replace(
+                before, m => m.Groups["signed"] is { Success: true, Value: var signed } ? $"**({signed})" : m.Value);
+        }
+
         var candidate = new Expression(translated, ExpressionOptions.IgnoreCaseAtBuiltInFunctions)
         {
             Parameters = { ["pi"] = Math.PI }
@@ -77,8 +88,9 @@ internal static partial class ScaleExpressionReader
         }
         catch (Exception)
         {
-            // Name one of the two usual mistakes only if its correction makes the text readable.
-            error = IsCorrectedBy(MissingMultiply(), "$&*") ? MultiplyMessage
+            // Name one of the last two usual mistakes only if its correction makes the text readable.
+            error = BareSignedExponent().IsMatch(translated) ? SignedExponentMessage
+                : IsCorrectedBy(MissingMultiply(), "$&*") ? MultiplyMessage
                 : IsCorrectedBy(DecimalComma(), ".") ? DecimalPointMessage
                 : AbstractChannel.InvalidExpressionMessage;
         }
@@ -110,6 +122,17 @@ internal static partial class ScaleExpressionReader
     [GeneratedRegex(@"(?:\^|\*\*)[+-]*(?:[\d.]+[eE][+-]\d+|[\w.]*)"
         + @"(?:\((?>[^()]+|(?<open>\()|(?<-open>\)))*(?(open)(?!))\))?!*(?:\^|\*\*)")]
     private static partial Regex PowerOfPower();
+
+    // One group in parentheses, with the groups inside it.
+    private const string Group = @"\((?>[^()'""\[{]+|" + Literal + @"|(?<open>\()|(?<-open>\)))*(?(open)(?!))\)";
+
+    // A power operator, a sign, and then one name, function call or group. Not before a factorial:
+    // 2^-x! has two meanings, so that text is refused with a reason. A string is skipped.
+    [GeneratedRegex(Literal + @"|\*\*\s*(?<signed>[+-][+\-\s]*(?>[A-Za-z_]\w*(?:\s*" + Group + ")?|" + Group + @"))(?!\s*!(?!=))")]
+    private static partial Regex SignedExponent();
+
+    [GeneratedRegex(@"\*\*\s*[+-][+\-\s]*[A-Za-z_(]")]
+    private static partial Regex BareSignedExponent();
 
     // A number that is not the end of a name (log10), or a closed parenthesis, before an operand.
     [GeneratedRegex(@"(?<![\w.])[\d.]+(?=[A-Za-z(])|\)(?=[\w(])")]
