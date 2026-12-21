@@ -61,17 +61,26 @@ public class LivePlotDigitalTests
     [InlineData(1, false, 1)]
     [InlineData(16, false, 1)]
     [InlineData(1, true, 0.25)]
-    [InlineData(8, true, 0.4)]
+    [InlineData(5, true, 0.35)]
+    [InlineData(8, true, 0.5)]
     [InlineData(16, true, 0.5)]
     public void The_lanes_leave_half_or_more_of_the_plot_to_the_analog_inputs(int lanes, bool analogUsed, double band) =>
         Assert.Equal(band, DigitalLanes.Band(lanes, analogUsed), 12);
 
+    /// <summary>The text of a name gets smaller with the lanes first; then some lanes have no name.</summary>
     [Theory]
-    [InlineData(4, 80, 1)]
-    [InlineData(16, 280, 1)]
-    [InlineData(16, 130, 2)]
-    [InlineData(16, 15, 15)]
-    [InlineData(16, 0, 1)]
-    public void Names_that_do_not_fit_their_lane_go_on_each_second_or_third_lane(int lanes, double height, int every) =>
-        Assert.Equal(every, DigitalLanes.LabelEvery(lanes, height, 11));
+    [InlineData(4, 80, 11, 11, 1)]
+    [InlineData(16, 200, 11, 10, 1)]
+    [InlineData(16, 130, 11, 9, 2)]
+    [InlineData(16, 15, 11, 9, 11)]
+    [InlineData(4, 48, 14.4, 10.8, 2)]
+    [InlineData(16, 0, 11, 11, 1)]
+    public void Names_that_do_not_fit_their_lanes_get_smaller_then_fewer(int lanes, double height, double fontSize,
+        double size, int every)
+    {
+        var fit = DigitalLanes.FitLabels(lanes, height, fontSize);
+
+        Assert.Equal(size, fit.FontSize, 6);
+        Assert.Equal(every, fit.Every);
+    }
 }

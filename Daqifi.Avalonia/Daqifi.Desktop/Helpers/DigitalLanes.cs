@@ -25,20 +25,36 @@ public static class DigitalLanes
     /// <summary>The widest name as a share of the plot's width, for a phone.</summary>
     public const double MAX_LABEL_SHARE = 0.2;
 
-    /// <summary>The height of a label, in font sizes, below which two labels touch.</summary>
-    private const double LABEL_LINE_HEIGHT = 1.25;
+    /// <summary>The lane height, in font sizes, that a name gets where there is room for it.</summary>
+    private const double LINE_HEIGHT = 1.25;
+
+    /// <summary>The height of a name, in font sizes, below which two names touch.</summary>
+    private const double MIN_LINE_HEIGHT = 1.12;
 
     /// <summary>
     /// The share of the plot height, from the bottom, that <paramref name="lanes"/> take: all of it with
-    /// no analog trace, else 5 % for each lane, but a quarter to a half in all.
+    /// no analog trace, else 7 % for each lane, but a quarter to a half in all.
     /// </summary>
     public static double Band(int lanes, bool analogUsed) =>
-        analogUsed ? Math.Clamp(0.05 * lanes, 0.25, 0.5) : 1;
+        analogUsed ? Math.Clamp(0.07 * lanes, 0.25, 0.5) : 1;
 
     /// <summary>
-    /// Each how many lanes one gets a name: 1 when the lanes are as high as a label, else 2 or more, so
-    /// that no two names overlap.
+    /// The text size of the names, and each how many lanes one gets a name. The text gets smaller with
+    /// the lanes, from <paramref name="fontSize"/> to three quarters of it, but not below 9. With 12 px
+    /// text each lane of 10.1 pixels or more has its name. Lower ones, such as 16 beside analog channels
+    /// in a small window, have a name on each second or third lane, so that no two overlap; the legend
+    /// has them all.
     /// </summary>
-    public static int LabelEvery(int lanes, double height, double fontSize) =>
-        height > 0 ? Math.Max(1, (int)Math.Ceiling(fontSize * LABEL_LINE_HEIGHT * lanes / height)) : 1;
+    public static (double FontSize, int Every) FitLabels(int lanes, double height, double fontSize)
+    {
+        if (height <= 0 || lanes == 0)
+        {
+            return (fontSize, 1);
+        }
+
+        var laneHeight = height / lanes;
+        var smallest = Math.Min(fontSize, Math.Max(9, 0.75 * fontSize));
+        var size = Math.Clamp(laneHeight / LINE_HEIGHT, smallest, fontSize);
+        return (size, (int)Math.Ceiling(size * MIN_LINE_HEIGHT / laneHeight));
+    }
 }

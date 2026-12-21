@@ -570,14 +570,14 @@ public sealed class LivePlot : Control
 
     /// <summary>
     /// Draws the name of each lane at the right of the traces, in the colour of the channel, and
-    /// returns the width that the names take. Lanes lower than a name get one on each second or third.
+    /// returns the width that the names take. See <see cref="DigitalLanes.FitLabels"/>
+    /// for lanes that are lower than a name.
     /// </summary>
     private double DrawLaneNames(DrawingContext ctx, IReadOnlyList<ChannelSeries> series, int lanes, double width,
         double right, double top, double laneHeight)
     {
-        var size = AxisFontSize;
+        var (size, every) = DigitalLanes.FitLabels(lanes, lanes * laneHeight, AxisFontSize);
         var room = Math.Floor(Math.Min(DigitalLanes.MAX_LABEL_WIDTH, width * DigitalLanes.MAX_LABEL_SHARE));
-        var every = DigitalLanes.LabelEvery(lanes, lanes * laneHeight, size);
         var widest = 0.0;
         // First the width of all names, so that it does not change with the names that are drawn.
         foreach (var s in series)
