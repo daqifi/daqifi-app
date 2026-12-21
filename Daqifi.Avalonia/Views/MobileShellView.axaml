@@ -415,10 +415,9 @@
 		</Style>
 		<Style Selector="Button.outcomePill">
 			<Setter Property="BorderBrush" Value="{DynamicResource StatusAmber}"/>
-			<Setter Property="MaxWidth" Value="240"/>
 		</Style>
 		<!-- Leaves REC its place in a small window (#1302). -->
-		<Style Selector="views|MobileShellView.tight:not(.buttonInRow) Button.outcomePill">
+		<Style Selector="views|MobileShellView.tight:not(.buttonInRow) Panel.compactOutcome">
 			<Setter Property="MaxWidth" Value="140"/>
 		</Style>
 		<Style Selector="Button.outcomePill.saving">
@@ -745,7 +744,7 @@
 				<Panel Classes="compactOutcome">
 					<Button Classes="plotPill outcomePill"
 					        Classes.saved="{Binding RecordingSaved}" Classes.saving="{Binding IsSavingRecording}"
-					        IsVisible="{Binding HasRecordingOutcome}"
+					        IsVisible="{Binding HasRecordingOutcome}" MaxWidth="240"
 					        Click="OnRecordingOutcomeTapped"
 					        AutomationProperties.Name="{Binding RecordingOutcome}"
 					        AutomationProperties.HelpText="Tap to open Logged Data when the recording is saved, or to close the message">

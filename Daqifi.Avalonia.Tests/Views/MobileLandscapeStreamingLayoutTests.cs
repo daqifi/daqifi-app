@@ -177,7 +177,6 @@ public class MobileLandscapeStreamingLayoutTests
     [InlineData("Button", "streamToggle", "MinWidth")]
     [InlineData("Button", "streamToggle", "FontSize")]
     [InlineData("Button", "disconnect", "Padding")]
-    [InlineData("Button", "outcomePill", "MaxWidth")]
     [InlineData("Panel", "plotArea", "Margin")]
     public void The_moved_elements_set_no_local_value_the_wide_styles_must_override(
         string element, string cssClass, string property) =>
