@@ -228,7 +228,7 @@
             <Setter Property="Background" Value="Transparent"/>
             <Setter Property="BorderThickness" Value="0"/>
             <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
-            <Setter Property="FontFamily" Value="Consolas"/>
+            <Setter Property="FontFamily" Value="{DynamicResource MonoFontFamily}"/>
             <Setter Property="FontSize" Value="13"/>
             <Setter Property="Height" Value="32"/>
             <Setter Property="MinHeight" Value="32"/>
@@ -263,7 +263,7 @@
         </Style>
 
         <Style Selector="TextBlock.infoValue">
-            <Setter Property="FontFamily" Value="Consolas"/>
+            <Setter Property="FontFamily" Value="{DynamicResource MonoFontFamily}"/>
             <Setter Property="FontSize" Value="13"/>
             <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
         </Style>
@@ -471,7 +471,7 @@
                             <Grid ColumnDefinitions="*,Auto">
                                 <StackPanel Grid.Column="0">
                                 <TextBlock Text="{Binding DbLogger.CurrentSession.Name}"
-                                           FontFamily="Consolas"
+                                           FontFamily="{DynamicResource MonoFontFamily}"
                                            FontSize="16"
                                            FontWeight="Medium"
                                            TextTrimming="CharacterEllipsis"
@@ -490,7 +490,7 @@
                                                    VerticalAlignment="Center"
                                                    Margin="0,1,5,0"/>
                                         <TextBlock Text="{Binding DbLogger.CurrentSession.SessionStartDisplay}"
-                                                   FontFamily="Consolas"
+                                                   FontFamily="{DynamicResource MonoFontFamily}"
                                                    FontSize="11"
                                                    Foreground="{DynamicResource TextSecondary}"
                                                    VerticalAlignment="Center"/>
@@ -507,7 +507,7 @@
                                                    VerticalAlignment="Center"
                                                    Margin="0,1,5,0"/>
                                         <TextBlock Text="{Binding DbLogger.CurrentSession.DurationDisplay}"
-                                                   FontFamily="Consolas"
+                                                   FontFamily="{DynamicResource MonoFontFamily}"
                                                    FontSize="11"
                                                    FontWeight="SemiBold"
                                                    Foreground="{DynamicResource TextSecondary}"
@@ -525,7 +525,7 @@
                                                    VerticalAlignment="Center"
                                                    Margin="0,1,5,0"/>
                                         <TextBlock Text="{Binding DbLogger.CurrentSession.FrequencyDisplay}"
-                                                   FontFamily="Consolas"
+                                                   FontFamily="{DynamicResource MonoFontFamily}"
                                                    FontSize="11"
                                                    FontWeight="SemiBold"
                                                    Foreground="{DynamicResource TextSecondary}"
@@ -543,7 +543,7 @@
                                                    Margin="0,1,5,0"/>
                                         <TextBlock Text="{Binding DbLogger.CurrentSessionSampleCountDisplay}"
                                                    ToolTip.Tip="{Binding DbLogger.CurrentSessionSampleCountTooltip}"
-                                                   FontFamily="Consolas"
+                                                   FontFamily="{DynamicResource MonoFontFamily}"
                                                    FontSize="11"
                                                    FontWeight="SemiBold"
                                                    Foreground="{DynamicResource TextSecondary}"
@@ -561,7 +561,7 @@
                                                    VerticalAlignment="Center"
                                                    Margin="0,1,5,0"/>
                                         <TextBlock Text="{Binding DbLogger.CurrentSession.DeviceCount}"
-                                                   FontFamily="Consolas"
+                                                   FontFamily="{DynamicResource MonoFontFamily}"
                                                    FontSize="11"
                                                    FontWeight="SemiBold"
                                                    Foreground="{DynamicResource TextSecondary}"
@@ -647,7 +647,7 @@
                                                         CornerRadius="4">
                                         <TextBlock Text="{Binding Text}"
                                                    Foreground="{DynamicResource TextPrimary}"
-                                                   FontFamily="Consolas"
+                                                   FontFamily="{DynamicResource MonoFontFamily}"
                                                    FontSize="11"
                                                    LineHeight="18"
                                                    Margin="10,7"/>
@@ -1054,7 +1054,7 @@
                                                                    ToolTip.Tip="{Binding Name}"
                                                                    AutomationProperties.Name="{Binding Name}"
                                                                    Text="{Binding Name}"
-                                                                   FontFamily="Consolas"
+                                                                   FontFamily="{DynamicResource MonoFontFamily}"
                                                                    FontSize="14"
                                                                    FontWeight="Medium"
                                                                    Foreground="{DynamicResource TextSecondary}"/>
@@ -1211,7 +1211,8 @@
                      the list is empty. The status bar keeps IMPORT FILE. upstream DataTrigger
                      LoggingSessions.Count == 0; HasLoggingSessions is the VM's equivalent
                      (Count > 0) and change-notifies. The text names REC, not "logging": since
-                     #845 START is a preview that records nothing (#986). -->
+                     #845 START is a preview that records nothing (#986). While a recording runs it
+                     says that instead (#1265). -->
                 <StackPanel Grid.Row="0"
                             Grid.RowSpan="3"
                             HorizontalAlignment="Center"
@@ -1225,10 +1226,10 @@
                                 HorizontalAlignment="Center"
                                 VerticalAlignment="Center"/>
                     </Border>
-                    <TextBlock Text="NO SESSIONS"
+                    <TextBlock Text="{Binding NoSessionsTitle}"
                                Classes="emptyTitle"
                                Margin="0,0,0,10"/>
-                    <TextBlock Text="Turn on REC in Live Graph to record a session, or import an SD card log or a CSV export."
+                    <TextBlock Text="{Binding NoSessionsText}"
                                Classes="emptyBody"/>
                 </StackPanel>
 
@@ -1309,7 +1310,7 @@
                                        TextTrimming="CharacterEllipsis"
                                        ToolTip.Tip="{Binding SelectedLoggingSession.Name}"
                                        AutomationProperties.Name="{Binding SelectedLoggingSession.Name}"
-                                       FontFamily="Consolas"
+                                       FontFamily="{DynamicResource MonoFontFamily}"
                                        FontSize="20"
                                        FontWeight="Medium"
                                        Foreground="{DynamicResource TextPrimary}"/>
@@ -1357,7 +1358,7 @@
                                     BorderThickness="1"
                                     CornerRadius="3"
                                     Padding="14,12">
-                                <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto">
+                                <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto,Auto">
                                     <StackPanel Grid.Column="0" Grid.Row="0" Margin="0,0,0,10">
                                         <TextBlock Text="STARTED" Classes="infoLabel"/>
                                         <!-- "d" and "t": the date and time halves of the list's
@@ -1370,13 +1371,23 @@
                                         <TextBlock Text="{Binding SelectedLoggingSession.SessionStart, StringFormat='{}{0:t}'}"
                                                    Classes="infoValue"/>
                                     </StackPanel>
-                                    <StackPanel Grid.Column="0" Grid.Row="1">
+                                    <!-- The row hides its chip when the duration is not known; here a dash shows (#1268) -->
+                                    <StackPanel Grid.Column="0" Grid.Row="1" Margin="0,0,0,10">
+                                        <TextBlock Text="DURATION" Classes="infoLabel"/>
+                                        <TextBlock Text="{Binding SelectedLoggingSession.DurationDisplay}"
+                                                   IsVisible="{Binding SelectedLoggingSession.HasDurationDisplay}"
+                                                   Classes="infoValue"/>
+                                        <TextBlock Text="—"
+                                                   IsVisible="{Binding !SelectedLoggingSession.HasDurationDisplay}"
+                                                   Classes="infoValue"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Grid.Row="1" Margin="0,0,0,10">
                                         <TextBlock Text="SAMPLES" Classes="infoLabel"/>
                                         <TextBlock Text="{Binding SelectedLoggingSession.SampleCountDisplay}"
                                                    ToolTip.Tip="{Binding SelectedLoggingSession.SampleCountTooltip}"
                                                    Classes="infoValue"/>
                                     </StackPanel>
-                                    <StackPanel Grid.Column="1" Grid.Row="1">
+                                    <StackPanel Grid.Column="0" Grid.Row="2" Grid.ColumnSpan="2">
                                         <TextBlock Text="SAMPLE RATE" Classes="infoLabel"/>
                                         <TextBlock Text="{Binding SelectedLoggingSession.FrequencyDisplay}"
                                                    Classes="infoValue"/>

@@ -24,6 +24,7 @@ public partial class ChannelsMobileView : UserControl
     public ChannelsMobileView()
     {
         InitializeComponent();
+        ErrorReveal.Attach(ScaleExpressionBox, ScaleExpressionErrorText);
         // Flow the channel tiles into a responsive grid: 1 column (full-width rows)
         // in portrait, more in landscape (like the desktop tile grid). The tiles
         // STRETCH to the column width (UniformGrid), so the tile's internal Grid

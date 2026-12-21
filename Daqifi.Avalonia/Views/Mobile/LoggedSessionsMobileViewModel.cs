@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -16,6 +17,7 @@ using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Exporter;
 using Daqifi.Desktop.Logger;
+using Daqifi.Desktop.Models;
 using Daqifi.Desktop.ViewModels;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -88,6 +90,39 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     // Only the definitive "no sessions" empty state — NOT a failed load, which would
     // otherwise render as "NO LOGGED SESSIONS" and hide that the list couldn't load.
     public bool HasNoSessions => Loaded && !LoadFailedFlag && Sessions.Count == 0;
+
+    /// <summary>
+    /// How the app records now, or null when it does not. The list does not have a recording until
+    /// its first samples are committed, and never one on the SD card, so the empty state says that
+    /// it runs instead of how to start one (#1265).
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(NoSessionsTitle))]
+    [NotifyPropertyChangedFor(nameof(NoSessionsText))]
+    private LoggingMode? _recordingMode;
+
+    public string NoSessionsTitle => RecordingMode is null ? "NO LOGGED SESSIONS" : "RECORDING IN PROGRESS";
+
+    public string NoSessionsText => RecordingMode switch
+    {
+        null => "In Live Graph, turn on “Record in this app” and tap “Start recording”. Imported sessions also appear here.",
+        LoggingMode.SdCard => DaqifiViewModel.RecordingOnSdCardText,
+        _ => DaqifiViewModel.RecordingShowsHereText,
+    };
+
+    /// <summary>The <see cref="RecordingMode"/> of the app-wide run state.</summary>
+    internal static LoggingMode? AppRecordingMode() =>
+        LoggingManager.Instance is { IsRecording: true } manager ? manager.CurrentMode : null;
+
+    /// <summary>
+    /// Follows the app-wide run state. Every start and end of a recording changes it, also a start
+    /// that fails, which raises neither <see cref="MobileShellViewModel.StreamingStopped"/> nor
+    /// <see cref="MobileShellViewModel.RecordingCommitted"/> (review of PR #1275).
+    /// </summary>
+    internal void OnRunStateChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(LoggingManager.IsRecording)) { RecordingMode = _readRecordingMode(); }
+    }
 
     /// <summary>True when the last load threw — the view shows an error + Retry instead
     /// of the definitive empty state.</summary>
@@ -215,10 +250,14 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     /// <summary>Runs the bound-collection mutation on the UI thread; completes once it has run.</summary>
     private readonly Func<Action, Task> _invokeOnUiAsync;
 
+    /// <summary>Reads <see cref="RecordingMode"/>.</summary>
+    private readonly Func<LoggingMode?> _readRecordingMode;
+
     public LoggedSessionsMobileViewModel()
         : this(
             static () => LoggingManager.Instance.GetLoggingSessionsSnapshot(),
-            static action => Dispatcher.UIThread.InvokeAsync(action).GetTask())
+            static action => Dispatcher.UIThread.InvokeAsync(action).GetTask(),
+            AppRecordingMode)
     {
     }
 
@@ -230,10 +269,12 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     /// </summary>
     internal LoggedSessionsMobileViewModel(
         Func<IReadOnlyList<LoggingSession>> loadSnapshot,
-        Func<Action, Task> invokeOnUiAsync)
+        Func<Action, Task> invokeOnUiAsync,
+        Func<LoggingMode?>? readRecordingMode = null)
     {
         _loadSnapshot = loadSnapshot;
         _invokeOnUiAsync = invokeOnUiAsync;
+        _readRecordingMode = readRecordingMode ?? (static () => null);
         ViewerChannels.CollectionChanged += (_, _) => OnViewerChannelVisibilityChanged();
         // Fire-and-forget: Reload hydrates off the UI thread and handles its own
         // errors, so there is nothing to await at construction.
@@ -335,6 +376,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
                 {
                     Sessions.Add(session);
                 }
+                RecordingMode = _readRecordingMode();
             });
             LoadFailedFlag = false;
             // Clear any prior load error on success — otherwise a successful retry against an
@@ -855,7 +897,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         TraceStyles.Apply(legend.Select(item => (item.DeviceSerialNo, item.ChannelName, item.ActualSeries)));
 
         PlotModelFactory.LabelAnalogAxis(model, session.AnalogValuesAreRawCounts, unknownAnalogUnit);
-        PlotModelFactory.ShowDigitalAxisOnlyWhenUsed(model);
+        PlotModelFactory.ShowValueAxesOnlyWhenUsed(model);
         return model.Series.Count == 0 ? null : (model, legend);
     }
 

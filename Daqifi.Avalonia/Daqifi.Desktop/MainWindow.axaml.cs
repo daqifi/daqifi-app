@@ -7,6 +7,7 @@ using Daqifi.Desktop.Common;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Services;
+using Daqifi.Desktop.View;
 using Daqifi.Desktop.ViewModels;
 using System;
 using System.Linq;
@@ -342,8 +343,7 @@ public partial class MainWindow : Window
             if (!DrawerPane.IsKeyboardFocusWithin && FocusManager?.GetFocusedElement() is Control source)
             {
                 _drawerOpener = source;
-                // Preserve the keyboard focus ring without inventing one on a pointer or programmatic open.
-                _drawerNavigation = source.Classes.Contains(":focus-visible") ? NavigationMethod.Tab : NavigationMethod.Unspecified;
+                _drawerNavigation = FocusReturn.MethodFor(source);
             }
             // Let visibility bindings and the newly visible header's template settle first.
             Dispatcher.UIThread.Post(() =>

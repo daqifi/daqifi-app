@@ -58,6 +58,12 @@ internal static class ForegroundServiceCoordinator
         _context = context.ApplicationContext ?? context;
         ConnectionManager.Instance.PropertyChanged += OnConnectionManagerPropertyChanged;
         BackgroundActivityStatus.Changed += PostSync;
+        BackgroundActivityStatus.RecordingEndedEarly += end => MainThread.Post(() =>
+        {
+            // On screen, the app itself shows it. A late save must not say "Recording stopped" while
+            // a new recording runs, so both are read here, when the alert goes out.
+            if (!MainActivity.IsOnScreen && end.IsLatestRun) { RecordingAlert.Show(_context, end.Text); }
+        });
         _attached = true;
     }
 

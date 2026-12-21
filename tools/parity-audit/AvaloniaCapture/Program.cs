@@ -217,6 +217,7 @@ internal static partial class AvaloniaCapture
             CaptureDialogs();
             // After the dialogs, so that no screen above is downstream of the posed notice.
             CheckRecordingNoticeFits(desktop.MainWindow);
+            CheckRecordingShowsOnEveryPane(desktop.MainWindow);
             VerifyExpectedScreens();
         }
         finally
@@ -556,10 +557,14 @@ internal static partial class AvaloniaCapture
         [
             idle,
             "Looking for DAQiFi devices on this WiFi network\u2026",
-            "No DAQiFi device found on this WiFi network. Make sure that both devices " +
-            "are on the same network, or connect by IP.",
+            MobileShellViewModel.NoDeviceFoundStatus,
             "Could not connect to 192.168.123.234:9760 \u2014 no reply (timeout). Make sure that " +
             "both devices are on the same WiFi network.",
+            // The longest connect error: a board that accepted and did not answer (#1262).
+            "Could not connect to 192.168.123.234:9760. The device accepted the connection but did " +
+            "not answer. Switch the device off and then on, wait 30 s, and connect again.",
+            "Could not connect to 192.168.123.234:9760. Close any other app that uses the device. If " +
+            "none does, switch the device off and then on, wait 30 s, and connect again.",
         ];
         foreach (var (width, height) in new[] { (384, 800), (360, 592) })
         {
@@ -576,7 +581,7 @@ internal static partial class AvaloniaCapture
             if (!still) { _failed = true; }
             Console.WriteLine($"[{(still ? "OK" : "FAIL")}]{(still ? "  " : "")} ip-row-holds-still " +
                               $"{width}x{height}: IP box top per status (idle, scanning, no device, " +
-                              $"connect error) = {report}");
+                              $"connect error, no answer, closed at once) = {report}");
         }
         vm.Status = idle;
         Resize(host, 384, 800);
@@ -1768,6 +1773,8 @@ internal static partial class AvaloniaCapture
 
         // Last in the mobile phase: it leaves the Storage pane on DEVICE LOGS, and no mobile
         // screen is captured after it.
+        // In its own windows, with its own view-models: see PhoneControlsAligned.cs (#1289).
+        CheckPhoneControlsAligned();
         CheckOffscreenPlot(mobile);
         CheckDeviceLogsConnectGoesToLiveGraph(mobile);
         CheckChannelsScanGoesToLiveGraph(mobile);
@@ -1775,8 +1782,12 @@ internal static partial class AvaloniaCapture
         CheckRecordingStoppedByCloseShowsOnReopen(mobile, host);
         // In its own window, with its own view-model: see ChannelSettingsInView.cs (#1022).
         CheckChannelSettingsInView();
+        // In its own windows, with its own view-models: see ScaleErrorInView.cs (#1276).
+        CheckScaleErrorInView();
         // In its own window, with its own sheet view-model: see DeviceSheetFits.cs.
         CheckDeviceSheetFits(mobile);
+        // In its own window, with its own shell: see FirstUseGuide.cs.
+        CheckFirstUseGuide();
     }
 
     // #1106: exercise the actual tab commands and app lifecycle callbacks. Use a sentinel count
@@ -2394,6 +2405,106 @@ internal static partial class AvaloniaCapture
         Console.WriteLine(cut.Count == 0
             ? $"[OK]   {name}: the whole notice, OPEN and close at {DesktopSize.Width}x{DesktopSize.Height} and {minimum.Width}x{minimum.Height}; OPEN from the SD card tab shows ON THIS COMPUTER"
             : $"[FAIL] {name}: {string.Join(", ", cut)}");
+    }
+
+    // ---- Desktop: a recording shows on every pane (#1265) ----
+    //
+    // Turns REC on with no device, as a user does, and looks at each tab at 1440x900 and at the
+    // window's minimum size: the red dot and the clock under the Live Graph label must be whole,
+    // must not cover the label, and must move no tab. A screen reader must find "Recording" in the
+    // tab. Logged Data has no session, so it must say that a recording runs. After REC off the dot
+    // goes. It saves no screen, for the clock runs.
+    private static void CheckRecordingShowsOnEveryPane(Window? main)
+    {
+        const string name = "recording-shows-on-every-pane";
+        if (main?.DataContext is not DaqifiViewModel vm || MinimumWindowSize(main) is not { } minimum
+            || main.FindControl<TabControl>("MainTabs") is not { } tabs)
+        {
+            _failed = true;
+            Console.WriteLine($"[FAIL] {name}: no MainWindow DaqifiViewModel, MainTabs or minimum size");
+            return;
+        }
+
+        var wrong = new List<string>();
+        Control? Rail() => main.GetVisualDescendants().OfType<Control>().FirstOrDefault(c => c.Name == "RailRecording");
+        double[] TabTops() => tabs.GetVisualDescendants().OfType<TabItem>()
+            .Select(t => t.TranslatePoint(default, main)?.Y ?? -1).ToArray();
+        bool Shows(string text) => main.GetVisualDescendants().OfType<TextBlock>()
+            .Any(t => t.IsEffectivelyVisible && t.Text == text);
+        static IEnumerable<AutomationPeer> Peers(AutomationPeer peer) =>
+            peer.GetChildren().SelectMany(child => Peers(child).Prepend(child));
+
+        try
+        {
+            var topsWithout = TabTops();
+            if (Rail() is not { IsEffectivelyVisible: false }) { wrong.Add("the dot shows with no recording"); }
+
+            vm.IsRecording = true;
+            for (var i = 0; i < 50 && vm.IsStartingRun; i++) { Pump(); }
+            if (!vm.IsRecording) { wrong.Add("the recording did not start"); }
+
+            foreach (var (width, height) in new[] { DesktopSize, minimum })
+            {
+                Resize(main, width, height);
+                for (var tab = 0; tab < 5; tab++)
+                {
+                    Set(vm, "SelectedIndex", tab);
+                    Pump();
+                    var at = $"tab {tab} at {width}x{height}";
+                    var rail = Rail();
+                    var label = main.GetVisualDescendants().OfType<TextBlock>()
+                        .First(t => t.Text == "Live Graph" && t.Classes.Contains("navTabHeaderLabel"));
+                    if (rail is not { IsEffectivelyVisible: true, Bounds.Width: > 0 }
+                        || rail.TranslatePoint(default, main) is not { } top
+                        || label.TranslatePoint(new Point(0, label.Bounds.Height), main) is not { } labelBottom
+                        || rail.GetVisualAncestors().OfType<TabItem>().First() is not { } item
+                        || item.TranslatePoint(new Point(item.Bounds.Width, item.Bounds.Height), main) is not { } end)
+                    {
+                        wrong.Add($"{at}: no dot");
+                        continue;
+                    }
+
+                    if (top.Y < labelBottom.Y - 0.5 || top.X < 0 || top.X + rail.Bounds.Width > end.X + 0.5
+                        || top.Y + rail.Bounds.Height > end.Y + 0.5)
+                    {
+                        wrong.Add($"{at}: the dot and clock ({top.X:0.#},{top.Y:0.#} {rail.Bounds.Size}) are cut or cover the label, which ends at {labelBottom.Y:0.#}");
+                    }
+
+                    if (!Peers(ControlAutomationPeer.CreatePeerForElement(item)).Any(p => p.IsControlElement() && p.GetName() == "Recording"))
+                    {
+                        wrong.Add($"{at}: the tab has no part named Recording");
+                    }
+
+                    if (tab == 1 && !(Shows("RECORDING IN PROGRESS") && !Shows("NO SESSIONS")))
+                    {
+                        wrong.Add($"{at}: Logged Data does not say that a recording runs");
+                    }
+                }
+            }
+
+            Resize(main, DesktopSize.Width, DesktopSize.Height);
+            Pump();
+            if (!TabTops().SequenceEqual(topsWithout)) { wrong.Add("the tabs moved"); }
+
+            Set(vm, "SelectedIndex", 1);
+            vm.IsRecording = false;
+            Pump();
+            if (Rail() is not { IsEffectivelyVisible: false }) { wrong.Add("the dot stays after REC off"); }
+            if (!Shows("NO SESSIONS")) { wrong.Add("Logged Data does not go back to NO SESSIONS"); }
+        }
+        finally
+        {
+            vm.IsRecording = false;
+            vm.DismissRecordingOutcomeCommand.Execute(null);
+            Set(vm, "SelectedIndex", 0);
+            Resize(main, DesktopSize.Width, DesktopSize.Height);
+            Pump();
+        }
+
+        if (wrong.Count > 0) { _failed = true; }
+        Console.WriteLine(wrong.Count == 0
+            ? $"[OK]   {name}: the dot and clock on all 5 tabs at {DesktopSize.Width}x{DesktopSize.Height} and {minimum.Width}x{minimum.Height}; Logged Data says that a recording runs"
+            : $"[FAIL] {name}: {string.Join("; ", wrong)}");
     }
 
     // LoggedDataPanePrototype.axaml's DEVICE LOGS pivot.

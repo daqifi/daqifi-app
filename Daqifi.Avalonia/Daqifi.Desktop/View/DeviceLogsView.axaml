@@ -234,7 +234,7 @@
                       SelectedItem="{Binding SelectedDevice}"
                       Height="32"
                       FontSize="12"
-                      FontFamily="Consolas"
+                      FontFamily="{DynamicResource MonoFontFamily}"
                       Padding="10,0"
                       HorizontalAlignment="Stretch"
                       Margin="0,0,12,0">
@@ -566,7 +566,7 @@
                             <DataTemplate>
                                 <TextBlock Text="{Binding DisplayName}"
                                            AutomationProperties.AutomationId="SdCardFileNameText"
-                                           FontFamily="Consolas"
+                                           FontFamily="{DynamicResource MonoFontFamily}"
                                            FontSize="13"
                                            Foreground="{StaticResource TextPrimary}"
                                            VerticalAlignment="Center"
@@ -578,7 +578,7 @@
                         <DataGridTemplateColumn.CellTemplate>
                             <DataTemplate>
                                 <TextBlock Text="{Binding CreatedDateDisplay}"
-                                           FontFamily="Consolas"
+                                           FontFamily="{DynamicResource MonoFontFamily}"
                                            FontSize="12"
                                            Foreground="{StaticResource TextSecondary}"
                                            VerticalAlignment="Center"
@@ -595,7 +595,7 @@
                         <DataGridTemplateColumn.CellTemplate>
                             <DataTemplate>
                                 <TextBlock Text="{Binding SizeDisplay}"
-                                           FontFamily="Consolas"
+                                           FontFamily="{DynamicResource MonoFontFamily}"
                                            FontSize="12"
                                            Foreground="{StaticResource TextSecondary}"
                                            VerticalAlignment="Center"

@@ -22,6 +22,9 @@ public partial class MobileEmptyState : UserControl
     public static readonly StyledProperty<bool> ShowScanButtonProperty =
         AvaloniaProperty.Register<MobileEmptyState, bool>(nameof(ShowScanButton));
 
+    public static readonly StyledProperty<bool> ShowProgressProperty =
+        AvaloniaProperty.Register<MobileEmptyState, bool>(nameof(ShowProgress));
+
     /// <summary>
     /// Raised, bubbling, by the Scan for devices button. The scan controls are on the Live Graph
     /// tab, which no other tab can reach: <see cref="MobileMainView"/> handles the event, shows that
@@ -58,6 +61,13 @@ public partial class MobileEmptyState : UserControl
     {
         get => GetValue(ShowScanButtonProperty);
         set => SetValue(ShowScanButtonProperty, value);
+    }
+
+    /// <summary>Shows a moving bar under the title, while the app works (#1270).</summary>
+    public bool ShowProgress
+    {
+        get => GetValue(ShowProgressProperty);
+        set => SetValue(ShowProgressProperty, value);
     }
 
     private void OnScan(object? sender, RoutedEventArgs e) => RaiseEvent(new RoutedEventArgs(ScanRequestedEvent));

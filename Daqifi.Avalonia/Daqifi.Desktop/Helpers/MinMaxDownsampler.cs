@@ -42,9 +42,15 @@ public static class MinMaxDownsampler
     /// <param name="startIndex">Inclusive start index of the sub-range.</param>
     /// <param name="endIndex">Exclusive end index of the sub-range.</param>
     /// <param name="bucketCount">Number of buckets to divide the time range into.</param>
+    /// <param name="holdsValue">
+    /// True for a digital channel, whose line holds each value until the next point (issue #1278): a
+    /// bucket that ends on the earlier of its two extremes gets a third point, where the signal
+    /// changed back. Without it, a pulse would last until the next bucket that has a sample.
+    /// </param>
     /// <returns>A downsampled list of data points preserving the visual envelope.</returns>
     // @port: Daqifi.Desktop.Helpers.MinMaxDownsampler.Downsample
-    public static List<DataPoint> Downsample(IReadOnlyList<DataPoint> points, int startIndex, int endIndex, int bucketCount)
+    public static List<DataPoint> Downsample(
+        IReadOnlyList<DataPoint> points, int startIndex, int endIndex, int bucketCount, bool holdsValue = false)
     {
         ArgumentNullException.ThrowIfNull(points);
         ArgumentOutOfRangeException.ThrowIfNegative(startIndex);
@@ -111,11 +117,17 @@ public static class MinMaxDownsampler
             var minYX = bucketStart;
             var maxYX = bucketStart;
             var hasPoints = false;
+            var lastChange = default(DataPoint);
 
             var isLastBucket = bucket == bucketCount - 1;
             while (pointIndex < endIndex && (isLastBucket || points[pointIndex].X < bucketEnd))
             {
                 var p = points[pointIndex];
+                if (!hasPoints || p.Y != lastChange.Y)
+                {
+                    lastChange = p;
+                }
+
                 hasPoints = true;
 
                 if (p.Y < minY)
@@ -148,6 +160,11 @@ public static class MinMaxDownsampler
             if (Math.Abs(minY - maxY) > double.Epsilon)
             {
                 output.Add(later);
+            }
+
+            if (holdsValue && lastChange.X > later.X)
+            {
+                output.Add(lastChange);
             }
         }
 
