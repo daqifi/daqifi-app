@@ -55,8 +55,7 @@ internal static partial class AvaloniaCapture
                         .Single(b => b.Classes.Contains("status")));
                     var progress = StatusVisible();
                     vm.IsScanning = false;
-                    vm.Status = "No DAQiFi device found on this WiFi network. Make sure that both devices " +
-                                "are on the same network, or connect by IP.";
+                    vm.Status = MobileShellViewModel.NoDeviceFoundStatus;
                     Pump();
                     var noResults = StatusVisible();
                     vm.Devices.Add(result);
