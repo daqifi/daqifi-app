@@ -131,14 +131,34 @@ public class DigitalLaneTests
         }
     }
 
+    /// <summary>
+    /// The user can give a channel a name of any length. The label is limited in width, and the cut is
+    /// between whole characters: half of an emoji draws as a broken character.
+    /// </summary>
     [Fact]
-    public void A_long_name_is_cut_so_it_does_not_take_the_width_of_the_plot()
+    public void A_long_name_is_cut_between_characters_so_it_does_not_take_the_width_of_the_plot()
     {
-        var axis = new DigitalLaneAxis();
-        axis.SetLanes(["Pump relay", "Pump relay 2 (left)"], 1);
+        // Two code units for each character, as an emoji has. The SVG export gives an emoji no width.
+        var accents = string.Concat(Enumerable.Repeat("e\u0301", 40));
+        var (model, _) = Plot(analog: 0, digital: 3);
+        Digital(model)[0].Title = "Relay left";
+        Digital(model)[1].Title = "Relay for the left pump in the cellar";
+        Digital(model)[2].Title = "Relais " + accents;
+        PlotModelFactory.LayOutValueAxes(model);
+        Render(model, 400);
 
-        Assert.Equal("Pump relay", axis.FormatValue(0));
-        Assert.Equal("Pump rela…", axis.FormatValue(1));
+        var labels = Labels(model);
+        Assert.Equal("Relay left", labels[0]);
+        Assert.StartsWith("Relay for", labels[1]);
+        Assert.EndsWith("…", labels[1]);
+        Assert.Matches("^Relais (e\u0301)+…$", labels[2]);
+        Assert.True(labels[2].Length < Digital(model)[2].Title.Length);
+
+        // The labels leave most of the width to the plot, also on a phone.
+        Assert.InRange(model.Width - model.PlotArea.Right, 0, DigitalLaneAxis.MAX_LABEL_WIDTH + 30);
+        SvgExporter.ExportToString(model, 340, 400, isDocument: false);
+        Assert.True(Labels(model)[1].Length < labels[1].Length);
+        Assert.InRange((model.Width - model.PlotArea.Right) / model.Width, 0, 0.3);
     }
 
     [Fact]

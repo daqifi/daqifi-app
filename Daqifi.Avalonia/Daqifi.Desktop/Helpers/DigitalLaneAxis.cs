@@ -1,3 +1,4 @@
+using System.Globalization;
 using OxyPlot;
 using OxyPlot.Axes;
 
@@ -11,13 +12,25 @@ namespace Daqifi.Desktop.Helpers;
 /// </summary>
 public sealed class DigitalLaneAxis : LinearAxis
 {
-    /// <summary>The most characters of a channel name that fit beside the plot; the legend has the full name.</summary>
-    public const int MAX_LABEL_LENGTH = 10;
+    /// <summary>
+    /// The widest name, in device-independent pixels, that the axis draws in full. The user can give a
+    /// channel a name of any length, and the plot must keep its width; the legend has the full name.
+    /// </summary>
+    public const double MAX_LABEL_WIDTH = 96;
+
+    /// <summary>The widest name as a share of the plot's width, for a phone.</summary>
+    private const double MAX_LABEL_SHARE = 0.2;
 
     /// <summary>The height of a label, in font sizes, below which two labels touch.</summary>
     private const double LABEL_LINE_HEIGHT = 1.25;
 
     private IReadOnlyList<string> _names = [];
+
+    /// <summary>The names as drawn, cut to <see cref="_labelWidth"/>.</summary>
+    private IReadOnlyList<string> _labels = [];
+
+    /// <summary>The width that <see cref="_labels"/> are cut to; NaN when the names are new.</summary>
+    private double _labelWidth = double.NaN;
 
     /// <summary>An axis with no lanes yet, which is hidden.</summary>
     public DigitalLaneAxis()
@@ -40,7 +53,8 @@ public sealed class DigitalLaneAxis : LinearAxis
     /// </summary>
     public void SetLanes(IReadOnlyList<string> names, double top)
     {
-        _names = names;
+        _names = _labels = names;
+        _labelWidth = double.NaN;
         IsAxisVisible = names.Count > 0;
 
         // Lane i is centred on the value i. The axis runs down, so lane 0 is at the top.
@@ -60,15 +74,45 @@ public sealed class DigitalLaneAxis : LinearAxis
             : 1;
 
     /// <inheritdoc />
+    public override void Measure(IRenderContext rc)
+    {
+        var width = Math.Min(MAX_LABEL_WIDTH, PlotModel.Width * MAX_LABEL_SHARE);
+        if (width != _labelWidth)
+        {
+            _labels = [.. _names.Select(name => Cut(rc, name, width))];
+            _labelWidth = width;
+        }
+
+        base.Measure(rc);
+    }
+
+    /// <summary>The longest start of <paramref name="name"/> that fits. The cut is never inside an emoji or an accented letter.</summary>
+    private string Cut(IRenderContext rc, string name, double width)
+    {
+        bool Fits(string text) => rc.MeasureText(text, ActualFont, ActualFontSize, ActualFontWeight).Width <= width;
+
+        if (Fits(name))
+        {
+            return name;
+        }
+
+        var characters = new StringInfo(name);
+        for (var length = characters.LengthInTextElements - 1; length > 0; length--)
+        {
+            var label = characters.SubstringByTextElements(0, length).TrimEnd() + "…";
+            if (Fits(label))
+            {
+                return label;
+            }
+        }
+
+        return "…";
+    }
+
+    /// <inheritdoc />
     protected override string FormatValueOverride(double x)
     {
         var lane = (int)Math.Round(x);
-        if (lane < 0 || lane >= _names.Count)
-        {
-            return string.Empty;
-        }
-
-        var name = _names[lane];
-        return name.Length <= MAX_LABEL_LENGTH ? name : string.Concat(name.AsSpan(0, MAX_LABEL_LENGTH - 1), "…");
+        return lane >= 0 && lane < _labels.Count ? _labels[lane] : string.Empty;
     }
 }
