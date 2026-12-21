@@ -333,9 +333,15 @@
          covering the viewer. Below the confirm (ZIndex 40). -->
     <Border Grid.RowSpan="2" IsVisible="{Binding ShowBusyOverlay}" ZIndex="35" Background="{DynamicResource Scrim}">
       <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="14">
-        <ProgressBar IsIndeterminate="{Binding IsBusy}" Width="200" />
+        <ProgressBar Value="{Binding BusyPercent}" IsIndeterminate="{Binding IsBusyBarMoving}" Width="200" />
         <TextBlock Text="{Binding BusyMessage}" HorizontalAlignment="Center"
                    FontSize="{DynamicResource FontSizeLabel}" Foreground="{DynamicResource TextPrimary}" />
+        <!-- #1327: an export or a share of a long recording can take a minute. Not for a delete. -->
+        <Button Content="Cancel" Theme="{StaticResource PillButton}"
+                Command="{Binding CancelBusyCommand}"
+                IsVisible="{Binding CanCancelBusy}"
+                AutomationProperties.AutomationId="LoggedSessionsCancelButton"
+                HorizontalAlignment="Center" MinHeight="44" />
       </StackPanel>
     </Border>
 

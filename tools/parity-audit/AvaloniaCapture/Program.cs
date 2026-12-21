@@ -1761,6 +1761,8 @@ internal static partial class AvaloniaCapture
             Capture("mobile-landscape-3-storage", host, StorageLoaded(mobile));
             CheckSessionPlotHeightInLandscape(mobile, host);
             CheckStatusBannerFits(mobile, host);
+            // In its own window, with its own view-model: see BusyOverlayInView.cs (#1327).
+            CheckBusyOverlayInView();
         }
         if (NavClick(mobile, "RailProfiles")) { Capture("mobile-landscape-4-profiles", host); }
         CheckRailFits(mobile, host);

@@ -267,6 +267,55 @@ public sealed class StorageExportWriterTests : IDisposable
         AssertNoStagingLeft();
     }
 
+    /// <summary>
+    /// Cancel during the copy (#1327): the copy to a cloud folder can be the slow part. The picked
+    /// file gets its earlier content back, and a file that the picker made is removed.
+    /// </summary>
+    [Theory]
+    [InlineData(PriorContent)]
+    [InlineData("")]
+    public async Task A_cancel_during_the_copy_leaves_the_picked_file_as_it_was(string earlier)
+    {
+        using var cancel = new CancellationTokenSource();
+        var file = MemoryStorageFile.Existing("Run.csv", earlier);
+        file.OnFirstWrite = cancel.Cancel;
+
+        var wrote = await Writer().WriteAsync(file, WriteThreeMegabytes, cancel.Token);
+
+        Assert.Equal(StorageExportWriter.ReplaceOutcome.NotWritten, wrote);
+        Assert.Equal(earlier, file.Text);
+        Assert.Equal(earlier.Length == 0, file.Deleted);
+        Assert.Empty(_logger.Errors);
+        AssertNoStagingLeft();
+    }
+
+    /// <summary>Cancel after the CSV is complete and before the copy: the picked file is not opened,
+    /// because the open truncates it.</summary>
+    [Theory]
+    [InlineData(PriorContent)]
+    [InlineData("")]
+    public async Task A_cancel_before_the_copy_does_not_open_the_picked_file(string earlier)
+    {
+        using var cancel = new CancellationTokenSource();
+        var file = MemoryStorageFile.Existing("Run.csv", earlier);
+
+        var wrote = await Writer().WriteAsync(file, path => { cancel.Cancel(); return WriteThreeMegabytes(path); }, cancel.Token);
+
+        Assert.Equal(StorageExportWriter.ReplaceOutcome.NotWritten, wrote);
+        Assert.Equal(0, file.OpenWriteCount);
+        Assert.Equal(earlier, file.Text);
+        Assert.Equal(earlier.Length == 0, file.Deleted);
+        Assert.Empty(_logger.Errors);
+        AssertNoStagingLeft();
+    }
+
+    private static bool WriteThreeMegabytes(string path)
+    {
+        // More than one copy buffer, so the copy has a next step to stop before.
+        File.WriteAllBytes(path, new byte[3 * 1024 * 1024]);
+        return true;
+    }
+
     /// <summary>The APP LOGS status line for each of the three outcomes (#943).</summary>
     [Theory]
     [InlineData(nameof(StorageExportWriter.ReplaceOutcome.Written), "Exported 1 session to Run.csv.")]
@@ -1064,6 +1113,9 @@ public sealed class StorageExportWriterTests : IDisposable
 
         internal int OpenWriteCount { get; private set; }
 
+        /// <summary>Called one time, after the first write.</summary>
+        internal Action? OnFirstWrite { get; set; }
+
         internal byte[] Bytes => _content;
 
         /// <summary>The content as text, without the byte-order mark the exporter writes.</summary>
@@ -1122,6 +1174,8 @@ public sealed class StorageExportWriterTests : IDisposable
 
                 base.Write(buffer, offset, count);
                 _owner._content = ToArray();
+                (var onFirstWrite, _owner.OnFirstWrite) = (_owner.OnFirstWrite, null);
+                onFirstWrite?.Invoke();
             }
 
             public override void Write(ReadOnlySpan<byte> buffer) => Write(buffer.ToArray(), 0, buffer.Length);

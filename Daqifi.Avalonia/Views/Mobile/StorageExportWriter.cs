@@ -46,7 +46,7 @@ namespace Daqifi.Avalonia.Views.Mobile;
 /// </remarks>
 internal sealed class StorageExportWriter
 {
-    /// <summary>What <see cref="WriteAsync(IStorageFile, Func{string, bool})"/> did to the picked file.</summary>
+    /// <summary>What <see cref="WriteAsync(IStorageFile, Func{string, bool}, CancellationToken)"/> did to the picked file.</summary>
     internal enum ReplaceOutcome
     {
         /// <summary>The file holds the complete CSV.</summary>
@@ -91,32 +91,37 @@ internal sealed class StorageExportWriter
     /// returns false (nothing to export) or throws (failure).</param>
     /// <returns>What the file holds now. A picked file that already had content keeps it unless the
     /// complete CSV replaced it (issue #943).</returns>
-    internal Task<ReplaceOutcome> WriteAsync(IStorageFile destination, Func<string, bool> exportToPath) =>
-        WriteAsync(new StorageItemFile(destination), exportToPath);
+    /// <param name="cancellationToken">Stops the export, the backup and the copy (#1327). A cancelled
+    /// write ends as a failed one does, so the picked file is as it was, and nothing is thrown. The
+    /// write-back of earlier content is not stopped.</param>
+    internal Task<ReplaceOutcome> WriteAsync(IStorageFile destination, Func<string, bool> exportToPath,
+        CancellationToken cancellationToken = default) =>
+        WriteAsync(new StorageItemFile(destination), exportToPath, cancellationToken);
 
-    /// <summary>As <see cref="WriteAsync(IStorageFile, Func{string, bool})"/>, over the seam.</summary>
-    internal async Task<ReplaceOutcome> WriteAsync(IExportFile destination, Func<string, bool> exportToPath)
+    /// <summary>As <see cref="WriteAsync(IStorageFile, Func{string, bool}, CancellationToken)"/>, over the seam.</summary>
+    internal async Task<ReplaceOutcome> WriteAsync(IExportFile destination, Func<string, bool> exportToPath,
+        CancellationToken cancellationToken = default)
     {
         var staging = NewStagingPath();
         string? backup = null;
         var keepBackup = false;
         try
         {
-            if (!await ExportToStagingAsync(exportToPath, staging, destination.Name).ConfigureAwait(false))
+            if (!await ExportToStagingAsync(exportToPath, staging, destination.Name, cancellationToken).ConfigureAwait(false))
             {
                 await DeleteIfEmptyAsync(destination).ConfigureAwait(false);
                 return ReplaceOutcome.NotWritten;
             }
 
             // Keep the earlier content before the destination's stream truncates it (issue #943).
-            var (readable, backupPath) = await BackUpAsync(destination).ConfigureAwait(false);
+            var (readable, backupPath) = await BackUpAsync(destination, cancellationToken).ConfigureAwait(false);
             if (!readable)
             {
                 return ReplaceOutcome.NotWritten;
             }
 
             backup = backupPath;
-            switch (await CopyAsync(staging, destination, removePartial: backup is null).ConfigureAwait(false))
+            switch (await CopyAsync(staging, destination, cancellationToken, removePartial: backup is null).ConfigureAwait(false))
             {
                 case CopyResult.Written:
                     return ReplaceOutcome.Written;
@@ -151,7 +156,7 @@ internal sealed class StorageExportWriter
     /// <returns><c>Readable</c> false when the destination may hold content that could not be read:
     /// then it must not be replaced. Otherwise the backup's path, or null when the destination is
     /// empty and there is nothing to keep.</returns>
-    private async Task<(bool Readable, string? Path)> BackUpAsync(IExportFile destination)
+    private async Task<(bool Readable, string? Path)> BackUpAsync(IExportFile destination, CancellationToken cancellationToken)
     {
         ulong? size = null;
         try
@@ -179,7 +184,7 @@ internal sealed class StorageExportWriter
                 await using (var target = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None,
                                  CopyBufferSize, useAsync: true))
                 {
-                    await source.CopyToAsync(target, CopyBufferSize).ConfigureAwait(false);
+                    await source.CopyToAsync(target, CopyBufferSize, cancellationToken).ConfigureAwait(false);
                 }
             }).ConfigureAwait(false);
         }
@@ -188,7 +193,7 @@ internal sealed class StorageExportWriter
             // Any failure, "not found" included: only a size known to be 0 or a backup that was read
             // proves there is nothing to lose, so anything else is refused. A provider can report a
             // size it cannot read, or no size at all for a file that holds content.
-            _logger.Error(ex, $"Export: could not read the earlier content of '{destination.Name}', so it was not replaced");
+            LogStop(ex, $"Export: could not read the earlier content of '{destination.Name}', so it was not replaced", cancellationToken);
             DeleteStaging(path);
             return (false, null);
         }
@@ -208,8 +213,8 @@ internal sealed class StorageExportWriter
     {
         try
         {
-            await Task.Run(() => WriteFileIntoAsync(backup, destination)).ConfigureAwait(false);
-            _logger.Warning($"Export: put back the earlier content of '{destination.Name}' after the failed copy");
+            await Task.Run(() => WriteFileIntoAsync(backup, destination, CancellationToken.None)).ConfigureAwait(false);
+            _logger.Warning($"Export: put back the earlier content of '{destination.Name}' after the copy did not complete");
             return true;
         }
         catch (Exception ex)
@@ -243,16 +248,21 @@ internal sealed class StorageExportWriter
     /// </remarks>
     /// <returns>The name of the file written — which the provider can still change — or null when
     /// the export failed.</returns>
-    internal Task<string?> WriteNewAsync(IStorageFolder folder, string fileName, Func<string, bool> exportToPath) =>
-        WriteNewAsync(new StorageItemFolder(folder), fileName, exportToPath);
+    /// <param name="cancellationToken">Stops the export and the copy (#1327). A cancelled write
+    /// leaves no file, as a failed one does, and nothing is thrown.</param>
+    internal Task<string?> WriteNewAsync(IStorageFolder folder, string fileName, Func<string, bool> exportToPath,
+        CancellationToken cancellationToken = default) =>
+        WriteNewAsync(new StorageItemFolder(folder), fileName, exportToPath, cancellationToken);
 
-    /// <summary>As <see cref="WriteNewAsync(IStorageFolder, string, Func{string, bool})"/>, over the seam.</summary>
-    internal async Task<string?> WriteNewAsync(IExportFolder folder, string fileName, Func<string, bool> exportToPath)
+    /// <summary>As <see cref="WriteNewAsync(IStorageFolder, string, Func{string, bool}, CancellationToken)"/>, over the seam.</summary>
+    internal async Task<string?> WriteNewAsync(IExportFolder folder, string fileName, Func<string, bool> exportToPath,
+        CancellationToken cancellationToken = default)
     {
         var staging = NewStagingPath();
         try
         {
-            if (!await ExportToStagingAsync(exportToPath, staging, fileName).ConfigureAwait(false))
+            if (!await ExportToStagingAsync(exportToPath, staging, fileName, cancellationToken).ConfigureAwait(false)
+                || cancellationToken.IsCancellationRequested)
             {
                 return null;
             }
@@ -283,7 +293,7 @@ internal sealed class StorageExportWriter
                 return null;
             }
 
-            return await CopyAsync(staging, file).ConfigureAwait(false) == CopyResult.Written ? file.Name : null;
+            return await CopyAsync(staging, file, cancellationToken).ConfigureAwait(false) == CopyResult.Written ? file.Name : null;
         }
         finally
         {
@@ -378,7 +388,8 @@ internal sealed class StorageExportWriter
 
     /// <summary>Runs the exporter off the calling thread: it reads the whole session from the
     /// database synchronously, and the caller is the UI thread.</summary>
-    private async Task<bool> ExportToStagingAsync(Func<string, bool> exportToPath, string staging, string destinationName)
+    private async Task<bool> ExportToStagingAsync(Func<string, bool> exportToPath, string staging, string destinationName,
+        CancellationToken cancellationToken)
     {
         try
         {
@@ -386,8 +397,21 @@ internal sealed class StorageExportWriter
         }
         catch (Exception ex)
         {
-            _logger.Error(ex, $"Export: could not write the CSV for '{destinationName}'");
+            LogStop(ex, $"Export: could not write the CSV for '{destinationName}'", cancellationToken);
             return false;
+        }
+    }
+
+    /// <summary>Logs why an export stopped. A Cancel of the user is not an error.</summary>
+    private void LogStop(Exception ex, string failure, CancellationToken cancellationToken)
+    {
+        if (ex is OperationCanceledException && cancellationToken.IsCancellationRequested)
+        {
+            _logger.Information("Export: stopped, because the user cancelled it");
+        }
+        else
+        {
+            _logger.Error(ex, failure);
         }
     }
 
@@ -406,17 +430,18 @@ internal sealed class StorageExportWriter
 
     /// <param name="removePartial">Delete the destination when the copy fails after it was opened:
     /// true when it held nothing before. False when the caller writes the earlier content back.</param>
-    private async Task<CopyResult> CopyAsync(string staging, IExportFile destination, bool removePartial = true)
+    private async Task<CopyResult> CopyAsync(string staging, IExportFile destination, CancellationToken cancellationToken,
+        bool removePartial = true)
     {
         var opened = false;
         try
         {
-            await Task.Run(() => WriteFileIntoAsync(staging, destination, () => opened = true)).ConfigureAwait(false);
+            await Task.Run(() => WriteFileIntoAsync(staging, destination, cancellationToken, () => opened = true)).ConfigureAwait(false);
             return CopyResult.Written;
         }
         catch (Exception ex)
         {
-            _logger.Error(ex, $"Export: could not write '{destination.Name}'");
+            LogStop(ex, $"Export: could not write '{destination.Name}'", cancellationToken);
             if (!opened)
             {
                 await DeleteIfEmptyAsync(destination).ConfigureAwait(false);
@@ -436,15 +461,18 @@ internal sealed class StorageExportWriter
     /// <summary>Replaces the content of <paramref name="destination"/> with the file at
     /// <paramref name="source"/>, through the destination's own stream.</summary>
     /// <param name="onOpened">Called once the destination is open, and so truncated.</param>
-    private static async Task WriteFileIntoAsync(string source, IExportFile destination, Action? onOpened = null)
+    private static async Task WriteFileIntoAsync(string source, IExportFile destination, CancellationToken cancellationToken,
+        Action? onOpened = null)
     {
+        // Before the open, which truncates the destination.
+        cancellationToken.ThrowIfCancellationRequested();
         await using var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read,
             CopyBufferSize, FileOptions.SequentialScan);
         var target = await destination.OpenWriteAsync().ConfigureAwait(false);
         onOpened?.Invoke();
         await using (target.ConfigureAwait(false))
         {
-            await input.CopyToAsync(target, CopyBufferSize).ConfigureAwait(false);
+            await input.CopyToAsync(target, CopyBufferSize, cancellationToken).ConfigureAwait(false);
 
             // A stream that does not truncate on open would keep the tail of a longer prior
             // file past the new end. The Android stream ("wt") truncates and cannot seek;
