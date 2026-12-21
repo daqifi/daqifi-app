@@ -131,7 +131,9 @@
                 <Button Content="Try again" Command="{Binding RetryExportCommand}" Width="120" Height="32" Margin="0,0,10,0"
                         Theme="{StaticResource DarkSecondaryButton}"
                         IsVisible="{Binding !ExportSucceeded}"/>
-                <Button Content="Done" Click="btnDone_Click" Width="120" Height="32" Theme="{StaticResource DarkPrimaryButton}"/>
+                <!-- Return and Escape both close the result. As on the form, only while this panel shows (#1266). -->
+                <Button Content="Done" Click="btnDone_Click" Width="120" Height="32" Theme="{StaticResource DarkPrimaryButton}"
+                        IsDefault="True" IsCancel="True"/>
             </StackPanel>
         </StackPanel>
 

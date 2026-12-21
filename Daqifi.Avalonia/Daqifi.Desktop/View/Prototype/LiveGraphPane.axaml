@@ -736,8 +736,8 @@
                             <TextBlock Text="Waiting for the first sample from the device."
                                        Classes="emptyBody"
                                        IsVisible="{Binding !IsFirstSampleOverdue}"/>
-                            <!-- After FirstSampleHintDelay with no sample, say what to do (#860). -->
-                            <TextBlock Text="No data yet. Check the device connection, then press STOP and START again."
+                            <!-- After FirstSampleHintDelay with no sample, say what to do (#860, #1262). -->
+                            <TextBlock Text="{Binding FirstSampleOverdueHint}"
                                        Classes="emptyBody"
                                        IsVisible="{Binding IsFirstSampleOverdue}"/>
                         </StackPanel>

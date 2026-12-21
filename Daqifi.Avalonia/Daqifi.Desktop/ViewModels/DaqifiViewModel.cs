@@ -3898,6 +3898,24 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         && Plotter?.HasPlotData != true;
 
     /// <summary>
+    /// The Live Graph's line when <see cref="IsFirstSampleOverdue"/>: what to do about a stream that
+    /// sends no sample (#860).
+    /// </summary>
+    /// <remarks>
+    /// Over WiFi the usual cause is a board whose WiFi console stopped answering at the stream
+    /// start. STOP and START do not bring it back; switching the board off and on does (#1262).
+    /// Read on each tick of the elapsed clock, with <see cref="IsFirstSampleOverdue"/>.
+    /// </remarks>
+    public string FirstSampleOverdueHint =>
+        DevicesThatMustSendData().Any(device => device.ConnectionType == ConnectionType.Wifi)
+            ? $"No data yet. The device may have stopped answering. Push STOP. {Daqifi.Desktop.Device.WiFiDevice.WifiNoAnswer.Recovery}"
+            : FirstSampleOverdueUsbHint;
+
+    /// <summary>The <see cref="FirstSampleOverdueHint"/> for a stream with no WiFi device.</summary>
+    internal const string FirstSampleOverdueUsbHint =
+        "No data yet. Check the device connection, then press STOP and START again.";
+
+    /// <summary>
     /// What the Live Graph says while a streaming device sends no data (#1152), for example "No data
     /// from Nq1 E898 for 8 s. Check the WiFi connection." One line for each silent device; empty
     /// when every device sends data.
@@ -4136,6 +4154,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     {
         OnPropertyChanged(nameof(LoggingElapsed));
         OnPropertyChanged(nameof(IsFirstSampleOverdue));
+        OnPropertyChanged(nameof(FirstSampleOverdueHint));
         CheckForStalledStream();
     }
 
@@ -4445,7 +4464,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         string? sessionName,
         Task<long?>? save)
     {
-        var state = new DeviceLostNotice.State(reason, outcome, sessionName, null, ReconnectsOnReplug: false);
+        var state = new DeviceLostNotice.State(reason, outcome, sessionName, null, ReconnectsOnReplug: false,
+            IsWifi: dropped?.ConnectionType == ConnectionType.Wifi);
         var notice = new ErrorDialogViewModel(string.Empty, DeviceLostNotice.Title);
         void Show(DeviceLostNotice.State next)
         {
