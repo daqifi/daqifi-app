@@ -709,12 +709,12 @@
                                          AutomationProperties.Name="Profile name"
                                          Text="{Binding NewProfileName}"/>
 
-                                <!-- CAPTURE shortcut -->
-                                <Button Content="CAPTURE FROM CURRENT SETTINGS"
+                                <!-- SAVE CURRENT SETTINGS shortcut: saves and closes the drawer (#1267) -->
+                                <Button Content="SAVE CURRENT SETTINGS"
                                         Theme="{StaticResource PillButton}"
                                         HorizontalAlignment="Left"
                                         Margin="0,14,0,0"
-                                        ToolTip.Tip="Snapshot currently active channels and device settings"
+                                        ToolTip.Tip="Save a profile with the channels that are on now and the current rate of each device"
                                         AutomationProperties.AutomationId="SaveCurrentSettingsButton"
                                         Command="{Binding SaveCurrentSettingsCommand}"/>
 

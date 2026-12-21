@@ -130,7 +130,7 @@ public sealed class ProfileActivationTests : IDisposable
         }
     }
 
-    /// <summary>The CAPTURE FROM CURRENT SETTINGS button.</summary>
+    /// <summary>The SAVE CURRENT SETTINGS button.</summary>
     private Profile CaptureCurrentSettings(string name)
     {
         var before = LoggingManager.Instance.SubscribedProfiles.ToList();
@@ -604,7 +604,7 @@ public sealed class ProfileActivationTests : IDisposable
     /// the file, then activated.
     /// </summary>
     /// <remarks>
-    /// CAPTURE FROM CURRENT SETTINGS now refuses a capture with no channel on (#1002), so the
+    /// SAVE CURRENT SETTINGS now refuses a capture with no channel on (#1002), so the
     /// profile is written as an older file would hold it.
     /// </remarks>
     [Fact]
@@ -1092,7 +1092,7 @@ public sealed class ProfileActivationTests : IDisposable
     }
 
     /// <summary>
-    /// #1002: CAPTURE FROM CURRENT SETTINGS with no channel on saved a profile that only switched
+    /// #1002: SAVE CURRENT SETTINGS with no channel on saved a profile that only switched
     /// channels off. It must save nothing and say why.
     /// </summary>
     [Fact]

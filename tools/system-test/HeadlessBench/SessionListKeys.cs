@@ -59,7 +59,7 @@ internal static partial class HeadlessBench
     }
 
     /// <summary>
-    /// LOGGED-KEYS: the session list's search box and keys. Seven checks:
+    /// LOGGED-KEYS: the session list's search box and keys. Eight checks:
     /// <list type="bullet">
     /// <item><c>search</c> — typing filters the list by name and by the date the row shows, ignoring
     /// case; text that matches nothing says so; Escape and the × each empty the box and give the
@@ -77,6 +77,8 @@ internal static partial class HeadlessBench
     /// <item><c>dates</c> — in de-DE, the rows, the open session's header and the drawer show the
     /// date and time as de-DE writes them.</item>
     /// <item><c>drawer</c> — Tab and Shift+Tab stay in the drawer and Escape returns to the row.</item>
+    /// <item><c>focus-ring</c> — after mouse clicks the row gets the focus back without the focus
+    /// rectangle; after keys it gets the rectangle too.</item>
     /// <item><c>layout</c> — long names and the voltage axis remain legible at small sizes.</item>
     /// </list>
     /// </summary>
@@ -94,7 +96,7 @@ internal static partial class HeadlessBench
         {
             var lost = $"setup: the four seeded sessions did not all reach the list ({ListedSessions(shell)}), " +
                        $"or the pane has no SessionList ({list is not null}) or SessionSearchBox ({search is not null})";
-            foreach (var check in new[] { "search", "enter", "delete", "f2", "dates", "drawer", "layout" })
+            foreach (var check in new[] { "search", "enter", "delete", "f2", "dates", "drawer", "focus-ring", "layout" })
             {
                 Step(1, "LOGGED-KEYS", check, false, lost, null);
             }
@@ -107,6 +109,7 @@ internal static partial class HeadlessBench
         RunSessionEnterCheck(main, shell, list, search);
         RunSessionDeleteCheck(main, shell, list, tank);
         RunSessionDrawerCheck(main, shell, list, search, pump);
+        RunSessionFocusRingCheck(main, shell, list, search, pump);
         RunSessionF2Check(main, shell, list, search, pump);
         RunSessionDatesCheck(main, shell, list, oven);
         RunSessionLayoutCheck(main, shell, list, oven);
@@ -362,6 +365,45 @@ internal static partial class HeadlessBench
         Pump();
         Step(1, "LOGGED-KEYS", "drawer", inside && cancelOk && restored && cleared,
             $"Tab always inside={inside}, cancel stays inside={cancelOk}, Escape restores row and keeps search={restored}, lost selection closes drawer={cleared}", null);
+    }
+
+    // #1267. The mouse part must not draw the focus rectangle; the keyboard part must keep it.
+    private static void RunSessionFocusRingCheck(Window main, DaqifiViewModel shell, ListBox list, TextBox search, LoggingSession pump)
+    {
+        var row = (Control)list.ContainerFromItem(pump)!;
+        Button RowButton(string name) => row.GetVisualDescendants().OfType<Button>().Single(b => AutomationProperties.GetName(b) == name);
+        var drawer = main.GetVisualDescendants().OfType<Grid>().Single(g => g.Name == "SessionDrawer");
+
+        search.Focus();
+        Click(main, RowButton("Session settings"));
+        var opened = shell.IsLoggingSessionSettingsOpen;
+        var delete = drawer.GetVisualDescendants().OfType<Button>().Single(b => b.Command == shell.DeleteLoggingSessionCommand);
+        Click(main, delete);
+        var asked = shell.ConfirmOverlay.IsOpen;
+        Click(main, main.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "ConfirmCancelButton"));
+        var deleteOk = asked && delete.IsFocused && !HasFocusRing(delete);
+        Click(main, drawer.GetVisualDescendants().OfType<Button>().Single(b => AutomationProperties.GetName(b) == "Close"));
+        var mouseOk = opened && !shell.IsLoggingSessionSettingsOpen && row.IsFocused && !HasFocusRing(row);
+        var shot = Capture(main, "t1-keys-focus-ring");
+
+        search.Focus();
+        FocusRow(list, pump);
+        PressKey(main, Key.Delete, PhysicalKey.Delete);
+        PumpUntil(() => shell.ConfirmOverlay.IsOpen, KeysStepTimeout);
+        PressKey(main, Key.Enter, PhysicalKey.Enter);
+        PumpUntil(() => !shell.ConfirmOverlay.IsOpen && !shell.IsLoggedDataBusy, KeysStepTimeout);
+        PumpFor(TimeSpan.FromMilliseconds(200));
+        var cancelOk = row.IsFocused && HasFocusRing(row);
+        PressKey(main, Key.F2, PhysicalKey.F2);
+        PumpFor(TimeSpan.FromMilliseconds(250));
+        var reopened = shell.IsLoggingSessionSettingsOpen;
+        PressKey(main, Key.Escape, PhysicalKey.Escape);
+        PumpFor(TimeSpan.FromMilliseconds(250));
+        var keyboardOk = reopened && !shell.IsLoggingSessionSettingsOpen && row.IsFocused && HasFocusRing(row);
+
+        Step(1, "LOGGED-KEYS", "focus-ring", deleteOk && mouseOk && cancelOk && keyboardOk,
+            $"Mouse: focus returns without a rectangle to DELETE={deleteOk}, the row={mouseOk}; " +
+            $"keyboard: the row keeps the rectangle after a cancelled delete={cancelOk}, after F2 and Escape={keyboardOk}", shot);
     }
 
     private static void RunSessionF2Check(Window main, DaqifiViewModel shell, ListBox list, TextBox search, LoggingSession pump)
