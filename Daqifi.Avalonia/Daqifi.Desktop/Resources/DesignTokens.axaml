@@ -116,10 +116,10 @@
     <!-- Two lines: the phone's status while streaming, which can be the no-data warning (#1183). -->
     <x:Double x:Key="MinHeightStatusStreaming">36</x:Double>
 
-    <!-- Monospace family for numeric readouts / serial numbers / values. One name, not a
-         list: Services/AppFonts.cs maps Consolas to Menlo on macOS/iOS and to the system
-         "monospace" font on Linux/Android. A list would break that on Linux/Android, where
-         Avalonia rejects "monospace" inside a list (see AppFonts). -->
+    <!-- Monospace family for numeric readouts / serial numbers / values. Every view uses this
+         token, never a family name of its own (AppFontsTests checks that). Services/AppFonts.cs
+         maps Consolas to Menlo on macOS/iOS and to the bundled DejaVu Sans Mono on Android and
+         Linux; Windows keeps the real Consolas. -->
     <FontFamily x:Key="MonoFontFamily">Consolas</FontFamily>
 
 </ResourceDictionary>

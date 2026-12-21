@@ -25,6 +25,8 @@ public partial class LoggedDataPanePrototype : UserControl
     private readonly AppLogger _logger = AppLogger.Instance;
     private CancellationTokenSource? _renameSessionCts;
     private Control? _focusBeforeConfirm;
+    private NavigationMethod _confirmReturnMethod;
+    private NavigationMethod _drawerReturnMethod;
 
     /// <summary>The view model whose selected session the NAME box shows. Null while the pane is
     /// not loaded, so an unloaded pane holds no subscription on it.</summary>
@@ -76,6 +78,10 @@ public partial class LoggedDataPanePrototype : UserControl
                 // The row may have been filtered out by a rename by the time layout settles.
                 var opening = SessionDrawer.IsVisible;
                 var session = _nameBoxHost?.SelectedLoggingSession;
+                if (opening)
+                {
+                    _drawerReturnMethod = FocusReturn.MethodFor(TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() as Control);
+                }
                 Dispatcher.UIThread.Post(() =>
                 {
                     if (!IsEffectivelyVisible || opening != SessionDrawer.IsVisible || ConfirmOverlayHost.IsVisible)
@@ -90,7 +96,7 @@ public partial class LoggedDataPanePrototype : UserControl
                     }
                     else
                     {
-                        FocusSessionOrSearch(session);
+                        FocusSessionOrSearch(session, _drawerReturnMethod);
                     }
                 }, DispatcherPriority.Loaded);
             }
@@ -186,6 +192,10 @@ public partial class LoggedDataPanePrototype : UserControl
         var opening = e.NewValue is true;
         var previous = _focusBeforeConfirm;
         _focusBeforeConfirm = opening ? TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() as Control : null;
+        if (opening)
+        {
+            _confirmReturnMethod = FocusReturn.MethodFor(_focusBeforeConfirm);
+        }
 
         // Wait for the overlay and its underlying controls to finish switching states.
         Dispatcher.UIThread.Post(() =>
@@ -203,27 +213,27 @@ public partial class LoggedDataPanePrototype : UserControl
 
             if (previous is { IsEffectivelyVisible: true, IsEffectivelyEnabled: true }
                 && (!SessionDrawer.IsVisible || SessionDrawer.IsVisualAncestorOf(previous))
-                && previous.Focus(NavigationMethod.Tab))
+                && previous.Focus(_confirmReturnMethod))
             {
                 return;
             }
 
             if (SessionDrawer.IsVisible)
             {
-                SessionNameTextBox.Focus(NavigationMethod.Tab);
+                SessionNameTextBox.Focus(_confirmReturnMethod);
             }
             else
             {
-                FocusSessionOrSearch(_nameBoxHost?.SelectedLoggingSession);
+                FocusSessionOrSearch(_nameBoxHost?.SelectedLoggingSession, _confirmReturnMethod);
             }
         }, DispatcherPriority.Input);
     }
 
-    private void FocusSessionOrSearch(LoggingSession? session)
+    private void FocusSessionOrSearch(LoggingSession? session, NavigationMethod method)
     {
-        if (session is null || SessionList.ContainerFromItem(session)?.Focus(NavigationMethod.Tab) != true)
+        if (session is null || SessionList.ContainerFromItem(session)?.Focus(method) != true)
         {
-            SessionSearchBox.Focus(NavigationMethod.Tab);
+            SessionSearchBox.Focus(method);
         }
     }
 

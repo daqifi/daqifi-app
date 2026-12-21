@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
+using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Avalonia.Views;
 using Daqifi.Core.Communication.Transport;
 using Xunit;
@@ -140,7 +141,7 @@ public sealed class MobileShellConnectFailureTests : IDisposable
     /// error occurred". A real listener that accepts and closes plays it here.
     /// </summary>
     [Fact]
-    public async Task A_device_that_accepts_and_closes_at_once_says_the_connection_closed()
+    public async Task A_device_that_accepts_and_closes_at_once_says_close_other_apps_then_switch_it_off_and_on()
     {
         await using var peer = AcceptAndClosePeer.Start();
         _shell.ManualIp = "127.0.0.1";
@@ -149,9 +150,32 @@ public sealed class MobileShellConnectFailureTests : IDisposable
         await _shell.ManualConnectCommand.ExecuteAsync(null);
 
         Assert.False(_shell.IsConnected);
+        // The network is good: another app holds the board, or its console stopped answering, as
+        // the real mute board on fw 3.9.1 can (#1262, PR #1263 board check). Both steps, in order.
         Assert.Equal(
-            $"Could not connect to 127.0.0.1:{peer.Port} — the connection closed during setup. " +
-            "Make sure that both devices are on the same WiFi network.",
+            $"Could not connect to 127.0.0.1:{peer.Port}. Close any other app that uses the device. " +
+            "If none does, switch the device off and then on, wait 30 s, and connect again.",
+            _shell.Status);
+    }
+
+    /// <summary>
+    /// #1262: a board whose WiFi console stopped answering accepts the TCP connection and sends
+    /// nothing. Both devices are on the same network then, so the status must say to switch the
+    /// board off and on instead.
+    /// </summary>
+    [Fact]
+    public async Task A_board_that_accepts_and_does_not_answer_says_switch_it_off_and_on()
+    {
+        using var board = new SilentLoopbackBoard();
+        _shell.ManualIp = "127.0.0.1";
+        _shell.ManualPort = board.Port.ToString();
+
+        await _shell.ManualConnectCommand.ExecuteAsync(null);
+
+        Assert.False(_shell.IsConnected);
+        Assert.Equal(
+            $"Could not connect to 127.0.0.1:{board.Port}. The device accepted the connection but did " +
+            "not answer. Switch the device off and then on, wait 30 s, and connect again.",
             _shell.Status);
     }
 

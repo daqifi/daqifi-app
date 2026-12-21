@@ -18,14 +18,6 @@ namespace Daqifi.Avalonia.Tests.Channels;
 /// than merely checking that scaling is wired up, so they fail on a semantic drift instead of
 /// passing through it.
 /// </para>
-///
-/// <para>
-/// Note the deliberate asymmetry in the production code that shapes several cases: the setter
-/// validates with an <em>integer</em> parameter (<c>["x"] = 1</c>), while
-/// <see cref="AbstractChannel.ActiveSample"/> evaluates with a <em>double</em>. An expression can
-/// therefore validate under integer arithmetic and run under floating-point arithmetic, and
-/// <see cref="Validation_uses_an_integer_parameter_while_evaluation_uses_a_double"/> pins that.
-/// </para>
 /// </summary>
 public class ChannelScalingExpressionTests
 {
@@ -212,15 +204,161 @@ public class ChannelScalingExpressionTests
     }
 
     [Fact]
-    public void Validation_uses_an_integer_parameter_while_evaluation_uses_a_double()
+    public void Division_does_not_truncate_to_an_integer()
     {
-        // The setter validates with ["x"] = 1, so "x / 2" is checked under integer arithmetic and
-        // then run under floating-point arithmetic. Both halves matter: the expression must be
-        // accepted, and it must not carry integer truncation into the evaluated result.
-        var channel = Scaled("x / 2");
+        Assert.Equal(0.5, Push(Scaled("x / 2"), 1.0), precision: 10);
+    }
 
-        Assert.True(channel.HasValidExpression);
-        Assert.Equal(0.5, Push(channel, 1.0), precision: 10);
+    // ---- What a user types: ^, lower-case functions, and a reason for each refusal (#1276) ---
+    //
+    // NCalc reads ^ as a bitwise XOR, so x^2 made 6 from 3.7 with no error. The app reads it as
+    // the power operator, as each spreadsheet and MATLAB do.
+
+    [Theory]
+    [InlineData("x^2", 13.69)]
+    [InlineData("x ^ 2", 13.69)]
+    [InlineData("x**2", 13.69)]
+    [InlineData("Pow(x,2)", 13.69)]
+    [InlineData("pow(x,2)", 13.69)]
+    [InlineData("POW(x,2)", 13.69)]
+    [InlineData("sqrt(x)", 1.9235384061671343)]
+    [InlineData("sin(x)", -0.5298361409084934)]
+    [InlineData("abs(-x)", 3.7)]
+    [InlineData("max(x,1)", 3.7)]
+    [InlineData("min(x,1)", 1.0)]
+    [InlineData("ln(x)", 1.308332819650179)]
+    [InlineData("log10(x)", 0.568201724066995)]
+    [InlineData("log(x,10)", 0.568201724066995)]
+    [InlineData("X*2", 7.4)]
+    [InlineData("pi*x", 11.623892818282235)]
+    [InlineData("PI*x", 11.623892818282235)]
+    // The sign applies after the power, as in MATLAB, Python and written mathematics. A
+    // spreadsheet applies it before and gives +13.69 for the first row; (-x)^2 says that here.
+    [InlineData("-x^2", -13.69)]
+    [InlineData("1-x^2", -12.69)]
+    [InlineData("2*-x^2", -27.38)]
+    [InlineData("(-x)^2", 13.69)]
+    [InlineData("2*x^3", 101.306)]
+    [InlineData("x^3*2", 101.306)]
+    [InlineData("x^2/2", 6.845)]
+    [InlineData("x^-1", 0.27027027027027023)]
+    [InlineData("x^(-1)", 0.27027027027027023)]
+    [InlineData("x^0.5", 1.9235384061671343)]
+    // A sign in an exponent before a name, a function call or a group: 10^-x is the pH formula.
+    [InlineData("1e4*10^-x", 1.9952623149688788)]
+    [InlineData("2^-x", 0.07694652583405726)]
+    [InlineData("1-2^-x", 0.9230534741659427)]
+    [InlineData("2 ** - x", 0.07694652583405726)]
+    [InlineData("1e5*10^-(x+1)", 1.9952623149688786)]
+    [InlineData("2^-sqrt(x)", 0.263607184099477)]
+    [InlineData("2^-(x-10^-(x-3))", 0.08835932644915302)]
+    [InlineData("x^-PI", 0.016403693195394285)]
+    [InlineData("1e4*10^-X*2", 3.9905246299377577)]
+    [InlineData("1/2^-x+x^2", 26.68603834169977)]
+    [InlineData("if(x>1,2^-x,0)", 0.07694652583405726)]
+    [InlineData("2^-if(')'==')',2,3)", 0.25)]
+    [InlineData("(x+1)^2", 22.09)]
+    [InlineData("x^(x-1.7)", 13.69)]
+    [InlineData("sqrt(x)^2", 3.7)]
+    [InlineData("(x^2)^3", 2565.726409)]
+    [InlineData("x^(2^3)", 35124.7945392)]
+    [InlineData("0.5*x^2 - 3*x^2 + 2^(x^2-12.69)", -32.225)]
+    [InlineData("if(x^2 > 13, x^3, x)", 50.653)]
+    public void An_expression_means_what_a_user_expects(string expression, double expected)
+    {
+        var channel = Scaled(expression);
+
+        Assert.True(channel.HasValidExpression, channel.ScaleExpressionError);
+        Assert.False(channel.ShowsScaleExpressionError);
+        Assert.Equal(expected, Push(channel, 3.7), 4);
+        // The box and the saved settings read this property: the text stays as typed.
+        Assert.Equal(expression, channel.ScaleExpression);
+    }
+
+    [Theory]
+    [InlineData("if('a^b' == 'a**b', 1, x^2)")]
+    [InlineData("if(\"a^b\" == \"a**b\", 1, x^2)")]
+    [InlineData("if('it\\'s ^' == 'it\\'s **', 1, x^2)")]
+    public void A_caret_in_a_string_stays_a_caret(string expression)
+    {
+        Assert.Equal(13.69, Push(Scaled(expression), 3.7), 4);
+    }
+
+    [Fact]
+    public void A_caret_after_a_quote_in_a_delimited_name_is_still_a_power()
+    {
+        // The quote in ['] is not the start of a string. A scan that thinks so would leave the ^
+        // for NCalc to read as XOR, in a branch that the check at entry does not evaluate.
+        Assert.Equal(13.69, Push(Scaled("if(x < 0, ['], 0) + x^2 + 0*Abs(if(x < 0, ['], 0))"), 3.7), 4);
+    }
+
+    [Theory]
+    // 64 in Excel and MATLAB, 512 in Python.
+    [InlineData("2^3^2")]
+    [InlineData("x ^ 2 ^ 3")]
+    // NCalc reads this one as x**4, which no convention gives.
+    [InlineData("x^-2^2")]
+    [InlineData("x**-2**2")]
+    [InlineData("x^1e-3^2")]
+    [InlineData("x^[x]^2")]
+    [InlineData("x^(1+(2*x))^2")]
+    [InlineData("x^sqrt(4)^2")]
+    [InlineData("2^-x^2")]
+    [InlineData("2^-sqrt(x)^2")]
+    [InlineData("x^if(')'==')',2,3)^2")]
+    public void A_power_of_a_power_without_parentheses_is_refused(string expression)
+    {
+        AssertRefused(expression, "USE PARENTHESES FOR A POWER OF A POWER: (x^2)^3");
+    }
+
+    [Theory]
+    [InlineData("foo(x)", "UNKNOWN FUNCTION foo")]
+    [InlineData("y*2", "UNKNOWN NAME y, USE x")]
+    [InlineData("x2 + 1", "UNKNOWN NAME x2, USE x")]
+    [InlineData("pow(x)", "POW() TAKES EXACTLY 2 ARGUMENTS")]
+    [InlineData("log(x)", "LOG() TAKES EXACTLY 2 ARGUMENTS")]
+    [InlineData("pow(x,0,5)", "POW() TAKES EXACTLY 2 ARGUMENTS")]
+    [InlineData("2^-x!", "USE PARENTHESES FOR A SIGN IN AN EXPONENT: 10^(-x)")]
+    [InlineData("2x", "WRITE * TO MULTIPLY: 2*x, NOT 2x")]
+    [InlineData("1.5 x + 1", "WRITE * TO MULTIPLY: 2*x, NOT 2x")]
+    [InlineData("3x^2 + 1", "WRITE * TO MULTIPLY: 2*x, NOT 2x")]
+    [InlineData("2(x+1)", "WRITE * TO MULTIPLY: 2*x, NOT 2x")]
+    [InlineData("(x+1)(x+2)", "WRITE * TO MULTIPLY: 2*x, NOT 2x")]
+    [InlineData("x*0,5", "USE A POINT FOR DECIMALS: 0.5, NOT 0,5")]
+    [InlineData("(x*0,5)", "USE A POINT FOR DECIMALS: 0.5, NOT 0,5")]
+    [InlineData("2*(x + 0,5)", "USE A POINT FOR DECIMALS: 0.5, NOT 0,5")]
+    // The comma and the digits here are correct, so no hint may blame them.
+    [InlineData("pow(10,2)*", "INVALID EXPRESSION")]
+    [InlineData("pow(x+1,2", "INVALID EXPRESSION")]
+    [InlineData("log10(x)*", "INVALID EXPRESSION")]
+    [InlineData("1e3*x*", "INVALID EXPRESSION")]
+    // Not a number, so no sample could ever be scaled.
+    [InlineData("'abc'", "INVALID EXPRESSION")]
+    public void A_refusal_says_the_reason(string expression, string reason)
+    {
+        AssertRefused(expression, reason);
+    }
+
+    private static void AssertRefused(string expression, string reason)
+    {
+        var channel = Scaled(expression);
+
+        Assert.Equal(reason, channel.ScaleExpressionError);
+        Assert.True(channel.ShowsScaleExpressionError);
+        Assert.Null(channel.Expression);
+        // Refused: the sample keeps its raw value, as before.
+        Assert.Equal(3.7, Push(channel, 3.7));
+    }
+
+    [Fact]
+    public void The_length_limit_counts_the_text_as_typed()
+    {
+        // Each ^ becomes two characters for NCalc; the user must not lose room for that.
+        var unit = "+x^2";
+        var expression = "x" + string.Concat(Enumerable.Repeat(unit, 255)) + "  ";
+        Assert.Equal(1023, expression.Length);
+
+        Assert.Equal(1.0 + 255, Push(Scaled(expression), 1.0));
     }
 
     // ---- A sample the expression cannot scale (#540) ----------------------------------------

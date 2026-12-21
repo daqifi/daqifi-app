@@ -26,6 +26,7 @@ internal sealed class ScriptedReplyTransport(Func<string, byte[]?> reply) : Stre
     private readonly List<string> _commands = [];
     private readonly Queue<byte> _answers = new();
     private bool _closed;
+    private volatile Task<int>? _asyncRead;
 
     /// <summary>
     /// A board that has an empty error queue and answers a status request with
@@ -111,6 +112,16 @@ internal sealed class ScriptedReplyTransport(Func<string, byte[]?> reply) : Stre
     public void Connect() => SetConnected(true);
 
     public void Disconnect() => SetConnected(false);
+
+    /// <summary>
+    /// The newest asynchronous read, or null before the first one. Core's SD download reads this
+    /// way; its message reader uses <see cref="Read"/>. Once it has started, only an answer or
+    /// disposal completes it: it does not observe its token, as a serial read does not.
+    /// </summary>
+    public Task<int>? AsyncRead => _asyncRead;
+
+    public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+        _asyncRead = base.ReadAsync(buffer, offset, count, cancellationToken);
 
     public override int Read(byte[] buffer, int offset, int count)
     {

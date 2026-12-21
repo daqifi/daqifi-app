@@ -1,0 +1,143 @@
+using System.Text.RegularExpressions;
+using NCalc;
+using NCalc.Exceptions;
+
+namespace Daqifi.Desktop.Channel;
+
+/// <summary>
+/// The one place that turns the text of a SCALING box into an NCalc expression and evaluates it.
+/// The check at entry and the scaling of each sample both use it, so they cannot disagree (#1276).
+/// </summary>
+internal static partial class ScaleExpressionReader
+{
+    private const string PowerOfPowerMessage = "USE PARENTHESES FOR A POWER OF A POWER: (x^2)^3";
+    private const string SignedExponentMessage = "USE PARENTHESES FOR A SIGN IN AN EXPONENT: 10^(-x)";
+    private const string MultiplyMessage = "WRITE * TO MULTIPLY: 2*x, NOT 2x";
+    private const string DecimalPointMessage = "USE A POINT FOR DECIMALS: 0.5, NOT 0,5";
+
+    /// <summary>
+    /// Makes the expression for <paramref name="text"/> and evaluates it one time.
+    /// </summary>
+    /// <remarks>
+    /// <c>^</c> is the power operator here, as in a spreadsheet or MATLAB. NCalc spells that
+    /// <c>**</c> and reads <c>^</c> as a bitwise XOR, which changed 3.7 into 6 for <c>x^2</c> with
+    /// no error. The text the user typed does not change: only NCalc sees the translation, and only
+    /// when the text changes, never for a sample.
+    /// </remarks>
+    /// <param name="text">The text of the box, already inside the length and nesting limits.</param>
+    /// <param name="expression">The expression, or null when the text is refused.</param>
+    /// <param name="error">Why the text is refused, for the label under the box; otherwise empty.</param>
+    internal static bool TryRead(string text, out Expression? expression, out string error)
+    {
+        expression = null;
+
+        // The text with no spaces, and with 0 for each string and [name]: what is left has only
+        // operators, numbers, names and parentheses, so the patterns below can read it.
+        var bare = SpaceOrLiteral().Replace(text, m => string.IsNullOrWhiteSpace(m.Value) ? "" : "0");
+
+        // 2^3^2 is 64 in Excel and MATLAB, and 512 in Python and NCalc. NCalc also reads x**-2**2
+        // as x**4, which is wrong in all of them. No answer is safe to record, so ask.
+        if (PowerOfPower().IsMatch(bare))
+        {
+            error = PowerOfPowerMessage;
+            return false;
+        }
+
+        // Phone keyboards start a line with a capital letter, hence X as well as x. Done in the text
+        // because a dictionary that ignores case makes the lookup of x slower for each sample.
+        var translated = CaretOrNameOrLiteral().Replace(text, m => m.Value switch
+        {
+            "^" => "**",
+            "X" or "PI" or "Pi" => m.Value.ToLowerInvariant(),
+            _ => m.Value
+        });
+
+        // NCalc reads a sign after ** only before a number, so 10^-x needs 10**(-x). Outermost
+        // first; each pass then finds the ones inside the groups of the pass before.
+        for (var before = string.Empty; before != translated;)
+        {
+            before = translated;
+            translated = SignedExponent().Replace(
+                before, m => m.Groups["signed"] is { Success: true, Value: var signed } ? $"**({signed})" : m.Value);
+        }
+
+        var candidate = new Expression(translated, ExpressionOptions.IgnoreCaseAtBuiltInFunctions)
+        {
+            Parameters = { ["pi"] = Math.PI }
+        };
+
+        try
+        {
+            Evaluate(candidate, 1);
+            expression = candidate;
+            error = string.Empty;
+            return true;
+        }
+        catch (NCalcFunctionNotFoundException ex)
+        {
+            error = $"UNKNOWN FUNCTION {ex.FunctionName}";
+        }
+        catch (NCalcParameterNotDefinedException ex)
+        {
+            error = $"UNKNOWN NAME {ex.ParameterName}, USE x";
+        }
+        catch (NCalcEvaluationException ex) when (ex.Message.Contains("() takes", StringComparison.Ordinal))
+        {
+            // "Pow() takes exactly 2 arguments"
+            error = ex.Message.ToUpperInvariant();
+        }
+        catch (Exception)
+        {
+            // Name one of the last two usual mistakes only if its correction makes the text readable.
+            error = BareSignedExponent().IsMatch(translated) ? SignedExponentMessage
+                : IsCorrectedBy(MissingMultiply(), "$&*") ? MultiplyMessage
+                : IsCorrectedBy(DecimalComma(), ".") ? DecimalPointMessage
+                : AbstractChannel.InvalidExpressionMessage;
+        }
+
+        return false;
+
+        bool IsCorrectedBy(Regex mistake, string correction) =>
+            mistake.IsMatch(bare) && !new Expression(mistake.Replace(bare, correction)).HasErrors();
+    }
+
+    /// <summary>The value of <paramref name="expression"/> for the raw value <paramref name="x"/>.</summary>
+    internal static double Evaluate(Expression expression, double x)
+    {
+        expression.Parameters["x"] = x;
+        return Convert.ToDouble(expression.Evaluate());
+    }
+
+    // NCalc's two forms of string (with \ as the escape) and its two forms of delimited name.
+    private const string Literal = @"'(?:\\.|[^'\\])*'|""(?:\\.|[^""\\])*""|\[[^\]]*\]|\{[^}]*\}";
+
+    [GeneratedRegex(@"\^|\b(?:X|PI|Pi)\b|" + Literal)]
+    private static partial Regex CaretOrNameOrLiteral();
+
+    [GeneratedRegex(@"\s+|" + Literal)]
+    private static partial Regex SpaceOrLiteral();
+
+    // A power operator, its operand (a number, a name, a function call or a group in parentheses,
+    // each with an optional sign) and then a power operator again.
+    [GeneratedRegex(@"(?:\^|\*\*)[+-]*(?:[\d.]+[eE][+-]\d+|[\w.]*)"
+        + @"(?:\((?>[^()]+|(?<open>\()|(?<-open>\)))*(?(open)(?!))\))?!*(?:\^|\*\*)")]
+    private static partial Regex PowerOfPower();
+
+    // One group in parentheses, with the groups inside it.
+    private const string Group = @"\((?>[^()'""\[{]+|" + Literal + @"|(?<open>\()|(?<-open>\)))*(?(open)(?!))\)";
+
+    // A power operator, a sign, and then one name, function call or group. Not before a factorial:
+    // 2^-x! has two meanings, so that text is refused with a reason. A string is skipped.
+    [GeneratedRegex(Literal + @"|\*\*\s*(?<signed>[+-][+\-\s]*(?>[A-Za-z_]\w*(?:\s*" + Group + ")?|" + Group + @"))(?!\s*!(?!=))")]
+    private static partial Regex SignedExponent();
+
+    [GeneratedRegex(@"\*\*\s*[+-][+\-\s]*[A-Za-z_(]")]
+    private static partial Regex BareSignedExponent();
+
+    // A number that is not the end of a name (log10), or a closed parenthesis, before an operand.
+    [GeneratedRegex(@"(?<![\w.])[\d.]+(?=[A-Za-z(])|\)(?=[\w(])")]
+    private static partial Regex MissingMultiply();
+
+    [GeneratedRegex(@"(?<=\d),(?=\d)")]
+    private static partial Regex DecimalComma();
+}

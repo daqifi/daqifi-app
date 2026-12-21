@@ -151,6 +151,40 @@ public sealed class ViewAttachmentLifetimeTests
         Assert.Equal(1, _built[0].DisposeCount);
     }
 
+    /// <summary>
+    /// #1282: Android makes the activity again for a configuration change, for example a new display
+    /// size. The same view model must go to the next activity, or a running recording stops.
+    /// </summary>
+    [Fact]
+    public void A_detach_that_keeps_the_view_model_polls_it_again_on_the_next_attach()
+    {
+        var lifetime = Create();
+        lifetime.Attached();
+        _events.Clear();
+
+        lifetime.Detached(keep: true);
+        lifetime.Attached();
+
+        Assert.Equal(["stop", "start"], _events);
+        Assert.Same(_built[0], lifetime.Current);
+        Assert.False(lifetime.Current.IsDisposed);
+    }
+
+    /// <summary>A kept view model is still released when its activity then closes.</summary>
+    [Fact]
+    public void A_detach_after_a_kept_one_disposes_the_view_model()
+    {
+        var lifetime = Create();
+        lifetime.Attached();
+        lifetime.Detached(keep: true);
+        lifetime.Attached();
+        _events.Clear();
+
+        lifetime.Detached();
+
+        Assert.Equal(["stop", "dispose 1"], _events);
+    }
+
     [Fact]
     public void A_second_attach_without_a_detach_keeps_the_view_model()
     {

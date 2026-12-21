@@ -280,7 +280,7 @@ public sealed class ProfileNameRefusalTests : IDisposable
         Assert.Contains(LoggingManager.Instance.SubscribedProfiles, p => p.Name == "New rig");
     }
 
-    /// <summary>CAPTURE FROM CURRENT SETTINGS writes through the same <c>XDocument.Save</c> too.</summary>
+    /// <summary>SAVE CURRENT SETTINGS writes through the same <c>XDocument.Save</c> too.</summary>
     [Fact]
     public void Capturing_current_settings_with_a_control_character_says_the_name_is_the_problem()
     {
