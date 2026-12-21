@@ -121,6 +121,12 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         // Static as well; Dispose unsubscribes (#1018).
         BackgroundActivityStatus.StopRequested += StopRunFromNotification;
         PrefillManualEndpointFromRecentDevice();
+        Devices.CollectionChanged += (_, _) =>
+        {
+            OnPropertyChanged(nameof(IsFirstUse));
+            OnPropertyChanged(nameof(ShowFirstUseGuide));
+            OnPropertyChanged(nameof(PlotPlaceholderDetail));
+        };
     }
 
     /// <summary>
@@ -149,6 +155,14 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// </summary>
     internal const string ScanningStatus = "Looking for DAQiFi devices on this WiFi network…";
 
+    /// <summary>
+    /// The result of a sweep that found nothing. A new device is on its own WiFi network, so a scan
+    /// of any other network cannot find it (#1270). iOS shows this text too.
+    /// </summary>
+    public const string NoDeviceFoundStatus =
+        "No DAQiFi device found on this WiFi network. New device? Join its own WiFi network " +
+        "(the name starts with DAQiFi), then scan again. Or connect by IP.";
+
     // Manual entry: many consumer APs isolate wireless clients and drop the
     // UDP broadcast discovery uses — the desktop app has the same escape
     // hatch. The port Core connects on by default, not a local literal (#429).
@@ -160,13 +174,52 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(ScanCommand))]
+    [NotifyPropertyChangedFor(nameof(ShowFirstUseGuide))]
+    [NotifyPropertyChangedFor(nameof(PlotPlaceholderIcon))]
+    [NotifyPropertyChangedFor(nameof(PlotPlaceholderTitle))]
+    [NotifyPropertyChangedFor(nameof(PlotPlaceholderDetail))]
     private bool _isScanning;
+
+    /// <summary>True from a sweep that found nothing until the next scan or connection.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PlotPlaceholderTitle))]
+    private bool _scanFoundNothing;
+
+    /// <summary>
+    /// True while no WiFi device has ever connected, and none is listed (#1270). The user then needs
+    /// to know that a new device makes its own WiFi network.
+    /// </summary>
+    public bool IsFirstUse =>
+        !IsConnected && Devices.Count == 0 && StreamingFrequencyMemory.RecentWifiDevices.Count == 0;
+
+    /// <summary>The numbered steps for a new device, in the plot card. A scan shows its progress there.</summary>
+    public bool ShowFirstUseGuide => IsFirstUse && !IsScanning;
+
+    /// <summary>False on iOS, where an app cannot open the WiFi settings.</summary>
+    public bool CanOpenWifiSettings => WifiSettings.Open is not null;
+
+    [RelayCommand]
+    private void OpenWifiSettings()
+    {
+        AppLogger.Instance.AddBreadcrumb("ui", "Tapped Open WiFi settings");
+        try
+        {
+            WifiSettings.Open?.Invoke();
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Instance.Warning(ex, "Mobile: the WiFi settings did not open");
+            Status = "The WiFi settings did not open. Open them from your home screen.";
+        }
+    }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowChannelSelector))]
     [NotifyPropertyChangedFor(nameof(ShowDeviceList))]
     [NotifyCanExecuteChangedFor(nameof(DisconnectCommand))]
     [NotifyCanExecuteChangedFor(nameof(OpenDeviceSheetCommand))]
+    [NotifyPropertyChangedFor(nameof(IsFirstUse))]
+    [NotifyPropertyChangedFor(nameof(ShowFirstUseGuide))]
     [NotifyPropertyChangedFor(nameof(PlotPlaceholderTitle))]
     [NotifyPropertyChangedFor(nameof(PlotPlaceholderDetail))]
     [NotifyPropertyChangedFor(nameof(ShowChannelSelectionHint))]
@@ -424,13 +477,20 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
 
     /// <summary>
     /// The plot card's CAPS title when no stream is drawn: no device, idle, or waiting for the
-    /// device. With no device it says so, as the desktop Live Graph does (#1217).
+    /// device. With no device it says so, as the desktop Live Graph does (#1217), or it gives the
+    /// state of the scan (#1270).
     /// </summary>
     public string PlotPlaceholderTitle => IsStartingStream
         ? (IsLogToDeviceMode ? "STARTING THE LOG" : "STARTING THE STREAM")
         : IsLoggingToDevice ? "LOGGING TO THE DEVICE"
         : IsConnected ? "NO CHANNELS STREAMING"
+        : IsScanning ? "LOOKING FOR DEVICES"
+        : ScanFoundNothing ? "NO DEVICE FOUND"
+        : IsFirstUse ? "CONNECT A NEW NYQUIST"
         : "NO DEVICE CONNECTED";
+
+    /// <summary>The plot card's icon.</summary>
+    public string PlotPlaceholderIcon => IsScanning ? "mdi-wifi" : "mdi-chart-line-variant";
 
     /// <summary>The plot card's second line, under <see cref="PlotPlaceholderTitle"/>.</summary>
     public string PlotPlaceholderDetail => IsStartingStream
@@ -440,6 +500,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         : IsLoggingToDevice ? LoggingToDeviceDetail
         : IsLogToDeviceMode ? "Log to device is on: the samples go to the device's SD card, not to this screen."
         : IsConnected ? "Select your inputs and start streaming to see live data."
+        : Devices.Count > 0 ? "Tap your device in the list to connect."
+        : IsScanning ? $"This takes up to {WifiSweepLimit.TotalSeconds:0} seconds."
         : NoDevicePlotDetail;
 
     /// <summary>The plot card's body with no device: it names the button above the card (#1217).</summary>
@@ -940,6 +1002,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         }
         Devices.Clear();
         _staleTargets.Clear();
+        ScanFoundNothing = false;
         _scanOwnsStatus = !_connecting;
         ReportScanStatus(ScanningStatus);
         IsScanning = true;
@@ -984,9 +1047,9 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
                 {
                     if (!ReferenceEquals(_cts, cts)) { return; }
                     EndScanSweep();
-                    ReportScanStatus(Devices.Count == 0
-                        ? "No DAQiFi device found on this WiFi network. Make sure that both devices " +
-                          "are on the same network, or connect by IP."
+                    ScanFoundNothing = Devices.Count == 0;
+                    ReportScanStatus(ScanFoundNothing
+                        ? NoDeviceFoundStatus
                         : $"Scan finished — {CountOf(Devices.Count, "device")} found — tap one to connect.");
                     AppLogger.Instance.AddBreadcrumb(
                         "discovery", $"Discovery reached its time limit — {Devices.Count} device(s) found");
@@ -1152,7 +1215,11 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
 
     internal bool CanConnect => !_disposed && !_connecting && !IsConnected;
 
-    partial void OnIsConnectedChanged(bool value) => NotifyConnectCommands();
+    partial void OnIsConnectedChanged(bool value)
+    {
+        ScanFoundNothing = false;
+        NotifyConnectCommands();
+    }
 
     private void NotifyConnectCommands()
     {

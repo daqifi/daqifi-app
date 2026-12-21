@@ -564,6 +564,14 @@ captures once and verifies against the one for the current host, failing on a ch
 screen, a missing one, and one the baseline does not list (`shasum -c` only checks the
 names it was given, so the extra-file direction is checked separately).
 
+`mobile-portrait-1-stream`, `mobile-landscape-1-stream` and `mobile-portrait-5-settings` were
+re-recorded 2026-12-21 (macOS 26.5, Apple silicon, .NET SDK 10.0.303) for #1270. The capture has no
+device that connected before, so the Live Graph card now shows the three first-use steps in place of
+NO DEVICE CONNECTED. In landscape the card is a second column. The settings screen shows the portrait
+Live Graph behind its drawer. Three local `--determinism` runs of the branch (merged with `main` at
+`cf7a123a`) agreed on all forty-one screens, and the hashes are from run 1. The other thirty-eight
+hashes are `main`'s.
+
 The nine mobile screens (`mobile-portrait-1-stream` to `mobile-portrait-5-settings` and
 `mobile-landscape-1-stream` to `mobile-landscape-4-profiles`) were re-recorded 2026-12-20 (macOS
 26.5, Apple silicon, .NET SDK 10.0.303) for #1217. Every phone tab now shows one shared empty state

@@ -48,12 +48,14 @@ public partial class ProfilesPane : UserControl
     private void TrackOverlayFocus(Grid overlay, Func<Control> initialFocus)
     {
         Control? previous = null;
+        var method = NavigationMethod.Unspecified;
         overlay.PropertyChanged += (_, e) =>
         {
             if (e.Property != IsVisibleProperty || !IsLoaded) { return; }
             var opening = overlay.IsVisible;
             var restore = previous;
             previous = opening ? TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() as Control : null;
+            if (opening) { method = FocusReturn.MethodFor(previous); }
             Dispatcher.UIThread.Post(() =>
             {
                 if (!IsEffectivelyVisible || opening != overlay.IsVisible
@@ -67,26 +69,26 @@ public partial class ProfilesPane : UserControl
                 }
                 else
                 {
-                    RestoreFocus(restore);
+                    RestoreFocus(restore, method);
                 }
             }, DispatcherPriority.Loaded);
         };
     }
 
-    private void RestoreFocus(Control? previous)
+    private void RestoreFocus(Control? previous, NavigationMethod method)
     {
         if (previous is { IsEffectivelyVisible: true, IsEffectivelyEnabled: true }
             && previous.IsAttachedToVisualTree()
             && (!ProfileDrawer.IsVisible || ProfileDrawer.IsVisualAncestorOf(previous))
-            && previous.Focus(NavigationMethod.Tab))
+            && previous.Focus(method))
         {
             return;
         }
 
         // A confirmed delete removes the original gear. Creating the first profile or
         // deleting the last swaps which Add button is present.
-        if (ProfileDrawer.IsVisible) { DrawerName.Focus(NavigationMethod.Tab); }
-        else { (AddProfileButton.IsEffectivelyVisible ? AddProfileButton : AddProfileButtonEmpty).Focus(NavigationMethod.Tab); }
+        if (ProfileDrawer.IsVisible) { DrawerName.Focus(method); }
+        else { (AddProfileButton.IsEffectivelyVisible ? AddProfileButton : AddProfileButtonEmpty).Focus(method); }
     }
 
     // On attach, not on Loaded as upstream does: Loaded runs below Render, so the pane was
