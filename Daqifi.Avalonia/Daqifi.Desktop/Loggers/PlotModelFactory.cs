@@ -151,9 +151,10 @@ public sealed class PlotModelFactory
     /// <param name="plotModel">A model with the axes <see cref="ANALOG_AXIS_KEY"/> and <see cref="DIGITAL_AXIS_KEY"/>.</param>
     public static void ShowValueAxesOnlyWhenUsed(PlotModel plotModel)
     {
+        // Not the echo of the last sweep: it repeats a channel, and it hides later than its channel.
         bool Used(string key) => plotModel.Series
             .OfType<XYAxisSeries>()
-            .Any(series => series.IsVisible && series.YAxisKey == key);
+            .Any(series => series.IsVisible && series.YAxisKey == key && series.XAxisKey != PlotLogger.SWEEP_ECHO_AXIS_KEY);
 
         var digitalUsed = Used(DIGITAL_AXIS_KEY);
         foreach (var axis in plotModel.Axes)
