@@ -231,7 +231,7 @@
                                            Classes.customName="{Binding HasCustomName}"
                                            Classes.withDevice="{Binding ShowDeviceLabel}"
                                            Foreground="{DynamicResource TextPrimary}"
-                                           FontFamily="Consolas"
+                                           FontFamily="{DynamicResource MonoFontFamily}"
                                            FontWeight="Medium"
                                            TextTrimming="CharacterEllipsis"
                                            IsHitTestVisible="False"/>
@@ -258,7 +258,7 @@
                                 <TextBlock Text="{Binding Value}"
                                            AutomationProperties.AutomationId="ChannelTileValueText"
                                            Foreground="{Binding Channel.ChannelColorBrush}"
-                                           FontFamily="Consolas"
+                                           FontFamily="{DynamicResource MonoFontFamily}"
                                            FontSize="14"
                                            VerticalAlignment="Center"
                                            IsHitTestVisible="False"/>
@@ -686,7 +686,7 @@
                                        Foreground="{DynamicResource TextTertiary}"/>
                             <TextBlock Text="{Binding SelectedChannel.Name}"
                                        AutomationProperties.AutomationId="ChannelSettingsName"
-                                       FontFamily="Consolas"
+                                       FontFamily="{DynamicResource MonoFontFamily}"
                                        FontSize="20"
                                        FontWeight="Medium"
                                        Foreground="{DynamicResource TextPrimary}"/>
@@ -721,7 +721,7 @@
                                          Background="Transparent"
                                          BorderThickness="0"
                                          Foreground="{DynamicResource TextPrimary}"
-                                         FontFamily="Consolas"
+                                         FontFamily="{DynamicResource MonoFontFamily}"
                                          FontSize="14"
                                          Height="32"
                                          VerticalContentAlignment="Center"
@@ -860,7 +860,7 @@
                                                Foreground="{DynamicResource TextTertiary}"
                                                VerticalAlignment="Center"/>
                                     <TextBlock HorizontalAlignment="Right"
-                                               FontFamily="Consolas"
+                                               FontFamily="{DynamicResource MonoFontFamily}"
                                                FontSize="13"
                                                Foreground="{DynamicResource TextPrimary}"><Run Text="{Binding SelectedChannel.PwmDutyCyclePercent, Mode=OneWay}"/><Run Text=" %"/></TextBlock>
                                 </Grid>
@@ -898,7 +898,7 @@
                                                  Background="Transparent"
                                                  BorderThickness="0"
                                                  Foreground="{DynamicResource TextPrimary}"
-                                                 FontFamily="Consolas"
+                                                 FontFamily="{DynamicResource MonoFontFamily}"
                                                  FontSize="14"
                                                  Height="32"
                                                  VerticalContentAlignment="Center"
@@ -938,7 +938,7 @@
                                              Background="Transparent"
                                              BorderThickness="0"
                                              Foreground="{DynamicResource TextPrimary}"
-                                             FontFamily="Consolas"
+                                             FontFamily="{DynamicResource MonoFontFamily}"
                                              FontSize="13"
                                              Height="32"
                                              VerticalContentAlignment="Center"

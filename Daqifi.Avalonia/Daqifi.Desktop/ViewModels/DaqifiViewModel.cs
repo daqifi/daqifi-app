@@ -299,6 +299,24 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.HasLoggingSessions
     public bool HasLoggingSessions => LoggingSessions.Count > 0;
 
+    /// <summary>
+    /// The Logged Data empty state. A recording joins <see cref="LoggingSessions"/> only when it
+    /// stops, so while one runs the state says so instead of asking for REC (#1265).
+    /// </summary>
+    public string NoSessionsTitle => IsRecording ? "RECORDING IN PROGRESS" : "NO SESSIONS";
+
+    /// <summary>The line under <see cref="NoSessionsTitle"/>. A recording on the device's SD card
+    /// never joins the list by itself: the user imports it.</summary>
+    public string NoSessionsText =>
+        !IsRecording ? "Turn on REC in Live Graph to record a session, or import an SD card log or a CSV export."
+        : _isLogging && !IsLogToDeviceMode ? RecordingShowsHereText
+        : RecordingOnSdCardText;
+
+    /// <summary>The two recording lines, which the phone's empty state shows too.</summary>
+    internal const string RecordingShowsHereText = "The session shows here when you stop the recording.";
+    internal const string RecordingOnSdCardText =
+        "The device records to its SD card. After you stop the recording, import it from DAQiFi SD CARD.";
+
     /// <summary>The text in the search box above the Logged Data session list.</summary>
     public string SessionSearchText
     {
@@ -4084,6 +4102,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         else if (e.PropertyName == nameof(IsRecording))
         {
             OnPropertyChanged(nameof(CanToggleRecording));
+            OnPropertyChanged(nameof(NoSessionsTitle));
+            OnPropertyChanged(nameof(NoSessionsText));
             UpdateLoggingElapsedTimer();
         }
     }

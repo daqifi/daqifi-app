@@ -109,7 +109,7 @@
             <Setter Property="CornerRadius"             Value="3"/>
             <Setter Property="Foreground"               Value="{DynamicResource TextPrimary}"/>
             <Setter Property="CaretBrush"               Value="{DynamicResource TextPrimary}"/>
-            <Setter Property="FontFamily"               Value="Consolas"/>
+            <Setter Property="FontFamily"               Value="{DynamicResource MonoFontFamily}"/>
             <Setter Property="FontSize"                 Value="14"/>
             <Setter Property="Height"                   Value="34"/>
             <Setter Property="MinHeight"                Value="34"/>
@@ -300,7 +300,7 @@
                                                                TextTrimming="CharacterEllipsis"
                                                                ToolTip.Tip="{Binding Name}"
                                                                Foreground="{DynamicResource TextPrimary}"
-                                                               FontFamily="Consolas"
+                                                               FontFamily="{DynamicResource MonoFontFamily}"
                                                                FontSize="16" FontWeight="Medium"
                                                                VerticalAlignment="Center"/>
                                                 </Grid>
@@ -497,12 +497,12 @@
                                            TextTrimming="CharacterEllipsis"
                                            ToolTip.Tip="{Binding SelectedProfile.Name}"
                                            AutomationProperties.Name="{Binding SelectedProfile.Name}"
-                                           FontFamily="Consolas"
+                                           FontFamily="{DynamicResource MonoFontFamily}"
                                            FontSize="18" FontWeight="Medium"
                                            Foreground="{DynamicResource TextPrimary}"
                                            IsVisible="{Binding !IsNewProfile}"/>
                                 <TextBlock Text="Configure &amp; Save"
-                                           FontFamily="Consolas"
+                                           FontFamily="{DynamicResource MonoFontFamily}"
                                            FontSize="18" FontWeight="Medium"
                                            Foreground="{DynamicResource TextPrimary}"
                                            IsVisible="{Binding IsNewProfile}"/>
@@ -614,7 +614,7 @@
                                                         <TextBlock Grid.Column="3"
                                                                    Text="Hz"
                                                                    Foreground="{DynamicResource TextTertiary}"
-                                                                   FontFamily="Consolas"
+                                                                   FontFamily="{DynamicResource MonoFontFamily}"
                                                                    FontSize="12"
                                                                    VerticalAlignment="Center"
                                                                    Margin="6,0,0,0"/>
@@ -638,7 +638,7 @@
                                                                           Margin="0,0,14,6">
                                                                     <TextBlock Text="{Binding Name}"
                                                                                Foreground="{DynamicResource TextSecondary}"
-                                                                               FontFamily="Consolas"
+                                                                               FontFamily="{DynamicResource MonoFontFamily}"
                                                                                FontSize="11"/>
                                                                 </CheckBox>
                                                             </DataTemplate>
@@ -709,12 +709,12 @@
                                          AutomationProperties.Name="Profile name"
                                          Text="{Binding NewProfileName}"/>
 
-                                <!-- CAPTURE shortcut -->
-                                <Button Content="CAPTURE FROM CURRENT SETTINGS"
+                                <!-- SAVE CURRENT SETTINGS shortcut: saves and closes the drawer (#1267) -->
+                                <Button Content="SAVE CURRENT SETTINGS"
                                         Theme="{StaticResource PillButton}"
                                         HorizontalAlignment="Left"
                                         Margin="0,14,0,0"
-                                        ToolTip.Tip="Snapshot currently active channels and device settings"
+                                        ToolTip.Tip="Save a profile with the channels that are on now and the current rate of each device"
                                         AutomationProperties.AutomationId="SaveCurrentSettingsButton"
                                         Command="{Binding SaveCurrentSettingsCommand}"/>
 
@@ -786,7 +786,7 @@
                                                                               Margin="0,0,14,6">
                                                                         <TextBlock Text="{Binding Name}"
                                                                                    Foreground="{DynamicResource TextSecondary}"
-                                                                                   FontFamily="Consolas"
+                                                                                   FontFamily="{DynamicResource MonoFontFamily}"
                                                                                    FontSize="11"/>
                                                                     </CheckBox>
                                                                 </DataTemplate>
@@ -824,7 +824,7 @@
                                     <TextBlock Grid.Column="2"
                                                Text="Hz"
                                                Foreground="{DynamicResource TextTertiary}"
-                                               FontFamily="Consolas"
+                                               FontFamily="{DynamicResource MonoFontFamily}"
                                                FontSize="12"
                                                VerticalAlignment="Center"
                                                Margin="6,0,0,0"/>

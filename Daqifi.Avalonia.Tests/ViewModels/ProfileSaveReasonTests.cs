@@ -53,6 +53,7 @@ public sealed class ProfileSaveReasonTests : IDisposable
         Connect("PROFILE-SAVE-REASON");
         var pane = Pane();
         pane.OpenNewDrawerCommand.Execute(null);
+        pane.NewDeviceItems.Single().IsSelected = false;
 
         Assert.Equal("Select a device to save this profile.", pane.SaveNewProfileBlockedReason);
         Assert.False(pane.SaveNewProfileCommand.CanExecute(null));
@@ -68,6 +69,35 @@ public sealed class ProfileSaveReasonTests : IDisposable
         pane.NewProfileName = "  ";
         Assert.Equal("Enter a name to save this profile.", pane.SaveNewProfileBlockedReason);
         Assert.False(pane.SaveNewProfileCommand.CanExecute(null));
+    }
+
+    /// <summary>#1267: most users have one board, so the form does not make them select it.</summary>
+    [Fact]
+    public void The_only_connected_device_is_selected_when_the_form_opens()
+    {
+        Connect("PROFILE-SAVE-REASON-ONLY");
+        var pane = Pane();
+
+        pane.OpenNewDrawerCommand.Execute(null);
+
+        var item = Assert.Single(pane.NewDeviceItems);
+        Assert.True(item.IsSelected);
+        Assert.False(Assert.Single(item.ChannelItems).IsSelected);
+        Assert.Equal(ProfilesPaneViewModel.SelectAChannelMessage, pane.SaveNewProfileBlockedReason);
+    }
+
+    [Fact]
+    public void With_two_connected_devices_none_is_selected_when_the_form_opens()
+    {
+        Connect("PROFILE-SAVE-REASON-TWO-A");
+        Connect("PROFILE-SAVE-REASON-TWO-B");
+        var pane = Pane();
+
+        pane.OpenNewDrawerCommand.Execute(null);
+
+        Assert.Equal(2, pane.NewDeviceItems.Count);
+        Assert.DoesNotContain(pane.NewDeviceItems, item => item.IsSelected);
+        Assert.Equal("Select a device to save this profile.", pane.SaveNewProfileBlockedReason);
     }
 
     /// <summary>The line under the button reads a computed property, so each change must announce it.</summary>
@@ -86,9 +116,13 @@ public sealed class ProfileSaveReasonTests : IDisposable
         var afterOpen = announced;
         Assert.True(afterOpen > 0, "Opening the form did not announce the reason.");
 
+        pane.NewDeviceItems.Single().IsSelected = false;
+        var afterClear = announced;
+        Assert.True(afterClear > afterOpen, "Clearing a device did not announce the reason.");
+
         pane.NewDeviceItems.Single().IsSelected = true;
         var afterDevice = announced;
-        Assert.True(afterDevice > afterOpen, "Selecting a device did not announce the reason.");
+        Assert.True(afterDevice > afterClear, "Selecting a device did not announce the reason.");
 
         pane.NewDeviceItems.Single().ChannelItems.Single().IsSelected = true;
         var afterSelect = announced;
@@ -99,7 +133,7 @@ public sealed class ProfileSaveReasonTests : IDisposable
     }
 
     /// <summary>
-    /// A second + ADD PROFILE builds a new, unselected device list. The view must hear the reason
+    /// A second + ADD PROFILE builds a new device list with no channel selected. The view must hear the reason
     /// after that, not only before it, or it keeps the empty reason of the form it replaced.
     /// </summary>
     [Fact]
@@ -108,7 +142,8 @@ public sealed class ProfileSaveReasonTests : IDisposable
         Connect("PROFILE-SAVE-REASON-REOPEN");
         var pane = Pane();
         pane.OpenNewDrawerCommand.Execute(null);
-        pane.NewDeviceItems.Single().IsSelected = true;
+        Choose(pane.NewDeviceItems.Single());
+        Assert.Equal(string.Empty, pane.SaveNewProfileBlockedReason);
         string? lastAnnounced = null;
         pane.PropertyChanged += (_, e) =>
         {
@@ -118,14 +153,14 @@ public sealed class ProfileSaveReasonTests : IDisposable
 
         pane.OpenNewDrawerCommand.Execute(null);
 
-        Assert.Equal("Select a device to save this profile.", lastAnnounced);
+        Assert.Equal(ProfilesPaneViewModel.SelectAChannelMessage, lastAnnounced);
     }
 
     /// <summary>
     /// Review of #1014: the user follows "Connect a device to save a profile." The phone keeps the
     /// new-profile form open across tabs, so on return the form must list the board and keep the
     /// name. It used to keep the device list it read when it opened, so SAVE stayed disabled with
-    /// nothing to select.
+    /// nothing to select. The form selects a board that connects alone, as it does when it opens.
     /// </summary>
     [Fact]
     public void Connecting_a_device_while_the_form_is_open_lists_it_and_keeps_the_draft()
@@ -147,16 +182,16 @@ public sealed class ProfileSaveReasonTests : IDisposable
         var device = Connect("PROFILE-SAVE-REASON-LATE");
 
         Assert.True(pane.IsDrawerOpen);
-        Assert.Same(device, Assert.Single(pane.NewDeviceItems).Device);
-        Assert.Equal("Select a device to save this profile.", pane.SaveNewProfileBlockedReason);
-        Assert.Equal("Select a device to save this profile.", lastAnnounced);
+        var item = Assert.Single(pane.NewDeviceItems);
+        Assert.Same(device, item.Device);
+        Assert.True(item.IsSelected);
+        Assert.Equal(ProfilesPaneViewModel.SelectAChannelMessage, pane.SaveNewProfileBlockedReason);
+        Assert.Equal(ProfilesPaneViewModel.SelectAChannelMessage, lastAnnounced);
         Assert.Equal("Bench draft", pane.NewProfileName);
         Assert.Equal(250, pane.NewProfileFrequency);
 
-        pane.NewDeviceItems.Single().IsSelected = true;
-        Assert.Equal(ProfilesPaneViewModel.SelectAChannelMessage, pane.SaveNewProfileBlockedReason);
         Assert.False(pane.SaveNewProfileCommand.CanExecute(null));
-        pane.NewDeviceItems.Single().ChannelItems.Single().IsSelected = true;
+        item.ChannelItems.Single().IsSelected = true;
         Assert.Equal(string.Empty, pane.SaveNewProfileBlockedReason);
         Assert.True(pane.SaveNewProfileCommand.CanExecute(null));
     }
@@ -170,6 +205,7 @@ public sealed class ProfileSaveReasonTests : IDisposable
         pane.OpenNewDrawerCommand.Execute(null);
         Choose(pane.NewDeviceItems.Single());
 
+        // The second board is not selected when it connects, or when the first one leaves.
         var second = Connect("PROFILE-SAVE-REASON-SECOND");
         Assert.Equal(2, pane.NewDeviceItems.Count);
         Assert.True(pane.NewDeviceItems.Single(i => ReferenceEquals(i.Device, first)).IsSelected);

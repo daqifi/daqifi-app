@@ -1,4 +1,5 @@
 using Android.App;
+using Android.Content;
 using Android.Runtime;
 using Avalonia;
 using Avalonia.Android;
@@ -74,6 +75,10 @@ public class MainApplication : AvaloniaAndroidApplication<App>
         // connector is: the Share buttons' visibility is read when the Logged Data view binds.
         // Keeps only ApplicationContext.
         FileSharer.Register(new Share.AndroidFileSharer(this));
+        // The WiFi settings button of the first-use guide (#1270). Before base.OnCreate() for the same
+        // reason. NEW_TASK, because the application context has no task of its own to start it in.
+        WifiSettings.Open = () => StartActivity(
+            new Intent(global::Android.Provider.Settings.ActionWifiSettings).AddFlags(ActivityFlags.NewTask));
         StartupTimeline.Mark("MainApplication.OnCreate: Avalonia start");
         base.OnCreate();
         StartupTimeline.Mark("MainApplication.OnCreate: Avalonia started");

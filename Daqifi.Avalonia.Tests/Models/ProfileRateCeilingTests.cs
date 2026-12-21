@@ -14,7 +14,7 @@ namespace Daqifi.Avalonia.Tests.Models;
 /// #273 raised the Devices pane's FREQUENCY slider from a literal <c>Maximum="1000"</c> to the
 /// board's advertised ceiling — 22000 Hz on the bench Nq1 (fw 3.7.2) — so that pane can now be
 /// driven to 5000 Hz. <c>ProfilesPaneViewModel.SaveCurrentSettings</c> copies the live device rate
-/// into a new profile unfiltered, from the one <c>CAPTURE FROM CURRENT SETTINGS</c> button, so a
+/// into a new profile unfiltered, from the one <c>SAVE CURRENT SETTINGS</c> button, so a
 /// saved profile can now carry 5000 too. The edit drawer's own FREQ slider still stated
 /// <c>Maximum="1000"</c>, and that combination is a rate the control that edits it cannot
 /// represent: the thumb sat pinned at the right-hand end of the track while the read-out beside it
@@ -198,7 +198,7 @@ public sealed class ProfileRateCeilingTests : IDisposable
             .Select(match => match.Value);
 
     /// <summary>
-    /// What <c>CAPTURE FROM CURRENT SETTINGS</c> builds from a device streaming at
+    /// What <c>SAVE CURRENT SETTINGS</c> builds from a device streaming at
     /// <paramref name="rate"/>: the live rate copied into the profile unfiltered.
     /// </summary>
     private static Profile ProfileHolding(int rate) => new()

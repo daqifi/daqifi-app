@@ -236,11 +236,11 @@ public partial class ProfilesPaneViewModel : ObservableObject
     public const string SelectAChannelMessage = "Select at least one channel for each device.";
 
     /// <summary>
-    /// What the drawer says when CAPTURE FROM CURRENT SETTINGS finds no channel switched on (#1002).
+    /// What the drawer says when SAVE CURRENT SETTINGS finds no channel switched on (#1002).
     /// </summary>
     // Downstream-only: no upstream counterpart.
     public const string NothingToCaptureMessage =
-        "No channel is on. Switch on at least one channel, then capture again.";
+        "No channel is on. Switch on at least one channel, then save again.";
 
     /// <summary>
     /// Why an older profile (saved without input numbers) was refused: it names a channel by a name
@@ -248,7 +248,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
     /// </summary>
     internal static string AmbiguousChannelMessage(string channelName) =>
         $"More than one channel is named \"{channelName}\", and this profile does not say which one. " +
-        "Give the channels different names, or capture the profile again from the current settings.";
+        "Give the channels different names, or save the profile again from the current settings.";
 
     /// <summary>
     /// Why a profile was refused when the board it was saved from is not connected and another
@@ -264,7 +264,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
         var hasName = !string.IsNullOrWhiteSpace(pd.DeviceName) || !string.IsNullOrWhiteSpace(pd.DevicePartName);
         var device = hasName ? $"\"{pd.DeviceLabel}\" ({identifier})" : identifier;
         return $"This profile is for the device {device}, which is not connected. " +
-               "The profile does not change a different device. Connect that device, or capture the profile again from the connected device.";
+               "The profile does not change a different device. Connect that device, or save the profile again from the connected device.";
     }
 
     /// <summary>
@@ -276,7 +276,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
     internal static string InvalidSerialHexMessage(ProfileDevice pd) =>
         $"This profile cannot tell which device to change. The profiles file gives the serial number \"{pd.InvalidSerialHex}\", " +
         "which is not a serial number in the form the app shows. Write the 16-character serial number into DeviceSerialHex, " +
-        "or capture the profile again from the connected device.";
+        "or save the profile again from the connected device.";
 
     /// <summary>
     /// Why a profile was refused when a board it was saved from has no serial number and no MAC
@@ -512,21 +512,32 @@ public partial class ProfilesPaneViewModel : ObservableObject
     {
         if (!IsDrawerOpen || !IsNewProfile) return;
 
+        ListConnectedDevices();
+        RefreshNewProfileMaxFrequency();
+        RefreshCanSaveNewProfile();
+    }
+
+    /// <summary>
+    /// Makes <see cref="NewDeviceItems"/> equal to the connected devices. A device that goes into
+    /// an empty list alone is selected: with one board there is nothing to choose (#1267).
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    private void ListConnectedDevices()
+    {
         var connected = ConnectionManager.Instance.ConnectedDevices.ToList();
         foreach (var gone in NewDeviceItems.Where(item => !connected.Any(d => ReferenceEquals(d, item.Device))).ToList())
         {
             gone.PropertyChanged -= OnNewDeviceItemPropertyChanged;
             NewDeviceItems.Remove(gone);
         }
+        var wasEmpty = NewDeviceItems.Count == 0;
         foreach (var device in connected.Where(d => NewDeviceItems.All(item => !ReferenceEquals(item.Device, d))))
         {
             var item = new NewProfileDeviceItem { Device = device };
             item.PropertyChanged += OnNewDeviceItemPropertyChanged;
             NewDeviceItems.Add(item);
         }
-
-        RefreshNewProfileMaxFrequency();
-        RefreshCanSaveNewProfile();
+        if (wasEmpty && NewDeviceItems is [var only]) only.IsSelected = true;
     }
 
     // @port: Daqifi.Desktop.ViewModels.ProfilesPaneViewModel.OnNewProfileNameChanged
@@ -631,12 +642,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
             item.PropertyChanged -= OnNewDeviceItemPropertyChanged;
         NewDeviceItems.Clear();
 
-        foreach (var device in ConnectionManager.Instance.ConnectedDevices)
-        {
-            var item = new NewProfileDeviceItem { Device = device };
-            item.PropertyChanged += OnNewDeviceItemPropertyChanged;
-            NewDeviceItems.Add(item);
-        }
+        ListConnectedDevices();
 
         // Issue #798: the device default (100 Hz), held to the devices' maximum.
         RefreshNewProfileMaxFrequency();
