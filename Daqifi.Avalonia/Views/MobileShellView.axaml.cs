@@ -344,6 +344,12 @@ public partial class MobileShellView : UserControl
         _lifetime.Attached();
     }
 
+    /// <summary>
+    /// True while the Android head destroys an activity that Android makes again at once for a
+    /// configuration change (#1282). The view goes to the next activity with its view model.
+    /// </summary>
+    public static bool KeepOnDetach { get; set; }
+
     /// <remarks>
     /// The activity is gone, so the stream stops and the device is released, as it did before
     /// #763. The foreground service keeps a stream alive across HOME and the app switcher, where
@@ -352,7 +358,7 @@ public partial class MobileShellView : UserControl
     /// </remarks>
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
-        _lifetime.Detached();
+        _lifetime.Detached(keep: KeepOnDetach);
         base.OnDetachedFromVisualTree(e);
     }
 
