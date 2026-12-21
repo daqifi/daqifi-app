@@ -37,8 +37,14 @@ public sealed class PlotModelFactory
     /// <summary>Key of the left-hand analog (volts) Y axis on the main plot.</summary>
     public const string ANALOG_AXIS_KEY = "Analog";
 
-    /// <summary>Key of the right-hand digital Y axis on the main plot.</summary>
+    /// <summary>
+    /// Key of the right-hand axis on the main plot that names the lanes of the digital channels. A
+    /// digital series has this key until <see cref="LayOutValueAxes"/> gives it a lane.
+    /// </summary>
     public const string DIGITAL_AXIS_KEY = "Digital";
+
+    /// <summary>Start of the key of each digital channel's own hidden Y axis; the lane number follows.</summary>
+    internal const string LANE_AXIS_KEY = "DigitalLane";
 
     /// <summary>Key of the bottom time (ms) X axis on the main plot.</summary>
     public const string TIME_AXIS_KEY = "Time";
@@ -88,33 +94,7 @@ public sealed class PlotModelFactory
             Title = ANALOG_AXIS_TITLE
         };
 
-        var digitalAxis = new LinearAxis
-        {
-            Position = AxisPosition.Right,
-            TickStyle = TickStyle.None,
-            MajorGridlineStyle = LineStyle.None,
-            MinorGridlineStyle = LineStyle.None,
-            MinorGridlineThickness = 0,
-            MajorGridlineThickness = 0,
-            MajorStep = 1,
-            MinorStep = 1,
-            TitleFontSize = 12,
-            TitleFontWeight = FontWeights.Bold,
-            AxisTitleDistance = -10,
-            Minimum = -0.1,
-            Maximum = 1.1,
-            MinimumPadding = 0.1,
-            MaximumPadding = 0.1,
-            // The range is fixed. With no analog axis this is the axis under the pointer, and the
-            // wheel must then change only the time.
-            IsZoomEnabled = false,
-            IsPanEnabled = false,
-            AxisDistance = 5,
-            Key = DIGITAL_AXIS_KEY,
-            Title = "Digital",
-            // Hidden until a digital series is plotted (issue #776): see ShowValueAxesOnlyWhenUsed.
-            IsAxisVisible = false
-        };
+        var digitalAxis = new DigitalLaneAxis { Key = DIGITAL_AXIS_KEY };
 
         // Elapsed time as a clock (m:ss / h:mm:ss), not raw milliseconds: issue #585.
         var timeAxis = new ElapsedTimeAxis
@@ -136,40 +116,80 @@ public sealed class PlotModelFactory
     }
 
     /// <summary>
-    /// Shows each value axis only while a visible series is plotted on it (issues #776 and #1278). A
-    /// plot with no visible series keeps its analog axis, so its frame still reads as a plot.
+    /// Gives each visible digital series a lane of its own, first series at the top, and shows each
+    /// value axis only while a visible series uses it (issues #776 and #1278). With no analog series
+    /// the lanes fill the plot; else they are a band below the analog axis. A plot with no visible
+    /// series keeps its analog axis, so its frame still reads as a plot.
     /// </summary>
     /// <remarks>
-    /// An empty 0 to 1 "Digital" axis beside an all-analog plot, or an empty 0 to 100 "Analog (V)"
-    /// axis beside an all-digital one, is noise and takes plot width. A hidden OxyPlot axis is left
-    /// out of the plot margins but still transforms its series, so a series added later draws
-    /// correctly once this shows the axis again. The live plot (<see cref="PlotLogger"/>) and both
-    /// Logged Data plots call this after each change to their series and to which of them show. It is
+    /// A lane is a hidden axis over a part of the plot height, so a series keeps its values of 0 and 1
+    /// and the tracker reads them. The live plot (<see cref="PlotLogger"/>), both Logged Data plots
+    /// and the overview call this after each change to their series and to which of them show. It is
     /// the one method here that changes a live model; the caller must hold the model's lock where the
     /// model is shared and invalidate the plot itself.
     /// </remarks>
-    /// <param name="plotModel">A model with the axes <see cref="ANALOG_AXIS_KEY"/> and <see cref="DIGITAL_AXIS_KEY"/>.</param>
-    public static void ShowValueAxesOnlyWhenUsed(PlotModel plotModel)
+    /// <param name="plotModel">A model from this factory, or the live plot.</param>
+    public static void LayOutValueAxes(PlotModel plotModel)
     {
         // Not the echo of the last sweep: it repeats a channel, and it hides later than its channel.
-        bool Used(string key) => plotModel.Series
+        var visible = plotModel.Series
             .OfType<XYAxisSeries>()
-            .Any(series => series.IsVisible && series.YAxisKey == key && series.XAxisKey != PlotLogger.SWEEP_ECHO_AXIS_KEY);
+            .Where(series => series.IsVisible && series.XAxisKey != PlotLogger.SWEEP_ECHO_AXIS_KEY)
+            .ToList();
+        var digital = visible
+            .OfType<ChannelLineSeries>()
+            .Where(series => series.IsDigital)
+            .OrderBy(series => series.LaneOrder)
+            .ToList();
+        var analogUsed = visible.Count > digital.Count;
 
-        var digitalUsed = Used(DIGITAL_AXIS_KEY);
-        foreach (var axis in plotModel.Axes)
+        // Beside analog channels: 5 % of the height for each lane, but a quarter to a half in all.
+        var band = analogUsed ? Math.Clamp(0.05 * digital.Count, 0.25, 0.5) : 1;
+
+        foreach (var axis in plotModel.Axes.ToList())
         {
-            if (axis.Key == DIGITAL_AXIS_KEY)
+            if (axis is DigitalLaneAxis names)
             {
-                axis.IsAxisVisible = digitalUsed;
+                names.SetLanes([.. digital.Select(series => series.Title)], band);
             }
-            else if (axis.Key == ANALOG_AXIS_KEY)
+            else if (axis.Key is ANALOG_AXIS_KEY or MINIMAP_Y_AXIS_KEY)
             {
-                // The vertical zoom buttons must not move an axis that the user cannot see.
-                axis.IsAxisVisible = axis.IsZoomEnabled = !digitalUsed || Used(ANALOG_AXIS_KEY);
+                axis.StartPosition = analogUsed && digital.Count > 0 ? band + LANE_BAND_GAP : 0;
+                if (axis.Key == ANALOG_AXIS_KEY)
+                {
+                    // The vertical zoom buttons must not move an axis that the user cannot see.
+                    axis.IsAxisVisible = axis.IsZoomEnabled = analogUsed || digital.Count == 0;
+                }
+            }
+            else if (axis.Key?.StartsWith(LANE_AXIS_KEY, StringComparison.Ordinal) == true)
+            {
+                plotModel.Axes.Remove(axis);
             }
         }
+
+        // Last in the list: the first vertical axis is the default one, and the live plot has its axes by index.
+        for (var lane = 0; lane < digital.Count; lane++)
+        {
+            digital[lane].YAxisKey = $"{LANE_AXIS_KEY}{lane}";
+            plotModel.Axes.Add(new LinearAxis
+            {
+                Key = digital[lane].YAxisKey,
+                Position = AxisPosition.Right,
+                IsAxisVisible = false,
+                IsZoomEnabled = false,
+                IsPanEnabled = false,
+                Title = "Digital",
+                // The trace uses 80 % of its lane, so it does not touch its neighbours.
+                Minimum = -0.125,
+                Maximum = 1.125,
+                StartPosition = band * (digital.Count - lane - 1) / digital.Count,
+                EndPosition = band * (digital.Count - lane) / digital.Count
+            });
+        }
     }
+
+    /// <summary>The space between the analog plot and the digital lanes below it, as a share of the plot height.</summary>
+    private const double LANE_BAND_GAP = 0.03;
 
     /// <summary>
     /// Only name a unit if it describes every analog series. The tracker and PNG both use this axis.
@@ -346,6 +366,8 @@ public sealed class PlotModelFactory
             MinimumY = -1e18,
             MaximumY = 1e18,
             Layer = AnnotationLayer.AboveSeries,
+            // Over the digital lanes too, not only over the part of the analog axis.
+            ClipByYAxis = false,
             XAxisKey = MINIMAP_TIME_AXIS_KEY,
             YAxisKey = MINIMAP_Y_AXIS_KEY
         };
@@ -360,6 +382,8 @@ public sealed class PlotModelFactory
             MinimumY = -1e18,
             MaximumY = 1e18,
             Layer = AnnotationLayer.AboveSeries,
+            // Over the digital lanes too, not only over the part of the analog axis.
+            ClipByYAxis = false,
             XAxisKey = MINIMAP_TIME_AXIS_KEY,
             YAxisKey = MINIMAP_Y_AXIS_KEY
         };
@@ -373,6 +397,8 @@ public sealed class PlotModelFactory
             MinimumY = -1e18,
             MaximumY = 1e18,
             Layer = AnnotationLayer.AboveSeries,
+            // Over the digital lanes too, not only over the part of the analog axis.
+            ClipByYAxis = false,
             XAxisKey = MINIMAP_TIME_AXIS_KEY,
             YAxisKey = MINIMAP_Y_AXIS_KEY
         };

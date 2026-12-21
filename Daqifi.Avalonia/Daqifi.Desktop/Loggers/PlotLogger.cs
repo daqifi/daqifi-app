@@ -592,32 +592,7 @@ public partial class PlotLogger : ObservableObject, ILogger
             Title = PlotModelFactory.ANALOG_AXIS_TITLE
         };
 
-        var digitalAxis = new LinearAxis
-        {
-            Position = AxisPosition.Right,
-            TickStyle = TickStyle.None,
-            MajorGridlineStyle = LineStyle.None,
-            MinorGridlineStyle = LineStyle.None,
-            MinorGridlineThickness=0,
-            MajorGridlineThickness=0,
-            MajorStep=1,
-            MinorStep=1,
-            TitleFontSize = 12,
-            TitleFontWeight = FontWeights.Bold,
-            AxisTitleDistance =- 10,
-            Minimum = -0.1,
-            Maximum = 1.1,
-            MinimumPadding = 0.1,
-            MaximumPadding = 0.1,
-            // As on the Logged Data plot: the range is fixed.
-            IsZoomEnabled = false,
-            IsPanEnabled = false,
-            AxisDistance = 5,
-            Key = PlotModelFactory.DIGITAL_AXIS_KEY,
-            Title = "Digital",
-            // Hidden until a digital channel streams (issue #776).
-            IsAxisVisible = false
-        };
+        var digitalAxis = new DigitalLaneAxis { Key = PlotModelFactory.DIGITAL_AXIS_KEY };
 
         // The same axis as the Logged Data plot, so the two read time the same way: issue #585.
         var timeAxis = new ElapsedTimeAxis
@@ -967,6 +942,7 @@ public partial class PlotLogger : ObservableObject, ILogger
             if (subscribedChannel != null)
             {
                 newLineSeries.IsVisible = subscribedChannel.IsVisible;
+                newLineSeries.LaneOrder = subscribedChannel.Index;
             }
             // Optional: else, default to true or log a warning if channel not found
             // For now, if not found, it will use the default LineSeries.IsVisible (which is true)
@@ -995,7 +971,7 @@ public partial class PlotLogger : ObservableObject, ILogger
         // transport thread down if the two ever fall out of step.
         _rawSeriesColors[key] = newColor;
         PlotModel.Series.Add(newLineSeries);
-        PlotModelFactory.ShowValueAxesOnlyWhenUsed(PlotModel);
+        PlotModelFactory.LayOutValueAxes(PlotModel);
     }
 
     private bool _firstRenderTickLogged;
@@ -1058,7 +1034,7 @@ public partial class PlotLogger : ObservableObject, ILogger
 
             if (visibilityChanged)
             {
-                PlotModelFactory.ShowValueAxesOnlyWhenUsed(PlotModel);
+                PlotModelFactory.LayOutValueAxes(PlotModel);
                 // The Sweep echoes follow their channel's visibility.
                 ApplyFollowWindowLocked();
             }
@@ -1208,7 +1184,7 @@ public partial class PlotLogger : ObservableObject, ILogger
             _reducers.Clear();
             _rawSeriesColors.Clear();
             PlotModel.Series.Clear();
-            PlotModelFactory.ShowValueAxesOnlyWhenUsed(PlotModel);
+            PlotModelFactory.LayOutValueAxes(PlotModel);
 
             // A new acquisition starts at the live edge, not in a view held over the last one.
             wasPaused = _isPaused;
@@ -1593,7 +1569,6 @@ public partial class PlotLogger : ObservableObject, ILogger
                     IsDigital = series is LiveLineSeries { IsDigital: true },
                     Title = series.Title,
                     XAxisKey = SWEEP_ECHO_AXIS_KEY,
-                    YAxisKey = series.YAxisKey,
                     Decimator = series.Decimator,
                     TrackerFormatString = series.TrackerFormatString
                 };
@@ -1601,6 +1576,7 @@ public partial class PlotLogger : ObservableObject, ILogger
                 PlotModel.Series.Add(echo);
             }
 
+            echo.YAxisKey = series.YAxisKey;
             echo.ItemsSource = series.ItemsSource;
             ((LiveLineSeries)echo).TrackerPoints = (series as LiveLineSeries)?.TrackerPoints;
             echo.Color = series.Color;

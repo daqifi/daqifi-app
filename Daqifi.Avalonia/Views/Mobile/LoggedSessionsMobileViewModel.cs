@@ -855,7 +855,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         TraceStyles.Apply(legend.Select(item => (item.DeviceSerialNo, item.ChannelName, item.ActualSeries)));
 
         PlotModelFactory.LabelAnalogAxis(model, session.AnalogValuesAreRawCounts, unknownAnalogUnit);
-        PlotModelFactory.ShowValueAxesOnlyWhenUsed(model);
+        PlotModelFactory.LayOutValueAxes(model);
         return model.Series.Count == 0 ? null : (model, legend);
     }
 
