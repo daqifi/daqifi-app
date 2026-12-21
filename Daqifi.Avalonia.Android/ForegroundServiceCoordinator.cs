@@ -58,6 +58,11 @@ internal static class ForegroundServiceCoordinator
         _context = context.ApplicationContext ?? context;
         ConnectionManager.Instance.PropertyChanged += OnConnectionManagerPropertyChanged;
         BackgroundActivityStatus.Changed += PostSync;
+        BackgroundActivityStatus.RecordingEndedEarly += (text, _) => MainThread.Post(() =>
+        {
+            // On screen, the app itself shows it.
+            if (!MainActivity.IsOnScreen) { RecordingAlert.Show(_context, text); }
+        });
         _attached = true;
     }
 

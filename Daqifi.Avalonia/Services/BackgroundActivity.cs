@@ -135,6 +135,15 @@ public static class BackgroundActivityStatus
     }
 
     public static void RequestStop(long runId) => StopRequested?.Invoke(runId);
+
+    /// <summary>
+    /// Raised when a recording ends and the user did not stop it (#1283), with the text for the user.
+    /// Two times: at once, with <c>saving</c> true, and again when the save has its result.
+    /// </summary>
+    public static event Action<string, bool>? RecordingEndedEarly;
+
+    public static void ReportRecordingEndedEarly(string text, bool saving) =>
+        RecordingEndedEarly?.Invoke(text, saving);
 }
 
 /// <summary>

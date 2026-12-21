@@ -274,6 +274,7 @@ public sealed class MobileShellRecordTests : IDisposable
 
         Assert.False(next.IsSavingRecording);
         Assert.True(next.RecordingSaved);
+        Assert.False(next.ShowRecordingSuccess, "The user did not stop this recording (#1283).");
         Assert.Equal(
             $"{MobileShellViewModel.AppClosedRecordingPrefix} Session_32 saved: {364_000:N0} samples. To see it, open Logged Data, IN THIS APP.",
             next.RecordingOutcome);
@@ -677,6 +678,110 @@ public sealed class MobileShellRecordTests : IDisposable
         Assert.True(_shell.HasRecordingOutcome, "The user must still see what the recording kept.");
     }
 
+    /// <summary>
+    /// #1283: a lost connection during a recording showed the green card of a recording that the
+    /// user stopped. The card must say why it stopped, then what is saved, and must be amber. The
+    /// text also goes out for the notification: at once, and again with the result.
+    /// </summary>
+    [Fact]
+    public async Task A_recording_that_a_lost_connection_ended_says_so_and_is_not_a_success()
+    {
+        var reports = new List<(string Text, bool Saving)>();
+        void OnEndedEarly(string text, bool saving) => reports.Add((text, saving));
+        var why = $"Lost connection to {_device.ShortLabel}, so the recording stopped.";
+        _shell.RecordStream = true;
+        StartStream();
+        BackgroundActivityStatus.RecordingEndedEarly += OnEndedEarly;
+        try
+        {
+            Invoke("HandleConnectionLost", [null]);
+
+            Assert.True(_shell.IsSavingRecording);
+            Assert.Equal($"{why} Saving the recording…", _shell.RecordingOutcome);
+            Assert.Equal([($"{why} Saving the recording…", true)], reports);
+
+            _recorder.Complete(new RecordingResult("Session 3", 9_536, null));
+            await _shell.RecordingSaveTask.WaitAsync(SendTimeout);
+        }
+        finally { BackgroundActivityStatus.RecordingEndedEarly -= OnEndedEarly; }
+
+        var saved = $"{why} The {9_536:N0} samples up to then are saved in Logged Data as Session 3.";
+        Assert.Equal(saved, _shell.RecordingOutcome);
+        Assert.Equal((saved, false), reports[^1]);
+        Assert.Equal(2, reports.Count);
+        Assert.False(_shell.ShowRecordingSuccess);
+        Assert.True(_shell.ShowRecordingWarning);
+        Assert.True(_shell.RecordingSaved, "A tap on the card must still open the saved session.");
+    }
+
+    /// <summary>A lost connection with nothing saved keeps the reason in front of the save result.</summary>
+    [Fact]
+    public async Task A_recording_that_ended_early_with_no_samples_says_both()
+    {
+        _shell.RecordStream = true;
+        StartStream();
+        Invoke("HandleStreamLost", []);
+        _recorder.Complete(new RecordingResult("Session 3", 0, null));
+        await _shell.RecordingSaveTask.WaitAsync(SendTimeout);
+
+        Assert.Equal(
+            "The device stopped sending data, so the recording stopped. No samples arrived, so no session was saved.",
+            _shell.RecordingOutcome);
+        Assert.True(_shell.ShowRecordingWarning);
+    }
+
+    /// <summary>
+    /// The control for #1283: the user's own Stop, also after a recording that ended early, is a
+    /// success, and it sends no alert.
+    /// </summary>
+    [Fact]
+    public async Task A_recording_that_the_user_stopped_is_a_success_with_no_alert()
+    {
+        var reports = new List<string>();
+        void OnEndedEarly(string text, bool saving) => reports.Add(text);
+        _shell.RecordStream = true;
+        _shell.RecordingEndedEarly = true;
+        BackgroundActivityStatus.RecordingEndedEarly += OnEndedEarly;
+        try
+        {
+            StartStream();
+            Assert.False(_shell.RecordingEndedEarly, "The next recording must not keep the last one's state.");
+            _shell.StreamToggleCommand.Execute(null);
+            _recorder.Complete(new RecordingResult("Session 3", 9_536, null));
+            await _shell.RecordingSaveTask.WaitAsync(SendTimeout);
+        }
+        finally { BackgroundActivityStatus.RecordingEndedEarly -= OnEndedEarly; }
+
+        Assert.True(_shell.ShowRecordingSuccess);
+        Assert.False(_shell.ShowRecordingWarning);
+        Assert.StartsWith("Session 3 saved:", _shell.RecordingOutcome, StringComparison.Ordinal);
+        Assert.Empty(reports);
+    }
+
+    /// <summary>
+    /// #1283: after a loss the plot card said "Tap Scan for devices" while the status line said "Tap
+    /// Connect". Both give the way back to this device, until the status line says something else.
+    /// </summary>
+    [Fact]
+    public void After_a_lost_connection_the_plot_card_and_the_status_give_one_instruction()
+    {
+        Assert.NotEqual(MobileShellViewModel.NoDevicePlotDetail, _shell.PlotPlaceholderDetail);
+
+        Invoke("HandleConnectionLost", [null]);
+
+        Assert.Equal($"Lost connection to {_device.ShortLabel}. {_shell.PlotPlaceholderDetail}", _shell.Status);
+
+        _shell.Status = "Enter an IP address.";
+        Assert.Equal(MobileShellViewModel.NoDevicePlotDetail, _shell.PlotPlaceholderDetail);
+    }
+
+    private void Invoke(string method, object?[] arguments)
+    {
+        var target = typeof(MobileShellViewModel).GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(target);
+        target.Invoke(_shell, arguments);
+    }
+
     [Fact]
     public void Leaving_the_screen_closes_the_recording()
     {
@@ -715,6 +820,8 @@ public sealed class MobileShellRecordTests : IDisposable
     [InlineData("Text=\"{Binding RecordingOutcome}\"")]
     [InlineData("Classes.saving=\"{Binding IsSavingRecording}\"")]
     [InlineData("IsVisible=\"{Binding ShowRecordingWarning}\"")]
+    [InlineData("IsVisible=\"{Binding ShowRecordingSuccess}\"")]
+    [InlineData("Classes.saved=\"{Binding ShowRecordingSuccess}\"")]
     [InlineData("IsVisible=\"{Binding ShowRecordToggle}\"")]
     [InlineData("Command=\"{Binding ToggleRecordingCommand}\"")]
     [InlineData("AutomationProperties.Name=\"{Binding RecordToggleName}\"")]

@@ -295,7 +295,8 @@
 		</Style>
 
 		<!-- Recording outcome banner: neutral while the samples are being committed, green once
-		     they are confirmed in SQLite, amber when nothing is confirmed saved. -->
+		     they are confirmed in SQLite, amber when nothing is confirmed saved or when the
+		     recording ended early (#1283). -->
 		<Style Selector="Border.recordOutcome">
 			<Setter Property="BorderBrush" Value="{DynamicResource StatusAmber}"/>
 		</Style>
@@ -566,7 +567,7 @@
 				     close button lets the user remove it before then (#984). -->
 				<Panel Classes="recordOutcomeHost">
 				<Border IsVisible="{Binding HasRecordingOutcome}"
-				        Classes="recordOutcome" Classes.saved="{Binding RecordingSaved}"
+				        Classes="recordOutcome" Classes.saved="{Binding ShowRecordingSuccess}"
 				        Classes.saving="{Binding IsSavingRecording}"
 				        Background="{DynamicResource SurfaceRaised}" BorderThickness="1"
 				        CornerRadius="12" Padding="14,10" Margin="0,0,0,10">
@@ -574,7 +575,7 @@
 						<i:Icon Grid.Column="0" Value="mdi-progress-upload" FontSize="20" VerticalAlignment="Center"
 						        Foreground="{DynamicResource TextSecondary}" IsVisible="{Binding IsSavingRecording}" />
 						<i:Icon Grid.Column="0" Value="mdi-check-circle" FontSize="20" VerticalAlignment="Center"
-						        Foreground="{DynamicResource StatusGreen}" IsVisible="{Binding RecordingSaved}" />
+						        Foreground="{DynamicResource StatusGreen}" IsVisible="{Binding ShowRecordingSuccess}" />
 						<i:Icon Grid.Column="0" Value="mdi-alert-circle-outline" FontSize="20" VerticalAlignment="Center"
 						        Foreground="{DynamicResource StatusAmber}" IsVisible="{Binding ShowRecordingWarning}" />
 						<!-- A saved result is a tap that opens Logged Data, IN THIS APP, where the session is
@@ -701,7 +702,7 @@
 				            HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,4,0">
 				<Panel Classes="compactOutcome">
 					<Button Classes="plotPill outcomePill"
-					        Classes.saved="{Binding RecordingSaved}" Classes.saving="{Binding IsSavingRecording}"
+					        Classes.saved="{Binding ShowRecordingSuccess}" Classes.saving="{Binding IsSavingRecording}"
 					        IsVisible="{Binding HasRecordingOutcome}" MaxWidth="240"
 					        Click="OnRecordingOutcomeTapped"
 					        AutomationProperties.Name="{Binding RecordingOutcome}"
@@ -712,7 +713,7 @@
 							<i:Icon Value="mdi-progress-upload" FontSize="14" VerticalAlignment="Center"
 							        Foreground="{DynamicResource TextSecondary}" IsVisible="{Binding IsSavingRecording}" />
 							<i:Icon Value="mdi-check-circle" FontSize="14" VerticalAlignment="Center"
-							        Foreground="{DynamicResource StatusGreen}" IsVisible="{Binding RecordingSaved}" />
+							        Foreground="{DynamicResource StatusGreen}" IsVisible="{Binding ShowRecordingSuccess}" />
 							<i:Icon Value="mdi-alert-circle-outline" FontSize="14" VerticalAlignment="Center"
 							        Foreground="{DynamicResource StatusAmber}" IsVisible="{Binding ShowRecordingWarning}" />
 							<TextBlock Grid.Column="1" Text="{Binding RecordingOutcome}"
