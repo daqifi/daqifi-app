@@ -75,8 +75,8 @@ public static class FontScale
     public const double LineHeightLabel = 18;
 
     /// <summary>
-    /// The designed width of one channel check box on the phone's profile pages, the
-    /// <c>WidthChannelBox</c> token. It scales, so that a larger name stays on one line (#1289).
+    /// The designed width of one column of channel check boxes on the phone's profile pages, the
+    /// <c>WidthChannelBox</c> token. It scales, so that a larger pin name stays in one column (#1289).
     /// </summary>
     public const double WidthChannelBox = 66;
 
@@ -103,7 +103,7 @@ public static class FontScale
         resources["MinHeightStatusShort"] = 3 * lineHeight;
         // While streaming, the run status and the no-data warning, which takes two lines (#1183).
         resources["MinHeightStatusStreaming"] = 2 * lineHeight;
-        resources["WidthChannelBox"] = WidthChannelBox * scale;
+        resources["WidthChannelBox"] = Math.Round(WidthChannelBox * scale);
     }
 
     /// <summary>

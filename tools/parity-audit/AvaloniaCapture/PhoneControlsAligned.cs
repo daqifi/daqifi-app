@@ -21,9 +21,18 @@ internal static partial class AvaloniaCapture
     // This check hosts the phone channel settings of a digital output, and the edit and the new
     // profile pages. The middle of each box, segment and switch must be within 1 px of the middle of
     // its label, each control must be 44 px high or more, and the channel boxes must be in equal
-    // columns, with each name on one line. OUTPUT STATE drives a real pin, so opening the page must not write it, and one press
+    // columns. A custom name must go to a second line only when it has the full row. OUTPUT STATE drives a real pin, so opening the page must not write it, and one press
     // must write only the state that was pressed. It runs in portrait and in landscape, at font scale
     // 1.0 and 1.3 (FontScale.Max), in its own windows, and saves no screen.
+    private static readonly string[] PinNames =
+        [.. Enumerable.Range(0, 8).Select(i => $"AI{i}"), .. Enumerable.Range(8, 8).Select(i => $"DIO{i}")];
+
+    private static readonly string[] CustomNames =
+    [
+        "Pressure left", "AI1", "Pressure right",
+        "Exhaust gas temperature thermocouple type K cylinder 3 bank B after turbo housing", .. PinNames[4..],
+    ];
+
     private static void CheckPhoneControlsAligned()
     {
         const string name = "phone-controls-aligned";
@@ -42,17 +51,20 @@ internal static partial class AvaloniaCapture
                         Report(name, $"{label} channel settings", ChannelSettingsProblems(settings, channels)));
                     channels.Dispose();
 
-                    var profiles = new ProfilesPaneViewModel();
-                    PoseProfiles(profiles);
-                    var editor = new ProfilesMobileView { DataContext = profiles };
-                    InPhoneWindow(editor, width, height, scale, () =>
+                    foreach (var (kind, names) in new[] { ("pin names", PinNames), ("custom names", CustomNames) })
                     {
-                        Report(name, $"{label} edit profile", CheckBoxProblems(editor, 16));
-                        profiles.IsNewProfile = true;
-                        Pump();
-                        Report(name, $"{label} new profile", CheckBoxProblems(editor, 17));
-                        profiles.IsDrawerOpen = false;
-                    });
+                        var profiles = new ProfilesPaneViewModel();
+                        PoseProfiles(profiles, names);
+                        var editor = new ProfilesMobileView { DataContext = profiles };
+                        InPhoneWindow(editor, width, height, scale, () =>
+                        {
+                            Report(name, $"{label} edit profile, {kind}", CheckBoxProblems(editor, 16));
+                            profiles.IsNewProfile = true;
+                            Pump();
+                            Report(name, $"{label} new profile, {kind}", CheckBoxProblems(editor, 17));
+                            profiles.IsDrawerOpen = false;
+                        });
+                    }
                 }
             }
         }
@@ -173,17 +185,34 @@ internal static partial class AvaloniaCapture
             if (square is null || Label(box) is not { } text) { problems.Add($"{id} has no box or no label"); continue; }
             AddIfApart(problems, id, square, text, view);
             if (box.Bounds.Height < 44) { problems.Add($"{id} is {box.Bounds.Height} px high"); }
-            if (text.Bounds.Height > 2 * text.FontSize) { problems.Add($"{id} is on more than one line"); }
         }
 
-        var columns = boxes.TakeLast(16).Select(b => Middle(b, view).X - b.Bounds.Width / 2).Distinct().Order().ToList();
-        var pitches = columns.Zip(columns.Skip(1), (left, right) => right - left).ToList();
-        if (columns.Count < 3 || pitches.Max() - pitches.Min() > 1)
+        var pitch = (double)view.FindResource("WidthChannelBox")!;
+        var channels = boxes.TakeLast(16).ToList();
+        var left = channels.Min(b => Left(b, view));
+        foreach (var box in channels)
         {
-            problems.Add($"the channel boxes start at x = {string.Join(", ", columns)}, not in equal columns");
+            var id = AutomationProperties.GetName(box);
+            var columns = (Left(box, view) - left) / pitch;
+            if (Math.Abs(columns - Math.Round(columns)) * pitch > 1)
+            {
+                problems.Add(FormattableString.Invariant($"{id} is {columns:0.##} columns from the left"));
+            }
+            var row = box.FindAncestorOfType<ItemsControl>()!.Bounds.Width;
+            if (Label(box) is { } text && text.Bounds.Height > 2 * text.FontSize && box.Bounds.Width + pitch <= row)
+            {
+                problems.Add(FormattableString.Invariant(
+                    $"{id} is {text.Bounds.Height:0} px high in a box of {box.Bounds.Width:0} px, and the row has {row:0} px"));
+            }
+        }
+        if (channels.Select(b => Math.Round(Left(b, view))).Distinct().Count() < 3)
+        {
+            problems.Add("the channel boxes have fewer than 3 columns");
         }
         return problems;
     }
+
+    private static double Left(Visual visual, Visual view) => Middle(visual, view).X - visual.Bounds.Width / 2;
 
     private static TextBlock? Label(Control control) => control.GetVisualDescendants().OfType<TextBlock>().FirstOrDefault();
 
@@ -202,18 +231,16 @@ internal static partial class AvaloniaCapture
     }
 
     /// <summary>A stored profile to edit, and one connected device for a new profile, each with 16 channels.</summary>
-    private static void PoseProfiles(ProfilesPaneViewModel vm)
+    private static void PoseProfiles(ProfilesPaneViewModel vm, string[] names)
     {
         var stored = new ProfileDevice { DeviceName = SeedDeviceName, DeviceSerialNo = SeedSerialNumber, Channels = [] };
         var connected = new NewProfileDeviceItem { Device = SeedSerialDevice(), IsSelected = true };
         for (var i = 0; i < 16; i++)
         {
-            // DIO8 to DIO15 last: "DIO15" is the widest name a pin has.
-            var (channel, type) = i < 8 ? ($"AI{i}", ChannelType.Analog) : ($"DIO{i}", ChannelType.Digital);
-            stored.Channels.Add(new ProfileChannel { Name = channel, IsChannelActive = i % 3 == 0 });
+            stored.Channels.Add(new ProfileChannel { Name = names[i], IsChannelActive = i % 3 == 0 });
             connected.ChannelItems.Add(new NewProfileChannelItem
             {
-                Channel = new PosedChannel(channel, type),
+                Channel = new PosedChannel(names[i], i < 8 ? ChannelType.Analog : ChannelType.Digital),
                 IsSelected = i % 3 == 0,
             });
         }
