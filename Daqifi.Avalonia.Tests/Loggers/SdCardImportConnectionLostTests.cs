@@ -384,7 +384,7 @@ public sealed class SdCardImportConnectionLostTests : IDisposable
         };
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
-            () => Importer(LongStallTimeout).ImportFromDeviceAsync(device, FileName, ct: userCancel.Token));
+            () => Importer(LongStallTimeout).ImportFromDeviceAsync(device, FileName, ct: userCancel.Token).WaitAsync(HangGuard));
     }
 
     /// <summary>
