@@ -49,13 +49,18 @@ public sealed class ConnectionDialogOwnProbeTests
         }
     }
 
-    /// <summary>A port that another program holds still gets the message, with the same reason.</summary>
+    /// <summary>
+    /// A port that another program holds still gets the message, with the same reason. Until then
+    /// the dialog says that it connects.
+    /// </summary>
     [Fact]
     public async Task A_port_that_stays_in_use_still_shows_the_error()
     {
         var port = new Port(SerialPortConnectFailure.InUse) { NeverCloses = true };
         var (viewModel, closed) = await ScanningDialog(port);
         var device = port.Device(TimeSpan.FromMilliseconds(250));
+        var textAtEachOpen = new List<string?>();
+        port.OpenRefused = () => textAtEachOpen.Add(viewModel.ConnectingText);
         try
         {
             await viewModel.ConnectSerialCommand.ExecuteAsync(new[] { device });
@@ -66,6 +71,9 @@ public sealed class ConnectionDialogOwnProbeTests
             var error = Assert.IsType<SerialPortConnectException>(device.LastConnectError);
             Assert.Equal(SerialPortConnectFailure.InUse, error.Reason);
             Assert.False(closed.Task.IsCompleted);
+            Assert.NotEmpty(textAtEachOpen);
+            Assert.All(textAtEachOpen, text => Assert.Equal($"Connecting to {PortName}…", text));
+            Assert.Null(viewModel.ConnectingText);
         }
         finally
         {
@@ -86,11 +94,14 @@ public sealed class ConnectionDialogOwnProbeTests
         Assert.Equal(1, port.RefusedOpens);
     }
 
-    /// <summary>The message for a port that is really held must show in less than 2 s (#1331).</summary>
+    /// <summary>
+    /// Longer than Core's slowest known probe teardown (1.8 s), and short enough that the message for
+    /// a port that is really held shows in about 3 s (#1331).
+    /// </summary>
     [Fact]
-    public void The_app_tries_for_one_second()
+    public void The_app_tries_for_two_and_a_half_seconds()
     {
-        Assert.Equal(TimeSpan.FromSeconds(1), new SerialStreamingDevice(PortName).PortInUseRetryLimit);
+        Assert.Equal(TimeSpan.FromSeconds(2.5), new SerialStreamingDevice(PortName).PortInUseRetryLimit);
     }
 
     #region Harness
@@ -133,6 +144,8 @@ public sealed class ConnectionDialogOwnProbeTests
 
         public int RefusedOpens { get; private set; }
 
+        public Action? OpenRefused { get; set; }
+
         public TaskCompletionSource ProbeStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public SerialStreamingDevice Device(TimeSpan retryLimit) => new(PortName)
@@ -147,6 +160,7 @@ public sealed class ConnectionDialogOwnProbeTests
             if (RefusedOpens > 0 && !NeverCloses) { return; }
 
             RefusedOpens++;
+            OpenRefused?.Invoke();
             throw new SerialPortConnectException(
                 PortName, reason, $"Serial port '{PortName}' could not be opened.", new UnauthorizedAccessException());
         }
