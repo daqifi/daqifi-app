@@ -330,7 +330,11 @@ its `cleanup` check, `CONN-LOST`'s `limits` check that a repeated drop report ra
 notification, `CONN-DISC`'s `reboot` check that REBOOT closes a session the same way DISCONNECT
 does, `LOG-MODE`'s `click` check that a real click on each button changes the mode, its `refused` check
 that a refused click puts the buttons back, and its `sd`
-check that locks the buttons during an SD-card session the same way.
+check that locks the buttons during an SD-card session the same way. `LOGGED-KEYS`'s `dialog-focus`
+check (`DialogFocus.cs`, #1277) opens the real Export and Connect dialogs from their buttons: the
+focus goes back to the button after the async command completes, with the focus rectangle only after
+keys, and it is not taken from another control, another dialog or another page. Captures
+`t1-dialog-focus-keys` and `t1-dialog-focus-mouse`.
 
 Add a row by adding a `Step`; keep the shape — drive, assert the device (or the service layer),
 pump, assert the UI, capture, emit.

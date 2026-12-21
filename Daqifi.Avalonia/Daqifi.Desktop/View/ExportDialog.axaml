@@ -42,7 +42,8 @@
             <!-- Export Location -->
             <HeaderedContentControl Grid.Row="0" Header="Export location" Theme="{StaticResource DarkGroupBox}">
                 <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto">
-                    <TextBox Grid.Column="0" HorizontalAlignment="Stretch" Text="{Binding ExportFilePath, Mode=TwoWay}"/>
+                    <TextBox Grid.Column="0" HorizontalAlignment="Stretch" Text="{Binding ExportFilePath, Mode=TwoWay}"
+                             AutomationProperties.Name="Export location"/>
                     <Button Grid.Column="1" Content="Browse" Command="{Binding BrowseCommand}" Margin="8,0,0,0" Theme="{StaticResource DarkSecondaryButton}"/>
                     <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Text="{Binding ExportLocationError}"
                                Margin="0,6,0,0" Foreground="{StaticResource StatusRed}" TextWrapping="Wrap"
@@ -62,7 +63,8 @@
                         an empty box, an enabled Export button, and then averaged by a number that
                         was no longer on screen.
                     -->
-                    <TextBox Grid.Column="1" Grid.Row="1" Width="60" Margin="12,0,0,0" Text="{Binding AverageQuantityText, Mode=TwoWay}"/>
+                    <TextBox Grid.Column="1" Grid.Row="1" Width="60" Margin="12,0,0,0" Text="{Binding AverageQuantityText, Mode=TwoWay}"
+                             AutomationProperties.Name="Samples per average"/>
                     <!--
                         Why Export is greyed out, under the box that greyed it out: a window below 1
                         produces no rows and so no file, and the export used to run anyway and report
