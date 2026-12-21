@@ -2141,6 +2141,8 @@ internal static partial class AvaloniaCapture
             window.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, null);
             Pump();
             if (!logs.ConfirmOverlay.IsOpen) { return "did not open"; }
+            // An early return must not leave the question open for the next size.
+            using var close = new Closer(logs);
 
             static bool Inside(Control? part, Control outer) =>
                 part?.TranslatePoint(default, outer) is { } p && p.X >= 0 && p.Y >= 0
@@ -2158,6 +2160,9 @@ internal static partial class AvaloniaCapture
                     return "has no room for its text";
                 }
 
+                // The first question was left at its end, so the second one shows if it starts there.
+                if (scroller.Offset.Y > 0) { return "does not start at its first line"; }
+
                 scroller.ScrollToEnd();
                 Pump();
                 if ((message.TranslatePoint(default, scroller)?.Y ?? double.MaxValue) + message.Bounds.Height > scroller.Bounds.Height + 0.5)
@@ -2174,6 +2179,15 @@ internal static partial class AvaloniaCapture
         }
 
         return null;
+    }
+
+    private sealed class Closer(DeviceLogsViewModel logs) : IDisposable
+    {
+        public void Dispose()
+        {
+            logs.ConfirmOverlay.Cancel();
+            Pump();
+        }
     }
 
     // ---- Desktop: the buttons of an SD card row fit at the minimum window size (#1286) ----

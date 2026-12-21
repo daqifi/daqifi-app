@@ -16,5 +16,10 @@ public partial class DeviceLogsMobileView : UserControl
         InitializeComponent();
         // Refreshes a list that went stale while hidden when it comes back into view (#780).
         DeviceLogsVisibility.Track(this);
+        // Each question starts at its first line, not where the user scrolled the one before (#1286).
+        DeleteQuestion.PropertyChanged += (_, e) =>
+        {
+            if (e.Property == IsVisibleProperty) { DeleteQuestionScroll.Offset = default; }
+        };
     }
 }

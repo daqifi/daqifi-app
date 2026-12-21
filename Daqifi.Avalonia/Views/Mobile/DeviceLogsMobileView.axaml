@@ -356,7 +356,7 @@
     <!-- The question before a delete (#1286), as on the IN THIS APP half. The scrim and CANCEL both
          answer no. With a keyboard, Return and Escape do too, but only while the question is open:
          a button with IsDefault or IsCancel takes its key from the whole window. -->
-    <Grid IsVisible="{Binding ConfirmOverlay.IsOpen}" Background="{DynamicResource Scrim}">
+    <Grid x:Name="DeleteQuestion" IsVisible="{Binding ConfirmOverlay.IsOpen}" Background="{DynamicResource Scrim}">
       <Button Command="{Binding ConfirmOverlay.NegativeCommand}"
               AutomationProperties.AccessibilityView="Raw" Focusable="False"
               Background="Transparent" BorderThickness="0"
@@ -379,7 +379,7 @@
                     AutomationProperties.AutomationId="ConfirmDeleteSdCardFileButton"
                     Command="{Binding ConfirmOverlay.AffirmativeCommand}" MinHeight="36" />
           </StackPanel>
-          <ScrollViewer>
+          <ScrollViewer x:Name="DeleteQuestionScroll">
             <StackPanel Spacing="14">
               <TextBlock Text="{Binding ConfirmOverlay.Title}" TextWrapping="Wrap"
                          FontSize="{DynamicResource FontSizeTitle}" FontWeight="Bold"
