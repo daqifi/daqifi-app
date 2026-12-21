@@ -21,9 +21,6 @@ public class DigitalLaneTests
 {
     private const double Width = 720;
 
-    /// <summary>The height of a label in the 12 px font of the axis.</summary>
-    private const double LabelHeight = 14.4;
-
     public DigitalLaneTests() => Daqifi.Desktop.App.InitializeMobile();
 
     [Theory]
@@ -121,7 +118,7 @@ public class DigitalLaneTests
         var centres = ticks.Select(axis.Transform).ToList();
         Assert.NotEmpty(centres);
         Assert.All(centres.Zip(centres.Skip(1)), pair =>
-            Assert.True(Math.Abs(pair.Second - pair.First) >= LabelHeight));
+            Assert.True(Math.Abs(pair.Second - pair.First) >= axis.FontSize * 1.1));
         Assert.Equal("DIO0", axis.FormatValue(ticks[0]));
 
         // A label is at the middle of the lane of its channel.
@@ -130,6 +127,30 @@ public class DigitalLaneTests
             var lane = Digital(model).Single(s => s.Title == axis.FormatValue(tick)).YAxis;
             Assert.Equal((lane.ScreenMin.Y + lane.ScreenMax.Y) / 2, axis.Transform(tick), 3);
         }
+    }
+
+    /// <summary>
+    /// At 1200x700 the Logged Data plot is 176 px high. Lanes of 11 px had a name on each second one,
+    /// so DIO1 and DIO3 had none (Linux check of PR #1303). The last row is 1440x900.
+    /// </summary>
+    [Theory]
+    [InlineData(2, 4, 176)]
+    [InlineData(2, 8, 176)]
+    [InlineData(0, 16, 176)]
+    [InlineData(16, 16, 326)]
+    public void Each_lane_has_its_name_at_a_usual_window_size(int analog, int digital, double plotHeight)
+    {
+        var (model, _) = Plot(analog, digital);
+        Render(model, 400);
+        Render(model, 400 - model.PlotArea.Height + plotHeight);
+        Assert.Equal(plotHeight, model.PlotArea.Height, 3);
+
+        Assert.Equal(Digital(model).Select(s => s.Title), Labels(model));
+        Assert.InRange(Axis(model, PlotModelFactory.DIGITAL_AXIS_KEY).FontSize, 9, 12);
+
+        // The text gets its size back with the height.
+        Render(model, 900);
+        Assert.Equal(12, Axis(model, PlotModelFactory.DIGITAL_AXIS_KEY).FontSize);
     }
 
     /// <summary>The user can give a channel a name of any length; the plot must keep its width, also on a phone.</summary>

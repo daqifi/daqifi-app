@@ -143,8 +143,8 @@ public sealed class PlotModelFactory
             .ToList();
         var analogUsed = visible.Count > digital.Count;
 
-        // Beside analog channels: 5 % of the height for each lane, but a quarter to a half in all.
-        var band = analogUsed ? Math.Clamp(0.05 * digital.Count, 0.25, 0.5) : 1;
+        // Beside analog channels: 7 % of the height for each lane, but a quarter to a half in all.
+        var band = analogUsed ? Math.Clamp(0.07 * digital.Count, 0.25, 0.5) : 1;
 
         foreach (var axis in plotModel.Axes.ToList())
         {

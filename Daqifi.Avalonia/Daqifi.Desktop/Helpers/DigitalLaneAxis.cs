@@ -21,16 +21,23 @@ public sealed class DigitalLaneAxis : LinearAxis
     /// <summary>The widest name as a share of the plot's width, for a phone.</summary>
     private const double MAX_LABEL_SHARE = 0.2;
 
-    /// <summary>The height of a label, in font sizes, below which two labels touch.</summary>
-    private const double LABEL_LINE_HEIGHT = 1.25;
+    /// <summary>The largest and the smallest text size of a name. It gets smaller with the lanes.</summary>
+    private const double MAX_FONT_SIZE = 12;
+    private const double MIN_FONT_SIZE = 9;
+
+    /// <summary>The lane height, in font sizes, that a name gets where there is room for it.</summary>
+    private const double LINE_HEIGHT = 1.25;
+
+    /// <summary>The height of a name, in font sizes, below which two names touch.</summary>
+    private const double MIN_LINE_HEIGHT = 1.12;
 
     private IReadOnlyList<string> _names = [];
 
-    /// <summary>The names as drawn, cut to <see cref="_labelWidth"/>.</summary>
+    /// <summary>The names as drawn, cut to <see cref="_labelFit"/>.</summary>
     private IReadOnlyList<string> _labels = [];
 
-    /// <summary>The width that <see cref="_labels"/> are cut to; NaN when the names are new.</summary>
-    private double _labelWidth = double.NaN;
+    /// <summary>The width that <see cref="_labels"/> are cut to and their text size; NaN when the names are new.</summary>
+    private (double Width, double FontSize) _labelFit = (double.NaN, double.NaN);
 
     /// <summary>An axis with no lanes yet, which is hidden.</summary>
     public DigitalLaneAxis()
@@ -54,7 +61,7 @@ public sealed class DigitalLaneAxis : LinearAxis
     public void SetLanes(IReadOnlyList<string> names, double top)
     {
         _names = _labels = names;
-        _labelWidth = double.NaN;
+        _labelFit = (double.NaN, double.NaN);
         IsAxisVisible = names.Count > 0;
 
         // Lane i is centred on the value i. The axis runs down, so lane 0 is at the top.
@@ -66,22 +73,33 @@ public sealed class DigitalLaneAxis : LinearAxis
     }
 
     /// <inheritdoc />
-    /// <remarks>Lanes lower than a label get a label on each second or third lane, so none overlap.</remarks>
+    /// <remarks>
+    /// Sets the text size too, which OxyPlot reads after this. Each lane of 10.1 pixels or more has its
+    /// name. Lower ones, such as 16 beside analog channels in a small window, have a name on each second
+    /// or third lane, so that none overlap; the legend has them all.
+    /// </remarks>
     protected override double CalculateActualInterval(
-        double availableSize, double maxIntervalSize, double minIntervalCount, double maxIntervalCount) =>
-        availableSize > 0
-            ? Math.Max(1, Math.Ceiling(ActualFontSize * LABEL_LINE_HEIGHT * _names.Count / availableSize))
-            : 1;
+        double availableSize, double maxIntervalSize, double minIntervalCount, double maxIntervalCount)
+    {
+        if (availableSize <= 0 || _names.Count == 0)
+        {
+            return 1;
+        }
+
+        var laneHeight = availableSize / _names.Count;
+        FontSize = Math.Clamp(laneHeight / LINE_HEIGHT, MIN_FONT_SIZE, MAX_FONT_SIZE);
+        return Math.Ceiling(FontSize * MIN_LINE_HEIGHT / laneHeight);
+    }
 
     /// <inheritdoc />
     public override void Measure(IRenderContext rc)
     {
         var width = Math.Min(MAX_LABEL_WIDTH, PlotModel.Width * MAX_LABEL_SHARE);
-        if (width != _labelWidth)
+        if ((width, ActualFontSize) != _labelFit)
         {
             _labels = [.. _names.Select(name => Cut(name, text =>
                 rc.MeasureText(text, ActualFont, ActualFontSize, ActualFontWeight).Width <= width))];
-            _labelWidth = width;
+            _labelFit = (width, ActualFontSize);
         }
 
         base.Measure(rc);
