@@ -1768,6 +1768,8 @@ internal static partial class AvaloniaCapture
 
         // Last in the mobile phase: it leaves the Storage pane on DEVICE LOGS, and no mobile
         // screen is captured after it.
+        // In its own windows, with its own view-models: see PhoneControlsAligned.cs (#1289).
+        CheckPhoneControlsAligned();
         CheckOffscreenPlot(mobile);
         CheckDeviceLogsConnectGoesToLiveGraph(mobile);
         CheckChannelsScanGoesToLiveGraph(mobile);

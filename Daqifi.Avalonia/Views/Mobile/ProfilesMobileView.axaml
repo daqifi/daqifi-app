@@ -323,18 +323,19 @@
                         <ItemsControl ItemsSource="{Binding Channels}">
                           <ItemsControl.ItemsPanel>
                             <ItemsPanelTemplate>
-                              <WrapPanel/>
+                              <WrapPanel ItemWidth="{DynamicResource WidthChannelBox}"/>
                             </ItemsPanelTemplate>
                           </ItemsControl.ItemsPanel>
                           <ItemsControl.ItemTemplate>
                             <DataTemplate>
-                              <CheckBox IsChecked="{Binding IsChannelActive}"
+                              <CheckBox Classes="touch"
+                                        IsChecked="{Binding IsChannelActive}"
                                         AutomationProperties.Name="{Binding Name}"
-                                        MinHeight="44"
-                                        Margin="0,0,16,4">
+                                        Margin="0,0,0,4">
                                 <TextBlock Text="{Binding Name}"
-                                           Foreground="{DynamicResource TextSecondary}"
-                                           FontSize="{DynamicResource FontSizeSmall}"/>
+                                           Foreground="{DynamicResource TextPrimary}"
+                                           FontSize="{DynamicResource FontSizeSmall}"
+                                           TextWrapping="Wrap"/>
                               </CheckBox>
                             </DataTemplate>
                           </ItemsControl.ItemTemplate>
@@ -430,14 +431,15 @@
                             Padding="14,12"
                             Margin="0,0,0,8">
                       <StackPanel Spacing="10">
-                        <CheckBox MinHeight="44"
+                        <CheckBox Classes="touch"
                                   AutomationProperties.AutomationId="NewProfileDeviceCheckbox"
                                   AutomationProperties.Name="{Binding Name}"
                                   IsChecked="{Binding IsSelected}">
                           <StackPanel Orientation="Horizontal" Spacing="10">
                             <TextBlock Text="{Binding Name}"
                                        Foreground="{DynamicResource TextPrimary}"
-                                       FontSize="{DynamicResource FontSizeCaption}" FontWeight="SemiBold"/>
+                                       FontSize="{DynamicResource FontSizeCaption}" FontWeight="SemiBold"
+                                       VerticalAlignment="Center"/>
                             <TextBlock Text="{Binding SerialNo, Converter={StaticResource SerialDisplay}}"
                                        Foreground="{DynamicResource TextTertiary}"
                                        FontSize="{DynamicResource FontSizeSmall}"
@@ -453,18 +455,19 @@
                           <ItemsControl ItemsSource="{Binding ChannelItems}">
                             <ItemsControl.ItemsPanel>
                               <ItemsPanelTemplate>
-                                <WrapPanel/>
+                                <WrapPanel ItemWidth="{DynamicResource WidthChannelBox}"/>
                               </ItemsPanelTemplate>
                             </ItemsControl.ItemsPanel>
                             <ItemsControl.ItemTemplate>
                               <DataTemplate>
-                                <CheckBox IsChecked="{Binding IsSelected}"
+                                <CheckBox Classes="touch"
+                                          IsChecked="{Binding IsSelected}"
                                           AutomationProperties.Name="{Binding Name}"
-                                          MinHeight="44"
-                                          Margin="0,0,16,4">
+                                          Margin="0,0,0,4">
                                   <TextBlock Text="{Binding Name}"
-                                             Foreground="{DynamicResource TextSecondary}"
-                                             FontSize="{DynamicResource FontSizeSmall}"/>
+                                             Foreground="{DynamicResource TextPrimary}"
+                                             FontSize="{DynamicResource FontSizeSmall}"
+                                             TextWrapping="Wrap"/>
                                 </CheckBox>
                               </DataTemplate>
                             </ItemsControl.ItemTemplate>
