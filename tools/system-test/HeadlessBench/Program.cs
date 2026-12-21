@@ -17,6 +17,7 @@ using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Models;
+using Daqifi.Desktop.View;
 using Daqifi.Desktop.ViewModels;
 using EFCore.BulkExtensions;
 using Microsoft.EntityFrameworkCore;
@@ -1640,6 +1641,8 @@ internal static partial class HeadlessBench
         var control = RunExport(session.ID, okPath);
         var okBytes = File.Exists(okPath) ? new FileInfo(okPath).Length : 0;
 
+        RunExportKeysCheck(main, session.ID, writable);
+
         try
         {
             File.SetUnixFileMode(readOnly,
@@ -1716,6 +1719,38 @@ internal static partial class HeadlessBench
                        $"chmod u+w before deleting {_out}",
                  null);
         }
+    }
+
+    /// <summary>
+    /// EXPORT-FAIL <c>keys</c> (#1266): the real dialog, driven only by the keyboard. Return on the form
+    /// exports, and Return or Escape on the result page closes the dialog.
+    /// </summary>
+    private static void RunExportKeysCheck(Window main, int sessionId, string folder)
+    {
+        var ok = true;
+        var evidence = new List<string>();
+        string? shot = null;
+        foreach (var (key, physical) in new[] { (Key.Enter, PhysicalKey.Enter), (Key.Escape, PhysicalKey.Escape) })
+        {
+            var vm = new ExportDialogViewModel(sessionId) { ExportFilePath = Path.Combine(folder, $"keys-{key}.csv") };
+            var dialog = new ExportDialog { DataContext = vm };
+            var closed = false;
+            dialog.Closed += (_, _) => closed = true;
+            dialog.Show(main);
+            Pump();
+
+            PressKey(dialog, Key.Enter, PhysicalKey.Enter);
+            var exported = PumpUntil(() => vm.IsExportComplete, TimeSpan.FromSeconds(30)) && vm.ExportSucceeded && !closed;
+            Pump();
+            shot ??= Capture(dialog, "t1-export-complete");
+            // The press closes the window, so there is no window left to send a release to.
+            dialog.KeyPress(key, RawInputModifiers.None, physical, null);
+            Pump();
+            ok &= exported && closed;
+            evidence.Add($"Return on the form exported={exported}, {key} on the result page closed the dialog={closed}");
+            if (!closed) { dialog.Close(); }
+        }
+        Step(1, "EXPORT-FAIL", "keys", ok, string.Join("; ", evidence), shot);
     }
 
     /// <summary>Drives one export to <paramref name="destination"/> through the export dialog's own
