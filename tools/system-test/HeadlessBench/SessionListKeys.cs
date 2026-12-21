@@ -103,6 +103,7 @@ internal static partial class HeadlessBench
         var (pump, kiln, tank, oven) = (seeded[0]!, seeded[1]!, seeded[2]!, seeded[3]!);
 
         RunDrawerFocusCheck(main, shell, search);
+        RunDialogFocusCheck(main, shell, search);
         RunSessionSearchCheck(main, shell, list, search, kiln);
         RunSessionEnterCheck(main, shell, list, search);
         RunSessionDeleteCheck(main, shell, list, tank);
