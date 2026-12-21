@@ -1,0 +1,83 @@
+using System.Net.Sockets;
+using Daqifi.Core.Communication.Transport;
+using ChannelPopulationTimeoutException = Daqifi.Core.Device.ChannelPopulationTimeoutException;
+using DeviceNotConnectedException = Daqifi.Core.Device.DeviceNotConnectedException;
+
+namespace Daqifi.Desktop.Device.WiFiDevice;
+
+/// <summary>
+/// A board that accepts the WiFi connection and then does not answer, and the words the desktop
+/// and the phone use for it (#1262).
+/// </summary>
+/// <remarks>
+/// On firmware 3.9.1 the board's WiFi console can stop answering at a stream start
+/// (daqifi-nyquist-firmware#1572). The board still accepts TCP connections, so the next connect
+/// times out after the link opened. Only switching the board off and on brings the console back.
+/// "Make sure that the device is on and on the same network" and "press STOP and START" do not help
+/// then. A board that is off or on another network does not accept the TCP connection, so that is
+/// not this case.
+/// <para>
+/// The mute board has two forms. It can accept and send nothing, so the connect times out
+/// (<see cref="IsConnectFailure"/>). Or it can accept and close the connection at once. A board
+/// whose one client slot is taken does that too (firmware #452), and the app cannot tell the two
+/// apart, so that message gives both steps in order (<see cref="ClosedAtOnce"/>).
+/// </para>
+/// </remarks>
+// Downstream-only: no upstream counterpart.
+public static class WifiNoAnswer
+{
+    /// <summary>What happened, for a connect that failed this way.</summary>
+    public const string Problem = "The device accepted the connection but did not answer.";
+
+    /// <summary>The step that brings the board's WiFi console back.</summary>
+    public const string Recovery = "Switch the device off and then on, wait 30 s, and connect again.";
+
+    /// <summary>
+    /// The steps for a board that accepted the connection and closed it at once: another app holds
+    /// its one connection, or its WiFi console stopped answering.
+    /// </summary>
+    public const string ClosedRecovery =
+        "Close any other app that uses the device. If none does, switch the device off and then on, " +
+        "wait 30 s, and connect again.";
+
+    /// <summary>
+    /// Whether the last connect of <paramref name="device"/> ended because the board closed the
+    /// connection during setup.
+    /// </summary>
+    public static bool ClosedAtOnce(IStreamingDevice? device) =>
+        device is DaqifiStreamingDevice { LastConnectError: { } error } && IsClosedDuringSetup(error);
+
+    /// <summary>
+    /// Whether <paramref name="error"/>, or an exception inside it, says that the connection closed
+    /// during setup. The phone says "the connection closed during setup" for the same exceptions.
+    /// </summary>
+    internal static bool IsClosedDuringSetup(Exception error)
+    {
+        for (var ex = error; ex != null; ex = ex.InnerException)
+        {
+            switch (ex)
+            {
+                case TransportNotConnectedException or DeviceNotConnectedException:
+                case SocketException { SocketErrorCode: SocketError.ConnectionReset or SocketError.ConnectionAborted or SocketError.Shutdown }:
+                    return true;
+                case SocketException or TimeoutException:
+                    return false;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Whether the last connect of <paramref name="device"/> opened the TCP connection and then
+    /// timed out waiting for the board.
+    /// </summary>
+    /// <remarks>
+    /// A timeout that Core raises with what the board sent (it answered <c>*IDN?</c>, or it sent
+    /// lines that could not be read) is not this case: that board is not silent.
+    /// </remarks>
+    public static bool IsConnectFailure(IStreamingDevice? device) =>
+        device is DaqifiStreamingDevice { LastConnectOpenedLink: true, LastConnectError: TimeoutException error }
+        && error is not ChannelPopulationTimeoutException { IsDeviceResponding: true }
+        && error is not ChannelPopulationTimeoutException { UnreadableResponseLines: > 0 };
+}

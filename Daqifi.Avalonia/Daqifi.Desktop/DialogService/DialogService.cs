@@ -9,7 +9,10 @@ using System.Linq;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Threading;
+using Daqifi.Desktop.View;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Daqifi.Desktop.DialogService;
@@ -160,8 +163,47 @@ public class DialogService : IDialogService
         dialog.DataContext = viewModel;
         dialog.WindowStartupLocation = WindowStartupLocation.CenterOwner;
 
+        var owner = FindOwnerWindow(ownerViewModel);
+        var opener = owner.FocusManager?.GetFocusedElement() as Control;
+        var navigation = FocusReturn.MethodFor(opener);
+
         // Show dialog
-        return await dialog.ShowDialog<bool?>(FindOwnerWindow(ownerViewModel));
+        var result = await dialog.ShowDialog<bool?>(owner);
+
+        // An async command disables the button that opened the dialog until the caller of this
+        // method completes, and a disabled button cannot take the focus (#1277). Background
+        // priority comes after that completion.
+        Dispatcher.UIThread.Post(() => ReturnFocus(owner, opener, navigation), DispatcherPriority.Background);
+        return result;
+    }
+
+    /// <summary>
+    /// Gives the focus back to <paramref name="opener"/>, unless another control or another dialog
+    /// has it. Focus itself refuses an opener that is hidden, disabled or gone.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    private static void ReturnFocus(Window owner, Control? opener, NavigationMethod navigation)
+    {
+        if (opener is null || TopLevel.GetTopLevel(opener) != owner || owner.OwnedWindows.Count > 0
+            || owner.FocusManager is not { } focusManager)
+        {
+            return;
+        }
+
+        var focused = focusManager.GetFocusedElement();
+        if (focused == opener)
+        {
+            // Avalonia focuses an enabled opener itself when the owner activates, but without the
+            // focus rectangle. Only a new focus draws it. Not for a text box: Tab selects its text.
+            if (navigation != NavigationMethod.Tab || opener is TextBox) { return; }
+            focusManager.Focus(null);
+        }
+        else if (focused is not null && focused != owner)
+        {
+            return;
+        }
+
+        opener.Focus(navigation);
     }
 
     /// <summary>

@@ -176,8 +176,8 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
     [InlineData(true)]
     public void Empty_start_explains_the_missing_input_until_a_channel_is_selected(bool record)
     {
-        // With no device the card says so, as the desktop Live Graph does (#1217).
-        Assert.Equal("NO DEVICE CONNECTED", _shell.PlotPlaceholderTitle);
+        // No device connected before, so the card holds the first-use steps (#1270).
+        Assert.Equal("CONNECT A NEW NYQUIST", _shell.PlotPlaceholderTitle);
         Assert.Equal(MobileShellViewModel.NoDevicePlotDetail, _shell.PlotPlaceholderDetail);
         Connect();
         _shell.RecordStream = record;

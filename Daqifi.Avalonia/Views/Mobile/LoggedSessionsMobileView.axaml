@@ -199,8 +199,8 @@
         <mobile:MobileEmptyState IsVisible="{Binding HasNoSessions}"
                                  HorizontalAlignment="Center"
                                  Icon="mdi-database-outline"
-                                 Title="NO LOGGED SESSIONS"
-                                 Body="In Live Graph, turn on “Record in this app” and tap “Start recording”. Imported sessions also appear here." />
+                                 Title="{Binding NoSessionsTitle}"
+                                 Body="{Binding NoSessionsText}" />
 
         <!-- Session list (desktop DataGrid row → touch list row with SAMPLES + Hz chips) -->
         <ItemsControl ItemsSource="{Binding Sessions}" IsVisible="{Binding HasSessions}">

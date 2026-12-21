@@ -404,7 +404,7 @@
               <Button Theme="{StaticResource PillButton}"
                       MinHeight="44"
                       HorizontalAlignment="Left"
-                      Content="CAPTURE FROM CURRENT SETTINGS"
+                      Content="SAVE CURRENT SETTINGS"
                       AutomationProperties.AutomationId="SaveCurrentSettingsButton"
                       Command="{Binding SaveCurrentSettingsCommand}"/>
 

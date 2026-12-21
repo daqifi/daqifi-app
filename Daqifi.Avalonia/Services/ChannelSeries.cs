@@ -35,6 +35,11 @@ public sealed class ChannelSeries
         public double MaxStep;
         public bool HasNonFinite;
         public bool HasBackwardStep;
+        /// <summary>
+        /// Bit k is set when sample k of the block is a scaled value, so the live plot's cursor gives
+        /// each sample its own unit (#1230).
+        /// </summary>
+        public ushort ScaledMask;
     }
 
     private readonly double[] _buffer;
@@ -112,6 +117,7 @@ public sealed class ChannelSeries
                 block.MaxStep = step;
             }
             if (step < 0) { block.HasBackwardStep = true; }
+            if (isScaled) { block.ScaledMask |= (ushort)(1 << at); }
             if (!double.IsFinite(value))
             {
                 block.HasNonFinite = true;

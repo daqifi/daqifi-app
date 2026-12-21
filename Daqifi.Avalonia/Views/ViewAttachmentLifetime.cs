@@ -80,10 +80,14 @@ internal sealed class ViewAttachmentLifetime<TViewModel> where TViewModel : clas
     /// polling, then disposes the view model, which stops a running stream and releases the device.
     /// A second detach without an attach between them does not dispose twice.
     /// </summary>
-    public void Detached()
+    /// <param name="keep">
+    /// The next attach follows at once, because Android makes the activity again for a configuration
+    /// change (#1282). Only the polling stops: the view model keeps its stream, recording and device.
+    /// </param>
+    public void Detached(bool keep = false)
     {
         _stopPolling();
-        if (_released) { return; }
+        if (keep || _released) { return; }
         _released = true;
         Current.Dispose();
     }
