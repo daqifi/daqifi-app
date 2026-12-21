@@ -80,4 +80,28 @@ public class ChannelsMobileViewBindingTests
             s => (string?)s.Attribute("Selector") == "ToggleSwitch.mobileSwitch");
         Assert.DoesNotContain(root.Descendants(), e => e.Name == Avalonia + "ToggleButton");
     }
+
+    /// <summary>
+    /// A tile must keep the space of its value line while its channel is off (#1287). All tiles of a
+    /// section share one row height, so without it the first channel to go on moved the list below the
+    /// finger. The placeholder shows exactly when the value does not, in the same font and size, and a
+    /// screen reader does not read it. The capture harness check <c>channel-tiles-stay-put</c> measures
+    /// the tiles in pixels.
+    /// </summary>
+    [Fact]
+    public void A_tile_that_is_off_keeps_the_space_of_its_value_line()
+    {
+        var root = XDocument.Parse(BindingFacts.Source(View)).Root!;
+        var value = Assert.Single(root.Descendants(Avalonia + "TextBlock"),
+            e => (string?)e.Attribute("Text") == "{Binding Value}");
+        var line = value.Parent!;
+        var placeholder = Assert.Single(line.Parent!.Elements(Avalonia + "TextBlock"),
+            e => (string?)e.Attribute("IsVisible") == "{Binding !ShowValue}");
+
+        Assert.Equal("{Binding ShowValue}", (string?)line.Attribute("IsVisible"));
+        Assert.Equal("{x:Static vm:ChannelValueFormatter.NoValue}", (string?)placeholder.Attribute("Text"));
+        Assert.Equal((string?)value.Attribute("Classes"), (string?)placeholder.Attribute("Classes"));
+        Assert.Equal((string?)value.Attribute("FontSize"), (string?)placeholder.Attribute("FontSize"));
+        Assert.Equal("Raw", (string?)placeholder.Attribute("AutomationProperties.AccessibilityView"));
+    }
 }
