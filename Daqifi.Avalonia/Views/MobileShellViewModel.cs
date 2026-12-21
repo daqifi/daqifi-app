@@ -1943,6 +1943,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
                     return;
                 }
                 IsRecording = true;
+                RecordingOutcome = Daqifi.Desktop.Logger.LoggingManager.RefusedScalingNotice(inputs) ?? "";
                 AppLogger.Instance.AddBreadcrumb("logging", "Mobile recording started");
             }
 
@@ -2032,6 +2033,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         // as a recording that starts with the stream does (#1069).
         IsWaitingForFirstSample = _hasPublishedSample?.Invoke() != true;
         IsRecording = true;
+        RecordingOutcome = Daqifi.Desktop.Logger.LoggingManager.RefusedScalingNotice(inputs) ?? "";
         AppLogger.Instance.AddBreadcrumb("logging", "Mobile recording started during the stream");
         Status = IsWaitingForFirstSample ? "Waiting for the first sample…" : RunStatus(device);
     }

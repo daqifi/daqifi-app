@@ -137,6 +137,32 @@ public interface IChannel
     bool HasValidExpression { get; set; }
 
     /// <summary>
+    /// Whether samples get scaled now: scaling is on and its expression is valid. With an expression
+    /// the app refuses, or none, the channel keeps its raw values.
+    /// </summary>
+    bool AppliesScaling { get; }
+
+    /// <summary>
+    /// Keeps the scaling the channel applies now until <see cref="ReleaseScaling"/>. A recording
+    /// calls it when it opens: its channel list says one time whether the values are scaled, so a
+    /// change during the recording must not mix raw and scaled values in one column (#1276).
+    /// </summary>
+    void HoldScaling();
+
+    /// <summary>
+    /// For a channel that joins an open recording, for example after its board connected again:
+    /// keeps the scaling that the recording holds for the same input, <paramref name="recorded"/>,
+    /// or raw values when the recording does not list the input.
+    /// </summary>
+    void HoldScalingOf(IChannel? recorded);
+
+    /// <summary>The recording closed: the scaling in the settings applies again.</summary>
+    void ReleaseScaling();
+
+    /// <summary>Whether a recording holds the scaling. The settings drawers then lock its controls.</summary>
+    bool IsScalingLocked { get; }
+
+    /// <summary>
     /// Why the current <see cref="ScaleExpression"/> was refused. Declared here, not only on
     /// <see cref="AbstractChannel"/>, because the settings drawers bind it through
     /// <c>SelectedChannel</c>, which is typed <see cref="IChannel"/> (#311, #327).
