@@ -134,6 +134,23 @@ public sealed class DeviceLogsDeleteTests : IDisposable
     }
 
     [Fact]
+    public async Task A_disconnect_right_after_the_device_confirmed_sends_no_listing()
+    {
+        var (vm, device) = await Pane();
+        device.OnDelete = _ =>
+        {
+            device.DisconnectByUser();
+            return Task.CompletedTask;
+        };
+
+        await DeleteAndConfirm(vm, _first);
+
+        Assert.Equal(1, device.SdCardListings);
+        Assert.Equal(SdCardState.Unknown, vm.SdCardState);
+        Assert.False(vm.HasImportOutcome);
+    }
+
+    [Fact]
     public async Task Deleting_the_last_log_shows_the_empty_state()
     {
         var (vm, _) = await Pane(_first);
@@ -248,6 +265,45 @@ public sealed class DeviceLogsDeleteTests : IDisposable
         Assert.StartsWith($"{TheName} (P001) was not deleted.", vm.ImportOutcomeMessage);
     }
 
+    /// <summary>The device went away while its card was read again: its old rows must not come back.</summary>
+    [Fact]
+    public async Task A_disconnect_during_the_second_look_leaves_no_rows()
+    {
+        var (vm, device) = await Pane();
+        device.OnDelete = _ => throw new SdCardListIncompleteException([]);
+        device.OnSdListing = device.DisconnectByUser;
+
+        await DeleteAndConfirm(vm, _first);
+
+        Assert.Empty(vm.DeviceFiles);
+        Assert.Equal(SdCardState.Unknown, vm.SdCardState);
+    }
+
+    /// <summary>The end of a delete must not change the pane of the device selected since.</summary>
+    [Theory]
+    [InlineData("deleted")]
+    [InlineData("no card")]
+    [InlineData("no answer")]
+    public async Task The_end_of_a_delete_leaves_the_pane_of_another_device_alone(string end)
+    {
+        var (vm, device) = await Pane();
+        var kept = new SdCardFile { FileName = "other.bin" };
+        var other = new RecordingStreamingDevice("OTHER") { SdCardFiles = [kept] };
+        Register(other);
+        device.OnDelete = async _ =>
+        {
+            vm.SelectedDevice = other;
+            await vm.InitialRefreshTask!;
+            if (end == "no card") { throw new SdCardNotPresentException(rawDeviceResponse: []); }
+            if (end == "no answer") { throw new SdCardListIncompleteException([]); }
+        };
+
+        await DeleteAndConfirm(vm, _first);
+
+        Assert.Equal([kept], vm.DeviceFiles);
+        Assert.Equal(SdCardState.Ok, vm.SdCardState);
+    }
+
     [Fact]
     public async Task Dismissing_the_notice_clears_the_delete_flag()
     {
@@ -302,6 +358,19 @@ public sealed class DeviceLogsDeleteTests : IDisposable
 
         Assert.True(vm.ConfirmOverlay.IsOpen);
         Assert.False(other.IsCompleted);
+    }
+
+    [Fact]
+    public async Task A_yes_is_dropped_when_another_operation_started_behind_the_question()
+    {
+        var (vm, _) = await Pane();
+        var delete = vm.DeleteFileCommand.ExecuteAsync(_first);
+        vm.IsBusy = true;
+
+        vm.ConfirmOverlay.AffirmativeCommand.Execute(null);
+        await delete;
+
+        Assert.Empty(_deleted);
     }
 
     /// <summary>

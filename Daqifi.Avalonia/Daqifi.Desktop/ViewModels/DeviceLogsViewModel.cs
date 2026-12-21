@@ -1470,7 +1470,8 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         }
 
         // The answer arrives one turn of the UI thread after the click, so check the row once more.
-        if (!confirmed || IsBusy || !ReferenceEquals(SelectedDevice, device) || !DeviceFiles.Contains(file)) return;
+        // Another device means other rows, so this covers a device change too.
+        if (!confirmed || IsBusy || !DeviceFiles.Contains(file)) return;
 
         ImportOutcome? problem;
 
@@ -1542,7 +1543,12 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             };
         }
 
-        await ListFilesAsync(device);
+        // Not when another device was selected since, or this one is gone: these are not its rows.
+        if (ReferenceEquals(SelectedDevice, device) && CanAccessSdCard)
+        {
+            await ListFilesAsync(device);
+        }
+
         return null;
     }
 
@@ -1568,9 +1574,8 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             return null;
         }
 
-        if (!device.IsConnected) return null;
-
-        if (ReferenceEquals(SelectedDevice, device))
+        // As after a delete that succeeded.
+        if (ReferenceEquals(SelectedDevice, device) && CanAccessSdCard)
         {
             ShowListing(device);
         }
