@@ -1,15 +1,17 @@
 # daqifi-app
 
-Cross-platform DAQiFi application built on [Avalonia UI](https://avaloniaui.net/),
-targeting **Windows, Linux, macOS, Android, and iOS** from one codebase.
+DAQiFi is the app for [DAQiFi Nyquist](https://daqifi.com/) data-acquisition hardware.
+Connect a Nyquist over USB or WiFi, choose its channels, watch the signals live, record
+them, and export the recordings to CSV. One app runs on **Windows, macOS, Linux, Android
+and iOS** (on iPhone and iPad, over WiFi only).
 
-DAQiFi is a front end for [DAQiFi Nyquist](https://daqifi.com/) wireless
-data-acquisition hardware: discover a device on your network, configure its channels,
-watch signals live, and record them to CSV.
+![Live Graph with three analog inputs as moving sine waves, and the value of each channel at the right](store/windows/windows-01-live-graph.png)
 
-> **This app requires DAQiFi Nyquist hardware.** It is a companion for a physical
-> device, not a standalone measurement tool, and does nothing useful without a Nyquist
-> on the network.
+*Live Graph on Windows. A Nyquist 1 streams its built-in test signal on three analog inputs at
+100 Hz.*
+
+> **This app needs a DAQiFi Nyquist.** It is a companion for the device, not a standalone
+> measurement tool.
 
 ## Status
 
@@ -33,36 +35,32 @@ Maturity differs sharply by platform, so it is worth being specific:
   The app connected, then streamed and recorded 16 channels at 100 Hz. One case is not
   tested yet: a user who dismisses or denies the Local Network prompt (#104).
 
-This is a port in progress, not a finished rewrite. Expect rough edges: some code paths
-still throw `NotImplementedException`, and `// @port:` markers throughout the source
-mark work that has not been reconciled with the app it ports. Treat it accordingly.
+## First steps
 
-Those `// @port:` markers reference an internal correspondence map (`.portomatic/`)
-that tracks this port against upstream file by file. It is working state for the
-porting tool rather than part of the application, so it is not published here — the
-markers are still useful as "this symbol came from upstream and may have diverged",
-but the map they index is not in this repository.
+On a computer:
 
-### Projects
+1. Install the app (see the sections below) and start it.
+2. Turn on the Nyquist and connect it to the computer with a USB cable that carries data.
+   Some cables only charge. On Linux, you may first need access to the USB port: see
+   [Installing on Linux](#installing-on-linux).
+3. On **Live Graph**, click **CONNECT A DEVICE**. On the **USB** tab, click your Nyquist, then
+   click **Connect**.
+4. Click **START WITH AI0**. The app draws analog input 0 live. This is a preview and records
+   nothing. To use other inputs, click **CHOOSE CHANNELS** instead, turn them on, then go back
+   to **Live Graph** and click **START**.
+5. To record, turn on the **REC** switch at the top right. Turn it off to end the recording.
+6. Open **Logged Data**. Your recording is in the list. Click its **Export session** icon to
+   save it as a CSV file.
 
-| Project | Target framework | Notes |
-| --- | --- | --- |
-| `Daqifi.Avalonia` | `net10.0` | Shared library — views, view models, device logic |
-| `Daqifi.Avalonia.Desktop` | `net10.0` | Windows, Linux, macOS |
-| `Daqifi.Avalonia.Android` | `net10.0-android36.0` | minSdk 29 |
-| `Daqifi.Avalonia.iOS` | `net10.0-ios` | |
+On a phone or tablet:
 
-## Where this fits
+1. Connect the phone to the same WiFi network as the Nyquist. A Nyquist with no WiFi settings
+   makes its own network, with a name that starts with `DAQiFi-`: connect the phone to that one.
+2. On **Live Graph**, tap **Scan for devices**. On an iPhone or iPad, allow the Local Network
+   prompt.
+3. Tap **Connect** next to your Nyquist, then tap **Start streaming**.
 
-- **[daqifi-desktop](https://github.com/daqifi/daqifi-desktop)** — the original WPF,
-  Windows-only application. This repository is a port of it, and deliberately keeps the
-  upstream `Daqifi.Desktop.*` namespaces so the two stay diffable.
-- **[daqifi-core](https://github.com/daqifi/daqifi-core)** — device discovery,
-  transport, protobuf, and firmware-update logic all come from this NuGet package.
-  The pinned version lives in one place, `Daqifi.Avalonia/Daqifi.Avalonia.csproj`; it is
-  deliberately not repeated here, because a version restated in prose is a version that
-  goes stale on the next bump. That logic is *referenced, not ported*; bugs in device
-  communication usually belong there rather than here.
+An Android device can also connect with a USB-C OTG cable.
 
 ## Installing on Windows
 
@@ -188,8 +186,8 @@ such as `/opt` and an update on a real Linux desktop are not yet proven (#352).
 
 Linux lets only the members of one group open a USB serial port. On most distributions
 the group is `dialout`. On Arch it is `uucp`. A new user is not a member, so the app
-cannot open the device and the USB tab says that Linux does not let you open the port
-(#1240). To get access, run this command once, then log out of all sessions or restart
+cannot open the device. The USB tab in 4.0.2 then says that another program has the port
+open. Later releases say that Linux does not let you open the port (#1240). To get access, run this command once, then log out of all sessions or restart
 the computer:
 
 ```bash
@@ -214,6 +212,30 @@ your settings and recordings.
 There is no `.deb` or `.rpm`. The in-app updater (Velopack) can update only an AppImage,
 and a distribution package is updated by the package manager instead, which would be a
 second release process with updates the app does not control.
+
+## Where this fits
+
+- **[daqifi-desktop](https://github.com/daqifi/daqifi-desktop)** — the original WPF,
+  Windows-only application. This app started as a port of it, and deliberately keeps the
+  upstream `Daqifi.Desktop.*` namespaces so the two stay diffable.
+- **[daqifi-core](https://github.com/daqifi/daqifi-core)** — device discovery,
+  transport, protobuf, and firmware-update logic all come from this NuGet package.
+  The pinned version lives in one place, `Daqifi.Avalonia/Daqifi.Avalonia.csproj`; it is
+  deliberately not repeated here, because a version restated in prose is a version that
+  goes stale on the next bump. That logic is *referenced, not ported*; bugs in device
+  communication usually belong there rather than here.
+
+## Projects
+
+The app is built on [Avalonia UI](https://avaloniaui.net/) from one codebase: a shared library
+and one head for each platform group.
+
+| Project | Target framework | Notes |
+| --- | --- | --- |
+| `Daqifi.Avalonia` | `net10.0` | Shared library — views, view models, device logic |
+| `Daqifi.Avalonia.Desktop` | `net10.0` | Windows, Linux, macOS |
+| `Daqifi.Avalonia.Android` | `net10.0-android36.0` | minSdk 29 |
+| `Daqifi.Avalonia.iOS` | `net10.0-ios` | |
 
 ## Building
 
