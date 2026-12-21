@@ -168,4 +168,26 @@ public class LoggedDataPanePrototypeBindingTests
         Assert.Equal("↑  IMPORT FILE", import.Attribute("Content")?.Value);
         Assert.Equal("Import an SD card log or a CSV export of this app", import.Attribute(XName.Get("ToolTip.Tip"))?.Value);
     }
+
+    /// <summary>
+    /// Issue #1268: the drawer's INFORMATION box shows the duration text of the session row, and a
+    /// dash when the duration is not known.
+    /// </summary>
+    [Fact]
+    public void The_drawer_shows_the_duration_of_the_row_or_a_dash()
+    {
+        XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
+        var values = XDocument.Parse(BindingFacts.Source(View)).Root!.Descendants()
+            .Single(element => element.Attribute(x + "Name")?.Value == "SessionDrawer").Descendants()
+            .Single(element => element.Attribute("Text")?.Value == "DURATION")
+            .ElementsAfterSelf()
+            .Select(element => (element.Attribute("Text")?.Value, element.Attribute("IsVisible")?.Value));
+
+        Assert.Equal(
+            [
+                ("{Binding SelectedLoggingSession.DurationDisplay}", "{Binding SelectedLoggingSession.HasDurationDisplay}"),
+                ("—", "{Binding !SelectedLoggingSession.HasDurationDisplay}"),
+            ],
+            values);
+    }
 }

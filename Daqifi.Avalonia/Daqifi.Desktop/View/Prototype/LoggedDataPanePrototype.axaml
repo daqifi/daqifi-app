@@ -1342,7 +1342,7 @@
                                     BorderThickness="1"
                                     CornerRadius="3"
                                     Padding="14,12">
-                                <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto">
+                                <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto,Auto">
                                     <StackPanel Grid.Column="0" Grid.Row="0" Margin="0,0,0,10">
                                         <TextBlock Text="STARTED" Classes="infoLabel"/>
                                         <!-- "d" and "t": the date and time halves of the list's
@@ -1355,13 +1355,23 @@
                                         <TextBlock Text="{Binding SelectedLoggingSession.SessionStart, StringFormat='{}{0:t}'}"
                                                    Classes="infoValue"/>
                                     </StackPanel>
-                                    <StackPanel Grid.Column="0" Grid.Row="1">
+                                    <!-- The row hides its chip when the duration is not known; here a dash shows (#1268) -->
+                                    <StackPanel Grid.Column="0" Grid.Row="1" Margin="0,0,0,10">
+                                        <TextBlock Text="DURATION" Classes="infoLabel"/>
+                                        <TextBlock Text="{Binding SelectedLoggingSession.DurationDisplay}"
+                                                   IsVisible="{Binding SelectedLoggingSession.HasDurationDisplay}"
+                                                   Classes="infoValue"/>
+                                        <TextBlock Text="—"
+                                                   IsVisible="{Binding !SelectedLoggingSession.HasDurationDisplay}"
+                                                   Classes="infoValue"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Grid.Row="1" Margin="0,0,0,10">
                                         <TextBlock Text="SAMPLES" Classes="infoLabel"/>
                                         <TextBlock Text="{Binding SelectedLoggingSession.SampleCountDisplay}"
                                                    ToolTip.Tip="{Binding SelectedLoggingSession.SampleCountTooltip}"
                                                    Classes="infoValue"/>
                                     </StackPanel>
-                                    <StackPanel Grid.Column="1" Grid.Row="1">
+                                    <StackPanel Grid.Column="0" Grid.Row="2" Grid.ColumnSpan="2">
                                         <TextBlock Text="SAMPLE RATE" Classes="infoLabel"/>
                                         <TextBlock Text="{Binding SelectedLoggingSession.FrequencyDisplay}"
                                                    Classes="infoValue"/>
