@@ -78,7 +78,7 @@ public sealed class DeviceLogsDeleteTests : IDisposable
         // Around the command, which refuses a second run by itself while the first one waits.
         var other = vm.ConfirmOverlay.ShowAsync("Other", "question");
         Assert.True((await Task.WhenAny(first, Task.Delay(5000))) == first);
-        await vm.DeleteFileCommand.ExecuteAsync(_second);
+        await vm.DeleteFileCommand.ExecuteAsync(_second).WaitAsync(TimeSpan.FromSeconds(5));
 
         Assert.Equal("Other", vm.ConfirmOverlay.Title);
         Assert.False(other.IsCompleted);
@@ -279,7 +279,10 @@ public sealed class DeviceLogsDeleteTests : IDisposable
         Assert.Equal(SdCardState.Unknown, vm.SdCardState);
     }
 
-    /// <summary>The end of a delete must not change the pane of the device selected since.</summary>
+    /// <summary>
+    /// The end of a delete must not change the pane of the device selected since. That one is on
+    /// WiFi, which the app does not list by itself, so nothing would put a wrong pane right.
+    /// </summary>
     [Theory]
     [InlineData("deleted")]
     [InlineData("no card")]
@@ -287,21 +290,23 @@ public sealed class DeviceLogsDeleteTests : IDisposable
     public async Task The_end_of_a_delete_leaves_the_pane_of_another_device_alone(string end)
     {
         var (vm, device) = await Pane();
-        var kept = new SdCardFile { FileName = "other.bin" };
-        var other = new RecordingStreamingDevice("OTHER") { SdCardFiles = [kept] };
+        var other = new RecordingStreamingDevice("OTHER", ConnectionType.Wifi) { SupportsSdOverWifi = true };
         Register(other);
         device.OnDelete = async _ =>
         {
+            await Task.Yield();
             vm.SelectedDevice = other;
-            await vm.InitialRefreshTask!;
             if (end == "no card") { throw new SdCardNotPresentException(rawDeviceResponse: []); }
             if (end == "no answer") { throw new SdCardListIncompleteException([]); }
         };
 
         await DeleteAndConfirm(vm, _first);
 
-        Assert.Equal([kept], vm.DeviceFiles);
-        Assert.Equal(SdCardState.Ok, vm.SdCardState);
+        Assert.Empty(vm.DeviceFiles);
+        Assert.Equal(SdCardState.Unknown, vm.SdCardState);
+        Assert.True(vm.HasWifiRefreshPrompt);
+        // Only "no answer" has a reason to read the first card again.
+        Assert.Equal(end == "no answer" ? 2 : 1, device.SdCardListings);
     }
 
     [Fact]
