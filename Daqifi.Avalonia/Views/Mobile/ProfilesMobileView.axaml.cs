@@ -6,6 +6,7 @@
 using System.ComponentModel;
 using Avalonia.Controls;
 using Avalonia.Markup.Xaml;
+using Avalonia.Threading;
 using Daqifi.Desktop.ViewModels;
 
 namespace Daqifi.Avalonia.Views.Mobile;
@@ -47,6 +48,13 @@ public partial class ProfilesMobileView : UserControl
             || e.PropertyName is "HasProfiles" or "Profiles" or "IsDrawerOpen")
         {
             ApplyLayout();
+        }
+
+        // The editor is below the whole list. With many profiles it opened off the screen, and with
+        // it the reason for a refused ACTIVATE in a row (#1290). Posted: the binding shows it first.
+        if (e.PropertyName == nameof(ProfilesPaneViewModel.IsDrawerOpen) && _vm?.IsDrawerOpen == true)
+        {
+            Dispatcher.UIThread.Post(() => Drawer.BringIntoView(), DispatcherPriority.Loaded);
         }
     }
 
