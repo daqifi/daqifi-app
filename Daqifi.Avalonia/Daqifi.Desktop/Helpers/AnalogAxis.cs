@@ -112,7 +112,13 @@ public sealed class AnalogAxis : LinearAxis
     /// (4 by default) inside the margin it measures for it, so the default <see cref="Axis.AxisTitleDistance"/>
     /// of 4 left no gap at all, whatever the label width: "Analog (V)" ran into the label <c>0.010</c>.
     /// </remarks>
-    public AnalogAxis() => AxisTitleDistance = TITLE_GAP + 4;
+    public AnalogAxis()
+    {
+        AxisTitleDistance = TITLE_GAP + 4;
+        // Above digital lanes in a small window the axis is shorter than its title (issue #1278). The
+        // margin beside the lanes is empty, so the title can use it.
+        ClipTitle = false;
+    }
 
     /// <summary>
     /// The major step for the visible range <paramref name="minimum"/> to <paramref name="maximum"/>:
