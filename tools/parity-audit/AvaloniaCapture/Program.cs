@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Reflection;
 using Avalonia;
@@ -2436,7 +2437,9 @@ internal static partial class AvaloniaCapture
             if (Rail() is not { IsEffectivelyVisible: false }) { wrong.Add("the dot shows with no recording"); }
 
             vm.IsRecording = true;
-            for (var i = 0; i < 50 && vm.IsStartingRun; i++) { Pump(); }
+            // The app saves the session row and starts the devices on another thread, and a REC off
+            // in that time waits for the start to end. On a busy machine that takes seconds (#1329).
+            if (!PumpUntil(() => !vm.IsStartingRun)) { wrong.Add("the start of the recording did not end"); }
             if (!vm.IsRecording) { wrong.Add("the recording did not start"); }
 
             foreach (var (width, height) in new[] { DesktopSize, minimum })
@@ -2484,9 +2487,8 @@ internal static partial class AvaloniaCapture
 
             Set(vm, "SelectedIndex", 1);
             vm.IsRecording = false;
-            Pump();
-            if (Rail() is not { IsEffectivelyVisible: false }) { wrong.Add("the dot stays after REC off"); }
-            if (!Shows("NO SESSIONS")) { wrong.Add("Logged Data does not go back to NO SESSIONS"); }
+            if (!PumpUntil(() => Rail() is { IsEffectivelyVisible: false })) { wrong.Add("the dot stays after REC off"); }
+            if (!PumpUntil(() => Shows("NO SESSIONS"))) { wrong.Add("Logged Data does not go back to NO SESSIONS"); }
         }
         finally
         {
@@ -3219,6 +3221,23 @@ internal static partial class AvaloniaCapture
         {
             Dispatcher.UIThread.RunJobs();
             AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+        }
+    }
+
+    /// <summary>
+    /// Pumps until <paramref name="condition"/> is true, for 30 s at most. For a state that work on
+    /// another thread sets: a number of pumps is not a time, so it ends too early on a busy machine.
+    /// Returns false when the time ends first.
+    /// </summary>
+    private static bool PumpUntil(Func<bool> condition)
+    {
+        var elapsed = Stopwatch.StartNew();
+        while (true)
+        {
+            Pump();
+            if (condition()) { return true; }
+            if (elapsed.Elapsed > TimeSpan.FromSeconds(30)) { return false; }
+            Thread.Sleep(10);
         }
     }
 
