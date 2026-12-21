@@ -556,8 +556,7 @@ internal static partial class AvaloniaCapture
         [
             idle,
             "Looking for DAQiFi devices on this WiFi network\u2026",
-            "No DAQiFi device found on this WiFi network. Make sure that both devices " +
-            "are on the same network, or connect by IP.",
+            MobileShellViewModel.NoDeviceFoundStatus,
             "Could not connect to 192.168.123.234:9760 \u2014 no reply (timeout). Make sure that " +
             "both devices are on the same WiFi network.",
             // The longest connect error: a board that accepted and did not answer (#1262).
@@ -1782,6 +1781,8 @@ internal static partial class AvaloniaCapture
         CheckChannelSettingsInView();
         // In its own window, with its own sheet view-model: see DeviceSheetFits.cs.
         CheckDeviceSheetFits(mobile);
+        // In its own window, with its own shell: see FirstUseGuide.cs.
+        CheckFirstUseGuide();
     }
 
     // #1106: exercise the actual tab commands and app lifecycle callbacks. Use a sentinel count

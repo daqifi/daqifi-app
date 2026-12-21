@@ -321,7 +321,11 @@ public partial class MobileShellView : UserControl
         // before the user types. Changing the text must never move a button (#1050).
         Classes.Set("stackAddress", size.Width < 400 * scale);
         // Use the actual viewport: the keyboard can make even a portrait phone short.
-        Classes.Set("short", size.Height < 460 * scale);
+        var isShort = size.Height < 460 * scale;
+        Classes.Set("short", isShort);
+        // The first-use steps take 336 px. The IP row and a scan result of four lines need the rest,
+        // so a portrait phone with its keyboard open does not get the second column (#1270).
+        Classes.Set("guideBeside", isShort && size.Width >= 640);
         // With large text a portrait phone has no room for the empty plot card's badge: it pushed a
         // scan result and the status line under the fold (#1217). The card then shows only its text.
         Classes.Set("noRoomForBadge", size.Height < 600 * scale);
