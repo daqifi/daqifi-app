@@ -25,9 +25,17 @@ public interface IChannel
     /// The label the user sees and edits. It is not the channel's identity: two channels can share
     /// one, and it changes on every keystroke in the NAME box. The identity is the device's serial
     /// number, the type and the <see cref="Index"/> (see <see cref="AbstractChannel.IsSameInput"/>).
+    /// Never blank: a channel whose name the user cleared has its <see cref="PhysicalName"/> (#1297).
     /// </summary>
     // @port: Daqifi.Desktop.Channel.IChannel.Name
     string Name { get; set; }
+
+    /// <summary>
+    /// The text of the NAME box: the <see cref="Name"/>, but empty when the user cleared it. The box
+    /// must not bind to <see cref="Name"/>, or the fallback name fills it again while the user types
+    /// a new one, as in #681. It shows the fallback as its placeholder.
+    /// </summary>
+    string NameText { get; set; }
 
     /// <summary>
     /// The name this channel's samples carry. The live plot, the database, the CSV export and Logged

@@ -472,7 +472,9 @@
                     BorderThickness="1"
                     CornerRadius="8"
                     Padding="10,2">
-              <TextBox Text="{Binding SelectedChannel.Name}"
+              <TextBox Text="{Binding SelectedChannel.NameText}"
+                       PlaceholderText="{Binding SelectedChannel.PhysicalName}"
+                       AutomationProperties.Name="Channel name"
                        Background="Transparent"
                        BorderThickness="0"
                        Foreground="{DynamicResource TextPrimary}"

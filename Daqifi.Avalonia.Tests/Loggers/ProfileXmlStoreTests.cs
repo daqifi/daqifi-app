@@ -159,6 +159,29 @@ public sealed class ProfileXmlStoreTests : IDisposable
     }
 
     /// <summary>
+    /// #1297: an earlier version saved an empty name for a channel whose name the user cleared. The
+    /// profile shows the hardware name. Without an input number the name stays as it is.
+    /// </summary>
+    [Theory]
+    [InlineData("Analog Input", "", "<Index>3</Index>", "AI3")]
+    [InlineData("Digital Output", "  ", "<Index>3</Index>", "DIO3")]
+    [InlineData("Analog Input", "Temp", "<Index>3</Index>", "Temp")]
+    [InlineData("Analog Input", "", "", "")]
+    public void A_blank_channel_name_reads_as_the_hardware_name(string type, string name, string index, string expected)
+    {
+        var xml = System.Text.RegularExpressions.Regex.Replace(
+            OneProfileXml,
+            "<Channel>.*?</Channel>",
+            $"<Channel><Name>{name}</Name><Type>{type}</Type><IsActive>true</IsActive>{index}</Channel>",
+            System.Text.RegularExpressions.RegexOptions.Singleline);
+        File.WriteAllText(ProfilePath, xml);
+
+        Assert.True(NewStore().TryLoad(out var profiles));
+
+        Assert.Equal(expected, Assert.Single(Assert.Single(Assert.Single(profiles).Devices).Channels).Name);
+    }
+
+    /// <summary>
     /// A container the writer may legitimately have left out is not a damaged file. Passing the
     /// resulting null sequence to <c>ObservableCollection</c> threw, and this reader treats a throw
     /// as damage — so one profile with no <c>&lt;Devices&gt;</c> would have quarantined every other

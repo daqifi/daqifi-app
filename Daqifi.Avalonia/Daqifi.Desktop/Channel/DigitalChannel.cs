@@ -46,20 +46,30 @@ public class DigitalChannel : AbstractChannel
     public override bool IsDigital => true;
 
     /// <summary>
-    /// Gets or sets the channel name. Delegates to core channel to avoid duplication.
+    /// Gets or sets the channel name. Delegates to core channel to avoid duplication. A blank name
+    /// is kept as an empty text, and reads as the <see cref="PhysicalName"/> (#1297).
     /// </summary>
     // @port: Daqifi.Desktop.Channel.DigitalChannel.Name
     public override string Name
     {
-        get => _coreChannel.Name;
+        get => string.IsNullOrWhiteSpace(_coreChannel.Name) ? PhysicalName : _coreChannel.Name;
         set
         {
-            if (_coreChannel.Name != value)
+            var name = string.IsNullOrWhiteSpace(value) ? string.Empty : value;
+            if (_coreChannel.Name != name)
             {
-                _coreChannel.Name = value;
+                _coreChannel.Name = name;
                 OnPropertyChanged();
+                OnPropertyChanged(nameof(NameText));
             }
         }
+    }
+
+    /// <inheritdoc />
+    public override string NameText
+    {
+        get => _coreChannel.Name;
+        set => Name = value;
     }
 
     /// <summary>

@@ -1773,6 +1773,8 @@ internal static partial class AvaloniaCapture
         CheckChannelsScanGoesToLiveGraph(mobile);
         CheckDeviceLogsFolderShows(mobile, host);
         CheckRecordingStoppedByCloseShowsOnReopen(mobile, host);
+        // In its own windows, with its own view-models: see ChannelNameBox.cs (#1297).
+        CheckChannelNameBox();
         // In its own window, with its own view-model: see ChannelSettingsInView.cs (#1022).
         CheckChannelSettingsInView();
         // In its own window, with its own sheet view-model: see DeviceSheetFits.cs.
