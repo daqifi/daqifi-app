@@ -79,19 +79,21 @@ public sealed class DigitalLaneAxis : LinearAxis
         var width = Math.Min(MAX_LABEL_WIDTH, PlotModel.Width * MAX_LABEL_SHARE);
         if (width != _labelWidth)
         {
-            _labels = [.. _names.Select(name => Cut(rc, name, width))];
+            _labels = [.. _names.Select(name => Cut(name, text =>
+                rc.MeasureText(text, ActualFont, ActualFontSize, ActualFontWeight).Width <= width))];
             _labelWidth = width;
         }
 
         base.Measure(rc);
     }
 
-    /// <summary>The longest start of <paramref name="name"/> that fits. The cut is never inside an emoji or an accented letter.</summary>
-    private string Cut(IRenderContext rc, string name, double width)
+    /// <summary>
+    /// The name, or its longest start with an ellipsis that <paramref name="fits"/>. The cut is never
+    /// inside a character, such as an emoji, a flag or a letter with a separate accent.
+    /// </summary>
+    internal static string Cut(string name, Func<string, bool> fits)
     {
-        bool Fits(string text) => rc.MeasureText(text, ActualFont, ActualFontSize, ActualFontWeight).Width <= width;
-
-        if (Fits(name))
+        if (fits(name))
         {
             return name;
         }
@@ -99,8 +101,8 @@ public sealed class DigitalLaneAxis : LinearAxis
         var characters = new StringInfo(name);
         for (var length = characters.LengthInTextElements - 1; length > 0; length--)
         {
-            var label = characters.SubstringByTextElements(0, length).TrimEnd() + "…";
-            if (Fits(label))
+            var label = characters.SubstringByTextElements(0, length) + "…";
+            if (fits(label))
             {
                 return label;
             }

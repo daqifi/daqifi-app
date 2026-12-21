@@ -1,3 +1,4 @@
+using System.Globalization;
 using Daqifi.Avalonia.Tests.ViewModels;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Helpers;
@@ -131,19 +132,13 @@ public class DigitalLaneTests
         }
     }
 
-    /// <summary>
-    /// The user can give a channel a name of any length. The label is limited in width, and the cut is
-    /// between whole characters: half of an emoji draws as a broken character.
-    /// </summary>
+    /// <summary>The user can give a channel a name of any length; the plot must keep its width, also on a phone.</summary>
     [Fact]
-    public void A_long_name_is_cut_between_characters_so_it_does_not_take_the_width_of_the_plot()
+    public void A_long_name_is_cut_so_it_does_not_take_the_width_of_the_plot()
     {
-        // Two code units for each character, as an emoji has. The SVG export gives an emoji no width.
-        var accents = string.Concat(Enumerable.Repeat("e\u0301", 40));
-        var (model, _) = Plot(analog: 0, digital: 3);
+        var (model, _) = Plot(analog: 0, digital: 2);
         Digital(model)[0].Title = "Relay left";
         Digital(model)[1].Title = "Relay for the left pump in the cellar";
-        Digital(model)[2].Title = "Relais " + accents;
         PlotModelFactory.LayOutValueAxes(model);
         Render(model, 400);
 
@@ -151,14 +146,34 @@ public class DigitalLaneTests
         Assert.Equal("Relay left", labels[0]);
         Assert.StartsWith("Relay for", labels[1]);
         Assert.EndsWith("…", labels[1]);
-        Assert.Matches("^Relais (e\u0301)+…$", labels[2]);
-        Assert.True(labels[2].Length < Digital(model)[2].Title.Length);
-
-        // The labels leave most of the width to the plot, also on a phone.
         Assert.InRange(model.Width - model.PlotArea.Right, 0, DigitalLaneAxis.MAX_LABEL_WIDTH + 30);
+
         SvgExporter.ExportToString(model, 340, 400, isDocument: false);
         Assert.True(Labels(model)[1].Length < labels[1].Length);
         Assert.InRange((model.Width - model.PlotArea.Right) / model.Width, 0, 0.3);
+    }
+
+    /// <summary>
+    /// The cut is between whole characters: half of an emoji or of a flag draws as a broken character,
+    /// and an accent that is a code unit of its own gets lost. Each width puts the cut at another place.
+    /// </summary>
+    [Theory]
+    [InlineData("Relais 1\U0001F525\U0001F525\U0001F525 ok")]
+    [InlineData("Relay 12e\u0301lan")]
+    [InlineData("Relay 1\U0001F1EB\U0001F1F7\U0001F1E9\U0001F1EA east")]
+    public void The_cut_of_a_long_name_is_between_whole_characters(string name)
+    {
+        var characters = StringInfo.ParseCombiningCharacters(name);
+        for (var width = 1; width < name.Length; width++)
+        {
+            var label = DigitalLaneAxis.Cut(name, text => text.Length <= width);
+
+            Assert.EndsWith("…", label);
+            Assert.StartsWith(label[..^1], name);
+            Assert.Contains(label.Length - 1, characters);
+        }
+
+        Assert.Equal(name, DigitalLaneAxis.Cut(name, _ => true));
     }
 
     [Fact]

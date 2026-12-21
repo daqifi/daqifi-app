@@ -930,7 +930,7 @@ public partial class PlotLogger : ObservableObject, ILogger
             // series draws a reduced copy, issue #961). The tracker reads every sample, so hover
             // values are unchanged (LiveLineSeries.TrackerPoints).
             Decimator = OxyPlot.Decimator.Decimate,
-            TrackerFormatString = $"{channelName} ({serialSuffix})\n{{1}}: {{2}}\n{{3}}: {{4:0.######}}"
+            TrackerFormatString = $"{{0}} ({serialSuffix})\n{{1}}: {{2}}\n{{3}}: {{4:0.######}}"
         };
 
         // Synchronize IsVisible with the IChannel
@@ -1011,12 +1011,15 @@ public partial class PlotLogger : ObservableObject, ILogger
             // this lock (issue #595).
             drained = DrainPendingSamplesLocked(out seriesChanged);
 
-            // Mirror each subscribed channel's visibility onto its series. A change here needs a redraw
-            // even when no new sample has arrived, e.g. a channel hidden while the device is idle.
-            var visibilityChanged = false;
+            // Mirror each subscribed channel's visibility and name onto its series. A change here needs
+            // a redraw even when no new sample has arrived, e.g. a channel hidden while the device is idle.
+            var layoutChanged = false;
             if (LoggingManager.Instance != null) // Ensure LoggingManager instance is available
             {
-                foreach (var channel in LoggingManager.Instance.SubscribedChannels)
+                // The names of now, not those of the recording: the lane, the tracker and the saved image
+                // must agree with the legend after a rename (#1278). Two equal names stay apart here.
+                var names = LoggingManager.RecordedNamesFor(LoggingManager.Instance.SubscribedChannels);
+                foreach (var (channel, name) in names)
                 {
                     // The series is keyed by the name the samples carry, which is not the channel's
                     // current name after a rename during the session (#668).
@@ -1026,22 +1029,28 @@ public partial class PlotLogger : ObservableObject, ILogger
                         if (series.IsVisible != channel.IsVisible)
                         {
                             series.IsVisible = channel.IsVisible;
-                            visibilityChanged = true;
+                            layoutChanged = true;
+                        }
+
+                        if (series.Title != name)
+                        {
+                            series.Title = name;
+                            layoutChanged = true;
                         }
                     }
                 }
             }
 
-            if (visibilityChanged)
+            if (layoutChanged)
             {
                 PlotModelFactory.LayOutValueAxes(PlotModel);
-                // The Sweep echoes follow their channel's visibility.
+                // The Sweep echoes follow their channel.
                 ApplyFollowWindowLocked();
             }
 
             // A paused view draws a snapshot, so new samples alone need no redraw; a new series
             // still needs its first update.
-            if ((_hasNewData && !_isPaused) || seriesChanged || visibilityChanged)
+            if ((_hasNewData && !_isPaused) || seriesChanged || layoutChanged)
             {
                 _hasNewData = false;
                 PlotModel.InvalidatePlot(true);
@@ -1567,7 +1576,6 @@ public partial class PlotLogger : ObservableObject, ILogger
                 echo = new LiveLineSeries
                 {
                     IsDigital = series is LiveLineSeries { IsDigital: true },
-                    Title = series.Title,
                     XAxisKey = SWEEP_ECHO_AXIS_KEY,
                     Decimator = series.Decimator,
                     TrackerFormatString = series.TrackerFormatString
@@ -1576,6 +1584,7 @@ public partial class PlotLogger : ObservableObject, ILogger
                 PlotModel.Series.Add(echo);
             }
 
+            echo.Title = series.Title;
             echo.YAxisKey = series.YAxisKey;
             echo.ItemsSource = series.ItemsSource;
             ((LiveLineSeries)echo).TrackerPoints = (series as LiveLineSeries)?.TrackerPoints;
