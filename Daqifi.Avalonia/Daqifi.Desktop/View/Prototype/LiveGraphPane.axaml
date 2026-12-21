@@ -777,7 +777,8 @@
 
                 <!-- What a recording saved, after REC off (#1224), as the phone's recording banner
                      says it. OPEN shows the session in Logged Data. It stays until the user closes
-                     it, opens the session, or starts the next run. -->
+                     it, opens the session, or starts the next run. After a recording to the SD card,
+                     OPEN shows the card's logs (#1318). -->
                 <Border x:Name="RecordingOutcomeNotice"
                         IsVisible="{Binding HasRecordingOutcome}"
                         Classes.warning="{Binding IsRecordingOutcomeWarning}"
@@ -823,7 +824,7 @@
                         <Button Grid.Column="2"
                                 Theme="{StaticResource AccentPillButton}"
                                 AutomationProperties.AutomationId="OpenRecordingOutcomeButton"
-                                Content="OPEN IN LOGGED DATA"
+                                Content="{Binding OpenRecordingOutcomeLabel}"
                                 Padding="12,5"
                                 Margin="12,0,0,0"
                                 VerticalAlignment="Center"

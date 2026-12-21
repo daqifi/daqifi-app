@@ -451,6 +451,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                 return;
             }
 
+            // Before the notification, which clears the elapsed clock.
+            var closingSdRecording = SdRecordingAboutToClose();
             _isLogging = false;
             // Notify bindings on the normal start/stop path. The toggle is the binding
             // source so it flips on its own, but the "LOGGING ON/OFF" status label and
@@ -491,6 +493,10 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                     "Logging Stopped With Errors",
                     "Logging stopped, but these devices did not confirm it:"
                     + Environment.NewLine + stop.RefusalSummary);
+            }
+            else if (closingRecording is null)
+            {
+                ReportClosedSdRecording(closingSdRecording);
             }
 
             OnPropertyChanged(nameof(IsLogging));

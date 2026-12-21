@@ -345,6 +345,51 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
         Assert.False(vm.ImportOutcomeIsExport);
     }
 
+    /// <summary>
+    /// #1318: the desktop message gives the full path of the CSV, and its Open folder button shows
+    /// that file in the file manager. OK does not.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task On_the_desktop_the_message_gives_the_full_path_and_opens_the_folder(bool opens)
+    {
+        Usb();
+        var vm = await OpenPane();
+        var destination = Path.Combine(_directory, "saved.csv");
+        File.WriteAllText(destination, PreviousCsv);
+        vm.PickCsvFile = _ => Task.FromResult<IStorageFile?>(FailingFlushStorageFile.Create(destination));
+        vm.LocalPathOf = _ => destination;
+        var shown = new List<string>();
+        vm.ShowInFileManager = shown.Add;
+        _dialogs.ActionAnswer = opens ? MessageBoxResult.Yes : MessageBoxResult.OK;
+
+        await vm.ExportFileToCsvCommand.ExecuteAsync(vm.DeviceFiles.Single());
+
+        Assert.StartsWith($"Exported {TheFile} to {destination} — 12 samples from 1 channel.", vm.ImportOutcomeMessage);
+        Assert.Equal([("Export Complete", vm.ImportOutcomeMessage)], _dialogs.Shown);
+        Assert.Equal(["Open folder"], _dialogs.Actions);
+        Assert.Equal(opens ? [destination] : [], shown);
+    }
+
+    /// <summary>#1318: with no CSV to show, the message has no Open folder button.</summary>
+    [Fact]
+    public async Task A_failed_CSV_export_offers_no_folder()
+    {
+        var device = Usb();
+        device.OnDownload = (_, _) => throw new IOException("the card did not answer");
+        var vm = await OpenPane();
+        var destination = Path.Combine(_directory, "never.csv");
+        vm.PickCsvFile = _ => Task.FromResult<IStorageFile?>(FailingFlushStorageFile.Create(destination));
+        vm.LocalPathOf = _ => destination;
+
+        await vm.ExportFileToCsvCommand.ExecuteAsync(vm.DeviceFiles.Single());
+
+        Assert.True(vm.ImportOutcomeIsFailure);
+        Assert.Single(_dialogs.Shown);
+        Assert.Empty(_dialogs.Actions);
+    }
+
     /// <summary>The wording of the outcomes that do not throw.</summary>
     [Fact]
     public void The_outcomes_say_what_was_written()
@@ -547,6 +592,19 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
         {
             Shown.Add((caption, messageBoxText));
             return Task.FromResult(MessageBoxResult.OK);
+        }
+
+        /// <summary>The labels of the extra buttons that were offered.</summary>
+        internal List<string> Actions { get; } = [];
+
+        internal MessageBoxResult ActionAnswer { get; set; } = MessageBoxResult.OK;
+
+        public async Task<MessageBoxResult> ShowWithActionAsync(
+            string messageBoxText, string caption, string actionLabel, MessageBoxImage icon)
+        {
+            Actions.Add(actionLabel);
+            await ShowAsync(messageBoxText, caption, MessageBoxButton.OK, icon);
+            return ActionAnswer;
         }
     }
 

@@ -21,6 +21,7 @@ using Daqifi.Core.Device; // Added for DeviceType, DeviceTypeDetector, DeviceMet
 using Daqifi.Core.Communication.Transport; // Added for TransportNotConnectedException (typed connect-classification)
 using Daqifi.Core.Communication.Messages; // Added for IInboundMessage
 using CoreStreamingDevice = Daqifi.Core.Device.DaqifiStreamingDevice;
+using Daqifi.Core.Device.Diagnostics;
 using Daqifi.Core.Device.SdCard;
 using Daqifi.Core.Device.Capabilities;
 using CoreSdCardFileInfo = Daqifi.Core.Device.SdCard.SdCardFileInfo;
@@ -2235,6 +2236,59 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         {
             AppLogger.Error(ex, $"Failed to disable SD card logging for device {DeviceSerialNo}");
             throw;
+        }
+    }
+
+    /// <summary>
+    /// The longest wait for <see cref="ConfirmSdCardLoggingStoppedAsync"/>. The firmware waits up to
+    /// 5 s for the card to close the log before it reads the next command, and an answer then takes
+    /// up to approximately 2 s.
+    /// </summary>
+    private static readonly TimeSpan SdStopConfirmationLimit = TimeSpan.FromSeconds(8);
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Core only queues the stop: a write that fails later (an unplugged cable) does not throw from
+    /// <see cref="StopSdCardLogging"/>. The device handles its commands in order, and it closes the
+    /// log on the card before it reads the next command, so an answer to a query sent after the stop
+    /// says that the log is closed. The query is the count of the error queue. Core empties that
+    /// queue when a log starts, so a count above zero means that the device refused something since,
+    /// for example "SD off" because the card was still busy.
+    /// </remarks>
+    public async Task<bool> ConfirmSdCardLoggingStoppedAsync(CancellationToken cancellationToken)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        limit.CancelAfter(SdStopConfirmationLimit);
+        try
+        {
+            var coreDevice = GetConnectedCoreDevice(CoreDeviceForSd);
+            while (true)
+            {
+                try
+                {
+                    var errors = await coreDevice.GetSystemErrorCountAsync(limit.Token).ConfigureAwait(false);
+                    if (errors > 0)
+                    {
+                        AppLogger.Warning($"Device {DeviceSerialNo} reports {errors} error(s) after its SD card log.");
+                    }
+
+                    return errors == 0;
+                }
+                catch (DeviceDiagnosticsException)
+                {
+                    // No answer yet: the device can still be closing the log. Ask again.
+                    await Task.Delay(200, limit.Token).ConfigureAwait(false);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            if (!cancellationToken.IsCancellationRequested)
+            {
+                AppLogger.Warning(ex, $"Device {DeviceSerialNo} did not confirm the end of its SD card log.");
+            }
+
+            return false;
         }
     }
 

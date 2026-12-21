@@ -103,6 +103,12 @@ internal sealed class RecordingStreamingDevice : IStreamingDevice
         AnnounceSdCardLogging();
     }
 
+    /// <summary>What the device answers after an SD stop (#1318). The default confirms it at once.</summary>
+    internal Func<CancellationToken, Task<bool>> SdStopConfirmation { get; set; } = _ => Task.FromResult(true);
+
+    public Task<bool> ConfirmSdCardLoggingStoppedAsync(CancellationToken cancellationToken) =>
+        SdStopConfirmation(cancellationToken);
+
     private void AnnounceSdCardLogging()
     {
         if (AnnouncesSdCardLogging)
