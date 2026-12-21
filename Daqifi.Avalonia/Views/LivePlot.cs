@@ -734,7 +734,8 @@ public sealed class LivePlot : Control
             // A name too long for its column ends in an ellipsis; the value and the unit always show.
             var name = names[i];
             var nameWidth = Math.Max(1, columnWidth - LegendColumnGap - values[i].Width);
-            if (name.Width > nameWidth)
+            // The widest name sets the column, so it is as wide as its room but for the rounding.
+            if (name.Width > nameWidth + 0.01)
             {
                 // Whole pixels, so a value that is a little wider or narrower reuses the text.
                 name = Text(series[i].Name, size, BrushFor(series[i].ColorArgb), Math.Max(1, Math.Floor(nameWidth)));
