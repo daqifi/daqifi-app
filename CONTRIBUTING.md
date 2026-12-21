@@ -3,8 +3,8 @@
 Thanks for taking the time to contribute!
 
 This is the cross-platform DAQiFi app — one shared library plus three platform heads:
-Desktop (which covers Windows, Linux, and macOS), Android, and iOS. It is a port in
-progress of the Windows-only WPF app
+Desktop (which covers Windows, Linux, and macOS), Android, and iOS. It started as a port
+of the Windows-only WPF app
 [daqifi-desktop](https://github.com/daqifi/daqifi-desktop), and most of the device
 logic lives in the [daqifi-core](https://github.com/daqifi/daqifi-core) package rather
 than here.
@@ -68,11 +68,13 @@ source of a split.
 
 The source carries `// @port:` markers linking symbols back to the upstream WPF app they
 were ported from. They look like noise and they are not — they are how the port is tracked
-against upstream. Leave them alone unless you are deliberately retiring one.
+against upstream. They do not mark unfinished work. Leave them alone unless you are
+deliberately retiring one.
 
-They reference an internal correspondence map that is not published in this repository, so
-the markers are one-way from a contributor's point of view: useful as "this came from
-upstream and may have diverged", not something you can follow.
+They reference an internal correspondence map (`.portomatic/`) that tracks the port against
+upstream file by file. It is working state for the porting tool, so it is not published in
+this repository. The markers are one-way from a contributor's point of view: useful as "this
+came from upstream and may have diverged", not something you can follow.
 
 ### Tests
 
