@@ -12,9 +12,10 @@ internal static partial class HeadlessBench
     // #1277. The Export and Connect buttons run async commands, so each button is disabled while
     // its dialog is open and lost the focus. This drives the real buttons, commands and dialogs.
     //
-    // Windows and macOS activate the owner inside the dialog's close, while the button is still
-    // disabled. The headless window activates later, when the button is enabled again, and Avalonia
-    // then focuses it. That hides the bug, so the check runs in both orders.
+    // A real window can activate inside the dialog's close, while the button is still disabled: that
+    // order gives the result measured on Windows in #1277. The headless window activates later, when
+    // the button is enabled again, and Avalonia then focuses it. That hides the bug, so the check
+    // runs in both orders.
     private static void RunDialogFocusCheck(Window main, DaqifiViewModel shell, TextBox search)
     {
         var ok = true;
