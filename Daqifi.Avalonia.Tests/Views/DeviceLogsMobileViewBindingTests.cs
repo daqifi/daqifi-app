@@ -155,4 +155,41 @@ public class DeviceLogsMobileViewBindingTests
         Assert.Equal("WrapPanel", row.Name.LocalName);
         Assert.Equal("{Binding FileName}", row.ElementsBeforeSelf().Single().Attribute("Text")?.Value);
     }
+
+    /// <summary>
+    /// #1286: the row's delete button runs the pane's command for its own file, and its name for a
+    /// screen reader holds that file.
+    /// </summary>
+    [Fact]
+    public void The_delete_button_of_a_row_deletes_that_row()
+    {
+        var button = ById("DeleteSdCardFileButton");
+
+        Assert.Equal("{Binding $parent[ItemsControl].DataContext.DeleteFileCommand}", button.Attribute("Command")?.Value);
+        Assert.Equal("{Binding}", button.Attribute("CommandParameter")?.Value);
+        Assert.Equal("{Binding DisplayName, StringFormat='Delete {0}'}", button.Attribute("AutomationProperties.Name")?.Value);
+        Assert.Equal("{StaticResource DangerPillButton}", button.Attribute("Theme")?.Value);
+    }
+
+    /// <summary>
+    /// #1286: Return and Escape both answer no, but only while the question is open. Avalonia sends
+    /// these keys to a default or cancel button from the whole window, also when a parent hides it.
+    /// </summary>
+    [Fact]
+    public void The_delete_question_answers_no_to_Return_and_Escape()
+    {
+        var cancel = ById("CancelDeleteSdCardFileButton");
+        Assert.Equal("{Binding ConfirmOverlay.NegativeCommand}", cancel.Attribute("Command")?.Value);
+        Assert.Equal("{Binding ConfirmOverlay.IsOpen}", cancel.Attribute("IsDefault")?.Value);
+        Assert.Equal("{Binding ConfirmOverlay.IsOpen}", cancel.Attribute("IsCancel")?.Value);
+
+        var delete = ById("ConfirmDeleteSdCardFileButton");
+        Assert.Equal("{Binding ConfirmOverlay.AffirmativeCommand}", delete.Attribute("Command")?.Value);
+        Assert.Equal("{StaticResource DangerPillButton}", delete.Attribute("Theme")?.Value);
+        Assert.Null(delete.Attribute("IsDefault"));
+    }
+
+    private static XElement ById(string automationId) =>
+        Assert.Single(XDocument.Parse(BindingFacts.Source(View)).Root!.Descendants(),
+            e => e.Attribute("AutomationProperties.AutomationId")?.Value == automationId);
 }

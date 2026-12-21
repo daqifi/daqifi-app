@@ -363,8 +363,11 @@ internal sealed class RecordingStreamingDevice : IStreamingDevice
         CancellationToken ct = default) =>
         OnDownload?.Invoke(fileName, ct) ?? throw new NotSupportedException();
 
-    public Task DeleteSdCardFileAsync(string fileName, CancellationToken ct = default)
-        => throw new NotSupportedException();
+    /// <summary>What <see cref="DeleteSdCardFileAsync"/> does. Unset, the delete is not supported.</summary>
+    internal Func<string, Task>? OnDelete { get; set; }
+
+    public Task DeleteSdCardFileAsync(string fileName, CancellationToken ct = default) =>
+        OnDelete?.Invoke(fileName) ?? throw new NotSupportedException();
 
     /// <summary>
     /// What <see cref="GetSdCardParseConfiguration"/> returns. Null by default: a device with no

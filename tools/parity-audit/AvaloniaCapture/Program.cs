@@ -9,6 +9,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
@@ -1970,10 +1971,12 @@ internal static partial class AvaloniaCapture
     // lost (review of PR #1189). The folder is now the first chip of the row, and the chips wrap.
     // A unit test cannot measure text, so this check poses a connected device with the two logs on
     // the real shell, at 384 x 800 and 360 x 740 and at 1.0x and 1.3x text. Each folder chip must
-    // show its whole text, and every chip of its row must end before the Import button starts and
-    // on the screen. It also shows the busy text of an import, an Import all and a CSV export of a
-    // bucket log, with a six-digit count: all of it must show, inside the window. It saves no screen,
-    // and it puts the view model, the text size and the window size back.
+    // show its whole text, and every chip of its row must end on the screen and above the row's
+    // Import, CSV and Delete buttons (#1286), which must be whole and on the screen too. The delete
+    // question must fit, and Return and Escape must answer no. It also shows the busy text of an
+    // import, an Import all and a CSV export of a bucket log, with a six-digit count: all of it must
+    // show, inside the window. It saves no screen, and it puts the view model, the text size and the
+    // window size back.
     private static void CheckDeviceLogsFolderShows(MobileMainView mobile, Window host)
     {
         const string name = "devicelogs-folder-shows";
@@ -2021,8 +2024,6 @@ internal static partial class AvaloniaCapture
                 {
                     Daqifi.Avalonia.Services.FontScale.ApplyToApplication(scale);
                     Pump();
-                    var buttons = view.GetVisualDescendants().OfType<Button>()
-                        .Where(b => b.IsEffectivelyVisible && b.Content is "Import").ToList();
                     var parts = new List<string>();
                     foreach (var folder in new[] { "P001", "P002" })
                     {
@@ -2030,19 +2031,26 @@ internal static partial class AvaloniaCapture
                             .FirstOrDefault(b => b.IsEffectivelyVisible && b.Text == folder);
                         var whole = chip is not null && ShownText(chip) == folder
                             && chip.TextLayout.TextLines.All(l => !l.HasCollapsed && l.Width <= chip.Bounds.Width + 1);
-                        // The Import button of the same row: the nearest one by height.
-                        var import = chip is null ? null : buttons.MinBy(b => Math.Abs(Bounds(b).Center.Y - Bounds(chip).Center.Y));
-                        // Every chip of the row (folder, date, format, size) must end before the
-                        // buttons start and stay on the screen: a horizontal StackPanel ran the size
-                        // under the Import button and off the right edge (review of PR #1189).
+                        // Every chip of the row (folder, date, format, size) and every button must be
+                        // on the screen, and the buttons start below the chips: chips ran under the
+                        // Import button and off the right edge before (review of PR #1189).
                         var row = (chip?.Parent as Control)?.Parent as Panel; // TextBlock, its chip, the row
                         var chips = row?.Children.OfType<Border>().Where(b => b.IsEffectivelyVisible).ToList() ?? [];
-                        var clear = chip is not null && import is not null && chips.Count == 4
-                                    && chips.All(c => Bounds(c).Right <= Bounds(import).Left && Bounds(c).Right <= width);
+                        var buttons = row?.FindAncestorOfType<Grid>()?.GetVisualDescendants().OfType<Button>()
+                            .Where(b => b.IsEffectivelyVisible).ToList() ?? [];
+                        var clear = chips.Count == 4 && buttons.Count == 3
+                                    && chips.All(c => Bounds(c).Right <= width)
+                                    && buttons.All(b => Bounds(b).Left >= 0 && Bounds(b).Right <= width
+                                                        && b.Bounds.Width >= 44 && b.Bounds.Height >= 36
+                                                        && chips.All(c => Bounds(c).Bottom <= Bounds(b).Top));
                         ok &= whole && clear;
                         parts.Add($"{folder} {(chip is null ? "missing" : whole ? "whole" : "cut")}" +
-                                  $"{(clear ? $", {chips.Count} chips clear" : $", {chips.Count} chips, one under Import or off screen")}");
+                                  $"{(clear ? $", {chips.Count} chips and {buttons.Count} buttons clear" : $", {chips.Count} chips and {buttons.Count} buttons, one under another or off screen")}");
                     }
+
+                    var question = QuestionProblem(view, host, logs, "DeleteSdCardFileQuestion", "ConfirmDeleteSdCardFileButton");
+                    ok &= question is null;
+                    parts.Add($"delete question {question ?? "fits, Return and Escape say no"}");
                     seen.Add(string.Create(CultureInfo.InvariantCulture, $"{width}x{height} {scale:0.0}x {string.Join(", ", parts)}"));
 
                     // The busy text of a bucket log (review of PR #1189): one line of it was wider
@@ -2093,8 +2101,96 @@ internal static partial class AvaloniaCapture
 
         if (!ok) { _failed = true; }
         Console.WriteLine($"[{(ok ? "OK" : "FAIL")}]{(ok ? "  " : "")} {name}: {string.Join("; ", seen)} " +
-                          "(each folder chip must be whole, every chip of its row must end before the Import button and on the screen, " +
+                          "(each folder chip must be whole, every chip and button of its row must be on the screen with the buttons below the chips, " +
                           "and the busy text must show all its text inside the window)");
+    }
+
+    /// <summary>
+    /// Presses the delete button of the first SD card row two times (#1286), and answers the question
+    /// with Return and then with Escape. Returns what is wrong, or null: the message and the DELETE
+    /// button must be whole inside the window, and each key must close the question and delete nothing.
+    /// </summary>
+    private static string? QuestionProblem(Control view, Window window, DeviceLogsViewModel logs, string messageId, string confirmId)
+    {
+        Control? Find(Visual root, string id) => root.GetVisualDescendants().OfType<Control>()
+            .FirstOrDefault(c => c.IsEffectivelyVisible && (c.Name == id || AutomationProperties.GetAutomationId(c) == id));
+
+        foreach (var (key, physical) in new[] { (Key.Enter, PhysicalKey.Enter), (Key.Escape, PhysicalKey.Escape) })
+        {
+            if (Find(view, "DeleteSdCardFileButton") is not Button { IsEffectivelyEnabled: true } delete) { return "has no enabled button"; }
+            delete.Focus();
+            window.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, null);
+            window.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, null);
+            Pump();
+            if (!logs.ConfirmOverlay.IsOpen) { return "did not open"; }
+
+            foreach (var id in new[] { messageId, confirmId })
+            {
+                var part = Find(window, id);
+                var at = part?.TranslatePoint(default, window);
+                if (part is null || at is not { } p || p.X < 0 || p.Y < 0
+                    || p.X + part.Bounds.Width > window.Bounds.Width || p.Y + part.Bounds.Height > window.Bounds.Height)
+                {
+                    return $"does not show {id} whole";
+                }
+            }
+
+            window.KeyPress(key, RawInputModifiers.None, physical, null);
+            window.KeyRelease(key, RawInputModifiers.None, physical, null);
+            Pump();
+            // A yes would send the delete to the posed device, which refuses it with a notice.
+            if (logs.ConfirmOverlay.IsOpen || logs.HasImportOutcome || logs.IsBusy) { return $"did not take {key} as no"; }
+        }
+
+        return null;
+    }
+
+    // ---- Desktop: the buttons of an SD card row fit at the minimum window size (#1286) ----
+    //
+    // The DataGrid scrolls sideways when its columns are wider than the pane, so a button that does
+    // not fit is off the screen and no test sees it. This check shows two logs, one in a bucket
+    // folder, and fails unless Import, CSV and Delete of each row are whole inside the list, at
+    // 1440x900 and at the minimum size. It also asks and declines the delete. It saves no screen.
+    private static void CheckSdRowButtonsFit(Window main, DeviceLogsViewModel logs)
+    {
+        const string name = "devicelogs-row-buttons-fit";
+        if (MinimumWindowSize(main) is not { } minimum) { return; }
+
+        logs.SdCardState = SdCardState.Ok;
+        logs.DeviceFiles =
+        [
+            new() { FileName = "log_20261221_134625.bin", SizeInBytes = 1_072_693_248, CreatedDate = new DateTime(2026, 12, 21, 10, 46, 25) },
+            new() { FileName = "log_20261221_101500.bin", RelativePath = "P001/log_20261221_101500.bin", SizeInBytes = 10_752, CreatedDate = new DateTime(2026, 12, 21, 10, 15, 0) },
+        ];
+        var problems = new List<string>();
+        foreach (var (width, height) in new[] { DesktopSize, minimum })
+        {
+            Resize(main, width, height);
+            var list = main.GetVisualDescendants().OfType<DataGrid>()
+                .First(g => AutomationProperties.GetAutomationId(g) == "SdCardFileList");
+            foreach (var id in new[] { "ImportSdCardFileButton", "ExportSdCardFileToCsvButton", "DeleteSdCardFileButton" })
+            {
+                var buttons = list.GetVisualDescendants().OfType<Button>()
+                    .Where(b => b.IsEffectivelyVisible && AutomationProperties.GetAutomationId(b) == id).ToList();
+                if (buttons.Count != 2) { problems.Add($"{buttons.Count} of 2 {id} at {width}x{height}"); }
+                foreach (var button in buttons)
+                {
+                    var right = (button.TranslatePoint(default, list)?.X ?? double.MaxValue) + button.Bounds.Width;
+                    if (right > list.Bounds.Width) { problems.Add($"{id} ends at {right:0} of {list.Bounds.Width:0} at {width}x{height}"); }
+                }
+            }
+
+            if (QuestionProblem(main, main, logs, "ConfirmCancelButton", "ConfirmAffirmativeButton") is { } question)
+            {
+                problems.Add($"the delete question {question} at {width}x{height}");
+            }
+        }
+
+        logs.DeviceFiles = [];
+        Resize(main, DesktopSize.Width, DesktopSize.Height);
+        if (problems.Count > 0) { _failed = true; }
+        Console.WriteLine($"[{(problems.Count == 0 ? "OK" : "FAIL")}]{(problems.Count == 0 ? "  " : "")} {name}: " +
+                          (problems.Count == 0 ? "Import, CSV and Delete are whole; Return and Escape say no" : string.Join("; ", problems)));
     }
 
     // ---- Mobile: closing the app while it records says so on the next open, on any tab (#1015) ----
@@ -2279,6 +2375,8 @@ internal static partial class AvaloniaCapture
         PoseSdCardFailure(logs, new IOException(SdCardErrorText));
         CaptureDeviceLogsState(main, "devicelogs-5-sd-card-error", "DeviceLogsErrorTitle",
                                "SD CARD ERROR", paneAtRest);
+
+        CheckSdRowButtonsFit(main, logs);
 
         // Put the window back the way the desktop sweep left it, for the reason CaptureDesktop
         // gives: nothing after this reads the posed view-model, and "put it back" is cheaper than

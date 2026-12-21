@@ -103,6 +103,13 @@ public partial class StorageMobileView : UserControl
     internal LoggedSessionsMobileViewModel? VisibleAppLogs =>
         AppLogsHost.IsVisible ? AppLogsHost.DataContext as LoggedSessionsMobileViewModel : null;
 
+    /// <summary>
+    /// The DEVICE LOGS view model while that half is the visible one; otherwise <c>null</c>. Back
+    /// closes its delete question through it (#1286).
+    /// </summary>
+    internal DeviceLogsViewModel? VisibleDeviceLogs =>
+        DeviceLogsHost.IsVisible ? (DeviceLogsHost.Content as Control)?.DataContext as DeviceLogsViewModel : null;
+
     /// <summary>Shows the APP LOGS half, as a tap on IN THIS APP does (#1194).</summary>
     internal void ShowAppLogs()
     {

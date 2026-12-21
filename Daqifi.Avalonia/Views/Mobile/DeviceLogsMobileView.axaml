@@ -132,6 +132,7 @@
             <TextBlock Classes="outcomeHeading" FontWeight="SemiBold"
                        Classes.outcomeFailed="{Binding ImportOutcomeIsFailure}"
                        Classes.outcomeExport="{Binding ImportOutcomeIsExport}"
+                       Classes.outcomeDelete="{Binding ImportOutcomeIsDelete}"
                        FontSize="{DynamicResource FontSizeBody}">
               <TextBlock.Styles>
                 <Style Selector="TextBlock.outcomeHeading">
@@ -150,6 +151,11 @@
                 <Style Selector="TextBlock.outcomeHeading.outcomeExport.outcomeFailed">
                   <Setter Property="Text" Value="Export failed" />
                   <Setter Property="(AutomationProperties.Name)" Value="Export failed" />
+                </Style>
+                <!-- Only a delete that failed is reported (#1286). -->
+                <Style Selector="TextBlock.outcomeHeading.outcomeDelete.outcomeFailed">
+                  <Setter Property="Text" Value="Delete failed" />
+                  <Setter Property="(AutomationProperties.Name)" Value="Delete failed" />
                 </Style>
               </TextBlock.Styles>
             </TextBlock>
@@ -263,16 +269,17 @@
           <ItemsControl.ItemTemplate>
             <DataTemplate>
               <Border Classes="listRow">
-                <Grid ColumnDefinitions="*,Auto">
-                  <StackPanel Grid.Column="0" Spacing="6">
+                <!-- The buttons have their own line, as on a session row: beside the info, three of
+                     them would leave a narrow phone no width for the name (#1286). -->
+                <Grid RowDefinitions="Auto,Auto">
+                  <StackPanel Grid.Row="0" Spacing="6">
                     <TextBlock Text="{Binding FileName}" Classes="mono"
                                FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold"
                                Foreground="{DynamicResource TextPrimary}"
                                TextTrimming="CharacterEllipsis" />
                     <!-- A WrapPanel, not a horizontal StackPanel: a StackPanel measures its chips
-                         at any width, so on a narrow phone the last chips ran under the Import
-                         button or off the screen (review of PR #1189). These chips wrap to a second
-                         line inside the first column. -->
+                         at any width, so on a narrow phone the last chips ran off the screen
+                         (review of PR #1189). These chips wrap to a second line. -->
                     <WrapPanel LineSpacing="6">
                       <!-- The bucket folder (#1085), first in the row: on a narrow phone the name
                            above is trimmed, and the folder is the one thing that tells two logs of
@@ -298,17 +305,24 @@
                       </Border>
                     </WrapPanel>
                   </StackPanel>
-                  <StackPanel Grid.Column="1" Spacing="6" VerticalAlignment="Center">
+                  <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="6"
+                              HorizontalAlignment="Right" Margin="0,10,0,0">
                     <Button Content="Import" Theme="{StaticResource AccentPillButton}"
                             Command="{Binding $parent[ItemsControl].DataContext.ImportFileCommand}"
-                            CommandParameter="{Binding}"
-                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" MinHeight="36" />
+                            CommandParameter="{Binding}" MinHeight="36" />
                     <!-- #334: the CSV without a session in the app. -->
                     <Button Content="CSV" Theme="{StaticResource PillButton}"
                             Command="{Binding $parent[ItemsControl].DataContext.ExportFileToCsvCommand}"
                             CommandParameter="{Binding}"
-                            AutomationProperties.Name="Save as CSV"
-                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" MinHeight="36" />
+                            AutomationProperties.Name="Save as CSV" MinHeight="36" />
+                    <!-- #1286. It asks first. -->
+                    <Button Theme="{StaticResource DangerPillButton}"
+                            AutomationProperties.Name="{Binding DisplayName, StringFormat='Delete {0}'}"
+                            AutomationProperties.AutomationId="DeleteSdCardFileButton"
+                            Command="{Binding $parent[ItemsControl].DataContext.DeleteFileCommand}"
+                            CommandParameter="{Binding}" MinHeight="36" MinWidth="44">
+                      <i:Icon Value="mdi-trash-can-outline" FontSize="16" />
+                    </Button>
                   </StackPanel>
                 </Grid>
               </Border>
@@ -338,5 +352,39 @@
                 HorizontalAlignment="Center" MinHeight="36" />
       </StackPanel>
     </Border>
+
+    <!-- The question before a delete (#1286), as on the IN THIS APP half. The scrim and CANCEL both
+         answer no. With a keyboard, Return and Escape do too, but only while the question is open:
+         a button with IsDefault or IsCancel takes its key from the whole window. -->
+    <Grid IsVisible="{Binding ConfirmOverlay.IsOpen}" Background="{DynamicResource Scrim}">
+      <Button Command="{Binding ConfirmOverlay.NegativeCommand}"
+              AutomationProperties.AccessibilityView="Raw" Focusable="False"
+              Background="Transparent" BorderThickness="0"
+              HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
+      <Border Background="{DynamicResource SurfaceRaised}"
+              BorderBrush="{DynamicResource BorderDim}" BorderThickness="1"
+              CornerRadius="14" Padding="20" MaxWidth="340" Margin="24"
+              VerticalAlignment="Center" HorizontalAlignment="Center">
+        <StackPanel Spacing="14">
+          <TextBlock Text="{Binding ConfirmOverlay.Title}" TextWrapping="Wrap"
+                     FontSize="{DynamicResource FontSizeTitle}" FontWeight="Bold"
+                     Foreground="{DynamicResource TextPrimary}" />
+          <TextBlock Text="{Binding ConfirmOverlay.Message}" TextWrapping="Wrap"
+                     AutomationProperties.AutomationId="DeleteSdCardFileQuestion"
+                     Foreground="{DynamicResource TextSecondary}"
+                     FontSize="{DynamicResource FontSizeBody}" />
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+            <Button Content="Cancel" Theme="{StaticResource PillButton}"
+                    AutomationProperties.AutomationId="CancelDeleteSdCardFileButton"
+                    IsDefault="{Binding ConfirmOverlay.IsOpen}" IsCancel="{Binding ConfirmOverlay.IsOpen}"
+                    Command="{Binding ConfirmOverlay.NegativeCommand}" MinHeight="36" />
+            <Button Content="{Binding ConfirmOverlay.AffirmativeLabel}"
+                    Theme="{StaticResource DangerPillButton}"
+                    AutomationProperties.AutomationId="ConfirmDeleteSdCardFileButton"
+                    Command="{Binding ConfirmOverlay.AffirmativeCommand}" MinHeight="36" />
+          </StackPanel>
+        </StackPanel>
+      </Border>
+    </Grid>
   </Grid>
 </UserControl>
