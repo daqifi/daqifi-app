@@ -328,14 +328,17 @@
                           </ItemsControl.ItemsPanel>
                           <ItemsControl.ItemTemplate>
                             <DataTemplate>
-                              <CheckBox IsChecked="{Binding IsChannelActive}"
-                                        AutomationProperties.Name="{Binding Name}"
-                                        MinHeight="44"
-                                        Margin="0,0,16,4">
-                                <TextBlock Text="{Binding Name}"
-                                           Foreground="{DynamicResource TextSecondary}"
-                                           FontSize="{DynamicResource FontSizeSmall}"/>
-                              </CheckBox>
+                              <mobile:WholeColumns ColumnWidth="{DynamicResource WidthChannelBox}">
+                                <CheckBox Classes="touch"
+                                          IsChecked="{Binding IsChannelActive}"
+                                          AutomationProperties.Name="{Binding Name}"
+                                          Margin="0,0,0,4">
+                                  <TextBlock Text="{Binding Name}"
+                                             Foreground="{DynamicResource TextPrimary}"
+                                             FontSize="{DynamicResource FontSizeSmall}"
+                                             TextWrapping="Wrap"/>
+                                </CheckBox>
+                              </mobile:WholeColumns>
                             </DataTemplate>
                           </ItemsControl.ItemTemplate>
                         </ItemsControl>
@@ -430,14 +433,15 @@
                             Padding="14,12"
                             Margin="0,0,0,8">
                       <StackPanel Spacing="10">
-                        <CheckBox MinHeight="44"
+                        <CheckBox Classes="touch"
                                   AutomationProperties.AutomationId="NewProfileDeviceCheckbox"
                                   AutomationProperties.Name="{Binding Name}"
                                   IsChecked="{Binding IsSelected}">
                           <StackPanel Orientation="Horizontal" Spacing="10">
                             <TextBlock Text="{Binding Name}"
                                        Foreground="{DynamicResource TextPrimary}"
-                                       FontSize="{DynamicResource FontSizeCaption}" FontWeight="SemiBold"/>
+                                       FontSize="{DynamicResource FontSizeCaption}" FontWeight="SemiBold"
+                                       VerticalAlignment="Center"/>
                             <TextBlock Text="{Binding SerialNo, Converter={StaticResource SerialDisplay}}"
                                        Foreground="{DynamicResource TextTertiary}"
                                        FontSize="{DynamicResource FontSizeSmall}"
@@ -458,14 +462,17 @@
                             </ItemsControl.ItemsPanel>
                             <ItemsControl.ItemTemplate>
                               <DataTemplate>
-                                <CheckBox IsChecked="{Binding IsSelected}"
-                                          AutomationProperties.Name="{Binding Name}"
-                                          MinHeight="44"
-                                          Margin="0,0,16,4">
-                                  <TextBlock Text="{Binding Name}"
-                                             Foreground="{DynamicResource TextSecondary}"
-                                             FontSize="{DynamicResource FontSizeSmall}"/>
-                                </CheckBox>
+                                <mobile:WholeColumns ColumnWidth="{DynamicResource WidthChannelBox}">
+                                  <CheckBox Classes="touch"
+                                            IsChecked="{Binding IsSelected}"
+                                            AutomationProperties.Name="{Binding Name}"
+                                            Margin="0,0,0,4">
+                                    <TextBlock Text="{Binding Name}"
+                                               Foreground="{DynamicResource TextPrimary}"
+                                               FontSize="{DynamicResource FontSizeSmall}"
+                                               TextWrapping="Wrap"/>
+                                  </CheckBox>
+                                </mobile:WholeColumns>
                               </DataTemplate>
                             </ItemsControl.ItemTemplate>
                           </ItemsControl>
