@@ -1650,18 +1650,15 @@ public partial class ConnectionDialogViewModel : ObservableObject
     }
 
     /// <summary>
-    /// Stops serial discovery and does not return until the scan loop has actually exited and the
-    /// finder — and with it every port it had open — has been released.
+    /// Stops serial discovery and does not return until the scan loop has exited, so no new probe
+    /// opens a port.
     /// </summary>
     /// <remarks>
-    /// The port-release contract is what the connect paths depend on: <c>ConnectSerialAsync</c> awaits
-    /// this before opening the port itself, and a probe still holding it would surface to the user as a
-    /// false "port in use". The hand-rolled loop had to arrange that by hand — cancel, then drain the
-    /// in-flight sweep, bounded, before letting cancellation propagate — because cancelling its
-    /// <c>Task.WhenAny</c> raced the sweep that still held the port. <see cref="ContinuousDeviceFinder.StopAsync"/>
-    /// owns that ordering now: it cancels the loop and awaits its exit, and <c>Dispose</c> then disposes
-    /// the wrapped finder. Bounded anyway, because a pass abandoned on a wedged port unwinds on its own
-    /// schedule and the dialog must not hang waiting for it.
+    /// A probe that was in progress can still have its port open for a moment after this returns:
+    /// <see cref="ContinuousDeviceFinder.StopAsync"/> cancels the pass and waits for the loop, but the
+    /// cancelled pass abandons its probe and does not wait for it to close the port. The connect that
+    /// follows allows for that (<c>SerialStreamingDevice.OpenPort</c>, #1331). The wait here is bounded,
+    /// because the dialog must not hang on a wedged port.
     /// </remarks>
     // @port: Daqifi.Desktop.ViewModels.ConnectionDialogViewModel.StopSerialDiscoveryAsync
     private Task StopSerialDiscoveryAsync()

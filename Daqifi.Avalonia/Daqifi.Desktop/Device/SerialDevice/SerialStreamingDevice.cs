@@ -3,6 +3,7 @@
 // DO NOT manually delete the `// @port:` markers — they link symbols back to
 // the correspondence map.
 
+using System.Diagnostics;
 using System.IO;
 using System.IO.Ports;
 using Daqifi.Core.Device;
@@ -18,7 +19,7 @@ public class SerialStreamingDevice : AbstractStreamingDevice, IWifiChipInfoProvi
 {
     #region Properties
     private SerialPort? _port;
-    private SerialStreamTransport? _transport;
+    private IStreamTransport? _transport;
 
     // @port: Daqifi.Desktop.Device.SerialDevice.SerialStreamingDevice.Port
     public SerialPort? Port
@@ -77,6 +78,21 @@ public class SerialStreamingDevice : AbstractStreamingDevice, IWifiChipInfoProvi
     // @port-divergence: upstream is Windows-only, where the open itself refuses a held port.
     internal Func<string, IReadOnlyList<string>> FindOtherPortHolders { get; set; } =
         SerialPortHolderCheck.FindOtherHolders;
+
+    /// <summary>
+    /// Creates the transport that opens the port. Settable only so a test can connect without a real
+    /// port. DTR must stay enabled or the device will not stream over USB.
+    /// </summary>
+    internal Func<string, IStreamTransport> CreateTransport { get; set; } =
+        static portName => new SerialStreamTransport(portName, new SerialTransportOptions { EnableDtr = true });
+
+    /// <summary>
+    /// How long a connect tries again while its port is in use (#1331). See <see cref="OpenPort"/>.
+    /// Settable only so a test does not depend on the load of the machine.
+    /// </summary>
+    internal TimeSpan PortInUseRetryLimit { get; set; } = TimeSpan.FromSeconds(1);
+
+    private static readonly TimeSpan PortInUseRetryInterval = TimeSpan.FromMilliseconds(100);
 
     private string? _portBusyHint;
 
@@ -141,9 +157,8 @@ public class SerialStreamingDevice : AbstractStreamingDevice, IWifiChipInfoProvi
         }
 
         // Use Core's transport for unified message handling (both send and receive).
-        // The transport manages the actual SerialPort connection internally; DTR must stay
-        // enabled or the device will not stream over USB.
-        _transport = new SerialStreamTransport(Port.PortName, new SerialTransportOptions { EnableDtr = true });
+        // The transport manages the actual SerialPort connection internally.
+        _transport = CreateTransport(PortName);
 
         // Core 2.0's device Connect opens the transport (on a worker thread, so a stuck open can
         // be abandoned) before it initializes the device.
@@ -151,8 +166,44 @@ public class SerialStreamingDevice : AbstractStreamingDevice, IWifiChipInfoProvi
         CoreDevice = new CoreStreamingDevice(
             string.IsNullOrWhiteSpace(Name) ? "DAQiFi Serial Device" : Name,
             _transport);
-        CoreDevice.Connect();
+        OpenPort(CoreDevice);
         return CoreDevice;
+    }
+
+    /// <summary>
+    /// Connects <paramref name="coreDevice"/>, which opens the port. While the port is in use, tries
+    /// again for up to <see cref="PortInUseRetryLimit"/>.
+    /// </summary>
+    /// <remarks>
+    /// The program that has the port can be this app (#1331). When the dialog stops its USB scan,
+    /// Core abandons the probe that is in progress and does not wait until that probe closes the
+    /// port. Core 2.2.0 has no signal for that moment, so this asks the port. A port that another
+    /// program holds still fails, one limit later. On Linux, Core reports a held port as AccessDenied.
+    /// </remarks>
+    // @port-divergence: upstream opens the port one time.
+    private void OpenPort(CoreStreamingDevice coreDevice)
+    {
+        var elapsed = Stopwatch.StartNew();
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                coreDevice.Connect();
+                if (attempt > 1)
+                {
+                    AppLogger.Information(
+                        $"Opened {PortName} on attempt {attempt}, {elapsed.ElapsedMilliseconds} ms after the first: the port was in use");
+                }
+
+                return;
+            }
+            catch (SerialPortConnectException ex) when (
+                ex.Reason is SerialPortConnectFailure.InUse or SerialPortConnectFailure.AccessDenied
+                && elapsed.Elapsed < PortInUseRetryLimit)
+            {
+                Thread.Sleep(PortInUseRetryInterval);
+            }
+        }
     }
 
     // @port: Daqifi.Desktop.Device.SerialDevice.SerialStreamingDevice.LogConnectFailure
