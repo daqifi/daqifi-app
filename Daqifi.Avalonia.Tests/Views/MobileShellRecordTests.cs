@@ -736,11 +736,11 @@ public sealed class MobileShellRecordTests : IDisposable
     [Fact]
     public void The_APP_LOGS_empty_state_names_the_record_switch()
     {
-        var view = BindingFacts.Source("Daqifi.Avalonia/Views/Mobile/LoggedSessionsMobileView.axaml");
-
-        Assert.DoesNotContain("Streamed sessions you log on this device appear here.", view, StringComparison.Ordinal);
+        // The view binds the text; NoSessionsStateTests has the text during a recording (#1265).
+        BindingFacts.AssertBinds("Daqifi.Avalonia/Views/Mobile/LoggedSessionsMobileView.axaml", "Body=\"{Binding NoSessionsText}\"");
+        var viewModel = BindingFacts.Source("Daqifi.Avalonia/Views/Mobile/LoggedSessionsMobileViewModel.cs");
         const string label = "Record in this app";
-        Assert.Contains($"turn on “{label}” and tap “Start recording”", view, StringComparison.Ordinal);
+        Assert.Contains($"turn on “{label}” and tap “Start recording”", viewModel, StringComparison.Ordinal);
         BindingFacts.AssertBinds("Daqifi.Avalonia/Views/MobileShellView.axaml", $"Text=\"{label}\"");
         BindingFacts.AssertBinds("Daqifi.Avalonia/Views/MobileShellView.axaml", $"AutomationProperties.Name=\"{label}\"");
     }

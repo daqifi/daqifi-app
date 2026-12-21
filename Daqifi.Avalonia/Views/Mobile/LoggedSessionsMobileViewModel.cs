@@ -89,6 +89,21 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     // otherwise render as "NO LOGGED SESSIONS" and hide that the list couldn't load.
     public bool HasNoSessions => Loaded && !LoadFailedFlag && Sessions.Count == 0;
 
+    /// <summary>
+    /// A recording ran when the list was read. Until its first samples are committed the list does
+    /// not have it, so the empty state says that it runs instead of how to start one (#1265).
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(NoSessionsTitle))]
+    [NotifyPropertyChangedFor(nameof(NoSessionsText))]
+    private bool _isRecordingInProgress;
+
+    public string NoSessionsTitle => IsRecordingInProgress ? "RECORDING IN PROGRESS" : "NO LOGGED SESSIONS";
+
+    public string NoSessionsText => IsRecordingInProgress
+        ? "The session shows here when you stop the recording."
+        : "In Live Graph, turn on “Record in this app” and tap “Start recording”. Imported sessions also appear here.";
+
     /// <summary>True when the last load threw — the view shows an error + Retry instead
     /// of the definitive empty state.</summary>
     public bool LoadFailed => LoadFailedFlag;
@@ -215,10 +230,14 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     /// <summary>Runs the bound-collection mutation on the UI thread; completes once it has run.</summary>
     private readonly Func<Action, Task> _invokeOnUiAsync;
 
+    /// <summary>Whether the app records now.</summary>
+    private readonly Func<bool> _isRecording;
+
     public LoggedSessionsMobileViewModel()
         : this(
             static () => LoggingManager.Instance.GetLoggingSessionsSnapshot(),
-            static action => Dispatcher.UIThread.InvokeAsync(action).GetTask())
+            static action => Dispatcher.UIThread.InvokeAsync(action).GetTask(),
+            static () => LoggingManager.Instance.IsRecording)
     {
     }
 
@@ -230,10 +249,12 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     /// </summary>
     internal LoggedSessionsMobileViewModel(
         Func<IReadOnlyList<LoggingSession>> loadSnapshot,
-        Func<Action, Task> invokeOnUiAsync)
+        Func<Action, Task> invokeOnUiAsync,
+        Func<bool>? isRecording = null)
     {
         _loadSnapshot = loadSnapshot;
         _invokeOnUiAsync = invokeOnUiAsync;
+        _isRecording = isRecording ?? (static () => false);
         ViewerChannels.CollectionChanged += (_, _) => OnViewerChannelVisibilityChanged();
         // Fire-and-forget: Reload hydrates off the UI thread and handles its own
         // errors, so there is nothing to await at construction.
@@ -335,6 +356,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
                 {
                     Sessions.Add(session);
                 }
+                IsRecordingInProgress = _isRecording();
             });
             LoadFailedFlag = false;
             // Clear any prior load error on success — otherwise a successful retry against an

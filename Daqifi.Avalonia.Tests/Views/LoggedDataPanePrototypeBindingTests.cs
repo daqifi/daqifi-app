@@ -145,12 +145,15 @@ public class LoggedDataPanePrototypeBindingTests
         Assert.Equal("ON THIS COMPUTER", Segment("AppLogsTab"));
         Assert.Equal("DAQiFi SD CARD", Segment("DeviceLogsTab"));
 
+        // The words are the view model's, because they follow the recording (#1265):
+        // NoSessionsStateTests has them.
         var empty = root.Descendants()
-            .Single(element => element.Attribute("Text")?.Value == "NO SESSIONS")
-            .Parent!.Elements()
+            .Single(element => element.Attribute("Text")?.Value == "{Binding NoSessionsTitle}")
+            .Parent!;
+        Assert.Equal("{Binding !HasLoggingSessions}", empty.Attribute("IsVisible")?.Value);
+        Assert.Equal("{Binding NoSessionsText}", empty.Elements()
             .Single(element => element.Attribute("Classes")?.Value == "emptyBody")
-            .Attribute("Text")!.Value;
-        Assert.Equal("Turn on REC in Live Graph to record a session, or import an SD card log or a CSV export.", empty);
+            .Attribute("Text")?.Value);
         Assert.Contains("REC ON", BindingFacts.Source("Daqifi.Avalonia/Daqifi.Desktop/View/Prototype/LiveGraphPane.axaml"),
             StringComparison.Ordinal);
     }

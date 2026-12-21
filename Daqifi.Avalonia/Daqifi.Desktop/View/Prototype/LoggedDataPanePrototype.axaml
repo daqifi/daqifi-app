@@ -1196,7 +1196,8 @@
                      the list is empty. The status bar keeps IMPORT FILE. upstream DataTrigger
                      LoggingSessions.Count == 0; HasLoggingSessions is the VM's equivalent
                      (Count > 0) and change-notifies. The text names REC, not "logging": since
-                     #845 START is a preview that records nothing (#986). -->
+                     #845 START is a preview that records nothing (#986). While a recording runs it
+                     says that instead (#1265). -->
                 <StackPanel Grid.Row="0"
                             Grid.RowSpan="3"
                             HorizontalAlignment="Center"
@@ -1210,10 +1211,10 @@
                                 HorizontalAlignment="Center"
                                 VerticalAlignment="Center"/>
                     </Border>
-                    <TextBlock Text="NO SESSIONS"
+                    <TextBlock Text="{Binding NoSessionsTitle}"
                                Classes="emptyTitle"
                                Margin="0,0,0,10"/>
-                    <TextBlock Text="Turn on REC in Live Graph to record a session, or import an SD card log or a CSV export."
+                    <TextBlock Text="{Binding NoSessionsText}"
                                Classes="emptyBody"/>
                 </StackPanel>
 
