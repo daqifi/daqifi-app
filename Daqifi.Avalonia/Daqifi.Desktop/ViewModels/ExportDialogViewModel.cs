@@ -444,7 +444,7 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
                 ? Path.GetFileName(ExportFilePath)
                 : SuggestedFileNames.SessionCsv(_sessionNameLookup(sessionId), sessionId),
             DefaultExtension = "csv",
-            FileTypeChoices = new[] { new FilePickerFileType("Log File") { Patterns = new[] { "*.csv" } } }
+            FileTypeChoices = new[] { new FilePickerFileType("CSV file") { Patterns = new[] { "*.csv" } }.IgnoringCase() }
         };
     }
 

@@ -125,5 +125,6 @@ public sealed class SuggestedFileNamesTests
         Assert.Equal("Pump test.csv", options.SuggestedFileName);
         Assert.Equal("Export logged data", options.Title);
         Assert.Equal("csv", options.DefaultExtension);
+        Assert.Equal("CSV file", Assert.Single(options.FileTypeChoices!).Name);
     }
 }

@@ -2945,7 +2945,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         var files = await main.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
             AllowMultiple = false,
-            FileTypeFilter = new[] { new FilePickerFileType("Firmware Files (*.hex)") { Patterns = new[] { "*.hex" } } }
+            FileTypeFilter = new[] { new FilePickerFileType("Firmware Files (*.hex)") { Patterns = new[] { "*.hex" } }.IgnoringCase() }
         });
 
         var path = files.Count > 0 ? files[0].TryGetLocalPath() : null;

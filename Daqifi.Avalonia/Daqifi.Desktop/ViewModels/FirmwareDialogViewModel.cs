@@ -6,6 +6,7 @@
 using Daqifi.Core.Firmware;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Device.Firmware;
+using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Models;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -223,7 +224,7 @@ public partial class FirmwareDialogViewModel : ObservableObject
         var files = await owner.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
             AllowMultiple = false,
-            FileTypeFilter = new[] { new FilePickerFileType("Firmware") { Patterns = new[] { "*.hex" } } }
+            FileTypeFilter = new[] { new FilePickerFileType("Firmware") { Patterns = new[] { "*.hex" } }.IgnoringCase() }
         });
 
         var path = files.Count > 0 ? files[0].TryGetLocalPath() : null;
