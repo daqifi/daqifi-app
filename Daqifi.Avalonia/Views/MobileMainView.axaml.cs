@@ -347,9 +347,9 @@ public partial class MobileMainView : UserControl
     /// A recording ended and the user did not stop it (#1283). Only the final text, which says what
     /// is saved. The user can be on another tab, where the banner on Live Graph does not show.
     /// </summary>
-    private void OnRecordingEndedEarly(string text, bool saving)
+    private void OnRecordingEndedEarly(Services.EarlyRecordingEnd end)
     {
-        if (!saving) { _notifications.Add(new Notifications { Message = text }); }
+        if (!end.Saving) { _notifications.Add(new Notifications { Message = end.Text }); }
     }
 
     /// <summary>Landscape → desktop-style left rail; portrait → bottom nav.</summary>

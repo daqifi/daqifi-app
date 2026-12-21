@@ -1889,6 +1889,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     private void ClearRecordingOutcome()
     {
         _recordingGeneration++;
+        BackgroundActivityStatus.BeginRun();
         IsSavingRecording = false;
         RecordingSaved = false;
         RecordingEndedEarly = false;
@@ -2402,13 +2403,14 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         RecordingEndedEarly = earlyEnd is not null;
         IsSavingRecording = true;
         RecordingOutcome = earlyEnd is null ? "Saving the recording…" : $"{earlyEnd} Saving the recording…";
+        var run = BackgroundActivityStatus.LatestRun;
         if (earlyEnd is not null)
         {
-            BackgroundActivityStatus.ReportRecordingEndedEarly(RecordingOutcome, saving: true);
+            BackgroundActivityStatus.ReportRecordingEndedEarly(new(RecordingOutcome, Saving: true, run));
         }
         var stop = Recorder.StopAsync();
         var generation = ++_recordingGeneration;
-        RecordingSaveTask = FinishRecordingAsync(stop, generation, earlyEnd);
+        RecordingSaveTask = FinishRecordingAsync(stop, generation, earlyEnd, run);
     }
 
     private int _recordingGeneration;
@@ -2433,7 +2435,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// </summary>
     internal Task RecordingSaveTask { get; private set; } = Task.CompletedTask;
 
-    private async Task FinishRecordingAsync(Task<RecordingResult> stop, int generation, string? earlyEnd)
+    private async Task FinishRecordingAsync(
+        Task<RecordingResult> stop, int generation, string? earlyEnd, long run)
     {
         RecordingResult result;
         try { result = await stop.ConfigureAwait(false); }
@@ -2451,10 +2454,12 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
                 // Before the generation check: a newer stream owns the banner, but this session is
                 // in SQLite all the same, and an APP LOGS list read before the commit must show it.
                 if (result.IsSaved) { RecordingCommitted?.Invoke(); }
+                // Also before it: the Notifications page keeps the result of each recording. The
+                // alert outside the app checks the run itself.
                 if (earlyEnd is not null)
                 {
                     BackgroundActivityStatus.ReportRecordingEndedEarly(
-                        DescribeEarlyEnd(result, earlyEnd), saving: false);
+                        new(DescribeEarlyEnd(result, earlyEnd), Saving: false, run));
                 }
                 // A newer stream has started (or ended) since: its banner wins.
                 if (generation != _recordingGeneration) { return; }
@@ -2945,9 +2950,12 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         switch (e.PropertyName)
         {
             case nameof(AbstractStreamingDevice.IsStreaming):
-                if (IsStreaming && _connected is { IsStreaming: false })
+                if (IsStreaming && _connected is { IsStreaming: false } stopped)
                 {
-                    HandleStreamLost();
+                    // On a drop, the device reports the end of the stream before the end of the
+                    // connection. The lost connection is the reason to show (#1283).
+                    if (stopped.IsConnected) { HandleStreamLost(); }
+                    else { HandleConnectionLost(); }
                 }
                 break;
 

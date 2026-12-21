@@ -687,15 +687,20 @@ public sealed class MobileShellRecordTests : IDisposable
     public async Task A_recording_that_a_lost_connection_ended_says_so_and_is_not_a_success()
     {
         var reports = new List<(string Text, bool Saving)>();
-        void OnEndedEarly(string text, bool saving) => reports.Add((text, saving));
+        void OnEndedEarly(EarlyRecordingEnd end) => reports.Add((end.Text, end.Saving));
         var why = $"Lost connection to {_device.ShortLabel}, so the recording stopped.";
         _shell.RecordStream = true;
         StartStream();
+        // The real drop: Core reports it to the device, which reports the end of the stream before
+        // the end of the connection (review of PR #1299).
+        _core.StateChanged += _device.ForwardCoreStatus;
         BackgroundActivityStatus.RecordingEndedEarly += OnEndedEarly;
         try
         {
-            Invoke("HandleConnectionLost", [null]);
+            _transport.Disconnect();
 
+            Assert.False(_shell.IsConnected);
+            Assert.StartsWith($"Lost connection to {_device.ShortLabel}.", _shell.Status, StringComparison.Ordinal);
             Assert.True(_shell.IsSavingRecording);
             Assert.Equal($"{why} Saving the recording…", _shell.RecordingOutcome);
             Assert.Equal([($"{why} Saving the recording…", true)], reports);
@@ -712,6 +717,70 @@ public sealed class MobileShellRecordTests : IDisposable
         Assert.False(_shell.ShowRecordingSuccess);
         Assert.True(_shell.ShowRecordingWarning);
         Assert.True(_shell.RecordingSaved, "A tap on the card must still open the saved session.");
+    }
+
+    /// <summary>
+    /// A stream that ends while the device stays connected keeps its own reason: the control for the
+    /// test above.
+    /// </summary>
+    [Fact]
+    public void A_stream_that_ends_on_a_connected_device_is_not_a_lost_connection()
+    {
+        _shell.RecordStream = true;
+        StartStream();
+
+        _device.IsStreaming = false;
+        _device.RaisePropertyChanged(nameof(ShellTestDevice.IsStreaming));
+
+        Assert.True(_shell.IsConnected);
+        Assert.StartsWith("The device stopped sending data,", _shell.RecordingOutcome, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Review of PR #1299: the save of a recording that ended early can finish after the user starts
+    /// a new recording. The app keeps the result in its history, but the alert outside the app must
+    /// not say "Recording stopped" then. That holds for a save of an earlier shell too, and for an
+    /// alert that waits for its turn on the main thread.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_late_save_is_out_of_date_when_a_new_recording_runs(bool inANewShell)
+    {
+        var reports = new List<EarlyRecordingEnd>();
+        void OnEndedEarly(EarlyRecordingEnd end) => reports.Add(end);
+        _shell.RecordStream = true;
+        StartStream();
+        BackgroundActivityStatus.RecordingEndedEarly += OnEndedEarly;
+        try
+        {
+            Invoke("HandleStreamLost", []);
+            Assert.True(Assert.Single(reports).IsLatestRun);
+            var save = _shell.RecordingSaveTask;
+            var complete = _recorder.HoldLastStop();
+
+            using var next = new MobileShellViewModel { Recorder = _recorder, PostToUiThread = action => action() };
+            if (inANewShell)
+            {
+                next.StreamingFrequencyMemory = _shell.StreamingFrequencyMemory;
+                _device.AdoptInto(next);
+            }
+            var shell = inANewShell ? next : _shell;
+            shell.RecordStream = true;
+            shell.StreamToggleCommand.Execute(null);
+            Assert.True(shell.IsRecording, $"Arrangement: no new recording ({shell.Status}).");
+            Assert.False(reports[0].IsLatestRun, "An alert that still waits must read that a new run started.");
+
+            complete(new RecordingResult("Session 3", 9_536, null));
+            await save.WaitAsync(SendTimeout);
+
+            Assert.Equal(2, reports.Count);
+            Assert.Contains("Session 3", reports[1].Text, StringComparison.Ordinal);
+            Assert.False(reports[1].IsLatestRun);
+            Assert.True(shell.IsRecording);
+            Assert.False(shell.HasRecordingOutcome);
+        }
+        finally { BackgroundActivityStatus.RecordingEndedEarly -= OnEndedEarly; }
     }
 
     /// <summary>A lost connection with nothing saved keeps the reason in front of the save result.</summary>
@@ -738,7 +807,7 @@ public sealed class MobileShellRecordTests : IDisposable
     public async Task A_recording_that_the_user_stopped_is_a_success_with_no_alert()
     {
         var reports = new List<string>();
-        void OnEndedEarly(string text, bool saving) => reports.Add(text);
+        void OnEndedEarly(EarlyRecordingEnd end) => reports.Add(end.Text);
         _shell.RecordStream = true;
         _shell.RecordingEndedEarly = true;
         BackgroundActivityStatus.RecordingEndedEarly += OnEndedEarly;
@@ -1710,6 +1779,13 @@ public sealed class MobileShellRecordTests : IDisposable
 
         /// <summary>Plays the writer finishing: the last stopped recording's outcome becomes known.</summary>
         public void Complete(RecordingResult result) => Assert.True(_pending?.TrySetResult(result));
+
+        /// <summary>Finishes the last stopped recording later, also after another one has started.</summary>
+        public Action<RecordingResult> HoldLastStop()
+        {
+            var pending = _pending;
+            return result => Assert.True(pending?.TrySetResult(result));
+        }
 
         /// <summary>Plays the writer throwing while it finishes the last stopped recording.</summary>
         public void Fail(Exception error) => Assert.True(_pending?.TrySetException(error));
