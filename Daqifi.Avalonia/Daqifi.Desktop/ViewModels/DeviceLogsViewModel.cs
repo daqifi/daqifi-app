@@ -1362,8 +1362,8 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                 // The full path where there is one (the desktop), so the user can find the file (#1318).
                 var savedPath = written ? LocalPathOf(destination) : null;
                 await ReportImportOutcome(
-                    DescribeCsvExport(file.DisplayName, savedPath ?? destination.Name, written, result, earlierContentLost)
-                        with { SavedPath = savedPath });
+                    DescribeCsvExport(file.DisplayName, savedPath ?? destination.Name, written, result, earlierContentLost),
+                    savedPath: savedPath);
             }
             catch (OperationCanceledException ex)
             {
@@ -1507,7 +1507,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             // Documents, as the export of a session (#1318). A phone's picker keeps its own start.
             SuggestedStartLocation = OperatingSystem.IsIOS() || OperatingSystem.IsAndroid()
                 ? null
-                : await ExportDialogViewModel.PickerStartFolderAsync(top.StorageProvider, ExportDialogViewModel.DocumentsFolder()),
+                : await top.StorageProvider.TryGetWellKnownFolderAsync(WellKnownFolder.Documents),
             DefaultExtension = ExportFileNamer.CsvExtension,
             FileTypeChoices =
             [
@@ -1738,10 +1738,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     /// <param name="Message">The sentence(s) the user reads, identical on both heads.</param>
     /// <param name="IsFailure">Whether this reports an import that failed.</param>
     /// <param name="IsExport">Whether this reports a CSV export (#334) rather than an import.</param>
-    /// <param name="SavedPath">The full path of the CSV that an export wrote, which the desktop dialog
-    /// then offers to show in its folder (#1318); null when there is none.</param>
-    internal sealed record ImportOutcome(
-        string Title, string Message, bool IsFailure, bool IsExport = false, string? SavedPath = null);
+    internal sealed record ImportOutcome(string Title, string Message, bool IsFailure, bool IsExport = false);
 
     /// <summary>
     /// Words the outcome of one import that did not throw: a persisted session, or a run that
@@ -1847,8 +1844,10 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     /// <param name="showDialog">False when another dialog already reports the same event (#890).</param>
     /// <param name="importedSession">The session the import made, which both surfaces then offer to
     /// open (#1214); null when there is none to open.</param>
+    /// <param name="savedPath">The full path of the CSV that an export wrote, which the desktop dialog
+    /// then offers to show in its folder (#1318); null when there is none.</param>
     internal async Task ReportImportOutcome(
-        ImportOutcome outcome, bool showDialog = true, LoggingSession? importedSession = null)
+        ImportOutcome outcome, bool showDialog = true, LoggingSession? importedSession = null, string? savedPath = null)
     {
         // The flag before the message: HasImportOutcome — what the notice's visibility binds to —
         // changes with the message, so setting the message last means the notice is never shown for
@@ -1863,7 +1862,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             return;
         }
 
-        if (outcome.SavedPath is { } savedPath)
+        if (savedPath is not null)
         {
             if (await _messageBoxService.ShowWithActionAsync(
                     outcome.Message, outcome.Title, OpenFolderLabel, MessageBoxImage.Information) == MessageBoxResult.Yes)

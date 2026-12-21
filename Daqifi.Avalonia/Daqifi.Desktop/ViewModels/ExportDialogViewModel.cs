@@ -329,7 +329,7 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>The user's Documents folder, or their home folder where there is none.</summary>
-    internal static string? DocumentsFolder()
+    private static string? DocumentsFolder()
     {
         var documents = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
         return string.IsNullOrEmpty(documents) ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) : documents;
@@ -346,13 +346,9 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     /// Where a picker opens: the folder of the path in the box, so Browse starts where the export
     /// would go. Null, and the picker opens where the platform chooses, when that folder is gone.
     /// </summary>
-    private Task<IStorageFolder?> PickerStartFolderAsync(IStorageProvider storageProvider) =>
-        PickerStartFolderAsync(storageProvider, DestinationFolder());
-
-    /// <summary><paramref name="path"/> as a picker's start folder, or null when it cannot be used.</summary>
-    internal static async Task<IStorageFolder?> PickerStartFolderAsync(IStorageProvider storageProvider, string? path)
+    private async Task<IStorageFolder?> PickerStartFolderAsync(IStorageProvider storageProvider)
     {
-        var folder = UsableFolder(path);
+        var folder = UsableFolder(DestinationFolder());
         if (folder == null) { return null; }
 
         try
