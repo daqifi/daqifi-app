@@ -170,6 +170,30 @@ public sealed class ConnectionDialogManualEntryMemoryTests : IDisposable
     }
 
     [Fact]
+    public async Task A_port_name_typed_during_the_search_stays_in_the_box()
+    {
+        if (OperatingSystem.IsWindows()) { return; }
+
+        using var viewModel = CreateViewModel(new ManualConnectionMemory(MemoryPath));
+        ReplaceConnect(viewModel.Value, DAQiFiConnectionStatus.Error);
+        using var searchCanFinish = new ManualResetEventSlim();
+        SetPrivateField(viewModel.Value, "_isPortAvailable", (Func<string, bool>)(name =>
+        {
+            searchCanFinish.Wait(TimeSpan.FromSeconds(30));
+            return name == "/dev/ttyTEST0";
+        }));
+        viewModel.Value.ManualPortName = "ttyTEST0";
+
+        var running = viewModel.Value.ConnectManualSerialCommand.ExecuteAsync(null);
+        viewModel.Value.ManualPortName = "ttyTEST1";
+        searchCanFinish.Set();
+        await running;
+
+        Assert.Equal("/dev/ttyTEST0", viewModel.Value.ManualSerialDevice.PortName);
+        Assert.Equal("ttyTEST1", viewModel.Value.ManualPortName);
+    }
+
+    [Fact]
     public async Task A_port_refused_by_the_port_check_is_not_remembered()
     {
         using var viewModel = CreateViewModel(new ManualConnectionMemory(MemoryPath));

@@ -1115,10 +1115,9 @@ public partial class ConnectionDialogViewModel : ObservableObject
             return;
         }
 
-        if (foundName != portName)
-        {
-            ManualPortName = portName = foundName;
-        }
+        // The box stays editable during the search, so a newer entry stays.
+        if (foundName != portName && ManualPortName?.Trim() == portName) { ManualPortName = foundName; }
+        portName = foundName;
 
         // Drain serial discovery before opening the port — same exclusive-access guarantee the
         // discovered-device path (ConnectSerialAsync) already takes. The continuous SerialDeviceFinder
