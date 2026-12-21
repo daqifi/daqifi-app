@@ -151,6 +151,15 @@
                            TextTrimming="CharacterEllipsis"
                            VerticalAlignment="Center" />
               </DockPanel>
+              <!-- The line below for a channel that is off (#1287). Without it, the first channel to
+                   go on made all the tiles higher, and the next tap was on a different channel. Same
+                   font and size as the value, so the same height. Raw: not for a screen reader. -->
+              <TextBlock Text="{x:Static vm:ChannelValueFormatter.NoValue}"
+                         IsVisible="{Binding !ShowValue}"
+                         Classes="mono"
+                         FontSize="{DynamicResource FontSizeLabel}"
+                         Foreground="{DynamicResource TextTertiary}"
+                         AutomationProperties.AccessibilityView="Raw" />
               <!-- #1089: selection can be locked while the measurements still update.
                    Keep the live text readable even for dark custom channel colours. -->
               <Grid ColumnDefinitions="Auto,*" IsVisible="{Binding ShowValue}">
