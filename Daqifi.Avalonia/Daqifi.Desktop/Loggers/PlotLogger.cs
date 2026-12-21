@@ -609,6 +609,9 @@ public partial class PlotLogger : ObservableObject, ILogger
             Maximum = 1.1,
             MinimumPadding = 0.1,
             MaximumPadding = 0.1,
+            // As on the Logged Data plot: the range is fixed.
+            IsZoomEnabled = false,
+            IsPanEnabled = false,
             AxisDistance = 5,
             Key = PlotModelFactory.DIGITAL_AXIS_KEY,
             Title = "Digital",
@@ -938,6 +941,7 @@ public partial class PlotLogger : ObservableObject, ILogger
 
         var newLineSeries = new LiveLineSeries
         {
+            IsDigital = channelType == ChannelType.Digital,
             Title = channelName,
             Tag = key,
             // While paused the other series draw a copy taken when the pause began, so a series that
@@ -991,7 +995,7 @@ public partial class PlotLogger : ObservableObject, ILogger
         // transport thread down if the two ever fall out of step.
         _rawSeriesColors[key] = newColor;
         PlotModel.Series.Add(newLineSeries);
-        PlotModelFactory.ShowDigitalAxisOnlyWhenUsed(PlotModel);
+        PlotModelFactory.ShowValueAxesOnlyWhenUsed(PlotModel);
     }
 
     private bool _firstRenderTickLogged;
@@ -1054,6 +1058,7 @@ public partial class PlotLogger : ObservableObject, ILogger
 
             if (visibilityChanged)
             {
+                PlotModelFactory.ShowValueAxesOnlyWhenUsed(PlotModel);
                 // The Sweep echoes follow their channel's visibility.
                 ApplyFollowWindowLocked();
             }
@@ -1203,7 +1208,7 @@ public partial class PlotLogger : ObservableObject, ILogger
             _reducers.Clear();
             _rawSeriesColors.Clear();
             PlotModel.Series.Clear();
-            PlotModelFactory.ShowDigitalAxisOnlyWhenUsed(PlotModel);
+            PlotModelFactory.ShowValueAxesOnlyWhenUsed(PlotModel);
 
             // A new acquisition starts at the live edge, not in a view held over the last one.
             wasPaused = _isPaused;
@@ -1585,6 +1590,7 @@ public partial class PlotLogger : ObservableObject, ILogger
             {
                 echo = new LiveLineSeries
                 {
+                    IsDigital = series is LiveLineSeries { IsDigital: true },
                     Title = series.Title,
                     XAxisKey = SWEEP_ECHO_AXIS_KEY,
                     YAxisKey = series.YAxisKey,

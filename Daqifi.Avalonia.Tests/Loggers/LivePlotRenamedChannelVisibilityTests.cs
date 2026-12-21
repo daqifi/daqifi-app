@@ -5,6 +5,7 @@ using Daqifi.Core.Communication.Messages;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Logger;
+using OxyPlot.Series;
 using Xunit;
 using ConnectionType = Daqifi.Desktop.Device.ConnectionType;
 using CoreAnalogChannel = Daqifi.Core.Channel.AnalogChannel;
@@ -75,6 +76,43 @@ public sealed class LivePlotRenamedChannelVisibilityTests : IDisposable
         RenderTick();
 
         Assert.False(line.IsVisible);
+    }
+
+    /// <summary>
+    /// In Sweep mode the echo of the last sweep hides after its channel. The axis must not wait for it:
+    /// no later tick looks at the axes again.
+    /// </summary>
+    [Fact]
+    public void Hiding_the_last_analog_channel_in_a_sweep_hides_the_analog_axis()
+    {
+        _plot.TimeWindow = LiveGraphWindow.FromSeconds(10);
+        _plot.Display = LiveGraphDisplay.All.Single(d => d.Mode == LiveGraphDisplayMode.Sweep);
+        var start = DateTime.UtcNow;
+        for (var i = 0; i <= 120; i++)
+        {
+            var time = start.AddMilliseconds(100 * i);
+            _plot.Log(new DataSample(_device, _channel, time, 1.0));
+            _plot.Log(new DataSample
+            {
+                ChannelName = "DIO0",
+                DeviceName = "Nq1",
+                DeviceSerialNo = Serial,
+                Type = Daqifi.Core.Channel.ChannelType.Digital,
+                Color = "#FF1976D2",
+                Value = i % 2,
+                TimestampTicks = time.Ticks
+            });
+        }
+
+        _plot.DrainPendingSamples();
+        Assert.Contains(_plot.PlotModel.Series, s => s is LineSeries { IsVisible: true, XAxisKey: PlotLogger.SWEEP_ECHO_AXIS_KEY });
+
+        _channel.IsVisible = false;
+        RenderTick();
+
+        var analog = _plot.PlotModel.Axes.Single(a => a.Key == PlotModelFactory.ANALOG_AXIS_KEY);
+        Assert.False(analog.IsAxisVisible);
+        Assert.False(analog.IsZoomEnabled);
     }
 
     /// <summary>

@@ -1781,6 +1781,8 @@ internal static partial class AvaloniaCapture
         CheckRecordingStoppedByCloseShowsOnReopen(mobile, host);
         // In its own window, with its own view-model: see ChannelSettingsInView.cs (#1022).
         CheckChannelSettingsInView();
+        // In its own windows, with its own view-models: see ScaleErrorInView.cs (#1276).
+        CheckScaleErrorInView();
         // In its own window, with its own sheet view-model: see DeviceSheetFits.cs.
         CheckDeviceSheetFits(mobile);
         // In its own window, with its own shell: see FirstUseGuide.cs.

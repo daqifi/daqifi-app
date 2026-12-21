@@ -1682,13 +1682,19 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     private void RaiseIsConnectedChanged() => RaisePropertyChangedOnUiThread(nameof(IsConnected));
 
     /// <summary>
+    /// Whether the current thread is the UI thread. A seam for the tests: no dispatcher runs there,
+    /// so a posted notification would never arrive.
+    /// </summary>
+    internal Func<bool> CheckUiThreadAccess { get; set; } = static () => Dispatcher.UIThread.CheckAccess();
+
+    /// <summary>
     /// Raises a property-change notification on the UI thread, tolerating a dispatcher that is
     /// shutting down. See <see cref="RaiseIsConnectedChanged"/> for the full rationale — it applies
     /// unchanged to every property raised from a Core transport callback.
     /// </summary>
     private void RaisePropertyChangedOnUiThread(string propertyName)
     {
-        if (Dispatcher.UIThread.CheckAccess())
+        if (CheckUiThreadAccess())
         {
             OnPropertyChanged(propertyName);
             return;

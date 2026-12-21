@@ -167,6 +167,20 @@ public partial class DaqifiViewModel
         });
     }
 
+    /// <summary>
+    /// Says on Live Graph, when a recording opens, which channels record raw values because the app
+    /// refuses their scale expression (#1276). An SD-card run never scales, so it says nothing.
+    /// </summary>
+    private void ReportRefusedScaling()
+    {
+        var manager = LoggingManager.Instance;
+        if (manager.CurrentMode == LoggingMode.Stream
+            && LoggingManager.RefusedScalingNotice(manager.SubscribedChannels) is { } notice)
+        {
+            SetRecordingOutcome(notice, warning: true, session: null);
+        }
+    }
+
     private void SetRecordingOutcome(string text, bool warning, LoggingSession? session)
     {
         RecordingOutcomeSession = session;
