@@ -146,6 +146,32 @@ public sealed class ReconnectChannelSettingsTests : IDisposable
         AssertTempProbe(Input(again, 1));
     }
 
+    /// <summary>
+    /// #1276 review: a text that an earlier version accepted and this one refuses comes back as the
+    /// user typed it, scales nothing, and the recording notice names the channel.
+    /// </summary>
+    [Fact]
+    public async Task A_saved_expression_that_is_refused_now_comes_back_as_raw_and_is_named_in_the_notice()
+    {
+        var firstRun = NewRun(NewSettings());
+        var first = Board("SN-1276-REFUSED");
+        await Connect(firstRun, first);
+        SetUpTempProbe(Input(first, 1));
+        Input(first, 1).ScaleExpression = "x**2**3";
+
+        var again = Board("SN-1276-REFUSED");
+        await Connect(NewRun(NewSettings()), again);
+
+        var restored = Input(again, 1);
+        Assert.Equal("x**2**3", restored.ScaleExpression);
+        Assert.True(restored.IsScalingActive);
+        Assert.False(restored.AppliesScaling);
+        Assert.StartsWith(
+            "Temp probe: raw values, not scaled.",
+            Daqifi.Desktop.Logger.LoggingManager.RefusedScalingNotice(again.DataChannels),
+            StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task Another_board_keeps_the_defaults()
     {

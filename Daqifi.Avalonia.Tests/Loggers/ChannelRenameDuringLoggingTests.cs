@@ -339,6 +339,116 @@ public sealed class ChannelRenameDuringLoggingTests : IDisposable
     }
 
     /// <summary>
+    /// #1276 review: a saved expression that the app refuses now must not record raw values as
+    /// scaled. The recording keeps the raw values, and its channel list and CSV say they are volts.
+    /// </summary>
+    [Theory]
+    [InlineData("x**2**3")] // valid in the versions before #1276
+    [InlineData("foo(x)")]
+    [InlineData("2x")]
+    public async Task A_refused_expression_with_scaling_on_records_raw_values_that_are_listed_as_raw(string expression)
+    {
+        _ai1.ScaleExpression = expression;
+        _ai1.IsScalingActive = true;
+        ConnectionManager.Instance.ConnectedDevices.Add(_device);
+        LoggingSession session;
+        var told = new List<AbstractChannel>();
+        AbstractChannel.ScaleResultsRejected += told.Add;
+        try
+        {
+            session = await Record(() => Frames(5), prepareFirst: true);
+        }
+        finally
+        {
+            AbstractChannel.ScaleResultsRejected -= told.Add;
+            ConnectionManager.Instance.ConnectedDevices.Remove(_device);
+        }
+
+        Assert.False(ListedAsScaled(session, "AI1"));
+        var csv = Export(session); // asserts "(V)" on each column
+        Assert.Equal(5, csv.Rows.Count);
+        Assert.All(csv.Rows, row => Assert.Equal(Ai1Reading, row[1]));
+        Assert.Same(_ai1, Assert.Single(told));
+        Assert.Contains("AI1: the app cannot use the scale expression", _ai1.RejectedScaleResultsNotification, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// #1276 review: the expression becomes refused while a recording that lists the channel as
+    /// scaled is open, as while the user types. Its raw values are not recorded. The other channel
+    /// goes on, and so does this one when the text is valid again. The next run records raw values.
+    /// </summary>
+    [Theory]
+    [InlineData("x*")]
+    [InlineData("")]
+    public async Task An_expression_refused_during_a_recording_records_no_raw_value_as_scaled(string refused)
+    {
+        _ai1.ScaleExpression = "x * 100";
+        _ai1.IsScalingActive = true;
+        ConnectionManager.Instance.ConnectedDevices.Add(_device);
+        LoggingSession session, next;
+        try
+        {
+            session = await Record(() =>
+            {
+                Frames(3);
+                _ai1.ScaleExpression = refused;
+                Frames(4);
+                _ai1.ScaleExpression = "x * 10";
+                Frames(2);
+            });
+            _ai1.ScaleExpression = refused;
+            next = await Record(() => Frames(5));
+        }
+        finally
+        {
+            ConnectionManager.Instance.ConnectedDevices.Remove(_device);
+        }
+
+        Assert.True(ListedAsScaled(session, "AI1"));
+        Assert.Equal([500, 500, 500, 50, 50], Values(session, "AI1"));
+        Assert.Equal(9, Values(session, "AI0").Count);
+        Assert.False(ListedAsScaled(next, "AI1"));
+        Assert.Equal(Enumerable.Repeat(Ai1Reading, 5), Values(next, "AI1"));
+    }
+
+    /// <summary>The scaling changes after the start's row was saved: the start saves its own row.</summary>
+    [Fact]
+    public async Task A_row_saved_before_the_expression_was_refused_is_not_used()
+    {
+        _ai1.ScaleExpression = "x * 100";
+        _ai1.IsScalingActive = true;
+        ConnectionManager.Instance.ConnectedDevices.Add(_device);
+        LoggingSession session;
+        try
+        {
+            await Task.Run(_manager.PrepareApplicationSession);
+            _ai1.ScaleExpression = "foo(x)";
+            session = await Record(() => Frames(5));
+        }
+        finally
+        {
+            ConnectionManager.Instance.ConnectedDevices.Remove(_device);
+        }
+
+        Assert.Equal(5, Values(session, "AI1").Count);
+        Assert.False(ListedAsScaled(session, "AI1"));
+    }
+
+    private bool ListedAsScaled(LoggingSession session, string channel)
+    {
+        using var context = _contexts.CreateDbContext();
+        var stored = Assert.Single(context.SessionDeviceMetadata.Where(m => m.LoggingSessionID == session.ID).ToList());
+        return Assert.Single(stored.ReadChannels(), c => c.Name == channel).Scaled;
+    }
+
+    private List<double> Values(LoggingSession session, string channel)
+    {
+        using var context = _contexts.CreateDbContext();
+        return context.Samples.Where(s => s.LoggingSessionID == session.ID && s.ChannelName == channel)
+            .OrderBy(s => s.TimestampTicks).Select(s => s.Value).ToList();
+    }
+
+    /// <summary>
     /// The channel list of <paramref name="session"/> names AI1 as its samples do, so the CSV header
     /// and the Logged Data legend know it is scaled and show no unit, not "V".
     /// </summary>

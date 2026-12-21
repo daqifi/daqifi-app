@@ -1056,6 +1056,32 @@ public sealed class MobileShellRecordTests : IDisposable
         Assert.False(((Daqifi.Desktop.ViewModels.IChannelSelectionHost)_shell).IsPreviewRunning);
     }
 
+    /// <summary>
+    /// #1276 review: a recording that starts while a channel has scaling on with an expression the
+    /// app refuses says so in the banner, with the channel's name, for both ways to start it.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_recording_with_a_refused_scale_expression_names_the_channel(bool duringStream)
+    {
+        var channel = _device.DataChannels.First(c => c.Index == 3);
+        channel.ScaleExpression = "x**2**3";
+        channel.IsScalingActive = true;
+        _shell.RecordStream = !duringStream;
+
+        StartStream();
+        if (duringStream)
+        {
+            Assert.False(_shell.HasRecordingOutcome);
+            _shell.ToggleRecordingCommand.Execute(null);
+        }
+
+        Assert.True(_shell.IsRecording);
+        Assert.StartsWith($"{channel.Name}: raw values, not scaled.", _shell.RecordingOutcome, StringComparison.Ordinal);
+        Assert.True(_shell.ShowRecordingWarning);
+    }
+
     /// <summary>#1144: REC during the recording ends it and saves it. The stream continues.</summary>
     [Fact]
     public async Task REC_off_ends_the_recording_and_keeps_the_stream()

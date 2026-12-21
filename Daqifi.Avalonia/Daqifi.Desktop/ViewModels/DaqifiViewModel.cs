@@ -568,6 +568,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         if (!_isPreview)
         {
             _diskSpaceCoordinator?.StartMonitoring(suppressInitialWarning: preSessionWarningShown);
+            ReportRefusedScaling();
         }
 
         return true;
@@ -1001,6 +1002,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
         _recordingReturnsToPreview = true;
         _diskSpaceCoordinator?.StartMonitoring(suppressInitialWarning);
+        ReportRefusedScaling();
         RaiseRunStateChanged();
     }
 

@@ -137,6 +137,22 @@ public interface IChannel
     bool HasValidExpression { get; set; }
 
     /// <summary>
+    /// Whether samples get scaled now: scaling is on and its expression is valid. With an expression
+    /// the app refuses, or none, the channel keeps its raw values.
+    /// </summary>
+    bool AppliesScaling { get; }
+
+    /// <summary>
+    /// Tells the channel that a recording opened with its values listed as scaled
+    /// (<paramref name="scaled"/>) or raw, or, with null, that the recording closed.
+    /// </summary>
+    /// <remarks>
+    /// While a recording lists the channel as scaled, a sample that scaling is on for but has no
+    /// valid expression is dropped: a raw value must not go under a scaled unit (#1276).
+    /// </remarks>
+    void SetRecordedScaling(bool? scaled);
+
+    /// <summary>
     /// Why the current <see cref="ScaleExpression"/> was refused. Declared here, not only on
     /// <see cref="AbstractChannel"/>, because the settings drawers bind it through
     /// <c>SelectedChannel</c>, which is typed <see cref="IChannel"/> (#311, #327).
