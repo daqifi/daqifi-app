@@ -28,33 +28,30 @@ public class ChannelLineSeries : LineSeries
             return;
         }
 
+        // Only a change adds points: the end of the held value, then the new value. This runs for each
+        // point of each digital channel on each live redraw, so a point with the same value costs one test.
         _steps.Clear();
-        foreach (var point in pointsToRender)
+        _steps.Add(pointsToRender[0]);
+        for (var i = 1; i < pointsToRender.Count; i++)
         {
-            if (_steps.Count > 0)
+            var point = pointsToRender[i];
+            var last = _steps[^1];
+            if (point.Y == last.Y && i < pointsToRender.Count - 1)
             {
-                AddStep(new ScreenPoint(point.X, _steps[^1].Y));
+                continue;
             }
 
-            AddStep(point);
+            if (point.Y != last.Y && point.X != last.X)
+            {
+                _steps.Add(new ScreenPoint(point.X, last.Y));
+            }
+
+            _steps.Add(point);
         }
 
         // Not DrawReducedLine, which drops points nearer than 2 px and so slopes the edges of a narrow pulse.
         rc.DrawLine(_steps, GetSelectableColor(ActualColor), StrokeThickness,
             EdgeRenderingMode.GetActual(EdgeRenderingMode.PreferSharpness), ActualDashArray, LineJoin);
-    }
-
-    /// <summary>Adds a corner, or makes the last horizontal stretch longer when the value did not change.</summary>
-    private void AddStep(ScreenPoint point)
-    {
-        if (_steps.Count > 1 && _steps[^1].Y == point.Y && _steps[^2].Y == point.Y)
-        {
-            _steps[^1] = point;
-        }
-        else if (_steps.Count == 0 || !_steps[^1].Equals(point))
-        {
-            _steps.Add(point);
-        }
     }
 
     /// <inheritdoc />
