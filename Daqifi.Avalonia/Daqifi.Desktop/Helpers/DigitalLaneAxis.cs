@@ -12,18 +12,6 @@ namespace Daqifi.Desktop.Helpers;
 /// </summary>
 public sealed class DigitalLaneAxis : LinearAxis
 {
-    /// <summary>
-    /// The widest name, in device-independent pixels, that the axis draws in full. The user can give a
-    /// channel a name of any length, and the plot must keep its width; the legend has the full name.
-    /// </summary>
-    public const double MAX_LABEL_WIDTH = 96;
-
-    /// <summary>The widest name as a share of the plot's width, for a phone.</summary>
-    private const double MAX_LABEL_SHARE = 0.2;
-
-    /// <summary>The height of a label, in font sizes, below which two labels touch.</summary>
-    private const double LABEL_LINE_HEIGHT = 1.25;
-
     private IReadOnlyList<string> _names = [];
 
     /// <summary>The names as drawn, cut to <see cref="_labelWidth"/>.</summary>
@@ -69,14 +57,12 @@ public sealed class DigitalLaneAxis : LinearAxis
     /// <remarks>Lanes lower than a label get a label on each second or third lane, so none overlap.</remarks>
     protected override double CalculateActualInterval(
         double availableSize, double maxIntervalSize, double minIntervalCount, double maxIntervalCount) =>
-        availableSize > 0
-            ? Math.Max(1, Math.Ceiling(ActualFontSize * LABEL_LINE_HEIGHT * _names.Count / availableSize))
-            : 1;
+        DigitalLanes.LabelEvery(_names.Count, availableSize, ActualFontSize);
 
     /// <inheritdoc />
     public override void Measure(IRenderContext rc)
     {
-        var width = Math.Min(MAX_LABEL_WIDTH, PlotModel.Width * MAX_LABEL_SHARE);
+        var width = Math.Min(DigitalLanes.MAX_LABEL_WIDTH, PlotModel.Width * DigitalLanes.MAX_LABEL_SHARE);
         if (width != _labelWidth)
         {
             _labels = [.. _names.Select(name => Cut(name, text =>

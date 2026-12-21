@@ -51,9 +51,10 @@ public sealed class ChannelSeries
     internal readonly record struct Units(bool HasScaledData, bool LatestIsScaled);
     private Units _units;
 
-    public ChannelSeries(string name, uint colorArgb, int capacity)
+    public ChannelSeries(string name, uint colorArgb, int capacity, bool isDigital = false)
     {
         Name = name;
+        IsDigital = isDigital;
         ColorArgb = colorArgb;
         _buffer = new double[capacity];
         _times = new double[capacity];
@@ -61,6 +62,8 @@ public sealed class ChannelSeries
     }
 
     public string Name { get; }
+    /// <summary>A digital input: its values are 0 and 1, and the live plot gives it a lane (#1313).</summary>
+    public bool IsDigital { get; }
     /// <summary>0xAARRGGBB.</summary>
     public uint ColorArgb { get; }
     public double Latest { get; private set; }

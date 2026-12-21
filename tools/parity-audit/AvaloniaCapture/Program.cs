@@ -668,7 +668,8 @@ internal static partial class AvaloniaCapture
     // made one column of 16 rows. This check streams 16 seeded channels (AI0 to AI15) on the real
     // shell at 1.3x text at the A16's 384 x 800 and at 640 x 360, then renames AI15 to PWMOUT at
     // 360 x 740, and reads LivePlot.TracesHeight. In that order, because the legend's column width
-    // only grows while one series list is shown. It saves no screen, and it puts the view model,
+    // only grows while one series list is shown. Then it streams one digital input with no analog one,
+    // which was an empty grey box (#1313). It saves no screen, and it puts the view model,
     // the text size and the window size back.
     private static void CheckLegendKeepsTraces(MobileMainView mobile, Window host)
     {
@@ -707,6 +708,14 @@ internal static partial class AvaloniaCapture
                 seen.Add(string.Create(CultureInfo.InvariantCulture,
                     $"{width}x{height}{(width == 360 ? " (PWMOUT)" : "")} {plot.TracesHeight:0} px"));
             }
+
+            vm.Series.Clear();
+            var digital = new ChannelSeries("DIO5", 0xFF1976D2, 100, isDigital: true);
+            for (var k = 0; k < 100; k++) { digital.Append(k / 10 % 2, k * 0.01); }
+            vm.Series.Add(digital);
+            Encode(host);
+            ok &= plot.TracesHeight >= 1;
+            seen.Add(string.Create(CultureInfo.InvariantCulture, $"DIO5 alone {plot.TracesHeight:0} px"));
         }
         finally
         {

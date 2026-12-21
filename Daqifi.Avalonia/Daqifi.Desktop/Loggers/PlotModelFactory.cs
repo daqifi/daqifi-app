@@ -143,8 +143,7 @@ public sealed class PlotModelFactory
             .ToList();
         var analogUsed = visible.Count > digital.Count;
 
-        // Beside analog channels: 5 % of the height for each lane, but a quarter to a half in all.
-        var band = analogUsed ? Math.Clamp(0.05 * digital.Count, 0.25, 0.5) : 1;
+        var band = DigitalLanes.Band(digital.Count, analogUsed);
 
         foreach (var axis in plotModel.Axes.ToList())
         {
@@ -154,7 +153,7 @@ public sealed class PlotModelFactory
             }
             else if (axis.Key is ANALOG_AXIS_KEY or MINIMAP_Y_AXIS_KEY)
             {
-                axis.StartPosition = analogUsed && digital.Count > 0 ? band + LANE_BAND_GAP : 0;
+                axis.StartPosition = analogUsed && digital.Count > 0 ? band + DigitalLanes.GAP : 0;
                 if (axis.Key == ANALOG_AXIS_KEY)
                 {
                     // The vertical zoom buttons must not move an axis that the user cannot see.
@@ -179,17 +178,13 @@ public sealed class PlotModelFactory
                 IsZoomEnabled = false,
                 IsPanEnabled = false,
                 Title = "Digital",
-                // The trace uses 80 % of its lane, so it does not touch its neighbours.
-                Minimum = -0.125,
-                Maximum = 1.125,
+                Minimum = DigitalLanes.LOWEST,
+                Maximum = DigitalLanes.HIGHEST,
                 StartPosition = band * (digital.Count - lane - 1) / digital.Count,
                 EndPosition = band * (digital.Count - lane) / digital.Count
             });
         }
     }
-
-    /// <summary>The space between the analog plot and the digital lanes below it, as a share of the plot height.</summary>
-    private const double LANE_BAND_GAP = 0.03;
 
     /// <summary>
     /// Only name a unit if it describes every analog series. The tracker and PNG both use this axis.

@@ -146,7 +146,7 @@ public class DigitalLaneTests
         Assert.Equal("Relay left", labels[0]);
         Assert.StartsWith("Relay for", labels[1]);
         Assert.EndsWith("…", labels[1]);
-        Assert.InRange(model.Width - model.PlotArea.Right, 0, DigitalLaneAxis.MAX_LABEL_WIDTH + 30);
+        Assert.InRange(model.Width - model.PlotArea.Right, 0, DigitalLanes.MAX_LABEL_WIDTH + 30);
 
         SvgExporter.ExportToString(model, 340, 400, isDocument: false);
         Assert.True(Labels(model)[1].Length < labels[1].Length);
