@@ -41,7 +41,7 @@ public sealed class ExportChannelListTests : IDisposable
         _root = Path.Combine(Path.GetTempPath(), "daqifi-export-channels-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(_root);
         _databasePath = Path.Combine(_root, "DAQiFiDatabase.db");
-        _contexts = new LoggedContextFactory(_databasePath, _log);
+        _contexts = new LoggedContextFactory(TestDatabase.Options(_databasePath), _log);
         using var context = _contexts.CreateDbContext();
         context.Database.EnsureCreated();
         context.Sessions.Add(new LoggingSession { ID = SessionId, Name = "Session", SessionStart = DateTime.UtcNow });
@@ -124,45 +124,116 @@ public sealed class ExportChannelListTests : IDisposable
     }
 
     /// <summary>
-    /// Cancel stops the scan while SQLite runs it. Microsoft.Data.Sqlite does not stop a running
-    /// query for a token, so before #1248 the scan ran to its end: 12-15 s on 60 M rows. The
-    /// SQLite "interrupted" error inside the exception shows that the query stopped, and not a
-    /// check after it.
+    /// Cancel stops a query that reads every row while SQLite runs it: the channel scan, and the
+    /// row count for the progress bar. Microsoft.Data.Sqlite does not stop a running query for a
+    /// token, so before #1248 the scan ran to its end: 12-15 s on 60 M rows. The query itself
+    /// cancels the token at one of its rows, so the cancel always comes while it runs (#1300).
+    /// </summary>
+    [Theory]
+    [InlineData("channels")]
+    [InlineData("count")]
+    public async Task Cancel_stops_the_query_while_it_runs(string query)
+    {
+        using var cts = new CancellationTokenSource();
+        var read = SeedRowsThatReport(row => { if (row == 1000) { cts.Cancel(); } });
+
+        await AssertTheQueryStops(query, cts.Token);
+
+        Assert.InRange(read(), 1000, ManyRows / 2);
+    }
+
+    /// <summary>
+    /// A Cancel after the last check of the token and before SQLite runs the query stops the query
+    /// too. <c>sqlite3_interrupt</c> does nothing on an idle connection, so the cancel was lost and
+    /// the scan ran to its end (#1300).
     /// </summary>
     [Fact]
-    public void Cancel_stops_the_scan_while_it_runs()
+    public async Task Cancel_just_before_the_scan_runs_stops_it()
     {
-        // No metadata, so the export scans. 2 M rows: the scan takes some hundred milliseconds, much
-        // longer than the 20 ms after which the token is cancelled.
+        using var cts = new CancellationTokenSource();
+        var read = SeedRowsThatReport(_ => { });
+        _log.OnReader = text => { if (IsScan(text)) { cts.Cancel(); } };
+
+        await AssertTheQueryStops("channels", cts.Token);
+
+        Assert.InRange(read(), 0, ManyRows / 2);
+    }
+
+    /// <summary>
+    /// The app pools its connections, so the next query of the app can get the connection of a
+    /// cancelled export. The old cancel must not stop that query (#1300).
+    /// </summary>
+    [Fact]
+    public async Task A_cancelled_export_does_not_stop_the_next_query_of_its_connection()
+    {
+        using var cts = new CancellationTokenSource();
+        SeedRowsThatReport(row => { if (row == 1000) { cts.Cancel(); } });
+        using var connection = new SqliteConnection(TestDatabase.ConnectionString(_databasePath));
+        connection.Open();
+        _log.OnOpened!(connection);
+
+        // The export's context leaves this connection open, as the pool does.
+        await AssertTheQueryStops(
+            "channels", cts.Token, new LoggedContextFactory(TestDatabase.Options(connection), _log));
+
+        using var next = connection.CreateCommand();
+        next.CommandText = "SELECT COUNT(*) FROM Samples";
+        Assert.Equal((long)ManyRows, next.ExecuteScalar());
+    }
+
+    /// <summary>
+    /// The SQLite "interrupted" error inside the exception shows that the query stopped, and not a
+    /// check after it.
+    /// </summary>
+    private async Task AssertTheQueryStops(
+        string query, CancellationToken cancellationToken, IDbContextFactory<LoggingContext>? contexts = null)
+    {
+        var source = new LoggingSessionSampleSource(new LoggingSession { ID = SessionId }, contexts ?? _contexts);
+        var ex = await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+        {
+            if (query == "count") { await source.GetSampleCountAsync(cancellationToken); }
+            else { source.LoadChannels(cancellationToken, fromChannelLists: true); }
+        });
+
+        Assert.Equal(cancellationToken, ex.CancellationToken);
+        Assert.Equal(9 /* SQLITE_INTERRUPT */, Assert.IsType<SqliteException>(ex.InnerException).SqliteErrorCode);
+    }
+
+    /// <summary>Far more rows than SQLite reads between two looks at the token.</summary>
+    private const int ManyRows = 20_000;
+
+    /// <summary>
+    /// Writes <see cref="ManyRows"/> rows with no metadata, so the export scans, and puts a view in
+    /// front of them that calls <paramref name="onRow"/> with the number of each row a query reads.
+    /// </summary>
+    /// <returns>Gives the number of rows read so far.</returns>
+    private Func<int> SeedRowsThatReport(Action<int> onRow)
+    {
         using (var connection = new SqliteConnection(TestDatabase.ConnectionString(_databasePath)))
         {
             connection.Open();
             using var insert = connection.CreateCommand();
             insert.CommandText =
-                "WITH RECURSIVE t(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM t WHERE i < 124999), " +
-                "c(k) AS (SELECT 0 UNION ALL SELECT k + 1 FROM c WHERE k < 15) " +
+                $"WITH RECURSIVE t(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM t WHERE i < {ManyRows - 1}) " +
                 "INSERT INTO Samples (LoggingSessionID, Value, TimestampTicks, DeviceName, ChannelName, DeviceSerialNo, Color, Type) " +
-                $"SELECT {SessionId}, k, {Start} + i * 2843, '', 'AI' || k, '{SerialA}', '#FF1E88E5', 0 FROM t CROSS JOIN c";
+                $"SELECT {SessionId}, i, {Start} + i, '', 'AI' || (i % 16), '{SerialA}', '#FF1E88E5', 0 FROM t; " +
+                "ALTER TABLE Samples RENAME TO SampleRows; " +
+                "CREATE VIEW Samples AS SELECT * FROM SampleRows WHERE row_read(ID);";
             insert.ExecuteNonQuery();
         }
 
-        using var cts = new CancellationTokenSource();
-        _log.OnReader = text =>
+        var rows = 0;
+        _log.OnOpened = connection => connection.CreateFunction("row_read", (long _) =>
         {
-            if (IsScan(text)) { cts.CancelAfter(TimeSpan.FromMilliseconds(20)); }
-        };
-
-        var ex = Assert.ThrowsAny<OperationCanceledException>(() =>
-            new LoggingSessionSampleSource(new LoggingSession { ID = SessionId }, _contexts).LoadChannels(cts.Token, fromChannelLists: true));
-
-        Assert.Equal(cts.Token, ex.CancellationToken);
-        Assert.Equal(9 /* SQLITE_INTERRUPT */, Assert.IsType<SqliteException>(ex.InnerException).SqliteErrorCode);
+            onRow(++rows);
+            return true;
+        });
+        return () => rows;
     }
 
     /// <summary>
     /// A Cancel that comes before the scan starts (here, while the metadata is read) must not start
-    /// it. The interrupt of an idle connection does nothing, so before the check after the
-    /// registration the scan ran to its end (review of PR #1261).
+    /// it (review of PR #1261).
     /// </summary>
     [Fact]
     public void Cancel_before_the_scan_starts_does_not_start_it()
@@ -306,11 +377,17 @@ public sealed class ExportChannelListTests : IDisposable
     }
 
     /// <summary>Records the text of every query EF runs, and can act when one starts.</summary>
-    private sealed class CommandLog : DbCommandInterceptor
+    private sealed class CommandLog : DbCommandInterceptor, IDbConnectionInterceptor
     {
         public ConcurrentQueue<string> Texts { get; } = new();
 
         public Action<string>? OnReader { get; set; }
+
+        /// <summary>Runs for each connection a context opens.</summary>
+        public Action<SqliteConnection>? OnOpened { get; set; }
+
+        public void ConnectionOpened(DbConnection connection, ConnectionEndEventData eventData) =>
+            OnOpened?.Invoke((SqliteConnection)connection);
 
         public override InterceptionResult<DbDataReader> ReaderExecuting(
             DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result)
@@ -321,10 +398,10 @@ public sealed class ExportChannelListTests : IDisposable
         }
     }
 
-    private sealed class LoggedContextFactory(string databasePath, CommandLog log) : IDbContextFactory<LoggingContext>
+    private sealed class LoggedContextFactory(DbContextOptions<LoggingContext> options, CommandLog log) : IDbContextFactory<LoggingContext>
     {
         public LoggingContext CreateDbContext() => new(
-            new DbContextOptionsBuilder<LoggingContext>(TestDatabase.Options(databasePath))
+            new DbContextOptionsBuilder<LoggingContext>(options)
                 .AddInterceptors(log)
                 .Options);
     }
