@@ -73,8 +73,9 @@ public partial class MobileMainView : UserControl
         RailScroll.SizeChanged += (_, _) => UpdateRailDensity();
         RailStreamLabel.PropertyChanged += (_, change) =>
         {
-            if (change.Property == TextBlock.FontSizeProperty) { UpdateRailDensity(); }
+            if (change.Property == TextBlock.FontSizeProperty) { UpdateRailDensity(); UpdateTopBarDensity(); }
         };
+        TopBar.SizeChanged += (_, _) => UpdateTopBarDensity();
         // Discovery can insert a result above a focused IP or port after the keyboard
         // has settled. Only watch this row, not every layout pass of the live graph.
         StreamView.ManualConnectRow.PropertyChanged += (_, change) =>
@@ -366,11 +367,21 @@ public partial class MobileMainView : UserControl
     internal static bool CompactsRail(double railHeight, double textScale) =>
         railHeight < RailTabsHeight * Math.Max(1, textScale);
 
-    private void UpdateRailDensity()
-    {
-        var scale = RailStreamLabel.FontSize / Services.FontScale.DesignedSizes["FontSizeSmall"];
-        SideNav.Classes.Set("compact", CompactsRail(RailScroll.Bounds.Height, scale));
-    }
+    private double TextScale => RailStreamLabel.FontSize / Services.FontScale.DesignedSizes["FontSizeSmall"];
+
+    private void UpdateRailDensity() =>
+        SideNav.Classes.Set("compact", CompactsRail(RailScroll.Bounds.Height, TextScale));
+
+    /// <summary>
+    /// Whether the top bar buttons must be compact to fit (#1305). Measured headless, the bar is
+    /// 141 px of icons and space and 167 px of words, which grow with the system font. A "99+"
+    /// badge adds 15 px.
+    /// </summary>
+    internal static bool CompactsTopBar(double barWidth, double textScale) =>
+        barWidth < 141 + 15 + 167 * Math.Max(1, textScale);
+
+    private void UpdateTopBarDensity() =>
+        TopCommandBar.Classes.Set("compact", CompactsTopBar(TopBar.Bounds.Width, TextScale));
 
     private void ShowStream()
     {
