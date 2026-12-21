@@ -320,6 +320,7 @@ public partial class MobileShellView : UserControl
         var buttonInRow = PutsButtonInDeviceRow(size);
         Classes.Set("buttonInRow", buttonInRow);
         Classes.Set("tight", size.Width < (buttonInRow ? ButtonInDeviceRowWidth * scale : TightWidth));
+        Classes.Set("stackDevice", size.Width < StackDeviceWidth * scale);
         // Reserve the space for a full IPv4 address, the port, Connect and margins
         // before the user types. Changing the text must never move a button (#1050).
         Classes.Set("stackAddress", size.Width < 400 * scale);
@@ -373,6 +374,12 @@ public partial class MobileShellView : UserControl
     /// page margins (#1302). At any text size, so that a phone with the full screen keeps its look.
     /// </summary>
     private const double TightWidth = 340;
+
+    /// <summary>
+    /// Under this width, at the designed text size, Disconnect goes under the device name: a pop-up
+    /// window that is wider than it is high also has the side rail (review of PR #1310).
+    /// </summary>
+    private const double StackDeviceWidth = 240;
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {

@@ -240,8 +240,30 @@
 		<Style Selector="views|MobileShellView.tight Button.disconnect">
 			<Setter Property="Padding" Value="8,0"/>
 		</Style>
+		<!-- "stackDevice": beside the side rail in a small landscape pop-up there is no width for the
+		     name and Disconnect in one row, so Disconnect goes under the name (review of PR #1310). The
+		     card is then high, so the stream button goes above it: the stop is on the screen first. -->
+		<Style Selector="Button.deviceSettings">
+			<Setter Property="Grid.Column" Value="0"/>
+		</Style>
+		<Style Selector="views|MobileShellView.stackDevice Button.deviceSettings">
+			<Setter Property="Grid.ColumnSpan" Value="2"/>
+		</Style>
+		<Style Selector="views|MobileShellView.stackDevice Button.disconnect">
+			<Setter Property="Grid.Row" Value="1"/>
+			<Setter Property="Margin" Value="0,4,0,0"/>
+		</Style>
 		<Style Selector="views|MobileShellView.tight Button.streamToggle">
 			<Setter Property="FontSize" Value="{DynamicResource FontSizeBody}"/>
+		</Style>
+		<Style Selector="views|MobileShellView.stackDevice Button.streamToggle">
+			<Setter Property="Grid.Row" Value="0"/>
+			<Setter Property="Margin" Value="0,6,0,10"/>
+			<Setter Property="FontSize" Value="{DynamicResource FontSizeCaption}"/>
+		</Style>
+		<Style Selector="views|MobileShellView.stackDevice Border.shellRoot Border.deviceBar">
+			<Setter Property="Grid.Row" Value="1"/>
+			<Setter Property="Margin" Value="0,0,0,10"/>
 		</Style>
 		<!-- The hint goes under the rate picker there: beside it, it had one word on each line. -->
 		<Style Selector="views|MobileShellView.tight:not(.buttonInRow) TextBlock.rateHint">
@@ -500,9 +522,9 @@
 				        Background="{DynamicResource SurfaceRaised}"
 				        BorderBrush="{DynamicResource BorderDim}" BorderThickness="1"
 				        CornerRadius="12">
-					<Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+					<Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" RowDefinitions="Auto,Auto">
 						<!-- A tap on the device opens the Device sheet (#628). The chevron says so. -->
-						<Button Grid.Column="0" Background="Transparent" BorderThickness="0" Padding="0"
+						<Button Classes="deviceSettings" Background="Transparent" BorderThickness="0" Padding="0"
 						        CornerRadius="8"
 						        HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
 						        VerticalContentAlignment="Center" MinHeight="44"

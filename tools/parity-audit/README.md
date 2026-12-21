@@ -814,8 +814,8 @@ A16 (384 x 832 dp), from 250 to 560 dp wide, and at three full-screen sizes, wit
 idle, streaming and recording 16 channels. It compares the bounds of the device name, Disconnect,
 the stream button and the rate picker. It fails the run when two of them overlap, when Disconnect is
 less than 20 px from the stream button, when one of the two buttons or its text is cut, when fewer
-than four characters of the device name show, or when a recording shows no trace. Before the fix, 49
-of the 72 cases failed: STOP RECORDING covered Disconnect.
+than four characters of the device name show, or when a recording shows no trace. Before the fix, 67
+of the 90 cases failed: STOP RECORDING covered Disconnect.
 
 The mobile phase ends with `devicelogs-no-device-connect` (#819) and `channels-no-device-scan`
 (#1217), which also save no screen. The first opens Logged Data → DEVICE LOGS with no device, and
