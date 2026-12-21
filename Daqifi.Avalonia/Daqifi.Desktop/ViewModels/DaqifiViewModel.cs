@@ -309,8 +309,13 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// never joins the list by itself: the user imports it.</summary>
     public string NoSessionsText =>
         !IsRecording ? "Turn on REC in Live Graph to record a session, or import an SD card log or a CSV export."
-        : _isLogging && !IsLogToDeviceMode ? "The session shows here when you stop the recording."
-        : "The device records to its SD card. After you stop the recording, import it from DAQiFi SD CARD.";
+        : _isLogging && !IsLogToDeviceMode ? RecordingShowsHereText
+        : RecordingOnSdCardText;
+
+    /// <summary>The two recording lines, which the phone's empty state shows too.</summary>
+    internal const string RecordingShowsHereText = "The session shows here when you stop the recording.";
+    internal const string RecordingOnSdCardText =
+        "The device records to its SD card. After you stop the recording, import it from DAQiFi SD CARD.";
 
     /// <summary>The text in the search box above the Logged Data session list.</summary>
     public string SessionSearchText

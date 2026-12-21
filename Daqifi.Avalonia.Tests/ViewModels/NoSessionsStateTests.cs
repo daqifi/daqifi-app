@@ -117,7 +117,7 @@ public sealed class NoSessionsStateTests : IDisposable
     [Fact]
     public async Task The_phone_state_follows_the_recording_at_each_load()
     {
-        var recording = true;
+        LoggingMode? recording = LoggingMode.Stream;
         var appLogs = new LoggedSessionsMobileViewModel(() => [], action => { action(); return Task.CompletedTask; }, () => recording);
         await WaitUntilLoadedAsync(appLogs);
 
@@ -125,7 +125,7 @@ public sealed class NoSessionsStateTests : IDisposable
         Assert.Equal(Recording, appLogs.NoSessionsTitle);
         Assert.Equal("The session shows here when you stop the recording.", appLogs.NoSessionsText);
 
-        recording = false;
+        recording = null;
         appLogs.RefreshSessions();
         await WaitUntilLoadedAsync(appLogs);
 

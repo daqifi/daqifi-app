@@ -53,13 +53,15 @@ public class StorageMobilePivotRefreshTests
             + "DEVICE LOGS half leaves it reading NO LOGGED SESSIONS (#463).");
 
     /// <summary>
-    /// Issue #1265: a recording that ends with no samples raises no RecordingCommitted, so an empty
-    /// list that says RECORDING IN PROGRESS must be read again when the stream ends.
+    /// Issue #1265: the empty list follows the app-wide run state while the pane is attached.
+    /// <c>MobileDeviceLogChannelLockTests</c> has what the list then says.
     /// </summary>
     [Fact]
-    public void The_end_of_the_stream_reloads_a_list_that_says_a_recording_runs() =>
-        Assert.Contains("IsRecordingInProgress: true } sessions) { sessions.RefreshSessions(); }",
-            BodyOf("OnStreamingStopped"), StringComparison.Ordinal);
+    public void The_empty_list_follows_the_run_state()
+    {
+        Assert.Contains("LoggingManager.Instance.PropertyChanged += _appLogs.OnRunStateChanged;", BodyOf("OnAttachedToVisualTree"), StringComparison.Ordinal);
+        Assert.Contains("LoggingManager.Instance.PropertyChanged -= _appLogs.OnRunStateChanged;", BodyOf("OnDetachedFromVisualTree"), StringComparison.Ordinal);
+    }
 
     /// <summary>
     /// The call has to be in the handler, not merely in the file. Pins that the method this guard

@@ -19,6 +19,7 @@ namespace Daqifi.Avalonia.Views.Mobile;
 public partial class StorageMobileView : UserControl
 {
     private bool _deviceLogsReady;
+    private readonly LoggedSessionsMobileViewModel _appLogs;
 
     public StorageMobileView()
     {
@@ -28,7 +29,7 @@ public partial class StorageMobileView : UserControl
         {
             if (e.PropertyName == nameof(LoggedSessionsMobileViewModel.IsViewerOpen)) { UpdatePivotStrip(); }
         };
-        AppLogsHost.DataContext = appLogs;
+        AppLogsHost.DataContext = _appLogs = appLogs;
     }
 
     protected override void OnSizeChanged(SizeChangedEventArgs e)
@@ -75,12 +76,15 @@ public partial class StorageMobileView : UserControl
         base.OnAttachedToVisualTree(e);
         MobileShellViewModel.RecordingCommitted += OnRecordingCommitted;
         MobileShellViewModel.StreamingStopped += OnStreamingStopped;
+        // The empty state says when a recording runs (#1265).
+        LoggingManager.Instance.PropertyChanged += _appLogs.OnRunStateChanged;
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         MobileShellViewModel.RecordingCommitted -= OnRecordingCommitted;
         MobileShellViewModel.StreamingStopped -= OnStreamingStopped;
+        LoggingManager.Instance.PropertyChanged -= _appLogs.OnRunStateChanged;
         base.OnDetachedFromVisualTree(e);
     }
 
@@ -89,14 +93,9 @@ public partial class StorageMobileView : UserControl
         if (AppLogsHost.DataContext is LoggedSessionsMobileViewModel vm) { vm.RefreshSessions(); }
     }
 
-    /// <summary>
-    /// A DEVICE LOGS list the device refused while it streamed can be listed now (#780). An APP LOGS
-    /// list that says a recording runs is read again: a recording that ends with no samples raises
-    /// no <see cref="MobileShellViewModel.RecordingCommitted"/> (#1265).
-    /// </summary>
+    /// <summary>A DEVICE LOGS list the device refused while it streamed can be listed now (#780).</summary>
     private void OnStreamingStopped()
     {
-        if (AppLogsHost.DataContext is LoggedSessionsMobileViewModel { IsRecordingInProgress: true } sessions) { sessions.RefreshSessions(); }
         if (DeviceLogsHost.Content is Control { DataContext: DeviceLogsViewModel vm }) { vm.NotifyStreamingStopped(); }
     }
 

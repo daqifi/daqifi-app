@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -16,6 +17,7 @@ using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Exporter;
 using Daqifi.Desktop.Logger;
+using Daqifi.Desktop.Models;
 using Daqifi.Desktop.ViewModels;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -90,19 +92,37 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     public bool HasNoSessions => Loaded && !LoadFailedFlag && Sessions.Count == 0;
 
     /// <summary>
-    /// A recording ran when the list was read. Until its first samples are committed the list does
-    /// not have it, so the empty state says that it runs instead of how to start one (#1265).
+    /// How the app records now, or null when it does not. The list does not have a recording until
+    /// its first samples are committed, and never one on the SD card, so the empty state says that
+    /// it runs instead of how to start one (#1265).
     /// </summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(NoSessionsTitle))]
     [NotifyPropertyChangedFor(nameof(NoSessionsText))]
-    private bool _isRecordingInProgress;
+    private LoggingMode? _recordingMode;
 
-    public string NoSessionsTitle => IsRecordingInProgress ? "RECORDING IN PROGRESS" : "NO LOGGED SESSIONS";
+    public string NoSessionsTitle => RecordingMode is null ? "NO LOGGED SESSIONS" : "RECORDING IN PROGRESS";
 
-    public string NoSessionsText => IsRecordingInProgress
-        ? "The session shows here when you stop the recording."
-        : "In Live Graph, turn on “Record in this app” and tap “Start recording”. Imported sessions also appear here.";
+    public string NoSessionsText => RecordingMode switch
+    {
+        null => "In Live Graph, turn on “Record in this app” and tap “Start recording”. Imported sessions also appear here.",
+        LoggingMode.SdCard => DaqifiViewModel.RecordingOnSdCardText,
+        _ => DaqifiViewModel.RecordingShowsHereText,
+    };
+
+    /// <summary>The <see cref="RecordingMode"/> of the app-wide run state.</summary>
+    internal static LoggingMode? AppRecordingMode() =>
+        LoggingManager.Instance is { IsRecording: true } manager ? manager.CurrentMode : null;
+
+    /// <summary>
+    /// Follows the app-wide run state. Every start and end of a recording changes it, also a start
+    /// that fails, which raises neither <see cref="MobileShellViewModel.StreamingStopped"/> nor
+    /// <see cref="MobileShellViewModel.RecordingCommitted"/> (review of PR #1275).
+    /// </summary>
+    internal void OnRunStateChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(LoggingManager.IsRecording)) { RecordingMode = _readRecordingMode(); }
+    }
 
     /// <summary>True when the last load threw — the view shows an error + Retry instead
     /// of the definitive empty state.</summary>
@@ -230,14 +250,14 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     /// <summary>Runs the bound-collection mutation on the UI thread; completes once it has run.</summary>
     private readonly Func<Action, Task> _invokeOnUiAsync;
 
-    /// <summary>Whether the app records now.</summary>
-    private readonly Func<bool> _isRecording;
+    /// <summary>Reads <see cref="RecordingMode"/>.</summary>
+    private readonly Func<LoggingMode?> _readRecordingMode;
 
     public LoggedSessionsMobileViewModel()
         : this(
             static () => LoggingManager.Instance.GetLoggingSessionsSnapshot(),
             static action => Dispatcher.UIThread.InvokeAsync(action).GetTask(),
-            static () => LoggingManager.Instance.IsRecording)
+            AppRecordingMode)
     {
     }
 
@@ -250,11 +270,11 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     internal LoggedSessionsMobileViewModel(
         Func<IReadOnlyList<LoggingSession>> loadSnapshot,
         Func<Action, Task> invokeOnUiAsync,
-        Func<bool>? isRecording = null)
+        Func<LoggingMode?>? readRecordingMode = null)
     {
         _loadSnapshot = loadSnapshot;
         _invokeOnUiAsync = invokeOnUiAsync;
-        _isRecording = isRecording ?? (static () => false);
+        _readRecordingMode = readRecordingMode ?? (static () => null);
         ViewerChannels.CollectionChanged += (_, _) => OnViewerChannelVisibilityChanged();
         // Fire-and-forget: Reload hydrates off the UI thread and handles its own
         // errors, so there is nothing to await at construction.
@@ -356,7 +376,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
                 {
                     Sessions.Add(session);
                 }
-                IsRecordingInProgress = _isRecording();
+                RecordingMode = _readRecordingMode();
             });
             LoadFailedFlag = false;
             // Clear any prior load error on success — otherwise a successful retry against an
