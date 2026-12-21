@@ -59,6 +59,12 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     private string? _replaceConfirmedPath;
 
     /// <summary>
+    /// The folder a typed name without a full path goes into: the one the dialog suggested, or the
+    /// one last chosen in the save panel or exported to. Null when there was none.
+    /// </summary>
+    private string? _baseFolder;
+
+    /// <summary>
     /// How many <c>"name (n).csv"</c> names the pre-filled path tries before it gives up and leaves
     /// the box empty. A folder that already holds this many exports of one session is not one to
     /// guess in.
@@ -132,7 +138,8 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
         set
         {
             _exportFilePath = value ?? string.Empty;
-            ExportLocationError = ExportFileNamer.DestinationNameError(_exportFilePath);
+            ExportLocationError = ExportFileNamer.DestinationNameError(
+                _writesIntoFolder ? _exportFilePath : ExportFileNamer.CompleteCsvPath(_exportFilePath));
             OnPropertyChanged();
             OnPropertyChanged(nameof(ExportLocationError));
             // WPF CommandManager.InvalidateRequerySuggested() has no Avalonia analog;
@@ -291,6 +298,7 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
         var folder = UsableFolder(choices?.Folder) ?? UsableFolder(fallbackFolder);
         if (folder == null) { return; }
 
+        _baseFolder = folder;
         if (_writesIntoFolder)
         {
             ExportFilePath = folder;
@@ -336,19 +344,38 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
-    /// The folder the destination is: the box itself when it names a folder, else the folder the
-    /// file is in. Not checked here; <see cref="UsableFolder"/> checks it where it is used.
+    /// The full path the box stands for. A one-file export completes what the user typed: <c>test1</c>
+    /// is <c>test1.csv</c> in <see cref="_baseFolder"/>. A full path to a folder stays as it is, so
+    /// that the export refuses it. An existing file chosen in the save panel is also taken as it is,
+    /// because the user agreed to replace that file and no other.
     /// </summary>
-    private string? DestinationFolder() =>
-        Directory.Exists(ExportFilePath) ? ExportFilePath : Path.GetDirectoryName(ExportFilePath);
+    internal async Task<string> DestinationAsync()
+    {
+        var text = ExportFilePath;
+        if (_writesIntoFolder || ExportLocationError is not null || ReplaceConfirmed(text)) { return text; }
+
+        var typed = ExportFileNamer.TypedPath(text);
+        var file = ExportFileNamer.CompleteCsvPath(text);
+        if (!Path.IsPathFullyQualified(typed)) { return Path.GetFullPath(file, _baseFolder ?? Environment.CurrentDirectory); }
+
+        // Not on the UI thread: a network share can take seconds to answer.
+        return await Task.Run(() => Directory.Exists(typed)) ? typed : file;
+    }
+
+    /// <summary>
+    /// <paramref name="destination"/> itself when it is a folder, else the folder the file is in, or
+    /// null when that folder is gone. Not on the UI thread, as in <see cref="DestinationAsync"/>.
+    /// </summary>
+    private static Task<string?> FolderOfAsync(string destination) =>
+        Task.Run(() => UsableFolder(Directory.Exists(destination) ? destination : Path.GetDirectoryName(destination)));
 
     /// <summary>
     /// Where a picker opens: the folder of the path in the box, so Browse starts where the export
     /// would go. Null, and the picker opens where the platform chooses, when that folder is gone.
     /// </summary>
-    private async Task<IStorageFolder?> PickerStartFolderAsync(IStorageProvider storageProvider)
+    private async Task<IStorageFolder?> PickerStartFolderAsync(IStorageProvider storageProvider, string destination)
     {
-        var folder = UsableFolder(DestinationFolder());
+        var folder = await FolderOfAsync(destination);
         if (folder == null) { return null; }
 
         try
@@ -366,7 +393,7 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     private void RememberChoices()
     {
         _choicesStore?.Save(new ExportChoices(
-            DestinationFolder(), ExportRelativeTime, ExportAverageSelected, AverageWindow));
+            _writesIntoFolder ? ExportFilePath : _baseFolder, ExportRelativeTime, ExportAverageSelected, AverageWindow));
     }
     #endregion
 
@@ -381,8 +408,9 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
         var owner = FindOwnerWindowForPicker();
         if (owner == null) { return; }
 
-        var options = ExportFilePickerOptions();
-        options.SuggestedStartLocation = await PickerStartFolderAsync(owner.StorageProvider);
+        var destination = await DestinationAsync();
+        var options = ExportFilePickerOptions(destination);
+        options.SuggestedStartLocation = await PickerStartFolderAsync(owner.StorageProvider, destination);
         var file = await owner.StorageProvider.SaveFilePickerAsync(options);
 
         var path = file?.TryGetLocalPath();
@@ -401,6 +429,7 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     {
         _replaceConfirmedPath = Path.Exists(path) ? path : null;
         ExportFilePath = path;
+        _baseFolder = Path.GetDirectoryName(path);
     }
 
     /// <summary>
@@ -434,14 +463,15 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     /// <c>.csv</c>, as on the mobile Storage tab, so the user can push Return to save (#632). The
     /// panel used to open with an empty name field and a disabled <b>Save</b> button.
     /// </summary>
-    internal FilePickerSaveOptions ExportFilePickerOptions()
+    /// <param name="destination">The full path the box stands for; see <see cref="DestinationAsync"/>.</param>
+    internal FilePickerSaveOptions ExportFilePickerOptions(string destination)
     {
         var sessionId = _sessionsIds[0];
         return new FilePickerSaveOptions
         {
             Title = "Export logged data",
-            SuggestedFileName = ExportLocationError is null && Path.GetExtension(ExportFilePath).Equals(".csv", StringComparison.OrdinalIgnoreCase)
-                ? Path.GetFileName(ExportFilePath)
+            SuggestedFileName = ExportLocationError is null && Path.GetExtension(destination).Equals(".csv", StringComparison.OrdinalIgnoreCase)
+                ? Path.GetFileName(destination)
                 : SuggestedFileNames.SessionCsv(_sessionNameLookup(sessionId), sessionId),
             DefaultExtension = "csv",
             FileTypeChoices = new[] { new FilePickerFileType("Log File") { Patterns = new[] { "*.csv" } } }
@@ -459,7 +489,7 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
         var folders = await owner.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
         {
             AllowMultiple = false,
-            SuggestedStartLocation = await PickerStartFolderAsync(owner.StorageProvider)
+            SuggestedStartLocation = await PickerStartFolderAsync(owner.StorageProvider, ExportFilePath)
         });
 
         var path = folders.Count > 0 ? folders[0].TryGetLocalPath() : null;
@@ -497,6 +527,13 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
         _cts = new CancellationTokenSource();
         var cancellationToken = _cts.Token;
         AppLogger.Instance.AddBreadcrumb("export", $"Data export started ({_sessionsIds.Count} session(s))");
+
+        if (!_writesIntoFolder)
+        {
+            // Written back, so the checks below, the result page and OPEN FOLDER all use the full path.
+            ExportFilePath = await DestinationAsync();
+            _baseFolder = await FolderOfAsync(ExportFilePath) ?? _baseFolder;
+        }
 
         // Resolved here rather than on the worker below because it reads LoggingManager's
         // UI-bound session collection. For Export All it also asks whether each name is already
