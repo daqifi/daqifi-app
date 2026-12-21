@@ -53,9 +53,6 @@ internal static partial class AvaloniaCapture
             {
                 box.Focus();
                 box.Text = text;
-                // The desktop box waits 300 ms before it updates the channel. One sleep past that, not
-                // short pumps in a loop: a pump before the time is up stops the headless timer.
-                if (view is ChannelsPanePrototype) { Thread.Sleep(400); }
                 Pump();
 
                 var problem = !box.IsFocused ? "the box has no focus"
@@ -72,11 +69,13 @@ internal static partial class AvaloniaCapture
             // A recording holds the scaling, so the switch and the box are locked, with the reason.
             var toggle = view.FindControl<Control>("ScalingToggle")!;
             var reason = view.FindControl<TextBlock>("ScalingLockedText")!;
-            // A valid text first: a refused one adds a notice to the bell, which the captures show.
-            channel.ScaleExpression = "x * 2";
+            // The recording starts at once after the edit, and must hold the text that the box shows.
+            // A valid text: a refused one adds a notice to the bell, which the captures show.
+            box.Text = "x * 2";
             channel.HoldScaling();
+            var heldText = channel.ScaleExpression;
             Pump();
-            var locked = !toggle.IsEffectivelyEnabled && !box.IsEffectivelyEnabled && reason.IsEffectivelyVisible;
+            var locked = heldText == box.Text && !toggle.IsEffectivelyEnabled && !box.IsEffectivelyEnabled && reason.IsEffectivelyVisible;
             channel.ReleaseScaling();
             Pump();
             var free = toggle.IsEffectivelyEnabled && box.IsEffectivelyEnabled && !reason.IsEffectivelyVisible;

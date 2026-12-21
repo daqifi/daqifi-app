@@ -41,7 +41,7 @@
         - UpdateSourceTrigger=PropertyChanged dropped (Avalonia default); LostFocus kept
           (supported in Avalonia 11.3+).
         - Binding.Delay kept (exists since Avalonia 11.1): 500 ms duty-cycle slider
-          debounce + 300 ms scale-expression debounce, upstream parity.
+          debounce, upstream parity.
         - Panel.ZIndex → ZIndex; d:*/mc:Ignorable design attrs dropped; design tokens
           referenced via DynamicResource (theme-variant dictionaries, MainWindow dialect).
 
@@ -920,8 +920,8 @@
                                                   HorizontalAlignment="Right"
                                                   VerticalAlignment="Center"/>
                                 </Grid>
-                                <!-- Delay=300 debounces expression re-validation while typing
-                                     (upstream parity). drawerTextField gives the box its disabled
+                                <!-- No Delay, unlike upstream: a recording that started inside it kept
+                                     the old expression and showed the new one (#1276). drawerTextField gives the box its disabled
                                      look while SCALING is off (Components.axaml, #1151). -->
                                 <Border Classes="drawerTextField"
                                         Background="{DynamicResource Surface}"
@@ -937,7 +937,7 @@
                                     </Border.IsEnabled>
                                     <TextBox x:Name="ScaleExpressionBox"
                                              AutomationProperties.Name="Scale expression"
-                                             Text="{Binding SelectedChannel.ScaleExpression, Delay=300}"
+                                             Text="{Binding SelectedChannel.ScaleExpression}"
                                              Background="Transparent"
                                              BorderThickness="0"
                                              Foreground="{DynamicResource TextPrimary}"
