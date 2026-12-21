@@ -193,10 +193,16 @@
       <Setter Property="FontSize" Value="{DynamicResource FontSizeCaption}" />
       <Setter Property="Cursor" Value="Hand" />
     </Style>
+    <Style Selector="Button.topCommand StackPanel">
+      <Setter Property="Spacing" Value="4" />
+    </Style>
     <!-- A narrow phone at a large system font has no room for the three words and a notification
          count (#1305). The code-behind sets "compact" then (MobileMainView.CompactsTopBar). -->
     <Style Selector="StackPanel#TopCommandBar.compact Button.topCommand">
       <Setter Property="Padding" Value="4,6" />
+    </Style>
+    <Style Selector="StackPanel#TopCommandBar.compact Button.topCommand StackPanel">
+      <Setter Property="Spacing" Value="2" />
     </Style>
     <Style Selector="Button.topCommand:pointerover">
       <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
@@ -225,7 +231,7 @@
                   HorizontalAlignment="Right" Margin="0,4">
         <Button Classes="topCommand" Click="OnNotifications" ToolTip.Tip="Notifications"
                 AutomationProperties.Name="Notifications">
-          <StackPanel Orientation="Horizontal" Spacing="4">
+          <StackPanel Orientation="Horizontal">
             <Panel>
               <i:Icon Value="mdi-bell-outline" FontSize="18"
                       HorizontalAlignment="Left" VerticalAlignment="Center" />
@@ -244,13 +250,13 @@
           </StackPanel>
         </Button>
         <Button Classes="topCommand" Click="OnSettings" AutomationProperties.Name="Settings">
-          <StackPanel Orientation="Horizontal" Spacing="4">
+          <StackPanel Orientation="Horizontal">
             <i:Icon Value="mdi-cog-outline" FontSize="18" VerticalAlignment="Center" />
             <TextBlock Classes="topCommandLabel" Text="SETTINGS" />
           </StackPanel>
         </Button>
         <Button Classes="topCommand" Click="OnHelp" AutomationProperties.Name="Help">
-          <StackPanel Orientation="Horizontal" Spacing="4">
+          <StackPanel Orientation="Horizontal">
             <i:Icon Value="mdi-help-circle-outline" FontSize="18" VerticalAlignment="Center" />
             <TextBlock Classes="topCommandLabel" Text="HELP" />
           </StackPanel>

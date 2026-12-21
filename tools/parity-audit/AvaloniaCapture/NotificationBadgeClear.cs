@@ -13,8 +13,8 @@ internal static partial class AvaloniaCapture
     //
     // The count was at the top right of the icon AND the word, so it covered the last letters.
     //
-    // This check shows the phone's top bar with 0, 1, 12 and 100 notifications, at 360 and 326 px
-    // wide and in landscape, at font scale 1.0 and 1.3 (FontScale.Max). The badge must be on the bell
+    // This check shows the phone's top bar with 0, 1, 12 and 100 notifications, at 360, 326 and
+    // 320 px wide and in landscape, at font scale 1.0 and 1.3 (FontScale.Max). The badge must be on the bell
     // and clear of the word, and the three buttons must be whole and inside the bar. It runs after the
     // last mobile capture and puts the list and the text size back.
     private static void CheckNotificationBadgeClear(MobileMainView mobile, Window host)
@@ -34,7 +34,7 @@ internal static partial class AvaloniaCapture
             foreach (var scale in new[] { 1.0, FontScale.Max })
             {
                 FontScale.Apply(host.Resources, scale);
-                foreach (var (width, height) in new[] { (360, 740), (326, 700), (820, 360) })
+                foreach (var (width, height) in new[] { (360, 740), (326, 700), (320, 640), (820, 360) })
                 {
                     Resize(host, width, height);
                     foreach (var (count, badge) in new[] { (0, null), (1, "1"), (12, "12"), (100, "99+") })

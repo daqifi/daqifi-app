@@ -32,6 +32,7 @@ public class MobileNotificationBadgeTests
     [Theory]
     [InlineData(384, 1.0, false)]  // the usual phone keeps the roomy bar
     [InlineData(326, 1.0, false)]
+    [InlineData(320, 1.0, true)]   // a "99+" badge needs 323 px
     [InlineData(360, 1.3, true)]   // the words and the space left 2 px for a badge
     [InlineData(326, 1.3, true)]   // HELP was cut with no badge
     [InlineData(820, 1.3, false)]  // landscape
