@@ -972,13 +972,25 @@ public partial class ConnectionDialogViewModel : ObservableObject
     /// <summary>
     /// The WiFi list's failed-connect message (#1131). A board takes one TCP client at a time, so a
     /// phone or another computer that holds it is the likely cause when it is listed but refuses.
+    /// A board that accepted the connection and then did not answer gets the off-and-on step
+    /// instead (#1262): no other app and no network check brings it back. A board that accepted and
+    /// closed at once has another app on it, or stopped answering: both steps, in that order.
     /// The name is the row's title, as for <see cref="SerialConnectError"/>.
     /// </summary>
     internal static string WiFiConnectErrorFor(IStreamingDevice device) =>
-        $"Could not connect to '{DeviceLabels.ForDiscovery(device)}'. The device accepts one " +
-        "connection at a time, so close any other app (on a phone or another computer) that is " +
-        "connected to it. Also make sure that the device is on and on the same network as this " +
-        "computer. Then click Connect again.";
+        $"Could not connect to '{DeviceLabels.ForDiscovery(device)}'. " + (WiFiAcceptedErrorFor(device) ??
+            "The device accepts one connection at a time, so close any other app (on a phone or " +
+            "another computer) that is connected to it. Also make sure that the device is on and " +
+            "on the same network as this computer. Then click Connect again.");
+
+    /// <summary>
+    /// The steps for a WiFi connect that the board accepted and then failed (#1262), or null when
+    /// the board did not accept it.
+    /// </summary>
+    private static string? WiFiAcceptedErrorFor(IStreamingDevice device) =>
+        WifiNoAnswer.IsConnectFailure(device) ? $"{WifiNoAnswer.Problem} {WifiNoAnswer.Recovery}"
+        : WifiNoAnswer.ClosedAtOnce(device) ? $"The device accepts one connection at a time. {WifiNoAnswer.ClosedRecovery}"
+        : null;
 
     /// <summary>Shows "Connecting to <paramref name="target"/>…" until the returned notice is disposed (#1134).</summary>
     private ConnectingNotice BeginConnecting(string target)
@@ -1221,9 +1233,9 @@ public partial class ConnectionDialogViewModel : ObservableObject
         {
             if (!result.WasCancelledByUser)
             {
-                ManualWifiError =
-                    $"Could not connect to '{endpointInput}'. " +
-                    "Verify the device is powered on and reachable on this network.";
+                ManualWifiError = $"Could not connect to '{endpointInput}'. " +
+                    (WiFiAcceptedErrorFor(result.Device) ??
+                     "Verify the device is powered on and reachable on this network.");
             }
 
             return;

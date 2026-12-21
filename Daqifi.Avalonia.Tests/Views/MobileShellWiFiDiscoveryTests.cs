@@ -49,7 +49,7 @@ public sealed class MobileShellWiFiDiscoveryTests : IDisposable
     private readonly object _uiGate = new();
     private readonly CountingDiscoveryScope _scope = new();
     private readonly INetworkDiscoveryScope? _previousScope = NetworkDiscoveryScope.Current;
-    private readonly MobileShellViewModel _shell = new();
+    private readonly MobileShellViewModel _shell = new() { StreamingFrequencyMemory = TestSettings.Private() };
 
     public MobileShellWiFiDiscoveryTests()
     {
@@ -443,7 +443,11 @@ public sealed class MobileShellWiFiDiscoveryTests : IDisposable
         lock (_uiGate)
         {
             Assert.StartsWith("No DAQiFi device found on this WiFi network.", _shell.Status, StringComparison.Ordinal);
+            // A new device is on its own network, which no scan of this one can find (#1270).
+            Assert.Contains("Join its own WiFi network (the name starts with DAQiFi), then scan again.", _shell.Status, StringComparison.Ordinal);
             Assert.Contains("connect by IP", _shell.Status, StringComparison.Ordinal);
+            Assert.Equal("NO DEVICE FOUND", _shell.PlotPlaceholderTitle);
+            Assert.True(_shell.ShowFirstUseGuide, "The result must show the steps for a new device.");
         }
         Assert.True(await WaitUntilAsync(() => _scope.Disposed == _scope.Entered), "The ended sweep left the discovery scope held.");
         Assert.True(await WaitUntilAsync(() => finder.IsDisposed), "The ended sweep left the finder undisposed.");
@@ -467,6 +471,7 @@ public sealed class MobileShellWiFiDiscoveryTests : IDisposable
         {
             Assert.Single(_shell.Devices);
             Assert.Equal("Scan finished — 1 device found — tap one to connect.", _shell.Status);
+            Assert.Equal("NO DEVICE CONNECTED", _shell.PlotPlaceholderTitle);
         }
         Assert.True(await WaitUntilAsync(() => _scope.Disposed == _scope.Entered), "The ended sweep left the discovery scope held.");
     }

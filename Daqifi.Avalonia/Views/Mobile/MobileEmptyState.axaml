@@ -6,7 +6,8 @@
              x:DataType="mobile:MobileEmptyState"
              x:CompileBindings="True">
   <!-- The one empty state of the phone tabs (#1217): a round badge with a grey icon, a CAPS title,
-       one body sentence and, where a device is missing, a Scan for devices button. Before, Live
+       one body sentence, a progress bar while a scan runs (#1270) and, where a device is missing,
+       a Scan for devices button. Before, Live
        Graph, Logged Data and Channels each had their own copy, and the copies drifted: no badge, a
        white icon, a hint line with no action. The look is the app-wide emptyBadge / emptyTitle /
        emptyBody classes (Resources/Components.axaml), the same as the desktop panes. The vertical
@@ -22,6 +23,11 @@
               HorizontalAlignment="Center" VerticalAlignment="Center" />
     </Border>
     <TextBlock Text="{Binding $parent[mobile:MobileEmptyState].Title}" Classes="emptyTitle" />
+    <ProgressBar IsVisible="{Binding $parent[mobile:MobileEmptyState].ShowProgress}"
+                 IsIndeterminate="{Binding $parent[mobile:MobileEmptyState].ShowProgress}"
+                 Width="160" MinWidth="0" Height="4" HorizontalAlignment="Center"
+                 Foreground="{DynamicResource Accent}"
+                 AutomationProperties.Name="{Binding $parent[mobile:MobileEmptyState].Title}" />
     <TextBlock Text="{Binding $parent[mobile:MobileEmptyState].Body}" Classes="emptyBody" />
     <!-- The phone has no Devices tab: scan, the device list and connect-by-IP are on the Live
          Graph tab. The button raises ScanRequested, and MobileMainView shows that tab and starts

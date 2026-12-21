@@ -44,7 +44,8 @@ public partial class MessageDialog : Window
         {
             ok.Content = okLabel;
         }
-        this.FindControl<Button>("CancelButton")!.IsVisible =
+        var cancel = this.FindControl<Button>("CancelButton")!;
+        cancel.IsVisible =
             button is MessageBoxButton.OKCancel or MessageBoxButton.YesNoCancel;
         this.FindControl<Button>("YesButton")!.IsVisible =
             button is MessageBoxButton.YesNo or MessageBoxButton.YesNoCancel;
@@ -53,12 +54,12 @@ public partial class MessageDialog : Window
 
         if (actionLabel is not null && button is MessageBoxButton.OK)
         {
-            // The action is the next step, so it is the accent button and Enter takes it. OK only
-            // closes the dialog, and so does Escape.
+            // The action is the next step, so it is the primary button and Enter takes it. OK only
+            // closes the dialog, and so does Escape, so OK looks like Cancel.
             var action = this.FindControl<Button>("YesButton")!;
             action.Content = actionLabel;
             action.IsVisible = true;
-            action.Classes.Add("accent");
+            ok.Theme = cancel.Theme;
             ok.IsDefault = false;
             ok.IsCancel = true;
         }
