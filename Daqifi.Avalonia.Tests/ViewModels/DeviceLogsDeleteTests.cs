@@ -184,6 +184,38 @@ public sealed class DeviceLogsDeleteTests : IDisposable
         Assert.False(vm.IsBusy);
     }
 
+    /// <summary>Core completes when the device gave no error, also if the log is still listed.</summary>
+    [Fact]
+    public async Task A_log_that_is_still_there_with_no_error_is_reported()
+    {
+        var (vm, device) = await Pane();
+        device.OnDelete = _ => Task.CompletedTask;
+
+        await DeleteAndConfirm(vm, _first);
+
+        Assert.Equal([_first, _second], vm.DeviceFiles);
+        Assert.Equal(
+            $"Could not delete {TheName} (P001). It is still on the SD card. The device reported no error.",
+            vm.ImportOutcomeMessage);
+        Assert.True(vm.ImportOutcomeIsDelete);
+        Assert.Single(_dialogs.Shown);
+    }
+
+    /// <summary>The delete is confirmed but the new listing fails: the pane says that, and only that.</summary>
+    [Fact]
+    public async Task A_listing_that_fails_after_the_delete_is_not_a_failed_delete()
+    {
+        var (vm, device) = await Pane();
+        device.OnDelete = _ => Task.CompletedTask;
+        device.SdListingRefusal = new SdCardListIncompleteException([]);
+
+        await DeleteAndConfirm(vm, _first);
+
+        Assert.True(vm.HasSdCardError);
+        Assert.Empty(vm.DeviceFiles);
+        Assert.False(vm.HasImportOutcome);
+    }
+
     /// <summary>The device deleted the log and the reply was lost. The card has the last word.</summary>
     [Fact]
     public async Task A_log_that_is_gone_after_an_error_is_not_reported_as_a_failure()
@@ -252,17 +284,23 @@ public sealed class DeviceLogsDeleteTests : IDisposable
         Assert.Single(_dialogs.Shown);
     }
 
+    /// <summary>The card can go after the delete and before the listing, so the result is not known.</summary>
     [Fact]
-    public async Task With_no_card_the_pane_shows_that_there_is_no_card()
+    public async Task With_no_card_the_pane_shows_that_and_the_result_is_not_known()
     {
         var (vm, device) = await Pane();
-        device.OnDelete = _ => throw new SdCardNotPresentException(rawDeviceResponse: []);
+        device.OnDelete = path =>
+        {
+            Remove(device, path);
+            throw new SdCardNotPresentException(rawDeviceResponse: []);
+        };
 
         await DeleteAndConfirm(vm, _first);
 
         Assert.True(vm.HasSdCardNotPresent);
         Assert.Equal(1, device.SdCardListings);
-        Assert.StartsWith($"{TheName} (P001) was not deleted.", vm.ImportOutcomeMessage);
+        Assert.StartsWith($"The app could not confirm that {TheName} (P001) was deleted.", vm.ImportOutcomeMessage);
+        Assert.EndsWith("put the same card back and refresh the file list.", vm.ImportOutcomeMessage);
     }
 
     /// <summary>The device went away while its card was read again: its old rows must not come back.</summary>

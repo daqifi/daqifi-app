@@ -943,7 +943,8 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     /// Lists the card of <paramref name="device"/> again, inside a busy operation that the caller
     /// started. A failure is shown in the pane, not thrown.
     /// </summary>
-    private async Task ListFilesAsync(IStreamingDevice device)
+    /// <returns>True when the new listing is on screen.</returns>
+    private async Task<bool> ListFilesAsync(IStreamingDevice device)
     {
         // This listing is the card as it is now, whatever made the list stale (#780).
         _filesStale = false;
@@ -966,10 +967,11 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             // check-then-set below is atomic w.r.t. the reset — no lock needed.
             if (SelectedDevice != device || !device.IsConnected)
             {
-                return;
+                return false;
             }
 
             ShowListing(device);
+            return true;
         }
         catch (Exception ex)
         {
@@ -995,6 +997,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             // handled by TYPE. Downgrading here based on "is the device still current" instead would
             // also silence a genuine defect that merely coincided with a device switch.
             LogFailure(ex, failure, $"Failed to refresh SD card files on device {device.DeviceSerialNo}");
+            return false;
         }
     }
 
@@ -1515,15 +1518,24 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             var failure = SdCardFailureClassifier.Classify(ex, CanUseUsb);
             LogFailure(ex, failure, $"Error deleting {file.RelativePath} from device {device.DeviceSerialNo}");
 
-            // The device did not get the delete, or had no card to do it on.
-            if (ex is SdOperationBlockedException or SdCardNotPresentException)
+            // The app did not send the delete.
+            if (ex is SdOperationBlockedException)
             {
-                if (ex is SdCardNotPresentException && ReferenceEquals(SelectedDevice, device))
+                return DeleteFailed($"{file.DisplayName} was not deleted.\n\n{failure.Guidance}");
+            }
+
+            // Core sends the delete and the listing together, so the user can have pulled the card
+            // between them. There is no card to look at, so the result is not known.
+            if (ex is SdCardNotPresentException)
+            {
+                if (ReferenceEquals(SelectedDevice, device))
                 {
                     ApplyFailureState(failure);
                 }
 
-                return DeleteFailed($"{file.DisplayName} was not deleted.\n\n{failure.Guidance}");
+                return DeleteFailed(
+                    $"The app could not confirm that {file.DisplayName} was deleted. The device reports no SD card.\n\n" +
+                    "To see if the log is still on the SD card, put the same card back and refresh the file list.");
             }
 
             // For an error that the classifier has only the reformat advice for, show the error: a
@@ -1544,12 +1556,11 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         }
 
         // Not when another device was selected since, or this one is gone: these are not its rows.
-        if (ReferenceEquals(SelectedDevice, device) && CanAccessSdCard)
-        {
-            await ListFilesAsync(device);
-        }
-
-        return null;
+        // Core reports no error when the device gave none, also if the log is still on the card.
+        return ReferenceEquals(SelectedDevice, device) && CanAccessSdCard
+               && await ListFilesAsync(device) && IsListed(device, file)
+            ? DeleteFailed($"Could not delete {file.DisplayName}. It is still on the SD card. The device reported no error.")
+            : null;
     }
 
     private static ImportOutcome DeleteFailed(string message) =>
@@ -1580,10 +1591,15 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             ShowListing(device);
         }
 
-        // As Core compares them: the card's file system ignores case.
-        return device.SdCardFiles.Any(
-            listed => string.Equals(listed.RelativePath, file.RelativePath, StringComparison.OrdinalIgnoreCase));
+        return IsListed(device, file);
     }
+
+    /// <summary>
+    /// Whether the last listing of <paramref name="device"/> holds the path of <paramref name="file"/>.
+    /// Compared as Core does: the card's file system ignores case.
+    /// </summary>
+    private static bool IsListed(IStreamingDevice device, SdCardFile file) => device.SdCardFiles.Any(
+        listed => string.Equals(listed.RelativePath, file.RelativePath, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// Words the outcome of a CSV export that did not throw (#334). Pure, so the wording can be

@@ -1973,7 +1973,7 @@ internal static partial class AvaloniaCapture
     // the real shell, at 384 x 800 and 360 x 740 and at 1.0x and 1.3x text. Each folder chip must
     // show its whole text, and every chip of its row must end on the screen and above the row's
     // Import, CSV and Delete buttons (#1286), which must be whole and on the screen too. The delete
-    // question must fit, and Return and Escape must answer no. It also shows the busy text of an
+    // question must fit, in landscape too, and Return and Escape must answer no. It also shows the busy text of an
     // import, an Import all and a CSV export of a bucket log, with a six-digit count: all of it must
     // show, inside the window. It saves no screen, and it puts the view model, the text size and the
     // window size back.
@@ -2012,6 +2012,8 @@ internal static partial class AvaloniaCapture
             new Daqifi.Desktop.Models.SdCardFile { FileName = file, RelativePath = "P002/" + file, SizeInBytes = 10_752, CreatedDate = new DateTime(2026, 12, 12, 10, 24, 26) },
         ];
         Rect Bounds(Control control) => new(control.TranslatePoint(default, host) ?? default, control.Bounds.Size);
+        string? PhoneQuestionProblem() => QuestionProblem(
+            view, host, logs, "DeleteSdCardFileQuestion", "CancelDeleteSdCardFileButton", "ConfirmDeleteSdCardFileButton");
 
         var ok = true;
         var seen = new List<string>();
@@ -2048,7 +2050,7 @@ internal static partial class AvaloniaCapture
                                   $"{(clear ? $", {chips.Count} chips and {buttons.Count} buttons clear" : $", {chips.Count} chips and {buttons.Count} buttons, one under another or off screen")}");
                     }
 
-                    var question = QuestionProblem(view, host, logs, "DeleteSdCardFileQuestion", "ConfirmDeleteSdCardFileButton");
+                    var question = PhoneQuestionProblem();
                     ok &= question is null;
                     parts.Add($"delete question {question ?? "fits, Return and Escape say no"}");
                     seen.Add(string.Create(CultureInfo.InvariantCulture, $"{width}x{height} {scale:0.0}x {string.Join(", ", parts)}"));
@@ -2085,6 +2087,20 @@ internal static partial class AvaloniaCapture
                     seen.Add(string.Create(CultureInfo.InvariantCulture, $"{width}x{height} {scale:0.0}x busy text {string.Join(", ", busyParts)}"));
                 }
             }
+
+            // The question in landscape, where the pane is much lower than the card (review of PR #1304).
+            foreach (var (width, height) in new[] { (820, 360), (740, 320) })
+            {
+                Resize(host, width, height);
+                foreach (var scale in new[] { 1.0, 1.3 })
+                {
+                    Daqifi.Avalonia.Services.FontScale.ApplyToApplication(scale);
+                    Pump();
+                    var question = PhoneQuestionProblem();
+                    ok &= question is null;
+                    seen.Add(string.Create(CultureInfo.InvariantCulture, $"{width}x{height} {scale:0.0}x delete question {question ?? "fits"}"));
+                }
+            }
         }
         finally
         {
@@ -2107,10 +2123,12 @@ internal static partial class AvaloniaCapture
 
     /// <summary>
     /// Presses the delete button of the first SD card row two times (#1286), and answers the question
-    /// with Return and then with Escape. Returns what is wrong, or null: the message and the DELETE
-    /// button must be whole inside the window, and each key must close the question and delete nothing.
+    /// with Return and then with Escape. Returns what is wrong, or null: the buttons must be whole
+    /// inside the view, the end of the message must be reachable by a scroll where the text scrolls,
+    /// and each key must close the question and delete nothing.
     /// </summary>
-    private static string? QuestionProblem(Control view, Window window, DeviceLogsViewModel logs, string messageId, string confirmId)
+    private static string? QuestionProblem(
+        Control view, Window window, DeviceLogsViewModel logs, string? scrolledMessageId, params string[] buttonIds)
     {
         Control? Find(Visual root, string id) => root.GetVisualDescendants().OfType<Control>()
             .FirstOrDefault(c => c.IsEffectivelyVisible && (c.Name == id || AutomationProperties.GetAutomationId(c) == id));
@@ -2124,14 +2142,27 @@ internal static partial class AvaloniaCapture
             Pump();
             if (!logs.ConfirmOverlay.IsOpen) { return "did not open"; }
 
-            foreach (var id in new[] { messageId, confirmId })
+            static bool Inside(Control? part, Control outer) =>
+                part?.TranslatePoint(default, outer) is { } p && p.X >= 0 && p.Y >= 0
+                && p.X + part.Bounds.Width <= outer.Bounds.Width + 0.5 && p.Y + part.Bounds.Height <= outer.Bounds.Height + 0.5;
+
+            if (buttonIds.FirstOrDefault(id => !Inside(Find(view, id), view)) is { } cut) { return $"does not show {cut} whole"; }
+
+            if (scrolledMessageId is not null)
             {
-                var part = Find(window, id);
-                var at = part?.TranslatePoint(default, window);
-                if (part is null || at is not { } p || p.X < 0 || p.Y < 0
-                    || p.X + part.Bounds.Width > window.Bounds.Width || p.Y + part.Bounds.Height > window.Bounds.Height)
+                // Two lines of text at least, or the user cannot read while scrolling.
+                var message = Find(view, scrolledMessageId);
+                if (message?.FindAncestorOfType<ScrollViewer>() is not { } scroller || !Inside(scroller, view)
+                    || scroller.Bounds.Height < 40)
                 {
-                    return $"does not show {id} whole";
+                    return "has no room for its text";
+                }
+
+                scroller.ScrollToEnd();
+                Pump();
+                if ((message.TranslatePoint(default, scroller)?.Y ?? double.MaxValue) + message.Bounds.Height > scroller.Bounds.Height + 0.5)
+                {
+                    return "cannot scroll to the end of its text";
                 }
             }
 
@@ -2180,7 +2211,7 @@ internal static partial class AvaloniaCapture
                 }
             }
 
-            if (QuestionProblem(main, main, logs, "ConfirmCancelButton", "ConfirmAffirmativeButton") is { } question)
+            if (QuestionProblem(main, main, logs, null, "ConfirmCancelButton", "ConfirmAffirmativeButton") is { } question)
             {
                 problems.Add($"the delete question {question} at {width}x{height}");
             }

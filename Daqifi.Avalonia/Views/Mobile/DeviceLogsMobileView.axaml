@@ -365,15 +365,11 @@
               BorderBrush="{DynamicResource BorderDim}" BorderThickness="1"
               CornerRadius="14" Padding="20" MaxWidth="340" Margin="24"
               VerticalAlignment="Center" HorizontalAlignment="Center">
-        <StackPanel Spacing="14">
-          <TextBlock Text="{Binding ConfirmOverlay.Title}" TextWrapping="Wrap"
-                     FontSize="{DynamicResource FontSizeTitle}" FontWeight="Bold"
-                     Foreground="{DynamicResource TextPrimary}" />
-          <TextBlock Text="{Binding ConfirmOverlay.Message}" TextWrapping="Wrap"
-                     AutomationProperties.AutomationId="DeleteSdCardFileQuestion"
-                     Foreground="{DynamicResource TextSecondary}"
-                     FontSize="{DynamicResource FontSizeBody}" />
-          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+        <!-- The buttons keep their place and the text scrolls: on a phone in landscape the card is
+             higher than the pane. -->
+        <DockPanel>
+          <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right"
+                      Spacing="8" Margin="0,14,0,0">
             <Button Content="Cancel" Theme="{StaticResource PillButton}"
                     AutomationProperties.AutomationId="CancelDeleteSdCardFileButton"
                     IsDefault="{Binding ConfirmOverlay.IsOpen}" IsCancel="{Binding ConfirmOverlay.IsOpen}"
@@ -383,7 +379,18 @@
                     AutomationProperties.AutomationId="ConfirmDeleteSdCardFileButton"
                     Command="{Binding ConfirmOverlay.AffirmativeCommand}" MinHeight="36" />
           </StackPanel>
-        </StackPanel>
+          <ScrollViewer>
+            <StackPanel Spacing="14">
+              <TextBlock Text="{Binding ConfirmOverlay.Title}" TextWrapping="Wrap"
+                         FontSize="{DynamicResource FontSizeTitle}" FontWeight="Bold"
+                         Foreground="{DynamicResource TextPrimary}" />
+              <TextBlock Text="{Binding ConfirmOverlay.Message}" TextWrapping="Wrap"
+                         AutomationProperties.AutomationId="DeleteSdCardFileQuestion"
+                         Foreground="{DynamicResource TextSecondary}"
+                         FontSize="{DynamicResource FontSizeBody}" />
+            </StackPanel>
+          </ScrollViewer>
+        </DockPanel>
       </Border>
     </Grid>
   </Grid>
