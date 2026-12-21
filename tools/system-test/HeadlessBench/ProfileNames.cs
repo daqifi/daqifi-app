@@ -121,5 +121,60 @@ internal static partial class HeadlessBench
         Step(1, "PROFILE-NAMES", "focus", safe && returned && inside && gearRestored && fallback,
             $"Cancel focused={safe}, Escape returns to drawer={returned}, Tab inside={inside}, " +
             $"Escape restores gear={gearRestored}, delete focuses Add={fallback}", null);
+
+        RunProfileFocusRing(main, shell, vm);
+    }
+
+    /// <summary>Whether the focus rectangle shows on <paramref name="control"/>.</summary>
+    private static bool HasFocusRing(Control control) => control.Classes.Contains(":focus-visible");
+
+    // #1267: a mouse click must not leave the focus rectangle on the control that opened the
+    // drawer; a keyboard user must keep it (#1076). The new-profile form selects the only board.
+    private static void RunProfileFocusRing(Window main, DaqifiViewModel shell, ProfilesPaneViewModel vm)
+    {
+        var device = new ScriptedDevice(ScriptedSerial);
+        var ai0 = device.AddAnalogInput(0);
+        device.AddAnalogInput(1);
+        ConnectScripted(shell, device);
+        device.AddChannel(ai0);
+        var add = (Button)ByAutomationId(main, "AddProfileButton")!;
+        var gear = (Button)ByAutomationId(main, "ProfileSettingsButton")!;
+        var drawer = main.GetVisualDescendants().OfType<Grid>().Single(g => g.Name == "ProfileDrawer");
+
+        // Mouse only: the gear, a cancelled delete and the close button.
+        Click(main, gear);
+        var delete = (Button)ByAutomationId(main, "DeleteProfileButton")!;
+        Click(main, delete);
+        var asked = vm.ConfirmOverlay.IsOpen;
+        Click(main, main.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "ProfileCancel"));
+        var deleteOk = asked && delete.IsFocused && !HasFocusRing(delete);
+        Click(main, drawer.GetVisualDescendants().OfType<Button>().Single(b => AutomationProperties.GetName(b) == "Close"));
+        var gearOk = !vm.IsDrawerOpen && gear.IsFocused && !HasFocusRing(gear);
+
+        // Mouse only: + ADD PROFILE, then SAVE CURRENT SETTINGS.
+        Click(main, add);
+        var item = vm.NewDeviceItems.Count == 1 ? vm.NewDeviceItems[0] : null;
+        Step(1, "PROFILE-NAMES", "new-profile", item is { IsSelected: true, ChannelItems.Count: > 0 },
+            $"The only connected device is selected={item?.IsSelected}, channels listed={item?.ChannelItems.Count}",
+            Capture(main, "profile-new"));
+        var before = vm.Profiles.Count;
+        Click(main, (Button)ByAutomationId(main, "SaveCurrentSettingsButton")!);
+        var saved = !vm.IsDrawerOpen && vm.Profiles.Count == before + 1;
+        var addOk = saved && add.IsFocused && !HasFocusRing(add);
+        var shot = Capture(main, "profile-saved");
+
+        // Keyboard only: the same drawer.
+        gear.Focus();
+        add.Focus(NavigationMethod.Tab);
+        PressKey(main, Key.Enter, PhysicalKey.Enter);
+        PumpFor(TimeSpan.FromMilliseconds(250));
+        var opened = vm.IsDrawerOpen && drawer.IsKeyboardFocusWithin;
+        PressKey(main, Key.Escape, PhysicalKey.Escape);
+        PumpFor(TimeSpan.FromMilliseconds(250));
+        var keyboardOk = opened && !vm.IsDrawerOpen && add.IsFocused && HasFocusRing(add);
+
+        Step(1, "PROFILE-NAMES", "focus-ring", gearOk && deleteOk && addOk && keyboardOk,
+            $"Mouse: focus returns without a rectangle to the gear={gearOk}, DELETE PROFILE={deleteOk}, " +
+            $"Add after a save={addOk}; keyboard: Add keeps the rectangle={keyboardOk}", shot);
     }
 }
