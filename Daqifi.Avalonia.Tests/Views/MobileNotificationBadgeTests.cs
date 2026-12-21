@@ -32,11 +32,22 @@ public class MobileNotificationBadgeTests
     [Theory]
     [InlineData(384, 1.0, false)]  // the usual phone keeps the roomy bar
     [InlineData(326, 1.0, false)]
-    [InlineData(320, 1.0, true)]   // a "99+" badge needs 323 px
+    [InlineData(320, 1.0, true)]   // a "99+" badge needs 324 px
     [InlineData(360, 1.3, true)]   // the words and the space left 2 px for a badge
     [InlineData(326, 1.3, true)]   // HELP was cut with no badge
     [InlineData(820, 1.3, false)]  // landscape
     public void The_top_bar_is_compact_only_when_the_words_and_a_badge_do_not_fit(
         double width, double scale, bool compact) =>
         Assert.Equal(compact, MobileMainView.CompactsTopBar(width, scale));
+
+    [Theory]
+    [InlineData(320, 1.0, false)]
+    [InlineData(320, 1.3, false)]  // the smallest phone at the largest text keeps its words
+    [InlineData(300, 1.0, false)]
+    [InlineData(300, 1.3, true)]   // small split-screen and pop-up windows: HELP was off the screen
+    [InlineData(260, 1.0, true)]
+    [InlineData(250, 1.0, true)]
+    public void The_top_bar_shows_only_icons_when_the_compact_words_do_not_fit(
+        double width, double scale, bool iconsOnly) =>
+        Assert.Equal(iconsOnly, MobileMainView.ShowsTopBarIconsOnly(width, scale));
 }

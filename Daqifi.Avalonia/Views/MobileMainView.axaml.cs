@@ -216,6 +216,7 @@ public partial class MobileMainView : UserControl
     {
         var safe = _insets?.SafeAreaPadding ?? default;
         TopBar.Padding = SafeAreaLayout.TopBar(safe);
+        UpdateTopBarDensity();
         SideNav.Padding = SafeAreaLayout.SideNav(safe);
         BottomNav.Padding = SafeAreaLayout.BottomNav(safe);
         ContentSlot.Margin = SafeAreaLayout.Content(safe, landscape: SideNav.IsVisible);
@@ -374,14 +375,27 @@ public partial class MobileMainView : UserControl
 
     /// <summary>
     /// Whether the top bar buttons must be compact to fit (#1305). Measured headless, the bar is
-    /// 141 px of icons and space and 167 px of words, which grow with the system font. A "99+"
-    /// badge adds 15 px.
+    /// 142 px of icons and space and 167 px of words, which grow with the system font. Each word
+    /// takes whole pixels, which adds up to 1 px. A "99+" badge adds 15 px.
     /// </summary>
     internal static bool CompactsTopBar(double barWidth, double textScale) =>
-        barWidth < 141 + 15 + 167 * Math.Max(1, textScale);
+        barWidth < 143 + 15 + 167 * Math.Max(1, textScale);
 
-    private void UpdateTopBarDensity() =>
-        TopCommandBar.Classes.Set("compact", CompactsTopBar(TopBar.Bounds.Width, TextScale));
+    /// <summary>
+    /// Whether the top bar has no room for the words even when compact, so it shows only the icons:
+    /// a small split-screen or pop-up window (#1305). The compact bar has 57 px less space.
+    /// </summary>
+    internal static bool ShowsTopBarIconsOnly(double barWidth, double textScale) =>
+        CompactsTopBar(barWidth + 57, textScale);
+
+    private void UpdateTopBarDensity()
+    {
+        var width = TopBar.Bounds.Width - TopBar.Padding.Left - TopBar.Padding.Right;
+        if (width <= 0) { return; } // before the first layout
+        var iconsOnly = ShowsTopBarIconsOnly(width, TextScale);
+        TopCommandBar.Classes.Set("iconsOnly", iconsOnly);
+        TopCommandBar.Classes.Set("compact", !iconsOnly && CompactsTopBar(width, TextScale));
+    }
 
     private void ShowStream()
     {
