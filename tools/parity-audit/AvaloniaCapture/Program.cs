@@ -23,6 +23,7 @@ using Daqifi.Core.Device.SdCard;
 using Daqifi.Core.Firmware;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Device.SerialDevice;
+using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.View;
 using Daqifi.Desktop.ViewModels;
 
@@ -2246,6 +2247,109 @@ internal static partial class AvaloniaCapture
                           (problems.Count == 0 ? "Import, CSV and Delete are whole; Return and Escape say no" : string.Join("; ", problems)));
     }
 
+    // ---- Desktop: the scroll bar of a long list covers no row button (review of PR #1304) ----
+    //
+    // The scroll bar draws over the rows. It is thin until the pointer is on it, then it grows and
+    // takes the clicks at the right edge of the list. This check fills the SD card list and the
+    // session list, moves the pointer onto the bar until it is expanded, and then asks what a click
+    // on each button of a row lands on. It also clicks the centre of the SD card Delete button and
+    // fails unless the question opens. At 1440x900 and at the minimum size. It saves no screen.
+    private static void CheckRowButtonsClearOfScrollBar(Window main, DaqifiViewModel vm, DeviceLogsViewModel logs)
+    {
+        const string name = "row-buttons-clear-of-scroll-bar";
+        if (MinimumWindowSize(main) is not { } minimum) { return; }
+
+        logs.SdCardState = SdCardState.Ok;
+        logs.DeviceFiles = [.. Enumerable.Range(0, 60).Select(i => new Daqifi.Desktop.Models.SdCardFile
+        {
+            FileName = $"log_20261221_10{i:00}25.bin",
+            SizeInBytes = 1_072_693_248,
+            CreatedDate = new DateTime(2026, 12, 21, 10, i, 25),
+        })];
+        var sessions = Enumerable.Range(1, 60).Select(i => new LoggingSession { ID = -i, Name = $"Session {i}" }).ToList();
+        foreach (var session in sessions) { vm.LoggingSessions.Add(session); }
+
+        var problems = new List<string>();
+        foreach (var (width, height) in new[] { DesktopSize, minimum })
+        {
+            Resize(main, width, height);
+            foreach (var (deviceLogs, listId, deleteId) in new[]
+                     { (true, "SdCardFileList", "DeleteSdCardFileButton"), (false, "LoggedSessionList", "DeleteSessionButton") })
+            {
+                vm.IsDeviceLogsTabSelected = deviceLogs;
+                main.GetVisualDescendants().OfType<RadioButton>()
+                    .First(r => AutomationProperties.GetAutomationId(r) == (deviceLogs ? DeviceLogsTabId : "AppLogsTab")).IsChecked = true;
+                Pump();
+                if (ScrollBarProblem(main, listId, deleteId, out var centre) is { } problem)
+                {
+                    problems.Add($"{listId} {problem} at {width}x{height}");
+                }
+
+                if (!deviceLogs) { continue; }
+                main.MouseMove(centre, RawInputModifiers.None);
+                main.MouseDown(centre, MouseButton.Left, RawInputModifiers.None);
+                main.MouseUp(centre, MouseButton.Left, RawInputModifiers.None);
+                Pump();
+                if (!logs.ConfirmOverlay.IsOpen) { problems.Add($"a click on the centre of {deleteId} does nothing at {width}x{height}"); }
+                logs.ConfirmOverlay.Cancel();
+                Pump();
+            }
+        }
+
+        main.MouseMove(new Point(1, 1), RawInputModifiers.None);
+        foreach (var session in sessions) { vm.LoggingSessions.Remove(session); }
+        logs.DeviceFiles = [];
+        vm.IsDeviceLogsTabSelected = true;
+        Resize(main, DesktopSize.Width, DesktopSize.Height);
+        if (problems.Count > 0) { _failed = true; }
+        Console.WriteLine($"[{(problems.Count == 0 ? "OK" : "FAIL")}]{(problems.Count == 0 ? "  " : "")} {name}: " +
+                          (problems.Count == 0 ? "the expanded bar is beside the buttons of both lists" : string.Join("; ", problems)));
+    }
+
+    /// <summary>Expands the vertical scroll bar of a list and says which button of the second row it
+    /// covers, or null.</summary>
+    private static string? ScrollBarProblem(Window main, string listId, string deleteId, out Point deleteCentre)
+    {
+        deleteCentre = default;
+        var list = main.GetVisualDescendants().OfType<Control>()
+            .First(c => AutomationProperties.GetAutomationId(c) == listId);
+        var bar = list.GetVisualDescendants().OfType<ScrollBar>()
+            .FirstOrDefault(b => b.Orientation == Avalonia.Layout.Orientation.Vertical && b.IsEffectivelyVisible);
+        if (bar is null) { return "has no scroll bar"; }
+
+        Point At(Visual control, double x) => control.TranslatePoint(new Point(x, control.Bounds.Height / 2), main) ?? default;
+        main.MouseMove(At(bar, bar.Bounds.Width - 2), RawInputModifiers.None);
+        // A dispatcher timer expands the bar after a delay. Pump() does not run timers, so this lets
+        // the dispatcher run.
+        for (var i = 0; i < 10 && !bar.IsExpanded; i++)
+        {
+            using var stop = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
+            Dispatcher.UIThread.MainLoop(stop.Token);
+        }
+        Pump();
+        if (!bar.IsExpanded) { return "has a scroll bar that did not expand"; }
+
+        var delete = list.GetVisualDescendants().OfType<Button>()
+            .Where(b => b.IsEffectivelyVisible && AutomationProperties.GetAutomationId(b) == deleteId)
+            .OrderBy(b => At(b, 0).Y).ElementAt(1);
+        deleteCentre = At(delete, delete.Bounds.Width / 2);
+        var barLeft = At(bar, 0).X;
+        foreach (var button in ((Panel)delete.Parent!).Children.OfType<Button>())
+        {
+            var right = At(button, button.Bounds.Width);
+            if (right.X > barLeft) { return $"has {right.X - barLeft:0} px of a button under the expanded bar of {bar.Bounds.Width:0} px"; }
+            foreach (var x in new[] { button.Bounds.Width / 2, button.Bounds.Width - 2 })
+            {
+                if (main.InputHitTest(At(button, x)) is not Visual hit || !hit.GetSelfAndVisualAncestors().Contains(button))
+                {
+                    return "has a button that does not get a click";
+                }
+            }
+        }
+
+        return null;
+    }
+
     // ---- Mobile: closing the app while it records says so on the next open, on any tab (#1015) ----
     //
     // A swipe in Recents destroys the activity: the stream view detaches, its view model is
@@ -2430,6 +2534,7 @@ internal static partial class AvaloniaCapture
                                "SD CARD ERROR", paneAtRest);
 
         CheckSdRowButtonsFit(main, logs);
+        CheckRowButtonsClearOfScrollBar(main, vm, logs);
 
         // Put the window back the way the desktop sweep left it, for the reason CaptureDesktop
         // gives: nothing after this reads the posed view-model, and "put it back" is cheaper than

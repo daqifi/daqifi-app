@@ -1129,11 +1129,12 @@
                                                     </StackPanel>
                                                 </Button>
 
-                                                <!-- Action buttons -->
+                                                <!-- Action buttons. The 16 on the right is the width of the
+                                                     scroll bar, which draws over the rows and takes their clicks. -->
                                                 <StackPanel Grid.Column="2"
                                                             Orientation="Horizontal"
                                                             VerticalAlignment="Center"
-                                                            Margin="0,0,12,0">
+                                                            Margin="0,0,16,0">
                                                     <Button AutomationProperties.Name="Session settings" Theme="{StaticResource TileIconButton}"
                                                             ToolTip.Tip="Session settings"
                                                             Command="{Binding $parent[UserControl].DataContext.OpenLoggingSessionSettingsCommand}"

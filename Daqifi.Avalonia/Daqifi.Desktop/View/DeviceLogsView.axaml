@@ -546,8 +546,12 @@
                  #771: the fixed widths (850px once SIZE came) cut off FORMAT and IMPORT at 800px.
                  NAME now takes the width that is left and the other columns are as wide as their
                  content, so every column and the IMPORT button fit down to the 720px minimum. The
-                 scroll bar stays Auto for the case where NAME is at its minimum and still short. -->
+                 scroll bar stays Auto for the case where NAME is at its minimum and still short.
+                 The vertical scroll bar draws over the rows and takes their clicks. So the grid goes
+                 16 px, the width of the bar, into the margin of the pane, and the row buttons keep
+                 the same 16 px free. The columns lose no width. -->
             <DataGrid Name="DeviceFilesList"
+                      Margin="0,0,-16,0"
                       AutomationProperties.AutomationId="SdCardFileList"
                       ItemsSource="{Binding DeviceFiles}"
                       IsVisible="{Binding HasFiles}"
@@ -629,8 +633,9 @@
                     <DataGridTemplateColumn Header="" Width="Auto">
                         <DataGridTemplateColumn.CellTemplate>
                             <DataTemplate>
-                                <!-- No Spacing: the pill's own margin is the gap. -->
-                                <StackPanel Orientation="Horizontal" Margin="4,10,0,10" VerticalAlignment="Center">
+                                <!-- No Spacing: the pill's own margin is the gap. The 16 on the right is
+                                     for the scroll bar, see the margin of the grid. -->
+                                <StackPanel Orientation="Horizontal" Margin="4,10,16,10" VerticalAlignment="Center">
                                     <Button Theme="{StaticResource PillButton}" Padding="8,4"
                                             AutomationProperties.AutomationId="ImportSdCardFileButton"
                                             Command="{Binding $parent[DataGrid].DataContext.ImportFileCommand}"
